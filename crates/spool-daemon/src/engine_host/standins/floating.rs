@@ -153,8 +153,7 @@ where
             .filter(|window| window.layer == WindowLayer::Normal)
             .map(|window| (window.id, window.is_on_screen))
             .collect::<BTreeSet<_>>();
-        if self.session_window_set.as_ref() != Some(&snapshot) {
-            self.session_window_set = Some(snapshot);
+        if self.session_poll.observe(snapshot) {
             if self.slot_drag.is_some() {
                 self.cancel_slot_drag();
             }
@@ -173,11 +172,8 @@ where
         // path for applications the daemon observes: their `AXWindowCreated`
         // attaches in the launch/activation batch. It only bounds how long an
         // unobserved or failed-to-observe application can go unnoticed.
-        let due = self
-            .last_session_poll
-            .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1));
-        if due {
-            self.last_session_poll = Some(now);
+        if self.session_poll.is_due(now) {
+            self.session_poll.note_polled(now);
             self.poll_session_window_set();
         }
     }

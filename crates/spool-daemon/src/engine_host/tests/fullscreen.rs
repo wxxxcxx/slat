@@ -29,7 +29,7 @@ fn a_display_showing_a_fullscreen_space_refuses_the_move_without_side_effects() 
     let switches_before = world.borrow().space_switch_requests.clone();
     let memberships_before = world.borrow().spaces.clone();
     let current_space_before = host.engine.current_space();
-    let focus_display_before = host.focus_display_id.clone();
+    let focus_display_before = host.focus_guard.focus_display_id.clone();
     let focus_owner_before = host.engine.focus_owner();
 
     for target in [
@@ -55,7 +55,7 @@ fn a_display_showing_a_fullscreen_space_refuses_the_move_without_side_effects() 
     assert_eq!(world.borrow().space_switch_requests, switches_before);
     assert_eq!(world.borrow().spaces, memberships_before);
     assert_eq!(host.engine.current_space(), current_space_before);
-    assert_eq!(host.focus_display_id, focus_display_before);
+    assert_eq!(host.focus_guard.focus_display_id, focus_display_before);
     assert_eq!(host.engine.focus_owner(), focus_owner_before);
 }
 

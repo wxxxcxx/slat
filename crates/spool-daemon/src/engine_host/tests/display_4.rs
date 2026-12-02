@@ -106,7 +106,7 @@ fn focus_display_fails_when_the_target_space_is_unreadable() {
     assert!(world.borrow().activated.is_empty());
     assert_eq!(world.borrow().pointer, pointer);
     assert_eq!(world.borrow().writes, writes);
-    assert_eq!(host.focus_display_id, None);
+    assert_eq!(host.focus_guard.focus_display_id, None);
     assert_eq!(world.borrow().space_switch_requests.len(), switches_before);
     let events = diagnostics.0.borrow().clone();
     assert!(
@@ -133,7 +133,7 @@ fn focus_display_remembered_display_wins_over_the_active_one() {
     world.borrow_mut().displays = displays.clone();
     host.start();
     host.engine.set_focused_window(None);
-    host.focus_display_id = Some(DisplayId("right".into()));
+    host.focus_guard.focus_display_id = Some(DisplayId("right".into()));
 
     assert_eq!(
         host.focus_display(&displays).map(|display| display.id),
@@ -319,7 +319,7 @@ fn focus_display_on_a_fullscreen_sibling_moves_only_the_pointer() {
     );
     assert_eq!(world.borrow().writes, writes_before, "no window is written");
     assert_eq!(
-        host.focus_display_id,
+        host.focus_guard.focus_display_id,
         Some(DisplayId("right".into())),
         "the focus display fact still records which display was aimed at"
     );

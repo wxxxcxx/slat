@@ -31,7 +31,6 @@ mod tests;
 mod transition;
 mod writers;
 
-use activation::PointerSpaceRefusal;
 use appeared::{
     APPEARED_WRITE_CONFIRM_ATTEMPTS, APPEARED_WRITE_CONFIRM_DELAY, AppearedWriteConfirmation,
     frames_close,
@@ -58,7 +57,9 @@ use writers::{EngineDesktop, GracefulRestoreRunner, InteractiveWindowWriter, Par
 use crate::debug_seam::e2e_empty_desktop;
 use crate::profile_store::SlotProfileStore;
 use crate::standin_host::EngineStandIns;
+use focus::{FocusGuard, PointerSpaceRefusal};
 use hover::SlotHandlePresenter;
+use space::SpaceSwitchSequencer;
 use spool_domain::{
     BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, BackdropState,
     BackdropSurface, ContainerId, ContainerMoveOutcome, ContainerSwapOutcome,
@@ -77,6 +78,7 @@ use spool_domain::{
     WindowWriteError, WindowWriting, backdrop_surfaces, current_space_is_fullscreen,
     resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
 };
+use standins::SessionPoll;
 use std::cell::RefCell;
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -141,26 +143,15 @@ where
     G: DiagnosticsReporting,
 {
     engine: EngineState,
-    focus_display_id: Option<DisplayId>,
-    suppressed_system_focus: Option<(WindowId, spool_domain::Point)>,
-    /// The last `(focused_space, current_space)` pair whose AX focus was
-    /// ignored because the focused Space is not visible.
-    last_reported_invisible_focus: Option<(SpaceId, Option<SpaceId>)>,
-    /// Pointer clicks the Space guard refused because the stand-in under the
-    /// pointer belongs to another Space. That is ordinary use, not a failure,
-    /// so repeated refusals inside one pointer-Space episode are folded into a
-    /// single bounded `Notice`; see `note_pointer_space_refusal`.
-    pointer_space_refusals: BTreeMap<WindowId, PointerSpaceRefusal>,
+    /// The Focus Owner's display, the suppressed system focus, and the
+    /// per-episode memos that keep focus diagnostics and retries bounded.
+    /// [`focus::guard::FocusGuard`] owns every entry; adding focus-episode
+    /// state means extending that struct, not this one.
+    focus_guard: FocusGuard,
     /// Whether the one-per-process "Accessibility cannot answer size limits"
     /// diagnostic has been written. The probe conclusion itself lives in the
     /// platform adapter; this only keeps the log to one line.
     window_limits_availability_reported: bool,
-    /// How many extra reconciles the current unreadable-focus episode has
-    /// scheduled. Reset by a readable fact; see `retry_unreadable_focus`.
-    focus_read_retries: u8,
-    /// The last unreadable-focus reason reported, so one failure episode emits
-    /// one diagnostic instead of one per retry.
-    last_reported_focus_failure: Option<String>,
     desktop: D,
     writer: W,
     diagnostics: G,
@@ -196,6 +187,10 @@ where
     /// The target window currently under the pointer during a Slot Drag. It is
     /// presentation-only; resolution still comes from the frozen gesture.
     slot_drag_hover: Option<WindowId>,
+    /// The session-window poll's memo: last poll time and last observed
+    /// window set. [`standins::session_poll::SessionPoll`] owns the cadence
+    /// and the change detection.
+    session_poll: SessionPoll,
     /// Hover reveal state for the current Space's Slot Drag Handle
     /// (ADR-0043 §5): the visible difference, the debounced reveal machine
     /// and the recompute triggers' dirty flag.
@@ -219,8 +214,6 @@ where
     /// reports it instead of claiming the layout landed.
     layout_deferred: bool,
     floating_geometry_settling: bool,
-    session_window_set: Option<BTreeSet<(WindowId, bool)>>,
-    last_session_poll: Option<Instant>,
     /// Every layout geometry echo round: arming, judging, expiry, and the
     /// write generation counter live behind this ledger's interface (see
     /// echo/ledger.rs). The suppression round itself is a
@@ -247,28 +240,11 @@ where
     controls: StandInControlsState,
     /// The window-rule configuration this daemon started with.
     rule_set: RuleSet,
-    /// The configured Space Switch transition mode, passed to the platform at
-    /// every switch entry point.
-    space_switch_animation: SpaceSwitchAnimation,
-    /// The daemon's override slot for Space-switch hotkeys (latest target
-    /// wins, ADR-0039 third revision), shared with the tap callback and the
-    /// engine loop. Read-only here: the switch tail consults it to decide
-    /// whether a newer, different target is waiting, and skips the
-    /// layout/activation tail for a Space the user is already leaving. The
-    /// engine loop owns taking and clearing the slot.
-    pending_switch_slot: Option<Rc<RefCell<Option<KeyBinding>>>>,
-    /// The target of this process's own still-unconfirmed in-flight Space
-    /// transition, set when a switch's readback is cut short by a newer
-    /// request (ADR-0039 third revision). The next switch chains its gesture
-    /// steps from this target — the gesture transport is step-relative and
-    /// the live current Space still reads as the pre-transition value until
-    /// the transition lands. Consumed by the next `switch_space` call;
-    /// cleared when a switch confirms, fails after its full budget, or the
-    /// display is already confirmed at the target.
-    in_flight_switch_target: Option<SpaceId>,
-    /// The configured stretch duration in milliseconds, passed alongside the
-    /// mode for the `stretch` transport.
-    space_stretch_duration_ms: u32,
+    /// The Space Switch transport config, the daemon's override slot, and the
+    /// in-flight transition target (ADR-0039). [`space::sequencer::
+    /// SpaceSwitchSequencer`] owns every entry; adding switch state means
+    /// extending that struct, not this one.
+    space_switch: SpaceSwitchSequencer,
     /// System-tween permission for the direct-write path (ADR-0044 §5):
     /// `true` lets fitting layout targets write with animation intent and
     /// keeps Floating Move animated; `false` makes every direct write

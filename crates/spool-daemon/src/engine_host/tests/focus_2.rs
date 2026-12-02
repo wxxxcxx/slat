@@ -95,7 +95,7 @@ fn background_focus_adoption_ignores_suppressed_system_focus_until_the_pointer_m
         host.on_tick();
     }
     host.engine.set_focused_window(Some(WindowId(1)));
-    host.suppressed_system_focus = Some((WindowId(2), world.borrow().pointer));
+    host.focus_guard.suppressed_system_focus = Some((WindowId(2), world.borrow().pointer));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
@@ -118,7 +118,7 @@ fn background_focus_adoption_clears_suppression_when_a_new_focus_wins() {
         host.on_tick();
     }
     host.engine.set_focused_window(Some(WindowId(1)));
-    host.suppressed_system_focus = Some((WindowId(2), Point::new(50.0, 50.0)));
+    host.focus_guard.suppressed_system_focus = Some((WindowId(2), Point::new(50.0, 50.0)));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
@@ -128,7 +128,7 @@ fn background_focus_adoption_clears_suppression_when_a_new_focus_wins() {
 
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(
-        host.suppressed_system_focus, None,
+        host.focus_guard.suppressed_system_focus, None,
         "adopting a new focus fact must release the stale suppression"
     );
 }
@@ -322,7 +322,7 @@ fn ax_focus_in_a_visible_space_still_updates_focus_and_its_display() {
     assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
     assert_eq!(host.engine.focused_window_id(), Some(WindowId(2)));
     assert_eq!(
-        host.focus_display_id,
+        host.focus_guard.focus_display_id,
         Some(DisplayId("test".into())),
         "a visible-Space focus still records the display that shows it"
     );

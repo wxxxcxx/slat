@@ -304,18 +304,18 @@ where
         target_space: SpaceId,
         display: &DisplayInfo,
     ) -> Result<(), SpaceSwitchOutcome> {
-        let origin = self.in_flight_switch_target.take();
+        let origin = self.space_switch.in_flight_switch_target.take();
         match self.desktop.switch_space(
             target_space,
             &display.id,
-            self.space_switch_animation,
-            self.space_stretch_duration_ms,
+            self.space_switch.animation,
+            self.space_switch.stretch_duration_ms,
             origin,
         ) {
             SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
                 self.engine.ensure_space(target_space);
                 self.engine.switch_space(target_space);
-                self.focus_display_id = Some(display.id.clone());
+                self.focus_guard.focus_display_id = Some(display.id.clone());
                 let inventory = self.inventory_after_space_activation(target_space, display);
                 if !self.adopt_space_if_needed(target_space, display, &inventory) {
                     self.defer_reconcile_retry();
@@ -323,7 +323,7 @@ where
                 Ok(())
             }
             SpaceSwitchOutcome::Superseded => {
-                self.in_flight_switch_target = Some(target_space);
+                self.space_switch.in_flight_switch_target = Some(target_space);
                 Err(SpaceSwitchOutcome::Superseded)
             }
             outcome @ (SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed) => {

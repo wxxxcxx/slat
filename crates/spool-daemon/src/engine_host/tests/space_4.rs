@@ -140,7 +140,7 @@ fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_st
         assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
         assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
         assert_eq!(
-            host.focus_display_id,
+            host.focus_guard.focus_display_id,
             Some(world.borrow().displays[0].id.clone())
         );
     }

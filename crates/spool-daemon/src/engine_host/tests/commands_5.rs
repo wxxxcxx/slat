@@ -69,7 +69,10 @@ pub(crate) fn assert_tiled_window_on_display(
     expected_display: &DisplayId,
 ) {
     assert_eq!(host.engine.current_space(), Some(expected_space));
-    assert_eq!(host.focus_display_id.as_ref(), Some(expected_display));
+    assert_eq!(
+        host.focus_guard.focus_display_id.as_ref(),
+        Some(expected_display)
+    );
     assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(window_id));
     assert_eq!(world.borrow().spaces[&window_id], vec![expected_space]);
     assert!(

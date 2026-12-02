@@ -1,17 +1,5 @@
 use super::*;
 
-/// One pointer-Space episode of refused stand-in clicks for a window.
-#[derive(Debug, Clone)]
-pub(super) struct PointerSpaceRefusal {
-    /// The Visible Space under the pointer when the clicks happened.
-    pub(super) space: SpaceId,
-    /// How many clicks this episode absorbed.
-    pub(super) count: u32,
-    /// The most recent refusal reason, so the one aggregated line reports the
-    /// last observed membership rather than the first.
-    pub(super) reason: String,
-}
-
 impl<D, W, G> EngineHost<D, W, G>
 where
     D: super::EngineDesktop,
@@ -165,36 +153,19 @@ where
         space: SpaceId,
         reason: String,
     ) {
-        let same_episode = self
-            .pointer_space_refusals
-            .get(&window_id)
-            .is_some_and(|entry| entry.space == space);
-        if same_episode {
-            if let Some(entry) = self.pointer_space_refusals.get_mut(&window_id) {
-                entry.count += 1;
-                entry.reason = reason;
-            }
-            return;
+        if let Some((window_id, ended)) = self
+            .focus_guard
+            .note_pointer_space_refusal(window_id, space, reason)
+        {
+            self.report_pointer_space_refusal_episode(window_id, &ended);
         }
-        if let Some(previous) = self.pointer_space_refusals.remove(&window_id) {
-            self.report_pointer_space_refusal_episode(window_id, &previous);
-        }
-        self.pointer_space_refusals.insert(
-            window_id,
-            PointerSpaceRefusal {
-                space,
-                count: 1,
-                reason,
-            },
-        );
     }
 
     /// End every open episode and write its one aggregated line. Called when
     /// the user's Space changes and when the host stops; an episode also ends
     /// lazily when the same window is next refused in a different Space.
     pub(super) fn flush_pointer_space_refusals(&mut self) {
-        let ended = std::mem::take(&mut self.pointer_space_refusals);
-        for (window_id, entry) in ended {
+        for (window_id, entry) in self.focus_guard.drain_pointer_space_refusals() {
             self.report_pointer_space_refusal_episode(window_id, &entry);
         }
     }

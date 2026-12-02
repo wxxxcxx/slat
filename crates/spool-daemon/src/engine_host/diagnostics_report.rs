@@ -151,10 +151,10 @@ where
     pub(super) fn report_invisible_ax_focus(&mut self, focused_space: SpaceId) {
         let current_space = self.engine.current_space();
         let pair = (focused_space, current_space);
-        if self.last_reported_invisible_focus == Some(pair) {
+        if self.focus_guard.last_reported_invisible_focus == Some(pair) {
             return;
         }
-        self.last_reported_invisible_focus = Some(pair);
+        self.focus_guard.last_reported_invisible_focus = Some(pair);
         let mut fields = BTreeMap::new();
         fields.insert("focused_space".into(), focused_space.0.to_string());
         fields.insert(

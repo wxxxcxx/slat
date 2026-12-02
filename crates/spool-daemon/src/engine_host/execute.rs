@@ -266,11 +266,11 @@ where
         if self.engine.current_space() == Some(resolved.space)
             && resolved.display.current_space == Some(resolved.space)
         {
-            self.focus_display_id = Some(resolved.display.id.clone());
+            self.focus_guard.focus_display_id = Some(resolved.display.id.clone());
             // The display is confirmed at the target: nothing of ours is in
             // flight toward elsewhere, so no later switch may chain from a
             // stale in-flight origin.
-            self.in_flight_switch_target = None;
+            self.space_switch.in_flight_switch_target = None;
             return SpaceSwitchCommandOutcome::Noop;
         }
         if let Err(outcome) = self.switch_display_to_space(resolved.space, &resolved.display) {
@@ -295,7 +295,7 @@ where
         self.sync_standin_visibility_from_current_displays();
         match self.try_activate_focused_container(resolved.space, "space switch activation refused")
         {
-            Ok(true) => self.suppressed_system_focus = None,
+            Ok(true) => self.focus_guard.suppressed_system_focus = None,
             Ok(false) => {
                 let focused = self
                     .desktop
@@ -304,7 +304,8 @@ where
                     .flatten()
                     .map(|window| window.id());
                 let pointer = self.desktop.pointer_location().unwrap_or_default();
-                self.suppressed_system_focus = focused.map(|window_id| (window_id, pointer));
+                self.focus_guard.suppressed_system_focus =
+                    focused.map(|window_id| (window_id, pointer));
             }
             Err(()) => return SpaceSwitchCommandOutcome::SwitchedFocusFailed,
         }

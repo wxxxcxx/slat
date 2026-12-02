@@ -404,7 +404,7 @@ fn floating_focus_rejects_display_move_without_side_effects() {
     let chain_before = current_view(&host.engine).window_chain().clone();
     let profiles_before = host.engine.slot_profiles();
     let current_space_before = host.engine.current_space();
-    let focus_display_before = host.focus_display_id.clone();
+    let focus_display_before = host.focus_guard.focus_display_id.clone();
     let focus_owner_before = host.engine.focus_owner();
     let floating_order_before = current_view(&host.engine).floating_layer().order().to_vec();
 
@@ -437,7 +437,7 @@ fn floating_focus_rejects_display_move_without_side_effects() {
         display_spaces_before
     );
     assert_eq!(host.engine.current_space(), current_space_before);
-    assert_eq!(host.focus_display_id, focus_display_before);
+    assert_eq!(host.focus_guard.focus_display_id, focus_display_before);
     assert_eq!(host.engine.focus_owner(), focus_owner_before);
     assert_eq!(current_view(&host.engine).window_chain(), &chain_before);
     assert_eq!(host.engine.slot_profiles(), profiles_before);

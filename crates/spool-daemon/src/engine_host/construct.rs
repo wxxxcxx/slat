@@ -54,13 +54,8 @@ where
         }
         Self {
             engine: EngineState::with_slot_profiles(config, loaded.profiles),
-            focus_display_id: None,
-            suppressed_system_focus: None,
-            last_reported_invisible_focus: None,
-            pointer_space_refusals: BTreeMap::new(),
+            focus_guard: FocusGuard::default(),
             window_limits_availability_reported: false,
-            focus_read_retries: 0,
-            last_reported_focus_failure: None,
             desktop,
             writer,
             diagnostics,
@@ -93,8 +88,7 @@ where
             desktop_io_enabled: true,
             layout_deferred: false,
             floating_geometry_settling: false,
-            session_window_set: None,
-            last_session_poll: None,
+            session_poll: SessionPoll::default(),
             echo_ledger: EchoLedger::new(),
             appeared_write_confirmations: BTreeMap::new(),
             #[cfg(debug_assertions)]
@@ -107,10 +101,10 @@ where
             standin_space: StandInSpaceReconciler::default(),
             controls: StandInControlsState::new(controls_presentation),
             rule_set: RuleSet::default(),
-            space_switch_animation,
-            pending_switch_slot: None,
-            in_flight_switch_target: None,
-            space_stretch_duration_ms,
+            space_switch: SpaceSwitchSequencer::new(
+                space_switch_animation,
+                space_stretch_duration_ms,
+            ),
             window_frame_animation,
             rule_ledgers: RuleLedgers::new(),
         }
@@ -121,7 +115,7 @@ where
     /// waiting (ADR-0039 revision). Read-only: only the engine loop takes and
     /// clears the slot, immediately before dispatching it.
     pub(crate) fn set_pending_switch_slot(&mut self, slot: Rc<RefCell<Option<KeyBinding>>>) {
-        self.pending_switch_slot = Some(slot);
+        self.space_switch.pending_switch_slot = Some(slot);
     }
 
     /// Whether the override slot holds a switch request that resolves to a
@@ -142,7 +136,7 @@ where
         displays: &[DisplayInfo],
         focus_display_id: &DisplayId,
     ) -> bool {
-        let Some(slot) = &self.pending_switch_slot else {
+        let Some(slot) = &self.space_switch.pending_switch_slot else {
             return false;
         };
         let binding = slot.borrow();

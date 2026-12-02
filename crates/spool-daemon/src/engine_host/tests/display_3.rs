@@ -39,7 +39,7 @@ fn focus_display_same_display_noop_does_not_store_focus_display() {
         host.focus_display_target(spool_domain::DisplayTarget::Id(DisplayId("test".into()))),
         DisplayFocusOutcome::Noop
     );
-    assert_eq!(host.focus_display_id, None);
+    assert_eq!(host.focus_guard.focus_display_id, None);
     assert!(world.borrow().activated.is_empty());
 }
 
@@ -109,8 +109,8 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
             .into_iter()
             .map(|space| (space, host.engine.focus_owner_for_space(space)))
             .collect::<Vec<_>>();
-        let focus_display_id = host.focus_display_id.clone();
-        let suppressed_system_focus = host.suppressed_system_focus;
+        let focus_display_id = host.focus_guard.focus_display_id.clone();
+        let suppressed_system_focus = host.focus_guard.suppressed_system_focus;
         let pointer = world.borrow().pointer;
         let writes = world.borrow().writes;
         let activated = world.borrow().activated.clone();
@@ -136,8 +136,11 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
                 .collect::<Vec<_>>(),
             remembered_focus
         );
-        assert_eq!(host.focus_display_id, focus_display_id);
-        assert_eq!(host.suppressed_system_focus, suppressed_system_focus);
+        assert_eq!(host.focus_guard.focus_display_id, focus_display_id);
+        assert_eq!(
+            host.focus_guard.suppressed_system_focus,
+            suppressed_system_focus
+        );
         assert_eq!(world.borrow().pointer, pointer);
         assert_eq!(world.borrow().writes, writes);
         assert_eq!(world.borrow().activated, activated);

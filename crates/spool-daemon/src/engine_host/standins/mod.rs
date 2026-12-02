@@ -10,8 +10,10 @@ mod controls_dispatch;
 mod controls_menu;
 mod controls_press;
 mod floating;
+mod session_poll;
 mod space;
 mod space_rebuild;
 
 pub(super) use controls::{ControlGraceWriter, StandInControlsState};
+pub(in crate::engine_host) use session_poll::SessionPoll;
 pub(crate) use space::StandInSpaceReconciler;

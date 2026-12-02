@@ -46,7 +46,7 @@ where
             if let Err(outcome) = self.warp_pointer_to_display_center(&target_display) {
                 return outcome;
             }
-            self.focus_display_id = Some(target_display.id.clone());
+            self.focus_guard.focus_display_id = Some(target_display.id.clone());
             self.refresh_visible_split_handles();
             self.retain_managed_standins();
             self.sync_standin_visibility_from_current_displays();
@@ -106,7 +106,7 @@ where
             }
         }
         if activation_window.is_some() {
-            self.suppressed_system_focus = None;
+            self.focus_guard.suppressed_system_focus = None;
         } else {
             if let Err(outcome) = self.warp_pointer_to_display_center(&target_display) {
                 return outcome;
@@ -127,7 +127,7 @@ where
         if let Some(window_id) = activation_window {
             self.focus_window_in_current_space(window_id);
         }
-        self.focus_display_id = Some(target_display.id.clone());
+        self.focus_guard.focus_display_id = Some(target_display.id.clone());
         self.apply_layout_for(&target_display, spool_domain::PassOrigin::Background);
         self.refresh_visible_split_handles();
         self.retain_managed_standins();
@@ -160,7 +160,8 @@ where
             self.report_error("pointer move refused", error.to_string());
             return Err(DisplayFocusOutcome::Failed);
         }
-        self.suppressed_system_focus = previous_system_focus.map(|window_id| (window_id, center));
+        self.focus_guard.suppressed_system_focus =
+            previous_system_focus.map(|window_id| (window_id, center));
         Ok(())
     }
 
@@ -194,7 +195,7 @@ where
         spool_domain::focus_display(
             displays,
             focused_spaces.as_deref(),
-            self.focus_display_id.as_ref(),
+            self.focus_guard.focus_display_id.as_ref(),
         )
         .cloned()
     }

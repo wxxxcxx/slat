@@ -456,6 +456,18 @@ Spool 自己通过 settled layout、split-handle 的 interactive commit 或 Floa
 持有全部 **Layout Geometry Echo** 轮次的模块，也是判断一个几何事实是不是回声的唯一入口：布防（从写入、浮动移动或新窗口出现）、裁决（比对 WindowServer frame）、过期清理都在它里面。EngineHost 只把裁决结果上报诊断，不直接操作台账内部。
 _避免_：echo map、抑制表（把实现细节当名字）
 
+**FocusGuard（焦点守卫）**：
+daemon 会话内焦点伴随状态的唯一持有者：Focus Owner 的显示器、被抑制的系统焦点、每回合的不可读焦点重试记账（预算与去重）、pointer-Space 拒绝事件（episode 折叠）与不可见 Space 焦点诊断去重。诊断文案与上报仍由 EngineHost 写，台账只管记账与判定。
+_避免_：focus cache（这些是回合状态，不是缓存）、focus state machine（不是状态机，是逐回合的记账）
+
+**SpaceSwitchSequencer（Space 切换序列器）**：
+daemon 会话内 Space 切换伴随状态的唯一持有者（ADR-0039）：切换传输配置、与回调共享的 override slot、本进程尚未确认的在途切换目标。切换决策与平台写入留在调用方；序列器只存状态。
+_避免_：switch queue（slot 是 latest-wins 的单槽，不是队列）、animation state（animation 只是其中一项配置）
+
+**SessionPoll（会话轮询备忘）**：
+未观察应用的会话窗口集轮询的备忘：上次轮询时间与上次观察到的窗口集（ADR-0011 定的一秒节奏）。轮询本身——desktop 读与变化后的副作用——留在调用方；它只管节奏与变化检测。
+_避免_：session timer（节奏判定在这里，但定时器属于 Engine Loop）、window cache（观察集是变化检测基准，不是缓存）
+
 **Gate（闸门）**：
 "此刻不能跑对账"的开关，共两种：结算中（一次窗口写入正在等落地）与交互拖动中（Split Handle 或 Slot Drag）。
 闸门关闭时**脏标记必须保留**——Manual Reconcile 也不例外，等闸门打开后由下一趟 Engine Loop 的 Loop Boundary 看到它。

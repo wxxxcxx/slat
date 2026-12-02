@@ -38,7 +38,7 @@ fn membership_change_with_unreadable_focus_keeps_the_owner_and_schedules_one_ret
         "one failure episode reports one diagnostic"
     );
     assert_eq!(
-        host.focus_read_retries, 1,
+        host.focus_guard.focus_read_retries, 1,
         "the unreadable fact schedules exactly one bounded retry"
     );
     assert_eq!(

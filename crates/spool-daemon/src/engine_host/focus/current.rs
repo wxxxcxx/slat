@@ -27,12 +27,12 @@ where
         // Chain from any unconfirmed in-flight transition, exactly like the
         // command path; the restore does not track a new in-flight target —
         // the follow failure that called it already owns the diagnosis.
-        let origin = self.in_flight_switch_target.take();
+        let origin = self.space_switch.in_flight_switch_target.take();
         match self.desktop.switch_space(
             source_space,
             &source_display.id,
-            self.space_switch_animation,
-            self.space_stretch_duration_ms,
+            self.space_switch.animation,
+            self.space_switch.stretch_duration_ms,
             origin,
         ) {
             // A `Superseded` restore readback means a newer switch request
@@ -123,7 +123,9 @@ where
             self.present_backdrop();
             return;
         }
-        if let Some((suppressed_window, suppressed_pointer)) = self.suppressed_system_focus {
+        if let Some((suppressed_window, suppressed_pointer)) =
+            self.focus_guard.suppressed_system_focus
+        {
             let pointer_unchanged = self
                 .desktop
                 .pointer_location()
@@ -131,6 +133,7 @@ where
             if suppressed_window == focused.id() && pointer_unchanged {
                 if let Ok(displays) = self.desktop.displays()
                     && let Some(space) = self
+                        .focus_guard
                         .focus_display_id
                         .as_ref()
                         .and_then(|id| displays.iter().find(|display| &display.id == id))
@@ -147,7 +150,7 @@ where
                 return;
             }
         }
-        self.suppressed_system_focus = None;
+        self.focus_guard.suppressed_system_focus = None;
         let floating_focused = self
             .engine
             .current_space_view()
@@ -196,7 +199,7 @@ where
                     .is_some_and(|focused_space| focused_space == space)
             })
         {
-            self.focus_display_id = Some(display.id.clone());
+            self.focus_guard.focus_display_id = Some(display.id.clone());
         }
         if self.engine.current_space() != Some(space) {
             self.engine.ensure_space(space);
@@ -209,8 +212,7 @@ where
 
     /// A readable focus fact ends the retry episode and re-arms its diagnostic.
     fn focus_fact_read_succeeded(&mut self) {
-        self.focus_read_retries = 0;
-        self.last_reported_focus_failure = None;
+        self.focus_guard.note_focus_fact_read();
     }
 
     /// The system focused window could not be read.
@@ -223,17 +225,14 @@ where
     /// for a fresh snapshot generation through the engine loop's existing gate,
     /// so this is not a timer and cannot spin on a dead read.
     fn retry_unreadable_focus(&mut self, error: spool_domain::ReadError) {
-        let reason = error.to_string();
-        if self.last_reported_focus_failure.as_deref() != Some(reason.as_str()) {
-            self.last_reported_focus_failure = Some(reason.clone());
+        let outcome = self.focus_guard.note_focus_fact_unreadable(&error);
+        if let Some(reason) = outcome.report {
             self.report_error(FOCUS_UNREADABLE_MESSAGE, reason);
         }
-        if self.focus_read_retries >= FOCUS_READ_RETRY_LIMIT {
-            return;
+        if outcome.schedule_retry {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::FocusUnreadable);
         }
-        self.focus_read_retries += 1;
-        self.scheduler
-            .mark_dirty(spool_domain::DirtyReason::FocusUnreadable);
     }
 
     pub(in crate::engine_host) fn try_activate_focused_container(

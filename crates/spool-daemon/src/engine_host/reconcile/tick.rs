@@ -132,7 +132,8 @@ where
             self.present_backdrop();
             return;
         }
-        if let Some((suppressed_window, suppressed_pointer)) = self.suppressed_system_focus
+        if let Some((suppressed_window, suppressed_pointer)) =
+            self.focus_guard.suppressed_system_focus
             && suppressed_window == focused.id()
             && self
                 .desktop
@@ -144,7 +145,7 @@ where
             self.present_backdrop();
             return;
         }
-        self.suppressed_system_focus = None;
+        self.focus_guard.suppressed_system_focus = None;
         let floating_focused = self
             .engine
             .current_space_view()
@@ -197,7 +198,7 @@ where
                     .is_some_and(|focused_space| focused_space == space)
             })
         {
-            self.focus_display_id = Some(display.id.clone());
+            self.focus_guard.focus_display_id = Some(display.id.clone());
         }
         if self.engine.current_space() != Some(space) {
             self.engine.ensure_space(space);
