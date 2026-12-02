@@ -77,7 +77,7 @@ fn settled_layout_writes_suppress_their_own_geometry_echo() {
 fn a_geometry_echo_expectation_expires_with_the_burst_window() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let from = Rect::new(0.0, 0.0, 100.0, 100.0);
     let to = Rect::new(20.0, 0.0, 100.0, 100.0);
@@ -85,9 +85,8 @@ fn a_geometry_echo_expectation_expires_with_the_burst_window() {
         .borrow_mut()
         .window_server_frames
         .insert(WindowId(1), to);
-    host.layout_geometry_echoes.insert(
-        WindowId(1),
-        LayoutGeometryEcho::for_transition(
+    assert!(
+        host.echo_ledger.arm_round(
             std::time::Instant::now(),
             WindowId(1),
             1,
@@ -96,8 +95,8 @@ fn a_geometry_echo_expectation_expires_with_the_burst_window() {
                 to,
                 kind: spool_domain::TransitionKind::Instant,
             },
-        )
-        .expect("a move arms a move echo"),
+        ),
+        "a move arms a move echo"
     );
 
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
@@ -125,18 +124,20 @@ pub(crate) fn absorbed_echo_diagnostics(
         .collect()
 }
 
-pub(crate) fn move_and_resize_echo() -> LayoutGeometryEcho {
-    LayoutGeometryEcho::for_transition(
-        Instant::now(),
-        WindowId(1),
-        1,
-        spool_domain::FrameTransition {
-            from: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
-            to: Rect::new(20.0, 0.0, 140.0, 100.0),
-            kind: spool_domain::TransitionKind::Instant,
-        },
-    )
-    .expect("a move and a resize arm both echo kinds")
+pub(crate) fn arm_move_and_resize_echo(ledger: &mut EchoLedger) {
+    assert!(
+        ledger.arm_round(
+            Instant::now(),
+            WindowId(1),
+            1,
+            spool_domain::FrameTransition {
+                from: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
+                to: Rect::new(20.0, 0.0, 140.0, 100.0),
+                kind: spool_domain::TransitionKind::Instant,
+            },
+        ),
+        "a move and a resize arm both echo kinds"
+    );
 }
 
 #[test]
@@ -293,7 +294,7 @@ fn a_tiled_write_arms_only_the_instant_echo_burst() {
     let (mut host, world, _) = host_with_state();
     host.start();
     assert!(host.window_frame_animation);
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let display = host.target_display().expect("a target display");
     let screen = display.visible_frame;
@@ -313,8 +314,8 @@ fn a_tiled_write_arms_only_the_instant_echo_burst() {
     ));
 
     let echo = host
-        .layout_geometry_echoes
-        .get(&WindowId(1))
+        .echo_ledger
+        .round_state(WindowId(1))
         .copied()
         .expect("a tiled write arms an echo round");
     assert!(
@@ -336,7 +337,7 @@ fn a_tiled_write_arms_only_the_instant_echo_burst() {
 fn an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let before = diagnostics.0.borrow().len();
     // The round's expected frame, reported by the WindowServer, so the frame
@@ -346,8 +347,7 @@ fn an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round() {
         .window_server_frames
         .insert(WindowId(1), Rect::new(20.0, 0.0, 140.0, 100.0));
 
-    host.layout_geometry_echoes
-        .insert(WindowId(1), move_and_resize_echo());
+    arm_move_and_resize_echo(&mut host.echo_ledger);
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
     host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
     host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
@@ -380,8 +380,7 @@ fn an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round() {
 
     // A later layout write re-arms the same window with a new round, which
     // gets its own line instead of staying silent for the rest of the epoch.
-    host.layout_geometry_echoes
-        .insert(WindowId(1), move_and_resize_echo());
+    arm_move_and_resize_echo(&mut host.echo_ledger);
     host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
     let both_rounds = absorbed_echo_diagnostics(&diagnostics, before);
     assert_eq!(both_rounds.len(), 2);
@@ -395,13 +394,12 @@ fn an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round() {
 fn facts_that_are_not_absorbed_leave_no_echo_diagnostic() {
     let (mut host, _world, diagnostics) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let before = diagnostics.0.borrow().len();
 
-    host.layout_geometry_echoes.insert(
-        WindowId(1),
-        LayoutGeometryEcho::for_transition(
+    assert!(
+        host.echo_ledger.arm_round(
             Instant::now(),
             WindowId(1),
             1,
@@ -410,8 +408,8 @@ fn facts_that_are_not_absorbed_leave_no_echo_diagnostic() {
                 to: Rect::new(20.0, 0.0, 100.0, 100.0),
                 kind: spool_domain::TransitionKind::Instant,
             },
-        )
-        .expect("a move arms a move echo"),
+        ),
+        "a move arms a move echo"
     );
 
     // A different fact kind is never absorbed.
@@ -428,8 +426,7 @@ fn facts_that_are_not_absorbed_leave_no_echo_diagnostic() {
     );
 
     // An expired round absorbs nothing, so it leaves no line either.
-    host.layout_geometry_echoes
-        .insert(WindowId(1), move_and_resize_echo());
+    arm_move_and_resize_echo(&mut host.echo_ledger);
     std::thread::sleep(LAYOUT_GEOMETRY_ECHO_BURST + Duration::from_millis(1));
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
     assert_eq!(

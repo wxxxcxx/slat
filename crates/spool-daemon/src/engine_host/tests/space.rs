@@ -105,7 +105,7 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
 fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.engine.set_focused_window(Some(WindowId(1)));

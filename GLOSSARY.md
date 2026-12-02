@@ -448,6 +448,10 @@ _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗
 **Layout Geometry Echo（布局几何回声）**：
 Spool 自己通过 settled layout、split-handle 的 interactive commit 或 Floating Move 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；只有在窗口、事实类型、短时窗以及**写入的期望 frame** 都匹配时才被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。比对的是 WindowServer frame 而不是 AX 回显；frame 与期望不一致说明应用没照办或用户改了窗口，按真实变化置脏。证据缺失或读不到时保守吸收，并在诊断里标明证据状态。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
 
+**EchoLedger（回声台账）**：
+持有全部 **Layout Geometry Echo** 轮次的模块，也是判断一个几何事实是不是回声的唯一入口：布防（从写入、浮动移动或新窗口出现）、裁决（比对 WindowServer frame）、过期清理都在它里面。EngineHost 只把裁决结果上报诊断，不直接操作台账内部。
+_避免_：echo map、抑制表（把实现细节当名字）
+
 **Gate（闸门）**：
 "此刻不能跑对账"的开关，共两种：结算中（一次窗口写入正在等落地）与交互拖动中（Split Handle 或 Slot Drag）。
 闸门关闭时**脏标记必须保留**——Manual Reconcile 也不例外，等闸门打开后由下一趟 Engine Loop 的 Loop Boundary 看到它。

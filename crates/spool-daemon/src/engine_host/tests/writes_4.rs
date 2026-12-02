@@ -15,7 +15,7 @@ pub(crate) mod window_gone_direct_write {
     fn a_tween_echo_absorbs_a_mid_flight_frame_and_expires_into_a_real_change() {
         let (mut host, world, diagnostics) = host_with_state();
         host.start();
-        host.layout_geometry_echoes.clear();
+        host.echo_ledger.clear();
         let _ = host.scheduler.take_for_tick();
         let from = Rect::new(0.0, 0.0, 100.0, 100.0);
         let to = Rect::new(20.0, 0.0, 100.0, 100.0);
@@ -25,9 +25,8 @@ pub(crate) mod window_gone_direct_write {
             .borrow_mut()
             .window_server_frames
             .insert(WindowId(1), Rect::new(12.0, 0.0, 100.0, 100.0));
-        host.layout_geometry_echoes.insert(
-            WindowId(1),
-            LayoutGeometryEcho::for_tween_transition(
+        assert!(
+            host.echo_ledger.arm_round(
                 Instant::now(),
                 WindowId(1),
                 1,
@@ -36,8 +35,8 @@ pub(crate) mod window_gone_direct_write {
                     to,
                     kind: spool_domain::TransitionKind::Animated,
                 },
-            )
-            .expect("a move arms a tween echo"),
+            ),
+            "a move arms a tween echo"
         );
 
         host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
@@ -52,7 +51,11 @@ pub(crate) mod window_gone_direct_write {
             Some("tween-in-flight"),
             "the diagnostic says the tween is in flight, not that frames matched"
         );
-        let echo = host.layout_geometry_echoes[&WindowId(1)];
+        let echo = host
+            .echo_ledger
+            .round_state(WindowId(1))
+            .copied()
+            .expect("the absorbed round stays armed");
         let remaining = echo.suppress_until.duration_since(Instant::now());
         assert!(
             remaining >= Duration::from_millis(300),
@@ -94,7 +97,7 @@ pub(crate) mod window_gone_direct_write {
         }
         let _ = host.scheduler.take_for_tick();
         writer.writes().borrow_mut().clear();
-        host.layout_geometry_echoes.clear();
+        host.echo_ledger.clear();
 
         // The removal: window 2 vanishes; the survivors refill the freed
         // space. With equal slots both remaining windows re-slot, and both
@@ -135,7 +138,10 @@ pub(crate) mod window_gone_direct_write {
                 .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
             "zero park: the refill is the direct-write path (ADR-0044 §1)"
         );
-        let echo = &host.layout_geometry_echoes[&WindowId(3)];
+        let echo = host
+            .echo_ledger
+            .round_state(WindowId(3))
+            .expect("the write armed an echo round");
         assert!(
             echo.exempt_tween,
             "the animation-intent write arms the tween exemption, not the burst"
@@ -146,7 +152,7 @@ pub(crate) mod window_gone_direct_write {
             "the exemption covers the tween's measured bound: {remaining:?}"
         );
         assert!(
-            !host.layout_geometry_echoes.contains_key(&WindowId(1)),
+            host.echo_ledger.round_state(WindowId(1)).is_none(),
             "an untouched survivor arms no echo"
         );
 
@@ -198,7 +204,7 @@ pub(crate) mod window_gone_direct_write {
         }
         let _ = host.scheduler.take_for_tick();
         writer.writes().borrow_mut().clear();
-        host.layout_geometry_echoes.clear();
+        host.echo_ledger.clear();
 
         desktop
             .state()
@@ -228,7 +234,10 @@ pub(crate) mod window_gone_direct_write {
             vec![WindowId(3)],
             "the instant strategy writes the survivor once, with no tween"
         );
-        let echo = &host.layout_geometry_echoes[&WindowId(3)];
+        let echo = host
+            .echo_ledger
+            .round_state(WindowId(3))
+            .expect("the write armed an echo round");
         assert!(
             !echo.exempt_tween,
             "an instant write arms the landing burst, not the tween exemption"
@@ -264,7 +273,7 @@ pub(crate) mod window_gone_direct_write {
         }
         let _ = host.scheduler.take_for_tick();
         writer.writes().borrow_mut().clear();
-        host.layout_geometry_echoes.clear();
+        host.echo_ledger.clear();
 
         desktop
             .state()
@@ -294,7 +303,10 @@ pub(crate) mod window_gone_direct_write {
             vec![WindowId(3)],
             "the switch off makes the refill an instant write"
         );
-        let echo = &host.layout_geometry_echoes[&WindowId(3)];
+        let echo = host
+            .echo_ledger
+            .round_state(WindowId(3))
+            .expect("the write armed an echo round");
         assert!(
             !echo.exempt_tween,
             "an instant write arms the landing burst, not the tween exemption"

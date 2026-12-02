@@ -154,7 +154,12 @@ where
                 .place_for_pid(confirmation.pid, window_id, confirmation.target, false)
             {
                 Ok(()) => {
-                    self.arm_appeared_window_echo(window_id, Some(observed), confirmation.target);
+                    self.echo_ledger.arm_appeared_window(
+                        std::time::Instant::now(),
+                        window_id,
+                        Some(observed),
+                        confirmation.target,
+                    );
                     let mut fields = BTreeMap::new();
                     fields.insert("window".into(), window_id.0.to_string());
                     fields.insert(

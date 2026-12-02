@@ -4,7 +4,7 @@ use super::*;
 fn maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visible() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     host.engine.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -161,7 +161,7 @@ fn maximize_does_not_park_a_new_window_that_belongs_to_an_invisible_known_space(
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     host.engine.ensure_space(SpaceId(8));
     host.engine.set_focused_window(Some(WindowId(1)));
@@ -229,7 +229,7 @@ fn maximize_does_not_park_a_new_window_that_belongs_to_an_invisible_known_space(
 fn maximize_retries_a_refused_new_window_park_without_reading_back() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     host.engine.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -313,7 +313,7 @@ fn maximize_retries_a_refused_new_window_park_without_reading_back() {
 fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_dialog() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     host.engine.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));

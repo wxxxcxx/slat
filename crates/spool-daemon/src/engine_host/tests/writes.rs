@@ -145,7 +145,10 @@ fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass()
         "no stand-in covers the survivor"
     );
     assert!(
-        host.layout_geometry_echoes[&WindowId(2)].exempt_tween,
+        host.echo_ledger
+            .round_state(WindowId(2))
+            .expect("the write armed an echo round")
+            .exempt_tween,
         "the animation-intent write arms the tween exemption"
     );
 }

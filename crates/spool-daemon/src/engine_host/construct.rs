@@ -95,9 +95,8 @@ where
             floating_geometry_settling: false,
             session_window_set: None,
             last_session_poll: None,
-            layout_geometry_echoes: BTreeMap::new(),
+            echo_ledger: EchoLedger::new(),
             appeared_write_confirmations: BTreeMap::new(),
-            layout_echo_generation: 0,
             #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,

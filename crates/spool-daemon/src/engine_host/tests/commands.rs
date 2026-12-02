@@ -98,8 +98,8 @@ fn a_layout_pass_without_a_current_space_still_runs_its_post_pass_tail() {
         "the Owned Space's windows are laid out despite no current Space"
     );
     assert!(
-        host.layout_geometry_echoes.contains_key(&WindowId(1))
-            && host.layout_geometry_echoes.contains_key(&WindowId(2)),
+        host.echo_ledger.round_state(WindowId(1)).is_some()
+            && host.echo_ledger.round_state(WindowId(2)).is_some(),
         "the post-pass tail arms the write echoes on the empty-report path"
     );
 

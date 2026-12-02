@@ -8,8 +8,7 @@ where
 {
     pub(crate) fn on_tick(&mut self) {
         let now = std::time::Instant::now();
-        self.layout_geometry_echoes
-            .retain(|_, echo| now <= echo.suppress_until);
+        self.echo_ledger.retain_expired(now);
         // AppKit completion callbacks land on the main run loop between
         // engine iterations; their mailbox is drained on the same boundary
         // (ADR-0014): landings serialize by completion order, and no tick

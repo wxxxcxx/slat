@@ -1,5 +1,9 @@
 use super::*;
 
+mod ledger;
+
+pub(super) use ledger::{EchoLedger, EchoVerdict};
+
 pub(super) const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy)]
@@ -175,44 +179,6 @@ impl LayoutGeometryEcho {
             expected_frame: Some(expected),
             diagnosed: false,
             exempt_tween: false,
-        }
-    }
-}
-
-impl<D, W, G> EngineHost<D, W, G>
-where
-    D: super::EngineDesktop,
-    W: WindowWriting,
-    G: DiagnosticsReporting,
-{
-    pub(super) fn next_layout_echo_generation(&mut self) -> u64 {
-        self.layout_echo_generation = self.layout_echo_generation.wrapping_add(1);
-        self.layout_echo_generation
-    }
-
-    /// Arm the echo rounds for one pass's real writes: one (window, asked
-    /// frame) pair per written window, in report order. Callers that read a
-    /// `LayoutPassReport` filter its `Written` rows; the landing drain hands
-    /// the pairs its writes asked for directly.
-    pub(super) fn arm_layout_echoes(
-        &mut self,
-        writes: &[(WindowId, spool_domain::FrameTransition)],
-    ) {
-        let now = Instant::now();
-        for (window_id, transition) in writes {
-            let generation = self.next_layout_echo_generation();
-            // An animation-intent write (ticket 02, ADR-0044 §4) arms the
-            // tween exemption instead of the landing burst: the application
-            // tweens the frame over the measured bound, so expected facts are
-            // absorbed without frame judgment until the window expires.
-            let echo = if transition.kind == spool_domain::TransitionKind::Animated {
-                LayoutGeometryEcho::for_tween_transition(now, *window_id, generation, *transition)
-            } else {
-                LayoutGeometryEcho::for_transition(now, *window_id, generation, *transition)
-            };
-            if let Some(echo) = echo {
-                self.layout_geometry_echoes.insert(*window_id, echo);
-            }
         }
     }
 }

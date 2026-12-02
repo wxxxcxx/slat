@@ -148,11 +148,8 @@ where
             self.report_window_error("floating move write refused", window_id, error.to_string());
             return FloatingMoveOutcome::Refused;
         }
-        let generation = self.next_layout_echo_generation();
-        self.layout_geometry_echoes.insert(
-            window_id,
-            LayoutGeometryEcho::for_floating_move(Instant::now(), window_id, generation, requested),
-        );
+        self.echo_ledger
+            .arm_floating_move(Instant::now(), window_id, requested);
         let observed = match observed {
             FloatingMoveObservation::Observed(observed) => observed,
             FloatingMoveObservation::Unchanged => return FloatingMoveOutcome::Refused,

@@ -73,7 +73,10 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
         "no stand-in covers the survivor"
     );
     assert!(
-        host.layout_geometry_echoes[&WindowId(2)].exempt_tween,
+        host.echo_ledger
+            .round_state(WindowId(2))
+            .expect("the write armed an echo round")
+            .exempt_tween,
         "the animation-intent write arms the tween exemption"
     );
 }
@@ -165,7 +168,10 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
         "no stand-in covers window 3"
     );
     assert!(
-        host.layout_geometry_echoes[&WindowId(3)].exempt_tween,
+        host.echo_ledger
+            .round_state(WindowId(3))
+            .expect("the write armed an echo round")
+            .exempt_tween,
         "the animation-intent write arms the tween exemption"
     );
 }
@@ -280,7 +286,10 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         "the survivor is never covered by a stand-in"
     );
     assert!(
-        host.layout_geometry_echoes[&WindowId(2)].exempt_tween,
+        host.echo_ledger
+            .round_state(WindowId(2))
+            .expect("the write armed an echo round")
+            .exempt_tween,
         "the fresh animation-intent write re-arms the tween exemption"
     );
 }

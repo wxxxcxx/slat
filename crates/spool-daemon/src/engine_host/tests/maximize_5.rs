@@ -229,7 +229,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
 fn refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.engine.set_focused_window(Some(WindowId(1)));
@@ -337,7 +337,7 @@ fn display_change_ends_maximize_in_every_space_not_only_the_current_one() {
 fn display_change_without_a_maximize_does_not_cancel_one_entered_later() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
 
     // A topology change while nothing is maximizing leaves no lifecycle work
@@ -374,7 +374,7 @@ fn display_change_without_a_maximize_does_not_cancel_one_entered_later() {
 fn display_change_exit_does_not_touch_a_maximize_entered_after_it() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.engine.set_focused_window(Some(WindowId(1)));

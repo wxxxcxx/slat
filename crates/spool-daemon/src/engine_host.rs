@@ -43,7 +43,9 @@ use diagnostics_report::{FOCUS_UNREADABLE_MESSAGE, WINDOW_LIMITS_UNAVAILABLE_MES
 use drag_gate::{DragGateProducer, DragGateProducers, NativePress};
 #[cfg(test)]
 use echo::LAYOUT_GEOMETRY_ECHO_BURST;
+#[cfg(test)]
 use echo::{EchoDecision, LayoutGeometryEcho};
+use echo::{EchoLedger, EchoVerdict};
 use execute::ActivationSpaceOrigin;
 pub(crate) use execute::DirectionalHotkeyOutcome;
 use maximize::{MaximizeExitAttempt, MaximizeExitTriggers};
@@ -220,12 +222,12 @@ where
     floating_geometry_settling: bool,
     session_window_set: Option<BTreeSet<(WindowId, bool)>>,
     last_session_poll: Option<Instant>,
-    layout_geometry_echoes: BTreeMap<WindowId, LayoutGeometryEcho>,
+    /// Every layout geometry echo round: arming, judging, expiry, and the
+    /// write generation counter live behind this ledger's interface (see
+    /// echo/ledger.rs). The suppression round itself is a
+    /// `LayoutGeometryEcho`.
+    echo_ledger: EchoLedger,
     appeared_write_confirmations: BTreeMap<WindowId, AppearedWriteConfirmation>,
-    /// Source of the write generation stamped on each echo round. It names the
-    /// write whose echo a diagnostic compared, so a window written several
-    /// times in one Loop stays traceable across rounds.
-    layout_echo_generation: u64,
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,

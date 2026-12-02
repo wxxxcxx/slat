@@ -156,7 +156,8 @@ where
             .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
             .map(|result| (result.window_id, result.transition))
             .collect::<Vec<_>>();
-        self.arm_layout_echoes(&writes);
+        self.echo_ledger
+            .arm_pass_writes(std::time::Instant::now(), &writes);
         // No wait for a new AX generation: the plan already resolved every
         // frame, and WindowServer bounds prove the visible ones landed.
         self.verify_maximize_exit_layout(&placements, &display);

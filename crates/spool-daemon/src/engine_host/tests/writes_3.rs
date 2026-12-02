@@ -7,14 +7,13 @@ use super::*;
 fn an_echo_whose_window_server_frame_matches_the_write_is_absorbed() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let before = diagnostics.0.borrow().len();
 
     let expected = Rect::new(20.0, 0.0, 140.0, 100.0);
-    host.layout_geometry_echoes.insert(
-        WindowId(1),
-        LayoutGeometryEcho::for_transition(
+    assert!(
+        host.echo_ledger.arm_round(
             Instant::now(),
             WindowId(1),
             7,
@@ -23,8 +22,8 @@ fn an_echo_whose_window_server_frame_matches_the_write_is_absorbed() {
                 to: expected,
                 kind: spool_domain::TransitionKind::Instant,
             },
-        )
-        .expect("a move arms a move echo"),
+        ),
+        "a move arms a move echo"
     );
     // Within `rectangles_within_tolerance`: 1pt per origin coordinate and 2pt
     // per size dimension.
@@ -61,13 +60,12 @@ fn an_echo_whose_window_server_frame_matches_the_write_is_absorbed() {
 fn an_echo_whose_window_server_frame_contradicts_the_write_is_a_real_change() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let before = diagnostics.0.borrow().len();
 
-    host.layout_geometry_echoes.insert(
-        WindowId(1),
-        LayoutGeometryEcho::for_transition(
+    assert!(
+        host.echo_ledger.arm_round(
             Instant::now(),
             WindowId(1),
             9,
@@ -76,8 +74,8 @@ fn an_echo_whose_window_server_frame_contradicts_the_write_is_a_real_change() {
                 to: Rect::new(20.0, 0.0, 140.0, 100.0),
                 kind: spool_domain::TransitionKind::Instant,
             },
-        )
-        .expect("a move arms a move echo"),
+        ),
+        "a move arms a move echo"
     );
     world
         .borrow_mut()
@@ -115,7 +113,7 @@ fn an_echo_whose_window_server_frame_contradicts_the_write_is_a_real_change() {
         Some("90.0,0.0 140.0x100.0")
     );
     assert!(
-        !host.layout_geometry_echoes.contains_key(&WindowId(1)),
+        host.echo_ledger.round_state(WindowId(1)).is_none(),
         "the contradicted round is done; later facts need a new write"
     );
 }
@@ -127,15 +125,14 @@ fn an_echo_whose_window_server_frame_contradicts_the_write_is_a_real_change() {
 fn a_geometry_fact_outside_the_echo_round_is_untouched() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let before = diagnostics.0.borrow().len();
     world
         .borrow_mut()
         .window_server_frames
         .insert(WindowId(1), Rect::new(20.0, 0.0, 140.0, 100.0));
-    host.layout_geometry_echoes
-        .insert(WindowId(1), move_and_resize_echo());
+    arm_move_and_resize_echo(&mut host.echo_ledger);
 
     host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
     assert!(
@@ -149,7 +146,7 @@ fn a_geometry_fact_outside_the_echo_round_is_untouched() {
         "the outside fact leaves no absorption line"
     );
     assert!(
-        host.layout_geometry_echoes.contains_key(&WindowId(1)),
+        host.echo_ledger.round_state(WindowId(1)).is_some(),
         "another window's fact must not disarm this round"
     );
 }
@@ -160,23 +157,20 @@ fn a_geometry_fact_outside_the_echo_round_is_untouched() {
 fn an_echo_without_a_recorded_expectation_is_absorbed_with_a_diagnostic() {
     let (mut host, _world, diagnostics) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let before = diagnostics.0.borrow().len();
 
-    host.layout_geometry_echoes.insert(
-        WindowId(1),
-        LayoutGeometryEcho {
-            suppress_until: Instant::now() + LAYOUT_GEOMETRY_ECHO_BURST,
-            window: WindowId(1),
-            generation: 3,
-            expects_moved: true,
-            expects_resized: true,
-            expected_frame: None,
-            diagnosed: false,
-            exempt_tween: false,
-        },
-    );
+    host.echo_ledger.insert_round(LayoutGeometryEcho {
+        suppress_until: Instant::now() + LAYOUT_GEOMETRY_ECHO_BURST,
+        window: WindowId(1),
+        generation: 3,
+        expects_moved: true,
+        expects_resized: true,
+        expected_frame: None,
+        diagnosed: false,
+        exempt_tween: false,
+    });
 
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
     assert!(
@@ -197,7 +191,7 @@ fn an_echo_without_a_recorded_expectation_is_absorbed_with_a_diagnostic() {
 fn an_echo_with_an_unreadable_window_server_frame_is_absorbed_with_a_diagnostic() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let before = diagnostics.0.borrow().len();
 
@@ -206,8 +200,7 @@ fn an_echo_with_an_unreadable_window_server_frame_is_absorbed_with_a_diagnostic(
     world.borrow_mut().window_server_frames.remove(&WindowId(1));
     world.borrow_mut().frames.remove(&WindowId(1));
 
-    host.layout_geometry_echoes
-        .insert(WindowId(1), move_and_resize_echo());
+    arm_move_and_resize_echo(&mut host.echo_ledger);
 
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
     assert!(

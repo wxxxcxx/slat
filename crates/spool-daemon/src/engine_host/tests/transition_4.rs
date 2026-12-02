@@ -245,7 +245,10 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
         "the corrected window's live frame is the target"
     );
     assert!(
-        host.layout_geometry_echoes[&WindowId(1)].exempt_tween,
+        host.echo_ledger
+            .round_state(WindowId(1))
+            .expect("the write armed an echo round")
+            .exempt_tween,
         "the animation-intent write arms the tween exemption"
     );
     assert!(
@@ -389,7 +392,10 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
     let live = desktop_state.borrow().windows[0].frame.unwrap();
     assert_eq!(live, target, "the reflow lands the new slot");
     assert!(
-        host.layout_geometry_echoes[&WindowId(1)].exempt_tween,
+        host.echo_ledger
+            .round_state(WindowId(1))
+            .expect("the write armed an echo round")
+            .exempt_tween,
         "the animation-intent write arms the tween exemption"
     );
     assert!(
@@ -468,7 +474,10 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
         "no stand-in covers the survivor"
     );
     assert!(
-        host.layout_geometry_echoes[&WindowId(2)].exempt_tween,
+        host.echo_ledger
+            .round_state(WindowId(2))
+            .expect("the write armed an echo round")
+            .exempt_tween,
         "the animation-intent write arms the tween exemption"
     );
 }

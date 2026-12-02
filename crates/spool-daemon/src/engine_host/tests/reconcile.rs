@@ -138,7 +138,10 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
         standins.presentations.borrow()
     );
     assert!(
-        host.layout_geometry_echoes[&WindowId(2)].exempt_tween,
+        host.echo_ledger
+            .round_state(WindowId(2))
+            .expect("the write armed an echo round")
+            .exempt_tween,
         "the animation-intent write arms the tween exemption"
     );
 }

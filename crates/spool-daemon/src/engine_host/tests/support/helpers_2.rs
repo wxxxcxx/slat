@@ -57,7 +57,7 @@ pub(crate) fn absorb_settled_layout_echoes(
             host.on_window_fact(WindowFactChange::Resized(*window_id));
         }
     }
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
 }
 
 /// Run one instant-presentation settled pass over the current (or named)

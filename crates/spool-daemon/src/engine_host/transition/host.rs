@@ -60,7 +60,8 @@ where
             .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
             .map(|result| (result.window_id, result.transition))
             .collect::<Vec<_>>();
-        self.arm_layout_echoes(&writes);
+        self.echo_ledger
+            .arm_pass_writes(std::time::Instant::now(), &writes);
     }
 
     /// The loop-boundary drain (ADR-0044 §2/§3): tiling-off cancel, the
@@ -148,7 +149,8 @@ where
                     )
                 })
                 .collect::<Vec<_>>();
-            self.arm_layout_echoes(&writes);
+            self.echo_ledger
+                .arm_pass_writes(std::time::Instant::now(), &writes);
             self.report_transition_diagnostic(
                 "layout transitions landed",
                 landed.iter().map(|(window_id, _)| *window_id).collect(),

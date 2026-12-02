@@ -100,7 +100,7 @@ fn a_vanished_space_keeps_its_known_state_and_index_switches_diagnose_the_focus_
 fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.layout_geometry_echoes.clear();
+    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.engine.set_focused_window(Some(WindowId(1)));

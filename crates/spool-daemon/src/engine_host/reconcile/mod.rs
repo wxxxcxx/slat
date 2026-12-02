@@ -3,9 +3,9 @@ use super::EngineDesktop;
 use super::{APPEARED_WRITE_CONFIRM_DELAY, ParkedRescue, describe_rect, frames_close};
 use super::{EngineHost, MaximizeExitAttempt};
 use spool_domain::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, FrameTransition,
-    ManualReconcileOutcome, PauseReason, PlannedWindowWrite, SpaceId, SystemEvent, TransitionKind,
-    WindowClass, WindowFactChange, WindowId, WindowWriteError, WindowWriting,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, ManualReconcileOutcome,
+    PauseReason, PlannedWindowWrite, SpaceId, SystemEvent, WindowClass, WindowFactChange, WindowId,
+    WindowWriteError, WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,82 +63,41 @@ where
             // `.scratch/wm-research/window-management-comparison.md` §3.2). The
             // WindowServer's frame is the compositor's truth and stays readable
             // right after the write that invalidated the AX snapshot.
-            let (decision, observed) = match self.layout_geometry_echoes.get(&window_id) {
-                Some(echo) if now <= echo.suppress_until && echo.expects_fact(change) => {
-                    // A tween-exempt round (ticket 02, ADR-0044 §4) absorbs
-                    // without frame judgment, so the compositor read is
-                    // skipped: the intermediate frame carries no evidence the
-                    // decision could use, and Fix A's cross-check at expiry
-                    // judges the settled frame instead.
-                    let observed = if echo.exempt_tween {
-                        None
-                    } else {
-                        echo.expected_frame
-                            .and_then(|_| self.desktop.window_server_frame(window_id))
-                    };
-                    (echo.decide(change, observed), observed)
-                }
-                _ => (super::EchoDecision::NotAnEcho, None),
-            };
-            match decision {
-                super::EchoDecision::Absorbed => {
+            let verdict = self
+                .echo_ledger
+                .judge(change, now, || self.desktop.window_server_frame(window_id));
+            match verdict {
+                super::EchoVerdict::Absorbed { notice } => {
                     // The first absorbed fact of a suppression round is
                     // reported with the time the round has left; later facts in
                     // the same round are folded into that line so one layout
                     // pass cannot flood the log.
-                    let notice = self
-                        .layout_geometry_echoes
-                        .get_mut(&window_id)
-                        .and_then(|echo| {
-                            if echo.diagnosed {
-                                return None;
-                            }
-                            echo.diagnosed = true;
-                            let evidence = if echo.exempt_tween {
-                                "tween-in-flight"
-                            } else {
-                                match (echo.expected_frame, observed) {
-                                    (Some(_), Some(_)) => "matched",
-                                    (Some(_), None) => "unreadable",
-                                    (None, _) => "expectation-missing",
-                                }
-                            };
-                            Some((
-                                echo.window,
-                                echo.generation,
-                                evidence,
-                                echo.suppress_until.saturating_duration_since(now),
-                            ))
-                        });
-                    if let Some((window, generation, evidence, remaining)) = notice {
+                    if let Some(absorption) = notice {
                         self.report_layout_echo_absorbed(
-                            window,
-                            generation,
+                            absorption.window,
+                            absorption.generation,
                             fact_kind(change),
-                            evidence,
-                            remaining,
+                            absorption.evidence,
+                            absorption.suppression_remaining,
                         );
                     }
                     return;
                 }
-                super::EchoDecision::Mismatched { expected, observed } => {
-                    if let Some((window, generation)) = self
-                        .layout_geometry_echoes
-                        .remove(&window_id)
-                        .map(|echo| (echo.window, echo.generation))
-                    {
-                        self.report_layout_echo_mismatch(
-                            window,
-                            generation,
-                            fact_kind(change),
-                            expected,
-                            observed,
-                        );
-                    }
+                super::EchoVerdict::Mismatched {
+                    window,
+                    generation,
+                    expected,
+                    observed,
+                } => {
+                    self.report_layout_echo_mismatch(
+                        window,
+                        generation,
+                        fact_kind(change),
+                        expected,
+                        observed,
+                    );
                 }
-                super::EchoDecision::NotAnEcho => {
-                    self.layout_geometry_echoes.remove(&window_id);
-                }
+                super::EchoVerdict::NotAnEcho => {}
             }
         }
         if let WindowFactChange::Appeared(window_id) = change {
@@ -273,7 +232,12 @@ where
         };
         match result {
             Ok(()) => {
-                self.arm_appeared_window_echo(window_id, read.live.frame, planned.frame());
+                self.echo_ledger.arm_appeared_window(
+                    std::time::Instant::now(),
+                    window_id,
+                    read.live.frame,
+                    planned.frame(),
+                );
                 // The application's opening animation can still be running and
                 // may restore its default frame without posting a notification.
                 self.appeared_write_confirmations.insert(
@@ -405,30 +369,6 @@ where
             BTreeMap::new(),
         ));
         Some(found)
-    }
-
-    /// Suppress the write's own move/resize facts, so they do not schedule a
-    /// second pass. The settled path arms the same round from its report.
-    fn arm_appeared_window_echo(
-        &mut self,
-        window_id: WindowId,
-        from: Option<spool_domain::Rect>,
-        to: spool_domain::Rect,
-    ) {
-        let transition = FrameTransition {
-            from,
-            to,
-            kind: TransitionKind::Instant,
-        };
-        let generation = self.next_layout_echo_generation();
-        if let Some(echo) = super::LayoutGeometryEcho::for_transition(
-            std::time::Instant::now(),
-            window_id,
-            generation,
-            transition,
-        ) {
-            self.layout_geometry_echoes.insert(window_id, echo);
-        }
     }
 
     fn report_appeared_window_placed(
