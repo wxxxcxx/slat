@@ -326,6 +326,10 @@ _避免_：原生 drag-to-swap、拖拽移动、Drop Zone、drag-to-insert
 **Slot Drag Handle（槽位拖动把手）**：
 挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个常驻 layer，placement 随该 Space 的聚焦平铺 Slot 变化；可见性由 daemon 侧 hover 显现状态机控制——指针进入把手的可见差集（placement 减去更高 z 序窗口，见 **Visible Difference**）并停过 enter delay 才显现，离开过 exit delay 后隐藏；完全被盖住时差集为空，把手保持隐藏（ADR-0043）。
 
+**Slot Handle Presenter（把手可见性裁决）**：
+daemon 侧对单个 Slot Drag Handle 的可见性裁决者：持有 hover 状态机与可见差集缓存，负责昂贵的那一半——读 WindowServer hit-test 顺序、按层级规则过滤遮挡窗口、算可见差集、读不到指针时 fail-closed。调用方只决定何时刷新、填充后的 placement 交到哪； unreadable 诊断只在 outage episode 的第一次刷新发一条。
+_避免_：hover engine（显现节奏只是它的一半）、handle renderer（它不画像素，只裁决 placement）
+
 **Interaction Overlay（交互 overlay）**：
 每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的拖动轮廓与
 Slot Drag Handle；Split Handle 与背景带属于 BelowNormal 的 **Underlay panel**

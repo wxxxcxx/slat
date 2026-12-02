@@ -84,7 +84,7 @@ where
             layout_transition_duration_ms,
             slot_drag: None,
             slot_drag_hover: None,
-            slot_handle_hover: SlotHandleHover::default(),
+            slot_handle_presenter: SlotHandlePresenter::default(),
             drag_gate_producers: DragGateProducers::default(),
             #[cfg(debug_assertions)]
             e2e_drag_gate_debug_producer: false,

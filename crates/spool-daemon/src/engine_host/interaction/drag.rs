@@ -319,10 +319,7 @@ where
                     // the visible region restores the arrow instead of
                     // sticking to the open hand.
                     self.current_slot_drag_handle_placement()
-                        .filter(|_| {
-                            self.slot_handle_hover.presents()
-                                && self.slot_handle_hover.contains(point)
-                        })
+                        .filter(|_| self.slot_handle_presenter.accepts_drag_at(point))
                         .map(|_| PointerCursor::OpenHand)
                 })
                 .unwrap_or(PointerCursor::Arrow)

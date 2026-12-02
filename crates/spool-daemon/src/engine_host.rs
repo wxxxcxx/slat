@@ -58,7 +58,7 @@ use writers::{EngineDesktop, GracefulRestoreRunner, InteractiveWindowWriter, Par
 use crate::debug_seam::e2e_empty_desktop;
 use crate::profile_store::SlotProfileStore;
 use crate::standin_host::EngineStandIns;
-use hover::{SlotHandleHover, occludes_slot_handle};
+use hover::SlotHandlePresenter;
 use spool_domain::{
     BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, BackdropState,
     BackdropSurface, ContainerId, ContainerMoveOutcome, ContainerSwapOutcome,
@@ -199,7 +199,7 @@ where
     /// Hover reveal state for the current Space's Slot Drag Handle
     /// (ADR-0043 §5): the visible difference, the debounced reveal machine
     /// and the recompute triggers' dirty flag.
-    slot_handle_hover: SlotHandleHover,
+    slot_handle_presenter: SlotHandlePresenter,
     /// Which producer holds the drag gate closed. Every gesture closes the
     /// gate through [`Self::set_drag_producer`], so the scheduler's gate opens
     /// only once every producer has released its half.

@@ -144,7 +144,7 @@ where
                 // Tiling-off is a global mode change, not a Space switch:
                 // clear every layer and shape but keep the overlays resident
                 // (D3). Resume repopulates them from the next layout pass.
-                self.slot_handle_hover.clear_context();
+                self.slot_handle_presenter.clear_context();
                 self.interaction.clear_interaction_presentation();
             }
             EngineCommandResult::ToggledFloating { layer: Some(layer) } => {

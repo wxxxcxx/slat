@@ -235,7 +235,7 @@ where
                     self.clear_standin_controls();
                     // Stage Manager disables tiling: the reveal context dies
                     // with it (ADR-0043 §5).
-                    self.slot_handle_hover.clear_context();
+                    self.slot_handle_presenter.clear_context();
                     self.interaction.clear_interaction_presentation();
                     self.standins.dismiss_all();
                     self.clear_standin_space_rebuilds();

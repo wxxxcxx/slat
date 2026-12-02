@@ -11,12 +11,19 @@
 //!   computed visible difference (ADR-0043 §2), the machine, and the dirty
 //!   flag the recompute triggers (placement change, window-stack change,
 //!   layout pass) converge on.
+//! - [`SlotHandlePresenter`]: the production interface over one handle's
+//!   visibility verdict. It owns the hover state and the expensive half of a
+//!   refresh (hit-test-order read, occluder filter, fail-closed pointer
+//!   read); callers decide when to refresh and where the placement goes.
 
 mod machine;
+mod present;
 mod slot;
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 use machine::{HandleRevealMachine, RevealState};
+pub(crate) use present::{HandleRead, SlotHandlePresenter};
+#[cfg(test)]
 pub(crate) use slot::{SlotHandleHover, occludes_slot_handle};

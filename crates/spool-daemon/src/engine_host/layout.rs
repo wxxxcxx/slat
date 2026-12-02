@@ -113,7 +113,7 @@ where
         self.finish_layout_pass(&report, &begins);
         #[cfg(debug_assertions)]
         self.report_probe_interactive_layout(&report, begins.len());
-        self.present_current_interaction_from_cache();
+        self.present_current_interaction();
         Some(report)
     }
 
@@ -234,7 +234,7 @@ where
         // derived from may have changed (ADR-0043 §2). The mark is consumed
         // at the next tick; the present below still carries the fresh
         // placement geometry either way.
-        self.slot_handle_hover.mark_diff_dirty();
+        self.slot_handle_presenter.mark_diff_dirty();
         self.present_current_interaction();
         self.defer_layout_if_unreadable(&report);
     }

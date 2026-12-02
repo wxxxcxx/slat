@@ -11,7 +11,7 @@ where
         if !self.engine.effective_tiling_enabled() {
             // A global clear is a hover-context reset too: nothing may stay
             // revealed across a pause or tiling-off (ADR-0043 §5).
-            self.slot_handle_hover.clear_context();
+            self.slot_handle_presenter.clear_context();
             self.interaction.clear_interaction_presentation();
             self.backdrop.present(None, &[]);
             return;
@@ -161,7 +161,7 @@ where
             // An unobserved application's window set changed: the handle's
             // visible difference is derived from the WindowServer stack, so
             // the change re-computes it at the next tick (ADR-0043 §2).
-            self.slot_handle_hover.mark_diff_dirty();
+            self.slot_handle_presenter.mark_diff_dirty();
             self.scheduler
                 .mark_dirty(spool_domain::DirtyReason::SessionWindowSetChanged);
         }

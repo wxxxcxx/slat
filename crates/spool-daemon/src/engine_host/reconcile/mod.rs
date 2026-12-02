@@ -110,7 +110,7 @@ where
         // A window-stack fact invalidates the handle's visible difference
         // (ADR-0043 §2): the mark schedules the recompute at the next tick
         // boundary, it is never a synchronous recompute per fact.
-        self.slot_handle_hover.mark_diff_dirty();
+        self.slot_handle_presenter.mark_diff_dirty();
         self.scheduler.mark_dirty(change.dirty_reason());
     }
 

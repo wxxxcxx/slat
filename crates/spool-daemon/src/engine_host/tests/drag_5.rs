@@ -355,8 +355,8 @@ pub(crate) mod slot_drag_grip_states {
         // Enter: one pointer move plus one advance through the enter delay.
         interaction.slot_placements.borrow_mut().clear();
         let enter_at = Instant::now();
-        host.slot_handle_hover.pointer_moved(point, enter_at);
-        host.slot_handle_hover
+        host.slot_handle_presenter.pointer_moved(point, enter_at);
+        host.slot_handle_presenter
             .advance(enter_at + SLOT_DRAG_HANDLE_ENTER_DELAY);
         host.present_current_interaction();
         assert_step_revealed(
@@ -396,9 +396,9 @@ pub(crate) mod slot_drag_grip_states {
         // delay parks the machine back at rest.
         interaction.slot_placements.borrow_mut().clear();
         let leave_at = Instant::now();
-        host.slot_handle_hover
+        host.slot_handle_presenter
             .pointer_moved(Point::new(5000.0, 5000.0), leave_at);
-        host.slot_handle_hover
+        host.slot_handle_presenter
             .advance(leave_at + SLOT_DRAG_HANDLE_EXIT_DELAY);
         host.present_current_interaction();
         let sequence = revealed_sequence(&interaction);

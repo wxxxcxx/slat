@@ -80,7 +80,7 @@ where
             // Tiling-off and global pauses have no interactive handles, even
             // when an explicit Space command triggers this refresh. The
             // windows stay resident.
-            self.slot_handle_hover.clear_context();
+            self.slot_handle_presenter.clear_context();
             self.interaction.clear_interaction_presentation();
             return;
         }
@@ -100,14 +100,6 @@ where
     }
 
     pub(super) fn present_current_interaction(&mut self) {
-        self.present_current_interaction_impl();
-    }
-
-    pub(super) fn present_current_interaction_from_cache(&mut self) {
-        self.present_current_interaction_impl();
-    }
-
-    fn present_current_interaction_impl(&mut self) {
         let space = self.engine.current_space();
         let display = space.and_then(|space| {
             self.desktop
@@ -139,14 +131,7 @@ where
         if self.slot_drag.is_some() || self.split_handle_drag.is_active() {
             return;
         }
-        if self.slot_handle_hover.take_diff_dirty() {
-            // Force the next recompute of the visible difference; the machine
-            // state survives because a recompute is a geometry fact, not a
-            // pointer-context reset.
-            self.slot_handle_hover.clear_observed();
-        }
-        self.slot_handle_hover.advance(now);
-        if self.slot_handle_hover.take_verdict_flip() {
+        if self.slot_handle_presenter.advance(now) {
             // Verdict flipped (debounced enter completed, exit completed, or
             // the difference emptied): re-deliver the placement so the
             // resident handle hides or shows. The overlay presentation is
@@ -155,8 +140,8 @@ where
             let Some(mut placement) = self.current_slot_drag_handle_placement() else {
                 return;
             };
-            self.refresh_slot_handle_visibility(&mut placement);
-            placement.revealed = self.slot_handle_hover.presents();
+            self.slot_handle_presenter
+                .refresh(&mut placement, &self.desktop, Instant::now());
             self.interaction
                 .update_slot_drag_handle_for_space(placement.space_id, Some(placement));
         }
@@ -169,7 +154,7 @@ where
         // the next present recomputes the visible difference from scratch
         // (ADR-0043 §5 — hover is a pointer fact about one placement, never
         // carried across contexts such as a Space switch or a pause).
-        self.slot_handle_hover.clear_context();
+        self.slot_handle_presenter.clear_context();
         if let Some(space) = space {
             self.interaction
                 .update_slot_drag_handle_for_space(space, None);
@@ -183,59 +168,12 @@ where
     ) {
         match placement {
             Some(mut placement) => {
-                self.refresh_slot_handle_visibility(&mut placement);
-                // The reveal verdict is the daemon's (ADR-0043 §5): the
-                // platform layer only executes it. While a gesture owns the
-                // pointer the machine is frozen, so the verdict stays what it
-                // was at MouseDown — the revealed handle keeps presenting
-                // through the drag (ADR-0043 §5 手势优先).
-                placement.revealed = self.slot_handle_hover.presents();
-                let space = placement.space_id;
-                self.interaction
-                    .update_slot_drag_handle_for_space(space, Some(placement));
-            }
-            None => self.hide_slot_drag_handle(current_space),
-        }
-    }
-
-    /// Computes the Slot Drag Handle's visible difference (ADR-0043 §2) and
-    /// fills it into the placement delivered to the interaction port.
-    ///
-    /// The recomputation is trigger-driven, never polled: it runs when the
-    /// placement geometry changed or a window-stack trigger marked the
-    /// difference dirty (window appear/disappear/move facts, the session
-    /// window poll, a completed layout pass). Between triggers the cached
-    /// difference is reused — the ADR accepts that a stack change is at most
-    /// one event ahead of the recompute, and click correctness never depends
-    /// on it (`PointerOrigin::Local` + the input shape decide that).
-    fn refresh_slot_handle_visibility(
-        &mut self,
-        placement: &mut spool_domain::SlotDragHandlePlacement,
-    ) {
-        if !self.slot_handle_hover.needs_recompute(placement) {
-            placement.visible_rects = self.slot_handle_hover.visible_rects().to_vec();
-            return;
-        }
-        match self.slot_handle_visible_rects(placement.handle_rect) {
-            Some(rects) => {
-                // An unreadable pointer reads as outside: without a pointer
-                // fact the machine fails closed to hidden.
-                let pointer_inside = self
-                    .desktop
-                    .pointer_location()
-                    .map(|point| rects.iter().any(|rect| rect.contains(point)))
-                    .unwrap_or(false);
-                self.slot_handle_hover
-                    .adopt_region(rects, pointer_inside, Instant::now());
-                self.slot_handle_hover.observe_placement(placement);
-                self.slot_handle_hover.clear_unreadable_episode();
-            }
-            None => {
-                // The window-stack enumeration is unreadable: the old
-                // difference must not survive silently. Fail closed to an
-                // empty difference and diagnose once per outage episode.
-                if !self.slot_handle_hover.unreadable_reported() {
-                    self.slot_handle_hover.mark_unreadable_reported();
+                let outcome = self.slot_handle_presenter.refresh(
+                    &mut placement,
+                    &self.desktop,
+                    Instant::now(),
+                );
+                if outcome == hover::HandleRead::UnreadableEpisodeStarted {
                     self.report_error(
                         "slot drag handle visibility unreadable",
                         "the WindowServer hit-test order could not be read; \
@@ -244,25 +182,11 @@ where
                             .into(),
                     );
                 }
-                self.slot_handle_hover
-                    .adopt_region(Vec::new(), false, Instant::now());
+                let space = placement.space_id;
+                self.interaction
+                    .update_slot_drag_handle_for_space(space, Some(placement));
             }
+            None => self.hide_slot_drag_handle(current_space),
         }
-        placement.visible_rects = self.slot_handle_hover.visible_rects().to_vec();
-    }
-
-    /// The handle pixels the current window stack leaves visible: the hit
-    /// rect minus every occluding window above the carrier (ADR-0043 §2).
-    /// `None` means the enumeration itself was unreadable.
-    fn slot_handle_visible_rects(&self, hit_rect: Rect) -> Option<Vec<Rect>> {
-        let windows = self.desktop.window_hit_test_order().ok()?;
-        let own_process = spool_domain::ProcessId(std::process::id() as i32);
-        let occluders = windows
-            .iter()
-            .filter(|window| occludes_slot_handle(window, own_process))
-            .filter_map(|window| window.cg_bounds)
-            .filter(|bounds| bounds.intersects(hit_rect))
-            .collect::<Vec<_>>();
-        Some(spool_domain::visible_rect_difference(hit_rect, &occluders))
     }
 }

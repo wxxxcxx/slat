@@ -33,7 +33,8 @@ where
         if self.slot_drag.is_some() || self.split_handle_drag.is_active() {
             return;
         }
-        self.slot_handle_hover.pointer_moved(point, Instant::now());
+        self.slot_handle_presenter
+            .pointer_moved(point, Instant::now());
     }
 
     pub(crate) fn on_pointer_event(&mut self, event: PointerEvent) {
