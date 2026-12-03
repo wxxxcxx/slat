@@ -20,7 +20,6 @@ pub(crate) mod split_handle_release_dual_path {
         pub(crate) recording: RecordingEngineStandIns,
         pub(crate) diagnostics: RecordingDiagnostics,
         pub(crate) handle_centre: Point,
-        pub(crate) targets: BTreeMap<WindowId, Rect>,
         pub(crate) horizontal: bool,
     }
 
@@ -55,7 +54,6 @@ pub(crate) mod split_handle_release_dual_path {
             placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
             placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
         );
-        let targets = current_layout_targets(&host);
         ReleaseWorld {
             host,
             writer,
@@ -63,7 +61,6 @@ pub(crate) mod split_handle_release_dual_path {
             recording,
             diagnostics,
             handle_centre,
-            targets,
             horizontal,
         }
     }
@@ -98,38 +95,6 @@ pub(crate) mod split_handle_release_dual_path {
                 origin: PointerOrigin::Local,
                 point: self.dragged(offset),
             });
-        }
-
-        /// The leaf that a negative drag shrinks: the one whose target
-        /// starts earlier along the ratio axis.
-        pub(crate) fn first_leaf(&self) -> WindowId {
-            let axis = |frame: &Rect| {
-                if self.horizontal {
-                    frame.origin.x
-                } else {
-                    frame.origin.y
-                }
-            };
-            *self
-                .targets
-                .iter()
-                .min_by(|a, b| {
-                    axis(a.1)
-                        .partial_cmp(&axis(b.1))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .unwrap()
-                .0
-        }
-
-        /// The leaf that a negative drag grows.
-        pub(crate) fn second_leaf(&self) -> WindowId {
-            let other = self.first_leaf();
-            if other == WindowId(1) {
-                WindowId(2)
-            } else {
-                WindowId(1)
-            }
         }
 
         pub(crate) fn ratio(&self) -> f64 {
@@ -167,106 +132,39 @@ pub(crate) mod split_handle_release_dual_path {
     }
 
     /// The release commit routes each changed leaf through the ADR-0044 §1
-    /// dual path in one pass: the leaf whose new frame still fits beside its
-    /// neighbour's pre-release frame direct-writes once, the leaf that grows
-    /// into the neighbour's old frame takes the AppKit-native park flight
-    /// and lands through the two-leg landing, and only the flying leaf arms
-    /// the parking-linkage suppression set (ADR-0044 §4).
+    /// dual path: under the amended predicate (item #138) every release
+    /// target holds its leaf's own limits — a slot-drag exchange or ratio
+    /// change never parks — so both leaves direct-write once with the
+    /// interactive writer's animation intent, in the same pass, and no
+    /// stand-in presents (ADR-0044 §1, 2026-12-03 Amendment).
     #[test]
     fn a_split_handle_release_lands_the_dual_path_once() {
         let mut world = release_world();
-        let first = world.first_leaf();
-        let second = world.second_leaf();
-        let display = world.host.target_display().unwrap();
-        // Shrink the first leaf: its new frame stays clear of its
-        // neighbour's pre-release frame (direct write) while the second
-        // leaf grows into it (park flight).
+        // Shrink the first leaf: the release reflows both leaves into the
+        // dragged ratio (both targets hold their limits).
         world.arm_and_drag(-40.0);
         let writes_before_release = world.writer.writes().borrow().len();
         world.mouse_up(-40.0);
 
         let writes = world.writer.writes().borrow().clone();
         let release_writes = &writes[writes_before_release..];
-        let first_places: Vec<_> = release_writes
+        let places: Vec<_> = release_writes
             .iter()
-            .filter(|write| write.window_id == first && write.kind.is_place())
+            .filter(|write| write.kind.is_place())
             .collect();
         assert_eq!(
-            first_places.len(),
-            1,
-            "the fitting leaf direct-writes exactly once: {release_writes:?}"
+            places.len(),
+            2,
+            "both leaves direct-write exactly once: {release_writes:?}"
         );
-        let new_targets = current_layout_targets(&world.host);
-        assert_eq!(first_places[0].frame, Some(new_targets[&first]));
-        let second_parks: Vec<_> = release_writes
-            .iter()
-            .filter(|write| write.window_id == second && write.kind.is_park())
-            .collect();
-        assert_eq!(
-            second_parks.len(),
-            1,
-            "the growing leaf parks exactly once at the release: {release_writes:?}"
-        );
-        assert_eq!(
-            second_parks[0].frame,
-            Some(spool_domain::calculate_offscreen_rect(
-                world.targets[&second].size,
-                display.visible_frame,
-                world.host.spaces.config().offscreen_corner,
-            )),
-            "the park resizes the real window at the offscreen anchor"
-        );
-        let flights = world.standins.flights().clone();
-        assert_eq!(
-            flights.len(),
-            1,
-            "one AppKit flight, for the growing leaf only: {flights:?}"
-        );
-        assert_eq!(flights[0].0, second, "the flight carries the growing leaf");
-        assert_eq!(
-            flights[0].1, new_targets[&second],
-            "the flight targets the released tree's frame"
+        assert!(
+            release_writes.iter().all(|write| !write.kind.is_park()),
+            "a fitting release never parks: {release_writes:?}"
         );
         assert_eq!(
             world.recording.presentations.borrow().len(),
-            1,
-            "one cover presents once at the release begin"
-        );
-        assert_eq!(
-            world
-                .recording
-                .transition_resize_parking_suppressed
-                .borrow()
-                .last()
-                .cloned()
-                .unwrap(),
-            BTreeSet::from([second]),
-            "only the flying leaf arms the parking-linkage set"
-        );
-
-        // The two-leg landing: one write burst per loop boundary, then the
-        // covers leave and the suppression set clears with the flight.
-        world.standins.complete(&[second]);
-        world.host.drain_transition_completions();
-        world.host.drain_transition_completions();
-        assert!(
-            world.host.presentation.is_idle(),
-            "the release animation landed"
-        );
-        let writes = world.writer.writes().borrow().clone();
-        let second_places: Vec<_> = writes
-            .iter()
-            .filter(|write| write.window_id == second && write.kind.is_place())
-            .collect();
-        assert_eq!(
-            second_places.len(),
-            1,
-            "the landing writes the target exactly once: {writes:?}"
-        );
-        assert_eq!(second_places[0].frame, Some(new_targets[&second]));
-        assert!(
-            world.recording.presented_windows().is_empty(),
-            "the cover leaves after its landing"
+            0,
+            "no stand-in covers a fitting release"
         );
         assert!(
             world
@@ -277,17 +175,31 @@ pub(crate) mod split_handle_release_dual_path {
                 .cloned()
                 .unwrap()
                 .is_empty(),
-            "the flight is over: the parking-linkage set clears"
+            "the parking-linkage set stays empty without a parked window"
+        );
+
+        let new_targets = current_layout_targets(&world.host);
+        for place in &places {
+            assert_eq!(
+                place.frame,
+                Some(new_targets[&place.window_id]),
+                "the release writes the dragged ratio's layout"
+            );
+        }
+        assert!(
+            world.host.presentation.is_idle(),
+            "the direct-write release starts no flight"
         );
     }
 
-    /// The park path from a command's overlap: a Swap executed while the
-    /// gesture was live defers its pass to zero writes (diagnosed, never
-    /// silent) and the MouseUp release lands the swapped tree — both leaves'
-    /// targets intersect the other's pre-release frame, so both take the
-    /// AppKit-native park flight with the two-leg landing.
+    /// A Swap executed while the gesture was live defers its pass to zero
+    /// writes (diagnosed, never silent) and the MouseUp release lands the
+    /// swapped tree: under the amended predicate (item #138) both leaves'
+    /// targets hold their own limits, so the release direct-writes both once
+    /// with the interactive writer's animation intent — the owner's
+    /// exchange, no stand-in, no park.
     #[test]
-    fn a_release_landing_a_commanded_swap_takes_the_park_path() {
+    fn a_release_landing_a_commanded_swap_direct_writes_both_leaves() {
         let mut world = release_world();
         world.arm_and_drag(-40.0);
         let writes_before_command = world.writer.writes().borrow().len();
@@ -323,69 +235,23 @@ pub(crate) mod split_handle_release_dual_path {
         let new_targets = current_layout_targets(&world.host);
         let writes = world.writer.writes().borrow().clone();
         let release_writes = &writes[writes_before_command..];
-        let parks: Vec<_> = release_writes
-            .iter()
-            .filter(|write| write.kind.is_park())
-            .collect();
-        assert_eq!(
-            parks.len(),
-            2,
-            "both swapped leaves park once at the release: {release_writes:?}"
-        );
-        let flights = world.standins.flights().clone();
-        assert_eq!(
-            flights.len(),
-            2,
-            "both swapped leaves fly the park path: {flights:?}"
-        );
-        for (window_id, rect, _) in &flights {
-            assert_eq!(
-                rect, &new_targets[window_id],
-                "each flight targets the released tree's frame"
-            );
-        }
-        assert_eq!(
-            world.recording.presentations.borrow().len(),
-            2,
-            "one cover per flying leaf, presented once at the release begin"
-        );
-        assert_eq!(
-            world
-                .recording
-                .transition_resize_parking_suppressed
-                .borrow()
-                .last()
-                .cloned()
-                .unwrap(),
-            BTreeSet::from([WindowId(1), WindowId(2)]),
-            "both flying leaves arm the parking-linkage set"
-        );
-
-        // The two-leg landing: one write burst per loop boundary, then the
-        // covers leave and the suppression set clears with the flights.
-        world.standins.complete(&[WindowId(1), WindowId(2)]);
-        world.host.drain_transition_completions();
-        world.host.drain_transition_completions();
-        assert!(
-            world.host.presentation.is_idle(),
-            "the release animation landed"
-        );
-        let writes = world.writer.writes().borrow().clone();
-        let places: Vec<_> = writes
+        let places: Vec<_> = release_writes
             .iter()
             .filter(|write| write.kind.is_place())
             .collect();
         assert_eq!(
             places.len(),
             2,
-            "the landing writes each swapped leaf once: {writes:?}"
+            "both swapped leaves direct-write once at the release: {release_writes:?}"
         );
-        for place in &places {
-            assert_eq!(place.frame, Some(new_targets[&place.window_id]));
-        }
         assert!(
-            world.recording.presented_windows().is_empty(),
-            "the covers leave after their landings"
+            release_writes.iter().all(|write| !write.kind.is_park()),
+            "an exchange never parks: {release_writes:?}"
+        );
+        assert_eq!(
+            world.recording.presentations.borrow().len(),
+            0,
+            "no cover presents on the direct-write release"
         );
         assert!(
             world
@@ -396,7 +262,19 @@ pub(crate) mod split_handle_release_dual_path {
                 .cloned()
                 .unwrap()
                 .is_empty(),
-            "the flights are over: the parking-linkage set clears"
+            "the parking-linkage set stays empty"
+        );
+
+        for place in &places {
+            assert_eq!(
+                place.frame,
+                Some(new_targets[&place.window_id]),
+                "the release writes the swapped tree's layout"
+            );
+        }
+        assert!(
+            world.host.presentation.is_idle(),
+            "the direct-write release starts no flight"
         );
     }
 

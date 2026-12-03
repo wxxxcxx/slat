@@ -24,7 +24,6 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     // Seed one park-path flight per window through the real presentation
     // decision (the amended predicate routes only limit-violating targets
     // to the park path): the flying set then retargets on every command.
-    let display = host.target_display().unwrap().visible_frame;
     let initial: Vec<(Rect, Rect)> = desktop_state.borrow().windows[..2]
         .iter()
         .map(|live| {

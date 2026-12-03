@@ -59,7 +59,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
         host.spaces.swap_windows(WindowId(1), WindowId(3)),
         "the drag's source/target pair is swappable"
     );
-    let report = host
+    let _report = host
         .apply_interactive_layout()
         .expect("the drop runs one interactive layout");
 
@@ -119,15 +119,6 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
 /// park). The flights are seeded through the real presentation decision —
 /// the amended predicate (item #138) routes only limit-violating targets
 /// to the park path, so the mid-flight state is staged, not pass-produced.
-fn layout_kind(write: &spool_testkit::ScriptedWrite) -> &'static str {
-    if write.kind.is_place() {
-        "place"
-    } else if write.kind.is_park() {
-        "park"
-    } else {
-        "other"
-    }
-}
 
 #[test]
 fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
@@ -203,7 +194,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     // post-swap slots; the held window keeps its seeded target (the
     // interactive commit's diff never moved it).
     let targets = current_layout_targets(&host);
-    let mut flight_targets: BTreeMap<_, _> = post_seed_flights
+    let flight_targets: BTreeMap<_, _> = post_seed_flights
         .iter()
         .map(|(window_id, rect, _)| (*window_id, *rect))
         .collect();
