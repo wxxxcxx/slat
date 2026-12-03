@@ -13,8 +13,8 @@ use super::reconcile::{LayoutMemory, report_clamped, report_error, report_frame_
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
 use super::transitions::{FrameTransition, cover_and_park};
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, NodeId, PassFacts, PresentFrames,
-    PresentationBegin, Rect, StandInPresenter, WindowId, WindowLimits, WindowWriting,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, NodeId, PassFacts, PresentationBegin,
+    Rect, StandInPresenter, WindowId, WindowLimits, WindowWriting,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -132,21 +132,6 @@ impl CommitPolicy {
             record_live_frame: true,
         }
     }
-}
-
-/// The still-present real-window frames a pass read (ADR-0044 §1): entries
-/// whose effect keeps the real window visible, at their live frames. Parked
-/// and proxy entries leave the screen and hold no frame that can collide.
-pub(in crate::layout) fn present_frames<I>(entries: I) -> PresentFrames
-where
-    I: IntoIterator<Item = (WindowId, LayoutEffect, Option<Rect>)>,
-{
-    PresentFrames::from_iter(entries.into_iter().filter_map(|(window_id, effect, from)| {
-        match (effect, from) {
-            (LayoutEffect::PlaceRealWindow(_), Some(from)) => Some((window_id, from)),
-            _ => None,
-        }
-    }))
 }
 
 /// Execute the resolved landing decisions in entry order — exactly the

@@ -3,8 +3,9 @@
 //! animation through [`NativeAnim`]; fitting windows (direct-write path)
 //! take one ordinary write with animation intent and the system tweens the
 //! frame (ADR-0044 §1/§4). Every entry routes through the same predicate —
-//! target fits the window's live surroundings → direct write, otherwise →
-//! stand-in flight — and `layoutTransitionAnimation = false` selects
+//! the target holds the window's own size limits → direct write, otherwise
+//! → stand-in flight (the 2026-12-03 Amendment, item #138; accommodation,
+//! not occupancy) — and `layoutTransitionAnimation = false` selects
 //! [`spool_domain::InstantPresentation`], which names no animation state at
 //! all (ADR-0042 decision 3). The legacy per-window tick timelines
 //! (ADR-0041) were retired in ticket 04: no scheduler, no clock, no
@@ -15,9 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use spool_domain::{
     AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel, DisplayInfo,
     FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
-    LayoutPresentation, LayoutWindowStatus, NativeAnim, PassFacts, PresentFrames,
-    PresentationBegin, PresentationDecision, Reach, Rect, SpaceId, StandInFlight,
-    TransitionInterruption, TransitionKind, WindowId, WindowWriting, WriteIntent, WriteKind,
+    LayoutPresentation, LayoutWindowStatus, NativeAnim, PassFacts, PresentationBegin,
+    PresentationDecision, Reach, Rect, SpaceId, StandInFlight, TransitionInterruption,
+    TransitionKind, WindowId, WindowLimits, WindowWriting, WriteIntent, WriteKind,
 };
 
 mod host;
@@ -56,14 +57,14 @@ impl LayoutPresentation for CompositePresentation {
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
-        present: &PresentFrames,
+        limits: WindowLimits,
     ) -> PresentationDecision {
         self.native.decide_for_pass(
             window_id,
             effect,
             from,
             pass,
-            present,
+            limits,
             self.window_frame_animation,
         )
     }

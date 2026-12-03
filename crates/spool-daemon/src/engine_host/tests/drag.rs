@@ -1,10 +1,11 @@
 use super::*;
 
 /// The Slot Drag MouseUp commit (interaction.rs's swap + interactive layout)
-/// animates the swapped windows into their new slots: the commit presents and
-/// parks instead of writing, and the drag phase itself never presents a
-/// stand-in follow — the only drag feedback is the hover backdrop (ticket 04,
-/// ADR-0040 open question 4's boundary).
+/// direct-writes the swapped windows into their new slots with animation
+/// intent: the amended predicate (ADR-0044 §1, item #138) answers 放得下 for
+/// both exchange targets — an exchange never parks — and the drag phase
+/// itself never presents a stand-in follow (ticket 04, ADR-0040 open
+/// question 4's boundary).
 #[test]
 fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -19,10 +20,11 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
-    // Land the startup layout's own writes before observing the drop.
+    // Settle the startup layout before observing the drop.
     host.drain_transition_completions();
     // The pre-drop layout: a slot-drag swap exchanges two leaves without
-    // changing any slot rectangle, so each window's `from` is its live frame.
+    // changing any slot rectangle, so each window's target is the other's
+    // live frame — the owner's exchange, direct-written.
     let pre_drop_frames: BTreeMap<_, _> = desktop_state
         .borrow()
         .windows
@@ -57,105 +59,74 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
         host.spaces.swap_windows(WindowId(1), WindowId(3)),
         "the drag's source/target pair is swappable"
     );
-    let report = host
+    let _report = host
         .apply_interactive_layout()
         .expect("the drop runs one interactive layout");
-    assert!(report.writes == 0, "the commit defers the real write");
 
-    // The two swapped windows are covered at their live rects and parked
-    // once at the offscreen anchor; the slot rectangles themselves do not
-    // move. The commit's park rides the interactive writer chain, whose
-    // `park_interactive` the scripted writer records as a place — so the
-    // parks are identified by their offscreen-anchor frames.
-    let display = host.target_display().unwrap().visible_frame;
-    let corner = host.spaces.config().offscreen_corner;
-    let park_at =
-        |size: spool_domain::Size| spool_domain::calculate_offscreen_rect(size, display, corner);
+    // The commit direct-writes the two swapped windows with animation
+    // intent: no park legs, no cover, no flight (ADR-0044 §1 amendment).
     let commit_writes: Vec<_> = writer.writes().borrow().clone();
-    let parked: BTreeSet<_> = commit_writes
+    let written: BTreeSet<_> = commit_writes
         .iter()
-        .filter(|write| {
-            write.frame
-                == pre_drop_frames
-                    .get(&write.window_id)
-                    .map(|frame| park_at(frame.size))
-        })
+        .filter(|write| write.kind.is_place())
         .map(|write| write.window_id)
         .collect();
     assert_eq!(
-        parked,
+        written,
         BTreeSet::from([WindowId(1), WindowId(3)]),
-        "the swap's two windows park at the offscreen anchor: {commit_writes:?}"
+        "the swap's two windows direct-write: {commit_writes:?}"
     );
-    for (window_id, rect, _) in standins.presentations.borrow().iter() {
-        assert_eq!(
-            rect, &pre_drop_frames[window_id],
-            "the cover starts at the live rect"
-        );
-    }
+    assert!(
+        commit_writes.iter().all(|write| !write.kind.is_park()),
+        "an exchange never parks: {commit_writes:?}"
+    );
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "no cover presents on the direct-write commit"
+    );
+    assert!(
+        host.presentation.is_idle(),
+        "the direct-write commit starts no flight"
+    );
 
-    // The layouts did not change: the slide carries each window into the
-    // other's slot.
+    // The layouts did not change: each window carries into the other's slot.
     let targets = current_layout_targets(&host);
     assert_eq!(targets[&WindowId(1)], pre_drop_frames[&WindowId(3)]);
     assert_eq!(targets[&WindowId(3)], pre_drop_frames[&WindowId(1)]);
-
-    // The two-leg landing and the covers leave: one landing per engine
-    // boundary (ticket 04), so drain until idle.
-    while !host.presentation.is_idle() {
-        host.drain_transition_completions();
-    }
-    let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .filter(|write| write.frame != Some(park_at(pre_drop_frames[&write.window_id].size)))
-        .collect();
-    assert_eq!(places.len(), 2, "one landing per swapped window");
-    for place in &places {
+    for place in commit_writes.iter().filter(|write| write.kind.is_place()) {
         assert_eq!(place.frame, Some(targets[&place.window_id]));
+    }
+    for window_id in [WindowId(1), WindowId(3)] {
         let live = desktop_state
             .borrow()
             .windows
             .iter()
-            .find(|live| live.id() == place.window_id)
+            .find(|live| live.id() == window_id)
             .unwrap()
             .frame
             .unwrap();
-        assert_eq!(live, place.frame.expect("the placement carries a frame"));
+        assert_eq!(live, targets[&window_id], "the swap landed at the slot");
     }
-    assert!(
-        standins.presented_windows().is_empty(),
-        "the covers leave after the write lands (ADR-0021)"
-    );
     assert!(
         host.scheduler.take_for_tick().is_none(),
         "a successful drop still does not enqueue a settled reconcile"
     );
 }
 
-/// A drop onto windows whose flights are already running redirects both
-/// paths (ticket 03's redirect on the Slot Drag commit path, ticket 04's
-/// dual path): park-path flights retarget from the stand-in's current
-/// rect (no new park), while a direct-write window whose newest target is
-/// still covered by the swap partner's stand-in demotes to a park begin —
-/// the accommodation check blocks a tween into an occupied slot.
-fn layout_kind(write: &spool_testkit::ScriptedWrite) -> &'static str {
-    if write.kind.is_place() {
-        "place"
-    } else if write.kind.is_park() {
-        "park"
-    } else {
-        "other"
-    }
-}
+/// A drop onto windows whose flights are already running retargets them:
+/// a running park-path flight redirects from the stand-in's current target
+/// to the newest layout (one cancel + one animation call each, no new
+/// park). The flights are seeded through the real presentation decision —
+/// the amended predicate (item #138) routes only limit-violating targets
+/// to the park path, so the mid-flight state is staged, not pass-produced.
 
 #[test]
 fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
-    let standins = RecordingEngineStandIns::default();
+    let recording = RecordingEngineStandIns::default();
+    let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
@@ -166,45 +137,38 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.inner.presentations.borrow_mut().clear();
 
-    // First a ratio command starts flights on all three changed windows:
-    // ratio 0.9 grows slot 0 into window 2's neighborhood, so every new
-    // slot intersects another window's live frame — they park and fly.
-    // Window 1's shrunk slot 0 fits between its neighbours' live frames,
-    // so it rides the direct-write tween (both paths start together).
-    assert!(matches!(
-        host.execute(EngineCommand::SetSlotProfileRatio {
-            slot: 0,
-            ratio: 0.3
-        }),
-        EngineCommandResult::SlotProfileEdited {
-            outcome: spool_domain::SlotProfileEditOutcome::Applied
-        }
-    ));
+    // Seed one park-path flight per window through the real decision body,
+    // toward each window's real layout slot (the state a running animation
+    // episode presents to the next pass).
+    let mut seeded_targets: BTreeMap<WindowId, Rect> = BTreeMap::new();
+    for index in 0..3 {
+        let window_id = WindowId(index + 1);
+        let from = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        let to = Rect::new(
+            from.origin.x.max(60.0) - 60.0,
+            from.origin.y,
+            from.size.width,
+            from.size.height,
+        );
+        seeded_targets.insert(window_id, to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, from, to);
+    }
     let writes_before_commit = writer.writes().borrow().len();
-    let ratio_writes: Vec<_> = writer
-        .writes()
-        .borrow()
-        .iter()
-        .map(|write| (write.window_id, layout_kind(write)))
-        .collect();
-    assert_eq!(
-        ratio_writes,
-        vec![
-            (WindowId(1), "place"),
-            (WindowId(2), "park"),
-            (WindowId(3), "park"),
-        ],
-        "window 1 tweens directly; windows 2 and 3 park and fly: {ratio_writes:?}"
-    );
 
-    // The drop lands mid-animation: the same swap + interactive commit.
-    // The running flights redirect silently — no new park, no write. The
-    // direct-write window is different: its newest target is window 3's
-    // slot, whose cover is still up, so the accommodation check blocks
-    // the tween and the dual path demotes it to a park begin (cover,
-    // park, flight from the tweening window's live rect).
+    // The drop lands mid-flight: the same swap + interactive commit. The
+    // swapped pair's running flights redirect toward the post-swap slots —
+    // the redirect is one cancel + one animation call each, no new park —
+    // and the untouched window's flight keeps its target (same target
+    // holds, ADR-0044 §3).
     assert!(
         host.spaces.swap_windows(WindowId(1), WindowId(3)),
         "the drag's source/target pair is swappable"
@@ -212,28 +176,40 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     let report = host
         .apply_interactive_layout()
         .expect("the drop runs one interactive layout");
-    let commit_writes: Vec<_> = writer.writes().borrow()[writes_before_commit..]
-        .iter()
-        .map(|write| (write.window_id, layout_kind(write)))
-        .collect();
-    assert_eq!(
-        commit_writes,
-        vec![(WindowId(1), "park")],
-        "the commit parks the direct-write window onto its covered newest target: {commit_writes:?}"
-    );
     assert_eq!(
         report.writes, 0,
-        "the commit still defers the real write to the landing"
+        "the commit defers the real write to the landing"
     );
 
+    // The redirect: two new animation calls (windows 1 and 3 retarget toward
+    // the post-swap slots), each preceded by its own cancel; the untouched
+    // window's flight is not re-issued (same target holds).
+    let post_seed_flights = &standins.flights().clone()[3..];
+    assert_eq!(
+        post_seed_flights.len(),
+        2,
+        "two redirected flights, none for the held window: {post_seed_flights:?}"
+    );
+    // The flight targets after the commit: the redirected pair flies to the
+    // post-swap slots; the held window keeps its seeded target (the
+    // interactive commit's diff never moved it).
     let targets = current_layout_targets(&host);
+    let flight_targets: BTreeMap<_, _> = post_seed_flights
+        .iter()
+        .map(|(window_id, rect, _)| (*window_id, *rect))
+        .collect();
+    for (window_id, rect, _) in post_seed_flights {
+        assert_eq!(
+            rect, &targets[window_id],
+            "the redirect flies to the newest target"
+        );
+    }
+
     // The redirected flights land on the newest targets: one landing per
-    // engine boundary (ticket 04), so drain until idle. The two redirected
-    // flights and the new park-begin flight land once each, on their
-    // post-swap slots.
-    // The fake AppKit completes flights on the drain that reads them; the
-    // landing queue emits one landing per boundary. The bound only guards
-    // against a never-idle regression.
+    // engine boundary (ticket 04), so drain until idle. The tracer's
+    // completion mailbox is explicit: the platform callbacks fire for every
+    // flying stand-in between boundaries.
+    standins.complete(&[WindowId(1), WindowId(2), WindowId(3)]);
     let mut drains = 0;
     while !host.presentation.is_idle() {
         drains += 1;
@@ -241,8 +217,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
         host.drain_transition_completions();
     }
     let writes = writer.writes().borrow().clone();
-    // Skip the commit's own park begin; everything after it is landings.
-    let post_commit = &writes[writes_before_commit + 1..];
+    let post_commit = &writes[writes_before_commit..];
     let places: Vec<_> = post_commit
         .iter()
         .filter(|write| write.kind.is_place())
@@ -250,13 +225,20 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     assert_eq!(
         places.len(),
         3,
-        "each redirected flight lands exactly once: {places:?}"
+        "every flying window lands exactly once (two redirects plus the held one): {places:?}"
     );
     for place in &places {
+        let expected = if flight_targets.contains_key(&place.window_id) {
+            flight_targets[&place.window_id]
+        } else {
+            // The held window (its seeded flight completed): it lands on the
+            // target its own flight carried, the seed's target.
+            seeded_targets[&place.window_id]
+        };
         assert_eq!(
             place.frame,
-            Some(targets[&place.window_id]),
-            "the landing writes the newest target"
+            Some(expected),
+            "the landing writes the flight's own newest target: {places:?}"
         );
         let live = desktop_state
             .borrow()
@@ -268,15 +250,6 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
             .unwrap();
         assert_eq!(live, place.frame.expect("the placement carries a frame"));
     }
-    let parks: Vec<_> = post_commit
-        .iter()
-        .filter(|write| write.kind.is_park())
-        .collect();
-    assert_eq!(
-        parks.len(),
-        3,
-        "each landing still carries its resize-at-anchor leg: {parks:?}"
-    );
     assert!(
         standins.presented_windows().is_empty(),
         "the covers leave after the landing"

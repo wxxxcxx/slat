@@ -1,15 +1,40 @@
 use super::*;
 
+/// The live frame and in-screen flight target for the first two managed
+/// windows — the seed input. The target shifts each slot origin left 60pt
+/// (the on-screen gate requires full containment).
+fn seeded_flight_frames(desktop: &ScriptedDesktop) -> Vec<(Rect, Rect)> {
+    desktop.state().borrow().windows[..2]
+        .iter()
+        .map(|live| {
+            let from = live.frame.unwrap();
+            (
+                from,
+                Rect::new(
+                    from.origin.x.max(60.0) - 60.0,
+                    from.origin.y,
+                    from.size.width,
+                    from.size.height,
+                ),
+            )
+        })
+        .collect()
+}
+
 /// A landing write refusal keeps the cover up with both diagnostics and the
 /// remembered effect untouched; the next Manual Reconcile converges with one
 /// placement and the cover leaves (ticket 04 semantics, ticket 02 path).
+/// The flight is seeded through the real presentation decision: the amended
+/// accommodation predicate (ADR-0044 §1, item #138) routes only targets
+/// violating the window's own limits to the park path, so the mid-flight
+/// state is staged, not pass-produced.
 #[test]
 fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
-    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
@@ -18,39 +43,26 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
 
-    let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.spaces)
-        .spine_tree()
-        .compute_layout(display);
-    let tree = current_view(&host.spaces).spine_tree();
-    let mut targets = BTreeMap::new();
-    for (node_id, frame) in layouts {
-        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
-            targets.insert(window, frame);
-        }
-    }
+    let from = desktop_state.borrow().windows[0].frame.unwrap();
+    // The flight's target is the window's real layout slot, so the
+    // reconcile retry that converges the refused landing writes the same
+    // frame the flight would have landed.
+    let to = current_layout_targets(&host)[&WindowId(1)];
+    seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
+
+    let targets = BTreeMap::from([(WindowId(1), to)]);
 
     writer.reject_window(WindowId(1));
     // The completion callbacks fire between loop boundaries; the engine loop
     // emits the landings serially, one window per call (ADR-0044 §3).
-    standins.complete(&[WindowId(1), WindowId(2)]);
+    standins.complete(&[WindowId(1)]);
     host.drain_transition_completions();
     host.drain_transition_completions();
 
     assert!(
         standins.presented_windows().contains(&WindowId(1)),
         "the refused window's cover is retained"
-    );
-    assert!(
-        !standins.presented_windows().contains(&WindowId(2)),
-        "the accepted window's cover leaves"
     );
     let messages: Vec<String> = host
         .diagnostics
@@ -70,6 +82,23 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
         "the retained cover is announced, never silent: {messages:?}"
     );
 
+    // Drift the real window off its slot: the converging reconcile then has
+    // a write to retry (the landing was refused, the cover retained).
+    {
+        let state_ref = desktop_state.borrow_mut();
+        let mut state = state_ref;
+        let live = state
+            .windows
+            .iter_mut()
+            .find(|live| live.id() == WindowId(1))
+            .expect("window 1 exists");
+        live.frame = Some(Rect::new(
+            to.origin.x + 60.0,
+            to.origin.y,
+            to.size.width,
+            to.size.height,
+        ));
+    }
     writer.clear_rejection();
     let writes_before = writer.writes().borrow().len();
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
@@ -101,11 +130,13 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
 /// timeline the moment the fact arrives. No further frame is presented for
 /// it and the landing tick never writes it; the cover is left to the existing
 /// reconcile convergence path, which dismisses it once the window is gone.
+/// The flight is seeded through the real presentation decision (the amended
+/// predicate routes only limit-violating targets to the park path).
 #[test]
 fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let standins = RecordingEngineStandIns::default();
+    let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
@@ -115,21 +146,23 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
+    let from = desktop.state().borrow().windows[0].frame.unwrap();
+    let to = Rect::new(
+        from.origin.x.max(60.0) - 60.0,
+        from.origin.y,
+        from.size.width,
+        from.size.height,
+    );
+    seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
     assert_eq!(
         host.presentation.animated_windows(),
-        BTreeSet::from([WindowId(1), WindowId(2)]),
-        "precondition: both windows animate"
+        BTreeSet::from([WindowId(1)]),
+        "precondition: the seeded flight runs"
     );
     assert_eq!(
         standins.presented_windows().len(),
-        2,
-        "precondition: both covers are up"
+        1,
+        "precondition: the cover is up"
     );
 
     let writes_before = writer.writes().borrow().len();
@@ -140,8 +173,8 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
         "the vanished window's timeline is cancelled immediately"
     );
     assert!(
-        host.presentation.animated_windows().contains(&WindowId(2)),
-        "the surviving window keeps its animation"
+        host.presentation.animated_windows().is_empty(),
+        "no other flight survives this one-window episode"
     );
     let events = diagnostics.events();
     assert!(
@@ -188,11 +221,12 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
 /// landing is written; the cover is left mid-frame on purpose for the
 /// existing reconcile convergence path, which removes the minimized window
 /// from management and dismisses it — no mid-frame residue survives.
+/// The flight is seeded through the real presentation decision.
 #[test]
 fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let standins = RecordingEngineStandIns::default();
+    let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
@@ -202,16 +236,18 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
+    let from = desktop.state().borrow().windows[0].frame.unwrap();
+    let to = Rect::new(
+        from.origin.x.max(60.0) - 60.0,
+        from.origin.y,
+        from.size.width,
+        from.size.height,
+    );
+    seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
     assert_eq!(
         host.presentation.animated_windows(),
-        BTreeSet::from([WindowId(1), WindowId(2)]),
-        "precondition: both windows animate"
+        BTreeSet::from([WindowId(1)]),
+        "precondition: the seeded flight runs"
     );
     let writes_before = writer.writes().borrow().len();
 
@@ -230,8 +266,8 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
         "the minimized window's timeline is cancelled immediately"
     );
     assert!(
-        host.presentation.animated_windows().contains(&WindowId(2)),
-        "the surviving window keeps its animation"
+        host.presentation.animated_windows().is_empty(),
+        "no other flight survives this one-window episode"
     );
     let events = diagnostics.events();
     assert!(
@@ -274,12 +310,14 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
 
 /// Ticket 06: a display topology change extends the same cancel semantics to
 /// transitions — a Space the surviving displays no longer show is resolved
-/// (newest target, ADR-0032) instead of animating off screen.
+/// (newest target, ADR-0032) instead of animating off screen. The flight is
+/// seeded through the real presentation decision (the amended predicate
+/// routes only limit-violating targets to the park path).
 #[test]
 fn a_display_change_resolves_transitions_on_the_display_that_left() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let standins = RecordingEngineStandIns::default();
+    let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
@@ -289,24 +327,13 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
-    let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.spaces)
-        .spine_tree()
-        .compute_layout(display);
-    let tree = current_view(&host.spaces).spine_tree();
+    let frames = seeded_flight_frames(&desktop);
     let mut targets = BTreeMap::new();
-    for (node_id, frame) in layouts {
-        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
-            targets.insert(window, frame);
-        }
+    for (index, (from, to)) in frames.iter().enumerate() {
+        let window_id = WindowId(index as u32 + 1);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
+        targets.insert(window_id, *to);
     }
-    host.drain_transition_completions();
 
     // Model unplugging the active display: its Space disappears from the
     // inventory while the surviving display shows another Space.
@@ -370,12 +397,14 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
 /// whose window lives there must not be resolved as if the Space had left.
 /// The interrupt check uses the full Visible set, not the Owned subset; a
 /// fullscreen Space is never written to, so this pass issues no off-Space
-/// landing write at all.
+/// landing write at all. The flights are seeded through the real
+/// presentation decision (the amended predicate routes only limit-violating
+/// targets to the park path).
 #[test]
 fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let standins = RecordingEngineStandIns::default();
+    let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
@@ -385,16 +414,15 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
+    let frames = seeded_flight_frames(&desktop);
+    for (index, (from, to)) in frames.iter().enumerate() {
+        let window_id = WindowId(index as u32 + 1);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
+    }
     assert_eq!(
         host.presentation.animated_windows(),
         BTreeSet::from([WindowId(1), WindowId(2)]),
-        "precondition: both windows animate"
+        "precondition: both seeded flights run"
     );
     let writes_before = writer.writes().borrow().len();
 

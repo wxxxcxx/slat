@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
-use super::routing::{PassFacts, PresentFrames};
+use super::routing::PassFacts;
 use crate::geometry::Rect;
 use crate::ids::WindowId;
 use crate::layout::LayoutEffect;
+use crate::window::WindowLimits;
 
 /// How one changed window of a settled pass is presented (the
 /// [`LayoutPresentation`] contract's answer, ADR-0042).
@@ -82,16 +83,17 @@ pub enum CompletionDisposition {
 /// configuration at construction time.
 pub trait LayoutPresentation {
     /// Answer one changed window's presentation decision for this pass.
-    /// `present` carries the still-present real-window frames the pass read
-    /// (ADR-0044 §1): the containment check consults them, so the decision
-    /// never needs engine plumbing beyond the pass's own diff.
+    /// `limits` is the window's own size-limit fact (ADR-0044 §1's
+    /// accommodation predicate, 2026-12-03 Amendment): the route consults
+    /// whether the target can hold this window — never who occupies the
+    /// target — so the decision needs no pass-wide frame set.
     fn decide(
         &mut self,
         window_id: WindowId,
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
-        present: &PresentFrames,
+        limits: WindowLimits,
     ) -> PresentationDecision;
 
     /// Take over the windows the pass covered and parked (in pass order).
@@ -158,7 +160,7 @@ impl LayoutPresentation for InstantPresentation {
         _: LayoutEffect,
         _: Option<Rect>,
         _: &PassFacts,
-        _: &PresentFrames,
+        _: WindowLimits,
     ) -> PresentationDecision {
         PresentationDecision::Write
     }

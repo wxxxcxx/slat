@@ -89,7 +89,7 @@ pub use layout::{
     LAYOUT_TRANSITION_ECHO_EXEMPTION, LayoutEffect, LayoutMemory, LayoutPassReport,
     LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeExitPlacement,
     MaximizeLayoutContext, ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE,
-    TransitionInterruption, TransitionKind, WindowTileState,
+    TransitionInterruption, TransitionKind, WindowTileState, accommodates,
     apply_interactive_layout_with_presentation, apply_maximize_exit_placements,
     apply_maximize_layout, apply_settled_layout_with_transitions,
     apply_settled_preview_with_transitions, calculate_offscreen_rect, evaluate_window_state,
@@ -99,8 +99,8 @@ pub use layout::{
 };
 pub use layout_presentation::{
     AnimationRoute, AnimationStart, AnimationTick, CompletionDisposition, InstantPresentation,
-    LayoutPresentation, PassFacts, PassOrigin, PresentFrames, PresentationBegin,
-    PresentationDecision, StandInFlight, animation_route,
+    LayoutPresentation, PassFacts, PassOrigin, PresentationBegin, PresentationDecision,
+    StandInFlight, animation_route,
 };
 pub use native_anim::{FlightIntent, FlightPhase, FlightState, NativeAnim};
 pub use navigation::{

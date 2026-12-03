@@ -13,7 +13,7 @@ mod tests;
 mod transitions;
 
 pub use containment::{
-    ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE, WindowTileState,
+    ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE, WindowTileState, accommodates,
     calculate_offscreen_rect, evaluate_window_state, evaluate_window_state_with_frame,
     planned_window_write, rectangles_within_tolerance,
 };

@@ -18,6 +18,4 @@ pub use contract::{
     AnimationTick, CompletionDisposition, InstantPresentation, LayoutPresentation,
     PresentationBegin, PresentationDecision, StandInFlight,
 };
-pub use routing::{
-    AnimationRoute, AnimationStart, PassFacts, PassOrigin, PresentFrames, animation_route,
-};
+pub use routing::{AnimationRoute, AnimationStart, PassFacts, PassOrigin, animation_route};

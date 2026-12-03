@@ -4,12 +4,14 @@ use super::*;
 /// resolved on the next reconcile tick — the handler itself does no extra
 /// work, so the Space switch is not delayed. The newest target wins
 /// (ADR-0032): both legs of the landing go through the off-Space locator,
-/// because `AXWindows` no longer lists the leaving Space's windows.
+/// because `AXWindows` no longer lists the leaving Space's windows. The
+/// flights are seeded through the real presentation decision (the amended
+/// predicate routes only limit-violating targets to the park path).
 #[test]
 fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let standins = RecordingEngineStandIns::default();
+    let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
@@ -19,22 +21,26 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
-    let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.spaces)
-        .spine_tree()
-        .compute_layout(display);
-    let tree = current_view(&host.spaces).spine_tree();
     let mut targets = BTreeMap::new();
-    for (node_id, frame) in layouts {
-        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
-            targets.insert(window, frame);
-        }
+    for index in 0..2 {
+        let window_id = WindowId(index + 1);
+        let from = desktop
+            .state()
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        let to = Rect::new(
+            from.origin.x.max(60.0) - 60.0,
+            from.origin.y,
+            from.size.width,
+            from.size.height,
+        );
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, from, to);
+        targets.insert(window_id, to);
     }
     let writes_before = writer.writes().borrow().len();
 

@@ -248,14 +248,24 @@ fn the_interactive_transition_landing_writes_instantly_under_the_instant_present
 fn a_refused_interactive_park_reports_and_defers_to_reconcile() {
     let ids = [WindowId(5_200_150), WindowId(5_200_151)];
     let from_a = Rect::new(0.0, 0.0, 100.0, 100.0);
-    // The target intersects the other entry's live frame, so the decision
-    // routes this window to the park path (ADR-0044 §1 containment).
+    // The target violates the window's known minimum, so the decision
+    // routes this window to the park path (ADR-0044 §1 accommodation,
+    // 2026-12-03 Amendment).
     let target_a = Rect::new(250.0, 0.0, 100.0, 100.0);
     let from_b = Rect::new(300.0, 0.0, 100.0, 100.0);
     let target_b = Rect::new(600.0, 0.0, 100.0, 100.0);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
+    memory.record_window_facts(
+        ids[0],
+        WindowLimits {
+            min_width: Some(500.0),
+            min_height: Some(500.0),
+            ..WindowLimits::unconstrained()
+        },
+        Some(from_a),
+    );
     fixture.state.borrow_mut().rejected_window = Some(ids[0]);
     let preview = interactive_preview(vec![
         interactive_entry(ids[0], Some(from_a), target_a),

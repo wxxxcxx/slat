@@ -169,12 +169,16 @@ pub(crate) mod native_anim_tracer {
     /// preceded by an explicit cancel (the spike proved a plain frame write
     /// does not interrupt a running animation), and the flight carries the
     /// whole target rect — origin and size interpolated together, one
-    /// animation call, zero Spool-drawn frames.
+    /// animation call, zero Spool-drawn frames. The flight is seeded through
+    /// the real presentation decision (the amended predicate routes only
+    /// limit-violating targets to the park path).
     #[test]
     fn a_swap_flight_cancels_before_it_animates_and_flies_the_whole_target() {
         let scenario = scripted_scenario(&[1, 2]);
+        let writer = scenario.writer.clone();
+        let desktop_state = scenario.desktop.state();
         let recording = RecordingEngineStandIns::default();
-        let standins =
+        let mut standins =
             super::super::native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
         let mut host = host_with_scripted_config(
             scenario,
@@ -184,12 +188,25 @@ pub(crate) mod native_anim_tracer {
         host.start();
         host.spaces.set_focused_window(Some(WindowId(1)));
 
-        assert!(matches!(
-            host.execute(EngineCommand::Swap(FocusDirection::Right)),
-            EngineCommandResult::Swapped {
-                outcome: ContainerSwapOutcome::Swapped { .. }
-            }
-        ));
+        let display = host.target_display().unwrap().visible_frame;
+        let layouts = current_view(&host.spaces)
+            .spine_tree()
+            .compute_layout(display);
+        let tree = current_view(&host.spaces).spine_tree();
+        for (node_id, frame) in layouts {
+            let Some(window_id) = tree.find_node(node_id).and_then(|node| node.window_id()) else {
+                continue;
+            };
+            let from = desktop_state
+                .borrow()
+                .windows
+                .iter()
+                .find(|live| live.id() == window_id)
+                .unwrap()
+                .frame
+                .unwrap();
+            seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, from, frame);
+        }
 
         let display = host.target_display().unwrap().visible_frame;
         let layouts = current_view(&host.spaces)

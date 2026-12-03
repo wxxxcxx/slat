@@ -110,7 +110,8 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
 fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let writer = scenario.writer.clone();
-    let standins = RecordingEngineStandIns::default();
+    let desktop_state = scenario.desktop.state();
+    let mut standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
@@ -121,21 +122,35 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
 
-    assert!(matches!(
-        host.execute(EngineCommand::Insert {
-            window_id: WindowId(3),
-            slot: 0,
-        }),
-        EngineCommandResult::Inserted { outcome: Ok(_) }
-    ));
-    // The insert's park-path flights cover every changed window; the
-    // gesture below must leave them alone (ADR-0044 §6).
+    // Seed one park-path flight per window through the real decision body
+    // (the amended predicate routes only limit-violating targets to the
+    // park path): the flying set is what the gesture must leave alone
+    // (ADR-0044 §6).
+    let mut targets = BTreeMap::new();
+    for index in 0..3 {
+        let window_id = WindowId(index + 1);
+        let from = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        let to = Rect::new(
+            from.origin.x.max(60.0) - 60.0,
+            from.origin.y,
+            from.size.width,
+            from.size.height,
+        );
+        targets.insert(window_id, to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, from, to);
+    }
     assert_eq!(
         host.presentation.animated_windows(),
         BTreeSet::from([WindowId(1), WindowId(2), WindowId(3)]),
-        "precondition: the insert animates every window"
+        "precondition: every seeded flight runs"
     );
-    let targets = current_layout_targets(&host);
 
     let display = host.target_display().unwrap().visible_frame;
     let tree = current_view(&host.spaces).spine_tree().clone();
@@ -163,13 +178,13 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
         .collect();
     assert_eq!(
         cascade,
-        BTreeSet::from([WindowId(1), WindowId(2)]),
+        BTreeSet::from([WindowId(2), WindowId(3)]),
         "precondition: the inner Split's cascade is the two lower windows"
     );
     assert_eq!(
         outside,
-        BTreeSet::from([WindowId(3)]),
-        "precondition: the flown outside window is window 3"
+        BTreeSet::from([WindowId(1)]),
+        "precondition: the flown outside window is window 1"
     );
 
     let point = Point::new(
@@ -223,11 +238,11 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     );
     let place = landed
         .iter()
-        .find(|write| write.window_id == WindowId(3) && write.kind.is_place())
+        .find(|write| write.window_id == WindowId(1) && write.kind.is_place())
         .expect("the outside window lands with a placement leg");
     assert_eq!(
         place.frame,
-        Some(targets[&WindowId(3)]),
+        Some(targets[&WindowId(1)]),
         "the outside window lands on the layout target it was flying toward"
     );
 }

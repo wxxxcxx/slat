@@ -5,7 +5,7 @@
 //! leg, and the report bookkeeping live there once.
 
 use super::super::apply::{
-    Commit, CommitPolicy, Landing, LandingEntry, MismatchRetry, SkipKind, land, present_frames,
+    Commit, CommitPolicy, Landing, LandingEntry, MismatchRetry, SkipKind, land,
 };
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
@@ -14,8 +14,8 @@ use super::preview::{
     MismatchRetryContext, SettledDiffAction, SettledPreview, SettledPreviewEntry,
 };
 use crate::{
-    DiagnosticsReporting, LayoutPresentation, PassFacts, PresentFrames, PresentationBegin,
-    PresentationDecision, StandInPresenter, WindowWriting,
+    DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, PresentationDecision,
+    StandInPresenter, WindowLimits, WindowWriting,
 };
 
 /// The settled pass with the presentation strategy (ADR-0042): one preview
@@ -36,18 +36,9 @@ pub fn apply_settled_preview_with_transitions(
         layouts,
         fact_read_errors,
     } = preview;
-    // The still-present real-window frames this pass read (ADR-0044 §1):
-    // entries whose effect keeps the real window visible, at their live
-    // frames. Parked and proxy entries leave the screen and hold no frame
-    // that can collide.
-    let present = present_frames(
-        preview_entries
-            .iter()
-            .map(|entry| (entry.window_id, entry.effect, entry.transition.from)),
-    );
     let entries = preview_entries
         .into_iter()
-        .map(|entry| settled_landing_entry(entry, presentation, &facts, &present))
+        .map(|entry| settled_landing_entry(entry, presentation, &facts, memory))
         .collect();
     land(
         entries,
@@ -69,7 +60,7 @@ fn settled_landing_entry(
     entry: SettledPreviewEntry,
     presentation: &mut dyn LayoutPresentation,
     facts: &PassFacts,
-    present: &PresentFrames,
+    memory: &mut LayoutMemory,
 ) -> LandingEntry {
     let SettledPreviewEntry {
         window_id,
@@ -95,8 +86,15 @@ fn settled_landing_entry(
                     limits,
                 },
             );
+            // The accommodation predicate (ADR-0044 §1, 2026-12-03
+            // Amendment) consults the window's own size limits — the fact
+            // this pass read (an unread limit stays unconstrained, the
+            // settled read's convention, `preview_settled_layout`).
+            let limits = memory
+                .known_limits(window_id)
+                .unwrap_or_else(WindowLimits::unconstrained);
             let landing =
-                match presentation.decide(window_id, effect, transition.from, facts, present) {
+                match presentation.decide(window_id, effect, transition.from, facts, limits) {
                     PresentationDecision::Hold => Landing::Hold,
                     PresentationDecision::Begin { from, running } => Landing::Begin {
                         from,

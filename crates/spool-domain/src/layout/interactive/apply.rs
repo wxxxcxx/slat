@@ -5,15 +5,13 @@
 //! (`super::super::apply`): the write sink, the begin leg, and the report
 //! bookkeeping live there once.
 
-use super::super::apply::{
-    Commit, CommitPolicy, Landing, LandingEntry, SkipKind, land, present_frames,
-};
+use super::super::apply::{Commit, CommitPolicy, Landing, LandingEntry, SkipKind, land};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{LayoutPassReport, LayoutWindowReason};
 use super::preview::{InteractivePreview, InteractivePreviewEntry};
 use crate::{
-    DiagnosticsReporting, LayoutPresentation, PassFacts, PresentFrames, PresentationBegin,
-    PresentationDecision, StandInPresenter, WindowId, WindowWriting,
+    DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, PresentationDecision,
+    StandInPresenter, WindowId, WindowLimits, WindowWriting,
 };
 use std::collections::BTreeSet;
 
@@ -43,20 +41,9 @@ pub fn apply_interactive_preview_with_transitions(
         layouts,
         entries: preview_entries,
     } = preview;
-    // The still-present real-window frames this pass read (ADR-0044 §1):
-    // entries whose effect keeps the real window visible, at their live
-    // frames. Parked and proxy entries leave the screen and hold no frame
-    // that can collide.
-    let present = present_frames(
-        preview_entries
-            .iter()
-            .map(|entry| (entry.window_id, entry.effect, entry.transition.from)),
-    );
     let entries = preview_entries
         .into_iter()
-        .map(|entry| {
-            interactive_landing_entry(entry, presentation, &facts, &present, write_through)
-        })
+        .map(|entry| interactive_landing_entry(entry, presentation, &facts, memory, write_through))
         .collect();
     land(
         entries,
@@ -78,7 +65,7 @@ fn interactive_landing_entry(
     entry: InteractivePreviewEntry,
     presentation: &mut dyn LayoutPresentation,
     facts: &PassFacts,
-    present: &PresentFrames,
+    memory: &mut LayoutMemory,
     write_through: &BTreeSet<WindowId>,
 ) -> LandingEntry {
     let InteractivePreviewEntry {
@@ -96,7 +83,14 @@ fn interactive_landing_entry(
             mismatch: None,
         })
     } else {
-        match presentation.decide(window_id, effect, transition.from, facts, present) {
+        // The accommodation predicate (ADR-0044 §1, 2026-12-03 Amendment)
+        // consults the window's own size limits; the interactive pass's
+        // facts come from Layout Memory, and an unknown window stays
+        // unconstrained (no readable fact can violate a write).
+        let limits = memory
+            .known_limits(window_id)
+            .unwrap_or_else(WindowLimits::unconstrained);
+        match presentation.decide(window_id, effect, transition.from, facts, limits) {
             PresentationDecision::Write | PresentationDecision::WriteAnimated => {
                 // The animation-intent decision (ADR-0044 §1) is a settled
                 // reflow concept; the interactive pass commits the same
