@@ -121,6 +121,7 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
 #[test]
 fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
     let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
     let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
@@ -133,16 +134,13 @@ fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
     host.spaces.set_focused_window(Some(WindowId(1)));
     let from = desktop_state.borrow().windows[0].frame.unwrap();
     let to = Rect::new(
-        from.origin.x + 250.0,
+        from.origin.x.max(60.0) - 60.0,
         from.origin.y,
         from.size.width,
         from.size.height,
     );
     // The cover a real begin presents, at the live rect.
-    standins
-        .inner
-        .present(WindowId(1), from, StandInContent::Snapshot(None));
-    seed_stand_in_flight(&mut host, WindowId(1), from, to);
+    seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
     let presentations_at_start = standins.inner.presentations.borrow().len();
     assert_eq!(presentations_at_start, 1, "the cover is up");
     assert_eq!(
@@ -262,6 +260,7 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
 #[test]
 fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
     let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let diagnostics = scenario.diagnostics.clone();
     let recording = RecordingEngineStandIns::default();
@@ -287,6 +286,9 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
     };
 
     // One flying window per episode, seeded through the real decision body.
+    // The target shifts the origin left by 60pt (in-screen: the right leaf's
+    // slot nearly touches the display edge, and the on-screen gate requires
+    // full containment).
     let frames: Vec<(Rect, Rect)> = {
         let state = desktop_state.borrow();
         state.windows[..2]
@@ -296,7 +298,7 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
                 (
                     from,
                     Rect::new(
-                        from.origin.x + 250.0,
+                        from.origin.x.max(60.0) - 60.0,
                         from.origin.y,
                         from.size.width,
                         from.size.height,
@@ -307,10 +309,7 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
     };
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
-        standins
-            .inner
-            .present(window_id, *from, StandInContent::Snapshot(None));
-        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
     }
     host.drain_transition_completions();
 
@@ -359,12 +358,16 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
     assert_eq!(exemptions().len(), 2, "the landing is not an exemption");
 
     // A second transition is a new episode: the same windows announce again.
+    // The first episode parked the real windows offscreen; write them back
+    // on-screen first, exactly what a real episode's landing leaves behind.
+    for (index, (from, _)) in frames.iter().enumerate() {
+        writer
+            .write(WindowId(index as u32 + 1), WriteIntent::place(*from, false))
+            .expect("the between-episodes write is accepted");
+    }
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
-        standins
-            .inner
-            .present(window_id, *from, StandInContent::Snapshot(None));
-        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
     }
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(

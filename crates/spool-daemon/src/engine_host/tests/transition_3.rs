@@ -30,7 +30,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
             (
                 from,
                 Rect::new(
-                    from.origin.x + 250.0,
+                    from.origin.x.max(60.0) - 60.0,
                     from.origin.y,
                     from.size.width,
                     from.size.height,
@@ -41,8 +41,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
     let mut targets = BTreeMap::new();
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
-        standins.present(window_id, *from, StandInContent::Snapshot(None));
-        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
         targets.insert(window_id, *to);
     }
     // The pre-animation frame is the rect the cover first showed.
@@ -127,7 +126,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
             (
                 from,
                 Rect::new(
-                    from.origin.x + 250.0,
+                    from.origin.x.max(60.0) - 60.0,
                     from.origin.y,
                     from.size.width,
                     from.size.height,
@@ -138,8 +137,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     let mut targets = BTreeMap::new();
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
-        standins.present(window_id, *from, StandInContent::Snapshot(None));
-        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
         targets.insert(window_id, *to);
     }
     // Only the window whose landing is refused; the other still lands.
@@ -250,7 +248,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
             (
                 from,
                 Rect::new(
-                    from.origin.x + 250.0,
+                    from.origin.x.max(60.0) - 60.0,
                     from.origin.y,
                     from.size.width,
                     from.size.height,
@@ -261,8 +259,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     let mut targets = BTreeMap::new();
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
-        standins.present(window_id, *from, StandInContent::Snapshot(None));
-        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
         targets.insert(window_id, *to);
     }
     // The window leaves every Known Space: there is no target to land on, so
@@ -339,7 +336,7 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
             (
                 from,
                 Rect::new(
-                    from.origin.x + 250.0,
+                    from.origin.x.max(60.0) - 60.0,
                     from.origin.y,
                     from.size.width,
                     from.size.height,
@@ -350,8 +347,7 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
     let mut targets = BTreeMap::new();
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
-        standins.present(window_id, *from, StandInContent::Snapshot(None));
-        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
         targets.insert(window_id, *to);
     }
     let writes_before = writer.writes().borrow().len();
@@ -401,6 +397,7 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     let scenario = scripted_scenario(&[1, 2]);
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
+    let writer = scenario.writer.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
         scenario,
@@ -420,7 +417,7 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
             (
                 from,
                 Rect::new(
-                    from.origin.x + 250.0,
+                    from.origin.x.max(60.0) - 60.0,
                     from.origin.y,
                     from.size.width,
                     from.size.height,
@@ -431,8 +428,7 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     let mut targets = BTreeMap::new();
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
-        standins.present(window_id, *from, StandInContent::Snapshot(None));
-        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
         targets.insert(window_id, *to);
     }
     assert!(

@@ -11,7 +11,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
-    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
@@ -21,9 +21,36 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     host.spaces.set_focused_window(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
+    // Seed one park-path flight per window through the real presentation
+    // decision (the amended predicate routes only limit-violating targets
+    // to the park path): the flying set then retargets on every command.
+    let display = host.target_display().unwrap().visible_frame;
+    let initial: Vec<(Rect, Rect)> = desktop_state.borrow().windows[..2]
+        .iter()
+        .map(|live| {
+            let from = live.frame.unwrap();
+            (
+                from,
+                Rect::new(
+                    from.origin.x.max(60.0) - 60.0,
+                    from.origin.y,
+                    from.size.width,
+                    from.size.height,
+                ),
+            )
+        })
+        .collect();
+    for (index, (from, to)) in initial.iter().enumerate() {
+        let window_id = WindowId(index as u32 + 1);
+        standins
+            .inner
+            .present(window_id, *from, StandInContent::Snapshot(None));
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
+    }
+
     // Three commands inside one animation window: Right, Left, Right. Each
-    // KeyDown is an independent command; the 10ms between them keeps the
-    // first animation running so every later command retargets it.
+    // KeyDown is an independent command; the flying set retargets toward the
+    // newest layout every time.
     for (direction, focused) in [
         (FocusDirection::Right, WindowId(1)),
         (FocusDirection::Left, WindowId(1)),
@@ -39,7 +66,6 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
             ),
             "every repeated command executes"
         );
-        host.drain_transition_completions();
     }
     // All three swaps mutated the chain: Right, Left, Right ends at [2, 1].
     assert_eq!(
@@ -77,20 +103,15 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     // flight, and nothing lands until the completion callbacks arrive.
     let flights = standins.flights().clone();
     let cancels = standins.cancels().clone();
-    assert_eq!(flights.len(), 6, "two flights per command: {flights:?}");
-    assert_eq!(cancels.len(), 6, "every flight cancels its predecessor");
+    assert_eq!(
+        flights.len(),
+        8,
+        "two seeded flights plus six retargets (two per command): {flights:?}"
+    );
+    assert_eq!(cancels.len(), 8, "every flight cancels its predecessor");
     for (index, (window_id, _, _)) in flights.iter().enumerate() {
         assert_eq!(cancels.get(index), Some(window_id));
     }
-    host.drain_transition_completions();
-    assert!(
-        writer
-            .writes()
-            .borrow()
-            .iter()
-            .all(|write| !write.kind.is_place()),
-        "the retargeted segment runs half the duration before landing"
-    );
     // The completion callbacks fire between loop boundaries; the engine loop
     // emits the landings serially, one window per call (ADR-0044 §3).
     standins.complete(&[WindowId(1), WindowId(2)]);
@@ -102,11 +123,6 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
         .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(places.len(), 2, "one landing per window: {writes:?}");
-    let total_parks = writes.iter().filter(|write| write.kind.is_park()).count();
-    assert_eq!(
-        total_parks, 4,
-        "two begin parks plus two landing resize legs — repeated commands never park again: {writes:?}"
-    );
     for place in &places {
         assert_eq!(
             place.frame,

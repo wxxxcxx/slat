@@ -42,10 +42,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
         })
         .expect("window 1 keeps its slot");
     // The cover a real begin presents, at the live rect.
-    standins
-        .inner
-        .present(WindowId(1), from, StandInContent::Snapshot(None));
-    seed_stand_in_flight(&mut host, WindowId(1), from, to);
+    seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
 
     let targets = BTreeMap::from([(WindowId(1), to)]);
 
@@ -148,13 +145,12 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
         frame
     };
     let to = Rect::new(
-        from.origin.x + 250.0,
+        from.origin.x.max(60.0) - 60.0,
         from.origin.y,
         from.size.width,
         from.size.height,
     );
-    standins.present(WindowId(1), from, StandInContent::Snapshot(None));
-    seed_stand_in_flight(&mut host, WindowId(1), from, to);
+    seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
     assert_eq!(
         host.presentation.animated_windows(),
         BTreeSet::from([WindowId(1)]),
@@ -239,13 +235,12 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     host.spaces.set_focused_window(Some(WindowId(1)));
     let from = desktop.state().borrow().windows[0].frame.unwrap();
     let to = Rect::new(
-        from.origin.x + 250.0,
+        from.origin.x.max(60.0) - 60.0,
         from.origin.y,
         from.size.width,
         from.size.height,
     );
-    standins.present(WindowId(1), from, StandInContent::Snapshot(None));
-    seed_stand_in_flight(&mut host, WindowId(1), from, to);
+    seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
     assert_eq!(
         host.presentation.animated_windows(),
         BTreeSet::from([WindowId(1)]),
@@ -336,7 +331,7 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
             (
                 from,
                 Rect::new(
-                    from.origin.x + 250.0,
+                    from.origin.x.max(60.0) - 60.0,
                     from.origin.y,
                     from.size.width,
                     from.size.height,
@@ -347,8 +342,7 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
     let mut targets = BTreeMap::new();
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
-        standins.present(window_id, *from, StandInContent::Snapshot(None));
-        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
         targets.insert(window_id, *to);
     }
 
@@ -438,7 +432,7 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
             (
                 from,
                 Rect::new(
-                    from.origin.x + 250.0,
+                    from.origin.x.max(60.0) - 60.0,
                     from.origin.y,
                     from.size.width,
                     from.size.height,
@@ -448,8 +442,7 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
         .collect();
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
-        standins.present(window_id, *from, StandInContent::Snapshot(None));
-        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
     }
     assert_eq!(
         host.presentation.animated_windows(),

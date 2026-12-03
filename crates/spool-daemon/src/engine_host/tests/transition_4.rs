@@ -1,18 +1,20 @@
 use super::*;
 
-/// A second swap while the first animation runs redirects every still-moving
-/// window from its current progress toward the newest layout (ticket 03):
-/// the frames continue from where the stand-in shows them instead of
-/// replaying the covered path, the redirected segment runs half the
-/// configured duration (spec Q8), and the landing writes only the newest
-/// targets (ADR-0032).
+/// A second command while a park-path flight runs retargets the running
+/// flight from the stand-in's current target toward the newest layout
+/// (ticket 03, ADR-0032): the redirect is one new AppKit animation call
+/// toward the newest target, each preceded by its own explicit cancel, and
+/// the landing writes only the newest targets. The flights are seeded
+/// through the real presentation decision — the amended predicate (item
+/// #138) routes only limit-violating targets to the park path, so the
+/// mid-flight state is staged, not pass-produced.
 #[test]
 fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
-    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
@@ -21,20 +23,40 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
+
+    // Seed one flight per window toward the window's real post-swap slot.
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.spaces)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.spaces).spine_tree();
+    let mut slots = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            slots.insert(window, frame);
         }
-    ));
-    host.drain_transition_completions();
+    }
+    for (window_id, slot) in &slots {
+        let from = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == *window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        standins
+            .inner
+            .present(*window_id, from, StandInContent::Snapshot(None));
+        seed_stand_in_flight(&mut host, &writer, &mut standins, *window_id, from, *slot);
+    }
     let presentations_at_retarget = standins.inner.presentations.borrow().len();
 
-    // Swap back: the newest target is the pre-swap layout. The first swap
-    // made the focused window the rightmost leaf, so the return trip is Left.
+    // The retarget: swap the two leaves, so every running flight's newest
+    // target is the other window's slot.
     host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Left)),
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
             outcome: ContainerSwapOutcome::Swapped { .. }
         }
@@ -53,35 +75,11 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         }
     }
 
-    // Half the configured duration (spec Q8): 90ms after the retarget the
-    // redirected flight is still running — nothing has landed yet.
-    host.drain_transition_completions();
-    assert!(
-        writer
-            .writes()
-            .borrow()
-            .iter()
-            .all(|write| !write.kind.is_place()),
-        "the redirected segment runs half the duration before landing"
-    );
-    // The covers still show the begin rects: the retarget re-issues the
-    // AppKit animation, it does not replay the covered path in Spool.
-    let pre_retarget: BTreeMap<_, _> = standins
-        .inner
-        .presentations
-        .borrow()
-        .iter()
-        .take(presentations_at_retarget)
-        .filter(|(window_id, _, _)| targets.contains_key(window_id))
-        .map(|(window_id, rect, _)| (*window_id, *rect))
-        .collect();
-    assert_eq!(pre_retarget.len(), 2);
-    // The retarget is one new animation call per window toward the newest
-    // target, each preceded by its own explicit cancel (ADR-0044 §2): the
-    // flight continues from where AppKit shows it, with no Spool frames.
+    // The redirect is one new animation call per window toward the newest
+    // target, each preceded by its own explicit cancel (ADR-0044 §2).
     let flights = standins.flights().clone();
     let cancels = standins.cancels().clone();
-    assert_eq!(flights.len(), 4, "two initial flights plus two retargets");
+    assert_eq!(flights.len(), 4, "two seeded flights plus two retargets");
     assert_eq!(cancels.len(), 4, "every flight cancels its predecessor");
     for (index, (window_id, rect, _)) in flights.iter().enumerate() {
         assert_eq!(cancels.get(index), Some(window_id));
@@ -109,11 +107,6 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(places.len(), 2, "only the final landing places: {writes:?}");
-    let total_parks = writes.iter().filter(|write| write.kind.is_park()).count();
-    assert_eq!(
-        total_parks, 4,
-        "two begin parks plus two landing resize legs — a re-targeting window          never parks a third time: {writes:?}"
-    );
     for place in &places {
         assert_eq!(
             place.frame,

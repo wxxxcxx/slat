@@ -92,42 +92,57 @@ pub(crate) fn pinned_transition_mechanism_config() -> LayoutConfig {
     }
 }
 
-/// Seed one park-path flight through the real presentation decision. The
-/// handed limits violate the accommodation predicate at `to` (ADR-0044 §1,
-/// 2026-12-03 Amendment), so the same `decide` body a layout pass runs
-/// hands the window to a park-path begin, the begin registers the flight,
-/// and the engine host flies it — the genuine mid-flight state, reached
-/// through the production seam. Only a layout pass presents covers, so a
-/// seeded flight carries none; tests that need the cover present it on the
-/// recording stand-ins themselves.
+/// Seed one park-path flight through the real presentation decision, with
+/// the ADR-0021 enter order of a real begin: cover first (`present_cover`),
+/// then the park write, then the flight. The handed limits violate the
+/// accommodation predicate at `to` (ADR-0044 §1, 2026-12-03 Amendment), so
+/// the same `decide` body a layout pass runs hands the window to a park-path
+/// begin — the genuine mid-flight state, reached through the production
+/// seam. The park matters beyond the write: the real window reads back
+/// offscreen, so later passes treat even a target equal to the remembered
+/// effect as a mismatch and re-route it (the retargeting tests rely on
+/// this), exactly as after a pass-produced begin.
 pub(crate) fn seed_stand_in_flight(
     host: &mut EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+    writer: &ScriptedWindowWriter,
+    standins: &mut dyn StandInPresenter,
     window_id: WindowId,
     from: Rect,
     to: Rect,
 ) {
+    let display = host.target_display().unwrap().visible_frame;
+    let offscreen_corner = host.spaces.config().offscreen_corner;
+    standins.present(window_id, from, StandInContent::Snapshot(None));
     let pass = PassFacts {
         origin: PassOrigin::Command,
-        screen_bounds: Rect::new(0.0, 0.0, 10_000.0, 10_000.0),
-        offscreen_corner: OffscreenCorner::BottomRight,
+        screen_bounds: display,
+        offscreen_corner,
     };
     let limits = WindowLimits {
         min_width: Some(to.size.width + 1.0),
         min_height: Some(to.size.height + 1.0),
         ..WindowLimits::unconstrained()
     };
-    let PresentationDecision::Begin {
-        from: begin_from, ..
-    } = host.presentation.decide(
+    let decision = host.presentation.decide(
         window_id,
         LayoutEffect::PlaceRealWindow(to),
         Some(from),
         &pass,
         limits,
-    )
+    );
+    let PresentationDecision::Begin {
+        from: begin_from, ..
+    } = decision
     else {
-        panic!("a park-path seed always begins");
+        panic!(
+            "a park-path seed always begins (window {window_id:?}): {decision:?} from={from:?} to={to:?} display={display:?}",
+        );
     };
+    // The park leg of a real begin (ADR-0021: cover, park once, fly).
+    let park_at = spool_domain::calculate_offscreen_rect(from.size, display, offscreen_corner);
+    writer
+        .write(window_id, WriteIntent::park(park_at))
+        .expect("the seed's park write is accepted");
     host.presentation.began(&[PresentationBegin {
         window_id,
         from: begin_from,

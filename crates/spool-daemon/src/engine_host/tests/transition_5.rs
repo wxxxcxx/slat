@@ -173,12 +173,13 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
 }
 
 /// Ticket 02's retarget requirement (ADR-0044 §1): a second window closes
-/// while the survivor's first tween is still running, and the fresh pass
-/// direct-writes the newest layout with animation intent — the application
-/// keeps tweening toward the newest target (retarget semantics are smooth,
-/// spike conclusion) and the tween exemption re-arms for the fresh write.
-/// A neighbour whose own refill still overlaps present frames keeps the
-/// ticket-01 stand-in timeline.
+/// while the survivor's first system tween is still running, and the fresh
+/// pass direct-writes the newest layout with animation intent — the
+/// application keeps tweening toward the newest target (retarget semantics
+/// are smooth, spike conclusion) and the tween exemption re-arms for the
+/// fresh write. Under the amended predicate both survivors' targets hold
+/// their limits, so the first refill direct-writes both (the owner's
+/// fitting-refill reading); no stand-in ever covers a survivor.
 #[test]
 fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -202,9 +203,8 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
     host.on_tick();
 
-    // First refill: window 2's target is disjoint from every still-present
-    // frame, so it direct-writes once; window 3's target overlaps window 2's
-    // present frame, so window 3 keeps the park timeline.
+    // First refill: both survivors' targets hold their own limits, so both
+    // direct-write once (ADR-0044 §1, 2026-12-03 Amendment).
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
@@ -212,19 +212,22 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         .collect();
     assert_eq!(
         places.len(),
-        1,
-        "the accommodated survivor direct-writes once: {writes:?}"
+        2,
+        "both accommodated survivors direct-write once: {writes:?}"
     );
-    assert_eq!(places[0].window_id, WindowId(2));
     assert!(
-        !standins
-            .presentations
-            .borrow()
-            .iter()
-            .any(|(window_id, _, _)| *window_id == WindowId(2)),
-        "no stand-in covers the direct-written survivor"
+        writes.iter().all(|write| !write.kind.is_park()),
+        "nothing parks on a fitting refill: {writes:?}"
     );
-    let first_write_frame = places[0].frame;
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "no stand-in covers the direct-written survivors"
+    );
+    let first_write_frame = places
+        .iter()
+        .find(|write| write.window_id == WindowId(2))
+        .map(|write| write.frame)
+        .flatten();
 
     // The second closure mid-animation: window 3 also leaves, so the fresh
     // pass direct-writes the newest layout — the running tween retargets.
