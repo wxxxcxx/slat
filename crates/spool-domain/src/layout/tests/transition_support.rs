@@ -1,7 +1,7 @@
 use crate::layout::{FrameTransition, LayoutEffect, LayoutWindowReason, TransitionKind};
 use crate::{
     AnimationRoute, AnimationTick, LayoutPresentation, NativeAnim, OffscreenCorner, PassFacts,
-    PassOrigin, PresentFrames, PresentationBegin, PresentationDecision, Rect, WindowId,
+    PassOrigin, PresentationBegin, PresentationDecision, Rect, WindowId, WindowLimits,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -83,10 +83,10 @@ impl LayoutPresentation for ScriptedPresentation {
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
-        present: &PresentFrames,
+        limits: WindowLimits,
     ) -> PresentationDecision {
         self.native
-            .decide_for_pass(window_id, effect, from, pass, present, true)
+            .decide_for_pass(window_id, effect, from, pass, limits, true)
     }
 
     fn began(&mut self, begins: &[PresentationBegin]) {

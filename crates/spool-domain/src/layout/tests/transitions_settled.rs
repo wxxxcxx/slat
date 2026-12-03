@@ -96,9 +96,10 @@ fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
     );
 }
 
-/// The unified decision body routes on ADR-0044 §1 containment: a target
-/// that no other still-present window's live frame intersects writes
-/// directly; an occupied target parks under a cover.
+/// The unified decision body routes on ADR-0044 §1 accommodation (2026-12-03
+/// Amendment): a target that can hold the window's own limits direct-writes
+/// (whoever occupies the target region is irrelevant — the exchange case);
+/// a target the window's known minimum forbids parks under a cover.
 #[test]
 fn transition_landing_covers_and_parks_the_unaccommodated_window() {
     let ids = [WindowId(5_200_072), WindowId(5_200_073)];
@@ -109,6 +110,17 @@ fn transition_landing_covers_and_parks_the_unaccommodated_window() {
     let target_a = Rect::new(250.0, 0.0, 100.0, 100.0);
     let from_b = Rect::new(300.0, 0.0, 100.0, 100.0);
     let target_b = Rect::new(600.0, 0.0, 100.0, 100.0);
+    // Window A's known minimum forbids its 100×100 target: genuinely not
+    // accommodated, regardless of who occupies the target region.
+    memory.record_window_facts(
+        ids[0],
+        WindowLimits {
+            min_width: Some(500.0),
+            min_height: Some(500.0),
+            ..WindowLimits::unconstrained()
+        },
+        Some(from_a),
+    );
 
     let (report, begins) = apply_settled_preview_with_transitions(
         hand_preview(vec![
@@ -126,7 +138,7 @@ fn transition_landing_covers_and_parks_the_unaccommodated_window() {
     assert_eq!(
         begins.len(),
         1,
-        "only the window whose target intersects another live frame parks"
+        "only the window whose target violates a known minimum parks"
     );
     let begin = &begins[0];
     assert_eq!(begin.window_id, ids[0]);
@@ -323,14 +335,24 @@ fn an_off_screen_target_writes_instantly_under_the_directive() {
 fn a_refused_park_reports_and_starts_no_timeline() {
     let ids = [WindowId(5_200_093), WindowId(5_200_094)];
     let from = Rect::new(0.0, 0.0, 100.0, 100.0);
-    // The target intersects the other entry's live frame, so the decision
-    // routes this window to the park path (ADR-0044 §1 containment).
+    // The target violates the window's known minimum, so the decision
+    // routes this window to the park path (ADR-0044 §1 accommodation,
+    // 2026-12-03 Amendment).
     let target = Rect::new(250.0, 0.0, 100.0, 100.0);
     let other_from = Rect::new(300.0, 0.0, 100.0, 100.0);
     let other_target = Rect::new(600.0, 0.0, 100.0, 100.0);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
+    memory.record_window_facts(
+        ids[0],
+        WindowLimits {
+            min_width: Some(500.0),
+            min_height: Some(500.0),
+            ..WindowLimits::unconstrained()
+        },
+        Some(from),
+    );
     fixture.state.borrow_mut().rejected_window = Some(ids[0]);
 
     let (report, begins) = apply_settled_preview_with_transitions(

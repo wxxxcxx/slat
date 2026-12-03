@@ -1,11 +1,11 @@
 use super::types::{FlightIntent, FlightPhase, FlightState};
 use crate::layout::LayoutEffect;
 use crate::layout_presentation::{
-    AnimationRoute, AnimationStart, CompletionDisposition, PassFacts, PresentFrames,
-    PresentationBegin, PresentationDecision, StandInFlight, animation_route,
+    AnimationRoute, AnimationStart, CompletionDisposition, PassFacts, PresentationBegin,
+    PresentationDecision, StandInFlight, animation_route,
 };
 use crate::restore::frame_is_visible;
-use crate::{AnimationTick, Rect, TransitionInterruption, WindowId};
+use crate::{AnimationTick, Rect, TransitionInterruption, WindowId, WindowLimits};
 use std::collections::{BTreeMap, VecDeque};
 
 /// AppKit-native stand-in animation state for the park path (ADR-0044).
@@ -22,8 +22,9 @@ pub struct NativeAnim {
 impl NativeAnim {
     /// The whole presentation decision for one changed window (ADR-0044
     /// §1's dual path): the pass gate (animatable origins, on-screen
-    /// endpoints), the route through the containment predicate, and the
-    /// flight reconciliation of [`NativeAnim::decide`].
+    /// endpoints), the route through the accommodation predicate and the
+    /// stand-in identity, and the flight reconciliation of
+    /// [`NativeAnim::decide`].
     /// `window_frame_animation` is the config grant for the direct-write
     /// path; the park path keeps flying whatever it says. The one body the
     /// daemon's composite presentation and the decision-level tests both run.
@@ -33,7 +34,7 @@ impl NativeAnim {
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
-        present: &PresentFrames,
+        limits: WindowLimits,
         window_frame_animation: bool,
     ) -> PresentationDecision {
         // Park and proxy effects have their own cover-first semantics (`prepare_effect`);
@@ -42,10 +43,15 @@ impl NativeAnim {
         let LayoutEffect::PlaceRealWindow(to) = effect else {
             return PresentationDecision::Write;
         };
+        // The ADR-0044 §1 four branches (2026-12-03 Amendment): the route
+        // consults the accommodation predicate and the stand-in identity.
+        // Stand-in identity is this state machine's own flight record — the
+        // same stand-in/proxy identity machinery the park path stages; no
+        // second judgment exists.
         if self.flight(window_id).is_some() {
             // A flight owns this window: retarget/cancel is the flight's
             // business, whatever the current pass can see.
-            let route = animation_route(AnimationStart::StandInFlight, to, present, window_id);
+            let route = animation_route(AnimationStart::StandInFlight, to, limits);
             return self.decide(window_id, from, to, route);
         }
         // Every entry routes through the same dual-path predicate now
@@ -53,7 +59,7 @@ impl NativeAnim {
         // fit decides the path. Non-animatable origins (Background and the
         // space-switch/startup tails) and off-screen legs write instantly.
         let may_begin = pass.origin.begins_layout_animation();
-        let route = animation_route(AnimationStart::RealWindow, to, present, window_id);
+        let route = animation_route(AnimationStart::RealWindow, to, limits);
         let on_screen = |frame: Rect| frame_is_visible(frame, &[pass.screen_bounds]);
         match route {
             // Direct-write path (ADR-0044 §1): the target fits the window's
@@ -89,10 +95,11 @@ impl NativeAnim {
 
     /// Decide for one settled entry.
     ///
-    /// The caller passes the route computed from live preview facts
-    /// (ADR-0044 §1 containment predicate); this method reconciles it with
-    /// any flight already in progress. `transition_from` is the live frame
-    /// a fresh park-path begin covers first (ADR-0021).
+    /// The caller passes the route computed from the window's own size
+    /// limits (ADR-0044 §1 accommodation predicate, 2026-12-03 Amendment);
+    /// this method reconciles it with any flight already in progress.
+    /// `transition_from` is the live frame a fresh park-path begin covers
+    /// first (ADR-0021).
     pub fn decide(
         &mut self,
         window_id: WindowId,
@@ -316,13 +323,13 @@ impl NativeAnim {
 fn intent_for(route: AnimationRoute) -> FlightIntent {
     match route {
         AnimationRoute::ParkPath | AnimationRoute::StandInFlightWithLanding => FlightIntent::Land,
-        // A retarget whose fresh route says StandInFlight (the new target is
-        // not accommodated yet) downgrades a Land flight to Hover on
-        // purpose: the containment invariant (ADR-0044 §1) forbids landing
-        // the real window while another window's live frame still overlaps
-        // the target. The downgrade is not a stuck state: `decide` upgrades
-        // a completed Hover flight the moment the fresh route says the
-        // target fits again (no AppKit work needed for that).
+        // A retarget whose fresh route says StandInFlight (the new target
+        // cannot hold the window) downgrades a Land flight to Hover on
+        // purpose: the ADR-0044 §1 accommodation invariant forbids the
+        // endpoint identity switch while the target violates the window's
+        // known size limits. The downgrade is not a stuck state: `decide`
+        // upgrades a completed Hover flight the moment the fresh route says
+        // the target fits again (no AppKit work needed for that).
         AnimationRoute::StandInFlight | AnimationRoute::DirectWrite => FlightIntent::Hover,
     }
 }

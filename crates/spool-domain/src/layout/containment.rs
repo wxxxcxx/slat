@@ -154,6 +154,60 @@ pub fn evaluate_window_state_with_frame(
     }
 }
 
+/// The ADR-0044 §1 accommodation predicate (2026-12-03 Amendment, item #138):
+/// can the target position hold this window — the window's own size limits
+/// (min/max constraints) satisfiable at the target — independent of who
+/// occupies the target right now. This is the reading that replaced the
+/// 2026-12-01 intersection transcription the initial ADR gave
+/// `PresentFrames::accommodates`: in an exchange the other window's frame
+/// covers the target, and that is not "放不下".
+///
+/// A limit participates only when it is definitively known. An unknown
+/// minimum or maximum is unbounded for this judgment — a bound the engine
+/// has never read cannot be violated by one write, and the write's
+/// convergence is owned by the existing bounded mismatch retry (failure
+/// stays visible, engineering rule 5). This deliberately does **not** reuse
+/// the live-frame projection [`evaluate_window_state_with_frame`] uses for
+/// unknown minima: projecting the live frame here would answer "放不下" for
+/// every shrinking window and route it to the park path, exactly the
+/// occupancy-shaped mistake the amendment removes. The persistent Snapshot
+/// Proxy question for unknown-min windows (the other half of the owner's
+/// shrinking-side observation) is the three-state evaluation's business and
+/// stays out of this predicate's scope.
+///
+/// A target produced by the pass's own three-state evaluation satisfies the
+/// known limits by construction (`Normal` is checked against them,
+/// `Centered` clamps to them), so today this predicate is the invariant
+/// guard ADR-0044 §1 requires before any animation ("任何窗口动画前都检查
+/// 「目标能否容纳真实窗口」") — the park-path branches stay live for any
+/// caller that hands over a target violating the known limits.
+pub fn accommodates(limits: WindowLimits, target: Rect) -> bool {
+    let min_width = if limits.min_width_known {
+        limits.min_width.unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    let min_height = if limits.min_height_known {
+        limits.min_height.unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    let max_width = if limits.max_width_known {
+        valid_max(limits.max_width)
+    } else {
+        None
+    };
+    let max_height = if limits.max_height_known {
+        valid_max(limits.max_height)
+    } else {
+        None
+    };
+    target.size.width >= min_width
+        && target.size.height >= min_height
+        && max_width.is_none_or(|maximum| target.size.width <= maximum)
+        && max_height.is_none_or(|maximum| target.size.height <= maximum)
+}
+
 pub fn calculate_offscreen_rect(
     window_size: Size,
     screen_bounds: Rect,

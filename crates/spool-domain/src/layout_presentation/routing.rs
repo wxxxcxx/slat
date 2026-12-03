@@ -1,7 +1,5 @@
-use std::collections::BTreeMap;
-
 use crate::geometry::Rect;
-use crate::ids::WindowId;
+use crate::window::WindowLimits;
 
 /// Which code path started a layout pass — fact data a strategy may key on,
 /// never an animation permission.
@@ -75,48 +73,6 @@ pub struct PassFacts {
     pub offscreen_corner: crate::OffscreenCorner,
 }
 
-/// The frames of the real windows still present on screen during one layout
-/// pass (ADR-0044 §1). Sourced from the pass's own diff: the live frames of
-/// the entries whose effect keeps the real window visible. A window parked
-/// offscreen, or leaving the screen entirely, holds no frame that can
-/// collide.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct PresentFrames {
-    frames: BTreeMap<WindowId, Rect>,
-}
-
-impl FromIterator<(WindowId, Rect)> for PresentFrames {
-    fn from_iter<I: IntoIterator<Item = (WindowId, Rect)>>(frames: I) -> Self {
-        Self {
-            frames: frames.into_iter().collect(),
-        }
-    }
-}
-
-impl PresentFrames {
-    /// The ADR-0044 §1 containment check: can the target container hold the
-    /// real window right now? It can when the target frame intersects no
-    /// other still-present window's current frame — the operating reading of
-    /// "放不下": the target region is occupied, or the container is smaller
-    /// than the window. The window's own current frame never blocks it
-    /// (a resize or move in place starts from itself); touching edges do
-    /// not overlap (`Rect::intersects` is half-open).
-    ///
-    /// Deliberate narrowing (ticket 01): only the occupancy half is
-    /// mechanical today, and `PresentFrames` carries only the changed
-    /// `PlaceRealWindow` entries at their live frames — unchanged tiling
-    /// windows and floating windows are invisible here. Safe because the
-    /// engine never lays out two windows overlapping, and floating windows
-    /// layer above the tiling grid; a fuller reading (container size,
-    /// unchanged-window occupancy) lands with the later tickets that widen
-    /// the rerouted entries.
-    pub fn accommodates(&self, target: Rect, except: WindowId) -> bool {
-        self.frames
-            .iter()
-            .all(|(id, frame)| *id == except || !frame.intersects(target))
-    }
-}
-
 /// Where an animation would start from (ADR-0044 §1's two rows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimationStart {
@@ -145,14 +101,14 @@ pub enum AnimationRoute {
 }
 
 /// Route one changed window through the ADR-0044 §1 four branches. Pure:
-/// the caller gathers the present frames from the pass's own diff.
+/// `limits` is the window's own size-limit fact — the accommodation
+/// predicate consults nothing else, not even who occupies the target.
 pub fn animation_route(
     start: AnimationStart,
     target: Rect,
-    present: &PresentFrames,
-    window_id: WindowId,
+    limits: WindowLimits,
 ) -> AnimationRoute {
-    let accommodated = present.accommodates(target, window_id);
+    let accommodated = crate::layout::accommodates(limits, target);
     match (start, accommodated) {
         (AnimationStart::RealWindow, true) => AnimationRoute::DirectWrite,
         (AnimationStart::RealWindow, false) => AnimationRoute::ParkPath,

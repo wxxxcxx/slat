@@ -15,9 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use spool_domain::{
     AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel, DisplayInfo,
     FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
-    LayoutPresentation, LayoutWindowStatus, NativeAnim, PassFacts, PresentFrames,
-    PresentationBegin, PresentationDecision, Reach, Rect, SpaceId, StandInFlight,
-    TransitionInterruption, TransitionKind, WindowId, WindowWriting, WriteIntent, WriteKind,
+    LayoutPresentation, LayoutWindowStatus, NativeAnim, PassFacts, PresentationBegin,
+    PresentationDecision, Reach, Rect, SpaceId, StandInFlight, TransitionInterruption,
+    TransitionKind, WindowId, WindowLimits, WindowWriting, WriteIntent, WriteKind,
 };
 
 mod host;
@@ -56,14 +56,14 @@ impl LayoutPresentation for CompositePresentation {
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
-        present: &PresentFrames,
+        limits: WindowLimits,
     ) -> PresentationDecision {
         self.native.decide_for_pass(
             window_id,
             effect,
             from,
             pass,
-            present,
+            limits,
             self.window_frame_animation,
         )
     }

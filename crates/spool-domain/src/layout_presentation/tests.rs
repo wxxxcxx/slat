@@ -1,5 +1,5 @@
 use super::*;
-use crate::{LayoutEffect, Rect, WindowId};
+use crate::{LayoutEffect, Rect, WindowId, WindowLimits, accommodates};
 
 fn command_pass(screen: Rect) -> PassFacts {
     PassFacts {
@@ -37,7 +37,7 @@ fn the_instant_presentation_writes_every_changed_window() {
                     LayoutEffect::PlaceRealWindow(to),
                     Some(screen),
                     &pass,
-                    &PresentFrames::default(),
+                    WindowLimits::unconstrained(),
                 ),
                 PresentationDecision::Write
             );
@@ -57,7 +57,7 @@ fn the_instant_presentation_writes_every_changed_window() {
             proxy,
             None,
             &command_pass(screen),
-            &PresentFrames::default(),
+            WindowLimits::unconstrained(),
         ),
         PresentationDecision::Write
     );
@@ -96,69 +96,92 @@ fn only_animatable_origins_begin_animations() {
     assert!(!PassOrigin::Background.begins_layout_animation());
 }
 
-fn present(frames: &[(WindowId, Rect)]) -> PresentFrames {
-    frames.iter().copied().collect()
-}
-
-/// ADR-0044 §1: a target is accommodated when no other still-present
-/// window's current frame intersects it. The window's own frame never
-/// blocks it, and touching edges do not overlap.
+/// The accommodation predicate (ADR-0044 §1, 2026-12-03 Amendment): the
+/// target fits when the window's definitively-known size limits are
+/// satisfiable at it — no other window's position ever participates. A
+/// known minimum the target violates blocks it; an unknown limit is
+/// unbounded (no fact, no block); a known finite maximum the target
+/// exceeds blocks it.
 #[test]
-fn containment_ignores_the_window_itself_and_touching_edges() {
-    let a = Rect::new(0.0, 0.0, 400.0, 300.0);
-    let b = Rect::new(400.0, 0.0, 400.0, 300.0);
-    let frames = present(&[(WindowId(1), a), (WindowId(2), b)]);
-    // Window 1 grows to exactly window 2's left edge: accommodated.
-    assert!(frames.accommodates(Rect::new(0.0, 0.0, 400.0, 300.0), WindowId(1)));
-    // Window 1 grows one pixel into window 2: not accommodated.
-    assert!(!frames.accommodates(Rect::new(0.0, 0.0, 401.0, 300.0), WindowId(1)));
-    // A window with no frames present at all is always accommodated.
-    assert!(PresentFrames::default().accommodates(a, WindowId(1)));
+fn accommodation_asks_the_windows_own_limits_and_nothing_else() {
+    let unconstrained = WindowLimits::unconstrained();
+    // No known limit: every target fits, whoever else is on screen.
+    assert!(accommodates(
+        unconstrained,
+        Rect::new(0.0, 0.0, 400.0, 300.0)
+    ));
+    assert!(accommodates(unconstrained, Rect::new(0.0, 0.0, 5.0, 5.0)));
+
+    // A known minimum the target cannot satisfy: not accommodated —
+    // even though the target region sits in free space.
+    let min = WindowLimits {
+        min_width: Some(500.0),
+        min_height: Some(400.0),
+        ..WindowLimits::unconstrained()
+    };
+    assert!(!accommodates(min, Rect::new(0.0, 0.0, 400.0, 300.0)));
+    assert!(accommodates(min, Rect::new(0.0, 0.0, 500.0, 400.0)));
+    assert!(accommodates(min, Rect::new(900.0, 700.0, 500.0, 400.0)));
+
+    // Unknown minima do not project the live frame here: the judgment
+    // stays unbounded rather than answering "放不下" for a shrinking
+    // window (the occupancy-shaped reading the amendment removes).
+    let unknown_min = WindowLimits {
+        min_width_known: false,
+        min_height_known: false,
+        ..WindowLimits::unconstrained()
+    };
+    assert!(accommodates(unknown_min, Rect::new(0.0, 0.0, 5.0, 5.0)));
+
+    // A known finite maximum the target exceeds: not accommodated.
+    let max = WindowLimits::from_sizes(None, Some(crate::Size::new(300.0, 200.0)));
+    assert!(!accommodates(max, Rect::new(0.0, 0.0, 400.0, 300.0)));
+    assert!(accommodates(max, Rect::new(0.0, 0.0, 300.0, 200.0)));
 }
 
-/// The four branches (ADR-0044 §1): a swap target is occupied → park
-/// path; a survivor's vacated region is free → direct write; a stand-in
-/// retarget stays stand-in while occupied, and lands once free.
+/// The four branches (ADR-0044 §1, 2026-12-03 Amendment): a real window
+/// whose target fits direct-writes (the owner's two ghostty exchange —
+/// both targets hold each window's limits, both direct-write, no stand-in
+/// ever appears); a real window whose target violates a known limit takes
+/// the park path; a stand-in start keeps flying when the target does not
+/// fit, and lands once it does.
 #[test]
 fn routing_follows_the_four_branches() {
-    let a = Rect::new(0.0, 0.0, 400.0, 300.0);
-    let b = Rect::new(400.0, 0.0, 400.0, 300.0);
-    let frames = present(&[(WindowId(1), a), (WindowId(2), b)]);
+    let fitting = Rect::new(400.0, 0.0, 400.0, 300.0);
+    let too_small = Rect::new(0.0, 0.0, 100.0, 50.0);
+    let min = WindowLimits {
+        min_width: Some(400.0),
+        min_height: Some(300.0),
+        ..WindowLimits::unconstrained()
+    };
 
-    // Swap: window 1's target is window 2's current frame → park path.
+    // Real start, fitting target → direct write (the exchange case).
     assert_eq!(
-        animation_route(AnimationStart::RealWindow, b, &frames, WindowId(1)),
-        AnimationRoute::ParkPath
-    );
-    // Survivor refill: window 3 moves into window 1's vacated region
-    // once window 1 leaves the screen (no longer present) → direct
-    // write.
-    let vacated = present(&[(WindowId(2), b)]);
-    assert_eq!(
-        animation_route(AnimationStart::RealWindow, a, &vacated, WindowId(3)),
+        animation_route(
+            AnimationStart::RealWindow,
+            fitting,
+            WindowLimits::unconstrained()
+        ),
         AnimationRoute::DirectWrite
     );
-    // Stand-in retarget while the target region is occupied: the
-    // identity switch waits — no landing.
+    // Real start, target violates a known minimum → park path.
     assert_eq!(
-        animation_route(AnimationStart::StandInFlight, b, &frames, WindowId(1)),
+        animation_route(AnimationStart::RealWindow, too_small, min),
+        AnimationRoute::ParkPath
+    );
+    // Stand-in start, target cannot hold the window: the identity switch
+    // waits — no landing.
+    assert_eq!(
+        animation_route(AnimationStart::StandInFlight, too_small, min),
         AnimationRoute::StandInFlight
     );
-    // Stand-in retarget once the region is free: the endpoint switches
-    // identity.
+    // Stand-in start, target fits: the endpoint switches identity.
     assert_eq!(
-        animation_route(AnimationStart::StandInFlight, a, &vacated, WindowId(1)),
+        animation_route(
+            AnimationStart::StandInFlight,
+            fitting,
+            WindowLimits::unconstrained()
+        ),
         AnimationRoute::StandInFlightWithLanding
     );
-}
-
-/// A parked real window reads back at its offscreen anchor, so it never
-/// blocks an on-screen target: present frames carry whatever the pass
-/// saw, and the caller gathers them from the diff (visible entries
-/// only).
-#[test]
-fn parked_windows_do_not_block_on_screen_targets() {
-    let parked = Rect::new(-2000.0, -2000.0, 400.0, 300.0);
-    let frames = present(&[(WindowId(1), parked)]);
-    assert!(frames.accommodates(Rect::new(0.0, 0.0, 400.0, 300.0), WindowId(2)));
 }
