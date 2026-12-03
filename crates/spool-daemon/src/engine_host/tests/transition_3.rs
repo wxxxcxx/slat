@@ -9,7 +9,7 @@ use super::*;
 fn an_unobtainable_target_restores_the_pre_animation_frame() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let standins = RecordingEngineStandIns::default();
+    let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
@@ -19,21 +19,34 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
-    // The pre-animation frame is the rect the cover first showed, not the
-    // scripted default: the startup layout already placed the window.
-    let origin = standins
-        .presentations
-        .borrow()
+    // The flights are seeded through the real presentation decision (the
+    // amended predicate routes only limit-violating targets to the park
+    // path), one per managed window; no drain runs before the external
+    // fact, so both flights are still in flight when it arrives.
+    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
         .iter()
-        .find(|(window_id, _, _)| *window_id == WindowId(1))
-        .map(|(_, rect, _)| *rect)
-        .expect("the transition cover recorded the pre-animation frame");
+        .map(|live| {
+            let from = live.frame.unwrap();
+            (
+                from,
+                Rect::new(
+                    from.origin.x + 250.0,
+                    from.origin.y,
+                    from.size.width,
+                    from.size.height,
+                ),
+            )
+        })
+        .collect();
+    let mut targets = BTreeMap::new();
+    for (index, (from, to)) in frames.iter().enumerate() {
+        let window_id = WindowId(index as u32 + 1);
+        standins.present(window_id, *from, StandInContent::Snapshot(None));
+        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        targets.insert(window_id, *to);
+    }
+    // The pre-animation frame is the rect the cover first showed.
+    let origin = frames[0].0;
     // The window leaves every Known Space without a per-window fact: the
     // landing has nowhere to go, so the pre-animation frame is restored.
     host.spaces
@@ -93,7 +106,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
 fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let standins = RecordingEngineStandIns::default();
+    let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
@@ -103,15 +116,40 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
+    // The flights are seeded through the real presentation decision (the
+    // amended predicate routes only limit-violating targets to the park
+    // path), one per managed window; no drain runs before the external
+    // fact, so both flights are still in flight when it arrives.
+    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
+        .iter()
+        .map(|live| {
+            let from = live.frame.unwrap();
+            (
+                from,
+                Rect::new(
+                    from.origin.x + 250.0,
+                    from.origin.y,
+                    from.size.width,
+                    from.size.height,
+                ),
+            )
+        })
+        .collect();
+    let mut targets = BTreeMap::new();
+    for (index, (from, to)) in frames.iter().enumerate() {
+        let window_id = WindowId(index as u32 + 1);
+        standins.present(window_id, *from, StandInContent::Snapshot(None));
+        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        targets.insert(window_id, *to);
+    }
     // Only the window whose landing is refused; the other still lands.
     writer.reject_window(WindowId(1));
     let writes_before = writer.writes().borrow().len();
+
+    // The completion callbacks fire between loop boundaries; the engine loop
+    // emits the landings serially, one window per call (ADR-0044 §3).
+    host.drain_transition_completions();
+    host.drain_transition_completions();
 
     {
         let state_ref = desktop.state();
@@ -158,10 +196,17 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
         "the landing refusal is an Error: {messages:?}"
     );
     assert!(
-        messages.iter().any(
-            |message| message == "layout transition landing retained until reconcile converges"
-        ),
+        messages
+            .iter()
+            .any(|message| message == "transition landing retained until reconcile converges"),
         "the retained state is announced, never reported as a landing: {messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message
+                == "layout transition landings retained until reconcile converges"),
+        "the boundary drain announces the retained state too: {messages:?}"
     );
     assert!(
         !messages
@@ -184,7 +229,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
 fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let standins = RecordingEngineStandIns::default();
+    let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
@@ -194,12 +239,32 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
+    // The flights are seeded through the real presentation decision (the
+    // amended predicate routes only limit-violating targets to the park
+    // path), one per managed window; no drain runs before the external
+    // fact, so both flights are still in flight when it arrives.
+    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
+        .iter()
+        .map(|live| {
+            let from = live.frame.unwrap();
+            (
+                from,
+                Rect::new(
+                    from.origin.x + 250.0,
+                    from.origin.y,
+                    from.size.width,
+                    from.size.height,
+                ),
+            )
+        })
+        .collect();
+    let mut targets = BTreeMap::new();
+    for (index, (from, to)) in frames.iter().enumerate() {
+        let window_id = WindowId(index as u32 + 1);
+        standins.present(window_id, *from, StandInContent::Snapshot(None));
+        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        targets.insert(window_id, *to);
+    }
     // The window leaves every Known Space: there is no target to land on, so
     // only the pre-animation restore remains — and the writer refuses it.
     host.spaces
@@ -253,7 +318,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
 fn an_application_termination_mid_animation_drops_the_timelines_with_the_window() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let standins = RecordingEngineStandIns::default();
+    let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
@@ -263,13 +328,32 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
-    host.drain_transition_completions();
+    // The flights are seeded through the real presentation decision (the
+    // amended predicate routes only limit-violating targets to the park
+    // path), one per managed window; no drain runs before the external
+    // fact, so both flights are still in flight when it arrives.
+    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
+        .iter()
+        .map(|live| {
+            let from = live.frame.unwrap();
+            (
+                from,
+                Rect::new(
+                    from.origin.x + 250.0,
+                    from.origin.y,
+                    from.size.width,
+                    from.size.height,
+                ),
+            )
+        })
+        .collect();
+    let mut targets = BTreeMap::new();
+    for (index, (from, to)) in frames.iter().enumerate() {
+        let window_id = WindowId(index as u32 + 1);
+        standins.present(window_id, *from, StandInContent::Snapshot(None));
+        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        targets.insert(window_id, *to);
+    }
     let writes_before = writer.writes().borrow().len();
 
     desktop.state().borrow_mut().windows.clear();
@@ -315,7 +399,7 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
 #[test]
 fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     let scenario = scripted_scenario(&[1, 2]);
-    let standins = RecordingEngineStandIns::default();
+    let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
@@ -325,12 +409,32 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    assert!(matches!(
-        host.execute(EngineCommand::Swap(FocusDirection::Right)),
-        EngineCommandResult::Swapped {
-            outcome: ContainerSwapOutcome::Swapped { .. }
-        }
-    ));
+    // The flights are seeded through the real presentation decision (the
+    // amended predicate routes only limit-violating targets to the park
+    // path), one per managed window; no drain runs before the external
+    // fact, so both flights are still in flight when it arrives.
+    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
+        .iter()
+        .map(|live| {
+            let from = live.frame.unwrap();
+            (
+                from,
+                Rect::new(
+                    from.origin.x + 250.0,
+                    from.origin.y,
+                    from.size.width,
+                    from.size.height,
+                ),
+            )
+        })
+        .collect();
+    let mut targets = BTreeMap::new();
+    for (index, (from, to)) in frames.iter().enumerate() {
+        let window_id = WindowId(index as u32 + 1);
+        standins.present(window_id, *from, StandInContent::Snapshot(None));
+        seed_stand_in_flight(&mut host, window_id, *from, *to);
+        targets.insert(window_id, *to);
+    }
     assert!(
         standins.presented_windows().contains(&WindowId(1)),
         "precondition: the transition cover is up"
