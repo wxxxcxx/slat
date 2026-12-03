@@ -48,9 +48,9 @@ where
             .collect::<HashMap<_, _>>();
 
         let managed_before = self
-            .engine
+            .spaces
             .current_space()
-            .map(|space| self.engine.window_ids_for_space(space))
+            .map(|space| self.spaces.window_ids_for_space(space))
             .unwrap_or_default()
             .into_iter()
             .collect::<BTreeSet<_>>();
@@ -65,9 +65,11 @@ where
                 .collect::<Vec<_>>(),
             current_space,
         );
-        let reconciled = self
-            .engine
-            .reconcile_live_windows(&current_windows, display.visible_frame);
+        let reconciled = self.facts.reconcile_live_windows(
+            &mut self.spaces,
+            &current_windows,
+            display.visible_frame,
+        );
         self.activate_restored_windows(reconciled);
 
         let missing = managed_before
@@ -111,7 +113,7 @@ where
         // removal past the real WindowVanished pass, so this pass's own
         // origin is not the removal's origin; judge it, don't assume it.
         let current_chain_before = self
-            .engine
+            .spaces
             .view(current_space)
             .map(|view| view.window_chain().window_ids())
             .unwrap_or_default();
@@ -148,7 +150,7 @@ where
                 // the background chain, which the initialized-Space pass then
                 // finds if it already exists.
                 Ok(Some(spaces)) => {
-                    let was_floating = self.engine.is_floating_container(window_id)
+                    let was_floating = self.spaces.is_floating_container(window_id)
                         // A readable read that says this window cannot tile
                         // sends it to the target's Floating Layer, not a Slot.
                         // Inserting it into the chain here would grow the chain
@@ -184,11 +186,11 @@ where
                 .iter()
                 .copied()
                 .filter(|window_id| {
-                    !self.engine.is_floating_container(*window_id)
+                    !self.spaces.is_floating_container(*window_id)
                         && current_chain_before.contains(window_id)
                 })
                 .collect();
-            self.engine
+            self.spaces
                 .remove_windows_from_space(current_space, &removals);
         }
         // Item #131 Fix C: a tiling member left the chain in a pass whose
@@ -207,24 +209,24 @@ where
         for (window_id, target_space, was_floating) in moves {
             self.standins.dismiss(window_id);
             if was_floating {
-                self.engine
-                    .insert_floating_into_initialized_space(target_space, window_id);
+                self.spaces
+                    .insert_floating_into_space(target_space, window_id);
             } else {
                 // The layout this window joins belongs to the display showing
                 // the target Space, not the one that just lost it (§2.3).
                 let bounds = spool_domain::owner_display(inventory, target_space)
                     .map(|owner| owner.visible_frame)
                     .unwrap_or(display.visible_frame);
-                self.engine
-                    .insert_into_initialized_space(target_space, window_id, bounds);
+                self.spaces
+                    .insert_into_space(target_space, window_id, bounds);
             }
         }
 
         // Closed windows leave every parked Space tree; a window whose Space
         // read fails is retained and diagnosed rather than treated as empty.
-        let initialized_spaces_now = self.engine.initialized_spaces();
+        let initialized_spaces_now = self.spaces.known_spaces();
         for space in initialized_spaces_now.iter().copied() {
-            let ids = self.engine.window_ids_for_space(space);
+            let ids = self.spaces.window_ids_for_space(space);
             let mut removals = Vec::new();
             let mut floating_moves = Vec::new();
             for window_id in ids {
@@ -273,7 +275,7 @@ where
                         if belongs {
                             continue;
                         }
-                        let was_floating = self.engine.is_floating_container(window_id);
+                        let was_floating = self.spaces.is_floating_container(window_id);
                         let target = visible_target
                             .filter(|target| initialized_spaces_now.contains(target))
                             .or_else(|| {
@@ -300,11 +302,11 @@ where
                 }
             }
             if !removals.is_empty() {
-                self.engine.remove_windows_from_space(space, &removals);
+                self.spaces.remove_windows_from_space(space, &removals);
             }
             for (window_id, target_space) in floating_moves {
-                self.engine
-                    .insert_floating_into_initialized_space(target_space, window_id);
+                self.spaces
+                    .insert_floating_into_space(target_space, window_id);
             }
         }
 
@@ -312,7 +314,7 @@ where
         // moved into an already-initialized but currently invisible Space.
         // It only mutates the retained tree; layouts for invisible Spaces are
         // intentionally deferred until that Space becomes visible.
-        let initialized = self.engine.initialized_spaces();
+        let initialized = self.spaces.known_spaces();
         if !initialized.is_empty() {
             for window in &all_open {
                 let Some(Ok(Some(live))) = all_open_live.get(&window.id) else {
@@ -324,7 +326,7 @@ where
                 // A rule-ignored window is deliberately unmanaged. This
                 // membership pass runs outside the current Space's reconcile
                 // and would otherwise re-insert it into the Chain.
-                if self.engine.rule_class_override(window.id) == Some(WindowClass::Ignored) {
+                if self.spaces.rule_class_override(window.id) == Some(WindowClass::Ignored) {
                     continue;
                 }
                 if !live.is_standard_window() || !live.is_resizable {
@@ -339,21 +341,21 @@ where
                         && visible_target.is_none_or(|target| target == *space)
                 }) {
                     if self
-                        .engine
+                        .spaces
                         .contains_window_in_space(target_space, window.id)
                     {
                         continue;
                     }
-                    if self.engine.is_floating_container(window.id) {
-                        self.engine
-                            .insert_floating_into_initialized_space(target_space, window.id);
+                    if self.spaces.is_floating_container(window.id) {
+                        self.spaces
+                            .insert_floating_into_space(target_space, window.id);
                         continue;
                     }
                     let bounds = spool_domain::owner_display(inventory, target_space)
                         .map(|owner| owner.visible_frame)
                         .unwrap_or(display.visible_frame);
-                    self.engine
-                        .insert_into_initialized_space(target_space, window.id, bounds);
+                    self.spaces
+                        .insert_into_space(target_space, window.id, bounds);
                 }
             }
         }
@@ -364,7 +366,7 @@ where
         // (ADR-0034), so absence is judged after this pass's engine removals
         // and against the engine roster as well as the inventory.
         self.retain_rule_ledgers(&all_open_ids);
-        let managed_ids = self.engine.managed_window_ids();
+        let managed_ids = self.spaces.managed_window_ids();
         self.observe_managed_applications(&managed_ids);
         Ok(layout_deferred)
     }

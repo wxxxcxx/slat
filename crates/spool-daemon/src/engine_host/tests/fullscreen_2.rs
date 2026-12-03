@@ -30,21 +30,21 @@ fn a_fullscreen_sibling_still_tiles_the_other_display() {
     host.start();
 
     assert_eq!(
-        host.engine.window_space(tiled),
+        host.spaces.window_space(tiled),
         Some(SpaceId(1)),
         "the sibling display's user desktop still adopts its window"
     );
     assert_eq!(
-        host.engine.window_space(fullscreen),
+        host.spaces.window_space(fullscreen),
         None,
         "a window on a native fullscreen Space is never managed (§6.2)"
     );
     assert!(
         !host
-            .engine
-            .initialized_spaces()
+            .spaces
+            .known_spaces()
             .into_iter()
-            .any(|space| host.engine.contains_window_in_space(space, fullscreen)),
+            .any(|space| host.spaces.contains_window_in_space(space, fullscreen)),
         "the fullscreen window appears in no chain and no floating layer"
     );
     let tiled_frame = world.borrow().frames[&tiled];
@@ -89,12 +89,12 @@ fn one_display_in_fullscreen_does_not_pause_the_engine() {
     host.start();
 
     assert_eq!(
-        host.engine.pause_reason(),
+        host.facts.pause_reason(),
         None,
         "a fullscreen Space is a per-display fact, not a global pause (Q8)"
     );
     assert!(
-        host.engine.effective_tiling_enabled(),
+        host.facts.effective_tiling_enabled(),
         "the engine keeps tiling the sibling display"
     );
 }
@@ -123,8 +123,8 @@ fn leaving_fullscreen_readopts_the_window_and_leaves_the_sibling_alone() {
 
     host.start();
 
-    assert_eq!(host.engine.window_space(returning), None);
-    assert_eq!(host.engine.window_space(tiled), Some(SpaceId(1)));
+    assert_eq!(host.spaces.window_space(returning), None);
+    assert_eq!(host.spaces.window_space(tiled), Some(SpaceId(1)));
     // The fullscreen Space is a real entry in the display's own strip, so it
     // is a real `alt+N` step. The Space ids interleave, so index 2 on the
     // right display is the fullscreen Space, not "id 2".
@@ -150,26 +150,26 @@ fn leaving_fullscreen_readopts_the_window_and_leaves_the_sibling_alone() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.engine.window_space(returning),
+        host.spaces.window_space(returning),
         Some(SpaceId(1)),
         "leaving full screen re-adopts the window by the existing rule (§4.2)"
     );
     assert_eq!(
-        host.engine.window_space(tiled),
+        host.spaces.window_space(tiled),
         Some(SpaceId(1)),
         "the sibling display's window is untouched by the transition"
     );
     // Leaving full screen may move focus; what it must never do is leave the
     // Focus Owner naming a window outside every Known Space.
-    let owner = host.engine.focus_owner();
+    let owner = host.spaces.focus_owner();
     assert!(
         match owner {
             FocusOwner::None => true,
             FocusOwner::Tiling(window) | FocusOwner::Floating(window) => host
-                .engine
-                .initialized_spaces()
+                .spaces
+                .known_spaces()
                 .into_iter()
-                .any(|space| host.engine.contains_window_in_space(space, window)),
+                .any(|space| host.spaces.contains_window_in_space(space, window)),
         },
         "the transition never strands the Focus Owner outside every Known Space: {owner:?}"
     );
@@ -199,15 +199,15 @@ fn a_fullscreen_active_display_never_becomes_the_engine_current_space() {
     host.start();
     // Sit the model on the fullscreen Space, as a traversal or a previous
     // focus could have left it.
-    host.engine.ensure_space(SpaceId(2));
-    host.engine.switch_space(SpaceId(2));
+    host.spaces.ensure_space(SpaceId(2));
+    host.spaces.switch_space(SpaceId(2));
 
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.engine.current_space(),
+        host.spaces.current_space(),
         Some(SpaceId(1)),
         "the engine leaves the fullscreen Space for a Managed one"
     );
-    assert_eq!(host.engine.window_space(tiled), Some(SpaceId(1)));
+    assert_eq!(host.spaces.window_space(tiled), Some(SpaceId(1)));
 }

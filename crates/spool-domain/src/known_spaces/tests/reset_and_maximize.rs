@@ -253,7 +253,7 @@ fn maximize_preserves_durable_layout_truth_and_records_proxy_targets() {
     assert_eq!(view.floating_layer(), &floating_before);
     assert!(view.user_floating().contains(&WindowId(4)));
 
-    let exit = spaces.stop_maximize().unwrap();
+    let exit = spaces.stop_maximize_in_space(SpaceId(1)).unwrap();
     assert_eq!(exit.target, WindowId(4));
     assert_eq!(exit.layer, MaximizeLayer::Floating);
     assert_eq!(exit.target_return_frame, target_return_frame);

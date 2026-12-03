@@ -113,10 +113,10 @@ where
             }
         }
 
-        self.engine.ensure_space(target_space);
-        self.engine.switch_space(target_space);
+        self.spaces.ensure_space(target_space);
+        self.spaces.switch_space(target_space);
         for window_id in &vanished_windows {
-            self.engine.remove_from_space(target_space, *window_id);
+            self.spaces.remove_from_space(target_space, *window_id);
         }
         let live_candidates = candidates
             .iter()
@@ -179,7 +179,7 @@ where
         &self,
         displays: &[DisplayInfo],
     ) -> Option<DisplayInfo> {
-        let focused_spaces = match self.engine.focus_owner() {
+        let focused_spaces = match self.spaces.focus_owner() {
             FocusOwner::Floating(window_id) => {
                 self.desktop.spaces_of_window(window_id).ok().flatten()
             }
@@ -214,9 +214,9 @@ where
                 .collect::<Vec<_>>(),
             space,
         );
-        let reconciled = self
-            .engine
-            .reconcile_live_windows(candidates, display.visible_frame);
+        let reconciled =
+            self.facts
+                .reconcile_live_windows(&mut self.spaces, candidates, display.visible_frame);
         self.activate_restored_windows(reconciled);
     }
 
@@ -244,7 +244,7 @@ where
         &self,
         displays: &[DisplayInfo],
     ) -> Option<DisplayInfo> {
-        let current_space = self.engine.current_space();
+        let current_space = self.spaces.current_space();
         let target = current_space
             .and_then(|space| spool_domain::owner_display(displays, space))
             .or_else(|| displays.iter().find(|display| display.is_active))

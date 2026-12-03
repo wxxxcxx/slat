@@ -7,14 +7,6 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl KnownSpaces {
-    pub fn touch_floating_recency(&mut self, window_id: WindowId) {
-        if let Some(state) = self.current_state_mut()
-            && state.floating_layer.contains(window_id)
-        {
-            state.floating_layer.touch_recency(window_id);
-        }
-    }
-
     pub fn focus_floating_window(&mut self, window_id: WindowId) -> bool {
         let Some(state) = self.current_state_mut() else {
             return false;

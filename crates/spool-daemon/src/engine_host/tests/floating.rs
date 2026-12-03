@@ -15,7 +15,7 @@ fn a_floating_removal_in_a_background_pass_defers_nothing() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.add_floating_window(WindowId(1));
+    host.spaces.add_floating_window(WindowId(1));
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
     standins.presentations.borrow_mut().clear();
@@ -46,7 +46,7 @@ pub(crate) fn assert_chain_geometry_matches_slots(
         .target_display()
         .expect("fixture has a target display")
         .visible_frame;
-    let view = current_view(&host.engine);
+    let view = current_view(&host.spaces);
     let layouts = view.spine_tree().compute_layout(display);
     for (slot, window_id) in view.window_chain().window_ids().into_iter().enumerate() {
         let frame = host
@@ -71,7 +71,7 @@ fn toggling_a_tiled_window_to_floating_reflows_the_chain() {
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
-    host.engine.set_focused_window(Some(WindowId(2)));
+    host.spaces.set_focused_window(Some(WindowId(2)));
     let floating_frame = host
         .desktop
         .live_window(WindowId(2))
@@ -87,7 +87,7 @@ fn toggling_a_tiled_window_to_floating_reflows_the_chain() {
             layer: Some(WindowClass::Floating)
         }
     ));
-    let view = current_view(&host.engine);
+    let view = current_view(&host.spaces);
     assert_eq!(
         view.window_chain().window_ids(),
         vec![WindowId(1), WindowId(3), WindowId(4)]
@@ -113,7 +113,7 @@ fn toggling_a_floating_window_back_to_tiling_restores_its_slot_or_appends() {
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
-    host.engine.set_focused_window(Some(WindowId(3)));
+    host.spaces.set_focused_window(Some(WindowId(3)));
 
     assert!(matches!(
         host.execute(EngineCommand::ToggleFloating),
@@ -127,7 +127,7 @@ fn toggling_a_floating_window_back_to_tiling_restores_its_slot_or_appends() {
             layer: Some(WindowClass::Tiled)
         }
     ));
-    let view = current_view(&host.engine);
+    let view = current_view(&host.spaces);
     assert_eq!(
         view.window_chain().window_ids(),
         vec![WindowId(1), WindowId(2), WindowId(3), WindowId(4)]
@@ -141,15 +141,15 @@ fn toggling_a_floating_window_back_to_tiling_restores_its_slot_or_appends() {
             layer: Some(WindowClass::Floating)
         }
     ));
-    host.engine.remove_from_space(SpaceId(1), WindowId(1));
-    host.engine.remove_from_space(SpaceId(1), WindowId(2));
+    host.spaces.remove_from_space(SpaceId(1), WindowId(1));
+    host.spaces.remove_from_space(SpaceId(1), WindowId(2));
     assert!(matches!(
         host.execute(EngineCommand::ToggleFloating),
         EngineCommandResult::ToggledFloating {
             layer: Some(WindowClass::Tiled)
         }
     ));
-    let view = current_view(&host.engine);
+    let view = current_view(&host.spaces);
     assert_eq!(
         view.window_chain().window_ids(),
         vec![WindowId(4), WindowId(3)],
@@ -182,7 +182,7 @@ fn empty_and_float_only_screens_publish_no_handles() {
     host.start();
     placements.borrow_mut().clear();
 
-    host.engine.add_floating_window(WindowId(45));
+    host.spaces.add_floating_window(WindowId(45));
     host.sync_visible_spaces(false);
 
     assert_eq!(
@@ -317,7 +317,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
 
     host.start();
     assert_eq!(standins.events.borrow().as_slice(), &["present:1"]);
-    assert!(host.engine.parks_real_window(WindowId(1)));
+    assert!(host.spaces.parks_real_window(WindowId(1)));
 
     let result = host.execute(EngineCommand::ToggleFloating);
     assert_eq!(
@@ -326,7 +326,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             layer: Some(WindowClass::Floating)
         }
     );
-    assert!(!host.engine.parks_real_window(WindowId(1)));
+    assert!(!host.spaces.parks_real_window(WindowId(1)));
     assert_eq!(
         standins.events.borrow().as_slice(),
         &["present:1", "dismiss:1"]
@@ -342,7 +342,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
 fn graceful_restore_includes_managed_floating_windows() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.add_floating_window(WindowId(2));
+    host.spaces.add_floating_window(WindowId(2));
     let offscreen = Rect::new(2_000.0, 100.0, 500.0, 400.0);
     {
         let mut world = world.borrow_mut();
@@ -365,7 +365,7 @@ fn graceful_restore_includes_managed_floating_windows() {
 #[test]
 fn directional_hotkey_moves_a_floating_window_by_the_configured_step_in_all_four_directions() {
     let (mut host, world, _, id) = host_with_dialog();
-    host.engine
+    host.spaces
         .update_layout_config(|config| config.floating_move_step = 13.5);
     let start = Rect::new(300.0, 200.0, 400.0, 300.0);
 
@@ -406,7 +406,7 @@ fn a_floating_directional_hotkey_does_not_inherit_a_previous_layout_deferral() {
 #[test]
 fn repeated_keydowns_submit_one_independent_configured_floating_step_each() {
     let (mut host, world, _, id) = host_with_dialog();
-    host.engine
+    host.spaces
         .update_layout_config(|config| config.floating_move_step = 17.0);
     let truth = layout_truth_snapshot(&host);
     let start = world.borrow().frames[&id];

@@ -112,7 +112,7 @@ fn gestures_freeze_the_reveal_machine() {
     });
     // A Split Handle drag takes the pointer; motion events must not touch the
     // machine afterwards.
-    let tree = host.engine.current_space_view().unwrap().spine_tree();
+    let tree = host.spaces.current_view().unwrap().spine_tree();
     let split =
         spool_domain::split_handle_placements(&tree, host.target_display().unwrap().visible_frame)
             .into_iter()

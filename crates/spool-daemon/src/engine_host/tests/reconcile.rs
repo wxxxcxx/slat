@@ -173,12 +173,12 @@ fn engine_loop_status_includes_dirty_reason_counts_and_completed_reconciles() {
 fn manual_reconcile_corrects_geometry_before_returning_ran() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    let leaf_id = current_view(&host.engine)
+    let leaf_id = current_view(&host.spaces)
         .spine_tree()
         .find_leaf(WindowId(1))
         .unwrap()
         .0;
-    let expected = current_view(&host.engine)
+    let expected = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(Rect::new(0.0, 25.0, 1000.0, 750.0))[&leaf_id];
     let displaced = Rect::new(
@@ -212,17 +212,17 @@ fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves
             outcome: spool_domain::SlotProfileEditOutcome::Applied,
         }
     );
-    let chain_before = current_view(&host.engine).window_chain().clone();
-    let profile_before = current_view(&host.engine).slot_profile().clone();
-    let focus_before = host.engine.focus_owner();
+    let chain_before = current_view(&host.spaces).window_chain().clone();
+    let profile_before = current_view(&host.spaces).slot_profile().clone();
+    let focus_before = host.spaces.focus_owner();
     writer.writes().borrow_mut().clear();
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
     assert!(writer.writes().borrow().is_empty());
-    assert_eq!(current_view(&host.engine).window_chain(), &chain_before);
-    assert_eq!(current_view(&host.engine).slot_profile(), &profile_before);
-    assert_eq!(host.engine.focus_owner(), focus_before);
+    assert_eq!(current_view(&host.spaces).window_chain(), &chain_before);
+    assert_eq!(current_view(&host.spaces).slot_profile(), &profile_before);
+    assert_eq!(host.spaces.focus_owner(), focus_before);
 }
 
 #[test]

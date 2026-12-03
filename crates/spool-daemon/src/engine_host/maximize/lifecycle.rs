@@ -49,7 +49,7 @@ where
         // and the user would need a second press to maximize the new one.
         let Some(target) = self.system_focused_managed_window() else {
             // No managed focus: an active Maximize is still an explicit cancel.
-            if self.engine.is_maximizing() {
+            if self.spaces.is_maximizing() {
                 return self.exit_maximize();
             }
             return EngineCommandResult::Maximized {
@@ -57,8 +57,8 @@ where
             };
         };
         let mut resumed_return_frame = None;
-        if self.engine.is_maximizing() {
-            if self.engine.maximize_target() == Some(target) {
+        if self.spaces.is_maximizing() {
+            if self.spaces.maximize_target() == Some(target) {
                 return self.exit_maximize();
             }
             // A sheet, dialog, or panel that briefly owns system focus is not
@@ -75,7 +75,7 @@ where
             if !can_take_over {
                 return self.exit_maximize();
             }
-            let Some(space) = self.engine.current_space() else {
+            let Some(space) = self.spaces.current_space() else {
                 return EngineCommandResult::Maximized {
                     outcome: MaximizeOutcome::Unsupported,
                 };
@@ -84,7 +84,7 @@ where
             // offscreen. The park record is the frame it must return to once
             // the new Maximize ends.
             resumed_return_frame = self
-                .engine
+                .spaces
                 .maximize_for_space(space)
                 .and_then(|state| state.parked_return_frames.get(&target).copied());
             if !self.exit_maximize_in_space(space).exited() {
@@ -99,15 +99,15 @@ where
             };
         };
         let Some(space) = self
-            .engine
+            .spaces
             .window_space(target)
-            .filter(|space| Some(*space) == self.engine.current_space())
+            .filter(|space| Some(*space) == self.spaces.current_space())
         else {
             return EngineCommandResult::Maximized {
                 outcome: MaximizeOutcome::Unsupported,
             };
         };
-        let memory = self.engine.layout_memory_for_space(space);
+        let memory = self.spaces.layout_memory_for_space(space);
         let target_was_proxy = memory.is_some_and(|memory| memory.has_standin_proxy(target));
         // The previous command's writes invalidate the AX snapshot, so a press
         // that lands before the next generation publishes may not read the
@@ -145,7 +145,7 @@ where
                 outcome: MaximizeOutcome::Unsupported,
             };
         };
-        let window_ids = self.engine.window_ids_for_space(space);
+        let window_ids = self.spaces.window_ids_for_space(space);
         let mut parked_return_frames = std::collections::BTreeMap::new();
         for window_id in window_ids.iter().filter(|window_id| **window_id != target) {
             let live = self.desktop.live_window(*window_id).ok().flatten();
@@ -163,7 +163,7 @@ where
             }
         }
         if self
-            .engine
+            .spaces
             .start_maximize(target, target_return_frame, parked_return_frames)
             .is_none()
         {
@@ -191,7 +191,7 @@ where
         self.settle_pending_maximize_standins();
         let writer = InteractiveWindowWriter(&self.writer);
         let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
-        let report = self.engine.apply_maximize_layout(
+        let report = self.spaces.apply_maximize_layout(
             display.visible_frame,
             &self.desktop,
             &writer,
@@ -261,8 +261,8 @@ where
         exit: &spool_domain::MaximizeExit,
         display: &DisplayInfo,
     ) -> Vec<spool_domain::MaximizeExitPlacement> {
-        let memory = self.engine.layout_memory_for_space(space);
-        let tree = self.engine.view(space).map(|view| view.spine_tree());
+        let memory = self.spaces.layout_memory_for_space(space);
+        let tree = self.spaces.view(space).map(|view| view.spine_tree());
         let layouts = tree
             .as_ref()
             .map(|tree| tree.compute_layout(display.visible_frame));
@@ -341,12 +341,12 @@ where
             // park effect must come back even if its AX subrole has changed
             // since, otherwise exit would leave it hidden offscreen.
             if self.window_reads_as_passed_through(*window_id)
-                && !self.engine.parks_real_window(*window_id)
+                && !self.spaces.parks_real_window(*window_id)
             {
                 continue;
             }
             let recorded = exit.parked_return_states.get(window_id).cloned();
-            let state = if self.engine.is_floating_container(*window_id) {
+            let state = if self.spaces.is_floating_container(*window_id) {
                 recorded.unwrap_or(WindowTileState::Normal { frame: *frame })
             } else {
                 resolve_tiled(*window_id, recorded, *frame)

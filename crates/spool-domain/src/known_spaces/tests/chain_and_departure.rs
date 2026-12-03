@@ -172,7 +172,10 @@ fn focus_after_removal_prefers_successor_then_predecessor_then_floating() {
 fn non_whitelisted_windows_do_not_enter_the_chain() {
     let mut spaces = state(SpaceId(1));
     assert_eq!(
-        spaces.reconcile_live_window(&live(1, false), Rect::default()),
+        spaces
+            .reconcile_live_windows(&[live(1, false)], Rect::default())
+            .first()
+            .and_then(|outcome| outcome.class),
         Some(WindowClass::Floating)
     );
     assert!(spaces.current_view().unwrap().window_chain().is_empty());

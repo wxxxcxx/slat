@@ -130,7 +130,7 @@ where
     }
 
     pub(super) fn persist_slot_profiles(&self) {
-        if let Err(error) = self.profile_store.save(&self.engine.slot_profiles()) {
+        if let Err(error) = self.profile_store.save(&self.spaces.slot_profiles()) {
             let mut fields = BTreeMap::new();
             fields.insert("reason".into(), error.to_string());
             self.diagnostics.report(DiagnosticEvent::new(

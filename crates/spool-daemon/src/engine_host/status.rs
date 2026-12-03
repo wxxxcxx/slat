@@ -7,46 +7,46 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn tiling_enabled(&self) -> bool {
-        self.engine.tiling_enabled()
+        self.facts.tiling_enabled()
     }
 
     pub(crate) fn effective_tiling_enabled(&self) -> bool {
-        self.engine.effective_tiling_enabled()
+        self.facts.effective_tiling_enabled()
     }
 
     pub(crate) fn pause_reason(&self) -> Option<PauseReason> {
-        self.engine.pause_reason()
+        self.facts.pause_reason()
     }
 
     pub(crate) fn tiled_window_count(&self) -> usize {
-        self.engine
-            .current_space_view()
+        self.spaces
+            .current_view()
             .map_or(0, |view| view.spine_tree().all_window_ids().len())
     }
 
     pub(crate) fn floating_window_count(&self) -> usize {
-        self.engine
-            .current_space_view()
+        self.spaces
+            .current_view()
             .map_or(0, |view| view.floating_layer().len())
     }
 
     #[cfg(test)]
     pub(crate) fn floating_order(&self) -> Vec<WindowId> {
-        self.engine
-            .current_space_view()
+        self.spaces
+            .current_view()
             .map(|view| view.floating_layer().order().to_vec())
             .unwrap_or_default()
     }
 
     pub(crate) fn focused_window_id(&self) -> Option<WindowId> {
-        self.engine.focused_window_id()
+        self.spaces.focused_window_id()
     }
 
     /// The macOS focused window when it belongs to the current Known Space's
     /// Window Chain or Floating Layer. Maximize uses this instead of the
     /// engine's Focus Owner so an unmanaged front application keeps Alt+Enter.
     pub(crate) fn system_focused_managed_window(&self) -> Option<WindowId> {
-        let space = self.engine.current_space()?;
+        let space = self.spaces.current_space()?;
         // Read the system focus now, not from the snapshot generation the last
         // reconcile consumed: a press that lands within a second of an
         // application activation must act on the window the user just
@@ -60,15 +60,15 @@ where
             Err(_) => match self.desktop.focused_window() {
                 Ok(focused) => focused,
                 Err(_) => {
-                    return self.engine.focused_window_id().filter(|window_id| {
-                        self.engine.contains_window_in_space(space, *window_id)
+                    return self.spaces.focused_window_id().filter(|window_id| {
+                        self.spaces.contains_window_in_space(space, *window_id)
                     });
                 }
             },
         };
         let focused = focused?;
         let window_id = focused.id();
-        self.engine
+        self.spaces
             .contains_window_in_space(space, window_id)
             .then_some(window_id)
     }

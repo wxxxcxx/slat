@@ -41,7 +41,7 @@ where
             fields,
             BTreeMap::new(),
         ));
-        if self.engine.effective_tiling_enabled() {
+        if self.facts.effective_tiling_enabled() {
             let _ = self.rescue();
             self.retile_and_apply();
         }
@@ -67,7 +67,7 @@ where
     }
 
     pub(crate) fn rescue(&mut self) -> RescueOutcome {
-        if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
+        if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled {
             return RescueOutcome::new(0, 0, 0, 0);
         }
         // The restore service waits for a fresh snapshot per read and never
@@ -80,15 +80,15 @@ where
             &self.desktop_diagnostics,
         )
         .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
-        .orphan_rescue(|window_id| self.engine.parks_real_window(window_id))
+        .orphan_rescue(|window_id| self.spaces.parks_real_window(window_id))
     }
 
     pub(crate) fn graceful_restore(&mut self) -> usize {
         if !self.desktop_io_enabled {
             return 0;
         }
-        let managed = self.engine.managed_window_ids();
-        let parked = self.engine.parked_window_ids();
+        let managed = self.spaces.managed_window_ids();
+        let parked = self.spaces.parked_window_ids();
         if let Some(runner) = self.restore_runner.as_ref() {
             return runner.restore(&managed, &parked);
         }

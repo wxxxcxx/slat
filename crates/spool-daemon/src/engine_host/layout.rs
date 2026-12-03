@@ -33,7 +33,7 @@ where
         let Some(display) = self.target_display() else {
             return;
         };
-        if self.engine.is_maximizing() {
+        if self.spaces.is_maximizing() {
             self.apply_maximize_layout_for(&display);
             return;
         }
@@ -64,7 +64,7 @@ where
         origin: spool_domain::PassOrigin,
         write_through: &BTreeSet<WindowId>,
     ) -> Option<LayoutPassReport> {
-        if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
+        if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled {
             return None;
         }
         // ADR-0044 §6: while the Split Handle drag is live the gesture owns
@@ -87,17 +87,17 @@ where
             inner: &grace,
             parked: write_through,
             visible_frame: display.visible_frame,
-            offscreen_corner: self.engine.offscreen_corner(),
+            offscreen_corner: self.spaces.config().offscreen_corner,
         };
         let facts = spool_domain::PassFacts {
             origin,
             screen_bounds: display.visible_frame,
-            offscreen_corner: self.engine.offscreen_corner(),
+            offscreen_corner: self.spaces.config().offscreen_corner,
         };
         // The interactive pass runs directly against the current Known
         // Space's state, like the settled pass below (see the wiring note
         // there); no current Space is the empty report, not a skipped tail.
-        let (report, begins) = match self.engine.layout_pass_state(None) {
+        let (report, begins) = match self.spaces.layout_pass_state(None) {
             Some((tree, memory)) => spool_domain::apply_interactive_layout_with_presentation(
                 &tree,
                 facts,
@@ -163,7 +163,7 @@ where
         display: &DisplayInfo,
         origin: spool_domain::PassOrigin,
     ) {
-        if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
+        if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled {
             return;
         }
         // ADR-0044 §6: same zero-write deferral as the interactive pass —
@@ -178,7 +178,7 @@ where
             ));
             return;
         }
-        if self.engine.is_maximizing() {
+        if self.spaces.is_maximizing() {
             self.apply_maximize_layout_for(display);
             return;
         }
@@ -186,14 +186,14 @@ where
         let facts = spool_domain::PassFacts {
             origin,
             screen_bounds: display.visible_frame,
-            offscreen_corner: self.engine.offscreen_corner(),
+            offscreen_corner: self.spaces.config().offscreen_corner,
         };
         // The layout pass runs directly against the current Known Space's
         // state (ADR-0042: the daemon owns origin, writer wrapping and the
         // presentation strategy; the engine only projects the pass state).
         // No current Space is the empty report, not a skipped pass tail:
         // the post-pass tail below still runs on the empty report.
-        let (report, begins) = match self.engine.layout_pass_state(None) {
+        let (report, begins) = match self.spaces.layout_pass_state(None) {
             Some((tree, memory)) => {
                 let pass_now = Instant::now();
                 let (report, begins) = spool_domain::apply_settled_layout_with_transitions(

@@ -13,7 +13,7 @@ fn rescue_skips_the_engines_own_parked_window_and_moves_a_genuine_orphan() {
         },
     );
     host.start();
-    assert!(host.engine.parks_real_window(WindowId(1)));
+    assert!(host.spaces.parks_real_window(WindowId(1)));
 
     let orphan = live_window(WindowId(9));
     world.borrow_mut().windows.push(orphan);
@@ -176,7 +176,7 @@ fn graceful_restore_lands_a_parked_window_without_a_readable_ax_frame() {
     park_too_large(WindowId(1), &world);
     host.start();
     assert_eq!(
-        host.engine.parked_window_ids(),
+        host.spaces.parked_window_ids(),
         vec![WindowId(1)],
         "the oversized window is parked behind a stand-in"
     );
@@ -245,7 +245,7 @@ fn graceful_restore_reports_a_parked_window_accessibility_cannot_describe() {
     park_too_large(WindowId(1), &world);
     host.start();
     assert_eq!(
-        host.engine.parked_window_ids(),
+        host.spaces.parked_window_ids(),
         vec![WindowId(1)],
         "the oversized window is parked behind a stand-in"
     );
@@ -306,7 +306,7 @@ fn graceful_restore_restores_a_managed_offscreen_window_without_ax_facts() {
         world.unlisted_windows.insert(WindowId(1));
     }
     assert!(
-        host.engine.parked_window_ids().is_empty(),
+        host.spaces.parked_window_ids().is_empty(),
         "the window is offscreen without this engine having parked it"
     );
     let before = diagnostics.0.borrow().len();

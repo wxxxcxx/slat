@@ -42,7 +42,7 @@ where
                 // the user presses later is not a member, so an older intent
                 // can never cancel a newer operation (ADR-0032 constraint 2).
                 self.maximize_exits.pending_spaces =
-                    self.engine.maximizing_spaces().into_iter().collect();
+                    self.spaces.maximizing_spaces().into_iter().collect();
                 self.maximize_exits.reported_failures.clear();
                 // The topology change also owes a rescue for the windows this
                 // engine parked outside a display that may no longer exist
@@ -101,7 +101,7 @@ where
     /// attempts.
     pub(in crate::engine_host) fn confirm_appeared_writes(&mut self, now: std::time::Instant) {
         if !self.desktop_io_enabled
-            || !self.engine.effective_tiling_enabled()
+            || !self.facts.effective_tiling_enabled()
             || !self.scheduler.gates_open()
         {
             return;
@@ -120,7 +120,7 @@ where
             // A floating toggle, rule decision or removal makes the stored
             // tiled target stale; the reconcile owns the window from there.
             if self
-                .engine
+                .spaces
                 .tree_for_space(confirmation.space)
                 .is_none_or(|tree| tree.find_leaf(window_id).is_none())
             {
@@ -226,7 +226,7 @@ where
     ) {
         match observation {
             spool_domain::StageManagerObservation::Enabled(enabled) => {
-                if !self.engine.set_stage_manager_enabled(enabled) {
+                if !self.facts.set_stage_manager_enabled(enabled) {
                     return;
                 }
                 if enabled {

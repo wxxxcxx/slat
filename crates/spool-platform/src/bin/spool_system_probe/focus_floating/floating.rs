@@ -41,31 +41,34 @@ pub(crate) fn probe_floating(
     );
 
     let space = probe_space(desktop)?;
-    let mut engine = probe_engine(LayoutConfig::default(), space);
-    engine.retile(&[window_a, window_b], screen);
-    engine.add_floating_window(window_c);
-    engine.add_floating_window(fixed_window);
-    if !engine.focus_floating_window(fixed_window) {
+    let mut probe = probe_engine(LayoutConfig::default(), space);
+    probe
+        .facts
+        .retile(&mut probe.spaces, &[window_a, window_b], screen);
+    probe.spaces.add_floating_window(window_c);
+    probe.spaces.add_floating_window(fixed_window);
+    if !probe.spaces.focus_floating_window(fixed_window) {
         return Err(ProbeFailure::Failed(
             "floating engine did not accept a real helper window".into(),
         ));
     }
-    engine.remove_window(fixed_window);
+    probe.spaces.remove_window(fixed_window);
     // Removing the focused float falls back to the tiling layer when the Tree
     // still has windows: `KnownSpaceState::resolved_focus_owner` prefers the
     // Window Chain and only then the Floating Layer's entry point, which is the
     // order `focus_after_removal_prefers_successor_then_predecessor_then_floating`
     // pins. The surviving float must still be in the layer, and nothing may
     // report the removed window.
-    let fallback = engine.focus_owner();
+    let fallback = probe.spaces.focus_owner();
     if !matches!(fallback, FocusOwner::Tiling(id) if id == window_a || id == window_b) {
         return Err(ProbeFailure::Failed(format!(
             "focus fallback after losing the top float was {fallback:?}; a remaining \
              Window Chain must own focus"
         )));
     }
-    let surviving_float = engine
-        .current_space_view()
+    let surviving_float = probe
+        .spaces
+        .current_view()
         .is_some_and(|view| view.floating_layer().contains(window_c));
     if !surviving_float {
         return Err(ProbeFailure::Failed(format!(
@@ -91,9 +94,13 @@ pub(crate) fn probe_floating(
     probe_log!("floating_focus_activation=surviving_float:{}", window_c.0);
 
     let mut conversion = probe_engine(LayoutConfig::default(), space);
-    conversion.retile(&[window_a, window_b], screen);
+    conversion
+        .facts
+        .retile(&mut conversion.spaces, &[window_a, window_b], screen);
     if !matches!(
-        conversion.execute(EngineCommand::ToggleFloating),
+        conversion
+            .facts
+            .execute(&mut conversion.spaces, EngineCommand::ToggleFloating),
         EngineCommandResult::ToggledFloating {
             layer: Some(spool_domain::WindowClass::Floating)
         }
@@ -102,7 +109,7 @@ pub(crate) fn probe_floating(
             "tree-to-floating probe did not report floating".into(),
         ));
     }
-    let to_floating = conversion.current_space_view().ok_or_else(|| {
+    let to_floating = conversion.spaces.current_view().ok_or_else(|| {
         ProbeFailure::Failed("tree-to-floating probe has no current Known Space".into())
     })?;
     if to_floating
@@ -115,8 +122,10 @@ pub(crate) fn probe_floating(
             "tree-to-floating probe left the window in both layers or neither".into(),
         ));
     }
-    let back_to_tree = conversion.execute(EngineCommand::ToggleFloating);
-    let restored = conversion.current_space_view().ok_or_else(|| {
+    let back_to_tree = conversion
+        .facts
+        .execute(&mut conversion.spaces, EngineCommand::ToggleFloating);
+    let restored = conversion.spaces.current_view().ok_or_else(|| {
         ProbeFailure::Failed("floating-to-tree probe has no current Known Space".into())
     })?;
     if !matches!(

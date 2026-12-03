@@ -37,12 +37,12 @@ pub(crate) mod split_handle_release_dual_path {
             Box::new(standins.clone()),
         );
         host.start();
-        host.engine.set_focused_window(Some(WindowId(1)));
+        host.spaces.set_focused_window(Some(WindowId(1)));
         let _ = host.scheduler.take_for_tick();
         writer.writes().borrow_mut().clear();
 
         let display = host.target_display().unwrap().visible_frame;
-        let tree = current_view(&host.engine).spine_tree().clone();
+        let tree = current_view(&host.spaces).spine_tree().clone();
         let placement = spool_domain::split_handle_placements(&tree, display)
             .into_iter()
             .find(|placement| {
@@ -133,7 +133,7 @@ pub(crate) mod split_handle_release_dual_path {
         }
 
         pub(crate) fn ratio(&self) -> f64 {
-            current_view(&self.host.engine).slot_profile().ratio(0)
+            current_view(&self.host.spaces).slot_profile().ratio(0)
         }
     }
 
@@ -212,7 +212,7 @@ pub(crate) mod split_handle_release_dual_path {
             Some(spool_domain::calculate_offscreen_rect(
                 world.targets[&second].size,
                 display.visible_frame,
-                world.host.engine.offscreen_corner(),
+                world.host.spaces.config().offscreen_corner,
             )),
             "the park resizes the real window at the offscreen anchor"
         );

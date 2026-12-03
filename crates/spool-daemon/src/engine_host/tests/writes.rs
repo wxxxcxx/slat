@@ -229,7 +229,7 @@ fn scripted_reconcile_writes_only_an_externally_displaced_window_and_absorbs_the
     }
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let layouts = tree.compute_layout(host.target_display().unwrap().visible_frame);
     let target = layouts[&tree.find_leaf(WindowId(2)).unwrap().0];
     let displaced = Rect::new(17.0, 31.0, target.size.width, target.size.height);
@@ -374,13 +374,13 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
         slot: 0,
         ratio: 0.37,
     });
-    host.engine.add_floating_window(WindowId(3));
-    host.engine.focus_floating_window(WindowId(3));
+    host.spaces.add_floating_window(WindowId(3));
+    host.spaces.focus_floating_window(WindowId(3));
     host.poll_session_window_set();
     let _ = host.scheduler.take_for_tick();
 
     let before_frame = desktop.state().borrow().windows[2].frame.unwrap();
-    let before_view = current_view(&host.engine);
+    let before_view = current_view(&host.spaces);
     let before_chain = before_view.window_chain().window_ids();
     let before_profile = before_view.slot_profile().clone();
     let before_order = before_view.floating_layer().order().to_vec();
@@ -408,7 +408,7 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
         ))
     );
 
-    let after_view = current_view(&host.engine);
+    let after_view = current_view(&host.spaces);
     assert_eq!(after_view.window_chain().window_ids(), before_chain);
     assert_eq!(after_view.slot_profile(), &before_profile);
     assert_eq!(after_view.focus_owner(), before_focus);

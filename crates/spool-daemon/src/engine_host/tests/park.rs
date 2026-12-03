@@ -32,7 +32,7 @@ fn unplugging_the_display_that_holds_a_parked_window_reanchors_it_to_a_remaining
         "re-anchoring keeps the parked size"
     );
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(9)),
         "rescuing a parked window never changes its Known Space"
     );
@@ -87,8 +87,8 @@ fn the_parked_rescue_leaves_a_user_window_on_the_vanished_display_where_macos_pu
             .unwrap()
             .frame = Some(user_frame);
     }
-    assert!(!host.engine.parks_real_window(WindowId(5)));
-    assert_eq!(host.engine.window_space(WindowId(5)), None);
+    assert!(!host.spaces.parks_real_window(WindowId(5)));
+    assert_eq!(host.spaces.window_space(WindowId(5)), None);
 
     world.borrow_mut().displays.remove(1);
     host.on_system_event(SystemEvent::DisplaysChanged);
@@ -104,7 +104,7 @@ fn the_parked_rescue_leaves_a_user_window_on_the_vanished_display_where_macos_pu
         vec![SpaceId(20)],
         "the vanished display's window keeps the Space macOS gave it"
     );
-    assert_eq!(host.engine.window_space(WindowId(5)), None);
+    assert_eq!(host.spaces.window_space(WindowId(5)), None);
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn a_refused_parked_rescue_leaves_a_failure_diagnostic_and_keeps_the_old_frame()
         "the diagnostic names the window that stayed offscreen"
     );
     assert!(
-        host.engine.parks_real_window(WindowId(2)),
+        host.spaces.parks_real_window(WindowId(2)),
         "the memory entry keeps the old parked frame so a later change retries it"
     );
 }
@@ -235,7 +235,7 @@ fn a_window_on_an_invisible_space_is_not_adopted_and_is_diagnosed() {
     host.start();
 
     assert_eq!(
-        host.engine.window_space(hidden),
+        host.spaces.window_space(hidden),
         None,
         "a background Space's window is not adopted by the visible Space"
     );
@@ -271,7 +271,7 @@ fn membership_change_after_a_window_vanishes_adopts_the_system_focus() {
         .insert(WindowId(3), vec![SpaceId(7)]);
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
-    assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    assert_eq!(host.spaces.focus_owner(), FocusOwner::Tiling(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
 
     {
@@ -286,7 +286,7 @@ fn membership_change_after_a_window_vanishes_adopts_the_system_focus() {
     host.sync_visible_spaces(true);
 
     assert_eq!(
-        host.engine.focus_owner(),
+        host.spaces.focus_owner(),
         FocusOwner::Tiling(WindowId(3)),
         "a vanished window's derived replacement must not beat the system focus fact"
     );
@@ -357,7 +357,7 @@ fn an_appeared_window_that_cannot_fit_is_parked_from_its_live_limits() {
         !spool_domain::frame_is_visible(parked, &[display]),
         "the real window is parked instead of staying on its default frame: {parked:?}"
     );
-    let view = current_view(&host.engine);
+    let view = current_view(&host.spaces);
     let tree = view.spine_tree();
     let node = tree
         .find_leaf(window_id)
@@ -434,7 +434,7 @@ fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
     world.borrow_mut().windows[0].window.is_on_screen = false;
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        !current_view(&host.engine)
+        !current_view(&host.spaces)
             .spine_tree()
             .all_window_ids()
             .contains(&WindowId(1))
@@ -444,7 +444,7 @@ fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
     world.borrow_mut().windows[0].window.is_on_screen = true;
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        current_view(&host.engine)
+        current_view(&host.spaces)
             .spine_tree()
             .all_window_ids()
             .contains(&WindowId(1))
@@ -454,7 +454,7 @@ fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
     world.borrow_mut().windows[0].window.is_on_screen = false;
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        !current_view(&host.engine)
+        !current_view(&host.spaces)
             .spine_tree()
             .all_window_ids()
             .contains(&WindowId(1))

@@ -109,7 +109,7 @@ where
     }
 
     pub(super) fn cached_rebuild_rect(&self, window_id: WindowId, space: SpaceId) -> Option<Rect> {
-        self.engine
+        self.spaces
             .layout_memory_for_space(space)
             .and_then(|memory| memory.interaction_rect(window_id))
     }
@@ -123,7 +123,7 @@ where
         window_id: WindowId,
         space: SpaceId,
     ) -> Option<(Rect, Option<SnapshotTarget>)> {
-        let memory = self.engine.layout_memory_for_space(space)?;
+        let memory = self.spaces.layout_memory_for_space(space)?;
         let rect = memory.interaction_rect(window_id)?;
         Some((rect, memory.projected_snapshot_target(window_id)))
     }

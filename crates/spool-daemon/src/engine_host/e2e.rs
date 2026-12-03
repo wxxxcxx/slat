@@ -12,23 +12,24 @@ where
             return;
         };
         if let Some(space) = self.read_active_space() {
-            self.engine.ensure_space(space);
-            self.engine.switch_space(space);
+            self.spaces.ensure_space(space);
+            self.spaces.switch_space(space);
         }
-        self.engine.retile(
+        self.facts.retile(
+            &mut self.spaces,
             &[WindowId(1), WindowId(2), WindowId(3)],
             display.visible_frame,
         );
         self.present_backdrop();
         let placements = self
-            .engine
-            .current_space_view()
+            .spaces
+            .current_view()
             .map(|view| {
                 let tree = view.spine_tree();
                 split_handle_placements(&tree, display.visible_frame)
             })
             .unwrap_or_default();
-        if let Some(space) = self.engine.current_space() {
+        if let Some(space) = self.spaces.current_space() {
             self.interaction
                 .update_split_handles_for_space(space, &placements);
         }
@@ -40,14 +41,14 @@ where
             return;
         };
         if let Some(space) = self.read_active_space() {
-            self.engine.ensure_space(space);
-            self.engine.switch_space(space);
+            self.spaces.ensure_space(space);
+            self.spaces.switch_space(space);
         }
-        self.engine
+        self.spaces
             .retile(&[WindowId(1), WindowId(2)], display.visible_frame);
-        self.engine.add_floating_window(WindowId(101));
-        self.engine.add_floating_window(WindowId(102));
-        self.engine.focus_floating_window(WindowId(102));
+        self.spaces.add_floating_window(WindowId(101));
+        self.spaces.add_floating_window(WindowId(102));
+        self.spaces.focus_floating_window(WindowId(102));
         self.present_backdrop();
     }
 
@@ -72,8 +73,8 @@ where
         self.standins.start();
         self.pointer.start();
         if let Some(space) = self.read_active_space() {
-            self.engine.ensure_space(space);
-            self.engine.switch_space(space);
+            self.spaces.ensure_space(space);
+            self.spaces.switch_space(space);
         }
         // The seed is the one admission point that runs before any window
         // facts are in the model, so it has to read them here. A window the
@@ -83,11 +84,11 @@ where
         // unreadable keeps the historical chain seed: ADR-0032 says a failed
         // read is not a decision, and the reconcile corrects it once readable.
         let (tiling, floating) = self.split_seed_windows_by_tiling_eligibility(window_ids);
-        self.engine.insert_dwindle(&tiling, display.visible_frame);
-        if let Some(space) = self.engine.current_space() {
+        self.facts
+            .insert_dwindle(&mut self.spaces, &tiling, display.visible_frame);
+        if let Some(space) = self.spaces.current_space() {
             for window_id in floating {
-                self.engine
-                    .insert_floating_into_initialized_space(space, window_id);
+                self.spaces.insert_floating_into_space(space, window_id);
             }
         }
     }
@@ -127,25 +128,22 @@ where
         let Some(display) = self.target_display() else {
             return;
         };
-        self.engine.ensure_space(space);
+        self.spaces.ensure_space(space);
         // Same admission rule as the boot seed: an exact Space seed names a
         // window before facts exist, so it reads them here instead of giving a
         // Slot to a window that can never be tiled.
         let (tiling, floating) = self.split_seed_windows_by_tiling_eligibility(&[window_id]);
         for window_id in tiling {
-            self.engine
-                .insert_into_initialized_space(space, window_id, display.visible_frame);
+            self.spaces
+                .insert_into_space(space, window_id, display.visible_frame);
         }
         for window_id in floating {
-            self.engine
-                .insert_floating_into_initialized_space(space, window_id);
+            self.spaces.insert_floating_into_space(space, window_id);
         }
     }
 
     pub(super) fn retile_and_apply(&mut self) {
-        if !self.engine.effective_tiling_enabled()
-            || !self.desktop_io_enabled
-            || e2e_empty_desktop()
+        if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled || e2e_empty_desktop()
         {
             return;
         }

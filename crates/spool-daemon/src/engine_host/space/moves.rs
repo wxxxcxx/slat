@@ -62,7 +62,7 @@ where
         // exactly how display moves resolve it. Looking it up by container id
         // answers the lowest known Space, which for a high-to-low move is the
         // target itself and reads as `Noop` (RM-SPACE-002).
-        let Some(source_space) = self.engine.window_space(moving_window_id) else {
+        let Some(source_space) = self.spaces.window_space(moving_window_id) else {
             return ContainerMoveOutcome::Failed;
         };
         self.move_focused_container_to_resolved_space(
@@ -80,7 +80,7 @@ where
         target: DisplayTarget,
         follow: bool,
     ) -> ContainerMoveOutcome {
-        if matches!(self.engine.focus_owner(), FocusOwner::Floating(_)) {
+        if matches!(self.spaces.focus_owner(), FocusOwner::Floating(_)) {
             return ContainerMoveOutcome::RequiresTilingContainer;
         }
         let displays = match self.desktop.displays() {
@@ -116,7 +116,7 @@ where
         };
         // Tiling ContainerID is a temporary Spine node identity and can repeat
         // across Known Spaces; display moves identify the source by its window.
-        let Some(source_space) = self.engine.window_space(moving_window_id) else {
+        let Some(source_space) = self.spaces.window_space(moving_window_id) else {
             return ContainerMoveOutcome::Failed;
         };
         self.move_focused_container_to_resolved_space(
@@ -144,7 +144,7 @@ where
         if source_space == target.space {
             return ContainerMoveOutcome::Noop;
         }
-        let Some(window_ids) = self.engine.container_window_ids(source_space, container_id) else {
+        let Some(window_ids) = self.spaces.container_window_ids(source_space, container_id) else {
             return ContainerMoveOutcome::Failed;
         };
         if window_ids.is_empty() {
@@ -161,7 +161,7 @@ where
             if readback.observed > 0 {
                 self.scheduler
                     .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
-                self.engine.ensure_space(target.space);
+                self.spaces.ensure_space(target.space);
                 self.sync_visible_spaces(false);
                 return ContainerMoveOutcome::Partial;
             }

@@ -17,7 +17,7 @@ fn manual_reconcile_rereads_membership_inside_the_request() {
     world.borrow().events.borrow_mut().clear();
     let visible_frame = host.target_display().unwrap().visible_frame;
     let expected = {
-        let tree = current_view(&host.engine).spine_tree();
+        let tree = current_view(&host.spaces).spine_tree();
         let layouts = tree.compute_layout(visible_frame);
         let node_id = tree.find_leaf(WindowId(1)).unwrap().0;
         layouts[&node_id]
@@ -89,7 +89,7 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
     let (mut host, world, _) = host_with_state();
     host.start();
     assert!(
-        host.engine
+        host.spaces
             .layout_memory_for_space(SpaceId(7))
             .unwrap()
             .interaction_rect(WindowId(1))
@@ -107,7 +107,7 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     for window_id in [WindowId(3), WindowId(4)] {
         assert!(
-            host.engine
+            host.spaces
                 .layout_memory_for_space(SpaceId(8))
                 .unwrap()
                 .interaction_rect(window_id)
@@ -117,15 +117,15 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
 
     world.borrow_mut().space = SpaceId(7);
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
-    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(
-        host.engine.window_ids_for_space(SpaceId(8)),
+        host.spaces.window_ids_for_space(SpaceId(8)),
         vec![WindowId(3), WindowId(4)],
         "Manual Reconcile must leave members of an unrelated Known Space alone"
     );
     for window_id in [WindowId(3), WindowId(4)] {
         assert!(
-            host.engine
+            host.spaces
                 .layout_memory_for_space(SpaceId(8))
                 .unwrap()
                 .interaction_rect(window_id)
@@ -134,7 +134,7 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
         );
     }
     assert!(
-        host.engine
+        host.spaces
             .layout_memory_for_space(SpaceId(7))
             .unwrap()
             .interaction_rect(WindowId(1))
@@ -239,11 +239,11 @@ fn an_unreadable_appeared_window_defers_to_the_reconcile() {
     host.on_tick();
 
     assert!(
-        host.engine.contains_window_in_space(SpaceId(7), window_id),
+        host.spaces.contains_window_in_space(SpaceId(7), window_id),
         "the fallback reconcile still adopts the window"
     );
     let display = host.target_display().unwrap().visible_frame;
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let node = tree
         .find_leaf(window_id)
         .map(|(node_id, _)| node_id)
@@ -298,8 +298,8 @@ fn external_geometry_membership_and_system_events_each_mark_dirty() {
 fn switching_spaces_keeps_each_tree_and_ratios_then_reconciles_new_members() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
-    let space_one_tree = current_view(&host.engine).spine_tree().clone();
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
+    let space_one_tree = current_view(&host.spaces).spine_tree().clone();
 
     for window_id in [WindowId(3), WindowId(4)] {
         world.borrow_mut().windows.push(live_window(window_id));
@@ -310,13 +310,13 @@ fn switching_spaces_keeps_each_tree_and_ratios_then_reconciles_new_members() {
     }
     world.borrow_mut().space = SpaceId(8);
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(
-        current_view(&host.engine).spine_tree().all_window_ids(),
+        current_view(&host.spaces).spine_tree().all_window_ids(),
         vec![WindowId(3), WindowId(4)]
     );
 
-    let root = current_view(&host.engine)
+    let root = current_view(&host.spaces)
         .spine_tree()
         .root()
         .unwrap()
@@ -328,17 +328,17 @@ fn switching_spaces_keeps_each_tree_and_ratios_then_reconciles_new_members() {
         .insert(WindowId(5), vec![SpaceId(8)]);
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert_eq!(
-        current_view(&host.engine).spine_tree().root().unwrap().id(),
+        current_view(&host.spaces).spine_tree().root().unwrap().id(),
         root.id()
     );
     assert_eq!(
-        current_view(&host.engine).spine_tree().all_window_ids(),
+        current_view(&host.spaces).spine_tree().all_window_ids(),
         vec![WindowId(3), WindowId(4), WindowId(5)]
     );
 
     world.borrow_mut().space = SpaceId(7);
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
-    assert_eq!(current_view(&host.engine).spine_tree(), space_one_tree);
+    assert_eq!(current_view(&host.spaces).spine_tree(), space_one_tree);
 }
 
 #[test]
@@ -354,17 +354,17 @@ fn reconcile_evicts_a_window_that_floats_in_a_background_known_space() {
         .insert(WindowId(1), vec![SpaceId(7), SpaceId(8)]);
     host.start();
     assert_eq!(
-        current_view(&host.engine).spine_tree().all_window_ids(),
+        current_view(&host.spaces).spine_tree().all_window_ids(),
         vec![WindowId(1)]
     );
 
-    host.engine.ensure_space(SpaceId(8));
+    host.spaces.ensure_space(SpaceId(8));
     assert!(
-        host.engine
-            .insert_floating_into_initialized_space(SpaceId(8), WindowId(1))
+        host.spaces
+            .insert_floating_into_space(SpaceId(8), WindowId(1))
     );
     assert!(
-        host.engine
+        host.spaces
             .floating_layer_for_space(SpaceId(8))
             .is_some_and(|layer| layer.contains(WindowId(1)))
     );
@@ -372,13 +372,13 @@ fn reconcile_evicts_a_window_that_floats_in_a_background_known_space() {
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
     assert!(
-        host.engine
+        host.spaces
             .floating_layer_for_space(SpaceId(8))
             .is_some_and(|layer| !layer.contains(WindowId(1))),
         "a window reconciled into the current Known Space must not stay floating in a background one"
     );
     assert!(
-        host.engine
+        host.spaces
             .contains_window_in_space(SpaceId(7), WindowId(1)),
         "the current Known Space keeps the window"
     );
@@ -397,10 +397,10 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
         ratios: vec![0.35, 0.65],
     };
     import_world(
-        &mut host.engine,
+        &mut host.spaces,
         KnownSpaceWorld::current().tiled(root.clone()),
     );
-    let imported_tree = current_view(&host.engine).spine_tree();
+    let imported_tree = current_view(&host.spaces).spine_tree();
     let imported_leaf = imported_tree.find_leaf(WindowId(1)).unwrap().0;
     let initial_expected =
         imported_tree.compute_layout(Rect::new(0.0, 25.0, 1000.0, 750.0))[&imported_leaf];
@@ -420,20 +420,20 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
         .insert(WindowId(3), vec![SpaceId(7)]);
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
-    let profile = current_view(&host.engine).slot_profile();
+    let profile = current_view(&host.spaces).slot_profile();
     assert!((profile.ratio(0) - 0.35).abs() < 1e-12);
     assert!(
-        current_view(&host.engine)
+        current_view(&host.spaces)
             .spine_tree()
             .find_leaf(WindowId(3))
             .is_some()
     );
-    let corrected_leaf = current_view(&host.engine)
+    let corrected_leaf = current_view(&host.spaces)
         .spine_tree()
         .find_leaf(WindowId(1))
         .unwrap()
         .0;
-    let corrected = current_view(&host.engine)
+    let corrected = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(Rect::new(0.0, 25.0, 1000.0, 750.0))[&corrected_leaf];
     assert_eq!(world.borrow().frames[&WindowId(1)], corrected);

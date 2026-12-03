@@ -18,7 +18,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
 
@@ -233,7 +233,7 @@ fn same_key_mid_flight_chains_zero_steps_from_the_in_flight_target() {
         Some(SpaceId(8)),
         "the repeat dispatch must chain from the in-flight target"
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
 }
 
 #[test]

@@ -4,14 +4,14 @@ use super::*;
 fn cancelling_an_invisible_space_slot_drag_clears_that_overlay() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    let config = current_view(&host.engine).spine_tree().config;
+    let config = current_view(&host.spaces).spine_tree().config;
     let chain = spool_domain::WindowChain::from_entries(vec![spool_domain::WindowChainEntry {
         window_id: WindowId(1),
         first_seen_seq: 0,
     }]);
     let tree = spool_domain::spine_tree(&chain, &spool_domain::SlotProfile::default(), config);
     import_world(
-        &mut host.engine,
+        &mut host.spaces,
         KnownSpaceWorld::current()
             .tiled(tree.root().unwrap().clone())
             .focused_on_window(WindowId(1))
@@ -30,7 +30,7 @@ fn cancelling_an_invisible_space_slot_drag_clears_that_overlay() {
         origin: PointerOrigin::Local,
         point: center,
     });
-    let canceled_space = host.engine.current_space().expect("current space");
+    let canceled_space = host.spaces.current_space().expect("current space");
     let presentations_before = world.borrow().backdrop.len();
 
     host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
@@ -79,7 +79,7 @@ fn slot_drag_any_tracked_window_loss_cancels_before_release() {
         absorb_settled_layout_echoes(&mut host);
         let _ = host.scheduler.take_for_tick();
 
-        let chain_before = current_view(&host.engine).window_chain().window_ids();
+        let chain_before = current_view(&host.spaces).window_chain().window_ids();
         let writes_before = world.borrow().interactive_writes;
         let handle = slot_drag_handle(&host);
         let handle_center = Point::new(
@@ -116,7 +116,7 @@ fn slot_drag_any_tracked_window_loss_cancels_before_release() {
         });
 
         assert_eq!(
-            current_view(&host.engine).window_chain().window_ids(),
+            current_view(&host.spaces).window_chain().window_ids(),
             chain_before,
             "{label} must not reuse the frozen target"
         );
@@ -151,7 +151,7 @@ fn slot_drag_profile_change_cancels_before_the_old_target_can_commit() {
     absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
-    let chain_before = current_view(&host.engine).window_chain().window_ids();
+    let chain_before = current_view(&host.spaces).window_chain().window_ids();
     let handle = slot_drag_handle(&host);
     let handle_center = Point::new(
         handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
@@ -192,7 +192,7 @@ fn slot_drag_profile_change_cancels_before_the_old_target_can_commit() {
         point: target_center,
     });
     assert_eq!(
-        current_view(&host.engine).window_chain().window_ids(),
+        current_view(&host.spaces).window_chain().window_ids(),
         chain_before
     );
     assert_eq!(
@@ -227,7 +227,7 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
     absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
-    let view = current_view(&host.engine);
+    let view = current_view(&host.spaces);
     let chain_before = view.window_chain().window_ids();
     let profile_before = view.slot_profile().clone();
     let focus_before = view.focus_owner();
@@ -290,7 +290,7 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
         point: target_center,
     });
 
-    let view = current_view(&host.engine);
+    let view = current_view(&host.spaces);
     assert_eq!(view.window_chain().window_ids(), chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
     assert_eq!(view.focus_owner(), focus_before);
@@ -332,7 +332,7 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
         host.apply_current_layout();
         absorb_settled_layout_echoes(&mut host);
         let _ = host.scheduler.take_for_tick();
-        let chain_before = current_view(&host.engine).window_chain().window_ids();
+        let chain_before = current_view(&host.spaces).window_chain().window_ids();
         let writes_before = world.borrow().interactive_writes;
         let handle = slot_drag_handle(&host);
         let handle_center = Point::new(
@@ -397,7 +397,7 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
             point: target_center,
         });
         assert_eq!(
-            current_view(&host.engine).window_chain().window_ids(),
+            current_view(&host.spaces).window_chain().window_ids(),
             chain_before,
             "{interruption} cannot reuse the frozen target"
         );

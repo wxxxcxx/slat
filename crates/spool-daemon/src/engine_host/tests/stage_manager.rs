@@ -7,11 +7,11 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
     let (mut host, world, _) =
         host_with_state_components(Box::new(standins.clone()), Box::new(interaction.clone()));
     host.start();
-    host.engine.add_floating_window(WindowId(3));
-    host.engine.focus_floating_window(WindowId(3));
-    let chain = current_view(&host.engine).spine_tree().all_window_ids();
-    let profile = current_view(&host.engine).slot_profile().clone();
-    let focus = host.engine.focus_owner();
+    host.spaces.add_floating_window(WindowId(3));
+    host.spaces.focus_floating_window(WindowId(3));
+    let chain = current_view(&host.spaces).spine_tree().all_window_ids();
+    let profile = current_view(&host.spaces).slot_profile().clone();
+    let focus = host.spaces.focus_owner();
     let floating = host.floating_order();
     let completed_before = host.completed_reconciles;
     let _ = host.scheduler.take_for_tick();
@@ -57,11 +57,11 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
     host.on_tick();
     assert_eq!(world.borrow().writes, 0, "pause must not write windows");
     assert_eq!(
-        current_view(&host.engine).spine_tree().all_window_ids(),
+        current_view(&host.spaces).spine_tree().all_window_ids(),
         chain
     );
-    assert_eq!(current_view(&host.engine).slot_profile(), &profile);
-    assert_eq!(host.engine.focus_owner(), focus);
+    assert_eq!(current_view(&host.spaces).slot_profile(), &profile);
+    assert_eq!(host.spaces.focus_owner(), focus);
     assert_eq!(host.floating_order(), floating);
     assert!(
         host.scheduler

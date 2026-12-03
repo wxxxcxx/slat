@@ -142,10 +142,6 @@ impl KnownSpaces {
             .start_maximize(target, target_return_frame, parked_return_frames)
     }
 
-    pub fn stop_maximize(&mut self) -> Option<MaximizeExit> {
-        self.current_state_mut()?.stop_maximize()
-    }
-
     /// Ends Maximize in a named Known Space without switching the active
     /// Space. Lifecycle exits can target a display or Space that is no longer
     /// current when the event arrives.

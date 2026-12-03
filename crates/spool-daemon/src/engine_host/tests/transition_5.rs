@@ -32,10 +32,10 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
 
     // The survivor's new target: the full display, since its neighbour left.
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let target = layouts
         .iter()
         .find_map(|(node_id, frame)| {
@@ -125,10 +125,10 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
 
     // Window 3's new target: the full display, since its neighbours left.
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let target = layouts
         .iter()
         .find_map(|(node_id, frame)| {
@@ -238,10 +238,10 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
 
     // The newest target: window 2 alone, the full display slot.
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let newest_target = layouts
         .iter()
         .find_map(|(node_id, frame)| {
@@ -347,7 +347,7 @@ fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
     );
     host.start();
     assert!(
-        host.engine.parks_real_window(WindowId(2)),
+        host.spaces.parks_real_window(WindowId(2)),
         "the oversized window starts parked"
     );
     let parked_before = desktop_state

@@ -222,7 +222,7 @@ fn slot_drag_gate_still_commits_one_interactive_layout_through_producer_counts()
     host.apply_current_layout();
     absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let (target_node, _) = tree
         .all_leaves()
         .into_iter()

@@ -77,7 +77,7 @@ fn appeared_window_is_placed_from_a_single_live_read_before_the_next_tick() {
         snapshot_reads_before,
         "the fast path reads one named window, never the snapshot inventory"
     );
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let node = tree
         .find_leaf(window_id)
         .map(|(node_id, _)| node_id)
@@ -145,11 +145,11 @@ fn an_appeared_window_the_classifier_does_not_tile_is_never_written() {
         "a floating window owes no tiled frame write"
     );
     assert!(
-        host.engine.is_floating_container(window_id),
+        host.spaces.is_floating_container(window_id),
         "the same classification the reconcile would apply happened now"
     );
     assert!(
-        !current_view(&host.engine)
+        !current_view(&host.spaces)
             .window_chain()
             .contains(window_id),
         "a floating window never joins the Window Chain"
@@ -221,7 +221,7 @@ fn the_fast_path_judges_geometry_by_windowserver_bounds_not_the_ax_frame() {
             .iter_mut()
             .find(|live| live.id() == window_id)
             .unwrap()
-            .frame = Some(expected_target_frame(&host.engine, window_id, display));
+            .frame = Some(expected_target_frame(&host.spaces, window_id, display));
         world.frames.insert(window_id, default_frame);
         world.window_server_frames.insert(window_id, default_frame);
     }
@@ -278,7 +278,7 @@ fn unreadable_visible_window_does_not_prevent_adopting_readable_windows() {
 
     host.start();
 
-    let managed = host.engine.managed_window_ids();
+    let managed = host.spaces.managed_window_ids();
     assert!(managed.contains(&WindowId(2)));
     assert!(diagnostics.0.borrow().iter().any(|event| {
         event.level == spool_domain::DiagnosticLevel::Error
@@ -332,7 +332,7 @@ fn an_application_that_undoes_the_fast_path_write_is_reasserted_and_then_hands_o
     add_appeared_window(&world, window_id, default_frame, vec![SpaceId(7)]);
     let display = host.target_display().unwrap().visible_frame;
     host.on_window_fact(WindowFactChange::Appeared(window_id));
-    let target = expected_target_frame(&host.engine, window_id, display);
+    let target = expected_target_frame(&host.spaces, window_id, display);
     assert_eq!(world.borrow().frames.get(&window_id), Some(&target));
     let writes_after_fast_path = writes_to_window(&world, window_id);
 

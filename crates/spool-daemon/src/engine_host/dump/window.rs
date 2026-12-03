@@ -55,7 +55,7 @@ where
             None => None,
         };
         let slot_profile = self
-            .engine
+            .spaces
             .slot_profile_for_space(space)
             .map(|profile| profile.ratios().to_vec())
             .unwrap_or_default();

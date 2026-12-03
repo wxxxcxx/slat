@@ -13,7 +13,7 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
     assert!(!host.focused_window_is_managed());
 
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -25,7 +25,7 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
         !host.hotkey_should_consume(spool_domain::HotkeyAction::Maximize),
         "an unmanaged front application keeps Alt+Enter while Maximize is active"
     );
-    assert!(host.engine.is_maximizing());
+    assert!(host.spaces.is_maximizing());
     assert!(
         host.hotkey_should_consume(spool_domain::HotkeyAction::Reconcile),
         "only Maximize has a conditional consumption contract"
@@ -38,7 +38,7 @@ fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() 
     host.start();
     let display = host.target_display().unwrap().visible_frame;
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -46,7 +46,7 @@ fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() 
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert_eq!(host.engine.maximize_target(), Some(WindowId(1)));
+    assert_eq!(host.spaces.maximize_target(), Some(WindowId(1)));
     assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
 
     // The user activates a different managed window without leaving Maximize.
@@ -60,7 +60,7 @@ fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() 
         },
         "one press maximizes the newly focused window instead of exiting the old one"
     );
-    assert_eq!(host.engine.maximize_target(), Some(WindowId(2)));
+    assert_eq!(host.spaces.maximize_target(), Some(WindowId(2)));
     assert_eq!(world.borrow().frames.get(&WindowId(2)), Some(&display));
     let previous_frame = world.borrow().frames[&WindowId(1)];
     assert!(
@@ -76,8 +76,8 @@ fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() 
             outcome: spool_domain::MaximizeOutcome::Exited,
         }
     );
-    assert_eq!(host.engine.maximize_target(), None);
-    let tree = current_view(&host.engine).spine_tree();
+    assert_eq!(host.spaces.maximize_target(), None);
+    let tree = current_view(&host.spaces).spine_tree();
     let layouts = tree.compute_layout(display);
     for window_id in [WindowId(1), WindowId(2)] {
         let node_id = tree
@@ -97,7 +97,7 @@ fn maximize_press_with_an_auxiliary_window_focused_still_exits() {
     let (mut host, world, _) = host_with_state();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -124,7 +124,7 @@ fn maximize_press_with_an_auxiliary_window_focused_still_exits() {
         },
         "an auxiliary sheet that briefly owns focus must not replace the Maximize target"
     );
-    assert_eq!(host.engine.maximize_target(), None);
+    assert_eq!(host.spaces.maximize_target(), None);
     assert_eq!(
         world.borrow().frames[&sheet_id],
         sheet_frame,
@@ -137,7 +137,7 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     let (mut host, world, _) = host_with_state();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
     let chain_before = layout_truth_snapshot(&host);
     let writes_before = world.borrow().writes;
@@ -170,8 +170,8 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
         writes_before,
         "maximize must not run the settled readback layout"
     );
-    assert_eq!(host.engine.maximize_target(), Some(WindowId(1)));
-    assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    assert_eq!(host.spaces.maximize_target(), Some(WindowId(1)));
+    assert_eq!(host.spaces.focus_owner(), FocusOwner::Tiling(WindowId(1)));
     let surfaces = last_backdrop_surfaces(&world);
     let maximized_surface = surfaces
         .iter()
@@ -197,7 +197,7 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
             outcome: spool_domain::MaximizeOutcome::Exited,
         }
     );
-    assert_eq!(host.engine.maximize_target(), None);
+    assert_eq!(host.spaces.maximize_target(), None);
     assert_eq!(layout_truth_snapshot(&host), chain_before);
     let surfaces = last_backdrop_surfaces(&world);
     assert!(
@@ -206,10 +206,10 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
             .all(|surface| surface.state != BackdropState::Maximized),
         "leaving maximize clears its surface"
     );
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     for (node_id, frame) in layouts {
         if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
             assert_eq!(
@@ -245,7 +245,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
     );
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
     let target = spool_domain::maximize_target_rect(display, 6.0);
     let return_frame = world
@@ -318,7 +318,7 @@ fn maximize_clears_tiled_split_and_slot_controls_and_exit_restores_them() {
     );
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     host.present_current_interaction();
 
     assert!(

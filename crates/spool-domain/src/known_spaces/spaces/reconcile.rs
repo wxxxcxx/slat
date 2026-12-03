@@ -202,14 +202,6 @@ impl KnownSpaces {
             .collect()
     }
 
-    pub fn reconcile_live_window(
-        &mut self,
-        live: &LiveWindow,
-        _screen_bounds: Rect,
-    ) -> Option<WindowClass> {
-        self.reconcile_live_window_outcome(live).class
-    }
-
     fn reconcile_live_window_outcome(&mut self, live: &LiveWindow) -> LiveWindowReconcileOutcome {
         let Some(space) = self.current_space else {
             return LiveWindowReconcileOutcome {

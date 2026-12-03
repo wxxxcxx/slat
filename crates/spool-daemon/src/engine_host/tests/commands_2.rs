@@ -106,11 +106,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     );
     restarted.start();
     assert_eq!(
-        restarted
-            .engine
-            .current_space_view()
-            .unwrap()
-            .slot_profile(),
+        restarted.spaces.current_view().unwrap().slot_profile(),
         &persisted
     );
     assert_eq!(
@@ -176,14 +172,14 @@ fn scripted_desktop_keeps_slot_profiles_isolated_per_known_space() {
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::at(&path));
     host.start();
-    assert_eq!(host.engine.slot_profile_for_space(SpaceId(1)), Some(&one));
-    assert_eq!(host.engine.slot_profile_for_space(SpaceId(2)), Some(&two));
+    assert_eq!(host.spaces.slot_profile_for_space(SpaceId(1)), Some(&one));
+    assert_eq!(host.spaces.slot_profile_for_space(SpaceId(2)), Some(&two));
     assert_eq!(
-        host.engine.window_ids_for_space(SpaceId(1)),
+        host.spaces.window_ids_for_space(SpaceId(1)),
         vec![WindowId(1)]
     );
     assert_eq!(
-        host.engine.window_ids_for_space(SpaceId(2)),
+        host.spaces.window_ids_for_space(SpaceId(2)),
         vec![WindowId(2)]
     );
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -212,7 +208,7 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
         }
     ));
     assert_eq!(
-        current_view(&host.engine).focus_owner(),
+        current_view(&host.spaces).focus_owner(),
         FocusOwner::Floating(WindowId(2))
     );
     let floating_chain = payload_window_ids(&host, "1");
@@ -251,10 +247,10 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
         }
     ));
     assert_eq!(
-        current_view(&host.engine).focus_owner(),
+        current_view(&host.spaces).focus_owner(),
         FocusOwner::Tiling(WindowId(2))
     );
-    let profile = current_view(&host.engine).slot_profile().clone();
+    let profile = current_view(&host.spaces).slot_profile().clone();
     writer.writes().borrow_mut().clear();
     assert!(matches!(
         host.execute_directional_hotkey(FocusDirection::Left),
@@ -264,7 +260,7 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
         payload_window_ids(&host, "1"),
         vec![WindowId(2), WindowId(1)]
     );
-    assert_eq!(current_view(&host.engine).slot_profile(), &profile);
+    assert_eq!(current_view(&host.spaces).slot_profile(), &profile);
 }
 
 #[test]
@@ -283,7 +279,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     writer.writes().borrow_mut().clear();
     assert_eq!(host.tiled_window_count(), 3);
 
-    assert!(host.engine.focus_floating_window(WindowId(99)));
+    assert!(host.spaces.focus_floating_window(WindowId(99)));
     writer.writes().borrow_mut().clear();
     assert!(matches!(
         host.execute(EngineCommand::Focus {
@@ -301,7 +297,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
         "a directional no-op must not activate or raise an already-current floating window"
     );
 
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Focus {
             command: FocusCommand::Right,
@@ -314,9 +310,9 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     ));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
 
-    host.engine.set_focused_window(Some(WindowId(1)));
-    let profile_before = current_view(&host.engine).slot_profile().clone();
-    let slots_before = current_view(&host.engine)
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    let profile_before = current_view(&host.spaces).slot_profile().clone();
+    let slots_before = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(host.target_display().unwrap().visible_frame);
     let outcome = host.execute(EngineCommand::Swap(FocusDirection::Right));
@@ -330,9 +326,9 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
         payload_window_ids(&host, "1"),
         vec![WindowId(2), WindowId(1), WindowId(3)]
     );
-    assert_eq!(current_view(&host.engine).slot_profile(), &profile_before);
+    assert_eq!(current_view(&host.spaces).slot_profile(), &profile_before);
     assert_eq!(
-        current_view(&host.engine)
+        current_view(&host.spaces)
             .spine_tree()
             .compute_layout(host.target_display().unwrap().visible_frame),
         slots_before
@@ -352,7 +348,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
             .any(|write| write.window_id == WindowId(2) && write.frame.is_some())
     );
 
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
@@ -374,9 +370,9 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
     writer.writes().borrow_mut().clear();
-    let profile = current_view(&host.engine).slot_profile().clone();
+    let profile = current_view(&host.spaces).slot_profile().clone();
 
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute_directional_hotkey(FocusDirection::Right),
         super::super::DirectionalHotkeyOutcome::Swapped(ContainerSwapOutcome::Swapped { .. })
@@ -385,9 +381,9 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
         payload_window_ids(&host, "1"),
         vec![WindowId(2), WindowId(1), WindowId(3)]
     );
-    assert_eq!(current_view(&host.engine).slot_profile(), &profile);
+    assert_eq!(current_view(&host.spaces).slot_profile(), &profile);
 
-    host.engine.set_focused_window(Some(WindowId(3)));
+    host.spaces.set_focused_window(Some(WindowId(3)));
     writer.writes().borrow_mut().clear();
     assert_eq!(
         host.execute_directional_hotkey(FocusDirection::Right),
@@ -397,7 +393,7 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     );
     assert!(writer.writes().borrow().is_empty());
 
-    host.engine.set_focused_window(None);
+    host.spaces.set_focused_window(None);
     writer.writes().borrow_mut().clear();
     assert_eq!(
         host.execute_directional_hotkey(FocusDirection::Right),
@@ -405,8 +401,8 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     );
     assert!(writer.writes().borrow().is_empty());
 
-    host.engine.add_floating_window(WindowId(99));
-    assert!(host.engine.focus_floating_window(WindowId(99)));
+    host.spaces.add_floating_window(WindowId(99));
+    assert!(host.spaces.focus_floating_window(WindowId(99)));
     let chain = payload_window_ids(&host, "1");
     writer.writes().borrow_mut().clear();
     assert_eq!(
@@ -428,7 +424,7 @@ fn directional_hotkey_surfaces_pause_without_panicking_or_writing() {
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
-    assert!(host.engine.set_stage_manager_enabled(true));
+    assert!(host.facts.set_stage_manager_enabled(true));
     writer.writes().borrow_mut().clear();
 
     assert_eq!(

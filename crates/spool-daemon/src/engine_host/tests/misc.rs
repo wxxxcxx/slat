@@ -21,12 +21,12 @@ fn a_removal_of_a_window_outside_the_chain_defers_nothing() {
     desktop_state.borrow_mut().windows.push(scripted_window(3));
     host.on_window_fact(WindowFactChange::Appeared(WindowId(3)));
     host.on_tick();
-    host.engine
+    host.spaces
         .set_rule_class_override(WindowId(3), WindowClass::Floating);
     host.on_window_fact(WindowFactChange::Vanished(WindowId(3)));
     host.on_tick();
     assert!(
-        !current_view(&host.engine)
+        !current_view(&host.spaces)
             .window_chain()
             .contains(WindowId(3)),
         "precondition: the demoted window holds no chain slot"
@@ -81,12 +81,12 @@ fn a_stable_owner_keeps_its_chain_and_geometry_across_passes() {
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
     assert_eq!(
-        host.engine.window_space(stable),
+        host.spaces.window_space(stable),
         Some(SpaceId(2)),
         "a stable owner never flips between the two Visible Spaces"
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(1))
             .map(|tree| tree.all_window_ids())
             .unwrap_or_default(),

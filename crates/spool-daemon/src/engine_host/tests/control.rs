@@ -10,7 +10,7 @@ fn a_click_delivered_elsewhere_does_not_start_a_handle_gesture() {
     let (mut host, world, _) = host_with_state();
     host.start();
     install_drag_tree(&mut host);
-    host.engine
+    host.spaces
         .update_layout_config(|config| config.container_padding = 5.0);
     let _ = host.scheduler.take_for_tick();
 
@@ -103,7 +103,7 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
     let _ = host.scheduler.take_for_tick();
 
     let display = host.target_display().unwrap();
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let layouts = tree.compute_layout(display.visible_frame);
     let target_node = tree
         .all_leaves()
@@ -164,12 +164,12 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
     });
 
     assert_eq!(
-        current_view(&host.engine).window_chain().window_ids(),
+        current_view(&host.spaces).window_chain().window_ids(),
         vec![WindowId(3), WindowId(2), WindowId(1)],
         "releasing over a target commits exactly one swap"
     );
     assert_eq!(
-        current_view(&host.engine).focus_owner(),
+        current_view(&host.spaces).focus_owner(),
         FocusOwner::Tiling(WindowId(1)),
         "the swap keeps focus following the dragged content"
     );
@@ -204,7 +204,7 @@ fn offscreen_and_other_space_windows_never_mask_a_slot_drag_target() {
     let _ = host.scheduler.take_for_tick();
 
     let display = host.target_display().unwrap();
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let layouts = tree.compute_layout(display.visible_frame);
     let target_node = tree
         .all_leaves()
@@ -267,7 +267,7 @@ fn offscreen_and_other_space_windows_never_mask_a_slot_drag_target() {
     });
 
     assert_eq!(
-        current_view(&host.engine).window_chain().window_ids(),
+        current_view(&host.spaces).window_chain().window_ids(),
         vec![WindowId(3), WindowId(2), WindowId(1)],
         "the release under an invisible occluder still commits the swap"
     );
@@ -297,7 +297,7 @@ fn a_window_in_front_in_the_bounds_order_masks_a_slot_drag_target() {
     let _ = host.scheduler.take_for_tick();
 
     let display = host.target_display().unwrap();
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let layouts = tree.compute_layout(display.visible_frame);
     let target_node = tree
         .all_leaves()
@@ -347,7 +347,7 @@ fn a_window_in_front_in_the_bounds_order_masks_a_slot_drag_target() {
     });
 
     assert_eq!(
-        current_view(&host.engine).window_chain().window_ids(),
+        current_view(&host.spaces).window_chain().window_ids(),
         vec![WindowId(1), WindowId(2), WindowId(3)],
         "releasing over a covered Slot is a cancel, not a swap"
     );
@@ -361,7 +361,7 @@ fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
     let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
     host.start();
     import_world(
-        &mut host.engine,
+        &mut host.spaces,
         KnownSpaceWorld::current()
             .tiled(drag_tree())
             .focused_on_window(WindowId(1))

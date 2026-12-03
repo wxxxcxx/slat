@@ -31,9 +31,9 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     let reads_before = world.borrow().reads;
     let writes_before = world.borrow().interactive_writes;
     let regular_writes_before = world.borrow().writes;
-    let chain_before = current_view(&host.engine).window_chain().window_ids();
-    let profile_before = current_view(&host.engine).slot_profile().clone();
-    let focus_before = current_view(&host.engine).focus_owner();
+    let chain_before = current_view(&host.spaces).window_chain().window_ids();
+    let profile_before = current_view(&host.spaces).slot_profile().clone();
+    let focus_before = current_view(&host.spaces).focus_owner();
     let handle = slot_drag_handle(&host);
     let content_point = Point::new(
         handle.slot_rect.origin.x + handle.slot_rect.size.width / 2.0,
@@ -82,7 +82,7 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
         reads_before,
         "native drags outside the Slot Drag Handle never snapshot windows"
     );
-    let view = current_view(&host.engine);
+    let view = current_view(&host.spaces);
     assert_eq!(view.window_chain().window_ids(), chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
     assert_eq!(view.focus_owner(), focus_before);
@@ -117,7 +117,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
 
@@ -138,7 +138,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     let targets = current_layout_targets(&host);
 
     let display = host.target_display().unwrap().visible_frame;
-    let tree = current_view(&host.engine).spine_tree().clone();
+    let tree = current_view(&host.spaces).spine_tree().clone();
     let placements = spool_domain::split_handle_placements(&tree, display);
     let handle = placements
         .iter()
@@ -238,7 +238,7 @@ fn split_handle_gate_still_closes_and_opens_through_producer_counts() {
     // producer refactor.
     let (mut host, _world, _) = native_press_world();
     let visible = host.target_display().unwrap().visible_frame;
-    let tree = host.engine.view(SpaceId(7)).unwrap().spine_tree();
+    let tree = host.spaces.view(SpaceId(7)).unwrap().spine_tree();
     let handle = spool_domain::split_handle_placements(&tree, visible)
         .into_iter()
         .next()

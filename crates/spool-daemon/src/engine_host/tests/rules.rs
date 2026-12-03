@@ -40,11 +40,11 @@ fn a_rule_that_claims_the_window_before_the_fast_path_keeps_it_out_of_the_chain(
         "a rule-floating window owes no tiled write, not even on the fast path"
     );
     assert!(
-        host.engine.is_floating_container(window_id),
+        host.spaces.is_floating_container(window_id),
         "the rule's verdict is what classification saw"
     );
     assert!(
-        !current_view(&host.engine)
+        !current_view(&host.spaces)
             .window_chain()
             .contains(window_id),
         "the window never joins the Window Chain"
@@ -84,11 +84,11 @@ fn adopt_existing_false_keeps_a_pre_existing_window_out_of_the_fast_path() {
         "an already-placed window owes no write"
     );
     assert!(
-        !host.engine.is_floating_container(WindowId(1)),
+        !host.spaces.is_floating_container(WindowId(1)),
         "the ignore rule never ran for a window the baseline already closed"
     );
     assert!(
-        current_view(&host.engine)
+        current_view(&host.spaces)
             .window_chain()
             .contains(WindowId(1)),
         "the pre-existing window keeps its Chain slot"
@@ -153,7 +153,7 @@ fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_
         Some(RuleApplication::Applied)
     );
     assert_eq!(
-        host.engine.window_space(WindowId(1)),
+        host.spaces.window_space(WindowId(1)),
         Some(SpaceId(8)),
         "engine membership commits after readback"
     );
@@ -211,7 +211,7 @@ fn an_ignore_rule_leaves_the_window_completely_unmanaged_with_no_geometry_write(
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
-    assert!(!host.engine.managed_window_ids().contains(&WindowId(2)));
+    assert!(!host.spaces.managed_window_ids().contains(&WindowId(2)));
     assert!(
         writes.borrow()[writes_before..]
             .iter()
@@ -261,8 +261,8 @@ fn a_window_with_no_matching_rule_behaves_exactly_like_today() {
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(rule_diagnostics(&diagnostics).is_empty());
     assert!(
-        host.engine
-            .current_space_view()
+        host.spaces
+            .current_view()
             .unwrap()
             .window_chain()
             .contains(WindowId(2))
@@ -413,7 +413,7 @@ fn a_vanished_window_drops_its_decision_and_class_override() {
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert!(host.rule_ledgers.decisions.contains(WindowId(2)));
     assert_eq!(
-        host.engine.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(WindowId(2)),
         Some(WindowClass::Ignored)
     );
 
@@ -424,7 +424,7 @@ fn a_vanished_window_drops_its_decision_and_class_override() {
         .retain(|window| window.id() != WindowId(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert!(!host.rule_ledgers.decisions.contains(WindowId(2)));
-    assert_eq!(host.engine.rule_class_override(WindowId(2)), None);
+    assert_eq!(host.spaces.rule_class_override(WindowId(2)), None);
 }
 
 #[test]

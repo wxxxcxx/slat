@@ -10,8 +10,8 @@ fn maximize_floating_target_returns_to_its_frame_without_touching_layer_order_or
         .spaces
         .insert(WindowId(3), vec![SpaceId(7)]);
     host.start();
-    host.engine.add_floating_window(WindowId(3));
-    host.engine.focus_floating_window(WindowId(3));
+    host.spaces.add_floating_window(WindowId(3));
+    host.spaces.focus_floating_window(WindowId(3));
     world
         .borrow_mut()
         .frames
@@ -23,7 +23,7 @@ fn maximize_floating_target_returns_to_its_frame_without_touching_layer_order_or
         .find(|window| window.id() == WindowId(3))
         .unwrap()
         .frame = Some(Rect::new(300.0, 200.0, 400.0, 300.0));
-    let layer_before = current_view(&host.engine).floating_layer().clone();
+    let layer_before = current_view(&host.spaces).floating_layer().clone();
     world.borrow_mut().focused_window = Some(WindowId(3));
     let display = host.target_display().unwrap().visible_frame;
 
@@ -34,10 +34,10 @@ fn maximize_floating_target_returns_to_its_frame_without_touching_layer_order_or
         }
     );
     assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&display));
-    assert_eq!(host.engine.focus_owner(), FocusOwner::Floating(WindowId(3)));
-    assert_eq!(current_view(&host.engine).floating_layer(), &layer_before);
+    assert_eq!(host.spaces.focus_owner(), FocusOwner::Floating(WindowId(3)));
+    assert_eq!(current_view(&host.spaces).floating_layer(), &layer_before);
     assert_eq!(
-        current_view(&host.engine).user_floating(),
+        current_view(&host.spaces).user_floating(),
         &layer_before
             .order()
             .iter()
@@ -56,8 +56,8 @@ fn maximize_floating_target_returns_to_its_frame_without_touching_layer_order_or
         Some(&Rect::new(300.0, 200.0, 400.0, 300.0)),
         "a normal floating target returns to its pre-maximize frame"
     );
-    assert_eq!(host.engine.focus_owner(), FocusOwner::Floating(WindowId(3)));
-    assert_eq!(current_view(&host.engine).floating_layer(), &layer_before);
+    assert_eq!(host.spaces.focus_owner(), FocusOwner::Floating(WindowId(3)));
+    assert_eq!(current_view(&host.spaces).floating_layer(), &layer_before);
 }
 
 #[test]
@@ -181,9 +181,9 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
 
     world.borrow_mut().events = events.clone();
     host.start();
-    assert!(host.engine.parks_real_window(WindowId(1)));
+    assert!(host.spaces.parks_real_window(WindowId(1)));
     let baseline = events.borrow().len();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
 
@@ -266,12 +266,12 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
     );
     host.start();
     assert!(
-        host.engine.parks_real_window(WindowId(1)),
+        host.spaces.parks_real_window(WindowId(1)),
         "the focused window starts in stand-in state"
     );
     events.borrow_mut().clear();
 
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
     assert_eq!(
@@ -320,7 +320,7 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
 
     assert_eq!(
@@ -330,13 +330,13 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
         }
     );
     assert!(
-        host.engine.parks_real_window(WindowId(2)),
+        host.spaces.parks_real_window(WindowId(2)),
         "the neighbour is parked"
     );
 
     let visible_frame = host.target_display().unwrap().visible_frame;
     let (expected_one, expected_two) = {
-        let tree = current_view(&host.engine).spine_tree();
+        let tree = current_view(&host.spaces).spine_tree();
         let layouts = tree.compute_layout(visible_frame);
         (
             layouts[&tree.find_leaf(WindowId(1)).unwrap().0],
@@ -367,7 +367,7 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
         "the target returns to its slot"
     );
     assert!(
-        !host.engine.parks_real_window(WindowId(2)),
+        !host.spaces.parks_real_window(WindowId(2)),
         "no neighbour is left parked"
     );
     assert_eq!(

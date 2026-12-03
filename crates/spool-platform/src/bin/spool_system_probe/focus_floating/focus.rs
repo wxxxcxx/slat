@@ -1,4 +1,4 @@
-use super::reads::{live_frame, probe_engine, probe_space};
+use super::reads::{ProbeEngine, live_frame, probe_engine, probe_space};
 use super::writes::{FRAME_WAIT_INTERVAL, retry_ax_action};
 use crate::*;
 
@@ -21,37 +21,41 @@ pub(crate) fn probe_focus(
     // navigation walks structure and the probe places no window from this layout.
     let focus_bounds = Rect::new(screen.origin.x, screen.origin.y, 1_200.0, 800.0);
     let space = probe_space(desktop)?;
-    let mut engine = probe_engine(LayoutConfig::default(), space);
-    engine.retile(&[window_a, window_b, window_c], focus_bounds);
+    let mut probe = probe_engine(LayoutConfig::default(), space);
+    probe.facts.retile(
+        &mut probe.spaces,
+        &[window_a, window_b, window_c],
+        focus_bounds,
+    );
     let writer = SystemWindowWriter::new();
     let mut underlay = SystemUnderlay::new(BackdropPresentationSpec::default())
         .map_err(|error| ProbeFailure::Failed(format!("create focus backdrop: {error}")))?;
 
     focus_command(
-        &mut engine,
+        &mut probe,
         spool_domain::FocusCommand::Right,
         Some(window_b),
         "right",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "right")?;
-    present_and_verify_bubble(&mut underlay, &engine, screen, "right leaf")?;
+    present_and_verify_bubble(&mut underlay, &probe, screen, "right leaf")?;
 
     focus_command(
-        &mut engine,
+        &mut probe,
         spool_domain::FocusCommand::Down,
         Some(window_c),
         "down",
     )?;
     verify_focus_target(desktop, &writer, window_c, window_ids, "down")?;
     focus_command(
-        &mut engine,
+        &mut probe,
         spool_domain::FocusCommand::Up,
         Some(window_b),
         "up",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "up")?;
     focus_command(
-        &mut engine,
+        &mut probe,
         spool_domain::FocusCommand::Left,
         Some(window_a),
         "left",
@@ -59,15 +63,15 @@ pub(crate) fn probe_focus(
     verify_focus_target(desktop, &writer, window_a, window_ids, "left")?;
 
     focus_command(
-        &mut engine,
+        &mut probe,
         spool_domain::FocusCommand::Next,
         Some(window_b),
         "next",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "next")?;
-    present_and_verify_bubble(&mut underlay, &engine, screen, "next window")?;
+    present_and_verify_bubble(&mut underlay, &probe, screen, "next window")?;
     focus_command(
-        &mut engine,
+        &mut probe,
         spool_domain::FocusCommand::Prev,
         Some(window_a),
         "prev",
@@ -83,8 +87,9 @@ pub(crate) fn probe_focus(
     probe_log!("focus_bubble=hidden");
 
     let floating = focus_surfaces(
-        engine
-            .current_space_view()
+        probe
+            .spaces
+            .current_view()
             .map(|view| view.spine_tree())
             .as_ref(),
         &FocusOwner::Floating(window_b),
@@ -95,7 +100,7 @@ pub(crate) fn probe_focus(
             "floating focus owner produced a tiling bubble placement".into(),
         ));
     }
-    underlay.present(engine.current_space(), &floating);
+    underlay.present(probe.spaces.current_space(), &floating);
     if underlay.is_visible() {
         return Err(ProbeFailure::Failed(
             "ownership switch to floating left the tiling bubble visible".into(),
@@ -130,15 +135,18 @@ fn focus_surfaces(
 /// reports. The expected window is the probe's own intent for the direction, so
 /// the assertion never re-derives the walk it is checking.
 fn focus_command(
-    engine: &mut EngineState,
+    probe: &mut ProbeEngine,
     command: spool_domain::FocusCommand,
     expected_window: Option<WindowId>,
     label: &str,
 ) -> Result<(), ProbeFailure> {
-    let outcome = engine.execute(EngineCommand::Focus {
-        command,
-        floating_entry: None,
-    });
+    let outcome = probe.facts.execute(
+        &mut probe.spaces,
+        EngineCommand::Focus {
+            command,
+            floating_entry: None,
+        },
+    );
     let EngineCommandResult::Focused {
         focused_window,
         changed,
@@ -328,11 +336,11 @@ const FOCUS_READ_ATTEMPTS: usize = 10;
 
 pub(super) fn present_and_verify_bubble(
     underlay: &mut SystemUnderlay,
-    engine: &EngineState,
+    probe: &ProbeEngine,
     screen: Rect,
     label: &str,
 ) -> Result<(), ProbeFailure> {
-    let view = engine.current_space_view().ok_or_else(|| {
+    let view = probe.spaces.current_view().ok_or_else(|| {
         ProbeFailure::Failed(format!(
             "{label} has no current Known Space to place a bubble in"
         ))
@@ -343,7 +351,7 @@ pub(super) fn present_and_verify_bubble(
         .iter()
         .find(|surface| surface.state == BackdropState::Focus)
         .ok_or_else(|| ProbeFailure::Failed(format!("{label} produced no bubble placement")))?;
-    underlay.present(engine.current_space(), &surfaces);
+    underlay.present(probe.spaces.current_space(), &surfaces);
     if !underlay.is_visible() {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble was not visible after placement"

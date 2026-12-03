@@ -74,7 +74,7 @@ fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
         .push(scripted_window(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
 
-    let view = host.engine.current_space_view().unwrap();
+    let view = host.spaces.current_view().unwrap();
     assert_eq!(
         view.window_chain().window_ids(),
         vec![WindowId(2), WindowId(1)],
@@ -110,8 +110,8 @@ fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
         .push(scripted_window(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.engine
-            .current_space_view()
+        host.spaces
+            .current_view()
             .unwrap()
             .window_chain()
             .window_ids(),
@@ -179,7 +179,7 @@ fn a_space_and_slot_rule_moves_and_inserts_in_one_atomic_action() {
         Some(RuleApplication::Applied)
     );
     let tree = host
-        .engine
+        .spaces
         .tree_for_space(SpaceId(2))
         .expect("the target Space is now known");
     assert_eq!(
@@ -262,7 +262,7 @@ fn a_layer_switch_during_a_pending_move_wins_and_the_rule_gives_up() {
 
     // The user switches the window to floating while the rule waits for
     // readback. The container the move started from no longer exists.
-    host.engine
+    host.spaces
         .set_rule_class_override(WindowId(2), WindowClass::Floating);
     host.sync_windows(spool_domain::PassOrigin::Background);
 
@@ -402,7 +402,7 @@ fn a_minimized_window_matches_and_defers_until_restored() {
             .iter()
             .any(|reason| reason == "window is not writable yet")
     );
-    assert!(!host.engine.managed_window_ids().contains(&WindowId(2)));
+    assert!(!host.spaces.managed_window_ids().contains(&WindowId(2)));
 
     desktop
         .state()

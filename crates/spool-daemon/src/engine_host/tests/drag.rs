@@ -17,7 +17,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     // Land the startup layout's own writes before observing the drop.
     host.drain_transition_completions();
@@ -54,7 +54,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
     // swap the chain contents, then the interactive layout. No live facts
     // are read (ADR-0014); the presentation is driven by the diff.
     assert!(
-        host.engine.swap_windows(WindowId(1), WindowId(3)),
+        host.spaces.swap_windows(WindowId(1), WindowId(3)),
         "the drag's source/target pair is swappable"
     );
     let report = host
@@ -68,7 +68,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
     // `park_interactive` the scripted writer records as a place — so the
     // parks are identified by their offscreen-anchor frames.
     let display = host.target_display().unwrap().visible_frame;
-    let corner = host.engine.offscreen_corner();
+    let corner = host.spaces.config().offscreen_corner;
     let park_at =
         |size: spool_domain::Size| spool_domain::calculate_offscreen_rect(size, display, corner);
     let commit_writes: Vec<_> = writer.writes().borrow().clone();
@@ -162,7 +162,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
     writer.writes().borrow_mut().clear();
@@ -206,7 +206,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     // the tween and the dual path demotes it to a park begin (cover,
     // park, flight from the tweening window's live rect).
     assert!(
-        host.engine.swap_windows(WindowId(1), WindowId(3)),
+        host.spaces.swap_windows(WindowId(1), WindowId(3)),
         "the drag's source/target pair is swappable"
     );
     let report = host

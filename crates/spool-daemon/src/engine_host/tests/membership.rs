@@ -16,11 +16,7 @@ fn corrupt_profile_store_uses_defaults_reports_diagnostics_and_still_starts() {
     host.start();
     assert_eq!(host.tiled_window_count(), 2);
     assert_eq!(
-        host.engine
-            .current_space_view()
-            .unwrap()
-            .slot_profile()
-            .ratio(0),
+        host.spaces.current_view().unwrap().slot_profile().ratio(0),
         spool_domain::DEFAULT_SLOT_RATIO
     );
     assert!(diagnostics.events().borrow().iter().any(|event| {
@@ -85,17 +81,17 @@ fn a_new_window_joins_the_visible_space_its_live_membership_names() {
     host.start();
 
     assert_eq!(
-        host.engine.window_space(new_window),
+        host.spaces.window_space(new_window),
         Some(SpaceId(2)),
         "the new window joins the Visible Space its live membership names"
     );
     assert_eq!(
-        host.engine.window_space(current),
+        host.spaces.window_space(current),
         Some(SpaceId(1)),
         "the pre-existing window keeps its own chain"
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(1))
             .map(|tree| tree.all_window_ids()),
         Some(vec![current]),
@@ -134,13 +130,13 @@ fn a_cross_display_window_joins_only_one_visible_space_chain() {
 
     host.start();
 
-    assert_eq!(host.engine.window_space(straddling), Some(SpaceId(2)));
+    assert_eq!(host.spaces.window_space(straddling), Some(SpaceId(2)));
     assert!(
-        !host.engine.contains_window_in_space(SpaceId(1), straddling),
+        !host.spaces.contains_window_in_space(SpaceId(1), straddling),
         "both displays report the window, but only its live Space may hold it"
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(1))
             .map(|tree| tree.all_window_ids())
             .unwrap_or_default(),
@@ -168,7 +164,7 @@ fn an_unreadable_membership_falls_back_to_geometry_and_says_so() {
     host.start();
 
     assert_eq!(
-        host.engine.window_space(fallback),
+        host.spaces.window_space(fallback),
         Some(SpaceId(2)),
         "the window joins the Visible Space of the display whose bounds hold it"
     );
@@ -189,7 +185,7 @@ fn startup_builds_the_window_chain_in_snapshot_order_and_focuses_the_last_discov
     host.start();
     assert_eq!(host.tiled_window_count(), 2);
     assert_eq!(
-        current_view(&host.engine).spine_tree().all_window_ids(),
+        current_view(&host.spaces).spine_tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)]
     );
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
@@ -203,7 +199,7 @@ fn membership_change_keeps_the_system_focus_owner_over_the_new_window() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
-    assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    assert_eq!(host.spaces.focus_owner(), FocusOwner::Tiling(WindowId(1)));
     // Drain whatever the startup reconcile left behind so the assertion below
     // can only see a mark this pass produced.
     let _ = host.scheduler.take_for_tick();
@@ -217,7 +213,7 @@ fn membership_change_keeps_the_system_focus_owner_over_the_new_window() {
     host.sync_visible_spaces(true);
 
     assert_eq!(
-        host.engine.focus_owner(),
+        host.spaces.focus_owner(),
         FocusOwner::Tiling(WindowId(1)),
         "a newly appeared window must not steal focus from the system focus fact"
     );
@@ -250,7 +246,7 @@ fn membership_change_adopts_system_focus_that_already_moved_to_a_new_window() {
     host.sync_visible_spaces(true);
 
     assert_eq!(
-        host.engine.focus_owner(),
+        host.spaces.focus_owner(),
         FocusOwner::Tiling(WindowId(3)),
         "the system focus fact wins over the last-inserted derivation"
     );
@@ -306,7 +302,7 @@ fn unreadable_space_membership_is_diagnosed_not_treated_as_empty() {
     world.borrow_mut().fail_spaces_for = Some(WindowId(1));
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        current_view(&host.engine)
+        current_view(&host.spaces)
             .spine_tree()
             .all_window_ids()
             .contains(&WindowId(1)),
@@ -323,7 +319,7 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let moved = WindowId(1);
 
     let outcome =
@@ -331,12 +327,12 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
     assert_eq!(
-        host.engine.window_ids_for_space(SpaceId(7)),
+        host.spaces.window_ids_for_space(SpaceId(7)),
         vec![WindowId(2)]
     );
-    assert_eq!(host.engine.window_ids_for_space(SpaceId(8)), vec![moved]);
+    assert_eq!(host.spaces.window_ids_for_space(SpaceId(8)), vec![moved]);
     assert!(
-        host.engine
+        host.spaces
             .layout_memory_for_space(SpaceId(7))
             .unwrap()
             .interaction_rect(moved)
@@ -344,7 +340,7 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
         "a window that left a Known Space keeps no layout fact there"
     );
     assert!(
-        host.engine
+        host.spaces
             .layout_memory_for_space(SpaceId(8))
             .unwrap()
             .interaction_rect(moved)
@@ -355,14 +351,14 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
     world.borrow_mut().space = SpaceId(8);
     world.borrow_mut().displays[0].current_space = Some(SpaceId(8));
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(
-        host.engine.window_ids_for_space(SpaceId(8)),
+        host.spaces.window_ids_for_space(SpaceId(8)),
         vec![moved],
         "the target's membership survives its first layout pass"
     );
     assert!(
-        host.engine
+        host.spaces
             .layout_memory_for_space(SpaceId(8))
             .unwrap()
             .interaction_rect(moved)
@@ -370,7 +366,7 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
         "the target's layout pass records the moved window"
     );
     assert!(
-        host.engine
+        host.spaces
             .layout_memory_for_space(SpaceId(7))
             .unwrap()
             .interaction_rect(moved)

@@ -18,7 +18,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -36,7 +36,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
         .expect("the transition cover recorded the pre-animation frame");
     // The window leaves every Known Space without a per-window fact: the
     // landing has nowhere to go, so the pre-animation frame is restored.
-    host.engine
+    host.spaces
         .remove_windows_from_space(SpaceId(1), &[WindowId(1)]);
     let writes_before = writer.writes().borrow().len();
 
@@ -102,7 +102,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -193,7 +193,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -202,7 +202,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     ));
     // The window leaves every Known Space: there is no target to land on, so
     // only the pre-animation restore remains — and the writer refuses it.
-    host.engine
+    host.spaces
         .remove_windows_from_space(SpaceId(1), &[WindowId(1)]);
     writer.reject_window(WindowId(1));
 
@@ -262,7 +262,7 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -324,7 +324,7 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -391,7 +391,7 @@ fn a_closed_transition_switch_writes_the_swap_instantly() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     assert!(matches!(

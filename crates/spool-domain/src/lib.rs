@@ -57,7 +57,7 @@ pub use display::{
     space_is_fullscreen, visible_space_for_window,
 };
 pub use engine::{
-    ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
+    ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineFacts,
     MaximizeOutcome, PauseReason,
 };
 pub use floating::{

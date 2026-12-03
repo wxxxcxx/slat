@@ -27,7 +27,7 @@ fn keyboard_swap_animates_changed_windows_through_standins_and_lands_once() {
         .iter()
         .map(|live| (live.id(), live.frame.unwrap()))
         .collect();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     assert!(matches!(
@@ -71,10 +71,10 @@ fn keyboard_swap_animates_changed_windows_through_standins_and_lands_once() {
 
     // Post-swap container frames: where the flights end.
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let mut targets = BTreeMap::new();
     for (node_id, frame) in layouts {
         if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
@@ -171,7 +171,7 @@ fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let presentations_at_start = standins.inner.presentations.borrow().len();
 
     assert!(matches!(
@@ -219,7 +219,7 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -302,7 +302,7 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
 
     let exemptions = || {
         diagnostics

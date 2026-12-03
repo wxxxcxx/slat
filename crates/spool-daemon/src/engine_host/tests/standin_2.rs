@@ -157,7 +157,7 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
         "membership reconcile removes the minimized window and dismisses its stand-in"
     );
     assert!(
-        !host.engine.tiling_window_ids().contains(&WindowId(1)),
+        !host.spaces.tiling_window_ids().contains(&WindowId(1)),
         "a minimized window is no longer layout writable"
     );
 

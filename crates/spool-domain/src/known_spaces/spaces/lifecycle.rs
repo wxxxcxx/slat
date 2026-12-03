@@ -55,6 +55,14 @@ impl KnownSpaces {
         self.config = config;
     }
 
+    /// Layout configuration is engine-level: every Known Space observes the
+    /// new configuration, and later Known Spaces inherit it.
+    pub fn update_layout_config(&mut self, update: impl FnOnce(&mut LayoutConfig)) {
+        let mut config = self.config.clone();
+        update(&mut config);
+        self.config = config;
+    }
+
     pub fn current_space(&self) -> Option<SpaceId> {
         self.current_space
     }
@@ -87,8 +95,8 @@ impl KnownSpaces {
     }
 
     /// World-import seam: no Known Space is current until a confirmed Space
-    /// fact selects one again. Fixtures only; see
-    /// [`crate::EngineState::clear_current_space`].
+    /// fact selects one again. Fixtures only; production selects the current
+    /// Space through [`Self::switch_space`] behind confirmed Space facts.
     pub fn clear_current_space(&mut self) {
         self.current_space = None;
     }

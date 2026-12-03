@@ -7,10 +7,10 @@ where
     G: DiagnosticsReporting,
 {
     pub(in crate::engine_host) fn focused_container_id(&self) -> Option<ContainerId> {
-        match self.engine.focus_owner() {
+        match self.spaces.focus_owner() {
             FocusOwner::Tiling(window_id) => self
-                .engine
-                .current_space_view()?
+                .spaces
+                .current_view()?
                 .spine_tree()
                 .find_leaf(window_id)
                 .map(|(node_id, _)| ContainerId::tiling(node_id)),
@@ -53,20 +53,20 @@ where
                     .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
             }
         }
-        self.engine.ensure_space(source_space);
-        self.engine.switch_space(source_space);
+        self.spaces.ensure_space(source_space);
+        self.spaces.switch_space(source_space);
     }
 
     pub(in crate::engine_host) fn focus_window_in_current_space(&mut self, window_id: WindowId) {
-        let Some(view) = self.engine.current_space_view() else {
+        let Some(view) = self.spaces.current_view() else {
             return;
         };
         if view.floating_layer().contains(window_id) {
-            self.engine.focus_floating_window(window_id);
+            self.spaces.focus_floating_window(window_id);
             return;
         }
         if view.window_chain().contains(window_id) {
-            self.engine.set_focused_window(Some(window_id));
+            self.spaces.set_focused_window(Some(window_id));
         }
     }
 
@@ -78,7 +78,7 @@ where
         match container_id {
             ContainerId::Floating(window_id) => Some(window_id),
             ContainerId::Tiling(node_id) => {
-                let tree = self.engine.tree_for_space(space)?;
+                let tree = self.spaces.tree_for_space(space)?;
                 let node = tree.find_node(node_id)?;
                 let leaf_id = tree.descend_focused(node);
                 tree.find_node(leaf_id)?.window_id()
@@ -111,9 +111,9 @@ where
                 return;
             }
         };
-        if self.engine.is_maximizing()
+        if self.spaces.is_maximizing()
             && self
-                .engine
+                .spaces
                 .maximize_target()
                 .is_some_and(|target| target != focused.id())
         {
@@ -143,8 +143,8 @@ where
                         // unmanaged current Space leaves it where it was.
                         .and_then(spool_domain::owned_current_space)
                 {
-                    self.engine.ensure_space(space);
-                    self.engine.switch_space(space);
+                    self.spaces.ensure_space(space);
+                    self.spaces.switch_space(space);
                 }
                 self.present_backdrop();
                 return;
@@ -152,31 +152,31 @@ where
         }
         self.focus_guard.suppressed_system_focus = None;
         let floating_focused = self
-            .engine
-            .current_space_view()
+            .spaces
+            .current_view()
             .is_some_and(|view| view.floating_layer().contains(focused.id()));
         if floating_focused {
-            self.engine.focus_floating_window(focused.id());
+            self.spaces.focus_floating_window(focused.id());
             self.raise_floating_windows();
             self.present_backdrop();
             return;
         }
-        if self.engine.focus_owner() == FocusOwner::Tiling(focused.id()) {
+        if self.spaces.focus_owner() == FocusOwner::Tiling(focused.id()) {
             self.present_backdrop();
             return;
         }
         // KnownSpaces answers which Known Space owns the focused window, so no
         // per-Space Tree scan has to guess it.
-        let Some(space) = self.engine.window_space(focused.id()) else {
+        let Some(space) = self.spaces.window_space(focused.id()) else {
             self.present_backdrop();
             return;
         };
         if !self
-            .engine
-            .current_space_view()
+            .spaces
+            .current_view()
             .is_some_and(|view| view.window_chain().contains(focused.id()))
             && !self
-                .engine
+                .spaces
                 .view(space)
                 .is_some_and(|view| view.window_chain().contains(focused.id()))
         {
@@ -201,12 +201,12 @@ where
         {
             self.focus_guard.focus_display_id = Some(display.id.clone());
         }
-        if self.engine.current_space() != Some(space) {
-            self.engine.ensure_space(space);
-            self.engine.switch_space(space);
+        if self.spaces.current_space() != Some(space) {
+            self.spaces.ensure_space(space);
+            self.spaces.switch_space(space);
         }
         self.report_focus_adopted("reconcile", focused.id());
-        self.engine.set_focused_window(Some(focused.id()));
+        self.spaces.set_focused_window(Some(focused.id()));
         self.present_backdrop();
     }
 
@@ -278,8 +278,8 @@ where
 
     pub(in crate::engine_host) fn raise_floating_windows(&self) {
         let order = self
-            .engine
-            .current_space_view()
+            .spaces
+            .current_view()
             .map(|view| view.floating_layer().raise_sequence().to_vec())
             .unwrap_or_default();
         for window_id in order {

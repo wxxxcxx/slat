@@ -12,8 +12,8 @@ fn externally_moved_user_floating_container_stays_floating_in_known_space() {
         .spaces
         .insert(WindowId(9), vec![SpaceId(7)]);
     host.start();
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.add_floating_window(WindowId(9));
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.add_floating_window(WindowId(9));
 
     world
         .borrow_mut()
@@ -22,20 +22,20 @@ fn externally_moved_user_floating_container_stays_floating_in_known_space() {
     let _ = host.request_reconcile();
 
     assert!(
-        host.engine
+        host.spaces
             .floating_layer_for_space(SpaceId(8))
             .unwrap()
             .contains(WindowId(9))
     );
     assert!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids()
             .is_empty()
     );
     assert!(
-        !current_view(&host.engine)
+        !current_view(&host.spaces)
             .floating_layer()
             .contains(WindowId(9))
     );
@@ -58,11 +58,11 @@ fn a_non_resizable_window_moving_to_another_space_joins_its_floating_layer() {
     world.borrow_mut().windows.push(live_window(moved));
     world.borrow_mut().spaces.insert(moved, vec![SpaceId(7)]);
     host.start();
-    host.engine.ensure_space(SpaceId(8));
-    assert_eq!(host.engine.window_space(moved), Some(SpaceId(7)));
+    host.spaces.ensure_space(SpaceId(8));
+    assert_eq!(host.spaces.window_space(moved), Some(SpaceId(7)));
     assert!(
-        host.engine
-            .current_space_view()
+        host.spaces
+            .current_view()
             .unwrap()
             .window_chain()
             .contains(moved),
@@ -81,16 +81,16 @@ fn a_non_resizable_window_moving_to_another_space_joins_its_floating_layer() {
 
     let _ = host.request_reconcile();
 
-    assert_eq!(host.engine.window_space(moved), Some(SpaceId(8)));
+    assert_eq!(host.spaces.window_space(moved), Some(SpaceId(8)));
     assert!(
-        host.engine
+        host.spaces
             .floating_layer_for_space(SpaceId(8))
             .unwrap()
             .contains(moved),
         "a non-resizable window joins the target's Floating Layer"
     );
     assert!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids()
@@ -98,7 +98,7 @@ fn a_non_resizable_window_moving_to_another_space_joins_its_floating_layer() {
         "it earns no Window Chain slot in the target Space"
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .slot_profile_for_space(SpaceId(8))
             .unwrap()
             .ratios()
@@ -182,7 +182,7 @@ fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 
     // The user toggles it back to Tiled; the rule must not pull it back.
-    assert!(host.engine.focus_floating_window(WindowId(2)));
+    assert!(host.spaces.focus_floating_window(WindowId(2)));
     host.execute(EngineCommand::ToggleFloating);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
@@ -223,7 +223,7 @@ fn a_user_toggle_adopts_a_rule_ignored_window_as_floating() {
     );
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
     assert_eq!(
-        host.engine.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(WindowId(2)),
         None,
         "the user's toggle clears the rule override"
     );
@@ -275,12 +275,12 @@ fn a_floating_window_migrates_as_a_floating_container() {
         Some(RuleApplication::Applied)
     );
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(2)),
         "a floating window keeps its layer while changing Space"
     );
     assert!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(2))
             .is_none_or(|tree| tree.all_window_ids().is_empty()),
         "a floating window never joins the target chain"
@@ -318,7 +318,7 @@ fn a_failed_space_and_floating_action_rolls_the_floating_override_back() {
         Some(RuleApplication::Failed)
     );
     assert_eq!(
-        host.engine.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(WindowId(2)),
         None,
         "a failed action leaves no part of itself behind"
     );

@@ -130,9 +130,9 @@ where
     /// path is an optimization, never a new failure source.
     fn place_appeared_window(&mut self, window_id: WindowId) {
         if !self.desktop_io_enabled
-            || !self.engine.effective_tiling_enabled()
+            || !self.facts.effective_tiling_enabled()
             || !self.scheduler.gates_open()
-            || self.engine.is_maximizing()
+            || self.spaces.is_maximizing()
         {
             return;
         }
@@ -154,7 +154,7 @@ where
         // A Space the engine has not adopted yet is the first reconcile's
         // job: it builds the whole chain from the membership read, which one
         // window's facts cannot replace.
-        if self.engine.tree_for_space(space).is_none() {
+        if self.spaces.tree_for_space(space).is_none() {
             return;
         }
         let read = match self.desktop.live_window_read_now(window_id) {
@@ -186,7 +186,7 @@ where
             return;
         }
         let Some(class) =
-            self.engine
+            self.spaces
                 .reconcile_live_window_in_space(space, &read.live, display.visible_frame)
         else {
             return;
@@ -196,7 +196,7 @@ where
             // classification itself is the same one the reconcile would make.
             return;
         }
-        let Some(planned) = self.engine.planned_window_write(
+        let Some(planned) = self.spaces.planned_window_write(
             space,
             window_id,
             read.limits,

@@ -57,9 +57,9 @@ pub(crate) fn switch_to_an_empty_background_space(
     host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     world: &Rc<RefCell<TestWorld>>,
 ) {
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.switch_space(SpaceId(8));
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     let mut world = world.borrow_mut();
     world.space = SpaceId(8);
     for display in &mut world.displays {
@@ -73,12 +73,12 @@ fn rescue_skips_a_parked_window_that_belongs_to_a_background_known_space() {
     world.borrow_mut().windows.truncate(1);
     park_too_large(WindowId(1), &world);
     host.start();
-    assert!(host.engine.parks_real_window(WindowId(1)));
+    assert!(host.spaces.parks_real_window(WindowId(1)));
     let parked_frame = world.borrow().frames[&WindowId(1)];
 
     switch_to_an_empty_background_space(&mut host, &world);
     assert_eq!(
-        host.engine.parked_window_ids(),
+        host.spaces.parked_window_ids(),
         vec![WindowId(1)],
         "a window parked by another Known Space is still this engine's own"
     );
@@ -111,7 +111,7 @@ fn graceful_restore_restores_a_parked_window_of_a_background_space() {
 
     switch_to_an_empty_background_space(&mut host, &world);
     assert_eq!(
-        host.engine.parked_window_ids(),
+        host.spaces.parked_window_ids(),
         vec![WindowId(1)],
         "the parked window still belongs to the background Known Space"
     );

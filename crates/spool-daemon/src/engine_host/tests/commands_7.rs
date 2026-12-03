@@ -42,13 +42,13 @@ fn a_refused_follow_keeps_the_confirmed_move_and_never_switches_the_user() {
         Some(RuleApplication::Applied),
         "the Space move is confirmed even when follow is refused"
     );
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
     assert_eq!(
         desktop.state().borrow().current_space,
         SpaceId(1),
         "a refused switch never moves the user"
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(1)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(1)));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_space_id_target_moves_a_window_after_readback() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn a_platform_refusal_or_unsupported_move_fails_the_action_once() {
             rule_diagnostic_reasons(&diagnostics)
         );
         assert_eq!(
-            host.engine.window_space(WindowId(2)),
+            host.spaces.window_space(WindowId(2)),
             Some(SpaceId(1)),
             "a refused write never moves engine membership"
         );
@@ -306,7 +306,7 @@ fn an_unreadable_window_display_spends_the_bounded_retry_and_fails() {
         .windows
         .push(scripted_window(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
-    assert!(host.engine.managed_window_ids().contains(&WindowId(2)));
+    assert!(host.spaces.managed_window_ids().contains(&WindowId(2)));
     let rule = RuleRef {
         index: 1,
         name: None,
@@ -413,12 +413,12 @@ fn a_follow_verification_failure_restores_the_source_space() {
     // fails because the live membership read does not answer.
     let source_space = SpaceId(1);
     let target_space = SpaceId(2);
-    host.engine.ensure_space(target_space);
+    host.spaces.ensure_space(target_space);
     let (_, container) = host
-        .engine
+        .spaces
         .window_container_id(WindowId(2))
         .expect("the classified window has a container");
-    let _ = host.engine.move_container_to_space(
+    let _ = host.spaces.move_container_to_space(
         source_space,
         target_space,
         container,
@@ -446,9 +446,9 @@ fn a_follow_verification_failure_restores_the_source_space() {
         source_space,
         "a failed follow verification restores the source display"
     );
-    assert_eq!(host.engine.current_space(), Some(source_space));
+    assert_eq!(host.spaces.current_space(), Some(source_space));
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(target_space),
         "restoring the display never undoes the confirmed move"
     );

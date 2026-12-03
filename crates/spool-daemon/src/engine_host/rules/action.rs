@@ -45,7 +45,7 @@ where
     /// Record the class a move action owes the classifier, if any.
     fn apply_action_class_override(&mut self, window_id: WindowId, action: RuleAction) {
         if let Some(class) = RuleFacts::action_override(action) {
-            self.engine.set_rule_class_override(window_id, class);
+            self.spaces.set_rule_class_override(window_id, class);
         }
     }
 
@@ -107,7 +107,7 @@ where
             return;
         }
         let container = self
-            .engine
+            .spaces
             .window_container_id(window_id)
             .map(|(_, container)| container);
         let attempt = self.rule_ledgers.open_move_attempt(window_id);
@@ -189,7 +189,7 @@ where
         detail: &str,
     ) {
         if RuleFacts::action_override(rule.action).is_some() {
-            self.engine.clear_rule_class_override(window_id);
+            self.spaces.clear_rule_class_override(window_id);
         }
         self.rule_ledgers.decisions.mark_failed(window_id, detail);
         self.rule_ledgers.take_move_attempt(window_id);
@@ -204,7 +204,7 @@ where
         rule: &RuleRef,
     ) {
         if RuleFacts::action_override(rule.action).is_some() {
-            self.engine.clear_rule_class_override(window_id);
+            self.spaces.clear_rule_class_override(window_id);
         }
         self.rule_ledgers.decisions.mark_user_overridden(window_id);
         self.rule_ledgers.take_move_attempt(window_id);
@@ -313,8 +313,8 @@ where
             origin,
         ) {
             SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
-                self.engine.ensure_space(target_space);
-                self.engine.switch_space(target_space);
+                self.spaces.ensure_space(target_space);
+                self.spaces.switch_space(target_space);
                 self.focus_guard.focus_display_id = Some(display.id.clone());
                 let inventory = self.inventory_after_space_activation(target_space, display);
                 if !self.adopt_space_if_needed(target_space, display, &inventory) {
@@ -446,11 +446,11 @@ where
             Some(RuleDecision::Matched { rule, .. }) if rule.action == RuleAction::Ignore
         );
         if !ignored_by_rule
-            || self.engine.rule_class_override(window_id) != Some(WindowClass::Ignored)
+            || self.spaces.rule_class_override(window_id) != Some(WindowClass::Ignored)
         {
             return None;
         }
-        let layer = self.engine.adopt_rule_ignored_window(window_id)?;
+        let layer = self.spaces.adopt_rule_ignored_window(window_id)?;
         self.rule_ledgers.decisions.mark_user_overridden(window_id);
         Some(layer)
     }

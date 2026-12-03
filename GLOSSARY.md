@@ -417,6 +417,10 @@ _避免_：主显示器（它同时描述菜单栏归属，不等同于键盘焦
 把当前焦点中的平铺容器移动到目标显示器当前 Space 的显式操作，可按方向或精确 DisplayID 指定目标。它只接受平铺容器；浮窗焦点返回 `requiresTilingContainer`。Floating Container 在显示器之间移动不属于此操作。
 _避免_：跨屏浮窗迁移、display drag（前者不再存在，后者是鼠标手势）
 
+**Engine Facts（引擎事实）**：
+跨 Known Space 的引擎级事实：tiling 开关、pause 原因、screen bounds。它不是 per-Space 状态——同一组事实覆盖当前全部 Known Space（成员命令入口是 `EngineFacts::execute(&mut KnownSpaces, EngineCommand)`）。它也不是 daemon 的 Gate/Engine Loop 调度事实：那些属于 Layout Scheduler。原 `EngineState` 的 per-Space 部分已并入 `KnownSpaces`（ADR-0016 Update 2026-12-03）。
+_避免_：复活 `EngineState` 中间层、把 per-Space 状态塞回 facts、把 facts 说成调度器
+
 **Engine Loop（引擎循环）**：
 daemon 主线程唯一的调度周期。异步来源只把 pointer、窗口事实、系统事件、RPC 与后台结果排入输入队列；每个 Loop 依次 drain 当前输入、合并连续 pointer motion、吸收窗口事实与交互结果，在 **Loop Boundary** 检查一次 **Dirty Mark**，Gate 开放时在同一 Loop 内完成一次 **Reconcile / presentation**，然后按 deadline 安排下一次 Loop。目标频率由 `loopHz` 控制，默认 60Hz、合法范围 1–120Hz；它是目标调度频率，不是硬实时保证。
 Loop 超时不补帧、不积压 pending Loop，也不把一次 reconcile 拆到多个 Loop 或后台 continuation。

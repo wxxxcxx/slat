@@ -54,7 +54,7 @@ where
                 format!(
                     "desktop_io={} tiling={} slot_drag={} split_active={}",
                     self.desktop_io_enabled,
-                    self.engine.effective_tiling_enabled(),
+                    self.facts.effective_tiling_enabled(),
                     self.slot_drag.is_some(),
                     self.split_handle_drag.is_active()
                 ),
@@ -66,7 +66,7 @@ where
                 std::collections::BTreeMap::new(),
             ));
         }
-        if !self.desktop_io_enabled || !self.engine.effective_tiling_enabled() {
+        if !self.desktop_io_enabled || !self.facts.effective_tiling_enabled() {
             return;
         }
         self.report_probe_pointer_event(&event);
@@ -211,7 +211,7 @@ where
         // and must not start a Split Handle drag (ADR-0038).
         if origin == spool_domain::PointerOrigin::Local
             && self
-                .engine
+                .spaces
                 .current_space()
                 .is_some_and(|space| self.split_handle_drag.begin(space, point, &placements))
         {
@@ -299,12 +299,12 @@ where
         if self.standins.stand_in_at(point).is_some() {
             return;
         }
-        if !self.engine.managed_window_ids().contains(&hit.id) {
+        if !self.spaces.managed_window_ids().contains(&hit.id) {
             return;
         }
         let Some(space) = self
             .visible_space_under_pointer(point, displays)
-            .or_else(|| self.engine.current_space())
+            .or_else(|| self.spaces.current_space())
         else {
             return;
         };

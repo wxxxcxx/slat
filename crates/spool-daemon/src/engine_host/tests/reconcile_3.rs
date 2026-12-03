@@ -81,10 +81,10 @@ fn hidden_space_floating_containers_stay_out_of_the_tiling_tree_during_reconcile
         .spaces
         .insert(WindowId(9), vec![SpaceId(8)]);
     host.start();
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.add_floating_window(WindowId(9));
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.add_floating_window(WindowId(9));
     assert_eq!(
-        host.engine.move_container_to_space(
+        host.spaces.move_container_to_space(
             SpaceId(7),
             SpaceId(8),
             spool_domain::ContainerId::floating(WindowId(9)),
@@ -98,14 +98,14 @@ fn hidden_space_floating_containers_stay_out_of_the_tiling_tree_during_reconcile
 
     assert!(
         !host
-            .engine
+            .spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids()
             .contains(&WindowId(9))
     );
     assert!(
-        host.engine
+        host.spaces
             .floating_layer_for_space(SpaceId(8))
             .unwrap()
             .contains(WindowId(9))

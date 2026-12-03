@@ -103,8 +103,8 @@ fn space_change_never_presents_surfaces_for_a_space_no_display_shows() {
     // The user just left Space 7; `SpaceChanged` reaches the daemon before the
     // next reconcile adopts the new Space, so the engine still names the Space
     // it is leaving.
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.switch_space(SpaceId(8));
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
     world.borrow_mut().backdrop.clear();
     world.borrow_mut().backdrop_spaces.clear();
 
@@ -148,8 +148,8 @@ fn multi_display_sync_restores_the_space_the_pass_started_on_when_the_active_dis
     world.borrow_mut().displays =
         displays_with_an_active_display_reporting_no_current_space(SpaceId(7), SpaceId(8));
     host.start();
-    host.engine.ensure_space(SpaceId(7));
-    host.engine.switch_space(SpaceId(7));
+    host.spaces.ensure_space(SpaceId(7));
+    host.spaces.switch_space(SpaceId(7));
     world.borrow_mut().space = SpaceId(8);
     world.borrow_mut().backdrop.clear();
     world.borrow_mut().backdrop_spaces.clear();
@@ -157,7 +157,7 @@ fn multi_display_sync_restores_the_space_the_pass_started_on_when_the_active_dis
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.engine.current_space(),
+        host.spaces.current_space(),
         Some(SpaceId(7)),
         "the Space from before the traversal is still Visible, so it must win \
          over both the last Space the traversal adopted and the active Space reader"
@@ -179,13 +179,13 @@ fn multi_display_sync_prefers_the_active_display_space_over_the_starting_space()
     world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
     host.start();
     // The model sits on Space 8 while the active display shows Space 7.
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.switch_space(SpaceId(8));
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
 
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.engine.current_space(),
+        host.spaces.current_space(),
         Some(SpaceId(7)),
         "the active display's current Space outranks the starting Space"
     );
@@ -200,14 +200,14 @@ fn multi_display_sync_falls_back_to_the_active_space_reader_when_the_starting_sp
     world.borrow_mut().displays =
         displays_where_only_one_space_is_visible_and_the_active_display_reports_none(SpaceId(8));
     host.start();
-    host.engine.ensure_space(SpaceId(7));
-    host.engine.switch_space(SpaceId(7));
+    host.spaces.ensure_space(SpaceId(7));
+    host.spaces.switch_space(SpaceId(7));
     world.borrow_mut().space = SpaceId(10);
 
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.engine.current_space(),
+        host.spaces.current_space(),
         Some(SpaceId(10)),
         "a starting Space that is no longer Visible hands the decision to the \
          active Space reader"
@@ -223,15 +223,15 @@ fn multi_display_sync_diagnoses_a_restore_with_no_readable_space() {
     world.borrow_mut().displays =
         displays_where_only_one_space_is_visible_and_the_active_display_reports_none(SpaceId(8));
     host.start();
-    host.engine.ensure_space(SpaceId(7));
-    host.engine.switch_space(SpaceId(7));
+    host.spaces.ensure_space(SpaceId(7));
+    host.spaces.switch_space(SpaceId(7));
     world.borrow_mut().fail_active_space = true;
     diagnostics.0.borrow_mut().clear();
 
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.engine.current_space(),
+        host.spaces.current_space(),
         Some(SpaceId(8)),
         "no readable Space to restore leaves the model untouched"
     );
@@ -329,7 +329,7 @@ fn a_space_switch_with_unreadable_ax_facts_keeps_the_chain() {
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
     assert_eq!(
-        host.engine.tiling_window_ids(),
+        host.spaces.tiling_window_ids(),
         vec![WindowId(41), WindowId(43)]
     );
 
@@ -350,12 +350,12 @@ fn a_space_switch_with_unreadable_ax_facts_keeps_the_chain() {
     ];
     host.sync_visible_spaces(true);
     assert_eq!(
-        host.engine.tiling_window_ids(),
+        host.spaces.tiling_window_ids(),
         vec![WindowId(41), WindowId(43)],
         "an unreadable AX read must not demote a chain member to floating"
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .floating_layer_for_space(SpaceId(7))
             .map(|layer| layer.order().to_vec()),
         Some(Vec::new())
@@ -365,11 +365,11 @@ fn a_space_switch_with_unreadable_ax_facts_keeps_the_chain() {
     world.borrow_mut().windows = vec![live_window(WindowId(41)), live_window(WindowId(43))];
     host.sync_visible_spaces(true);
     assert_eq!(
-        host.engine.tiling_window_ids(),
+        host.spaces.tiling_window_ids(),
         vec![WindowId(41), WindowId(43)]
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .floating_layer_for_space(SpaceId(7))
             .map(|layer| layer.order().to_vec()),
         Some(Vec::new())
@@ -403,7 +403,7 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
     // The first pass classified the window into the visible Space and
     // dispatched the platform move; nothing is committed before readback.
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(1)));
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(2)], SpaceId(2))],
@@ -432,7 +432,7 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
         .insert(WindowId(2), vec![SpaceId(2)]);
     host.sync_windows(spool_domain::PassOrigin::Background);
 
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)

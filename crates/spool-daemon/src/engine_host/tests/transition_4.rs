@@ -19,7 +19,7 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
@@ -32,7 +32,7 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
 
     // Swap back: the newest target is the pre-swap layout. The first swap
     // made the focused window the rightmost leaf, so the return trip is Left.
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Left)),
         EngineCommandResult::Swapped {
@@ -42,10 +42,10 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
 
     // Post-retarget container frames: where the redirected timelines end.
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let mut targets = BTreeMap::new();
     for (node_id, frame) in layouts {
         if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
@@ -211,10 +211,10 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
 
     // The slot target the write lands.
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let mut targets = BTreeMap::new();
     for (node_id, frame) in layouts {
         if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
@@ -367,10 +367,10 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
     );
 
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let target = layouts
         .iter()
         .find_map(|(node_id, frame)| {
@@ -430,10 +430,10 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
 
     // The survivor's new target: the full display, since its neighbour left.
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let target = layouts
         .iter()
         .find_map(|(node_id, frame)| {

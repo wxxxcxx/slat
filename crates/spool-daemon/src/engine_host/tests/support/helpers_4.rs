@@ -93,7 +93,7 @@ pub(crate) fn hover_handle_host() -> (
     // Pin the focus so a reconcile's focus adoption never moves the handle's
     // source Slot between the test's trigger and its assertion.
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     host.present_current_interaction();
     (host, world, interaction, diagnostics)
 }

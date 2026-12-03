@@ -12,7 +12,7 @@ fn focus_display_uses_the_owner_rule_when_two_displays_show_the_same_space() {
     displays[1].is_active = true;
     world.borrow_mut().displays = displays.clone();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
 
     assert_eq!(
         host.focus_display(&displays).map(|display| display.id),
@@ -302,10 +302,10 @@ fn focus_display_all_vanished_candidates_fall_back_to_pointer_only() {
     );
     assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));
     assert!(world.borrow().activated.is_empty());
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
-    assert_eq!(host.engine.focus_owner(), FocusOwner::None);
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.focus_owner(), FocusOwner::None);
     assert!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids()
@@ -358,14 +358,15 @@ fn focus_display_upserts_a_new_frontmost_window_into_an_existing_target_tree() {
         },
     ];
     host.start();
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.switch_space(SpaceId(8));
-    host.engine.retile(
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
+    host.facts.retile(
+        &mut host.spaces,
         &[WindowId(2), WindowId(3)],
         Rect::new(1000.0, 25.0, 1200.0, 850.0),
     );
-    host.engine.ensure_space(SpaceId(7));
-    host.engine.switch_space(SpaceId(7));
+    host.spaces.ensure_space(SpaceId(7));
+    host.spaces.switch_space(SpaceId(7));
     world.borrow_mut().activated.clear();
 
     assert_eq!(
@@ -377,7 +378,7 @@ fn focus_display_upserts_a_new_frontmost_window_into_an_existing_target_tree() {
     assert_eq!(host.focused_window_id(), Some(WindowId(4)));
     assert_eq!(world.borrow().activated, vec![WindowId(4)]);
     assert!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .find_leaf(WindowId(4))
@@ -428,15 +429,16 @@ fn focus_display_activates_the_frontmost_managed_window_in_the_target_space() {
         },
     ];
     host.start();
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.switch_space(SpaceId(8));
-    host.engine.retile(
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
+    host.facts.retile(
+        &mut host.spaces,
         &[WindowId(2), WindowId(3)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
-    host.engine.ensure_space(SpaceId(7));
-    host.engine.switch_space(SpaceId(7));
+    host.spaces.ensure_space(SpaceId(7));
+    host.spaces.switch_space(SpaceId(7));
     world.borrow_mut().activated.clear();
 
     assert_eq!(

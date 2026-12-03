@@ -155,7 +155,7 @@ where
             .map(|(space, _)| *space)
             .collect::<BTreeSet<_>>();
         let tiling = self
-            .engine
+            .spaces
             .tiling_window_ids()
             .into_iter()
             .collect::<BTreeSet<_>>();
@@ -164,7 +164,7 @@ where
         // snapshot proxy: a window that became Normal/Centered in the layout
         // memory no longer needs (and must not get) a stand-in.
         self.standin_space.pending.retain(|window_id, entry| {
-            let Some(space) = self.engine.window_space(*window_id) else {
+            let Some(space) = self.spaces.window_space(*window_id) else {
                 return false;
             };
             // A window moved to another Known Space while pending must rebuild
@@ -172,7 +172,7 @@ where
             entry.target_space = space;
             tiling.contains(window_id)
                 && self
-                    .engine
+                    .spaces
                     .layout_memory_for_space(space)
                     .is_some_and(|memory| memory.has_standin_proxy(*window_id))
         });
@@ -236,7 +236,7 @@ where
         visible_spaces: &BTreeSet<SpaceId>,
         animated: &BTreeSet<WindowId>,
     ) {
-        let Some(expected_space) = self.engine.window_space(window_id) else {
+        let Some(expected_space) = self.spaces.window_space(window_id) else {
             // No Known Space owns the real window any more: the existing
             // retain/vanish paths decide what happens to the stand-in.
             return;

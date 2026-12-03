@@ -34,7 +34,7 @@ fn an_unreadable_membership_readback_defers_instead_of_failing() {
         "an unreadable readback is not evidence the move failed"
     );
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(1)),
         "engine membership stays uncommitted"
     );
@@ -54,7 +54,7 @@ fn an_unreadable_membership_readback_defers_instead_of_failing() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_platform_that_applies_membership_immediately_confirms_on_the_next_tick() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
 }
 
 #[test]
@@ -271,13 +271,13 @@ fn a_non_resizable_window_never_enters_the_window_chain() {
     host.seed_restore_probe_windows(&[resizable, fixed]);
 
     assert_eq!(
-        host.engine.window_ids_for_space(SpaceId(1)),
+        host.spaces.window_ids_for_space(SpaceId(1)),
         vec![resizable, fixed],
         "the seed accounts for every named window"
     );
     assert_eq!(
-        host.engine
-            .current_space_view()
+        host.spaces
+            .current_view()
             .unwrap()
             .window_chain()
             .window_ids(),
@@ -285,7 +285,7 @@ fn a_non_resizable_window_never_enters_the_window_chain() {
         "only the resizable window earns a Window Chain slot"
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .floating_layer_for_space(SpaceId(1))
             .unwrap()
             .order(),
@@ -293,7 +293,7 @@ fn a_non_resizable_window_never_enters_the_window_chain() {
         "a non-resizable window is a Floating Layer member"
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .slot_profile_for_space(SpaceId(1))
             .unwrap()
             .ratios()
@@ -307,8 +307,8 @@ fn a_non_resizable_window_never_enters_the_window_chain() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.engine
-            .current_space_view()
+        host.spaces
+            .current_view()
             .unwrap()
             .window_chain()
             .window_ids(),
@@ -349,8 +349,8 @@ fn an_unreadable_seed_window_keeps_its_chain_slot() {
     host.seed_restore_probe_windows(&[resizable, unreadable]);
 
     assert_eq!(
-        host.engine
-            .current_space_view()
+        host.spaces
+            .current_view()
             .unwrap()
             .window_chain()
             .window_ids(),

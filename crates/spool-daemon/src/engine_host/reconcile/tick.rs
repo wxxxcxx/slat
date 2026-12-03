@@ -38,7 +38,7 @@ where
         // pointer path.
         self.update_standin_control_menu();
         self.standins.drain_events();
-        if !self.engine.effective_tiling_enabled() {
+        if !self.facts.effective_tiling_enabled() {
             self.appeared_write_confirmations.clear();
             return;
         }
@@ -96,7 +96,7 @@ where
     /// while layout is off, because the deferred reconcile adopts focus when
     /// those conditions clear.
     pub(super) fn adopt_focus_from_live_system_fact(&mut self) {
-        if !self.desktop_io_enabled || !self.engine.effective_tiling_enabled() {
+        if !self.desktop_io_enabled || !self.facts.effective_tiling_enabled() {
             return;
         }
         if !self.scheduler.gates_open() {
@@ -123,9 +123,9 @@ where
         focused: spool_domain::LiveWindow,
         source: &'static str,
     ) {
-        if self.engine.is_maximizing()
+        if self.spaces.is_maximizing()
             && self
-                .engine
+                .spaces
                 .maximize_target()
                 .is_some_and(|target| target != focused.id())
         {
@@ -147,28 +147,28 @@ where
         }
         self.focus_guard.suppressed_system_focus = None;
         let floating_focused = self
-            .engine
-            .current_space_view()
+            .spaces
+            .current_view()
             .is_some_and(|view| view.floating_layer().contains(focused.id()));
         if floating_focused {
-            self.engine.focus_floating_window(focused.id());
+            self.spaces.focus_floating_window(focused.id());
             self.raise_floating_windows();
             self.present_backdrop();
             return;
         }
-        if self.engine.focus_owner() == spool_domain::FocusOwner::Tiling(focused.id()) {
+        if self.spaces.focus_owner() == spool_domain::FocusOwner::Tiling(focused.id()) {
             self.present_backdrop();
             return;
         }
-        let Some(space) = self.engine.window_space(focused.id()) else {
+        let Some(space) = self.spaces.window_space(focused.id()) else {
             return;
         };
         if !self
-            .engine
-            .current_space_view()
+            .spaces
+            .current_view()
             .is_some_and(|view| view.window_chain().contains(focused.id()))
             && !self
-                .engine
+                .spaces
                 .view(space)
                 .is_some_and(|view| view.window_chain().contains(focused.id()))
         {
@@ -200,12 +200,12 @@ where
         {
             self.focus_guard.focus_display_id = Some(display.id.clone());
         }
-        if self.engine.current_space() != Some(space) {
-            self.engine.ensure_space(space);
-            self.engine.switch_space(space);
+        if self.spaces.current_space() != Some(space) {
+            self.spaces.ensure_space(space);
+            self.spaces.switch_space(space);
         }
         self.report_focus_adopted(source, focused.id());
-        self.engine.set_focused_window(Some(focused.id()));
+        self.spaces.set_focused_window(Some(focused.id()));
         self.present_backdrop();
     }
 }

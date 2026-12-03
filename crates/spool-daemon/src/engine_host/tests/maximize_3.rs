@@ -19,7 +19,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
     );
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
 
     assert_eq!(
@@ -31,7 +31,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
 
     let display = host.target_display().unwrap().visible_frame;
     let slot = {
-        let tree = current_view(&host.engine).spine_tree();
+        let tree = current_view(&host.spaces).spine_tree();
         tree.compute_layout(display)[&tree.find_leaf(WindowId(1)).unwrap().0]
     };
     let writes_before = world
@@ -80,7 +80,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
         "the cover takes the slot the real window cannot occupy"
     );
     assert!(
-        host.engine.parks_real_window(WindowId(1)),
+        host.spaces.parks_real_window(WindowId(1)),
         "the parked presentation is recorded in Layout Memory"
     );
 }
@@ -93,7 +93,7 @@ fn maximize_exit_marks_the_layout_deferred_when_windowserver_bounds_are_unreadab
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -131,7 +131,7 @@ fn maximize_exit_retries_a_mismatched_windowserver_frame_without_reporting_defer
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -170,7 +170,7 @@ fn maximize_press_after_exit_uses_the_engine_focus_when_ax_focus_is_unreadable()
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -321,10 +321,10 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
 
     world.borrow_mut().events = events.clone();
     host.start();
-    assert!(host.engine.parks_real_window(WindowId(1)));
+    assert!(host.spaces.parks_real_window(WindowId(1)));
     world.borrow_mut().reject_writes_for = Some(WindowId(1));
     let baseline = events.borrow().len();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
 
     assert_eq!(
@@ -354,7 +354,7 @@ fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readba
     host.start();
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
     let settled_writes_before = world.borrow().writes;
@@ -372,7 +372,7 @@ fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readba
         "the refused maximize write must not be recorded as applied"
     );
     assert!(
-        host.engine.parks_real_window(WindowId(2)),
+        host.spaces.parks_real_window(WindowId(2)),
         "the rest of the Space still moves to its maximize parking positions"
     );
     let interactive_after_entry = world.borrow().interactive_writes;

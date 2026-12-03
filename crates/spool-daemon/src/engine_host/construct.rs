@@ -53,7 +53,8 @@ where
             ));
         }
         let mut host = Self {
-            engine: EngineState::with_slot_profiles(config, loaded.profiles),
+            facts: EngineFacts::new(),
+            spaces: KnownSpaces::with_slot_profiles(config, loaded.profiles),
             focus_guard: FocusGuard::default(),
             window_limits_availability_reported: false,
             desktop,

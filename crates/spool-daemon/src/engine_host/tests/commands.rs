@@ -23,15 +23,15 @@ fn scripted_desktop_restores_only_the_profile_and_rebuilds_chain_order_from_the_
     first.start();
     assert_eq!(
         first
-            .engine
-            .current_space_view()
+            .spaces
+            .current_view()
             .unwrap()
             .window_chain()
             .window_ids(),
         vec![WindowId(1), WindowId(2)]
     );
     assert_eq!(
-        first.engine.current_space_view().unwrap().slot_profile(),
+        first.spaces.current_view().unwrap().slot_profile(),
         &expected_profile
     );
     assert_eq!(first.focused_window_id(), Some(WindowId(2)));
@@ -42,7 +42,7 @@ fn scripted_desktop_restores_only_the_profile_and_rebuilds_chain_order_from_the_
         crate::profile_store::SlotProfileStore::at(&path),
     );
     restarted.start();
-    let view = restarted.engine.current_space_view().unwrap();
+    let view = restarted.spaces.current_view().unwrap();
     assert_eq!(
         view.window_chain().window_ids(),
         vec![WindowId(2), WindowId(1)],
@@ -78,15 +78,15 @@ fn a_layout_pass_without_a_current_space_still_runs_its_post_pass_tail() {
     // still owns Space 7's Chain, but no Space is current. The sync below
     // re-adopts the Visible Space (a fact-backed switch), so the assertions
     // target the pass mechanics, not the current-Space selection.
-    host.engine.clear_current_space();
-    assert_eq!(host.engine.current_space(), None);
+    host.spaces.clear_current_space();
+    assert_eq!(host.spaces.current_space(), None);
     // Windows 1 and 2 start at (0,0,100,100) on a 1000x750 display: the spine
     // targets differ, so the pass has real writes to issue.
     world.borrow_mut().frames.insert(WindowId(1), screen);
     world.borrow_mut().frames.insert(WindowId(2), screen);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.engine.current_space(),
+        host.spaces.current_space(),
         Some(SpaceId(7)),
         "the traversal adopts the only Visible Space from the fact"
     );
@@ -335,7 +335,7 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
     );
 
     let visible = host.target_display().unwrap().visible_frame;
-    let tree = host.engine.view(SpaceId(1)).unwrap().spine_tree();
+    let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
     let handle = spool_domain::split_handle_placements(&tree, visible)
         .into_iter()
         .next()

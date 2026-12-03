@@ -30,7 +30,7 @@ where
         if matches!(command, EngineCommand::Maximize) {
             return self.execute_maximize();
         }
-        if matches!(command, EngineCommand::Toggle) && self.engine.tiling_enabled() {
+        if matches!(command, EngineCommand::Toggle) && self.facts.tiling_enabled() {
             self.exit_maximize_in_all_spaces();
         }
         if self.floating_geometry_settling {
@@ -39,15 +39,15 @@ where
                     outcome: MaximizeOutcome::Unsupported,
                 },
                 EngineCommand::Toggle => EngineCommandResult::Toggled {
-                    tiling_enabled: self.engine.tiling_enabled(),
+                    tiling_enabled: self.facts.tiling_enabled(),
                 },
                 EngineCommand::ToggleFloating => {
                     EngineCommandResult::ToggledFloating { layer: None }
                 }
                 EngineCommand::Focus { command, .. } => EngineCommandResult::Focused {
                     command,
-                    owner: self.engine.focus_owner(),
-                    focused_window: self.engine.focused_window_id(),
+                    owner: self.spaces.focus_owner(),
+                    focused_window: self.spaces.focused_window_id(),
                     changed: false,
                 },
                 EngineCommand::Swap(_) | EngineCommand::SwapContainers { .. } => {
@@ -69,15 +69,15 @@ where
             };
         }
         let toggle_parked_restore =
-            if matches!(command, EngineCommand::Toggle) && self.engine.tiling_enabled() {
-                self.engine
+            if matches!(command, EngineCommand::Toggle) && self.facts.tiling_enabled() {
+                self.spaces
                     .parked_window_ids()
                     .into_iter()
                     .map(|window_id| {
                         let rect = self
-                            .engine
+                            .spaces
                             .window_space(window_id)
-                            .and_then(|space| self.engine.layout_memory_for_space(space))
+                            .and_then(|space| self.spaces.layout_memory_for_space(space))
                             .and_then(|memory| memory.interaction_rect(window_id));
                         (window_id, rect)
                     })
@@ -86,7 +86,7 @@ where
                 Vec::new()
             };
         let toggle_floating_restore = if matches!(command, EngineCommand::ToggleFloating) {
-            self.engine.current_space_view().and_then(|view| {
+            self.spaces.current_view().and_then(|view| {
                 if view.focus_owner().floating_window_id().is_some() {
                     return None;
                 }
@@ -108,10 +108,10 @@ where
         let result = if matches!(command, EngineCommand::ToggleFloating) {
             match self.toggle_rule_ignored_window() {
                 Some(layer) => EngineCommandResult::ToggledFloating { layer: Some(layer) },
-                None => self.engine.execute(command),
+                None => self.facts.execute(&mut self.spaces, command),
             }
         } else {
-            self.engine.execute(command)
+            self.facts.execute(&mut self.spaces, command)
         };
         if self
             .slot_drag
@@ -173,7 +173,7 @@ where
                 }
                 self.apply_reflow_layout();
                 self.retain_managed_standins();
-                self.present_adopted_focus(self.focused_window_id(), self.engine.focus_owner());
+                self.present_adopted_focus(self.focused_window_id(), self.spaces.focus_owner());
             }
             EngineCommandResult::ToggledFloating { layer: None } => {
                 self.present_backdrop();
@@ -232,9 +232,9 @@ where
         // entry point must clear the deferral itself instead of inheriting the
         // previous command's flag through `layout_deferred()`.
         self.layout_deferred = false;
-        match self.engine.focus_owner() {
+        match self.spaces.focus_owner() {
             FocusOwner::Floating(_) => {
-                let step = self.engine.floating_move_step();
+                let step = self.spaces.config().floating_move_step;
                 let (dx, dy) = FloatingGeometry::directional_offset(direction, step);
                 DirectionalHotkeyOutcome::FloatingMove(self.move_floating_by(dx, dy))
             }
@@ -266,7 +266,7 @@ where
             }
             return SpaceSwitchCommandOutcome::Failed;
         };
-        if self.engine.current_space() == Some(resolved.space)
+        if self.spaces.current_space() == Some(resolved.space)
             && resolved.display.current_space == Some(resolved.space)
         {
             self.focus_guard.focus_display_id = Some(resolved.display.id.clone());

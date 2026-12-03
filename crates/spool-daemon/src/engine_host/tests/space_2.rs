@@ -117,7 +117,7 @@ fn explicit_space_switch_keeps_the_departed_space_handles_resident() {
         "leaving Space 7 must not destroy its resident handles"
     );
     let space_seven_profile = host
-        .engine
+        .spaces
         .slot_profile_for_space(SpaceId(7))
         .unwrap()
         .clone();
@@ -138,7 +138,7 @@ fn explicit_space_switch_keeps_the_departed_space_handles_resident() {
         "returning to Space 7 still keeps both Known Spaces' resident handles"
     );
     assert_eq!(
-        host.engine.slot_profile_for_space(SpaceId(7)).unwrap(),
+        host.spaces.slot_profile_for_space(SpaceId(7)).unwrap(),
         &space_seven_profile,
         "switching away and back must preserve Space 7's Slot Profile"
     );

@@ -55,7 +55,7 @@ where
     }
 
     pub(in crate::engine_host) fn exit_maximize(&mut self) -> EngineCommandResult {
-        let Some(space) = self.engine.current_space() else {
+        let Some(space) = self.spaces.current_space() else {
             return EngineCommandResult::Maximized {
                 outcome: MaximizeOutcome::Unsupported,
             };
@@ -82,7 +82,7 @@ where
     pub(in crate::engine_host) fn exit_maximize_in_all_spaces(
         &mut self,
     ) -> BTreeMap<SpaceId, MaximizeExitAttempt> {
-        self.exit_maximize_in_spaces(self.engine.maximizing_spaces())
+        self.exit_maximize_in_spaces(self.spaces.maximizing_spaces())
     }
 
     /// One lifecycle exit pass over exactly `spaces`. A `Deferred` Space still
@@ -127,7 +127,7 @@ where
         let Some(display) = display else {
             return MaximizeExitAttempt::Deferred("no display facts available".into());
         };
-        let Some(exit) = self.engine.stop_maximize_in_space(space) else {
+        let Some(exit) = self.spaces.stop_maximize_in_space(space) else {
             return MaximizeExitAttempt::NothingToExit;
         };
 
@@ -142,7 +142,7 @@ where
         let report = {
             let writer = InteractiveWindowWriter(&self.writer);
             let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
-            self.engine.apply_maximize_exit_placements(
+            self.spaces.apply_maximize_exit_placements(
                 space,
                 &placements,
                 &writer,
@@ -169,14 +169,14 @@ where
         // so name the target directly instead of leaving the next Maximize
         // press to discover an empty Focus Owner.
         let focus_target = self
-            .engine
+            .spaces
             .contains_window_in_space(space, exit.target)
             .then_some(exit.target)
             .or_else(|| self.focused_window_id());
         if let Some(window_id) = focus_target {
             self.activate_window(window_id);
         }
-        if self.engine.focus_owner().is_floating() {
+        if self.spaces.focus_owner().is_floating() {
             self.raise_floating_windows();
         }
         if space_visible {
@@ -195,6 +195,6 @@ where
     /// ADR-0029). The state is per Known Space, so other Spaces and displays
     /// keep their own presentation.
     pub(in crate::engine_host) fn space_is_maximizing(&self, space: spool_domain::SpaceId) -> bool {
-        self.engine.maximize_for_space(space).is_some()
+        self.spaces.maximize_for_space(space).is_some()
     }
 }

@@ -42,7 +42,7 @@ fn background_focus_adoption_follows_a_changed_focused_window() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.engine.set_focused_window(Some(WindowId(2)));
+    host.spaces.set_focused_window(Some(WindowId(2)));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(1));
@@ -70,7 +70,7 @@ fn background_focus_adoption_raises_the_floating_layer_like_the_slow_path() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().raised.clear();
     world.borrow_mut().snapshot_pending = true;
@@ -94,7 +94,7 @@ fn background_focus_adoption_ignores_suppressed_system_focus_until_the_pointer_m
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     host.focus_guard.suppressed_system_focus = Some((WindowId(2), world.borrow().pointer));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
@@ -117,7 +117,7 @@ fn background_focus_adoption_clears_suppression_when_a_new_focus_wins() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     host.focus_guard.suppressed_system_focus = Some((WindowId(2), Point::new(50.0, 50.0)));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
@@ -146,7 +146,7 @@ fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().fail_focused_window = true;
 
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
@@ -184,7 +184,7 @@ fn focus_command_in_the_visible_space_activates_without_switching() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().activated.clear();
 
     let result = host.execute(EngineCommand::Focus {
@@ -210,7 +210,7 @@ fn focus_command_in_the_visible_space_activates_without_switching() {
 fn focus_command_refuses_activation_when_the_live_space_is_unreadable() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().fail_spaces_for = Some(WindowId(2));
     world.borrow_mut().activated.clear();
     let diagnostics_before = diagnostics.0.borrow().len();
@@ -240,7 +240,7 @@ fn focus_command_refuses_activation_when_the_live_space_is_unreadable() {
 fn ax_focus_in_an_invisible_space_keeps_the_visible_space_and_backdrop() {
     let (mut host, world, _) = host_with_ax_focus_in_a_hidden_space();
     assert_eq!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(8))
             .expect("Space 8 is known")
             .all_window_ids(),
@@ -248,13 +248,13 @@ fn ax_focus_in_an_invisible_space_keeps_the_visible_space_and_backdrop() {
     );
     world.borrow_mut().backdrop.clear();
     world.borrow_mut().backdrop_spaces.clear();
-    let focus_before = host.engine.focused_window_id();
+    let focus_before = host.spaces.focused_window_id();
 
     host.sync_windows(spool_domain::PassOrigin::Background);
 
-    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(
-        host.engine.focused_window_id(),
+        host.spaces.focused_window_id(),
         focus_before,
         "focus ownership must not move to the invisible Space"
     );
@@ -270,13 +270,13 @@ fn background_focus_in_an_invisible_space_cannot_move_the_current_space() {
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
     // Window 2 tiles in Space 7, then moves to the known but hidden Space 8.
-    host.engine.set_focused_window(Some(WindowId(2)));
+    host.spaces.set_focused_window(Some(WindowId(2)));
     let moved =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
     assert_eq!(moved, spool_domain::ContainerMoveOutcome::Moved);
     // Space 7 keeps a different Focus Owner, so only the background fact could
     // drag the current Space to 8.
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().latest_focused = Some(WindowId(2));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
@@ -287,7 +287,7 @@ fn background_focus_in_an_invisible_space_cannot_move_the_current_space() {
     host.on_tick();
 
     assert_eq!(
-        host.engine.current_space(),
+        host.spaces.current_space(),
         Some(SpaceId(7)),
         "a background focus fact in a hidden Space must not move the current Space"
     );
@@ -314,13 +314,13 @@ fn background_focus_in_an_invisible_space_cannot_move_the_current_space() {
 fn ax_focus_in_a_visible_space_still_updates_focus_and_its_display() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(2));
 
     host.sync_windows(spool_domain::PassOrigin::Background);
 
-    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
-    assert_eq!(host.engine.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
+    assert_eq!(host.spaces.focused_window_id(), Some(WindowId(2)));
     assert_eq!(
         host.focus_guard.focus_display_id,
         Some(DisplayId("test".into())),

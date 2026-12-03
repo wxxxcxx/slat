@@ -53,7 +53,7 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
         }
     );
     let visible = host.target_display().unwrap().visible_frame;
-    let tree = host.engine.view(SpaceId(1)).unwrap().spine_tree();
+    let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
     let handle = spool_domain::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
@@ -97,11 +97,7 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
     );
     restarted.start();
     assert_eq!(
-        restarted
-            .engine
-            .current_space_view()
-            .unwrap()
-            .slot_profile(),
+        restarted.spaces.current_view().unwrap().slot_profile(),
         &persisted,
         "a handle-edited profile must survive daemon restart"
     );
@@ -200,7 +196,7 @@ fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
     std::fs::write(&path, sentinel).unwrap();
 
     let visible = host.target_display().unwrap().visible_frame;
-    let tree = host.engine.view(SpaceId(1)).unwrap().spine_tree();
+    let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
     let handle = spool_domain::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
@@ -238,7 +234,7 @@ fn canceled_handle_gesture_persists_the_ratio_it_already_changed() {
     let mut host = host_with_scripted_store(scripted_scenario(&[1, 2]), store.clone());
     host.start();
     let visible = host.target_display().unwrap().visible_frame;
-    let tree = host.engine.view(SpaceId(1)).unwrap().spine_tree();
+    let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
     let handle = spool_domain::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
@@ -297,10 +293,10 @@ fn focus_change_within_a_visible_space_does_not_cancel_its_split_handle_drag() {
 fn split_handle_drag_presents_one_resize_surface_until_release() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     host.apply_current_layout();
     let visible = host.target_display().unwrap().visible_frame;
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let handle = spool_domain::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
@@ -389,7 +385,7 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
         Some(vec![0.25, 0.75]),
     );
     import_world(
-        &mut host.engine,
+        &mut host.spaces,
         KnownSpaceWorld::in_space(SpaceId(8)).tiled(current_root),
     );
 
@@ -416,7 +412,7 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
         "mouse-up ends the split-handle interaction"
     );
     let current_ratio = host
-        .engine
+        .spaces
         .slot_profile_for_space(SpaceId(8))
         .unwrap()
         .ratio(0);
@@ -426,7 +422,7 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
     );
     assert!(
         (host
-            .engine
+            .spaces
             .slot_profile_for_space(SpaceId(7))
             .unwrap()
             .ratio(0)

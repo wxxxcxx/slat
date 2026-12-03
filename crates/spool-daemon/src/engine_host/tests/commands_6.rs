@@ -9,8 +9,8 @@ fn a_display_move_follow_failure_keeps_the_window_in_the_target_space() {
     world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().reject_activation_for = Some(WindowId(1));
 
     assert_eq!(
@@ -28,9 +28,9 @@ fn a_display_move_follow_failure_keeps_the_window_in_the_target_space() {
         vec![SpaceId(8)],
         "the platform membership keeps the window in the target Space"
     );
-    assert_eq!(host.engine.window_space(WindowId(1)), Some(SpaceId(8)));
+    assert_eq!(host.spaces.window_space(WindowId(1)), Some(SpaceId(8)));
     assert!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids()
@@ -38,7 +38,7 @@ fn a_display_move_follow_failure_keeps_the_window_in_the_target_space() {
         "the engine commits the container into the target Space tree"
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(7))
             .unwrap()
             .all_window_ids(),
@@ -73,7 +73,7 @@ fn follow_activation_failure_restores_source_space_and_reports_follow_failed() {
         outcome,
         spool_domain::ContainerMoveOutcome::MovedFollowFailed
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(world.borrow().space, SpaceId(7));
     assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(7)));
 }
@@ -123,7 +123,7 @@ fn directional_focus_never_switches_to_the_target_space() {
     let (mut host, world, diagnostics) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     // The engine still holds Window 2 in Space 7's chain; the live desktop is
     // the authority, and it reports Window 2 on Space 8.
     world
@@ -293,12 +293,12 @@ fn a_move_that_never_confirms_fails_after_three_ticks_and_leaves_the_window_in_p
     // The window is not hidden, parked, or pulled around: it stays where the
     // platform actually kept it.
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(1)),
         "engine membership was never committed"
     );
     assert!(managed_layers(&host, WindowId(2)).0);
-    assert!(!host.engine.parked_window_ids().contains(&WindowId(2)));
+    assert!(!host.spaces.parked_window_ids().contains(&WindowId(2)));
     assert_eq!(
         desktop.state().borrow().space_moves.len(),
         1,
@@ -347,7 +347,7 @@ fn a_slot_action_on_a_non_tiling_window_fails_the_whole_action() {
         "{:?}",
         rule_diagnostic_reasons(&diagnostics)
     );
-    let view = host.engine.current_space_view().unwrap();
+    let view = host.spaces.current_view().unwrap();
     assert!(
         !view.window_chain().contains(WindowId(2)),
         "a non-tiling window is never forced into a slot"
@@ -394,7 +394,7 @@ fn follow_true_switches_the_display_only_after_the_move_is_confirmed() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(desktop.state().borrow().current_space, SpaceId(2));
-    assert_eq!(host.engine.current_space(), Some(SpaceId(2)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(2)));
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -449,7 +449,7 @@ fn an_unreadable_readback_still_runs_out_the_bounded_retry() {
         rule_diagnostic_reasons(&diagnostics)
     );
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(1)),
         "the window stays in the Space the engine held"
     );

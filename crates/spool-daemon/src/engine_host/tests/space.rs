@@ -18,7 +18,7 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -26,10 +26,10 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
         }
     ));
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let mut targets = BTreeMap::new();
     for (node_id, frame) in layouts {
         if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
@@ -105,14 +105,14 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.engine.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(WindowId(2)));
 
     {
         let mut world = world.borrow_mut();
@@ -131,19 +131,19 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     host.on_window_fact(WindowFactChange::Appeared(WindowId(3)));
     host.on_window_fact(WindowFactChange::Appeared(WindowId(4)));
     host.on_tick();
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.switch_space(SpaceId(8));
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
     world.borrow_mut().focused_window = Some(WindowId(3));
-    host.engine.set_focused_window(Some(WindowId(3)));
+    host.spaces.set_focused_window(Some(WindowId(3)));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.engine.parks_real_window(WindowId(4)));
+    assert!(host.spaces.parks_real_window(WindowId(4)));
     assert_eq!(
-        host.engine.maximizing_spaces(),
+        host.spaces.maximizing_spaces(),
         vec![SpaceId(7), SpaceId(8)]
     );
 
@@ -154,11 +154,11 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     world.borrow().fail_displays_for_reads.set(1);
     host.on_tick();
     assert!(
-        host.engine.maximize_for_space(SpaceId(7)).is_some(),
+        host.spaces.maximize_for_space(SpaceId(7)).is_some(),
         "a Space whose display facts were unreadable keeps its exit pending"
     );
     assert!(
-        host.engine.maximize_for_space(SpaceId(8)).is_none(),
+        host.spaces.maximize_for_space(SpaceId(8)).is_none(),
         "the Space whose display facts were readable still exits"
     );
     assert!(
@@ -181,7 +181,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
     assert!(
-        host.engine.maximize_for_space(SpaceId(7)).is_none(),
+        host.spaces.maximize_for_space(SpaceId(7)).is_none(),
         "the retained Space exits once its display facts become readable"
     );
     assert!(
@@ -193,7 +193,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     // Both exits are done, so the intent is gone: a Maximize entered now is
     // untouched by later dirty ticks.
     world.borrow_mut().focused_window = Some(WindowId(3));
-    host.engine.set_focused_window(Some(WindowId(3)));
+    host.spaces.set_focused_window(Some(WindowId(3)));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -205,7 +205,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     host.on_window_fact(WindowFactChange::Appeared(WindowId(4)));
     host.on_tick();
     assert!(
-        host.engine.maximize_for_space(SpaceId(8)).is_some(),
+        host.spaces.maximize_for_space(SpaceId(8)).is_some(),
         "once every triggered exit ran, later Maximize state is never retired"
     );
 }
@@ -272,8 +272,8 @@ fn each_display_current_visible_space_gets_a_full_layout() {
 
     assert!(world.borrow().frames.contains_key(&first));
     assert!(world.borrow().frames.contains_key(&second));
-    assert!(host.engine.tree_for_space(SpaceId(1)).is_some());
-    assert!(host.engine.tree_for_space(SpaceId(2)).is_some());
+    assert!(host.spaces.tree_for_space(SpaceId(1)).is_some());
+    assert!(host.spaces.tree_for_space(SpaceId(2)).is_some());
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
         .collect();
     let active = world.borrow().displays[1].clone();
     let expected = spool_domain::split_handle_placements(
-        &current_view(&host.engine).spine_tree(),
+        &current_view(&host.spaces).spine_tree(),
         active.visible_frame,
     );
     assert!(
@@ -391,7 +391,7 @@ fn a_duplicate_space_hits_handles_only_inside_the_active_owner_frame() {
 
     let active = world.borrow().displays[1].clone();
     let owned = spool_domain::split_handle_placements(
-        &current_view(&host.engine).spine_tree(),
+        &current_view(&host.spaces).spine_tree(),
         active.visible_frame,
     )
     .into_iter()
@@ -399,7 +399,7 @@ fn a_duplicate_space_hits_handles_only_inside_the_active_owner_frame() {
     .expect("two tiled windows expose one split handle");
     let inactive_frame = world.borrow().displays[0].visible_frame;
     let inactive_geometry = spool_domain::split_handle_placements(
-        &current_view(&host.engine).spine_tree(),
+        &current_view(&host.spaces).spine_tree(),
         inactive_frame,
     )
     .into_iter()
@@ -446,7 +446,7 @@ fn a_duplicate_space_moves_its_owner_when_the_active_display_switches_away() {
 
     let remaining = world.borrow().displays[0].clone();
     let expected = host
-        .engine
+        .spaces
         .view(SpaceId(1))
         .map(|view| {
             spool_domain::split_handle_placements(&view.spine_tree(), remaining.visible_frame)

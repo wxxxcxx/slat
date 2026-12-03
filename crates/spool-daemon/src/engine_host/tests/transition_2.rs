@@ -16,7 +16,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
@@ -26,10 +26,10 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     ));
 
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let mut targets = BTreeMap::new();
     for (node_id, frame) in layouts {
         if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
@@ -114,7 +114,7 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -201,7 +201,7 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -262,7 +262,7 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     // existing convergence path dismisses the mid-frame cover.
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        !host.engine.tiling_window_ids().contains(&WindowId(1)),
+        !host.spaces.tiling_window_ids().contains(&WindowId(1)),
         "a minimized window is no longer laid out"
     );
     assert!(
@@ -288,7 +288,7 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -296,10 +296,10 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
         }
     ));
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let mut targets = BTreeMap::new();
     for (node_id, frame) in layouts {
         if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
@@ -384,7 +384,7 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {

@@ -15,22 +15,22 @@ fn a_display_showing_a_fullscreen_space_refuses_the_move_without_side_effects() 
     world.borrow_mut().displays = displays;
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.set_focused_window(Some(WindowId(1)));
 
     let source_tree = host
-        .engine
+        .spaces
         .tree_for_space(SpaceId(7))
         .unwrap()
         .all_window_ids();
-    let target_tree_before = host.engine.tree_for_space(SpaceId(8));
+    let target_tree_before = host.spaces.tree_for_space(SpaceId(8));
     let writes_before = world.borrow().writes;
     let moves_before = world.borrow().window_move_requests.clone();
     let switches_before = world.borrow().space_switch_requests.clone();
     let memberships_before = world.borrow().spaces.clone();
-    let current_space_before = host.engine.current_space();
+    let current_space_before = host.spaces.current_space();
     let focus_display_before = host.focus_guard.focus_display_id.clone();
-    let focus_owner_before = host.engine.focus_owner();
+    let focus_owner_before = host.spaces.focus_owner();
 
     for target in [
         spool_domain::DisplayTarget::Direction(FocusDirection::Right),
@@ -43,20 +43,20 @@ fn a_display_showing_a_fullscreen_space_refuses_the_move_without_side_effects() 
     }
 
     assert_eq!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(7))
             .unwrap()
             .all_window_ids(),
         source_tree
     );
-    assert_eq!(host.engine.tree_for_space(SpaceId(8)), target_tree_before);
+    assert_eq!(host.spaces.tree_for_space(SpaceId(8)), target_tree_before);
     assert_eq!(world.borrow().writes, writes_before);
     assert_eq!(world.borrow().window_move_requests, moves_before);
     assert_eq!(world.borrow().space_switch_requests, switches_before);
     assert_eq!(world.borrow().spaces, memberships_before);
-    assert_eq!(host.engine.current_space(), current_space_before);
+    assert_eq!(host.spaces.current_space(), current_space_before);
     assert_eq!(host.focus_guard.focus_display_id, focus_display_before);
-    assert_eq!(host.engine.focus_owner(), focus_owner_before);
+    assert_eq!(host.spaces.focus_owner(), focus_owner_before);
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn fullscreen_removes_the_window_and_dismisses_the_standin_then_the_exit_rebuild
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
-        !host.engine.tiling_window_ids().contains(&WindowId(1)),
+        !host.spaces.tiling_window_ids().contains(&WindowId(1)),
         "a full-screen window is no longer layout writable"
     );
     assert!(
@@ -199,7 +199,7 @@ fn a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_fu
         Some(RuleApplication::Applied)
     );
     assert_eq!(
-        host.engine.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(WindowId(2)),
         Some(WindowClass::Floating)
     );
     assert_eq!(
@@ -266,7 +266,7 @@ fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
     // unwritable window is not classified into a Space, so the dump has no row
     // for it yet; the decision is observable through its diagnostic.
     assert!(desktop.state().borrow().space_moves.is_empty());
-    assert!(!host.engine.managed_window_ids().contains(&WindowId(2)));
+    assert!(!host.spaces.managed_window_ids().contains(&WindowId(2)));
     assert_eq!(
         rule_diagnostics(&diagnostics)[0]
             .fields
@@ -300,7 +300,7 @@ fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
 }
 
 #[test]
@@ -442,7 +442,7 @@ fn a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space() {
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.engine.window_space(WindowId(1)), Some(SpaceId(2)));
+    assert_eq!(host.spaces.window_space(WindowId(1)), Some(SpaceId(2)));
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
 }

@@ -149,7 +149,7 @@ where
     /// `(focused_space, current_space)` pair so a stuck AX focus does not log
     /// on every tick.
     pub(super) fn report_invisible_ax_focus(&mut self, focused_space: SpaceId) {
-        let current_space = self.engine.current_space();
+        let current_space = self.spaces.current_space();
         let pair = (focused_space, current_space);
         if self.focus_guard.last_reported_invisible_focus == Some(pair) {
             return;

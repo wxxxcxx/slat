@@ -13,9 +13,9 @@ where
 {
     pub(in crate::engine_host) fn retain_rule_ledgers(&mut self, inventory: &BTreeSet<WindowId>) {
         let mut open = inventory.clone();
-        open.extend(self.engine.managed_window_ids());
+        open.extend(self.spaces.managed_window_ids());
         self.rule_ledgers.retain_open(&open);
-        self.engine.retain_rule_class_overrides(&open);
+        self.spaces.retain_rule_class_overrides(&open);
     }
 
     pub(in crate::engine_host) fn observe_managed_applications(&mut self, window_ids: &[WindowId]) {

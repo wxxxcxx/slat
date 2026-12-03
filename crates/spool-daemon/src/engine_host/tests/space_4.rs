@@ -7,8 +7,8 @@ fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
     host.start();
 
     for outcome in [SpaceSwitchOutcome::Failed, SpaceSwitchOutcome::Unsupported] {
-        let current_space = host.engine.current_space();
-        let tree = current_view(&host.engine).spine_tree().clone();
+        let current_space = host.spaces.current_space();
+        let tree = current_view(&host.spaces).spine_tree().clone();
         let activated = world.borrow().activated.clone();
         let writes = world.borrow().writes;
         let reported = diagnostics.0.borrow().len();
@@ -18,8 +18,8 @@ fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
             host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
             SpaceSwitchCommandOutcome::from(outcome)
         );
-        assert_eq!(host.engine.current_space(), current_space);
-        assert_eq!(current_view(&host.engine).spine_tree(), tree.clone());
+        assert_eq!(host.spaces.current_space(), current_space);
+        assert_eq!(current_view(&host.spaces).spine_tree(), tree.clone());
         assert_eq!(world.borrow().activated, activated);
         assert_eq!(world.borrow().writes, writes);
         assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(7)));
@@ -44,7 +44,7 @@ fn unsupported_window_space_bridge_does_not_mutate_the_container_tree() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let before = current_view(&host.engine).spine_tree().all_window_ids();
+    let before = current_view(&host.spaces).spine_tree().all_window_ids();
     world.borrow_mut().window_move_outcome = WindowSpaceMoveOutcome::Unsupported;
 
     let outcome =
@@ -52,7 +52,7 @@ fn unsupported_window_space_bridge_does_not_mutate_the_container_tree() {
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Unsupported);
     assert_eq!(
-        current_view(&host.engine).spine_tree().all_window_ids(),
+        current_view(&host.spaces).spine_tree().all_window_ids(),
         before
     );
 }
@@ -86,7 +86,7 @@ fn switch_space_target_updates_the_focus_display_space_and_can_be_a_noop() {
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
@@ -137,7 +137,7 @@ fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_st
             world.borrow().space_switch_durations_ms,
             vec![expected_duration_ms]
         );
-        assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+        assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
         assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
         assert_eq!(
             host.focus_guard.focus_display_id,
@@ -208,7 +208,7 @@ fn every_space_switch_mode_reaches_the_platform_with_its_configured_duration() {
             vec![duration],
             "mode {mode:?}"
         );
-        assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+        assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
         assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
     }
 }
@@ -224,7 +224,7 @@ fn space_index_switches_to_the_nth_space_and_an_out_of_range_index_fails_loudly(
         host.switch_space_target(spool_domain::SpaceTarget::Index(2)),
         SpaceSwitchCommandOutcome::Switched
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
 
     assert_eq!(
@@ -232,7 +232,7 @@ fn space_index_switches_to_the_nth_space_and_an_out_of_range_index_fails_loudly(
         SpaceSwitchCommandOutcome::Failed
     );
     assert_eq!(
-        host.engine.current_space(),
+        host.spaces.current_space(),
         Some(SpaceId(8)),
         "an out-of-range index must not switch anywhere"
     );
@@ -304,7 +304,7 @@ fn switch_space_to_empty_secondary_space_keeps_focus_display_for_relative_target
         )),
         SpaceSwitchCommandOutcome::Switched
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(world.borrow().displays[1].current_space, Some(SpaceId(8)));
 }
 
@@ -326,22 +326,26 @@ fn switch_space_target_activates_the_active_leaf_of_remembered_split_focus() {
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
 
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.switch_space(SpaceId(8));
-    host.engine.retile(
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
+    host.facts.retile(
+        &mut host.spaces,
         &[WindowId(3), WindowId(4)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
-    let _ = host.engine.execute(EngineCommand::Focus {
-        command: FocusCommand::Right,
-        floating_entry: None,
-    });
+    let _ = host.facts.execute(
+        &mut host.spaces,
+        EngineCommand::Focus {
+            command: FocusCommand::Right,
+            floating_entry: None,
+        },
+    );
     assert!(matches!(
-        host.engine.focus_owner(),
+        host.spaces.focus_owner(),
         FocusOwner::Tiling(WindowId(4))
     ));
-    host.engine.ensure_space(SpaceId(7));
-    host.engine.switch_space(SpaceId(7));
+    host.spaces.ensure_space(SpaceId(7));
+    host.spaces.switch_space(SpaceId(7));
     let activated_before_switch = world.borrow().activated.len();
 
     assert_eq!(
@@ -362,7 +366,7 @@ fn switch_space_target_activates_the_active_leaf_of_remembered_split_focus() {
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::SwitchedFocusFailed
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
 }
 
@@ -378,7 +382,7 @@ fn switch_space_platform_noop_commits_local_state_and_reports_switched() {
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
 }
 
 #[test]
@@ -396,23 +400,30 @@ fn tree_payload_reports_remembered_focus_for_each_initialized_space() {
 
     let (mut host, _, _) = host_with_state();
     host.start();
-    let _ = host.engine.execute(EngineCommand::Focus {
-        command: FocusCommand::Right,
-        floating_entry: None,
-    });
+    let _ = host.facts.execute(
+        &mut host.spaces,
+        EngineCommand::Focus {
+            command: FocusCommand::Right,
+            floating_entry: None,
+        },
+    );
 
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.switch_space(SpaceId(8));
-    host.engine.retile(
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
+    host.facts.retile(
+        &mut host.spaces,
         &[WindowId(3), WindowId(4)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
-    let _ = host.engine.execute(EngineCommand::Focus {
-        command: FocusCommand::Right,
-        floating_entry: None,
-    });
-    host.engine.ensure_space(SpaceId(7));
-    host.engine.switch_space(SpaceId(7));
+    let _ = host.facts.execute(
+        &mut host.spaces,
+        EngineCommand::Focus {
+            command: FocusCommand::Right,
+            floating_entry: None,
+        },
+    );
+    host.spaces.ensure_space(SpaceId(7));
+    host.spaces.switch_space(SpaceId(7));
 
     let payload = host.tree_payload();
     let spaces = payload["spaces"].as_array().unwrap();
@@ -442,19 +453,23 @@ fn tree_payload_falls_back_when_hidden_space_focused_container_is_removed() {
 
     let (mut host, _, _) = host_with_state();
     host.start();
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.switch_space(SpaceId(8));
-    host.engine.retile(
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
+    host.facts.retile(
+        &mut host.spaces,
         &[WindowId(3), WindowId(4)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
-    let _ = host.engine.execute(EngineCommand::Focus {
-        command: FocusCommand::Right,
-        floating_entry: None,
-    });
-    host.engine.ensure_space(SpaceId(7));
-    host.engine.switch_space(SpaceId(7));
-    host.engine.remove_from_space(SpaceId(8), WindowId(4));
+    let _ = host.facts.execute(
+        &mut host.spaces,
+        EngineCommand::Focus {
+            command: FocusCommand::Right,
+            floating_entry: None,
+        },
+    );
+    host.spaces.ensure_space(SpaceId(7));
+    host.spaces.switch_space(SpaceId(7));
+    host.spaces.remove_from_space(SpaceId(8), WindowId(4));
 
     let payload = host.tree_payload();
     let hidden_space = payload["spaces"]

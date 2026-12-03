@@ -38,7 +38,7 @@ fn a_space_index_out_of_range_fails_with_a_diagnostic_and_no_write() {
         desktop.state().borrow().space_moves.is_empty(),
         "an out-of-range index is never approximated by a nearby Space"
     );
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(1)));
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn a_space_index_resolves_against_the_windows_owner_display() {
         vec![(vec![WindowId(2)], SpaceId(8))]
     );
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(9)),
         "engine membership still waits for readback"
     );
@@ -162,7 +162,7 @@ fn a_space_index_resolves_against_the_windows_owner_display() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(8)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(8)));
 }
 
 #[test]

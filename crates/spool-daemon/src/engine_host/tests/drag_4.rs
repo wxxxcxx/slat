@@ -33,11 +33,11 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
             &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
         );
         if floating {
-            host.engine.add_floating_window(occluder);
+            host.spaces.add_floating_window(occluder);
         }
 
         let display = host.target_display().unwrap();
-        let tree = current_view(&host.engine).spine_tree();
+        let tree = current_view(&host.spaces).spine_tree();
         let target_node = tree
             .all_leaves()
             .into_iter()
@@ -59,7 +59,7 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
         let _ = host.scheduler.take_for_tick();
         interaction.events.borrow_mut().clear();
 
-        let chain_before = current_view(&host.engine).window_chain().window_ids();
+        let chain_before = current_view(&host.spaces).window_chain().window_ids();
         let writes_before = world.borrow().interactive_writes;
         let handle = slot_drag_handle(&host);
         let handle_center = Point::new(
@@ -86,7 +86,7 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
         });
 
         assert_eq!(
-            current_view(&host.engine).window_chain().window_ids(),
+            current_view(&host.spaces).window_chain().window_ids(),
             chain_before,
             "occluder {occluder:?} must prevent a Slot swap"
         );

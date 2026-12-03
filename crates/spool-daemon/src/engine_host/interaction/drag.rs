@@ -18,7 +18,7 @@ where
             }
             return None;
         }
-        let Some(space) = self.engine.current_space() else {
+        let Some(space) = self.spaces.current_space() else {
             if debug {
                 self.debug_pointer_stage("no-current-space", origin, point, None);
             }
@@ -31,7 +31,7 @@ where
             return None;
         };
         let (tree, memory, focus_owner, profile, floating_ids) = {
-            let Some(view) = self.engine.current_space_view() else {
+            let Some(view) = self.spaces.current_view() else {
                 if debug {
                     self.debug_pointer_stage("no-space-view", origin, point, Some(space));
                 }
@@ -195,18 +195,18 @@ where
             }
         } else if self.split_handle_drag.is_active() {
             let placements = self.current_split_handle_placements();
-            let space = self.engine.current_space();
+            let space = self.spaces.current_space();
             let valid =
                 space.is_some_and(|space| self.split_handle_drag.is_valid_for(space, &placements));
             if !valid {
                 self.cancel_split_handle_drag();
             } else if let Some(change) = self.split_handle_drag.drag(point) {
                 let min_size = self
-                    .engine
-                    .current_space_view()
+                    .spaces
+                    .current_view()
                     .map(|view| view.spine_tree().config.min_container_size);
                 if let Some(min_size) = min_size {
-                    let changed = self.engine.adjust_ratio(
+                    let changed = self.spaces.adjust_ratio(
                         change.split_id,
                         change.left_child_index,
                         change.delta,
@@ -216,7 +216,7 @@ where
                     self.split_handle_profile_changed |= changed;
                 }
                 let placements = self.current_split_handle_placements();
-                if let Some(space) = self.engine.current_space() {
+                if let Some(space) = self.spaces.current_space() {
                     self.interaction
                         .update_split_handles_for_space(space, &placements);
                 }
@@ -255,7 +255,7 @@ where
             self.refresh_pointer_cursor_at(point);
             if let Some(SlotDragTarget { window_id, .. }) = target
                 && self
-                    .engine
+                    .spaces
                     .swap_windows(slot_drag.source_window(), window_id)
             {
                 // Focus Owner stores the source WindowID, so the swap keeps
@@ -268,7 +268,7 @@ where
         if self.split_handle_drag.is_active() {
             let placements = self.current_split_handle_placements();
             let valid = self
-                .engine
+                .spaces
                 .current_space()
                 .is_some_and(|space| self.split_handle_drag.is_valid_for(space, &placements));
             if !valid {
@@ -340,7 +340,7 @@ where
         &self,
         display: &spool_domain::DisplayInfo,
     ) -> Vec<spool_domain::SplitHandlePlacement> {
-        let Some(view) = self.engine.current_space_view() else {
+        let Some(view) = self.spaces.current_view() else {
             return Vec::new();
         };
         let tree = view.spine_tree();
@@ -351,8 +351,8 @@ where
         &self,
     ) -> Option<spool_domain::SlotDragHandlePlacement> {
         let display = self.target_display()?;
-        let space = self.engine.current_space()?;
-        let view = self.engine.current_space_view()?;
+        let space = self.spaces.current_space()?;
+        let view = self.spaces.current_view()?;
         let tree = view.spine_tree();
         SlotDragState::handle_placement(
             space,
@@ -364,10 +364,10 @@ where
     }
 
     pub(in crate::engine_host) fn slot_drag_is_current(&self, slot_drag: &SlotDragState) -> bool {
-        let Some(space) = self.engine.current_space() else {
+        let Some(space) = self.spaces.current_space() else {
             return false;
         };
-        let Some(view) = self.engine.current_space_view() else {
+        let Some(view) = self.spaces.current_view() else {
             return false;
         };
         let tree = view.spine_tree();

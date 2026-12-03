@@ -18,7 +18,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     // Three commands inside one animation window: Right, Left, Right. Each
@@ -29,7 +29,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
         (FocusDirection::Left, WindowId(1)),
         (FocusDirection::Right, WindowId(1)),
     ] {
-        host.engine.set_focused_window(Some(focused));
+        host.spaces.set_focused_window(Some(focused));
         assert!(
             matches!(
                 host.execute(EngineCommand::Swap(direction)),
@@ -43,7 +43,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     }
     // All three swaps mutated the chain: Right, Left, Right ends at [2, 1].
     assert_eq!(
-        current_view(&host.engine).window_chain().window_ids(),
+        current_view(&host.spaces).window_chain().window_ids(),
         vec![WindowId(2), WindowId(1)]
     );
     // The animating set owns the ResizeRequest suppression across the
@@ -61,10 +61,10 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
 
     // Final layout: what the last command's landing must write.
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     let mut targets = BTreeMap::new();
     for (node_id, frame) in layouts {
         if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
@@ -153,7 +153,7 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     // Settle the startup layout so only the insert's writes are observed.
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
@@ -254,7 +254,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
     let pre_ratio_frames: BTreeMap<_, _> = desktop_state
@@ -338,7 +338,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     // A non-default profile before the reset, so the reset changes geometry.
     assert!(matches!(
         host.execute(EngineCommand::SetSlotProfileRatio {

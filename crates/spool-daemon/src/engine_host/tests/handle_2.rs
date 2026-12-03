@@ -5,7 +5,7 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
     let (mut host, world, _) = host_with_state();
     host.start();
     install_drag_tree(&mut host);
-    host.engine
+    host.spaces
         .update_layout_config(|config| config.container_padding = 5.0);
     let _ = host.scheduler.take_for_tick();
 
@@ -38,7 +38,7 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
         origin: PointerOrigin::Local,
         point: pointer,
     });
-    let ratio = current_view(&host.engine).slot_profile().ratio(0);
+    let ratio = current_view(&host.spaces).slot_profile().ratio(0);
     assert!(
         ratio > 0.5,
         "the slot profile must follow the drag: {ratio}"
@@ -417,7 +417,7 @@ fn a_stand_in_space_refusal_does_not_swallow_a_slot_drag_handle_press() {
     let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
     host.start();
     import_world(
-        &mut host.engine,
+        &mut host.spaces,
         KnownSpaceWorld::current()
             .tiled(drag_tree())
             .focused_on_window(WindowId(2))

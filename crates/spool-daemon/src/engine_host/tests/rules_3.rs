@@ -227,7 +227,7 @@ pub(crate) fn moved_window_host(
         .insert(WindowId(2), vec![SpaceId(2)]);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(2)),
         "fixture: the rule move is committed"
     );
@@ -249,7 +249,7 @@ fn rules_undo_moves_a_rule_moved_window_back_and_clears_its_state() {
     assert_eq!(report.from_space, Some(2));
     assert!(report.cleared_decision);
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(1)),
         "engine membership follows the confirmed platform move"
     );
@@ -301,7 +301,7 @@ fn rules_undo_moves_a_rule_moved_window_back_and_clears_its_state() {
         desktop.state().borrow().space_moves.len(),
         moves_after_first
     );
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(1)));
 }
 
 #[test]
@@ -313,13 +313,13 @@ fn rules_undo_reports_partial_when_the_engine_commit_fails() {
     // still reports it on the target Space. The platform move then succeeds
     // but the same-Space engine commit is rejected.
     let (engine_space, container) = host
-        .engine
+        .spaces
         .window_container_id(WindowId(2))
         .expect("the rule move gave the window a container");
     assert_eq!(engine_space, SpaceId(2));
     let frame = desktop.state().borrow().displays[0].visible_frame;
     assert!(matches!(
-        host.engine
+        host.spaces
             .move_container_to_space(SpaceId(2), SpaceId(1), container, frame, false),
         spool_domain::ContainerSpaceMoveOutcome::Moved
     ));
@@ -364,7 +364,7 @@ fn rules_undo_does_not_need_a_session_decision() {
 
     assert_eq!(report.outcome, "moved");
     assert!(!report.cleared_decision);
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(1)));
     assert_eq!(
         host.rule_ledgers.decisions.get(WindowId(2)),
         Some(&RuleDecision::Undone)
@@ -419,7 +419,7 @@ fn rules_undo_works_on_a_fresh_host_and_still_matching_rule() {
     host.sync_windows(spool_domain::PassOrigin::Background);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), moves);
-    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(1)));
 }
 
 #[test]
@@ -445,7 +445,7 @@ fn rules_undo_clears_a_rule_class_override_without_moving_the_window() {
         .push(scripted_window(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.engine.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(WindowId(2)),
         Some(WindowClass::Floating)
     );
 
@@ -454,7 +454,7 @@ fn rules_undo_clears_a_rule_class_override_without_moving_the_window() {
     assert_eq!(report.outcome, "alreadyVisible");
     assert!(report.cleared_decision);
     assert!(report.cleared_class_override);
-    assert_eq!(host.engine.rule_class_override(WindowId(2)), None);
+    assert_eq!(host.spaces.rule_class_override(WindowId(2)), None);
     assert_eq!(
         host.rule_ledgers.decisions.get(WindowId(2)),
         Some(&RuleDecision::Undone)

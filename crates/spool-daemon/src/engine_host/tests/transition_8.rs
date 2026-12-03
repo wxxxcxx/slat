@@ -182,7 +182,7 @@ pub(crate) mod native_anim_tracer {
             Box::new(standins.clone()),
         );
         host.start();
-        host.engine.set_focused_window(Some(WindowId(1)));
+        host.spaces.set_focused_window(Some(WindowId(1)));
 
         assert!(matches!(
             host.execute(EngineCommand::Swap(FocusDirection::Right)),
@@ -192,10 +192,10 @@ pub(crate) mod native_anim_tracer {
         ));
 
         let display = host.target_display().unwrap().visible_frame;
-        let layouts = current_view(&host.engine)
+        let layouts = current_view(&host.spaces)
             .spine_tree()
             .compute_layout(display);
-        let tree = current_view(&host.engine).spine_tree();
+        let tree = current_view(&host.spaces).spine_tree();
         let mut targets = BTreeMap::new();
         for (node_id, frame) in layouts {
             if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {

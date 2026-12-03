@@ -121,7 +121,7 @@ where
                 return None;
             }
         }
-        let Some((source_space, container)) = self.engine.window_container_id(window_id) else {
+        let Some((source_space, container)) = self.spaces.window_container_id(window_id) else {
             // No classification has given this window a container yet. That is
             // still a failed tick, so it spends the bounded retry instead of
             // leaving the decision Pending forever.
@@ -191,7 +191,7 @@ where
             self.rule_ledgers.take_move_attempt(window_id);
             if let Some(slot) = rule.action.slot()
                 && self
-                    .engine
+                    .spaces
                     .insert_window_at_slot(target_space, window_id, slot)
                     .is_none()
             {
@@ -387,7 +387,7 @@ where
         }
         if let Some(slot) = rule.action.slot()
             && self
-                .engine
+                .spaces
                 .insert_window_at_slot(commit.target_space, window_id, slot)
                 .is_none()
         {
@@ -430,8 +430,8 @@ where
         container: ContainerId,
         target_display: &DisplayInfo,
     ) -> Result<(), spool_domain::ContainerSpaceMoveRejection> {
-        self.engine.ensure_space(target_space);
-        match self.engine.move_container_to_space(
+        self.spaces.ensure_space(target_space);
+        match self.spaces.move_container_to_space(
             source_space,
             target_space,
             container,

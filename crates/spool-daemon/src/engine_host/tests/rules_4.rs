@@ -53,7 +53,7 @@ fn adopt_existing_true_adopts_a_visible_startup_window_once() {
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.engine.window_space(WindowId(1)), Some(SpaceId(2)));
+    assert_eq!(host.spaces.window_space(WindowId(1)), Some(SpaceId(2)));
 
     // One Decision, never replayed: later ticks do not dispatch again.
     host.sync_windows(spool_domain::PassOrigin::Background);
@@ -95,7 +95,7 @@ fn adopt_existing_false_leaves_startup_windows_to_the_classifier() {
         host.rule_ledgers.decisions.get(WindowId(1)),
         Some(&RuleDecision::NotAdopted)
     );
-    assert_eq!(host.engine.rule_class_override(WindowId(1)), None);
+    assert_eq!(host.spaces.rule_class_override(WindowId(1)), None);
     assert_eq!(managed_layers(&host, WindowId(1)), (true, false));
     assert_eq!(
         host.rule_ledgers.decisions.get(WindowId(1)),
@@ -114,7 +114,7 @@ fn adopt_existing_false_leaves_startup_windows_to_the_classifier() {
         .push(scripted_window(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.engine.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(WindowId(2)),
         Some(WindowClass::Ignored)
     );
     assert_eq!(
@@ -156,7 +156,7 @@ fn adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.engine.rule_class_override(WindowId(1)),
+        host.spaces.rule_class_override(WindowId(1)),
         Some(WindowClass::Floating)
     );
     // ADR-0034: a window on another Space has no current AX facts, so the
@@ -165,9 +165,9 @@ fn adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space() {
         host.rule_ledgers.decisions.get(WindowId(2)),
         Some(&RuleDecision::NotAdopted)
     );
-    assert_eq!(host.engine.rule_class_override(WindowId(2)), None);
+    assert_eq!(host.spaces.rule_class_override(WindowId(2)), None);
     assert!(
-        !host.engine.managed_window_ids().contains(&WindowId(2)),
+        !host.spaces.managed_window_ids().contains(&WindowId(2)),
         "a background-Space window is not managed on startup"
     );
     let fields = startup_adoption_fields(&diagnostics).expect("baseline diagnostic");
@@ -201,12 +201,12 @@ fn adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space() {
         Some(&RuleDecision::NotAdopted)
     );
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(2)),
         "the window is classified normally once its Space is visible"
     );
     assert_eq!(
-        host.engine.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(WindowId(2)),
         None,
         "a normal classification never runs the rule that was not adopted"
     );

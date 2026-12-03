@@ -17,7 +17,7 @@ where
         let placements = if self.space_is_maximizing(space) {
             Vec::new()
         } else {
-            self.engine
+            self.spaces
                 .view(space)
                 .map(|view| {
                     let tree = view.spine_tree();
@@ -49,8 +49,8 @@ where
         // screen: macOS hides them, and switching back shows them without a
         // rebuild.
         let known_spaces = self
-            .engine
-            .initialized_spaces()
+            .spaces
+            .known_spaces()
             .into_iter()
             .collect::<BTreeSet<_>>();
         self.interaction.retain_split_handle_spaces(&known_spaces);
@@ -113,7 +113,7 @@ where
     }
 
     pub(super) fn refresh_visible_split_handles(&mut self) {
-        if !self.engine.effective_tiling_enabled() {
+        if !self.facts.effective_tiling_enabled() {
             // Tiling-off and global pauses have no interactive handles, even
             // when an explicit Space command triggers this refresh. The
             // windows stay resident.
@@ -137,7 +137,7 @@ where
     }
 
     pub(super) fn present_current_interaction(&mut self) {
-        let space = self.engine.current_space();
+        let space = self.spaces.current_space();
         let display = space.and_then(|space| {
             self.desktop
                 .displays()
@@ -162,7 +162,7 @@ where
     /// carrier is the Floating Overlay; the reveal verdict rides the
     /// placement's `revealed` flag).
     pub(super) fn advance_slot_handle_hover(&mut self, now: Instant) {
-        if !self.engine.effective_tiling_enabled() {
+        if !self.facts.effective_tiling_enabled() {
             return;
         }
         if self.slot_drag.is_some() || self.split_handle_drag.is_active() {

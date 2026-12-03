@@ -10,8 +10,8 @@ fn dump_snapshot_groups_tiling_and_floating_windows_without_live_reads() {
         .spaces
         .insert(WindowId(3), vec![SpaceId(7)]);
     host.start();
-    host.engine.add_floating_window(WindowId(3));
-    host.engine.focus_floating_window(WindowId(3));
+    host.spaces.add_floating_window(WindowId(3));
+    host.spaces.focus_floating_window(WindowId(3));
     world.borrow_mut().writes = 0;
     world.borrow_mut().live_read_ids.clear();
     world.borrow_mut().reads = 0;
@@ -322,7 +322,7 @@ fn dump_snapshot_marks_parked_windows_with_offscreen_coordinates() {
     let (mut host, world, _) = host_with_state();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -357,7 +357,7 @@ fn dump_reports_the_maximized_frame_from_windowserver_bounds_before_ax_refreshes
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
     assert_eq!(

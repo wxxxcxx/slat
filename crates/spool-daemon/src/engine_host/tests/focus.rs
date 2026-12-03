@@ -28,7 +28,7 @@ fn membership_change_with_unreadable_focus_keeps_the_owner_and_schedules_one_ret
     host.sync_visible_spaces(true);
 
     assert_eq!(
-        host.engine.focus_owner(),
+        host.spaces.focus_owner(),
         FocusOwner::Tiling(WindowId(3)),
         "an unreadable fact is not evidence that focus moved, so the owner is retained"
     );
@@ -55,7 +55,7 @@ fn membership_change_with_unreadable_focus_keeps_the_owner_and_schedules_one_ret
 fn focus_command_activates_the_winner_and_presents_the_same_owner() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
 
     let result = host.execute(EngineCommand::Focus {
         command: FocusCommand::Right,
@@ -104,7 +104,7 @@ fn disabled_backdrop_config_presents_no_focus_surface() {
         Box::new(FakeStageManager::default()),
     );
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
 
     host.execute(EngineCommand::Focus {
         command: FocusCommand::Right,
@@ -122,7 +122,7 @@ fn disabled_backdrop_config_presents_no_focus_surface() {
 fn focus_command_presents_tree_geometry_before_known_full_screen_coverage() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world
         .borrow_mut()
         .windows
@@ -157,7 +157,7 @@ fn focus_command_presents_tree_geometry_before_known_full_screen_coverage() {
 fn focus_command_presents_tree_geometry_while_snapshot_is_pending_and_live_read_fails() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_live_window_for = Some(WindowId(2));
 
@@ -187,7 +187,7 @@ fn focus_command_presents_tree_geometry_while_snapshot_is_pending_and_live_read_
 fn focus_command_keeps_tree_geometry_when_coverage_fact_is_unknown() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().fail_live_window_for = Some(WindowId(2));
 
     host.execute(EngineCommand::Focus {
@@ -208,7 +208,7 @@ fn focus_command_keeps_tree_geometry_when_coverage_fact_is_unknown() {
 fn focus_command_hides_for_a_known_full_screen_fact() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().latest_window_facts.insert(
         WindowId(2),
         spool_domain::WindowFact {
@@ -232,7 +232,7 @@ fn focus_command_hides_for_a_known_full_screen_fact() {
 fn focus_command_hides_for_a_known_screen_covering_frame() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let visible = host.target_display().expect("display").visible_frame;
     world.borrow_mut().latest_window_facts.insert(
         WindowId(2),
@@ -257,7 +257,7 @@ fn focus_command_hides_for_a_known_screen_covering_frame() {
 fn focus_command_uses_the_latest_remembered_coverage_fact() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     let visible = host.target_display().expect("display").visible_frame;
     world.borrow_mut().latest_window_facts.insert(
         WindowId(2),
@@ -300,7 +300,7 @@ fn focus_command_uses_the_latest_remembered_coverage_fact() {
 fn system_activation_adopts_background_focus_while_snapshot_is_pending() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
@@ -334,7 +334,7 @@ fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(2));
     world.borrow_mut().backdrop.clear();
@@ -366,7 +366,7 @@ fn a_live_focus_adoption_is_not_undone_by_a_stale_background_fact() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().latest_focused = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(2));
@@ -394,7 +394,7 @@ fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().fail_focused_now = true;
     world.borrow_mut().focused_window = Some(WindowId(2));
 
@@ -419,7 +419,7 @@ fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
 fn system_activation_without_a_background_focus_fact_keeps_the_previous_owner() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
 

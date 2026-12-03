@@ -61,7 +61,7 @@ where
                 "window is outside every Visible Space {visible:?}; this activation never switches Spaces"
             ),
         };
-        match (origin, self.engine.current_space()) {
+        match (origin, self.spaces.current_space()) {
             // A pointer click operates on what is already visible, so a hit on
             // a stand-in of another Space is expected during ordinary use. It
             // is aggregated per window and pointer Space instead of one Error

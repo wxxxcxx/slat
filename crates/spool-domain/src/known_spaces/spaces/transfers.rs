@@ -14,10 +14,6 @@ impl KnownSpaces {
         ActiveSpaceOutcome::Applied
     }
 
-    pub fn forget_window_in_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) -> bool {
-        self.forget_windows_in_other_spaces(&[window_id], keep)
-    }
-
     pub fn forget_windows_in_other_spaces(
         &mut self,
         window_ids: &[WindowId],

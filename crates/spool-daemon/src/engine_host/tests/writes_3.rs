@@ -220,7 +220,7 @@ fn a_rejected_layout_write_does_not_seed_geometry_echo() {
     let (mut host, world, _) = host_with_state();
     host.start();
     import_world(
-        &mut host.engine,
+        &mut host.spaces,
         KnownSpaceWorld::current()
             .tiled(drag_tree())
             .focused_on_window(WindowId(1))

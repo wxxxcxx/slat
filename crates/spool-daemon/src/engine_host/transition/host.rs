@@ -70,7 +70,7 @@ where
     /// exist and no clock advances: AppKit drives the flight frames and
     /// its completion callbacks mark them done (ticket 04).
     pub(crate) fn drain_transition_completions(&mut self) {
-        if !self.engine.effective_tiling_enabled() {
+        if !self.facts.effective_tiling_enabled() {
             self.cancel_running_transitions("tiling disabled");
             return;
         }
@@ -103,15 +103,15 @@ where
                 retained.push(tick.window_id);
                 continue;
             };
-            let Some(space) = self.engine.window_space(tick.window_id) else {
+            let Some(space) = self.spaces.window_space(tick.window_id) else {
                 // The window left every Known Space mid-animation: external
                 // facts won, the flight goes without a landing.
                 self.presentation.abandon(tick.window_id);
                 retained.push(tick.window_id);
                 continue;
             };
-            let offscreen_corner = self.engine.offscreen_corner();
-            let landed_ok = self.engine.land_transition_window(
+            let offscreen_corner = self.spaces.config().offscreen_corner;
+            let landed_ok = self.spaces.land_transition_window(
                 space,
                 tick.window_id,
                 tick.rect,
@@ -198,7 +198,7 @@ where
             .into_iter()
             .filter(|window_id| {
                 !self
-                    .engine
+                    .spaces
                     .window_space(*window_id)
                     .is_some_and(|space| visible.contains(&space))
             })
@@ -239,16 +239,16 @@ where
         // A readable Space and display are the only things the landing needs;
         // without both the target is genuinely unavailable and the fallback
         // below applies.
-        if let (Some(space), Some(display)) = (self.engine.window_space(window_id), display) {
+        if let (Some(space), Some(display)) = (self.spaces.window_space(window_id), display) {
             // The window's Space just left the visible set, so `AXWindows` no
             // longer lists it: the landing takes the off-Space locator on both
             // legs. Same two-leg landing, same ADR-0021 cover order.
-            if self.engine.land_transition_window_off_space(
+            if self.spaces.land_transition_window_off_space(
                 space,
                 window_id,
                 interruption.target,
                 display.visible_frame,
-                self.engine.offscreen_corner(),
+                self.spaces.config().offscreen_corner,
                 &self.writer,
                 &self.desktop_diagnostics,
                 self.standins.as_mut(),

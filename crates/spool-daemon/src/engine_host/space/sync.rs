@@ -61,9 +61,7 @@ where
         &mut self,
         origin: spool_domain::PassOrigin,
     ) -> ReconcileSyncOutcome {
-        if !self.engine.effective_tiling_enabled()
-            || !self.desktop_io_enabled
-            || e2e_empty_desktop()
+        if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled || e2e_empty_desktop()
         {
             return ReconcileSyncOutcome::Complete;
         }
@@ -207,7 +205,7 @@ where
         // from before the traversal so it cannot leave that residue behind
         // when the active display's Space cannot be read back (ADR-0032
         // constraint 1's boundary).
-        let space_at_pass_start = self.engine.current_space();
+        let space_at_pass_start = self.spaces.current_space();
         self.cancel_pointer_interactions_not_visible(&owned_space_ids);
         // The same cancel semantics extend to layout transitions (ticket 06):
         // a transition whose window left the visible Spaces is resolved now —
@@ -319,9 +317,9 @@ where
         else {
             return;
         };
-        if self.engine.current_space() != Some(space) {
-            self.engine.ensure_space(space);
-            self.engine.switch_space(space);
+        if self.spaces.current_space() != Some(space) {
+            self.spaces.ensure_space(space);
+            self.spaces.switch_space(space);
         }
     }
 
@@ -433,14 +431,14 @@ where
         // Stand-ins are transient windows tied to their own Space. Keep them
         // alive while switching so returning to a Space can reuse them; only
         // actual removal from the managed roster dismisses a stand-in.
-        if self.engine.current_space() != Some(active_space) {
-            self.engine.ensure_space(active_space);
-            self.engine.switch_space(active_space);
+        if self.spaces.current_space() != Some(active_space) {
+            self.spaces.ensure_space(active_space);
+            self.spaces.switch_space(active_space);
             self.report_state_transition("space changed", "space", active_space.0.to_string());
         }
 
         if self
-            .engine
+            .spaces
             .tree_for_space(active_space)
             .is_some_and(|tree| !tree.all_window_ids().is_empty())
         {
@@ -465,9 +463,11 @@ where
                 .collect::<Vec<_>>(),
             active_space,
         );
-        let reconciled = self
-            .engine
-            .reconcile_live_windows(&live_windows, display.visible_frame);
+        let reconciled = self.facts.reconcile_live_windows(
+            &mut self.spaces,
+            &live_windows,
+            display.visible_frame,
+        );
         self.activate_restored_windows(reconciled);
         true
     }

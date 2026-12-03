@@ -7,12 +7,12 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn request_reconcile(&mut self) -> ManualReconcileOutcome {
-        if self.engine.pause_reason() == Some(PauseReason::StageManager) {
+        if self.facts.pause_reason() == Some(PauseReason::StageManager) {
             return ManualReconcileOutcome::Paused;
         }
         let outcome = self
             .scheduler
-            .request_manual(self.engine.effective_tiling_enabled());
+            .request_manual(self.facts.effective_tiling_enabled());
         if matches!(
             outcome,
             ManualReconcileOutcome::Ran | ManualReconcileOutcome::Queued
@@ -23,7 +23,7 @@ where
             // the retry limit was removed. A queued request re-arms too: the
             // pass it hands to the next engine loop is still the user asking,
             // and by then the episode would otherwise already be silent.
-            self.engine.rearm_clamped_layout_windows();
+            self.spaces.rearm_clamped_layout_windows();
         }
         if outcome == ManualReconcileOutcome::Ran {
             self.finish_maximize_lifecycle_exits();
@@ -75,7 +75,7 @@ where
         if !self.parked_rescue.pending {
             return;
         }
-        if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
+        if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled {
             self.parked_rescue = super::ParkedRescue::default();
             return;
         }
@@ -90,8 +90,8 @@ where
                 return;
             }
         };
-        let corner = self.engine.offscreen_corner();
-        for (window_id, parked, space) in self.engine.parked_frames() {
+        let corner = self.spaces.config().offscreen_corner;
+        for (window_id, parked, space) in self.spaces.parked_frames() {
             // The owner is resolved from the window's live Spaces; an
             // unreadable membership still has the active display to fall back
             // to, which is what Spec §5.2 step 2 asks for, so it does not stop
@@ -107,7 +107,7 @@ where
             };
             match self.write_reanchored_park(window_id, target) {
                 Ok(()) => {
-                    self.engine.reanchor_parked_window(window_id, target);
+                    self.spaces.reanchor_parked_window(window_id, target);
                 }
                 // A refused write leaves the window outside every display, so
                 // it is reported rather than dropped.

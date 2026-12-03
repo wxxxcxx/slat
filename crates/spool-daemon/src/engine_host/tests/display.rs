@@ -49,7 +49,7 @@ fn replugging_a_display_only_rereads_facts_and_restores_nothing() {
         "the parked frame is not moved back to the display that returned"
     );
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(9)),
         "a replug does not migrate a window between Known Spaces"
     );
@@ -58,14 +58,14 @@ fn replugging_a_display_only_rereads_facts_and_restores_nothing() {
 #[test]
 fn a_vanished_space_keeps_its_known_state_and_index_switches_diagnose_the_focus_display() {
     let (mut host, world, diagnostics) = host_with_a_window_parked_on_the_secondary_display();
-    let tree_before = host.engine.tree_for_space(SpaceId(9));
+    let tree_before = host.spaces.tree_for_space(SpaceId(9));
     assert!(tree_before.is_some());
     world.borrow_mut().displays.remove(1);
     host.on_system_event(SystemEvent::DisplaysChanged);
     host.on_tick();
 
     assert_eq!(
-        host.engine.tree_for_space(SpaceId(9)),
+        host.spaces.tree_for_space(SpaceId(9)),
         tree_before,
         "a Space no display shows keeps its Known Space state for the session (Spec §5.4)"
     );
@@ -103,20 +103,20 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.engine.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(WindowId(2)));
 
     world.borrow_mut().fail_displays = true;
     host.on_system_event(SystemEvent::DisplaysChanged);
     host.on_tick();
     assert!(
-        host.engine.maximize_for_space(SpaceId(7)).is_some(),
+        host.spaces.maximize_for_space(SpaceId(7)).is_some(),
         "an unreadable display inventory leaves Maximize state intact for retry"
     );
 
@@ -125,7 +125,7 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
     host.on_tick();
 
     assert!(
-        host.engine.maximize_for_space(SpaceId(7)).is_none(),
+        host.spaces.maximize_for_space(SpaceId(7)).is_none(),
         "the pending topology exit runs once the display inventory is readable"
     );
     let display = host.target_display().unwrap().visible_frame;
@@ -176,7 +176,7 @@ fn system_focus_can_adopt_a_window_on_another_visible_display() {
 
     host.on_tick();
 
-    assert_eq!(host.engine.current_space(), Some(SpaceId(2)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(2)));
     assert_eq!(host.focused_window_id(), Some(right));
 }
 
@@ -210,7 +210,7 @@ fn first_adoption_writes_no_geometry_and_uses_the_owner_display_frame() {
 
     host.start();
 
-    assert_eq!(host.engine.window_space(new_window), Some(SpaceId(2)));
+    assert_eq!(host.spaces.window_space(new_window), Some(SpaceId(2)));
     assert_eq!(
         world.borrow().frames[&new_window],
         target,
@@ -383,7 +383,7 @@ fn a_managed_window_visible_on_a_secondary_display_is_left_alone() {
 fn focus_display_missing_exact_id_fails_without_side_effects() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    let current_space = host.engine.current_space();
+    let current_space = host.spaces.current_space();
     let activated = world.borrow().activated.clone();
     let pointer = world.borrow().pointer;
     let writes = world.borrow().writes;
@@ -392,7 +392,7 @@ fn focus_display_missing_exact_id_fails_without_side_effects() {
         host.focus_display_target(spool_domain::DisplayTarget::Id(DisplayId("missing".into()))),
         DisplayFocusOutcome::Failed
     );
-    assert_eq!(host.engine.current_space(), current_space);
+    assert_eq!(host.spaces.current_space(), current_space);
     assert_eq!(world.borrow().activated, activated);
     assert_eq!(world.borrow().pointer, pointer);
     assert_eq!(world.borrow().writes, writes);
@@ -440,7 +440,7 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
     ));
 
     assert_eq!(outcome, spool_domain::DisplayFocusOutcome::Focused);
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(2)));
 
@@ -448,11 +448,11 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
         host.focus_display_target(spool_domain::DisplayTarget::Id(DisplayId("left".into()))),
         DisplayFocusOutcome::Focused
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(
         host.focus_display_target(spool_domain::DisplayTarget::Id(DisplayId("right".into()))),
         DisplayFocusOutcome::Focused
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
 }

@@ -28,8 +28,8 @@ fn shutdown_restore_dispatches_to_the_installed_runner() {
     park_too_large(WindowId(1), &world);
     host.start();
 
-    let managed = host.engine.managed_window_ids();
-    let parked = host.engine.parked_window_ids();
+    let managed = host.spaces.managed_window_ids();
+    let parked = host.spaces.parked_window_ids();
     assert_eq!(parked, vec![WindowId(1)]);
 
     type RestoreCalls = std::sync::Arc<std::sync::Mutex<Vec<(Vec<WindowId>, Vec<WindowId>)>>>;

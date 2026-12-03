@@ -86,18 +86,18 @@ where
     pub(crate) fn tree_payload(&self) -> serde_json::Value {
         let displays = self.desktop.displays().unwrap_or_default();
         let spaces = self
-            .engine
-            .initialized_spaces()
+            .spaces
+            .known_spaces()
             .into_iter()
             .map(|space| {
                 let owner = spool_domain::owner_display(&displays, space);
-                let tree = self.engine.tree_for_space(space);
-                let floating = self.engine.floating_layer_for_space(space);
-                let focus_owner = self.engine.focus_owner_for_space(space);
+                let tree = self.spaces.tree_for_space(space);
+                let floating = self.spaces.floating_layer_for_space(space);
+                let focus_owner = self.spaces.focus_owner_for_space(space);
                 serde_json::json!({
                     "spaceId": space.0.to_string(),
                     "displayId": owner.map(|display| display.id.0.clone()).unwrap_or_default(),
-                    "current": self.engine.current_space() == Some(space),
+                    "current": self.spaces.current_space() == Some(space),
                     "tree": tree.as_ref().and_then(|tree| tree.root()).map(|root| {
                         container_json(root, focus_owner)
                     }),
@@ -127,7 +127,7 @@ where
                 (Vec::new(), false)
             }
         };
-        let initialized_spaces = self.engine.initialized_spaces();
+        let initialized_spaces = self.spaces.known_spaces();
         let mut spaces_by_display = BTreeMap::<
             String,
             Vec<(
@@ -285,8 +285,8 @@ where
             ),
             None => (None, None, false),
         };
-        let focus_owner = self.engine.focus_owner_for_space(space);
-        let view = self.engine.view(space);
+        let focus_owner = self.spaces.focus_owner_for_space(space);
+        let view = self.spaces.view(space);
         let mut windows = Vec::new();
 
         if let Some(view) = view {
@@ -358,7 +358,7 @@ where
         let mut dump_space = spool_ipc::DumpSpace {
             id: space.0,
             current,
-            engine_current: self.engine.current_space() == Some(space),
+            engine_current: self.spaces.current_space() == Some(space),
             display_id,
             kind,
             owner_rule,

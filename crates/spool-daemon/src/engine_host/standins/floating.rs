@@ -7,8 +7,8 @@ where
     G: DiagnosticsReporting,
 {
     pub(in crate::engine_host) fn present_backdrop(&mut self) {
-        let current_space = self.engine.current_space();
-        if !self.engine.effective_tiling_enabled() {
+        let current_space = self.spaces.current_space();
+        if !self.facts.effective_tiling_enabled() {
             // A global clear is a hover-context reset too: nothing may stay
             // revealed across a pause or tiling-off (ADR-0043 §5).
             self.slot_handle_presenter.clear_context();
@@ -40,7 +40,7 @@ where
             self.backdrop.present(None, &[]);
             return;
         };
-        let Some(view) = self.engine.current_space_view() else {
+        let Some(view) = self.spaces.current_view() else {
             self.hide_slot_drag_handle(current_space);
             self.backdrop.present(None, &[]);
             return;
@@ -64,7 +64,7 @@ where
             });
         self.present_slot_drag_handle(current_space, slot_drag_handle);
 
-        let split_resize = self.engine.current_space().and_then(|space| {
+        let split_resize = self.spaces.current_space().and_then(|space| {
             if self.split_handle_drag.space_id() != Some(space) || self.space_is_maximizing(space) {
                 return None;
             }
@@ -85,7 +85,7 @@ where
             ),
             None => (None, Vec::new(), None),
         };
-        let maximized = self.engine.maximize_target();
+        let maximized = self.spaces.maximize_target();
         let candidates = BackdropCandidates {
             focus: focus_owner.tiling_window_id(),
             maximized,
@@ -180,7 +180,7 @@ where
 
     pub(in crate::engine_host) fn retain_managed_standins(&mut self) {
         let keep = self
-            .engine
+            .spaces
             .tiling_window_ids()
             .into_iter()
             .collect::<BTreeSet<_>>();
@@ -199,7 +199,7 @@ where
         let visible_tiling = visible
             .iter()
             .flat_map(|(space, _)| {
-                self.engine
+                self.spaces
                     .view(*space)
                     .map(|view| view.window_chain().window_ids())
                     .unwrap_or_default()
@@ -221,14 +221,13 @@ where
     ) -> bool {
         for window_id in window_ids {
             if self
-                .engine
+                .spaces
                 .window_space(*window_id)
                 .is_some_and(|space| space != keep)
             {
                 self.standins.dismiss(*window_id);
             }
         }
-        self.engine
-            .forget_windows_from_other_spaces(window_ids, keep)
+        self.spaces.forget_windows_in_other_spaces(window_ids, keep)
     }
 }

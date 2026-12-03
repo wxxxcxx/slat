@@ -8,8 +8,8 @@ fn scripted_insert_moves_content_to_an_exact_slot_without_changing_geometry() {
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
     writer.writes().borrow_mut().clear();
-    let profile_before = current_view(&host.engine).slot_profile().clone();
-    let slots_before = current_view(&host.engine)
+    let profile_before = current_view(&host.spaces).slot_profile().clone();
+    let slots_before = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(host.target_display().unwrap().visible_frame);
 
@@ -24,9 +24,9 @@ fn scripted_insert_moves_content_to_an_exact_slot_without_changing_geometry() {
         payload_window_ids(&host, "1"),
         vec![WindowId(3), WindowId(1), WindowId(2)]
     );
-    assert_eq!(current_view(&host.engine).slot_profile(), &profile_before);
+    assert_eq!(current_view(&host.spaces).slot_profile(), &profile_before);
     assert_eq!(
-        current_view(&host.engine)
+        current_view(&host.spaces)
             .spine_tree()
             .compute_layout(host.target_display().unwrap().visible_frame),
         slots_before
@@ -161,7 +161,7 @@ fn scripted_desktop_non_writable_window_states_leave_the_chain_without_layout_wr
             "{state} window must leave the Window Chain"
         );
         assert!(
-            !host.engine.managed_window_ids().contains(&WindowId(2)),
+            !host.spaces.managed_window_ids().contains(&WindowId(2)),
             "{state} window must leave managed targets"
         );
         assert!(
@@ -186,8 +186,8 @@ fn scripted_desktop_hidden_window_leaves_a_background_known_space() {
         let mut desktop = desktop_state.borrow_mut();
         desktop.window_spaces.insert(WindowId(2), vec![SpaceId(2)]);
     }
-    host.engine.ensure_space(SpaceId(2));
-    assert!(host.engine.insert_into_initialized_space(
+    host.spaces.ensure_space(SpaceId(2));
+    assert!(host.spaces.insert_into_space(
         SpaceId(2),
         WindowId(2),
         Rect::new(0.0, 25.0, 1440.0, 850.0),
@@ -200,7 +200,7 @@ fn scripted_desktop_hidden_window_leaves_a_background_known_space() {
 
     assert!(
         !host
-            .engine
+            .spaces
             .window_ids_for_space(SpaceId(2))
             .contains(&WindowId(2)),
         "a hidden window must leave every Known Space it belonged to"
@@ -221,8 +221,8 @@ fn scripted_desktop_closing_middle_window_reshapes_successor_with_the_slot_profi
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
     let profile = spool_domain::SlotProfile::from_ratios(vec![0.3, 0.4]).unwrap();
-    host.engine.set_slot_profile(SpaceId(1), profile.clone());
-    host.engine.set_focused_window(Some(WindowId(2)));
+    host.spaces.set_slot_profile(SpaceId(1), profile.clone());
+    host.spaces.set_focused_window(Some(WindowId(2)));
 
     desktop
         .state()
@@ -238,7 +238,7 @@ fn scripted_desktop_closing_middle_window_reshapes_successor_with_the_slot_profi
     );
     assert_eq!(host.focused_window_id(), Some(WindowId(3)));
     assert_eq!(
-        host.engine.current_space_view().unwrap().slot_profile(),
+        host.spaces.current_view().unwrap().slot_profile(),
         &profile,
         "the profile belongs to slots, not to the windows that occupy them"
     );
@@ -261,7 +261,7 @@ fn scripted_desktop_focus_falls_back_to_successor_then_predecessor() {
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
-    host.engine.set_focused_window(Some(WindowId(2)));
+    host.spaces.set_focused_window(Some(WindowId(2)));
     desktop.state().borrow_mut().windows[1].is_hidden = true;
     desktop.state().borrow_mut().windows[1].window.is_on_screen = false;
 
@@ -275,7 +275,7 @@ fn scripted_desktop_focus_falls_back_to_successor_then_predecessor() {
         payload_window_ids(&host, "1"),
         vec![WindowId(1), WindowId(2), WindowId(3)]
     );
-    host.engine.set_focused_window(Some(WindowId(3)));
+    host.spaces.set_focused_window(Some(WindowId(3)));
     desktop.state().borrow_mut().windows[2].is_hidden = true;
     desktop.state().borrow_mut().windows[2].window.is_on_screen = false;
 
@@ -303,11 +303,11 @@ fn scripted_desktop_restores_a_window_to_its_original_slot_across_known_spaces()
     }
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert_eq!(
-        host.engine.window_ids_for_space(SpaceId(1)),
+        host.spaces.window_ids_for_space(SpaceId(1)),
         vec![WindowId(1), WindowId(3)]
     );
     assert_eq!(
-        host.engine.window_ids_for_space(SpaceId(2)),
+        host.spaces.window_ids_for_space(SpaceId(2)),
         vec![WindowId(2)]
     );
 
@@ -321,7 +321,7 @@ fn scripted_desktop_restores_a_window_to_its_original_slot_across_known_spaces()
     let writes_before_return = writer.writes().borrow().len();
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
-    assert_eq!(host.engine.current_space(), Some(SpaceId(1)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(1)));
     assert_eq!(
         payload_window_ids(&host, "1"),
         vec![WindowId(1), WindowId(2), WindowId(3)]
@@ -329,7 +329,7 @@ fn scripted_desktop_restores_a_window_to_its_original_slot_across_known_spaces()
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert!(
         !host
-            .engine
+            .spaces
             .window_ids_for_space(SpaceId(2))
             .contains(&WindowId(2))
     );
@@ -392,13 +392,13 @@ fn scripted_desktop_preserves_multiple_background_slots_during_cross_space_resto
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
-    host.engine.ensure_space(SpaceId(2));
-    assert!(host.engine.insert_into_initialized_space(
+    host.spaces.ensure_space(SpaceId(2));
+    assert!(host.spaces.insert_into_space(
         SpaceId(2),
         WindowId(2),
         Rect::new(0.0, 25.0, 1440.0, 850.0),
     ));
-    assert!(host.engine.insert_into_initialized_space(
+    assert!(host.spaces.insert_into_space(
         SpaceId(2),
         WindowId(3),
         Rect::new(0.0, 25.0, 1440.0, 850.0),
@@ -412,7 +412,7 @@ fn scripted_desktop_preserves_multiple_background_slots_during_cross_space_resto
     }
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert_eq!(
-        host.engine.window_ids_for_space(SpaceId(1)),
+        host.spaces.window_ids_for_space(SpaceId(1)),
         vec![WindowId(1), WindowId(2), WindowId(3)]
     );
 

@@ -30,7 +30,7 @@ fn focus_display_activates_the_target_window_without_moving_the_space() {
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(
-        host.engine.current_space(),
+        host.spaces.current_space(),
         Some(SpaceId(8)),
         "the engine points at the Space the target display is showing"
     );
@@ -74,8 +74,8 @@ fn focus_display_on_an_empty_display_moves_only_the_pointer() {
         Point::new(1600.0, 450.0),
         "the pointer lands at the target display's visible-frame centre"
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
-    assert_eq!(host.engine.focus_owner(), FocusOwner::None);
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.focus_owner(), FocusOwner::None);
     assert_eq!(world.borrow().space_switch_requests.len(), switches_before);
 }
 
@@ -89,8 +89,8 @@ fn focus_display_fails_when_the_target_space_is_unreadable() {
     world.borrow_mut().displays = displays;
     host.start();
     world.borrow_mut().activated.clear();
-    let current_space = host.engine.current_space();
-    let focus_owner = host.engine.focus_owner();
+    let current_space = host.spaces.current_space();
+    let focus_owner = host.spaces.focus_owner();
     let pointer = world.borrow().pointer;
     let writes = world.borrow().writes;
     let switches_before = world.borrow().space_switch_requests.len();
@@ -101,8 +101,8 @@ fn focus_display_fails_when_the_target_space_is_unreadable() {
         )),
         DisplayFocusOutcome::Failed
     );
-    assert_eq!(host.engine.current_space(), current_space);
-    assert_eq!(host.engine.focus_owner(), focus_owner);
+    assert_eq!(host.spaces.current_space(), current_space);
+    assert_eq!(host.spaces.focus_owner(), focus_owner);
     assert!(world.borrow().activated.is_empty());
     assert_eq!(world.borrow().pointer, pointer);
     assert_eq!(world.borrow().writes, writes);
@@ -132,7 +132,7 @@ fn focus_display_remembered_display_wins_over_the_active_one() {
     displays[1].is_active = false;
     world.borrow_mut().displays = displays.clone();
     host.start();
-    host.engine.set_focused_window(None);
+    host.spaces.set_focused_window(None);
     host.focus_guard.focus_display_id = Some(DisplayId("right".into()));
 
     assert_eq!(
@@ -268,7 +268,7 @@ fn focus_display_on_a_fullscreen_sibling_moves_only_the_pointer() {
     world.borrow_mut().spaces = HashMap::new();
     world.borrow_mut().displays = displays_with_a_fullscreen_sibling();
     host.start();
-    let engine_space_before = host.engine.current_space();
+    let engine_space_before = host.spaces.current_space();
     let display_spaces_before = world
         .borrow()
         .displays
@@ -298,7 +298,7 @@ fn focus_display_on_a_fullscreen_sibling_moves_only_the_pointer() {
     );
     assert!(world.borrow().activated.is_empty(), "nothing is activated");
     assert_eq!(
-        host.engine.current_space(),
+        host.spaces.current_space(),
         engine_space_before,
         "the engine's current Space is not pointed at the fullscreen Space"
     );

@@ -59,10 +59,10 @@ where
                 (None, true)
             }
         };
-        let managed = self.engine.window_container_id(window_id).is_some();
+        let managed = self.spaces.window_container_id(window_id).is_some();
         let known_to_engine = managed
             || self.rule_ledgers.decisions.contains(window_id)
-            || self.engine.rule_class_override(window_id).is_some();
+            || self.spaces.rule_class_override(window_id).is_some();
         let exists = match &live {
             Some(_) => Some(true),
             // An unreadable facts read leaves existence unknown; a readable
@@ -258,7 +258,7 @@ where
         let window_display = self.rule_owner_display(
             &displays,
             Some(&spaces),
-            self.engine.window_space(window_id),
+            self.spaces.window_space(window_id),
         );
         let Some(target_display) = window_display else {
             report.outcome = "unreadable".into();
@@ -294,7 +294,7 @@ where
                 .decisions
                 .get(window_id)
                 .is_some_and(|decision| !matches!(decision, RuleDecision::Undone))
-                || self.engine.rule_class_override(window_id).is_some();
+                || self.spaces.rule_class_override(window_id).is_some();
             if has_rule_state {
                 self.clear_rule_state(window_id, &mut report);
                 self.scheduler
@@ -307,7 +307,7 @@ where
             return report;
         }
 
-        let engine_source = self.engine.window_container_id(window_id);
+        let engine_source = self.spaces.window_container_id(window_id);
         let readback =
             self.dispatch_space_move_and_readback(&[window_id], source_space, target_space);
         match readback.dispatch {
@@ -391,7 +391,7 @@ where
         let previous = self.rule_ledgers.decisions.get(window_id);
         report.cleared_decision =
             previous.is_some_and(|decision| !matches!(decision, RuleDecision::Undone));
-        report.cleared_class_override = self.engine.clear_rule_class_override(window_id).is_some();
+        report.cleared_class_override = self.spaces.clear_rule_class_override(window_id).is_some();
         self.rule_ledgers.take_move_attempt(window_id);
         self.rule_ledgers
             .decisions

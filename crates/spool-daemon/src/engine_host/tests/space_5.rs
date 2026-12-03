@@ -43,8 +43,8 @@ pub(crate) fn displays_with_an_active_display_reporting_no_current_space(
 fn tree_payload_marks_only_the_active_floating_container_when_focus_leaves_the_tree() {
     let (mut host, _, _) = host_with_state();
     host.start();
-    host.engine.add_floating_window(WindowId(77));
-    host.engine.focus_floating_window(WindowId(77));
+    host.spaces.add_floating_window(WindowId(77));
+    host.spaces.focus_floating_window(WindowId(77));
 
     let payload = host.tree_payload();
     let mut focused_tree_containers = Vec::new();
@@ -100,7 +100,7 @@ fn relative_space_switch_steps_onto_a_fullscreen_neighbour() {
         )),
         SpaceSwitchCommandOutcome::Switched
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(456)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(456)));
     assert_eq!(
         world.borrow().space_switch_requests,
         vec![(SpaceId(456), DisplayId("main".into()))],
@@ -155,8 +155,8 @@ fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_swit
         )),
         DisplayFocusOutcome::Focused
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
-    assert_eq!(host.engine.focus_owner(), FocusOwner::None);
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.focus_owner(), FocusOwner::None);
     assert_eq!(world.borrow().focused_window, Some(WindowId(1)));
     assert_eq!(world.borrow().activated, activated_before_focus);
     assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));
@@ -168,7 +168,7 @@ fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_swit
         )),
         SpaceSwitchCommandOutcome::Switched
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(9)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(9)));
     assert_eq!(world.borrow().displays[1].current_space, Some(SpaceId(9)));
 
     world.borrow_mut().pointer = Point::new(500.0, 400.0);
@@ -179,7 +179,7 @@ fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_swit
         )),
         SpaceSwitchCommandOutcome::Noop
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
 }
 
 /// §4.2 says "insert after the target focus". The generic tiling-insert path
@@ -197,20 +197,20 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
-    host.engine.ensure_space(SpaceId(8));
+    host.spaces.ensure_space(SpaceId(8));
     for id in [WindowId(3), WindowId(4), WindowId(5)] {
         world.borrow_mut().windows.push(live_window(id));
         world.borrow_mut().spaces.insert(id, vec![SpaceId(8)]);
-        assert!(host.engine.insert_into_initialized_space(
+        assert!(host.spaces.insert_into_space(
             SpaceId(8),
             id,
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
         ));
     }
-    host.engine.switch_space(SpaceId(8));
-    host.engine.set_focused_window(Some(WindowId(3)));
-    host.engine.switch_space(SpaceId(7));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.switch_space(SpaceId(8));
+    host.spaces.set_focused_window(Some(WindowId(3)));
+    host.spaces.switch_space(SpaceId(7));
+    host.spaces.set_focused_window(Some(WindowId(1)));
 
     // First entry: after the target focus (3), i.e. index 1.
     assert_eq!(
@@ -221,7 +221,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
         spool_domain::ContainerMoveOutcome::Moved
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
@@ -231,16 +231,16 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     // Move back left, which records departure slot 1 in Space 8. The moving
     // window now lives in Space 8, so the engine has to be on Space 8 with it
     // focused for the command to find it.
-    host.engine.switch_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
     assert!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids()
             .contains(&WindowId(1)),
         "the moved window is a member of Space 8's chain"
     );
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert_eq!(
         host.move_focused_container_to_display(
             spool_domain::DisplayTarget::Id(DisplayId("left".into())),
@@ -249,7 +249,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
         spool_domain::ContainerMoveOutcome::Moved
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
@@ -260,12 +260,12 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     // Re-enter with the target Space's focus now on 5. The departure-slot
     // restore wins over "insert after the current focus", because the generic
     // insert path owns that rule for every return to a Known Space.
-    host.engine.switch_space(SpaceId(8));
-    host.engine.set_focused_window(Some(WindowId(5)));
-    host.engine.switch_space(SpaceId(7));
-    host.engine.set_focused_window(Some(WindowId(1)));
+    host.spaces.switch_space(SpaceId(8));
+    host.spaces.set_focused_window(Some(WindowId(5)));
+    host.spaces.switch_space(SpaceId(7));
+    host.spaces.set_focused_window(Some(WindowId(1)));
     assert_eq!(
-        host.engine.focused_window_id(),
+        host.spaces.focused_window_id(),
         Some(WindowId(1)),
         "the engine is on the source Space with the moving window focused"
     );
@@ -277,7 +277,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
         spool_domain::ContainerMoveOutcome::Moved
     );
     assert_eq!(
-        host.engine
+        host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),

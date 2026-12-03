@@ -314,14 +314,12 @@ pub(crate) fn managed_layers(
     host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
     window_id: WindowId,
 ) -> (bool, bool) {
-    host.engine
-        .current_space_view()
-        .map_or((false, false), |view| {
-            (
-                view.window_chain().contains(window_id),
-                view.floating_layer().contains(window_id),
-            )
-        })
+    host.spaces.current_view().map_or((false, false), |view| {
+        (
+            view.window_chain().contains(window_id),
+            view.floating_layer().contains(window_id),
+        )
+    })
 }
 
 // ---- Window rules: Space and Slot actions --------------------------------

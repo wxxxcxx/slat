@@ -24,15 +24,15 @@ pub(crate) fn drift_scripted_window(
 }
 
 /// The post-command layout targets shared by the ticket-04 entry tests: the
-/// spine tree's per-window frames after the command mutated the engine state.
+/// spine tree's per-window frames after the command mutated the Known Space.
 pub(crate) fn current_layout_targets(
     host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
 ) -> BTreeMap<WindowId, Rect> {
     let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.engine)
+    let layouts = current_view(&host.spaces)
         .spine_tree()
         .compute_layout(display);
-    let tree = current_view(&host.engine).spine_tree();
+    let tree = current_view(&host.spaces).spine_tree();
     layouts
         .into_iter()
         .filter_map(|(node_id, frame)| {
@@ -49,7 +49,7 @@ pub(crate) fn current_layout_targets(
 // An EngineHost scenario needs a representative Known Space world before it can
 // exercise user-visible behaviour: specific ContainerIDs and ratios, a focused
 // Container, recorded layout facts. Production offers those only through the
-// behaviour operations on `EngineState`, so the tests below never build a world
+// behaviour operations on `KnownSpaces`, so the tests below never build a world
 // inline — they declare a `KnownSpaceWorld` and import it in one call. This
 // section is compiled only inside `#[cfg(test)] mod tests` and is unreachable
 // from production code.
@@ -119,33 +119,33 @@ impl KnownSpaceWorld {
 }
 
 /// Imports `world` in one call.
-pub(crate) fn import_world(engine: &mut EngineState, world: KnownSpaceWorld) {
+pub(crate) fn import_world(spaces: &mut KnownSpaces, world: KnownSpaceWorld) {
     if let Some(space) = world.space {
-        engine.ensure_space(space);
-        engine.switch_space(space);
+        spaces.ensure_space(space);
+        spaces.switch_space(space);
     }
     if let Some(tree) = world.tree {
-        engine.set_tree_root(Some(tree));
+        spaces.set_tree_root(Some(tree));
     }
     for focus in world.focus {
         let container = match focus {
             WorldFocus::Window(window) => {
-                current_view(engine)
+                current_view(spaces)
                     .spine_tree()
                     .find_leaf(window)
                     .expect("the imported Tree holds the window to focus")
                     .0
             }
-            WorldFocus::TreeRoot => current_view(engine)
+            WorldFocus::TreeRoot => current_view(spaces)
                 .spine_tree()
                 .root()
                 .expect("a TreeRoot world imports a Tree")
                 .id(),
         };
-        engine.set_focused_node(Some(container));
+        spaces.set_focused_node(Some(container));
     }
     if world.forget_layout_facts {
-        engine.clear_layout_memory();
+        spaces.clear_all_layout_memory();
     }
 }
 
@@ -153,9 +153,9 @@ pub(crate) fn import_world(engine: &mut EngineState, world: KnownSpaceWorld) {
 ///
 /// Every scenario below builds its world before it reads, so a missing Space is
 /// a broken fixture rather than an expected state.
-pub(crate) fn current_view(engine: &EngineState) -> KnownSpaceView<'_> {
-    engine
-        .current_space_view()
+pub(crate) fn current_view(spaces: &KnownSpaces) -> KnownSpaceView<'_> {
+    spaces
+        .current_view()
         .expect("the fixture left a Known Space active")
 }
 
@@ -165,7 +165,7 @@ pub(crate) fn current_split_handles(
     let display = host
         .target_display()
         .expect("the fixture has a target display");
-    let view = current_view(&host.engine);
+    let view = current_view(&host.spaces);
     let tree = view.spine_tree();
     spool_domain::split_handle_placements(&tree, display.visible_frame)
 }
@@ -230,7 +230,7 @@ pub(crate) fn host_with_a_window_parked_on_the_secondary_display() -> (
         .insert(WindowId(2), vec![SpaceId(9)]);
     host.start();
     assert_eq!(
-        host.engine.window_space(WindowId(2)),
+        host.spaces.window_space(WindowId(2)),
         Some(SpaceId(9)),
         "the secondary display's window is adopted into its own Known Space"
     );
@@ -238,7 +238,7 @@ pub(crate) fn host_with_a_window_parked_on_the_secondary_display() -> (
     let display = world.borrow().displays[1].visible_frame;
     let report = run_settled_pass_on_engine(&mut host, Some(SpaceId(9)), display);
     assert_eq!(report.writes, 1, "the oversized window is parked offscreen");
-    assert!(host.engine.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(WindowId(2)));
     (host, world, diagnostics)
 }
 
@@ -251,7 +251,7 @@ pub(crate) fn layout_truth_snapshot(
     Vec<WindowId>,
     Vec<WindowId>,
 ) {
-    let view = current_view(&host.engine);
+    let view = current_view(&host.spaces);
     (
         view.window_chain().window_ids(),
         view.slot_profile().ratios().to_vec(),
@@ -280,7 +280,7 @@ pub(crate) fn scripted_first_handle_point(
     host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
 ) -> Point {
     let visible = host.target_display().unwrap().visible_frame;
-    let tree = host.engine.view(SpaceId(1)).unwrap().spine_tree();
+    let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
     let handle = spool_domain::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
@@ -385,11 +385,11 @@ pub(crate) fn add_appeared_window(
 /// The frame the fast path will write for `window_id`, taken from the chain a
 /// reconcile of this window would build.
 pub(crate) fn expected_target_frame(
-    engine: &EngineState,
+    spaces: &KnownSpaces,
     window_id: WindowId,
     display: Rect,
 ) -> Rect {
-    let mut probe = engine.clone();
+    let mut probe = spaces.clone();
     probe.ensure_space(SpaceId(7));
     probe.retile(&[WindowId(1), WindowId(2), window_id], display);
     let tree = current_view(&probe).spine_tree();
@@ -452,7 +452,7 @@ pub(crate) fn host_with_dialog() -> (
 
 pub(crate) fn install_drag_tree(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>) {
     import_world(
-        &mut host.engine,
+        &mut host.spaces,
         KnownSpaceWorld::current()
             .tiled(drag_tree())
             .focused_on_window(WindowId(1))

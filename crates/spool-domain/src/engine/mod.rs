@@ -1,13 +1,11 @@
-//! The engine command entry and the engine-level facts around [`crate::KnownSpaces`].
+//! The engine-level facts and command interpreter around [`crate::KnownSpaces`].
 
-mod layout;
-mod spaces;
-mod state;
+mod facts;
 #[cfg(test)]
 mod tests;
 mod types;
 
-pub use state::EngineState;
+pub use facts::EngineFacts;
 pub use types::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult,
     MaximizeOutcome, PauseReason,

@@ -41,11 +41,19 @@ pub(crate) fn active_display_space(
 /// reading an empty projection back. Callers pass the Space the desktop actually
 /// shows ([`probe_space`]); a fixed id would only work while the desktop happens
 /// to sit on that Space.
-pub(crate) fn probe_engine(config: LayoutConfig, space: SpaceId) -> EngineState {
-    let mut engine = EngineState::new(config);
-    engine.ensure_space(space);
-    engine.switch_space(space);
-    engine
+pub(crate) struct ProbeEngine {
+    pub(crate) facts: EngineFacts,
+    pub(crate) spaces: KnownSpaces,
+}
+
+pub(crate) fn probe_engine(config: LayoutConfig, space: SpaceId) -> ProbeEngine {
+    let mut spaces = KnownSpaces::new(config);
+    spaces.ensure_space(space);
+    spaces.switch_space(space);
+    ProbeEngine {
+        facts: EngineFacts::new(),
+        spaces,
+    }
 }
 
 /// The container rect a single window would occupy in `screen_bounds`.
@@ -64,10 +72,13 @@ pub(crate) fn container_geometry_for(
         container_padding: 0.0,
         ..LayoutConfig::default()
     };
-    let mut engine = probe_engine(config, space);
-    engine.retile(&[window_id], screen_bounds);
-    engine
-        .current_space_view()
+    let mut probe = probe_engine(config, space);
+    probe
+        .facts
+        .retile(&mut probe.spaces, &[window_id], screen_bounds);
+    probe
+        .spaces
+        .current_view()
         .and_then(|view| {
             view.spine_tree()
                 .compute_layout(screen_bounds)

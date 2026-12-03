@@ -66,8 +66,8 @@ use spool_domain::{
     BackdropSurface, ContainerId, ContainerMoveOutcome, ContainerSwapOutcome,
     ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
     DisplayFocusOutcome, DisplayId, DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult,
-    EngineState, FactValue, FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner,
-    GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding, LayoutConfig,
+    EngineFacts, FactValue, FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner,
+    GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding, KnownSpaces, LayoutConfig,
     LayoutPassReport, LayoutRatioAction, LayoutWindowStatus, MaximizeLayer, MaximizeOutcome,
     PauseReason, PointerEventObserving, PointerReading, PointerWriting, ProcessId, Reach,
     ReconcileGate, ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision,
@@ -144,7 +144,8 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    engine: EngineState,
+    facts: EngineFacts,
+    spaces: KnownSpaces,
     /// The Focus Owner's display, the suppressed system focus, and the
     /// per-episode memos that keep focus diagnostics and retries bounded.
     /// [`focus::guard::FocusGuard`] owns every entry; adding focus-episode

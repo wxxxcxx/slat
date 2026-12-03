@@ -6,6 +6,8 @@ Known Space 的一致性不能由调用方通过多份可变 facade 手工维护
 
 生产读取只能得到不可变 projection，写入只能通过带 outcome 的行为操作。跨 Space 的 Container 移动在 implementation 内完成验证与原子 staging，失败时不得留下半迁移状态。`EngineState` 保留为命令入口/adapter，但不再暴露 `model()`、`model_mut()` 或 `WindowModel` 作为旁路。
 
+> Update 2026-12-03：`EngineState` 已删除。命令入口收敛为 `EngineFacts::execute(&mut KnownSpaces, EngineCommand)`（engine 级事实：tiling 开关、pause 原因、screen bounds），per-Space 状态全部直连 `KnownSpaces` 的行为 interface；上段「EngineState 保留为命令入口」一句由该形状取代，其余语义不变。
+
 ## 考虑过的方案
 
 - **只把现有字段改成 private**：否决。调用方仍会通过多个 getter/setter 拼出同一组不变量，interface 深度没有增加。

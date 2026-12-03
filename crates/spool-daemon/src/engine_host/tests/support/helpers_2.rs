@@ -4,7 +4,7 @@ pub(crate) fn install_slot_drag_tree(
     host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     windows: &[WindowId],
 ) -> spool_domain::SlotProfile {
-    let config = current_view(&host.engine).spine_tree().config;
+    let config = current_view(&host.spaces).spine_tree().config;
     let chain = spool_domain::WindowChain::from_entries(
         windows
             .iter()
@@ -18,7 +18,7 @@ pub(crate) fn install_slot_drag_tree(
     let profile = spool_domain::SlotProfile::from_ratios(vec![0.31, 0.47, 0.59]).unwrap();
     let tree = spool_domain::spine_tree(&chain, &profile, config);
     import_world(
-        &mut host.engine,
+        &mut host.spaces,
         KnownSpaceWorld::current()
             .tiled(tree.root().unwrap().clone())
             .focused_on_window(windows[0])
@@ -31,8 +31,8 @@ pub(crate) fn slot_drag_handle(
     host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
 ) -> spool_domain::SlotDragHandlePlacement {
     let display = host.target_display().unwrap();
-    let space = host.engine.current_space().unwrap();
-    let view = current_view(&host.engine);
+    let space = host.spaces.current_space().unwrap();
+    let view = current_view(&host.spaces);
     SlotDragState::handle_placement(
         space,
         &view.spine_tree(),
@@ -50,7 +50,7 @@ pub(crate) fn slot_drag_handle(
 pub(crate) fn absorb_settled_layout_echoes(
     host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
 ) {
-    let window_ids = current_view(&host.engine).spine_tree().all_window_ids();
+    let window_ids = current_view(&host.spaces).spine_tree().all_window_ids();
     for _ in 0..2 {
         for window_id in &window_ids {
             host.on_window_fact(WindowFactChange::Moved(*window_id));
@@ -72,9 +72,9 @@ pub(crate) fn run_settled_pass_on_engine(
     let facts = spool_domain::PassFacts {
         origin: spool_domain::PassOrigin::Background,
         screen_bounds,
-        offscreen_corner: host.engine.offscreen_corner(),
+        offscreen_corner: host.spaces.config().offscreen_corner,
     };
-    let Some((tree, memory)) = host.engine.layout_pass_state(space) else {
+    let Some((tree, memory)) = host.spaces.layout_pass_state(space) else {
         return spool_domain::LayoutPassReport::default();
     };
     let mut presentation = spool_domain::InstantPresentation;
@@ -134,7 +134,7 @@ pub(crate) fn host_with_stand_in_click_target_and_diagnostics(
     }
     host.start();
     import_world(
-        &mut host.engine,
+        &mut host.spaces,
         KnownSpaceWorld::current()
             .tiled(drag_tree())
             .focused_on_window(WindowId(1))
@@ -383,7 +383,7 @@ pub(crate) fn host_with_ax_focus_in_a_hidden_space() -> (
     host.start();
     // Both windows start in Space 7. Move window 2 into the known but hidden
     // Space 8 so the engine's tree for Space 8 owns it.
-    host.engine.set_focused_window(Some(WindowId(2)));
+    host.spaces.set_focused_window(Some(WindowId(2)));
     let moved =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
     assert_eq!(moved, spool_domain::ContainerMoveOutcome::Moved);
