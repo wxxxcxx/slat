@@ -226,8 +226,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let first_write_frame = places
         .iter()
         .find(|write| write.window_id == WindowId(2))
-        .map(|write| write.frame)
-        .flatten();
+        .and_then(|write| write.frame);
 
     // The second closure mid-animation: window 3 also leaves, so the fresh
     // pass direct-writes the newest layout — the running tween retargets.

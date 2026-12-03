@@ -1,5 +1,26 @@
 use super::*;
 
+/// The live frame and in-screen flight target for the first two managed
+/// windows — the seed input. The target shifts each slot origin left 60pt
+/// (the on-screen gate requires full containment).
+fn seeded_flight_frames(desktop: &ScriptedDesktop) -> Vec<(Rect, Rect)> {
+    desktop.state().borrow().windows[..2]
+        .iter()
+        .map(|live| {
+            let from = live.frame.unwrap();
+            (
+                from,
+                Rect::new(
+                    from.origin.x.max(60.0) - 60.0,
+                    from.origin.y,
+                    from.size.width,
+                    from.size.height,
+                ),
+            )
+        })
+        .collect()
+}
+
 /// A landing write refusal keeps the cover up with both diagnostics and the
 /// remembered effect untouched; the next Manual Reconcile converges with one
 /// placement and the cover leaves (ticket 04 semantics, ticket 02 path).
@@ -27,21 +48,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     // The flight's target is the window's real layout slot, so the
     // reconcile retry that converges the refused landing writes the same
     // frame the flight would have landed.
-    let display = host.target_display().unwrap().visible_frame;
-    let layouts = current_view(&host.spaces)
-        .spine_tree()
-        .compute_layout(display);
-    let tree = current_view(&host.spaces).spine_tree();
-    let to = layouts
-        .iter()
-        .find_map(|(node_id, frame)| {
-            tree.find_node(*node_id)
-                .and_then(|node| node.window_id())
-                .filter(|window| *window == WindowId(1))
-                .map(|_| *frame)
-        })
-        .expect("window 1 keeps its slot");
-    // The cover a real begin presents, at the live rect.
+    let to = current_layout_targets(&host)[&WindowId(1)];
     seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
 
     let targets = BTreeMap::from([(WindowId(1), to)]);
@@ -75,8 +82,8 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
         "the retained cover is announced, never silent: {messages:?}"
     );
 
-    // The refusal left the real window at its pre-flight live frame; drift it
-    // off the slot so the converging reconcile has a write to retry.
+    // Drift the real window off its slot: the converging reconcile then has
+    // a write to retry (the landing was refused, the cover retained).
     {
         let state_ref = desktop_state.borrow_mut();
         let mut state = state_ref;
@@ -139,11 +146,7 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    let from = {
-        let state = desktop.state();
-        let frame = state.borrow().windows[0].frame.unwrap();
-        frame
-    };
+    let from = desktop.state().borrow().windows[0].frame.unwrap();
     let to = Rect::new(
         from.origin.x.max(60.0) - 60.0,
         from.origin.y,
@@ -324,21 +327,7 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
-        .iter()
-        .map(|live| {
-            let from = live.frame.unwrap();
-            (
-                from,
-                Rect::new(
-                    from.origin.x.max(60.0) - 60.0,
-                    from.origin.y,
-                    from.size.width,
-                    from.size.height,
-                ),
-            )
-        })
-        .collect();
+    let frames = seeded_flight_frames(&desktop);
     let mut targets = BTreeMap::new();
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
@@ -425,21 +414,7 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
-        .iter()
-        .map(|live| {
-            let from = live.frame.unwrap();
-            (
-                from,
-                Rect::new(
-                    from.origin.x.max(60.0) - 60.0,
-                    from.origin.y,
-                    from.size.width,
-                    from.size.height,
-                ),
-            )
-        })
-        .collect();
+    let frames = seeded_flight_frames(&desktop);
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
         seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);

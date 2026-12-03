@@ -111,12 +111,12 @@ pub(crate) fn seed_stand_in_flight(
     to: Rect,
 ) {
     let display = host.target_display().unwrap().visible_frame;
-    let offscreen_corner = host.spaces.config().offscreen_corner;
+    let corner = host.spaces.config().offscreen_corner;
     standins.present(window_id, from, StandInContent::Snapshot(None));
     let pass = PassFacts {
         origin: PassOrigin::Command,
         screen_bounds: display,
-        offscreen_corner,
+        offscreen_corner: corner,
     };
     let limits = WindowLimits {
         min_width: Some(to.size.width + 1.0),
@@ -134,12 +134,10 @@ pub(crate) fn seed_stand_in_flight(
         from: begin_from, ..
     } = decision
     else {
-        panic!(
-            "a park-path seed always begins (window {window_id:?}): {decision:?} from={from:?} to={to:?} display={display:?}",
-        );
+        panic!("a park-path seed always begins (window {window_id:?}): {decision:?}");
     };
     // The park leg of a real begin (ADR-0021: cover, park once, fly).
-    let park_at = spool_domain::calculate_offscreen_rect(from.size, display, offscreen_corner);
+    let park_at = spool_domain::calculate_offscreen_rect(from.size, display, corner);
     writer
         .write(window_id, WriteIntent::park(park_at))
         .expect("the seed's park write is accepted");

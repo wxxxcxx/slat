@@ -1,5 +1,36 @@
 use super::*;
 
+/// Seed one park-path flight per managed window (windows 1..=2), with
+/// covers, through the real decision body — the state a running animation
+/// episode presents. Targets shift each slot origin left 60pt (the on-screen
+/// gate requires full containment).
+fn seed_two_flights(
+    host: &mut EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+    writer: &ScriptedWindowWriter,
+    standins: &mut dyn StandInPresenter,
+    desktop: &ScriptedDesktop,
+) {
+    for index in 0..2 {
+        let window_id = WindowId(index + 1);
+        let from = desktop
+            .state()
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        let to = Rect::new(
+            from.origin.x.max(60.0) - 60.0,
+            from.origin.y,
+            from.size.width,
+            from.size.height,
+        );
+        seed_stand_in_flight(host, writer, standins, window_id, from, to);
+    }
+}
+
 /// Ticket 06: when the interrupted transition's newest target cannot be
 /// written (its window left every Known Space), the animation layer restores
 /// the pre-animation frame instead and says which path it took. The cover
@@ -23,29 +54,15 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external
     // fact, so both flights are still in flight when it arrives.
-    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
-        .iter()
-        .map(|live| {
-            let from = live.frame.unwrap();
-            (
-                from,
-                Rect::new(
-                    from.origin.x.max(60.0) - 60.0,
-                    from.origin.y,
-                    from.size.width,
-                    from.size.height,
-                ),
-            )
-        })
-        .collect();
-    let mut targets = BTreeMap::new();
-    for (index, (from, to)) in frames.iter().enumerate() {
-        let window_id = WindowId(index as u32 + 1);
-        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
-        targets.insert(window_id, *to);
-    }
+    seed_two_flights(&mut host, &writer, &mut standins, &desktop);
     // The pre-animation frame is the rect the cover first showed.
-    let origin = frames[0].0;
+    let origin = standins
+        .presentations
+        .borrow()
+        .iter()
+        .find(|(window_id, _, _)| *window_id == WindowId(1))
+        .map(|(_, rect, _)| *rect)
+        .expect("the seeded cover shows the pre-flight frame");
     // The window leaves every Known Space without a per-window fact: the
     // landing has nowhere to go, so the pre-animation frame is restored.
     host.spaces
@@ -119,27 +136,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external
     // fact, so both flights are still in flight when it arrives.
-    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
-        .iter()
-        .map(|live| {
-            let from = live.frame.unwrap();
-            (
-                from,
-                Rect::new(
-                    from.origin.x.max(60.0) - 60.0,
-                    from.origin.y,
-                    from.size.width,
-                    from.size.height,
-                ),
-            )
-        })
-        .collect();
-    let mut targets = BTreeMap::new();
-    for (index, (from, to)) in frames.iter().enumerate() {
-        let window_id = WindowId(index as u32 + 1);
-        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
-        targets.insert(window_id, *to);
-    }
+    seed_two_flights(&mut host, &writer, &mut standins, &desktop);
     // Only the window whose landing is refused; the other still lands.
     writer.reject_window(WindowId(1));
     let writes_before = writer.writes().borrow().len();
@@ -241,27 +238,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external
     // fact, so both flights are still in flight when it arrives.
-    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
-        .iter()
-        .map(|live| {
-            let from = live.frame.unwrap();
-            (
-                from,
-                Rect::new(
-                    from.origin.x.max(60.0) - 60.0,
-                    from.origin.y,
-                    from.size.width,
-                    from.size.height,
-                ),
-            )
-        })
-        .collect();
-    let mut targets = BTreeMap::new();
-    for (index, (from, to)) in frames.iter().enumerate() {
-        let window_id = WindowId(index as u32 + 1);
-        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
-        targets.insert(window_id, *to);
-    }
+    seed_two_flights(&mut host, &writer, &mut standins, &desktop);
     // The window leaves every Known Space: there is no target to land on, so
     // only the pre-animation restore remains — and the writer refuses it.
     host.spaces
@@ -329,27 +306,7 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external
     // fact, so both flights are still in flight when it arrives.
-    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
-        .iter()
-        .map(|live| {
-            let from = live.frame.unwrap();
-            (
-                from,
-                Rect::new(
-                    from.origin.x.max(60.0) - 60.0,
-                    from.origin.y,
-                    from.size.width,
-                    from.size.height,
-                ),
-            )
-        })
-        .collect();
-    let mut targets = BTreeMap::new();
-    for (index, (from, to)) in frames.iter().enumerate() {
-        let window_id = WindowId(index as u32 + 1);
-        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
-        targets.insert(window_id, *to);
-    }
+    seed_two_flights(&mut host, &writer, &mut standins, &desktop);
     let writes_before = writer.writes().borrow().len();
 
     desktop.state().borrow_mut().windows.clear();
@@ -410,27 +367,7 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external
     // fact, so both flights are still in flight when it arrives.
-    let frames: Vec<(Rect, Rect)> = desktop.state().borrow().windows[..2]
-        .iter()
-        .map(|live| {
-            let from = live.frame.unwrap();
-            (
-                from,
-                Rect::new(
-                    from.origin.x.max(60.0) - 60.0,
-                    from.origin.y,
-                    from.size.width,
-                    from.size.height,
-                ),
-            )
-        })
-        .collect();
-    let mut targets = BTreeMap::new();
-    for (index, (from, to)) in frames.iter().enumerate() {
-        let window_id = WindowId(index as u32 + 1);
-        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
-        targets.insert(window_id, *to);
-    }
+    seed_two_flights(&mut host, &writer, &mut standins, &desktop);
     assert!(
         standins.presented_windows().contains(&WindowId(1)),
         "precondition: the transition cover is up"

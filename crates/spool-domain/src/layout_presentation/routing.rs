@@ -93,7 +93,8 @@ pub enum AnimationRoute {
     /// parks, the stand-in carries the motion and lands at the endpoint.
     ParkPath,
     /// Stand-in start, not accommodated: the stand-in flies to the target
-    /// and stays stand-in — no identity switch while the target is occupied.
+    /// and stays stand-in — no identity switch while the target cannot hold
+    /// the window's known limits.
     StandInFlight,
     /// Stand-in start, accommodated: the stand-in flies and the endpoint
     /// switches identity (the two-phase landing) once the size matches.
