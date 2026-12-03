@@ -7,7 +7,7 @@ use crate::{
     WindowReading, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -244,13 +244,23 @@ pub(super) fn apply_interactive_layout(
     memory: &mut LayoutMemory,
 ) -> crate::layout::LayoutPassReport {
     let preview = crate::layout::preview_interactive_layout(tree, screen_bounds, memory);
-    crate::layout::interactive::apply_interactive_preview(
+    let facts = crate::layout_presentation::PassFacts {
+        origin: crate::layout_presentation::PassOrigin::Background,
+        screen_bounds,
+        offscreen_corner: tree.config.offscreen_corner,
+    };
+    let mut presentation = InstantPresentation;
+    crate::layout::interactive::apply_interactive_preview_with_transitions(
         preview,
         writer,
         diagnostics,
         standins,
         memory,
+        &mut presentation,
+        facts,
+        &BTreeSet::new(),
     )
+    .0
 }
 
 pub(super) fn fixture(window_id: WindowId, limits: WindowLimits) -> Fixture {

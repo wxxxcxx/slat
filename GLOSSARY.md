@@ -137,6 +137,10 @@ _避免_：refresh、reconcile（两者可能保留现有 Window Chain）
 一趟布局对某个窗口要做的写入，约简成"那些写入读到的值"的集合（摆真实窗口的矩形、替身的矩形与离屏矩形、截图目标比例与最佳截图尺寸）。两个相等的 effect 产生同样的写入，所以记录相等、且实时 frame 仍在位时可以整趟跳过。
 _避免_：窗口状态、tile state（那是三态选择，effect 是它的写入投影）
 
+**Layout Commit（布局提交）**：
+一个预览条目在写入前的最终落点：Hold（保持）/ Begin（起一条转场时间线）/ Commit（写一次）/ SettleInPlace（原位安放）/ Skip（跳过）五种之一。settled 与 interactive 两个通道各自把自己的行动决策映射成它，再交给同一个落地 sink 执行——报告簿记、begin 腿、写入与 Layout Memory 记账只写一遍，通道差异只剩 CommitPolicy（拒绝是否记账、写入是否刷新 live frame）。
+_避免_：说两个 apply 入口是“两份镜像逻辑”（它们是同一落地之上的两个映射器）、往落地 sink 里加通道分支（通道差异走 CommitPolicy 或映射器，不进 sink）
+
 **Unreadable Window Facts（不可读窗口事实）**：
 `WindowReading::live_window` 返回 `Err` 的那一类事实缺失：快照还在 warming、被新写入作废，或某个应用的 AX 读取失败。它与「读到了、窗口确实不在」（`Ok(None)`）不同：前者从未被评估，布局趟次只把它记进 `LayoutPassReport.unreadable_windows` 并跳过写入，调用方必须排一次重试；后者交给成员对账处理，重试没有意义。
 _避免_：把两者都当成同一个 `WindowUnavailable` 静默跳过（命令会报成功，而几何永不落地）

@@ -197,9 +197,9 @@ fn valid_max(value: Option<f64>) -> Option<f64> {
 ///
 /// `None` means the pass agrees the window is already where it belongs, so a
 /// write issued from here would only echo. This is the same
-/// `evaluate_window_state_with_frame` plus `in_place` decision `LayoutPass`
-/// makes, exposed so a caller holding one window's freshly read facts can act
-/// on it without running the whole pass.
+/// `evaluate_window_state_with_frame` plus `in_place` decision the settled
+/// layout pass makes, exposed so a caller holding one window's freshly read
+/// facts can act on it without running the whole pass.
 ///
 /// The variants mirror the two shapes `LayoutEffect` can take for one window,
 /// so a caller can run the same cover-then-park order the pass does.

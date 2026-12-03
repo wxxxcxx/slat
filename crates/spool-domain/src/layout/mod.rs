@@ -1,5 +1,6 @@
 //! Pure three-state layout selection and the injected layout pass.
 
+mod apply;
 mod containment;
 mod effect;
 mod interactive;
@@ -25,17 +26,15 @@ pub use interactive::{
 };
 pub use maximize::{
     MaximizeExitPlacement, MaximizeLayoutContext, apply_maximize_exit_placements,
-    apply_maximize_layout, apply_window_state, maximize_target_rect,
+    apply_maximize_layout, maximize_target_rect,
 };
 pub use reconcile::LayoutMemory;
 #[cfg(test)]
 use reconcile::{CLAMPED_RETRY_LIMIT, MismatchProgress};
 pub use report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
-pub use settled::{
-    LayoutPass, apply_settled_layout_with_transitions, apply_settled_preview_with_transitions,
-};
 #[cfg(test)]
 pub use settled::{SettledDiffAction, SettledPreview, SettledPreviewEntry, preview_settled_layout};
+pub use settled::{apply_settled_layout_with_transitions, apply_settled_preview_with_transitions};
 pub use transitions::{
     FrameTransition, InterruptibleLayoutPresentation, LAYOUT_TRANSITION_ECHO_EXEMPTION,
     TransitionInterruption, TransitionKind, land_transition_window,

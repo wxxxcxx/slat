@@ -1,7 +1,5 @@
 use super::support::{apply_interactive_layout, fixture, run};
-use crate::layout::{
-    LayoutMemory, LayoutPass, TransitionKind, WindowTileState, evaluate_window_state,
-};
+use crate::layout::{LayoutMemory, TransitionKind, WindowTileState, evaluate_window_state};
 use crate::{
     ContainerTree, LayoutConfig, LayoutPadding, Rect, StandInContent, WindowId, WindowLimits,
 };
@@ -96,15 +94,7 @@ fn proxy_to_real_reports_the_instant_transition() {
         .borrow_mut()
         .limits
         .insert(id, WindowLimits::unconstrained());
-    let report = LayoutPass::new(
-        &fixture.tree,
-        fixture.screen,
-        &fixture.desktop,
-        &fixture.writer,
-        &fixture.diagnostics,
-        &mut fixture.standins,
-    )
-    .apply(&mut memory);
+    let report = run(&mut fixture, &mut memory);
 
     let to = report.layouts[&fixture.tree.all_leaves()[0].0];
     assert_eq!(report.window_results[0].transition.from, Some(previous));

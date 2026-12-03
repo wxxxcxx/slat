@@ -10,43 +10,9 @@ use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, La
 use super::transitions::{FrameTransition, TransitionKind};
 use crate::{
     DiagnosticsReporting, LayoutConfig, Rect, StandInPresenter, WindowId, WindowReading,
-    WindowWriteError, WindowWriting,
+    WindowWriting,
 };
 use std::collections::BTreeMap;
-
-/// Apply one remembered window state through the same prepare/write/finish
-/// path as a layout pass. This is used by Maximize exit for a floating
-/// target, which is not part of the Spine Tree projection.
-pub fn apply_window_state(
-    window_id: WindowId,
-    state: WindowTileState,
-    writer: &dyn WindowWriting,
-    diagnostics: &dyn DiagnosticsReporting,
-    standins: &mut dyn StandInPresenter,
-    memory: &mut LayoutMemory,
-    report: &mut LayoutPassReport,
-) -> Result<(), WindowWriteError> {
-    let effect = LayoutEffect::from_state(&state);
-    prepare_effect(window_id, effect, standins);
-    report.writes += 1;
-    report.written_windows.push(window_id);
-    let result = write_effect(
-        window_id,
-        effect,
-        WriteNote {
-            title: None,
-            kind: TransitionKind::Instant,
-        },
-        writer,
-        diagnostics,
-        report,
-    );
-    if result.is_ok() {
-        finish_effect(window_id, effect, standins);
-        memory.record_applied(window_id, effect);
-    }
-    result
-}
 
 /// One window's restored presentation for a Maximize exit.
 ///

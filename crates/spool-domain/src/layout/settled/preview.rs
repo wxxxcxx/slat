@@ -68,9 +68,9 @@ pub struct SettledPreviewEntry {
 }
 
 /// The settled path's diff: what one settled pass would do, decided in one
-/// traversal before anything is written. The landing ([`apply_settled_preview`])
-/// is the write sink; a presentation sink consumes the same entries (ADR-0041,
-/// ticket 02 onward).
+/// traversal before anything is written. The landing (`apply` module at the
+/// layout root) is the write sink; a presentation sink consumes the same
+/// entries (ADR-0041, ticket 02 onward).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettledPreview {
     pub layouts: HashMap<crate::NodeId, Rect>,
