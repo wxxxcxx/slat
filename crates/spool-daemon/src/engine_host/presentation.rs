@@ -75,6 +75,43 @@ where
         }
     }
 
+    /// Tear down every transient presentation layer after tiling turned off:
+    /// the user's Toggle, or Stage Manager enabling (which disables tiling,
+    /// ADR-0043 §5).
+    ///
+    /// Tiling-off is a global mode change, not a Space switch: clear every
+    /// layer and shape but keep the overlays resident (D3). Resuming tiling
+    /// repopulates them from the next layout pass. Pointer interactions are
+    /// cancelled first so no in-flight gesture applies an event to a layer
+    /// that is being torn down; the backdrop is emptied last so it never
+    /// shows through a layer that is still up.
+    pub(super) fn clear_tiling_presentation(&mut self) {
+        self.cancel_all_pointer_interactions();
+        self.reset_standin_controls();
+        self.slot_handle_presenter.clear_context();
+        self.interaction.clear_interaction_presentation();
+        self.standins.dismiss_all();
+        self.clear_standin_space_rebuilds();
+        self.backdrop.present(None, &[]);
+    }
+
+    /// Present the focus a command just adopted: activate the window in the
+    /// visible Space, raise floating windows when the owner is floating, and
+    /// re-present the backdrop for the new focus.
+    pub(super) fn present_adopted_focus(
+        &mut self,
+        focused_window: Option<WindowId>,
+        owner: FocusOwner,
+    ) {
+        if let Some(window_id) = focused_window {
+            self.activate_in_visible_space(window_id, ActivationSpaceOrigin::Command);
+        }
+        if owner.is_floating() {
+            self.raise_floating_windows();
+        }
+        self.present_backdrop();
+    }
+
     pub(super) fn refresh_visible_split_handles(&mut self) {
         if !self.engine.effective_tiling_enabled() {
             // Tiling-off and global pauses have no interactive handles, even

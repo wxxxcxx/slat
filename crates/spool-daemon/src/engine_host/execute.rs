@@ -136,16 +136,7 @@ where
                         }
                     }
                 }
-                self.standins.dismiss_all();
-                self.clear_standin_space_rebuilds();
-                self.backdrop.present(None, &[]);
-                self.cancel_all_pointer_interactions();
-                self.reset_standin_controls();
-                // Tiling-off is a global mode change, not a Space switch:
-                // clear every layer and shape but keep the overlays resident
-                // (D3). Resume repopulates them from the next layout pass.
-                self.slot_handle_presenter.clear_context();
-                self.interaction.clear_interaction_presentation();
+                self.clear_tiling_presentation();
             }
             EngineCommandResult::ToggledFloating { layer: Some(layer) } => {
                 if layer == spool_domain::WindowClass::Floating
@@ -158,13 +149,7 @@ where
                 }
                 self.apply_reflow_layout();
                 self.retain_managed_standins();
-                if let Some(window_id) = self.focused_window_id() {
-                    self.activate_in_visible_space(window_id, ActivationSpaceOrigin::Command);
-                }
-                if self.engine.focus_owner().is_floating() {
-                    self.raise_floating_windows();
-                }
-                self.present_backdrop();
+                self.present_adopted_focus(self.focused_window_id(), self.engine.focus_owner());
             }
             EngineCommandResult::ToggledFloating { layer: None } => {
                 self.present_backdrop();
@@ -181,13 +166,7 @@ where
                         spool_domain::FocusCommand::Floating | spool_domain::FocusCommand::Tiling
                     );
                 if apply_focus {
-                    if let Some(window_id) = focused_window {
-                        self.activate_in_visible_space(window_id, ActivationSpaceOrigin::Command);
-                    }
-                    if owner.is_floating() {
-                        self.raise_floating_windows();
-                    }
-                    self.present_backdrop();
+                    self.present_adopted_focus(focused_window, owner);
                 }
             }
             EngineCommandResult::Swapped { outcome } => {

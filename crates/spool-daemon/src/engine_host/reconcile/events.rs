@@ -231,15 +231,7 @@ where
                 self.scheduler
                     .mark_dirty(spool_domain::DirtyReason::StageManagerChanged);
                 if enabled {
-                    self.cancel_all_pointer_interactions();
-                    self.clear_standin_controls();
-                    // Stage Manager disables tiling: the reveal context dies
-                    // with it (ADR-0043 §5).
-                    self.slot_handle_presenter.clear_context();
-                    self.interaction.clear_interaction_presentation();
-                    self.standins.dismiss_all();
-                    self.clear_standin_space_rebuilds();
-                    self.backdrop.present(None, &[]);
+                    self.clear_tiling_presentation();
                 }
             }
             spool_domain::StageManagerObservation::Failed(reason) => {

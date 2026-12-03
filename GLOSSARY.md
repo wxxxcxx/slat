@@ -229,6 +229,10 @@ _避免_：窗口动画配置、平台动画开关（后者只作用于 Spool �
 **Fixed-Size Shrink Slack（固定尺寸容差）**：
 `min == max` 的轴（窗口不可能改变尺寸）额外容忍的 8pt。没有它，拖拽产生的 737.2 / 742.8 这类宽度永远落不到"能显示真实窗口"的区间里。
 
+**Clear Tiling Presentation（平铺呈现拆除）**：
+tiling 被关闭（用户 Toggle，或 Stage Manager 启用连带禁用 tiling，ADR-0043 §5）后，对全部瞬态呈现层的统一拆除：取消指针交互、清空替身控件与菜单簿记、清 Slot Drag Handle 的 hover 语境与交互呈现、隐藏替身并清空重建队列、最后清空 Backdrop。是全局模式变更，不是 Space 切换：只清各层的状态与形状，常驻窗口（**Resident Handle Window**、替身实例）保持驻留（ADR-0028），恢复 tiling 后由下一趟布局重新填充。
+_避免_：teardown all windows（常驻窗口不销毁）、presentation reset（不是重置呈现配置，是拆除 tiling 相关的瞬态层）
+
 ### 焦点与视觉（Focus）
 
 **Focus Owner（焦点归属）**：
