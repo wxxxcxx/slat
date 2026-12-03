@@ -153,10 +153,12 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     );
 }
 
-/// The ticket-04 entry tracer (insert): every changed window is covered at
-/// its live rect, parks once, advances monotonically, and lands in two legs
-/// exactly once before the covers leave — the same presentation the keyboard
-/// swap rides (ADR-0042: the decision reads the pass origin, not the entry).
+/// The ticket-04 entry tracer (insert) under the amended predicate (item
+/// #138): every changed window's target holds its own limits, so the insert
+/// direct-writes each once with animation intent — the system tweens, no
+/// stand-in appears, nothing parks — and the real windows sit at their
+/// targets the moment the pass returns (ADR-0042: the decision reads the
+/// pass origin, not the entry).
 #[test]
 fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -173,12 +175,6 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
     // Settle the startup layout so only the insert's writes are observed.
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
-    let pre_insert_frames: BTreeMap<_, _> = desktop_state
-        .borrow()
-        .windows
-        .iter()
-        .map(|live| (live.id(), live.frame.unwrap()))
-        .collect();
     writer.writes().borrow_mut().clear();
     standins.presentations.borrow_mut().clear();
 
@@ -190,44 +186,29 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
         EngineCommandResult::Inserted { outcome: Ok(_) }
     ));
 
-    // Begin: each changed window is covered at its live rect and parks once;
-    // no real target write while the timelines run.
+    // Begin: one direct write per changed window with animation intent; no
+    // park, no cover, no flight (ADR-0044 §1, 2026-12-03 Amendment).
     let writes = writer.writes().borrow().clone();
     assert!(
-        writes.iter().all(|write| write.kind.is_park()),
-        "the insert's only writes are begin parks: {writes:?}"
+        writes.iter().all(|write| write.kind.is_place()),
+        "the insert's only writes are direct places: {writes:?}"
     );
     assert!(!writes.is_empty(), "the insert changed at least one window");
-    let parks: BTreeSet<_> = writes.iter().map(|write| write.window_id).collect();
-    for (window_id, rect, _) in standins.presentations.borrow().iter() {
-        assert_eq!(
-            rect, &pre_insert_frames[window_id],
-            "the cover starts at the live rect"
-        );
-        assert!(parks.contains(window_id), "the covered window parks once");
-    }
-    assert_eq!(
-        standins.presentations.borrow().len(),
-        parks.len(),
-        "one cover per changed window"
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "no stand-in covers a fitting insert"
+    );
+    assert!(
+        host.presentation.is_idle(),
+        "the direct-write path needs no presentation state"
     );
 
-    // Land: one two-leg landing per changed window (one landing per engine
-    // boundary, ticket 04), then the covers leave.
+    // The real windows already sit at the post-insert layout targets.
     let targets = current_layout_targets(&host);
-    while !host.presentation.is_idle() {
-        host.drain_transition_completions();
-    }
-    let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
         .filter(|write| write.kind.is_place())
         .collect();
-    assert_eq!(
-        places.len(),
-        parks.len(),
-        "the landing writes each target exactly once: {writes:?}"
-    );
     for place in &places {
         assert_eq!(place.frame, Some(targets[&place.window_id]));
     }
@@ -242,10 +223,6 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
             .unwrap();
         assert_eq!(live, *target, "the real window sits at its target");
     }
-    assert!(
-        standins.presented_windows().is_empty(),
-        "the covers leave after the write lands (ADR-0021)"
-    );
 }
 
 /// The ratio shortcut (alt+0/=/- routes to `AdjustLayoutRatio`) animates its
@@ -295,18 +272,13 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
         }
     ));
 
-    // Persist happens at command time, before any timeline lands: the ratio
-    // is already in the store while the covers are still up (persist order
-    // unchanged — the profile write trails the command's apply, not the
-    // animation).
+    // Persist happens at command time, before any write lands: the ratio is
+    // already in the store (persist order unchanged — the profile write
+    // trails the command's apply, not the animation).
     assert_eq!(
         store.load().profiles[&SpaceId(1)].ratio(0),
         0.2,
         "the profile persisted at command time"
-    );
-    assert!(
-        !standins.presented_windows().is_empty(),
-        "the changed windows are covered"
     );
 
     let targets = current_layout_targets(&host);
@@ -317,31 +289,45 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
         "the ratio change moved at least one window"
     );
 
-    // The two-leg landing and withdrawal: one landing per engine boundary
-    // (ticket 04), so drain until idle.
-    while !host.presentation.is_idle() {
-        host.drain_transition_completions();
-    }
+    // The amended predicate direct-writes every changed window in the same
+    // pass — one animation-intent place each, no park, no cover, no flight
+    // (ADR-0044 §1, item #138).
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
         .filter(|write| write.kind.is_place())
         .collect();
-    assert!(!places.is_empty(), "the landing writes the targets");
+    assert!(!places.is_empty(), "the pass writes the targets");
+    assert!(
+        writes.iter().all(|write| !write.kind.is_park()),
+        "nothing parks on a fitting ratio change: {writes:?}"
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "no stand-in covers a fitting ratio change"
+    );
     for place in &places {
         assert_eq!(place.frame, Some(targets[&place.window_id]));
     }
-    assert!(
-        standins.presented_windows().is_empty(),
-        "the covers leave after the write lands"
-    );
+    for (window_id, target) in &targets {
+        let live = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == *window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        if *target != pre_ratio_frames[window_id] {
+            assert_eq!(live, *target, "the written window sits at its target");
+        }
+    }
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
-/// The whole-Space reflow (Slot Profile reset) starts every changed window's
-/// animation in the same command pass — a cover (park + flight) or a
-/// direct-write tween, no stagger — and every flight lands on the same
-/// engine boundary (spec Q4, ticket 04).
+/// The whole-Space reflow (Slot Profile reset) writes every changed window
+/// in the same command pass — one animation-intent place each, no park, no
+/// cover (the amended predicate, item #138) — no stagger.
 #[test]
 fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -355,28 +341,37 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     );
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
-    // A non-default profile before the reset, so the reset changes geometry.
-    assert!(matches!(
-        host.execute(EngineCommand::SetSlotProfileRatio {
-            slot: 0,
-            ratio: 0.2
-        }),
-        EngineCommandResult::SlotProfileEdited {
-            outcome: spool_domain::SlotProfileEditOutcome::Applied
-        }
-    ));
     let _ = host.scheduler.take_for_tick();
-    // Land the setup command's own animation before testing the reset's
-    // (one landing per engine boundary, ticket 04 — drain until idle).
     while !host.presentation.is_idle() {
         host.drain_transition_completions();
     }
-    assert!(
-        standins.presented_windows().is_empty(),
-        "the setup ratios settled before the reset"
-    );
+    // Drift one window off its slot (what a user drag leaves behind): the
+    // reset's reflow must write it back with the rest of the Space.
+    {
+        let state_ref = desktop_state.borrow_mut();
+        let mut state = state_ref;
+        let live = state
+            .windows
+            .iter_mut()
+            .find(|live| live.id() == WindowId(1))
+            .expect("window 1 exists");
+        let slot = live.frame.unwrap();
+        live.frame = Some(Rect::new(
+            slot.origin.x + 40.0,
+            slot.origin.y + 20.0,
+            slot.size.width,
+            slot.size.height,
+        ));
+    }
     writer.writes().borrow_mut().clear();
     standins.presentations.borrow_mut().clear();
+    // The pre-reset live frames: what the reset's pass must move.
+    let pre_reset_frames: BTreeMap<_, _> = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .map(|live| (live.id(), live.frame.unwrap()))
+        .collect();
 
     assert!(matches!(
         host.execute(EngineCommand::ResetSlotProfile),
@@ -385,57 +380,26 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
         }
     ));
 
-    // The reset starts one animation per changed window in the same command
-    // pass: every changed window gets a write in that pass — a park (cover
-    // + flight) or a direct-write tween, both paths, no stagger.
+    // The reset writes every changed window in the same command pass: the
+    // drifted window's write is among them (spec Q4, ticket 04, item #138).
     let targets = current_layout_targets(&host);
     let changed: BTreeSet<_> = targets
         .iter()
         .filter_map(|(window_id, target)| {
-            let live = desktop_state
-                .borrow()
-                .windows
-                .iter()
-                .find(|live| live.id() == *window_id)
-                .unwrap()
-                .frame
-                .unwrap();
-            (live != *target).then_some(*window_id)
+            (pre_reset_frames[window_id] != *target).then_some(*window_id)
         })
         .collect();
     assert!(!changed.is_empty(), "the reset changed at least one window");
-    let covered: BTreeSet<_> = standins.presented_windows().into_iter().collect();
-    assert!(
-        !covered.is_empty() && covered.is_subset(&changed),
-        "the covered windows are changed windows, in the same pass: {covered:?} vs {changed:?}"
-    );
 
-    // The flown windows land: one landing per engine boundary (ticket 04),
-    // so drain until idle. The covers leave with the landings.
-    let mut drains = 0;
-    while !host.presentation.is_idle() {
-        drains += 1;
-        assert!(drains < 20, "drain never converges (iterations: {drains})");
-        host.drain_transition_completions();
-    }
     let writes = writer.writes().borrow().clone();
     assert!(
         standins.presented_windows().is_empty(),
-        "the covers leave after the landing"
+        "no cover on a fitting reset: {:?}",
+        standins.presented_windows()
     );
-    assert_eq!(
-        host.presentation.animated_windows(),
-        BTreeSet::<spool_domain::WindowId>::new(),
-        "every flight lands"
-    );
-    let parks: BTreeSet<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_park())
-        .map(|write| write.window_id)
-        .collect();
     assert!(
-        parks.is_subset(&changed),
-        "only flown (changed) windows park: {parks:?} vs {changed:?}"
+        host.presentation.is_idle(),
+        "the direct-write path starts no flight"
     );
     let direct: BTreeSet<_> = writes
         .iter()
@@ -444,6 +408,17 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
         .collect();
     assert!(
         direct.is_superset(&changed),
-        "every changed window wrote: {direct:?} vs {changed:?}"
+        "every changed window wrote in the same pass: {direct:?} vs {changed:?}"
     );
+    for (window_id, target) in &targets {
+        let live = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == *window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        assert_eq!(live, *target, "the real window sits at its target");
+    }
 }
