@@ -116,13 +116,16 @@ pub(crate) fn seed_stand_in_flight(
         min_height: Some(to.size.height + 1.0),
         ..WindowLimits::unconstrained()
     };
-    let PresentationDecision::Begin { from: begin_from, .. } = host.presentation.decide(
+    let PresentationDecision::Begin {
+        from: begin_from, ..
+    } = host.presentation.decide(
         window_id,
         LayoutEffect::PlaceRealWindow(to),
         Some(from),
         &pass,
         limits,
-    ) else {
+    )
+    else {
         panic!("a park-path seed always begins");
     };
     host.presentation.began(&[PresentationBegin {

@@ -21,10 +21,10 @@ use spool_domain::{
     StageManagerObserving, StandIn, StandInContent, StandInControl, StandInControlCapabilities,
     StandInControlMenuPresentation, StandInControlState, StandInControlsPresentation,
     StandInPresenter, TitlePattern, TransitionKind, Window, WindowClass, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowRule, WindowScreenshot,
-    WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
-    WriteIntent, WriteKind, frame_is_visible, is_offscreen,
+    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowRule, WindowScreenshot, WindowSnapshot,
+    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent,
+    WriteKind, frame_is_visible, is_offscreen,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
