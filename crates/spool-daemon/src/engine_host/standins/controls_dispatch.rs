@@ -1,4 +1,4 @@
-use super::controls::{ControlFallback, PendingControlAction};
+use super::control_grace::{ControlFallback, PendingControlAction};
 use super::*;
 use spool_domain::{
     Reach, StandInControl, StandInControlAction, TransitionKind, WindowWriteError, WriteIntent,
@@ -76,7 +76,6 @@ where
                 fallback: None,
             },
         );
-        self.sync_control_grace();
         self.hide_standin_controls();
         self.report_control_action(
             spool_domain::DiagnosticLevel::Notice,
@@ -194,7 +193,7 @@ where
     /// pressing. A refused write has nothing to wait for, so its fallback is
     /// due on the next tick.
     pub(super) fn schedule_control_fallback(&mut self, window: WindowId, write_accepted: bool) {
-        let Some(pending) = self.controls.pending.get_mut(&window) else {
+        let Some(pending) = self.controls.pending.get(window) else {
             return;
         };
         if pending.action == StandInControlAction::Close {
@@ -205,11 +204,14 @@ where
         } else {
             Duration::ZERO
         };
-        pending.fallback = Some(ControlFallback {
-            write_accepted,
-            at: Instant::now() + delay,
-            attempted: false,
-        });
+        self.controls.pending.set_fallback(
+            window,
+            ControlFallback {
+                write_accepted,
+                at: Instant::now() + delay,
+                attempted: false,
+            },
+        );
     }
 
     pub(super) fn report_control_press(&self, window: WindowId, control: StandInControl) {

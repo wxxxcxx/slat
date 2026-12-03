@@ -18,7 +18,7 @@ impl StandInPresenter for ManagedStandIns {
             }
             other => other,
         };
-        if !self.control_grace.contains(&stand_in) {
+        if !self.control_grace.contains(stand_in) {
             self.presenter.present(stand_in, rect, effective_content);
         }
     }

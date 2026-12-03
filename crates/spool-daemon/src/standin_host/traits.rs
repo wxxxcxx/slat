@@ -1,3 +1,4 @@
+use crate::engine_host::ControlGrace;
 use spool_domain::{
     ProxyInventory, Rect, SnapshotTarget, StandInContent, StandInLanding, StandInPresenter,
     StandInWrite, WindowId,
@@ -40,9 +41,11 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn presented_windows(&self) -> Vec<WindowId> {
         Vec::new()
     }
-    /// Suppress presenting this window's stand-in while a control action is in
-    /// its grace period: the real window was just revealed above it.
-    fn set_control_grace(&mut self, _windows: &BTreeSet<WindowId>) {}
+    /// Bind the live handle to the Control Action Grace fact. Called once at
+    /// engine construction; presenters that never ask the fact keep the
+    /// default no-op. Asking the shared fact replaces the old pushed copy:
+    /// there is no sync step to forget.
+    fn bind_control_grace(&mut self, _grace: ControlGrace) {}
     /// The same suppression for windows in an active layout animation
     /// (ADR-0041, ADR-0044): a window whose stand-in is being animated by
     /// AppKit (or drifted by the legacy timeline, ticket 04 retires it) must

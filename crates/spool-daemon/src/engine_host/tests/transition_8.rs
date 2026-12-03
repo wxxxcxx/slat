@@ -144,10 +144,6 @@ pub(crate) mod native_anim_tracer {
             self.inner.presented_windows()
         }
 
-        fn set_control_grace(&mut self, windows: &BTreeSet<WindowId>) {
-            self.inner.set_control_grace(windows);
-        }
-
         fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<WindowId>) {
             self.inner.set_transition_resize_parking_suppressed(windows);
         }

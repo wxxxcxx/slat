@@ -1,5 +1,6 @@
 use super::managed::ManagedStandIns;
 use super::traits::EngineStandIns;
+use crate::engine_host::ControlGrace;
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use spool_domain::{
     DiagnosticEvent, ProxyInventory, Rect, SnapshotTarget, StandInContent, StandInLanding,
@@ -19,7 +20,6 @@ impl EngineStandIns for ManagedStandIns {
         self.active_worker_targets.clear();
         self.visible_windows.clear();
         self.last_screenshots.clear();
-        self.control_grace.clear();
         self.transition_resize_parking_suppressed.clear();
     }
 
@@ -65,7 +65,7 @@ impl EngineStandIns for ManagedStandIns {
                     );
                     continue;
                 }
-                let completion = if self.control_grace.contains(&window_id) {
+                let completion = if self.control_grace.contains(window_id) {
                     // A control action owns this window's frame until its
                     // grace period ends; parking it would undo a reveal. The
                     // request stays open: the worker keeps the old ratio and
@@ -144,7 +144,6 @@ impl EngineStandIns for ManagedStandIns {
         self.active_worker_targets.clear();
         self.visible_windows.clear();
         self.last_screenshots.clear();
-        self.control_grace.clear();
         self.transition_resize_parking_suppressed.clear();
     }
 
@@ -224,8 +223,8 @@ impl EngineStandIns for ManagedStandIns {
         self.presented_rects.keys().copied().collect()
     }
 
-    fn set_control_grace(&mut self, windows: &BTreeSet<WindowId>) {
-        self.control_grace = windows.clone();
+    fn bind_control_grace(&mut self, grace: ControlGrace) {
+        self.control_grace = grace;
     }
 
     fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<WindowId>) {

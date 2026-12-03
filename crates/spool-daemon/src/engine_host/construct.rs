@@ -52,7 +52,7 @@ where
                 BTreeMap::new(),
             ));
         }
-        Self {
+        let mut host = Self {
             engine: EngineState::with_slot_profiles(config, loaded.profiles),
             focus_guard: FocusGuard::default(),
             window_limits_availability_reported: false,
@@ -107,7 +107,12 @@ where
             ),
             window_frame_animation,
             rule_ledgers: RuleLedgers::new(),
-        }
+        };
+        // Share the Control Action Grace fact with the stand-in presentation
+        // side: one construction-time handle bind, no pushed copy, no sync.
+        let control_grace = host.controls.control_grace();
+        host.standins.bind_control_grace(control_grace);
+        host
     }
 
     /// Shares the daemon's Space-switch override slot with this host so a

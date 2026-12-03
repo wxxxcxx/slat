@@ -199,7 +199,7 @@ fn an_unconfirmed_action_clears_on_timeout_and_is_diagnosed() {
 
 #[test]
 fn an_unconfirmed_minimize_clears_on_timeout_and_is_diagnosed_as_a_notice() {
-    let (mut host, world, standins, diagnostics) = control_host();
+    let (mut host, world, _standins, diagnostics) = control_host();
     host.refresh_standin_control_capabilities();
     host.update_standin_control_hover(minimize_control_center());
     assert!(host.begin_standin_control_press(minimize_control_center()));
@@ -209,7 +209,7 @@ fn an_unconfirmed_minimize_clears_on_timeout_and_is_diagnosed_as_a_notice() {
     host.expire_standin_control_actions();
 
     assert!(!host.controls_are_pending_for(WindowId(1)));
-    assert!(standins.control_grace.borrow().is_empty());
+    assert!(host.control_grace().is_empty());
     assert!(
         diagnostics.0.borrow().iter().any(|event| {
             event.message == "standin control action"

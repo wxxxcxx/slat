@@ -203,7 +203,7 @@ fn clicking_the_minimize_control_minimizes_without_moving_the_real_window() {
         "no frame write may accompany the minimize"
     );
     assert!(
-        standins.control_grace.borrow().contains(&WindowId(1)),
+        host.control_grace().contains(WindowId(1)),
         "the action holds layout writes for its window"
     );
     assert_eq!(

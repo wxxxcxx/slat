@@ -39,7 +39,6 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) control_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
     pub(crate) control_presentations: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
     pub(crate) control_menus: Rc<RefCell<Vec<RecordedControlMenu>>>,
-    pub(crate) control_grace: Rc<RefCell<BTreeSet<WindowId>>>,
     /// Every `set_transition_resize_parking_suppressed` call, in order: the
     /// transition timeline arms it while windows animate and restores it when
     /// they finish (ticket 02).
@@ -180,9 +179,6 @@ impl EngineStandIns for RecordingEngineStandIns {
     }
     fn presented_windows(&self) -> Vec<WindowId> {
         self.presented.borrow().keys().copied().collect()
-    }
-    fn set_control_grace(&mut self, windows: &BTreeSet<WindowId>) {
-        *self.control_grace.borrow_mut() = windows.clone();
     }
     fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<WindowId>) {
         self.transition_resize_parking_suppressed

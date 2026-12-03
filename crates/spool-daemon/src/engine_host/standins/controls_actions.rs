@@ -46,17 +46,7 @@ where
         self.controls
             .stale_capabilities
             .retain(|window| presented_set.contains(window));
-        let stale_pending = self
-            .controls
-            .pending
-            .keys()
-            .copied()
-            .filter(|window| !presented_set.contains(window))
-            .collect::<Vec<_>>();
-        for window in stale_pending {
-            self.controls.pending.remove(&window);
-        }
-        self.sync_control_grace();
+        self.controls.pending.retain_presented(&presented_set);
         self.controls
             .reported_read_failures
             .retain(|window| presented_set.contains(window));
@@ -136,7 +126,7 @@ where
                     && self
                         .controls
                         .pending
-                        .get(&window)
+                        .get(window)
                         .is_some_and(|pending| pending.action == StandInControlAction::Fullscreen)
                 {
                     self.clear_control_grace(window);
@@ -218,7 +208,7 @@ where
         {
             self.hide_standin_controls();
         }
-        let Some(pending) = self.controls.pending.get(&window).copied() else {
+        let Some(pending) = self.controls.pending.get(window) else {
             return;
         };
         let confirmed = match pending.action {
@@ -242,9 +232,7 @@ where
         window: WindowId,
         deadline: Instant,
     ) {
-        if let Some(pending) = self.controls.pending.get_mut(&window) {
-            pending.deadline = deadline;
-        }
+        self.controls.pending.set_deadline(window, deadline);
     }
 
     /// Pin the fallback deadline of a pending action so a test can reach the
@@ -255,14 +243,7 @@ where
         window: WindowId,
         at: Instant,
     ) {
-        if let Some(fallback) = self
-            .controls
-            .pending
-            .get_mut(&window)
-            .and_then(|pending| pending.fallback.as_mut())
-        {
-            fallback.at = at;
-        }
+        self.controls.pending.set_fallback_deadline(window, at);
     }
 
     /// Confirm writes whose fact has not arrived yet, and press the title-bar
@@ -275,19 +256,7 @@ where
     /// write has nothing to confirm and presses on its next tick.
     pub(in crate::engine_host) fn confirm_pending_control_actions(&mut self) {
         let now = Instant::now();
-        let due = self
-            .controls
-            .pending
-            .iter()
-            .filter_map(|(window, pending)| {
-                let fallback = pending.fallback?;
-                (!fallback.attempted && now >= fallback.at).then_some((
-                    *window,
-                    pending.action,
-                    fallback,
-                ))
-            })
-            .collect::<Vec<_>>();
+        let due = self.controls.pending.due_fallbacks(now);
         for (window, action, fallback) in due {
             let control = action.control();
             if fallback.write_accepted {
@@ -332,14 +301,7 @@ where
                 ),
                 Err(error) => self.report_control_write_error(window, control, "press", &error),
             }
-            if let Some(fallback) = self
-                .controls
-                .pending
-                .get_mut(&window)
-                .and_then(|pending| pending.fallback.as_mut())
-            {
-                fallback.attempted = true;
-            }
+            self.controls.pending.mark_fallback_attempted(window);
         }
     }
 
@@ -347,16 +309,10 @@ where
     /// loop; this is not an extra timer, it rides the existing tick.
     pub(in crate::engine_host) fn expire_standin_control_actions(&mut self) {
         let now = Instant::now();
-        let expired = self
-            .controls
-            .pending
-            .iter()
-            .filter(|(_, pending)| now >= pending.deadline)
-            .map(|(window, pending)| (*window, pending.action))
-            .collect::<Vec<_>>();
+        let expired = self.controls.pending.expired(now);
         let expired_any = !expired.is_empty();
         for (window, action) in expired {
-            self.controls.pending.remove(&window);
+            self.controls.pending.remove(window);
             let level = match action {
                 StandInControlAction::Fullscreen => spool_domain::DiagnosticLevel::Error,
                 StandInControlAction::Close | StandInControlAction::Minimize => {
@@ -373,7 +329,6 @@ where
             );
         }
         if expired_any {
-            self.sync_control_grace();
             self.scheduler.mark_dirty(DirtyReason::ControlActionGrace);
         }
     }
@@ -382,37 +337,22 @@ where
     /// left the layout means the move into its FullscreenApp Space landed.
     pub(in crate::engine_host) fn confirm_fullscreen_grace_after_space_change(&mut self) {
         let layout = self.engine.tiling_window_ids();
-        let confirmed = self
-            .controls
-            .pending
-            .iter()
-            .filter(|(window, pending)| {
-                pending.action == StandInControlAction::Fullscreen && !layout.contains(window)
-            })
-            .map(|(window, _)| *window)
-            .collect::<Vec<_>>();
+        let confirmed = self.controls.pending.fullscreen_windows_not_in(&layout);
         for window in confirmed {
             self.clear_control_grace(window);
         }
     }
 
     fn clear_control_grace(&mut self, window: WindowId) {
-        if self.controls.pending.remove(&window).is_some() {
-            self.sync_control_grace();
+        if self.controls.pending.remove(window).is_some() {
             self.scheduler.mark_dirty(DirtyReason::ControlActionGrace);
         }
     }
 
-    /// Publish the grace set to the stand-in host so it stops ordering the
-    /// cover in front of the real window that reveal just raised.
-    pub(in crate::engine_host) fn sync_control_grace(&mut self) {
-        let windows = self
-            .controls
-            .pending
-            .keys()
-            .copied()
-            .collect::<BTreeSet<_>>();
-        self.standins.set_control_grace(&windows);
+    /// The live handle to the Control Action Grace fact. The stand-in host
+    /// and the writers share this same map; there is no pushed copy.
+    pub(in crate::engine_host) fn control_grace(&self) -> ControlGrace {
+        self.controls.pending.clone()
     }
 }
 

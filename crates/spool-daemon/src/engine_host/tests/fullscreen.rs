@@ -61,7 +61,7 @@ fn a_display_showing_a_fullscreen_space_refuses_the_move_without_side_effects() 
 
 #[test]
 fn an_unconfirmed_fullscreen_clears_on_timeout_and_is_an_error() {
-    let (mut host, _world, standins, diagnostics) = control_host();
+    let (mut host, _world, _standins, diagnostics) = control_host();
     host.refresh_standin_control_capabilities();
     host.update_standin_control_hover(fullscreen_control_center());
     assert!(host.begin_standin_control_press(fullscreen_control_center()));
@@ -71,7 +71,7 @@ fn an_unconfirmed_fullscreen_clears_on_timeout_and_is_an_error() {
     host.expire_standin_control_actions();
 
     assert!(!host.controls_are_pending_for(WindowId(1)));
-    assert!(standins.control_grace.borrow().is_empty());
+    assert!(host.control_grace().is_empty());
     assert!(
         diagnostics.0.borrow().iter().any(|event| {
             event.message == "standin control action"
@@ -85,7 +85,7 @@ fn an_unconfirmed_fullscreen_clears_on_timeout_and_is_an_error() {
 
 #[test]
 fn the_is_full_screen_fact_confirms_and_clears_the_grace() {
-    let (mut host, world, standins, _diagnostics) = control_host();
+    let (mut host, world, _standins, _diagnostics) = control_host();
     host.refresh_standin_control_capabilities();
     host.update_standin_control_hover(fullscreen_control_center());
     assert!(host.begin_standin_control_press(fullscreen_control_center()));
@@ -111,7 +111,7 @@ fn the_is_full_screen_fact_confirms_and_clears_the_grace() {
         !host.controls_are_pending_for(WindowId(1)),
         "is_full_screen is the fullscreen confirmation"
     );
-    assert!(standins.control_grace.borrow().is_empty());
+    assert!(host.control_grace().is_empty());
 }
 
 #[test]

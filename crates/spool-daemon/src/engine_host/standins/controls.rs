@@ -6,12 +6,14 @@
 //! capabilities are probed at engine-loop boundaries and cached per window.
 
 use spool_domain::{
-    StandInControl, StandInControlAction, StandInControlCapabilities, StandInControlMenuAction,
-    StandInControlMenuItem, StandInControlMenuLayout, StandInControlsPresentationSpec, WindowId,
-    WindowWriteError, WindowWriting, WriteIntent, WriteKind,
+    StandInControl, StandInControlCapabilities, StandInControlMenuAction, StandInControlMenuItem,
+    StandInControlMenuLayout, StandInControlsPresentationSpec, WindowId, WindowWriteError,
+    WindowWriting, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+
+use super::control_grace::ControlGrace;
 
 /// One control action may touch its window for this long before the next
 /// reconcile may lay that window out again. Facts normally clear the grace much
@@ -21,29 +23,6 @@ use std::time::{Duration, Instant};
 pub(in crate::engine_host) struct PressedControl {
     pub(super) window: WindowId,
     pub(super) control: StandInControl,
-}
-
-/// The engine-side confirmation of one control write and, when needed, its
-/// bounded button fallback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::engine_host) struct ControlFallback {
-    /// Whether the attribute write was accepted. A refused write presses the
-    /// button without waiting for a fact.
-    pub(in crate::engine_host) write_accepted: bool,
-    /// The first engine-loop tick at or after this instant may confirm and
-    /// press.
-    pub(in crate::engine_host) at: Instant,
-    /// The button fallback already ran; it runs at most once.
-    pub(in crate::engine_host) attempted: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::engine_host) struct PendingControlAction {
-    pub(super) action: StandInControlAction,
-    pub(super) deadline: Instant,
-    /// `None` for actions with no button fallback (close). Set right after the
-    /// write so the fallback knows whether the write was accepted.
-    pub(super) fallback: Option<ControlFallback>,
 }
 
 /// How many Accessibility capability reads one reconcile boundary may take.
@@ -80,7 +59,10 @@ pub(in crate::engine_host) struct StandInControlsState {
     /// boundary (a window fact arrived, or the Space/display inventory
     /// changed). The last known value stays drawable until that read lands.
     pub(super) stale_capabilities: BTreeSet<WindowId>,
-    pub(super) pending: BTreeMap<WindowId, PendingControlAction>,
+    /// The Control Action Grace fact: which window may still be touched by
+    /// its control action. Shared by handle with the stand-in host and the
+    /// writers; this state is the sole owner.
+    pub(super) pending: ControlGrace,
     pub(super) menu: Option<OpenControlMenu>,
     /// The green control the pointer has been resting on, and since when. The
     /// engine loop's boundary check turns this into an open menu; there is no
@@ -114,7 +96,7 @@ impl StandInControlsState {
             pressed: None,
             capabilities: BTreeMap::new(),
             stale_capabilities: BTreeSet::new(),
-            pending: BTreeMap::new(),
+            pending: ControlGrace::empty(),
             menu: None,
             menu_hover_since: None,
             menu_open_delay: Duration::from_secs_f64(spec.menu_open_delay_seconds.max(0.0)),
@@ -144,12 +126,14 @@ impl StandInControlsState {
         self.pressed
     }
 
-    pub(in crate::engine_host) fn pending(&self) -> &BTreeMap<WindowId, PendingControlAction> {
-        &self.pending
+    pub(in crate::engine_host) fn is_pending(&self, window: WindowId) -> bool {
+        self.pending.contains(window)
     }
 
-    pub(in crate::engine_host) fn is_pending(&self, window: WindowId) -> bool {
-        self.pending.contains_key(&window)
+    /// The live handle to the Control Action Grace fact, for the one
+    /// construction-time bind to the stand-in host.
+    pub(in crate::engine_host) fn control_grace(&self) -> ControlGrace {
+        self.pending.clone()
     }
 
     pub(in crate::engine_host) fn capabilities(
@@ -220,14 +204,11 @@ pub(super) fn menu_item_is_enabled(
 /// grace period. Every other window keeps its normal settled/interactive path.
 pub(in crate::engine_host) struct ControlGraceWriter<'a, W> {
     inner: &'a W,
-    pending: &'a BTreeMap<WindowId, PendingControlAction>,
+    pending: ControlGrace,
 }
 
 impl<'a, W> ControlGraceWriter<'a, W> {
-    pub(in crate::engine_host) fn new(
-        inner: &'a W,
-        pending: &'a BTreeMap<WindowId, PendingControlAction>,
-    ) -> Self {
+    pub(in crate::engine_host) fn new(inner: &'a W, pending: ControlGrace) -> Self {
         Self { inner, pending }
     }
 }
@@ -242,7 +223,7 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
         if matches!(
             intent.kind,
             WriteKind::Park { .. } | WriteKind::Place { .. }
-        ) && self.pending.contains_key(&window_id)
+        ) && self.pending.contains(window_id)
         {
             return Ok(());
         }
@@ -275,7 +256,8 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
 }
 #[cfg(test)]
 mod tests {
-    use super::{ControlGraceWriter, PendingControlAction};
+    use super::super::control_grace::{ControlGrace, PendingControlAction};
+    use super::ControlGraceWriter;
     use spool_domain::{
         Rect, StandInControlAction, TransitionKind, WindowId, WindowWriteError, WindowWriting,
         WriteIntent, WriteKind,
@@ -324,15 +306,16 @@ mod tests {
     #[test]
     pub(super) fn the_grace_wrapper_drops_layout_writes_for_its_window_only() {
         let writer = RecordingWriter::default();
-        let pending = std::collections::BTreeMap::from([(
+        let pending = ControlGrace::empty();
+        pending.insert(
             WindowId(1),
             PendingControlAction {
                 action: StandInControlAction::Close,
                 deadline: Instant::now() + Duration::from_secs(1),
                 fallback: None,
             },
-        )]);
-        let grace = ControlGraceWriter::new(&writer, &pending);
+        );
+        let grace = ControlGraceWriter::new(&writer, pending);
         let frame = Rect::new(0.0, 0.0, 10.0, 10.0);
         let place = |clamping| WriteIntent {
             frame,

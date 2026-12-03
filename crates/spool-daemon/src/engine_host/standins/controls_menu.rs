@@ -296,6 +296,5 @@ where
         self.controls.capabilities.clear();
         self.controls.stale_capabilities.clear();
         self.controls.pending.clear();
-        self.sync_control_grace();
     }
 }

@@ -367,7 +367,7 @@ fn clicking_the_green_control_enters_fullscreen_once_after_revealing_the_window(
     assert_eq!(world.borrow().activated, vec![WindowId(1)]);
     assert_eq!(world.borrow().interactive_writes, 1);
     assert!(
-        standins.control_grace.borrow().contains(&WindowId(1)),
+        host.control_grace().contains(WindowId(1)),
         "the action holds layout writes for its window"
     );
     assert!(

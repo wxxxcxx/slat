@@ -147,8 +147,8 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
         "the Minimized fact ends the grace period"
     );
     assert!(
-        standins.control_grace.borrow().is_empty(),
-        "the published grace set is cleared too"
+        host.control_grace().is_empty(),
+        "the grace fact is cleared too"
     );
 
     host.sync_windows(spool_domain::PassOrigin::Background);

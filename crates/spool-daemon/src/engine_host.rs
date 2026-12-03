@@ -50,6 +50,7 @@ pub(crate) use execute::DirectionalHotkeyOutcome;
 use maximize::{MaximizeExitAttempt, MaximizeExitTriggers};
 use rules::RuleLedgers;
 use space::RuleMoveCommit;
+pub(crate) use standins::ControlGrace;
 use standins::StandInControlsState;
 use standins::StandInSpaceReconciler;
 use writers::{EngineDesktop, GracefulRestoreRunner, InteractiveWindowWriter, ParkedLandingWriter};

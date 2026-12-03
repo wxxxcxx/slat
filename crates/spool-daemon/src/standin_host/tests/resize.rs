@@ -2,6 +2,7 @@ use super::super::{EngineStandIns, ManagedStandIns};
 use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, screenshot,
 };
+use crate::engine_host::ControlGrace;
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use spool_domain::{
     DiagnosticLevel, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
@@ -70,6 +71,8 @@ fn a_resize_request_during_a_control_actions_grace_is_deferred_and_retried_after
         Box::new(runtime.clone()),
         Box::new(writer),
     );
+    let grace = ControlGrace::empty();
+    managed.bind_control_grace(grace.clone());
     let window_id = WindowId(59);
     managed.register_snapshot(
         window_id,
@@ -79,7 +82,7 @@ fn a_resize_request_during_a_control_actions_grace_is_deferred_and_retried_after
         },
     );
     let generation = managed.generation_for(window_id).unwrap();
-    managed.set_control_grace(&BTreeSet::from([window_id]));
+    grace.test_seed(window_id);
     let frame = Rect::new(1919.0, 1079.0, 800.0, 400.0);
     let request = SnapshotWorkerEvent::ResizeRequest {
         window_id,
@@ -100,7 +103,7 @@ fn a_resize_request_during_a_control_actions_grace_is_deferred_and_retried_after
         "the skipped resize is reported as deferred, never as completed"
     );
 
-    managed.set_control_grace(&BTreeSet::new());
+    grace.test_clear();
     runtime.borrow().events.borrow_mut().push(request);
     managed.drain_events();
 
@@ -292,6 +295,8 @@ fn a_deferred_resize_never_wakes_a_dismissed_standin() {
         Box::new(runtime.clone()),
         Box::new(writer),
     );
+    let grace = ControlGrace::empty();
+    managed.bind_control_grace(grace.clone());
     let window_id = WindowId(59);
     managed.present(
         window_id,
@@ -306,7 +311,7 @@ fn a_deferred_resize_never_wakes_a_dismissed_standin() {
         },
     );
     let generation = managed.generation_for(window_id).unwrap();
-    managed.set_control_grace(&BTreeSet::from([window_id]));
+    grace.test_seed(window_id);
     let request = SnapshotWorkerEvent::ResizeRequest {
         window_id,
         generation,

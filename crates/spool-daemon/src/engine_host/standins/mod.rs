@@ -4,6 +4,7 @@
 
 use super::*;
 
+mod control_grace;
 mod controls;
 mod controls_actions;
 mod controls_dispatch;
@@ -14,6 +15,7 @@ mod session_poll;
 mod space;
 mod space_rebuild;
 
+pub(crate) use control_grace::ControlGrace;
 pub(super) use controls::{ControlGraceWriter, StandInControlsState};
 pub(in crate::engine_host) use session_poll::SessionPoll;
 pub(crate) use space::StandInSpaceReconciler;

@@ -1,4 +1,5 @@
 use super::runtime::SnapshotRuntime;
+use crate::engine_host::ControlGrace;
 use spool_domain::{
     DiagnosticsReporting, DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn, StandInPresenter,
     WindowId, WindowReading, WindowWriting,
@@ -22,8 +23,9 @@ pub(crate) struct ManagedStandIns {
     pub(super) next_generation: u64,
     /// Windows whose stand-in must not order front while a control action's
     /// grace period is open. Their rects and screenshots are still tracked so
-    /// the cover reappears unchanged if the action fails.
-    pub(super) control_grace: BTreeSet<WindowId>,
+    /// the cover reappears unchanged if the action fails. A live handle into
+    /// the engine's own fact: asking it replaces the old pushed copy.
+    pub(super) control_grace: ControlGrace,
     /// The same suppression for windows a layout transition animates
     /// (ADR-0041): the timeline's per-tick drift must not park the parked
     /// real window mid-animation. A separate owner from the drag set.
@@ -55,7 +57,7 @@ impl ManagedStandIns {
             visible_windows: BTreeSet::new(),
             last_screenshots: BTreeMap::new(),
             next_generation: 0,
-            control_grace: BTreeSet::new(),
+            control_grace: ControlGrace::empty(),
             transition_resize_parking_suppressed: BTreeSet::new(),
             diagnostics,
         }
@@ -76,7 +78,6 @@ impl ManagedStandIns {
         self.unregister_snapshot(stand_in);
         self.last_screenshots.remove(&stand_in);
         self.visible_windows.remove(&stand_in);
-        self.control_grace.remove(&stand_in);
         self.presented_rects.remove(&stand_in).is_some()
     }
 
