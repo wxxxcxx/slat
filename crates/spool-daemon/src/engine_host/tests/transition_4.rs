@@ -45,9 +45,6 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
             .unwrap()
             .frame
             .unwrap();
-        standins
-            .inner
-            .present(*window_id, from, StandInContent::Snapshot(None));
         seed_stand_in_flight(&mut host, &writer, &mut standins, *window_id, from, *slot);
     }
     let presentations_at_retarget = standins.inner.presentations.borrow().len();

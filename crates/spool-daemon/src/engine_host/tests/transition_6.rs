@@ -41,9 +41,6 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
         .collect();
     for (index, (from, to)) in initial.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
-        standins
-            .inner
-            .present(window_id, *from, StandInContent::Snapshot(None));
         seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
     }
 
