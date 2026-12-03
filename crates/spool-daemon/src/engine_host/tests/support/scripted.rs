@@ -92,6 +92,47 @@ pub(crate) fn pinned_transition_mechanism_config() -> LayoutConfig {
     }
 }
 
+/// Seed one park-path flight through the real presentation decision. The
+/// handed limits violate the accommodation predicate at `to` (ADR-0044 §1,
+/// 2026-12-03 Amendment), so the same `decide` body a layout pass runs
+/// hands the window to a park-path begin, the begin registers the flight,
+/// and the engine host flies it — the genuine mid-flight state, reached
+/// through the production seam. Only a layout pass presents covers, so a
+/// seeded flight carries none; tests that need the cover present it on the
+/// recording stand-ins themselves.
+pub(crate) fn seed_stand_in_flight(
+    host: &mut EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+    window_id: WindowId,
+    from: Rect,
+    to: Rect,
+) {
+    let pass = PassFacts {
+        origin: PassOrigin::Command,
+        screen_bounds: Rect::new(0.0, 0.0, 10_000.0, 10_000.0),
+        offscreen_corner: OffscreenCorner::BottomRight,
+    };
+    let limits = WindowLimits {
+        min_width: Some(to.size.width + 1.0),
+        min_height: Some(to.size.height + 1.0),
+        ..WindowLimits::unconstrained()
+    };
+    let PresentationDecision::Begin { from: begin_from, .. } = host.presentation.decide(
+        window_id,
+        LayoutEffect::PlaceRealWindow(to),
+        Some(from),
+        &pass,
+        limits,
+    ) else {
+        panic!("a park-path seed always begins");
+    };
+    host.presentation.began(&[PresentationBegin {
+        window_id,
+        from: begin_from,
+        to,
+    }]);
+    host.fly_pending_stand_in_flights();
+}
+
 pub(crate) fn host_with_scripted_config(
     scenario: ScriptedScenario,
     config: LayoutConfig,
