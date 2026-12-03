@@ -325,9 +325,7 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
     let constrained_frame = writer.writes().borrow()[writes_before..]
         .iter()
         .rev()
-        .find(|write| {
-            write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Place
-        })
+        .find(|write| write.window_id == WindowId(1) && write.kind.is_place())
         .and_then(|write| write.frame)
         .expect("minimum-constrained layout places the real window");
     assert!((constrained_frame.size.width - 350.0).abs() < 1e-9);

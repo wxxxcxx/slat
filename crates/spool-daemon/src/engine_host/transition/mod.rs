@@ -16,8 +16,8 @@ use spool_domain::{
     AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel, DisplayInfo,
     FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
     LayoutPresentation, LayoutWindowStatus, NativeAnim, PassFacts, PresentFrames,
-    PresentationBegin, PresentationDecision, Rect, SpaceId, StandInFlight, TransitionInterruption,
-    TransitionKind, WindowId, WindowWriting,
+    PresentationBegin, PresentationDecision, Reach, Rect, SpaceId, StandInFlight,
+    TransitionInterruption, TransitionKind, WindowId, WindowWriting, WriteIntent, WriteKind,
 };
 
 mod host;

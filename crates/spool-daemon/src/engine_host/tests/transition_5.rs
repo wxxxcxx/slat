@@ -49,7 +49,7 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -59,9 +59,7 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
     assert_eq!(places[0].window_id, WindowId(2));
     assert_eq!(places[0].frame, Some(target));
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        writes.iter().all(|write| !write.kind.is_park()),
         "the refill is the direct-write path: nothing parks"
     );
     assert!(
@@ -144,7 +142,7 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -154,9 +152,7 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
     assert_eq!(places[0].window_id, WindowId(3));
     assert_eq!(places[0].frame, Some(target));
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        writes.iter().all(|write| !write.kind.is_park()),
         "the refill is the direct-write path: nothing parks"
     );
     assert!(
@@ -212,7 +208,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -258,7 +254,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(places.len(), 1, "the fresh pass writes once: {writes:?}");
     assert_eq!(places[0].window_id, WindowId(2));
@@ -272,9 +268,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         "the fresh write carries the post-second-closure layout (latest-wins)"
     );
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        writes.iter().all(|write| !write.kind.is_park()),
         "nothing parks on the survivor's refill"
     );
     assert!(
@@ -389,9 +383,11 @@ fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
         "the rescue re-anchored the park frame"
     );
     assert!(
-        writer.writes().borrow().iter().any(|write| {
-            write.window_id == WindowId(2) && write.kind == spool_testkit::ScriptedWriteKind::Place
-        }),
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|write| { write.window_id == WindowId(2) && write.kind.is_place() }),
         "the rescue writes directly, never through a timeline: {:?}",
         writer.writes().borrow()
     );

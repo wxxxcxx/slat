@@ -29,16 +29,13 @@ fn move_and_resize_facts_still_reconcile_instantly() {
 
         let writes = writer.writes().borrow().clone();
         assert!(
-            writes
-                .iter()
-                .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+            writes.iter().all(|write| !write.kind.is_park()),
             "{fact:?}: no park legs on the instant path: {writes:?}"
         );
         assert!(
-            writes.iter().any(
-                |write| write.kind == spool_testkit::ScriptedWriteKind::Place
-                    && write.window_id == WindowId(2)
-            ),
+            writes
+                .iter()
+                .any(|write| write.kind.is_place() && write.window_id == WindowId(2)),
             "{fact:?}: the drifted window is placed at once: {writes:?}"
         );
         assert!(
@@ -126,7 +123,7 @@ fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass()
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -135,9 +132,7 @@ fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass()
     );
     assert_eq!(places[0].window_id, WindowId(2));
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        writes.iter().all(|write| !write.kind.is_park()),
         "the refill is the direct-write path: nothing parks"
     );
     assert!(
@@ -188,7 +183,7 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -196,9 +191,7 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
         "the WindowGone pass refills the survivor by direct write: {writes:?}"
     );
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        writes.iter().all(|write| !write.kind.is_park()),
         "the refill is the direct-write path: nothing parks"
     );
     assert!(
@@ -257,12 +250,7 @@ fn scripted_reconcile_writes_only_an_externally_displaced_window_and_absorbs_the
         .writes()
         .borrow()
         .iter()
-        .filter(|write| {
-            matches!(
-                write.kind,
-                spool_testkit::ScriptedWriteKind::Place | spool_testkit::ScriptedWriteKind::Park
-            )
-        })
+        .filter(|write| write.kind.is_layout_write())
         .map(|write| write.window_id)
         .collect::<Vec<_>>();
     assert_eq!(geometry_writes, vec![WindowId(2)]);
@@ -322,10 +310,7 @@ fn scripted_resize_echo_does_not_swallow_a_later_real_move() {
             .writes()
             .borrow()
             .iter()
-            .filter(|write| matches!(
-                write.kind,
-                spool_testkit::ScriptedWriteKind::Place | spool_testkit::ScriptedWriteKind::Park
-            ))
+            .filter(|write| write.kind.is_layout_write())
             .map(|write| write.window_id)
             .collect::<Vec<_>>(),
         vec![WindowId(2)]
@@ -412,7 +397,7 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
     let writes = writer.writes().borrow().clone();
     assert_eq!(writes.len(), 1);
     assert_eq!(writes[0].window_id, WindowId(3));
-    assert_eq!(writes[0].kind, spool_testkit::ScriptedWriteKind::Place);
+    assert!(writes[0].kind.is_place());
     assert_eq!(
         writes[0].frame,
         Some(Rect::new(

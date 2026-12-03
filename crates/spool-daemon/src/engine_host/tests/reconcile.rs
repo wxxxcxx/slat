@@ -26,10 +26,9 @@ fn a_converged_manual_reconcile_presents_nothing() {
     assert!(standins.presented_windows().is_empty());
     let writes = writer.writes().borrow().clone();
     assert!(
-        writes.iter().all(|write| {
-            write.kind != spool_testkit::ScriptedWriteKind::Park
-                && write.kind != spool_testkit::ScriptedWriteKind::Place
-        }),
+        writes
+            .iter()
+            .all(|write| { !write.kind.is_park() && !write.kind.is_place() }),
         "no window movement either: {writes:?}"
     );
 }
@@ -111,9 +110,7 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| {
-            write.window_id == WindowId(2) && write.kind == spool_testkit::ScriptedWriteKind::Place
-        })
+        .filter(|write| write.window_id == WindowId(2) && write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -123,9 +120,7 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
         writes
     );
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        writes.iter().all(|write| !write.kind.is_park()),
         "the fitting correction never parks: {writes:?}"
     );
     assert!(

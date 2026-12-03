@@ -2,7 +2,7 @@ use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
     DisplayInfo, LiveWindow, Point, ProcessId, ReadError, Rect, SpaceId, SpaceInfo, SpaceType,
     Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
-    WindowWriteError, WindowWriting,
+    WindowWriteError, WindowWriting, WriteIntent,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
@@ -300,12 +300,8 @@ impl DisplayAndSpaceReading for FakeDesktop {
 }
 
 impl WindowWriting for FakeWriter {
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        let frame = intent.frame;
         let slow = self.world.lock().unwrap().slow.get(&window_id).copied();
         if let Some(duration) = slow {
             // Models an application whose main thread takes this long to

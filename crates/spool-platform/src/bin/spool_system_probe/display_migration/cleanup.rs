@@ -62,7 +62,9 @@ pub(super) fn restore_probe_window(
             failures.push("switch to source Space failed".into());
         }
     }
-    if let Err(error) = SystemWindowWriter::new().place(window_id, source_frame, false) {
+    if let Err(error) =
+        SystemWindowWriter::new().write(window_id, WriteIntent::place(source_frame, false))
+    {
         failures.push(format!("restore source frame failed: {error}"));
     } else if let Err(error) = wait_for_window_frame(desktop, window_id, source_frame, "cleanup") {
         failures.push(error);

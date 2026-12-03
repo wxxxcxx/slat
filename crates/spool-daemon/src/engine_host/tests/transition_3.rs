@@ -403,16 +403,11 @@ fn a_closed_transition_switch_writes_the_swap_instantly() {
 
     let writes = writer.writes().borrow().clone();
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Place),
+        writes.iter().all(|write| write.kind.is_place()),
         "no park legs on the instant path: {writes:?}"
     );
     assert_eq!(
-        writes
-            .iter()
-            .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
-            .count(),
+        writes.iter().filter(|write| write.kind.is_place()).count(),
         2
     );
     assert!(

@@ -2,7 +2,8 @@ use super::super::diagnostics::{describe_rect, report_window_failure};
 use super::super::geometry::frame_is_visible;
 use super::RestoreCore;
 use crate::{
-    DiagnosticsReporting, LiveWindow, ReadError, Rect, SpaceId, WindowId, WindowWriteError,
+    DiagnosticsReporting, LiveWindow, Reach, ReadError, Rect, SpaceId, TransitionKind, WindowId,
+    WindowWriteError, WriteIntent, WriteKind,
 };
 use std::thread;
 
@@ -83,12 +84,22 @@ impl<'a> RestoreCore<'a> {
         target: Rect,
         on_visible_space: bool,
     ) -> Result<(), WindowWriteError> {
+        let place = |reach| WriteIntent {
+            frame: target,
+            kind: WriteKind::Place {
+                transition: TransitionKind::Instant,
+                reach,
+                clamping: true,
+                pid: None,
+                interactive: false,
+            },
+        };
         if !on_visible_space {
-            return self.writer.place_off_space_instant(window_id, target, true);
+            return self.writer.write(window_id, place(Reach::OffSpace));
         }
-        match self.writer.place_instant(window_id, target, true) {
+        match self.writer.write(window_id, place(Reach::Visible)) {
             Err(WindowWriteError::WindowNotFound(_)) => {
-                self.writer.place_off_space_instant(window_id, target, true)
+                self.writer.write(window_id, place(Reach::OffSpace))
             }
             other => other,
         }

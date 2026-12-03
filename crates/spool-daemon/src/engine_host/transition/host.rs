@@ -272,10 +272,19 @@ where
             }
             return;
         }
-        match self
-            .writer
-            .place_off_space_instant(window_id, interruption.origin, false)
-        {
+        match self.writer.write(
+            window_id,
+            WriteIntent {
+                frame: interruption.origin,
+                kind: WriteKind::Place {
+                    transition: TransitionKind::Instant,
+                    reach: Reach::OffSpace,
+                    clamping: false,
+                    pid: None,
+                    interactive: false,
+                },
+            },
+        ) {
             Ok(()) => {
                 self.standins.dismiss(window_id);
                 self.standins.unregister_snapshot(window_id);

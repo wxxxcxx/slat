@@ -2,9 +2,9 @@ use crate::layout::{LayoutMemory, apply_settled_layout_with_transitions};
 use crate::{
     ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
     InstantPresentation, LayoutConfig, LayoutPadding, LiveWindow, PassFacts, PassOrigin, Point,
-    ProcessId, ReadError, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresenter, Window,
-    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError,
-    WindowWriting,
+    ProcessId, Reach, ReadError, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresenter,
+    TransitionKind, Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+    WindowReading, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -105,63 +105,45 @@ impl WindowReading for FakeDesktop {
 pub(super) struct FakeWriter(Rc<RefCell<DesktopState>>);
 
 impl WindowWriting for FakeWriter {
-    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+    /// Keeps the old per-method recording: animated placements land in
+    /// `animated_writes` with an `animated-write:{id}` event, off-Space
+    /// placements in `off_space_writes` with an `off-space-write:{id}`
+    /// event, and every other layout write (including parks, which the old
+    /// trait defaulted to `place`) in `writes` with a `write:{id}` event.
+    /// Only the instant, visible-path branch honors the rejection fakes.
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         let mut state = self.0.borrow_mut();
-        state.animated_writes.push((window_id, frame));
-        state.writes.push((window_id, frame));
-        state.events.push(format!("animated-write:{}", window_id.0));
-        let mut applied = frame;
-        if let Some(width) = state.clamped_width {
-            applied.size.width = width;
+        match intent.kind {
+            WriteKind::Place {
+                reach: Reach::OffSpace,
+                ..
+            } => {
+                state.off_space_writes.push((window_id, intent.frame));
+                state.writes.push((window_id, intent.frame));
+                state
+                    .events
+                    .push(format!("off-space-write:{}", window_id.0));
+                if state.reject_writes || state.rejected_window == Some(window_id) {
+                    return Err(WindowWriteError::Platform("synthetic refusal".into()));
+                }
+            }
+            WriteKind::Place {
+                transition: TransitionKind::Animated,
+                ..
+            } => {
+                state.animated_writes.push((window_id, intent.frame));
+                state.writes.push((window_id, intent.frame));
+                state.events.push(format!("animated-write:{}", window_id.0));
+            }
+            WriteKind::Place { .. } | WriteKind::Park { .. } => {
+                state.writes.push((window_id, intent.frame));
+                state.events.push(format!("write:{}", window_id.0));
+                if state.reject_writes || state.rejected_window == Some(window_id) {
+                    return Err(WindowWriteError::Platform("synthetic refusal".into()));
+                }
+            }
         }
-        state.windows.get_mut(&window_id).unwrap().frame = Some(applied);
-        Ok(())
-    }
-
-    fn place_interactive_animated(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), WindowWriteError> {
-        self.place_animated(window_id, frame)
-    }
-
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        let mut state = self.0.borrow_mut();
-        state.writes.push((window_id, frame));
-        state.events.push(format!("write:{}", window_id.0));
-        if state.reject_writes || state.rejected_window == Some(window_id) {
-            return Err(WindowWriteError::Platform("synthetic refusal".into()));
-        }
-        let mut applied = frame;
-        if let Some(width) = state.clamped_width {
-            applied.size.width = width;
-        }
-        state.windows.get_mut(&window_id).unwrap().frame = Some(applied);
-        Ok(())
-    }
-
-    fn place_off_space(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        let mut state = self.0.borrow_mut();
-        state.off_space_writes.push((window_id, frame));
-        state.writes.push((window_id, frame));
-        state
-            .events
-            .push(format!("off-space-write:{}", window_id.0));
-        if state.reject_writes || state.rejected_window == Some(window_id) {
-            return Err(WindowWriteError::Platform("synthetic refusal".into()));
-        }
-        let mut applied = frame;
+        let mut applied = intent.frame;
         if let Some(width) = state.clamped_width {
             applied.size.width = width;
         }

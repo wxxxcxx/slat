@@ -189,9 +189,7 @@ pub(crate) mod split_handle_release_dual_path {
         let release_writes = &writes[writes_before_release..];
         let first_places: Vec<_> = release_writes
             .iter()
-            .filter(|write| {
-                write.window_id == first && write.kind == spool_testkit::ScriptedWriteKind::Place
-            })
+            .filter(|write| write.window_id == first && write.kind.is_place())
             .collect();
         assert_eq!(
             first_places.len(),
@@ -202,9 +200,7 @@ pub(crate) mod split_handle_release_dual_path {
         assert_eq!(first_places[0].frame, Some(new_targets[&first]));
         let second_parks: Vec<_> = release_writes
             .iter()
-            .filter(|write| {
-                write.window_id == second && write.kind == spool_testkit::ScriptedWriteKind::Park
-            })
+            .filter(|write| write.window_id == second && write.kind.is_park())
             .collect();
         assert_eq!(
             second_parks.len(),
@@ -260,9 +256,7 @@ pub(crate) mod split_handle_release_dual_path {
         let writes = world.writer.writes().borrow().clone();
         let second_places: Vec<_> = writes
             .iter()
-            .filter(|write| {
-                write.window_id == second && write.kind == spool_testkit::ScriptedWriteKind::Place
-            })
+            .filter(|write| write.window_id == second && write.kind.is_place())
             .collect();
         assert_eq!(
             second_places.len(),
@@ -331,7 +325,7 @@ pub(crate) mod split_handle_release_dual_path {
         let release_writes = &writes[writes_before_command..];
         let parks: Vec<_> = release_writes
             .iter()
-            .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+            .filter(|write| write.kind.is_park())
             .collect();
         assert_eq!(
             parks.len(),
@@ -379,7 +373,7 @@ pub(crate) mod split_handle_release_dual_path {
         let writes = world.writer.writes().borrow().clone();
         let places: Vec<_> = writes
             .iter()
-            .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+            .filter(|write| write.kind.is_place())
             .collect();
         assert_eq!(
             places.len(),

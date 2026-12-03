@@ -1,7 +1,7 @@
 use super::super::containment::calculate_offscreen_rect;
 use crate::{
     PassFacts, Rect, SnapshotTarget, StandInContent, StandInPresenter, WindowId, WindowWriteError,
-    WindowWriting,
+    WindowWriting, WriteIntent,
 };
 
 /// Enter one window's transition (ADR-0021 order): cover first, then park
@@ -34,5 +34,5 @@ pub(in crate::layout) fn cover_and_park(
         },
     );
     let park_at = calculate_offscreen_rect(from.size, facts.screen_bounds, facts.offscreen_corner);
-    writer.park(window_id, park_at)
+    writer.write(window_id, WriteIntent::park(park_at))
 }

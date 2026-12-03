@@ -136,7 +136,7 @@ pub(crate) fn probe_floating(
     let before = live_frame(desktop, window_a, "floating move")?;
     let requested_move = FloatingGeometry::move_target(before, FocusDirection::Right);
     writer
-        .place(window_a, requested_move, false)
+        .write(window_a, WriteIntent::place(requested_move, false))
         .map_err(|error| ProbeFailure::Failed(format!("floating move write: {error}")))?;
     let observed_move = wait_for_geometry(desktop, window_a, before, "floating move readback")?;
     let move_outcome = FloatingGeometry::outcome(before, requested_move, observed_move);
@@ -158,7 +158,7 @@ pub(crate) fn probe_floating(
     // without depending on the current frame's remaining headroom.
     let requested_resize = FloatingGeometry::resize_target(observed_move, FocusDirection::Up);
     writer
-        .place(window_a, requested_resize, false)
+        .write(window_a, WriteIntent::place(requested_resize, false))
         .map_err(|error| ProbeFailure::Failed(format!("floating resize write: {error}")))?;
     let observed_resize =
         wait_for_geometry(desktop, window_a, observed_move, "floating resize readback")?;
@@ -187,7 +187,7 @@ pub(crate) fn probe_floating(
         observed_resize.size.height,
     );
     writer
-        .place(window_a, clamp_baseline_request, false)
+        .write(window_a, WriteIntent::place(clamp_baseline_request, false))
         .map_err(|error| ProbeFailure::Failed(format!("floating clamp baseline write: {error}")))?;
     let clamp_baseline = wait_for_geometry(
         desktop,
@@ -209,7 +209,7 @@ pub(crate) fn probe_floating(
         MIN_SIZE - 100.0,
         clamp_baseline.size.height,
     );
-    let _ = writer.place(window_a, clamped_request, false);
+    let _ = writer.write(window_a, WriteIntent::place(clamped_request, false));
     let clamped_observed =
         wait_for_geometry(desktop, window_a, clamp_baseline, "floating clamp readback")?;
     let clamp_outcome =

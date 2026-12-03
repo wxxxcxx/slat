@@ -1,5 +1,7 @@
 use crate::desktop::ScriptedDesktop;
-use spool_domain::{Rect, WindowId, WindowWriteError, WindowWriting};
+use spool_domain::{
+    Reach, Rect, WindowId, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -10,17 +12,57 @@ pub struct ScriptedWrite {
     pub kind: ScriptedWriteKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ScriptedWriteKind {
-    Place,
-    Park,
-    /// A placement through the bounded off-Space locator: the window belongs
-    /// to a Space `AXWindows` does not list (ticket 06 landings and restores).
-    OffSpacePlace,
+    /// One layout write, recorded exactly as the caller issued it — frame,
+    /// animation intent, locator reach, clamping, pid hint and interactive
+    /// flag are all visible to tests.
+    Layout(WriteIntent),
     Raise,
     Activate,
     Minimize,
     EnterFullscreen,
+}
+
+impl ScriptedWriteKind {
+    /// A placement through the ordinary on-screen locator. Every former
+    /// `place*` variant recorded as `Place`, whatever its animation intent,
+    /// clamping, pid hint or interactive flag; this predicate keeps that
+    /// meaning while tests can still match the intent fields when needed.
+    pub fn is_place(&self) -> bool {
+        matches!(
+            self,
+            ScriptedWriteKind::Layout(intent) if matches!(
+                intent.kind,
+                WriteKind::Place { reach: Reach::Visible, .. }
+            )
+        )
+    }
+
+    /// A park write: the window moved off screen without being recorded as
+    /// placed.
+    pub fn is_park(&self) -> bool {
+        matches!(
+            self,
+            ScriptedWriteKind::Layout(intent) if matches!(intent.kind, WriteKind::Park { .. })
+        )
+    }
+
+    /// A placement through the bounded off-Space locator.
+    pub fn is_off_space_place(&self) -> bool {
+        matches!(
+            self,
+            ScriptedWriteKind::Layout(intent) if matches!(
+                intent.kind,
+                WriteKind::Place { reach: Reach::OffSpace, .. }
+            )
+        )
+    }
+
+    /// Any layout write — a placement or a park, whatever its fields.
+    pub fn is_layout_write(&self) -> bool {
+        matches!(self, ScriptedWriteKind::Layout(_))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -98,33 +140,23 @@ impl ScriptedWindowWriter {
 }
 
 impl WindowWriting for ScriptedWindowWriter {
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        if self.off_visible_space.borrow().contains(&window_id) {
+    /// The layout write, recorded verbatim. The visible-reach locator fails
+    /// the way `AXWindows` fails for a background-Space window; the off-Space
+    /// locator and park writes still reach it.
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        if let WriteKind::Place {
+            reach: Reach::Visible,
+            ..
+        } = intent.kind
+            && self.off_visible_space.borrow().contains(&window_id)
+        {
             return Err(WindowWriteError::WindowNotFound(window_id));
         }
-        self.record(window_id, Some(frame), ScriptedWriteKind::Place)
-    }
-
-    fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.record(window_id, Some(frame), ScriptedWriteKind::Park)
-    }
-
-    fn park_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.park(window_id, frame)
-    }
-
-    fn place_off_space(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        self.record(window_id, Some(frame), ScriptedWriteKind::OffSpacePlace)
+        self.record(
+            window_id,
+            Some(intent.frame),
+            ScriptedWriteKind::Layout(intent),
+        )
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {

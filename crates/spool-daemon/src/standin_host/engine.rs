@@ -3,7 +3,7 @@ use super::traits::EngineStandIns;
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use spool_domain::{
     DiagnosticEvent, ProxyInventory, Rect, SnapshotTarget, StandInContent, StandInLanding,
-    StandInLandingFacts, StandInPresenter, StandInWrite, WindowId, stand_in_landing,
+    StandInLandingFacts, StandInPresenter, StandInWrite, WindowId, WriteIntent, stand_in_landing,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -72,7 +72,10 @@ impl EngineStandIns for ManagedStandIns {
                     // asks again on the next refresh.
                     ResizeCompletion::Deferred
                 } else {
-                    match self.writer.park_interactive(window_id, frame) {
+                    match self
+                        .writer
+                        .write(window_id, WriteIntent::park_interactive(frame))
+                    {
                         Ok(()) => ResizeCompletion::Completed,
                         Err(error) => ResizeCompletion::Refused(error.to_string()),
                     }

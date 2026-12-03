@@ -245,9 +245,7 @@ fn scripted_desktop_closing_middle_window_reshapes_successor_with_the_slot_profi
     let successor_frame = writer.writes().borrow()[writes_before..]
         .iter()
         .rev()
-        .find(|write| {
-            write.window_id == WindowId(3) && write.kind == spool_testkit::ScriptedWriteKind::Place
-        })
+        .find(|write| write.window_id == WindowId(3) && write.kind.is_place())
         .and_then(|write| write.frame);
     let successor_frame = successor_frame.expect("the successor receives a new frame");
     assert!((successor_frame.origin.x - 438.0).abs() < 1e-9);

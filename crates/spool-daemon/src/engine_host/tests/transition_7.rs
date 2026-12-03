@@ -32,9 +32,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
     ));
     let writes = writer.writes().borrow().clone();
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Place),
+        writes.iter().all(|write| write.kind.is_place()),
         "no park legs on the instant path: {writes:?}"
     );
     assert!(
@@ -61,9 +59,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
     ));
     let writes = writer.writes().borrow().clone();
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Place),
+        writes.iter().all(|write| write.kind.is_place()),
         "no park legs on the instant ratio path: {writes:?}"
     );
     assert!(
@@ -81,9 +77,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
     ));
     let writes = writer.writes().borrow().clone();
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Place),
+        writes.iter().all(|write| write.kind.is_place()),
         "no park legs on the instant reset path: {writes:?}"
     );
     assert!(

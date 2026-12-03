@@ -24,37 +24,34 @@ pub(crate) trait GracefulRestoreRunner {
 pub(super) struct InteractiveWindowWriter<'a, W>(pub(super) &'a W);
 
 impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        self.0.place_interactive(window_id, frame)
-    }
-
-    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.0.place_interactive_animated(window_id, frame)
-    }
-
-    fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.0.place_interactive(window_id, frame)
-    }
-
-    fn place_interactive_animated(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), WindowWriteError> {
-        self.0.place_interactive_animated(window_id, frame)
-    }
-
-    fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.0.park_interactive(window_id, frame)
-    }
-
-    fn park_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.0.park_interactive(window_id, frame)
+    /// The interactive pass's assembly-point policy: every placement this
+    /// pass issues goes through the adapter's interactive path, which skips
+    /// clamping and never pays the off-Space fallback scan. The pass rewrites
+    /// the flag once here, at the stack's assembly point — never per call site.
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        let intent = match intent.kind {
+            WriteKind::Place {
+                transition,
+                reach,
+                clamping,
+                pid,
+                ..
+            } => WriteIntent {
+                frame: intent.frame,
+                kind: WriteKind::Place {
+                    transition,
+                    reach,
+                    clamping,
+                    pid,
+                    interactive: true,
+                },
+            },
+            WriteKind::Park { .. } => WriteIntent {
+                frame: intent.frame,
+                kind: WriteKind::Park { interactive: true },
+            },
+        };
+        self.0.write(window_id, intent)
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
@@ -102,55 +99,22 @@ impl<W: WindowWriting> ParkedLandingWriter<'_, W> {
             self.visible_frame,
             self.offscreen_corner,
         );
-        self.inner.park(window_id, resize_at)?;
-        self.inner.place(window_id, frame, false)
+        self.inner
+            .write(window_id, spool_domain::WriteIntent::park(resize_at))?;
+        self.inner
+            .write(window_id, spool_domain::WriteIntent::place(frame, false))
     }
 }
 
 impl<W: WindowWriting> WindowWriting for ParkedLandingWriter<'_, W> {
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        if self.parked.contains(&window_id) {
-            return self.place_parked(window_id, frame);
+    /// A parked window's placement is rewritten into the two-leg write; every
+    /// other intent is a passthrough. Park writes stay untouched: the leg that
+    /// parks the window is not itself a landing.
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        if matches!(intent.kind, WriteKind::Place { .. }) && self.parked.contains(&window_id) {
+            return self.place_parked(window_id, intent.frame);
         }
-        self.inner.place(window_id, frame, clamping)
-    }
-
-    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        if self.parked.contains(&window_id) {
-            return self.place_parked(window_id, frame);
-        }
-        self.inner.place_animated(window_id, frame)
-    }
-
-    fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        if self.parked.contains(&window_id) {
-            return self.place_parked(window_id, frame);
-        }
-        self.inner.place_interactive(window_id, frame)
-    }
-
-    fn place_interactive_animated(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), WindowWriteError> {
-        if self.parked.contains(&window_id) {
-            return self.place_parked(window_id, frame);
-        }
-        self.inner.place_interactive_animated(window_id, frame)
-    }
-
-    fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.inner.park(window_id, frame)
-    }
-
-    fn park_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.inner.park_interactive(window_id, frame)
+        self.inner.write(window_id, intent)
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {

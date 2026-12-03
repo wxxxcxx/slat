@@ -3,7 +3,7 @@ use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProxyFacts, ProxyInventory, Rect,
     SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation, StandInPresenter,
-    WindowId, WindowScreenshot, WindowWriteError, WindowWriting,
+    WindowId, WindowScreenshot, WindowWriteError, WindowWriting, WriteIntent,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -140,15 +140,10 @@ pub(super) struct RecordingWriter {
 }
 
 impl WindowWriting for RecordingWriter {
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         self.writes
             .borrow_mut()
-            .push((std::thread::current().id(), window_id, frame));
+            .push((std::thread::current().id(), window_id, intent.frame));
         Ok(())
     }
 

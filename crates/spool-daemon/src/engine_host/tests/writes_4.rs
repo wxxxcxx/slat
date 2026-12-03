@@ -115,13 +115,7 @@ pub(crate) mod window_gone_direct_write {
             .writes()
             .borrow()
             .iter()
-            .filter(|write| {
-                matches!(
-                    write.kind,
-                    spool_testkit::ScriptedWriteKind::Place
-                        | spool_testkit::ScriptedWriteKind::Park
-                )
-            })
+            .filter(|write| write.kind.is_layout_write())
             .map(|write| write.window_id)
             .collect::<Vec<_>>();
         geometry_writes.sort();
@@ -135,7 +129,7 @@ pub(crate) mod window_gone_direct_write {
                 .writes()
                 .borrow()
                 .iter()
-                .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+                .all(|write| !write.kind.is_park()),
             "zero park: the refill is the direct-write path (ADR-0044 §1)"
         );
         let echo = host
@@ -219,13 +213,7 @@ pub(crate) mod window_gone_direct_write {
             .writes()
             .borrow()
             .iter()
-            .filter(|write| {
-                matches!(
-                    write.kind,
-                    spool_testkit::ScriptedWriteKind::Place
-                        | spool_testkit::ScriptedWriteKind::Park
-                )
-            })
+            .filter(|write| write.kind.is_layout_write())
             .map(|write| write.window_id)
             .collect::<Vec<_>>();
         geometry_writes.sort();
@@ -288,13 +276,7 @@ pub(crate) mod window_gone_direct_write {
             .writes()
             .borrow()
             .iter()
-            .filter(|write| {
-                matches!(
-                    write.kind,
-                    spool_testkit::ScriptedWriteKind::Place
-                        | spool_testkit::ScriptedWriteKind::Park
-                )
-            })
+            .filter(|write| write.kind.is_layout_write())
             .map(|write| write.window_id)
             .collect::<Vec<_>>();
         geometry_writes.sort();

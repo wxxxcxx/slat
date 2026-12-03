@@ -40,13 +40,10 @@ fn keyboard_swap_animates_changed_windows_through_standins_and_lands_once() {
     // Begin: cover first at the live rect, then exactly one park per window,
     // and no real target write while the AppKit flights run.
     let writes = writer.writes().borrow().clone();
-    let parks: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
-        .collect();
+    let parks: Vec<_> = writes.iter().filter(|write| write.kind.is_park()).collect();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(parks.len(), 2, "each changed window parks once: {writes:?}");
     assert!(places.is_empty(), "the real write is deferred: {writes:?}");
@@ -111,7 +108,7 @@ fn keyboard_swap_animates_changed_windows_through_standins_and_lands_once() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -121,10 +118,7 @@ fn keyboard_swap_animates_changed_windows_through_standins_and_lands_once() {
     for place in &places {
         assert_eq!(place.frame, Some(targets[&place.window_id]));
     }
-    let total_parks = writes
-        .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
-        .count();
+    let total_parks = writes.iter().filter(|write| write.kind.is_park()).count();
     assert_eq!(
         total_parks, 4,
         "two begin parks plus two landing resize legs, never more: {writes:?}"

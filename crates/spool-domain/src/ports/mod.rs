@@ -14,5 +14,6 @@ pub use types::{
     WindowFact, WindowFactAge, WindowWriteError,
 };
 pub use write::{
-    PointerWriting, SpaceSwitching, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriting,
+    PointerWriting, Reach, SpaceSwitching, WindowSpaceMoveOutcome, WindowSpaceMoving,
+    WindowWriting, WriteIntent, WriteKind,
 };

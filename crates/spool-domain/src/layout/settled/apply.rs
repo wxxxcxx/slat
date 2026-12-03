@@ -1,6 +1,4 @@
-use super::super::effect::{
-    LayoutEffect, WriteIntent, apply_effect, finish_effect, prepare_effect,
-};
+use super::super::effect::{LayoutEffect, WriteNote, apply_effect, finish_effect, prepare_effect};
 use super::super::reconcile::{
     LayoutMemory, emit_window_error, report_clamped, report_frame_mismatch,
 };
@@ -85,7 +83,7 @@ fn write_changed_window(
     report.written_windows.push(window_id);
     let result = apply_effect(
         window_id,
-        WriteIntent {
+        WriteNote {
             title,
             kind: transition.kind,
         },

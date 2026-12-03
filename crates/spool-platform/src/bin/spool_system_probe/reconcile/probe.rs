@@ -146,7 +146,7 @@ fn run_manual_reconcile(
         (target.size.height - 60.0).clamp(200.0, 700.0),
     );
     SystemWindowWriter::new()
-        .place(window_ids[0], displaced, false)
+        .write(window_ids[0], WriteIntent::place(displaced, false))
         .map_err(|error| ProbeFailure::Failed(format!("set up reconcile drift: {error}")))?;
     // A Manual Reconcile only proves convergence when there was drift for it
     // to correct. The write is a request, so wait for the live frame to leave

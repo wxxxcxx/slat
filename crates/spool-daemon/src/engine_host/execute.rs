@@ -132,7 +132,19 @@ where
                     let fallback = self.target_display().map(|display| display.visible_frame);
                     for (window_id, restore_rect) in toggle_parked_restore {
                         if let Some(rect) = restore_rect.or(fallback) {
-                            let _ = self.writer.place_instant(window_id, rect, true);
+                            let _ = self.writer.write(
+                                window_id,
+                                WriteIntent {
+                                    frame: rect,
+                                    kind: WriteKind::Place {
+                                        transition: TransitionKind::Instant,
+                                        reach: Reach::Visible,
+                                        clamping: true,
+                                        pid: None,
+                                        interactive: false,
+                                    },
+                                },
+                            );
                         }
                     }
                 }
@@ -145,7 +157,19 @@ where
                     && let Some(rect) = restore_rect
                         .or_else(|| self.target_display().map(|display| display.visible_frame))
                 {
-                    let _ = self.writer.place_instant(window_id, rect, true);
+                    let _ = self.writer.write(
+                        window_id,
+                        WriteIntent {
+                            frame: rect,
+                            kind: WriteKind::Place {
+                                transition: TransitionKind::Instant,
+                                reach: Reach::Visible,
+                                clamping: true,
+                                pid: None,
+                                interactive: false,
+                            },
+                        },
+                    );
                 }
                 self.apply_reflow_layout();
                 self.retain_managed_standins();

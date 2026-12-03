@@ -108,7 +108,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .filter(|write| write.frame != Some(park_at(pre_drop_frames[&write.window_id].size)))
         .collect();
     assert_eq!(places.len(), 2, "one landing per swapped window");
@@ -140,6 +140,16 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
 /// rect (no new park), while a direct-write window whose newest target is
 /// still covered by the swap partner's stand-in demotes to a park begin —
 /// the accommodation check blocks a tween into an occupied slot.
+fn layout_kind(write: &spool_testkit::ScriptedWrite) -> &'static str {
+    if write.kind.is_place() {
+        "place"
+    } else if write.kind.is_park() {
+        "park"
+    } else {
+        "other"
+    }
+}
+
 #[test]
 fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -177,14 +187,14 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
         .writes()
         .borrow()
         .iter()
-        .map(|write| (write.window_id, write.kind))
+        .map(|write| (write.window_id, layout_kind(write)))
         .collect();
     assert_eq!(
         ratio_writes,
         vec![
-            (WindowId(1), spool_testkit::ScriptedWriteKind::Place),
-            (WindowId(2), spool_testkit::ScriptedWriteKind::Park),
-            (WindowId(3), spool_testkit::ScriptedWriteKind::Park),
+            (WindowId(1), "place"),
+            (WindowId(2), "park"),
+            (WindowId(3), "park"),
         ],
         "window 1 tweens directly; windows 2 and 3 park and fly: {ratio_writes:?}"
     );
@@ -204,11 +214,11 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
         .expect("the drop runs one interactive layout");
     let commit_writes: Vec<_> = writer.writes().borrow()[writes_before_commit..]
         .iter()
-        .map(|write| (write.window_id, write.kind))
+        .map(|write| (write.window_id, layout_kind(write)))
         .collect();
     assert_eq!(
         commit_writes,
-        vec![(WindowId(1), spool_testkit::ScriptedWriteKind::Park)],
+        vec![(WindowId(1), "park")],
         "the commit parks the direct-write window onto its covered newest target: {commit_writes:?}"
     );
     assert_eq!(
@@ -235,7 +245,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     let post_commit = &writes[writes_before_commit + 1..];
     let places: Vec<_> = post_commit
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -260,7 +270,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     }
     let parks: Vec<_> = post_commit
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .filter(|write| write.kind.is_park())
         .collect();
     assert_eq!(
         parks.len(),

@@ -2,8 +2,8 @@ use super::super::containment::calculate_offscreen_rect;
 use super::super::effect::{LayoutEffect, finish_effect};
 use super::super::reconcile::{LayoutMemory, emit_window_error};
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, OffscreenCorner, Rect,
-    StandInPresenter, WindowId, WindowWriting,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, OffscreenCorner, Reach, Rect,
+    StandInPresenter, TransitionKind, WindowId, WindowWriting, WriteIntent, WriteKind,
 };
 use std::collections::BTreeMap;
 
@@ -34,7 +34,7 @@ pub fn land_transition_window(
         effect,
         screen_bounds,
         offscreen_corner,
-        LandingReach::Visible,
+        Reach::Visible,
         writer,
         diagnostics,
         standins,
@@ -63,7 +63,7 @@ pub fn land_transition_window_off_space(
         effect,
         screen_bounds,
         offscreen_corner,
-        LandingReach::OffSpace,
+        Reach::OffSpace,
         writer,
         diagnostics,
         standins,
@@ -71,41 +71,29 @@ pub fn land_transition_window_off_space(
     )
 }
 
-/// Which locator a landing's write legs use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LandingReach {
-    /// `AXWindows` enumerates the window (its Space is visible).
-    Visible,
-    /// The window belongs to a background Space: only the bounded off-Space
-    /// locator can reach it.
-    OffSpace,
+/// A placement through the landing's locator, with the animation suppressed:
+/// instant, no clamping, no known pid, and the interactive flag off (the
+/// interactive pass rewrites it at its writer-stack assembly point).
+fn landing_place_intent(frame: Rect, reach: Reach) -> WriteIntent {
+    WriteIntent {
+        frame,
+        kind: WriteKind::Place {
+            transition: TransitionKind::Instant,
+            reach,
+            clamping: false,
+            pid: None,
+            interactive: false,
+        },
+    }
 }
 
-impl LandingReach {
-    fn write(
-        self,
-        writer: &dyn WindowWriting,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), crate::WindowWriteError> {
-        match self {
-            // The park leg uses the interactive park (the same instant place
-            // the visible path issues through `park`).
-            Self::Visible => writer.park(window_id, frame),
-            Self::OffSpace => writer.place_off_space_instant(window_id, frame, false),
-        }
-    }
-
-    fn place(
-        self,
-        writer: &dyn WindowWriting,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), crate::WindowWriteError> {
-        match self {
-            Self::Visible => writer.place(window_id, frame, false),
-            Self::OffSpace => writer.place_off_space_instant(window_id, frame, false),
-        }
+/// The landing's park leg. On the visible path it is a plain park (the same
+/// instant place the adapter issues for it); a background-Space window goes
+/// through the off-Space locator on both legs.
+fn landing_park_intent(resize_at: Rect, reach: Reach) -> WriteIntent {
+    match reach {
+        Reach::Visible => WriteIntent::park(resize_at),
+        Reach::OffSpace => landing_place_intent(resize_at, reach),
     }
 }
 
@@ -115,7 +103,7 @@ fn land_transition_window_with_reach(
     effect: LayoutEffect,
     screen_bounds: Rect,
     offscreen_corner: OffscreenCorner,
-    reach: LandingReach,
+    reach: Reach,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
@@ -123,9 +111,9 @@ fn land_transition_window_with_reach(
 ) -> bool {
     let target = effect.frame();
     let resize_at = calculate_offscreen_rect(target.size, screen_bounds, offscreen_corner);
-    let result = reach
-        .write(writer, window_id, resize_at)
-        .and_then(|()| reach.place(writer, window_id, target));
+    let result = writer
+        .write(window_id, landing_park_intent(resize_at, reach))
+        .and_then(|()| writer.write(window_id, landing_place_intent(target, reach)));
     match result {
         Ok(()) => {
             finish_effect(window_id, effect, standins);

@@ -120,13 +120,8 @@ pub(crate) struct RecordingParkWriter {
 }
 
 impl WindowWriting for RecordingParkWriter {
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: DomainRect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        self.parks.borrow_mut().push((window_id, frame));
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        self.parks.borrow_mut().push((window_id, intent.frame));
         Ok(())
     }
 
@@ -146,12 +141,7 @@ impl WindowWriting for RecordingParkWriter {
 pub(crate) struct NoopWriter;
 
 impl WindowWriting for NoopWriter {
-    fn place(
-        &self,
-        _window_id: WindowId,
-        _frame: DomainRect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
+    fn write(&self, _window_id: WindowId, _intent: WriteIntent) -> Result<(), WindowWriteError> {
         Ok(())
     }
 

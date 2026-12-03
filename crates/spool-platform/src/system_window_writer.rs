@@ -1,6 +1,9 @@
 //! AX implementation of the task-oriented WindowWriting port.
 
-use spool_domain::{Rect, WindowId, WindowLimits, WindowReading, WindowWriteError, WindowWriting};
+use spool_domain::{
+    Reach, Rect, TransitionKind, WindowId, WindowLimits, WindowReading, WindowWriteError,
+    WindowWriting, WriteIntent, WriteKind,
+};
 
 use super::SystemDesktop;
 
@@ -195,66 +198,49 @@ impl WindowWriting for SystemWindowWriter {
     /// whether) the frame lands, so this reports only that the request was made.
     /// A frame the application ignores is found by the next layout pass, which
     /// compares the live frame against the recorded effect (ADR-0014 §4).
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        self.place_frame(window_id, frame, clamping, false, false)
-    }
-
-    fn place_for_pid(
-        &self,
-        pid: spool_domain::ProcessId,
-        window_id: WindowId,
-        frame: Rect,
-        clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        Self::place_frame_for_pid(pid, window_id, frame, clamping, false, false)
-    }
-
-    /// Restore's off-Space path. The ordinary lookup runs first; only when
-    /// `AXWindows` cannot name the window does the bounded remote-token scan
-    /// run. This is deliberately not part of [`Self::place`] or
-    /// [`Self::place_interactive`]: the scan costs 40–60 ms on a hit and up to
-    /// [`super::accessibility::REMOTE_SCAN_BUDGET`] on a miss, which the layout
-    /// and pointer paths must not pay.
-    fn place_off_space(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        self.place_frame(window_id, frame, clamping, true, false)
-    }
-
-    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.place_frame(window_id, frame, false, false, true)
-    }
-
-    fn place_animated_for_pid(
-        &self,
-        pid: spool_domain::ProcessId,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), WindowWriteError> {
-        Self::place_frame_for_pid(pid, window_id, frame, false, false, true)
-    }
-
-    fn place_interactive_animated(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), WindowWriteError> {
-        self.place_interactive_frame(window_id, frame, true)
-    }
-
-    fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        // A proxy reveal still moves a real window across the display. Keep the
-        // enhanced-UI no-animation scope so AppKit's automatic animation cannot
-        // reintroduce the flicker ADR-0021 forbids.
-        self.place_interactive_frame(window_id, frame, false)
+    ///
+    /// The intent's fields route the write: on this platform a park is the
+    /// same system call as a non-animated place (both suppress the
+    /// application's frame animation, ADR-0021) — they differ in what the
+    /// caller records afterwards. The interactive flag selects the pointer
+    /// path, which skips clamping and never pays the off-Space fallback scan;
+    /// `Reach::OffSpace` is the bounded locator for background-Space windows.
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        match intent.kind {
+            WriteKind::Park { .. } => {
+                self.place_frame(window_id, intent.frame, false, false, false)
+            }
+            WriteKind::Place {
+                transition,
+                reach,
+                clamping,
+                pid,
+                interactive,
+            } => {
+                let animated = matches!(transition, TransitionKind::Animated);
+                if interactive {
+                    return self.place_interactive_frame(window_id, intent.frame, animated);
+                }
+                let allow_off_space = matches!(reach, Reach::OffSpace);
+                match pid {
+                    Some(pid) => Self::place_frame_for_pid(
+                        pid,
+                        window_id,
+                        intent.frame,
+                        clamping,
+                        allow_off_space,
+                        animated,
+                    ),
+                    None => self.place_frame(
+                        window_id,
+                        intent.frame,
+                        clamping,
+                        allow_off_space,
+                        animated,
+                    ),
+                }
+            }
+        }
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {

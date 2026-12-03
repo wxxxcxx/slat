@@ -149,10 +149,19 @@ where
                     .mark_dirty(spool_domain::DirtyReason::WindowAppeared);
                 continue;
             }
-            match self
-                .writer
-                .place_for_pid(confirmation.pid, window_id, confirmation.target, false)
-            {
+            match self.writer.write(
+                window_id,
+                WriteIntent {
+                    frame: confirmation.target,
+                    kind: WriteKind::Place {
+                        transition: TransitionKind::Instant,
+                        reach: Reach::Visible,
+                        clamping: false,
+                        pid: Some(confirmation.pid),
+                        interactive: false,
+                    },
+                },
+            ) {
                 Ok(()) => {
                     self.echo_ledger.arm_appeared_window(
                         std::time::Instant::now(),

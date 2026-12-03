@@ -2,7 +2,9 @@ use super::{
     FakeStageManager, ParityHarness, ScriptedDesktop, ScriptedDesktopState, ScriptedWindowWriter,
     ScriptedWriteKind,
 };
-use spool_domain::{Rect, StageManagerObservation, StageManagerObserving, WindowId, WindowWriting};
+use spool_domain::{
+    Rect, StageManagerObservation, StageManagerObserving, WindowId, WindowWriting, WriteIntent,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -19,7 +21,10 @@ fn scripted_ports_record_observable_desktop_and_write_facts() {
 
     let writer = ScriptedWindowWriter::default();
     writer
-        .place(WindowId(4), Rect::new(1.0, 2.0, 3.0, 4.0), true)
+        .write(
+            WindowId(4),
+            WriteIntent::place(Rect::new(1.0, 2.0, 3.0, 4.0), true),
+        )
         .unwrap();
     writer.enter_fullscreen(WindowId(4)).unwrap();
     assert_eq!(writer.writes().borrow().len(), 2);

@@ -226,9 +226,22 @@ where
         // consults `windowFrameAnimation`. The bounded settle readback below
         // observes the frame the application actually applied.
         let result = if self.window_frame_animation {
-            self.writer.place_animated(window_id, requested)
+            self.writer.write(
+                window_id,
+                WriteIntent {
+                    frame: requested,
+                    kind: WriteKind::Place {
+                        transition: TransitionKind::Animated,
+                        reach: Reach::Visible,
+                        clamping: false,
+                        pid: None,
+                        interactive: false,
+                    },
+                },
+            )
         } else {
-            self.writer.place(window_id, requested, false)
+            self.writer
+                .write(window_id, WriteIntent::place(requested, false))
         };
         self.scheduler.set_gate(ReconcileGate::Settling, true);
         self.floating_geometry_settling = false;

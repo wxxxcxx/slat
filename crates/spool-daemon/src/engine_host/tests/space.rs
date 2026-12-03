@@ -70,10 +70,7 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
     for window_id in [WindowId(1), WindowId(2)] {
         let off_space: Vec<_> = resolved
             .iter()
-            .filter(|write| {
-                write.window_id == window_id
-                    && write.kind == spool_testkit::ScriptedWriteKind::OffSpacePlace
-            })
+            .filter(|write| write.window_id == window_id && write.kind.is_off_space_place())
             .collect();
         assert_eq!(
             off_space.len(),

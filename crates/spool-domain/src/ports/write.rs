@@ -1,6 +1,7 @@
 use super::types::{ReadError, WindowWriteError};
 use crate::{
-    DisplayId, Point, ProcessId, Rect, SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome, WindowId,
+    DisplayId, Point, ProcessId, Rect, SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome,
+    TransitionKind, WindowId,
 };
 
 pub trait PointerWriting {
@@ -29,7 +30,7 @@ pub trait SpaceSwitching {
     ) -> SpaceSwitchOutcome;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowSpaceMoveOutcome {
     /// The dispatcher returned; membership still requires readback.
     Dispatched,
@@ -52,108 +53,110 @@ pub trait WindowSpaceMoving {
     ) -> WindowSpaceMoveOutcome;
 }
 
+/// One layout write: the target frame plus every placement dimension the
+/// engine resolved for it.
+///
+/// A layout write is issued per task, not per system call (ADR-0008):
+/// [`WindowWriting::write`] sends the request and returns — it never reads
+/// back, retries, or sleeps (ADR-0014 §4). So a write the application refuses
+/// is not judged within the same pass; it usually surfaces on a later layout
+/// pass that reads the live frame, compares it with the recorded effect, and
+/// rewrites (see Unconfirmed Retry).
+///
+/// The intent is the whole contract: parking geometry, off-Space reachability
+/// and container-degradation decisions are engine policy made *before* the
+/// write, not parameters the writer may reinterpret.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WriteIntent {
+    /// The frame the window should end up at. For [`WriteKind::Park`] this is
+    /// the off-screen parking rect.
+    pub frame: Rect,
+    pub kind: WriteKind,
+}
+
+impl WriteIntent {
+    /// A placement that reaches the window through the ordinary on-screen
+    /// locator and suppresses application animation.
+    pub const fn place(frame: Rect, clamping: bool) -> Self {
+        Self {
+            frame,
+            kind: WriteKind::Place {
+                transition: TransitionKind::Instant,
+                reach: Reach::Visible,
+                clamping,
+                pid: None,
+                interactive: false,
+            },
+        }
+    }
+
+    /// A park write: move the real window off screen without treating it as
+    /// placed. On this platform a park and a non-animated place are the same
+    /// system call; they differ in what the engine records afterwards.
+    /// A park write issued through the interactive pass's writer stack: the
+    /// same two-leg-begin move, but observers can tell which pass asked.
+    pub const fn park_interactive(frame: Rect) -> Self {
+        Self {
+            frame,
+            kind: WriteKind::Park { interactive: true },
+        }
+    }
+
+    pub const fn park(frame: Rect) -> Self {
+        Self {
+            frame,
+            kind: WriteKind::Park { interactive: false },
+        }
+    }
+}
+
+/// The kind of one layout write.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WriteKind {
+    /// Move the real window off screen; the caller records the effect, not
+    /// the write, as the window's placement. The interactive pass's
+    /// assembly-point policy flips the flag the same way it does for
+    /// [`WriteKind::Place`]; the platform adapter parks identically either
+    /// way, the flag only carries the issuing pass to observers.
+    Park { interactive: bool },
+    /// Place the window at [`WriteIntent::frame`]. Every former placement
+    /// method variant is a field here.
+    Place {
+        /// Instant writes enter the adapter's animation-suppression scope;
+        /// `Animated` leaves it off so the application may interpolate.
+        transition: TransitionKind,
+        /// Which locator may be used to find the window element.
+        reach: Reach,
+        /// Clamp the frame to the window's live size limits before writing.
+        clamping: bool,
+        /// The owning process, when the caller already read it. Saves the
+        /// adapter a whole-session window-list enumeration.
+        pid: Option<ProcessId>,
+        /// The interactive pass's assembly-point policy. The adapter's
+        /// interactive path skips clamping and the off-Space fallback; the
+        /// pass rewrites this field after assembling its writer stack, never
+        /// per call site.
+        interactive: bool,
+    },
+}
+
+/// Which locator a placement may use to find the window element.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reach {
+    /// The ordinary on-screen lookup. `AXWindows` lists only the windows of
+    /// the Space each display currently shows.
+    Visible,
+    /// Falls back to the bounded off-Space locator when the ordinary lookup
+    /// cannot name the window (background-Space restores and re-anchors).
+    /// The fallback scan costs 40–60 ms on a hit, so only callers that
+    /// already expect a background-Space window select it.
+    OffSpace,
+}
+
 pub trait WindowWriting {
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        clamping: bool,
-    ) -> Result<(), WindowWriteError>;
-    /// Place a window that ordinary AX enumeration cannot locate.
-    ///
-    /// [`Self::place`] finds the element through `AXWindows`, which lists only
-    /// the windows of the Space each display currently shows. A window that
-    /// belongs to a background Space is absent from that list even though the
-    /// window still exists and accepts a frame write. Restore uses this method
-    /// to move such a window back onto its display without changing its Space
-    /// membership (measured on macOS 27: CG bounds change, the application's
-    /// `NSWindow` follows, Space membership is unchanged, no Space switch).
-    ///
-    /// The default is ordinary [`Self::place`]: an adapter without a second
-    /// locator answers the same way, so a caller never mistakes "not supported"
-    /// for a successful write.
-    fn place_off_space(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        self.place(window_id, frame, clamping)
-    }
-    /// Place a window whose owning process the caller already knows.
-    ///
-    /// [`Self::place`] has to ask the WindowServer which process owns the
-    /// window, and on this platform that question is answered by enumerating
-    /// the whole session's window list. A caller that just read the same
-    /// window from the WindowServer already has the answer; passing it removes
-    /// a redundant full-session enumeration from the latency-critical path.
-    ///
-    /// The default ignores `pid` and defers to [`Self::place`], so an adapter
-    /// without a cheaper lookup changes no behaviour.
-    fn place_for_pid(
-        &self,
-        _pid: ProcessId,
-        window_id: WindowId,
-        frame: Rect,
-        clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        self.place(window_id, frame, clamping)
-    }
-    /// Explicit instant write, used by park/restore and other off-screen legs.
-    /// Defaults to ordinary `place`, which suppresses application animation.
-    fn place_instant(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        self.place(window_id, frame, clamping)
-    }
+    /// Issue one layout write and return.
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError>;
 
-    /// On-screen real→real write that may use the application's own frame
-    /// animation. The default falls back to the ordinary instant `place` for
-    /// adapters that do not distinguish animation intent; a caller emitting
-    /// `Animated` never asks for an off-screen/park write through this method.
-    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.place(window_id, frame, false)
-    }
-    /// [`Self::place_animated`] with the owning process already known.
-    fn place_animated_for_pid(
-        &self,
-        _pid: ProcessId,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), WindowWriteError> {
-        self.place_animated(window_id, frame)
-    }
-    /// Continuous on-screen real→real write that may use the application's
-    /// own frame animation.
-    fn place_interactive_animated(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), WindowWriteError> {
-        self.place_animated(window_id, frame)
-    }
-    /// Explicit instant variant of [`Self::place_off_space`], used by restore.
-    fn place_off_space_instant(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        self.place_off_space(window_id, frame, clamping)
-    }
-
-    fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.place(window_id, frame, false)
-    }
-    fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.place(window_id, frame, false)
-    }
-    fn park_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        self.place_interactive(window_id, frame)
-    }
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     /// Issue the minimize request through the settable window attribute.

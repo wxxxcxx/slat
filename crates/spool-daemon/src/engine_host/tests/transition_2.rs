@@ -77,9 +77,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     let retries = &writes.borrow()[writes_before..];
     let retry = retries
         .iter()
-        .find(|write| {
-            write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Place
-        })
+        .find(|write| write.window_id == WindowId(1) && write.kind.is_place())
         .unwrap_or_else(|| {
             panic!("the refused window's landing is retried by reconcile: {retries:?}")
         });

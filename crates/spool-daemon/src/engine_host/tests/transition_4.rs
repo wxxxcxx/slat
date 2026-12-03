@@ -61,7 +61,7 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
             .writes()
             .borrow()
             .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
+            .all(|write| !write.kind.is_place()),
         "the redirected segment runs half the duration before landing"
     );
     // The covers still show the begin rects: the retarget re-issues the
@@ -106,13 +106,10 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(places.len(), 2, "only the final landing places: {writes:?}");
-    let total_parks = writes
-        .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
-        .count();
+    let total_parks = writes.iter().filter(|write| write.kind.is_park()).count();
     assert_eq!(
         total_parks, 4,
         "two begin parks plus two landing resize legs — a re-targeting window          never parks a third time: {writes:?}"
@@ -185,7 +182,7 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -194,9 +191,7 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
     );
     assert_eq!(places[0].window_id, WindowId(1));
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        writes.iter().all(|write| !write.kind.is_park()),
         "no park legs on the direct-write route: {writes:?}"
     );
     assert!(
@@ -354,7 +349,7 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -363,9 +358,7 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
     );
     assert_eq!(places[0].window_id, WindowId(1));
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        writes.iter().all(|write| !write.kind.is_park()),
         "no park legs on the direct-write route: {writes:?}"
     );
     assert!(
@@ -454,7 +447,7 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -464,9 +457,7 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
     assert_eq!(places[0].window_id, WindowId(2));
     assert_eq!(places[0].frame, Some(target));
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        writes.iter().all(|write| !write.kind.is_park()),
         "the refill is the direct-write path: nothing parks"
     );
     assert!(

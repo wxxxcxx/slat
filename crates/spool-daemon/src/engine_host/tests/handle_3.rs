@@ -223,9 +223,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     );
     let place = landed
         .iter()
-        .find(|write| {
-            write.window_id == WindowId(3) && write.kind == spool_testkit::ScriptedWriteKind::Place
-        })
+        .find(|write| write.window_id == WindowId(3) && write.kind.is_place())
         .expect("the outside window lands with a placement leg");
     assert_eq!(
         place.frame,

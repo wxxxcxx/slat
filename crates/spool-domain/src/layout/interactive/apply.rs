@@ -1,4 +1,4 @@
-use super::super::effect::{LayoutEffect, WriteIntent, apply_effect};
+use super::super::effect::{LayoutEffect, WriteNote, apply_effect};
 use super::super::reconcile::{LayoutMemory, report_error};
 use super::super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
@@ -174,7 +174,7 @@ fn write_interactive_entry(
     report.written_windows.push(window_id);
     let result = apply_effect(
         window_id,
-        WriteIntent {
+        WriteNote {
             title: None,
             kind: transition.kind,
         },
@@ -244,7 +244,7 @@ pub(crate) fn apply_interactive_preview(
         report.written_windows.push(entry.window_id);
         let result = apply_effect(
             entry.window_id,
-            WriteIntent {
+            WriteNote {
                 title: None,
                 kind: entry.transition.kind,
             },

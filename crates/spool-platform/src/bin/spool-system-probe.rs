@@ -33,8 +33,8 @@ pub(crate) use spool_domain::{
     ProcessId, ReadError, Rect, RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching,
     SpaceType, StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent,
     SystemEventObserving, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowObserving,
-    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, evaluate_window_state,
-    frame_is_visible, is_offscreen,
+    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, WriteIntent,
+    evaluate_window_state, frame_is_visible, is_offscreen,
 };
 pub(crate) use spool_platform::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,

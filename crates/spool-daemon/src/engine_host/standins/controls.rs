@@ -8,7 +8,7 @@
 use spool_domain::{
     StandInControl, StandInControlAction, StandInControlCapabilities, StandInControlMenuAction,
     StandInControlMenuItem, StandInControlMenuLayout, StandInControlsPresentationSpec, WindowId,
-    WindowWriteError, WindowWriting,
+    WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -233,79 +233,20 @@ impl<'a, W> ControlGraceWriter<'a, W> {
 }
 
 impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: spool_domain::Rect,
-        clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        if self.pending.contains_key(&window_id) {
+    /// Layout writes for a window under a control action grace period are
+    /// dropped silently — the action itself decides that window's next frame,
+    /// so a placement racing the action would fight it. Every other intent is
+    /// a passthrough: control writes (raise, activate, minimize, button
+    /// presses, close) always reach the inner writer.
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        if matches!(
+            intent.kind,
+            WriteKind::Park { .. } | WriteKind::Place { .. }
+        ) && self.pending.contains_key(&window_id)
+        {
             return Ok(());
         }
-        self.inner.place(window_id, frame, clamping)
-    }
-
-    fn place_animated(
-        &self,
-        window_id: WindowId,
-        frame: spool_domain::Rect,
-    ) -> Result<(), WindowWriteError> {
-        if self.pending.contains_key(&window_id) {
-            return Ok(());
-        }
-        self.inner.place_animated(window_id, frame)
-    }
-
-    fn place_animated_for_pid(
-        &self,
-        pid: spool_domain::ProcessId,
-        window_id: WindowId,
-        frame: spool_domain::Rect,
-    ) -> Result<(), WindowWriteError> {
-        if self.pending.contains_key(&window_id) {
-            return Ok(());
-        }
-        self.inner.place_animated_for_pid(pid, window_id, frame)
-    }
-
-    fn place_interactive(
-        &self,
-        window_id: WindowId,
-        frame: spool_domain::Rect,
-    ) -> Result<(), WindowWriteError> {
-        if self.pending.contains_key(&window_id) {
-            return Ok(());
-        }
-        self.inner.place_interactive(window_id, frame)
-    }
-
-    fn place_interactive_animated(
-        &self,
-        window_id: WindowId,
-        frame: spool_domain::Rect,
-    ) -> Result<(), WindowWriteError> {
-        if self.pending.contains_key(&window_id) {
-            return Ok(());
-        }
-        self.inner.place_interactive_animated(window_id, frame)
-    }
-
-    fn park(&self, window_id: WindowId, frame: spool_domain::Rect) -> Result<(), WindowWriteError> {
-        if self.pending.contains_key(&window_id) {
-            return Ok(());
-        }
-        self.inner.park(window_id, frame)
-    }
-
-    fn park_interactive(
-        &self,
-        window_id: WindowId,
-        frame: spool_domain::Rect,
-    ) -> Result<(), WindowWriteError> {
-        if self.pending.contains_key(&window_id) {
-            return Ok(());
-        }
-        self.inner.park_interactive(window_id, frame)
+        self.inner.write(window_id, intent)
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
@@ -335,7 +276,10 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
 #[cfg(test)]
 mod tests {
     use super::{ControlGraceWriter, PendingControlAction};
-    use spool_domain::{Rect, StandInControlAction, WindowId, WindowWriteError, WindowWriting};
+    use spool_domain::{
+        Rect, StandInControlAction, TransitionKind, WindowId, WindowWriteError, WindowWriting,
+        WriteIntent, WriteKind,
+    };
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
 
@@ -348,33 +292,18 @@ mod tests {
     }
 
     impl WindowWriting for RecordingWriter {
-        fn place(
-            &self,
-            window_id: WindowId,
-            _frame: Rect,
-            _clamping: bool,
-        ) -> Result<(), WindowWriteError> {
-            self.places.borrow_mut().push(window_id);
-            Ok(())
-        }
-        fn place_animated(
-            &self,
-            window_id: WindowId,
-            _frame: Rect,
-        ) -> Result<(), WindowWriteError> {
-            self.animated_places.borrow_mut().push(window_id);
-            Ok(())
-        }
-        fn place_interactive_animated(
-            &self,
-            window_id: WindowId,
-            _frame: Rect,
-        ) -> Result<(), WindowWriteError> {
-            self.animated_places.borrow_mut().push(window_id);
-            Ok(())
-        }
-        fn park(&self, window_id: WindowId, _frame: Rect) -> Result<(), WindowWriteError> {
-            self.parks.borrow_mut().push(window_id);
+        fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+            match intent.kind {
+                WriteKind::Park { .. } => self.parks.borrow_mut().push(window_id),
+                WriteKind::Place {
+                    transition: TransitionKind::Animated,
+                    ..
+                } => self.animated_places.borrow_mut().push(window_id),
+                WriteKind::Place {
+                    transition: TransitionKind::Instant,
+                    ..
+                } => self.places.borrow_mut().push(window_id),
+            }
             Ok(())
         }
         fn raise(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
@@ -404,38 +333,39 @@ mod tests {
             },
         )]);
         let grace = ControlGraceWriter::new(&writer, &pending);
+        let frame = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let place = |clamping| WriteIntent {
+            frame,
+            kind: WriteKind::Place {
+                transition: TransitionKind::Instant,
+                reach: spool_domain::Reach::Visible,
+                clamping,
+                pid: None,
+                interactive: false,
+            },
+        };
+        let place_animated = WriteIntent {
+            frame,
+            kind: WriteKind::Place {
+                transition: TransitionKind::Animated,
+                reach: spool_domain::Reach::Visible,
+                clamping: false,
+                pid: None,
+                interactive: false,
+            },
+        };
 
-        grace
-            .place(WindowId(1), Rect::new(0.0, 0.0, 10.0, 10.0), true)
-            .unwrap();
-        grace
-            .place_interactive(WindowId(1), Rect::new(0.0, 0.0, 10.0, 10.0))
-            .unwrap();
-        grace
-            .park(WindowId(1), Rect::new(0.0, 0.0, 10.0, 10.0))
-            .unwrap();
-        grace
-            .park_interactive(WindowId(1), Rect::new(0.0, 0.0, 10.0, 10.0))
-            .unwrap();
-        grace
-            .place_animated(WindowId(1), Rect::new(0.0, 0.0, 10.0, 10.0))
-            .unwrap();
-        grace
-            .place_interactive_animated(WindowId(1), Rect::new(0.0, 0.0, 10.0, 10.0))
-            .unwrap();
+        grace.write(WindowId(1), place(true)).unwrap();
+        grace.write(WindowId(1), place(false)).unwrap();
+        grace.write(WindowId(1), WriteIntent::park(frame)).unwrap();
+        grace.write(WindowId(1), place_animated).unwrap();
         assert!(writer.places.borrow().is_empty());
         assert!(writer.animated_places.borrow().is_empty());
         assert!(writer.parks.borrow().is_empty());
 
-        grace
-            .place(WindowId(2), Rect::new(0.0, 0.0, 10.0, 10.0), true)
-            .unwrap();
-        grace
-            .park(WindowId(2), Rect::new(0.0, 0.0, 10.0, 10.0))
-            .unwrap();
-        grace
-            .place_animated(WindowId(2), Rect::new(0.0, 0.0, 10.0, 10.0))
-            .unwrap();
+        grace.write(WindowId(2), place(true)).unwrap();
+        grace.write(WindowId(2), WriteIntent::park(frame)).unwrap();
+        grace.write(WindowId(2), place_animated).unwrap();
         assert_eq!(writer.places.borrow().as_slice(), &[WindowId(2)]);
         assert_eq!(writer.animated_places.borrow().as_slice(), &[WindowId(2)]);
         assert_eq!(writer.parks.borrow().as_slice(), &[WindowId(2)]);

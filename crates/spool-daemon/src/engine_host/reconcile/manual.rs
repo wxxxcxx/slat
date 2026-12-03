@@ -154,11 +154,33 @@ where
         window_id: WindowId,
         target: spool_domain::Rect,
     ) -> Result<(), WindowWriteError> {
-        match self.writer.place_instant(window_id, target, false) {
+        match self.writer.write(
+            window_id,
+            WriteIntent {
+                frame: target,
+                kind: WriteKind::Place {
+                    transition: TransitionKind::Instant,
+                    reach: Reach::Visible,
+                    clamping: false,
+                    pid: None,
+                    interactive: false,
+                },
+            },
+        ) {
             Ok(()) => Ok(()),
-            Err(WindowWriteError::WindowNotFound(_)) => self
-                .writer
-                .place_off_space_instant(window_id, target, false),
+            Err(WindowWriteError::WindowNotFound(_)) => self.writer.write(
+                window_id,
+                WriteIntent {
+                    frame: target,
+                    kind: WriteKind::Place {
+                        transition: TransitionKind::Instant,
+                        reach: Reach::OffSpace,
+                        clamping: false,
+                        pid: None,
+                        interactive: false,
+                    },
+                },
+            ),
             Err(error) => Err(error),
         }
     }

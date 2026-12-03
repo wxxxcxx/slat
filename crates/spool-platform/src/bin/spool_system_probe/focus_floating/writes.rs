@@ -184,7 +184,7 @@ pub(crate) fn request_write_until_applied(
     label: &str,
 ) -> Result<(), ProbeFailure> {
     writer
-        .place(window_id, frame, false)
+        .write(window_id, WriteIntent::place(frame, false))
         .map_err(|error| ProbeFailure::Failed(format!("{label} write request: {error}")))?;
     if settle_frame(desktop, window_id, frame, label)? {
         return Ok(());
@@ -202,7 +202,7 @@ pub(crate) fn request_write_until_applied(
         observed.origin.y
     );
     writer
-        .place(window_id, frame, false)
+        .write(window_id, WriteIntent::place(frame, false))
         .map_err(|error| ProbeFailure::Failed(format!("{label} rewrite request: {error}")))?;
     if settle_frame(desktop, window_id, frame, label)? {
         return Ok(());

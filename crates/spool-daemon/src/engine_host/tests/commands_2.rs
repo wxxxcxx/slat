@@ -19,9 +19,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
         .borrow()
         .iter()
         .rev()
-        .find(|write| {
-            write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Place
-        })
+        .find(|write| write.window_id == WindowId(1) && write.kind.is_place())
         .and_then(|write| write.frame)
         .expect("initial layout places window 1")
         .size
@@ -40,9 +38,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     assert!(writes.len() > writes_before_set);
     let first_width_after = writes[writes_before_set..]
         .iter()
-        .find(|write| {
-            write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Place
-        })
+        .find(|write| write.window_id == WindowId(1) && write.kind.is_place())
         .and_then(|write| write.frame)
         .expect("profile set rewrites window 1")
         .size

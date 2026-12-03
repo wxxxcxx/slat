@@ -88,7 +88,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
             .writes()
             .borrow()
             .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
+            .all(|write| !write.kind.is_place()),
         "the retargeted segment runs half the duration before landing"
     );
     // The completion callbacks fire between loop boundaries; the engine loop
@@ -99,13 +99,10 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(places.len(), 2, "one landing per window: {writes:?}");
-    let total_parks = writes
-        .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
-        .count();
+    let total_parks = writes.iter().filter(|write| write.kind.is_park()).count();
     assert_eq!(
         total_parks, 4,
         "two begin parks plus two landing resize legs — repeated commands never park again: {writes:?}"
@@ -181,9 +178,7 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
     // no real target write while the timelines run.
     let writes = writer.writes().borrow().clone();
     assert!(
-        writes
-            .iter()
-            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Park),
+        writes.iter().all(|write| write.kind.is_park()),
         "the insert's only writes are begin parks: {writes:?}"
     );
     assert!(!writes.is_empty(), "the insert changed at least one window");
@@ -210,7 +205,7 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert_eq!(
         places.len(),
@@ -314,7 +309,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .collect();
     assert!(!places.is_empty(), "the landing writes the targets");
     for place in &places {
@@ -419,7 +414,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     );
     let parks: BTreeSet<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .filter(|write| write.kind.is_park())
         .map(|write| write.window_id)
         .collect();
     assert!(
@@ -428,7 +423,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     );
     let direct: BTreeSet<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.kind.is_place())
         .map(|write| write.window_id)
         .collect();
     assert!(

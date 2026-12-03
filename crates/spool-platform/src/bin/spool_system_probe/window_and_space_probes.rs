@@ -185,7 +185,7 @@ pub(crate) fn probe_restore_visible_and_clamp(
         600.0,
     );
     retry_ax_action(desktop, visible_id, "park visible-restore probe", || {
-        writer.park(visible_id, offscreen)
+        writer.write(visible_id, WriteIntent::park(offscreen))
     })?;
     // The application owns when the parked write lands, so poll the live frame
     // — read for this one window, never from the shared snapshot generation
@@ -233,7 +233,7 @@ pub(crate) fn probe_restore_visible_and_clamp(
     );
 
     retry_ax_action(desktop, clamped_id, "park clamped-restore probe", || {
-        writer.park(clamped_id, offscreen)
+        writer.write(clamped_id, WriteIntent::park(offscreen))
     })?;
     let unrestored = service.graceful_restore(&[clamped_id], &[clamped_id]);
     let clamped = live_frame(desktop, clamped_id, "clamped frame readback")?;
@@ -271,7 +271,7 @@ pub(crate) fn probe_multidisplay_restore(
     );
     let writer = SystemWindowWriter::new();
     retry_ax_action(desktop, window_id, "move helper to second display", || {
-        writer.place(window_id, destination, false)
+        writer.write(window_id, WriteIntent::place(destination, false))
     })?;
     let before = wait_for_live_frame(desktop, window_id, "second-display readback", |frame| {
         frame_is_visible(frame, &[visible])

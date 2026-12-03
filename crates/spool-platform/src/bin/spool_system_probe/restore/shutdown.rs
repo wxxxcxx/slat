@@ -149,7 +149,7 @@ pub(super) fn park_for_restore(
         600.0,
     );
     retry_ax_action(desktop, window_id, "park shutdown helper", || {
-        SystemWindowWriter::new().park(window_id, offscreen)
+        SystemWindowWriter::new().write(window_id, WriteIntent::park(offscreen))
     })?;
     // Judge the parked placement from the window's own live frame. The shared
     // snapshot generation is retired by every write this probe issues, so

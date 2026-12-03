@@ -74,8 +74,8 @@ pub(super) fn probe_focus_display(
     let source_frame = center_frame(source.visible_frame, 520.0, 360.0);
     let target_frame = center_frame(target.visible_frame, 520.0, 360.0);
     writer
-        .place(source_window, source_frame, false)
-        .and_then(|_| writer.place(target_window, target_frame, false))
+        .write(source_window, WriteIntent::place(source_frame, false))
+        .and_then(|_| writer.write(target_window, WriteIntent::place(target_frame, false)))
         .and_then(|_| writer.raise(source_window))
         .and_then(|_| writer.activate(source_window))
         .map_err(|error| ProbeFailure::Failed(format!("prepare display helpers: {error}")))?;
@@ -158,15 +158,13 @@ pub(super) fn probe_focus_display(
         let _ = child.kill();
         let _ = child.wait();
     }
-    let _ = writer.place(
+    let _ = writer.write(
         target_window,
-        target_original_frame.unwrap_or(target_frame),
-        false,
+        WriteIntent::place(target_original_frame.unwrap_or(target_frame), false),
     );
-    let _ = writer.place(
+    let _ = writer.write(
         source_window,
-        source_original_frame.unwrap_or(source_frame),
-        false,
+        WriteIntent::place(source_original_frame.unwrap_or(source_frame), false),
     );
     let _ = fs::remove_file(&socket);
     result.map(|_| ProbeOutcome::Passed)

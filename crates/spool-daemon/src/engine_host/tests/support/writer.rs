@@ -4,135 +4,114 @@ use super::*;
 pub(crate) struct TestWriter(pub(crate) Rc<RefCell<TestWorld>>);
 
 impl WindowWriting for TestWriter {
-    fn place(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
+    /// Records each layout write the way the production locators distinguish
+    /// them: the ordinary locator events as `write:{id}` and refuses a window
+    /// the fake session does not list; the animated path events as
+    /// `animated-write:{id}`; the interactive paths bump `interactive_writes`
+    /// and always store the frame; the off-Space locator events as
+    /// `off-space-write:{id}` and answers a platform failure, never
+    /// `WindowNotFound`, for a window it cannot find.
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         let mut world = self.0.borrow_mut();
-        world.writes += 1;
-        world
-            .events
-            .borrow_mut()
-            .push(format!("write:{}", window_id.0));
-        // `AXWindows` is scoped to the Space a display currently shows, so a
-        // window on a background Space is absent from the ordinary locator.
-        if world.unlisted_windows.contains(&window_id) {
-            return Err(WindowWriteError::WindowNotFound(window_id));
+        match intent.kind {
+            WriteKind::Place {
+                transition,
+                reach,
+                clamping: _,
+                pid: _,
+                interactive,
+            } => {
+                let animated = transition == TransitionKind::Animated;
+                if reach == Reach::OffSpace {
+                    world.writes += 1;
+                    world.off_space_writes.push(window_id);
+                    world
+                        .events
+                        .borrow_mut()
+                        .push(format!("off-space-write:{}", window_id.0));
+                    if world.unlocatable_windows.contains(&window_id) {
+                        return Err(WindowWriteError::Platform(format!(
+                            "window #{0} could not be located through AXWindows or the off-Space AX token",
+                            window_id.0
+                        )));
+                    }
+                    if world.reject_writes_for == Some(window_id) {
+                        return Err(WindowWriteError::Platform("synthetic refusal".into()));
+                    }
+                    if !world.ignore_writes {
+                        let stored_frame = world.clamp_frames_to.unwrap_or(intent.frame);
+                        world.frames.insert(window_id, stored_frame);
+                    }
+                    if world.fail_live_after_write_for == Some(window_id) {
+                        world.fail_live_window_for = Some(window_id);
+                    }
+                    return Ok(());
+                }
+                if interactive {
+                    world.interactive_writes += 1;
+                } else {
+                    world.writes += 1;
+                }
+                let event = if animated {
+                    format!("animated-write:{}", window_id.0)
+                } else {
+                    format!("write:{}", window_id.0)
+                };
+                world.events.borrow_mut().push(event);
+                if !animated && !interactive && world.unlisted_windows.contains(&window_id) {
+                    return Err(WindowWriteError::WindowNotFound(window_id));
+                }
+                if world.reject_writes_for == Some(window_id) {
+                    return Err(WindowWriteError::Platform("synthetic refusal".into()));
+                }
+                if (interactive && !animated) || !world.ignore_writes {
+                    let stored_frame = world.clamp_frames_to.unwrap_or(intent.frame);
+                    world.frames.insert(window_id, stored_frame);
+                }
+                if !interactive && world.fail_live_after_write_for == Some(window_id) {
+                    world.fail_live_window_for = Some(window_id);
+                }
+                Ok(())
+            }
+            WriteKind::Park { interactive } => {
+                if interactive {
+                    // The old interactive-park path recorded through
+                    // `place_interactive`: it counted as an interactive
+                    // write attempt, never bumped the settled-write counter,
+                    // and always stored the frame.
+                    world.interactive_writes += 1;
+                    world
+                        .events
+                        .borrow_mut()
+                        .push(format!("write:{}", window_id.0));
+                    if world.reject_writes_for == Some(window_id) {
+                        return Err(WindowWriteError::Platform("synthetic refusal".into()));
+                    }
+                    let stored_frame = world.clamp_frames_to.unwrap_or(intent.frame);
+                    world.frames.insert(window_id, stored_frame);
+                    return Ok(());
+                }
+                world.writes += 1;
+                world
+                    .events
+                    .borrow_mut()
+                    .push(format!("write:{}", window_id.0));
+                if world.unlisted_windows.contains(&window_id) {
+                    return Err(WindowWriteError::WindowNotFound(window_id));
+                }
+                if world.reject_writes_for == Some(window_id) {
+                    return Err(WindowWriteError::Platform("synthetic refusal".into()));
+                }
+                if !world.ignore_writes {
+                    let stored_frame = world.clamp_frames_to.unwrap_or(intent.frame);
+                    world.frames.insert(window_id, stored_frame);
+                }
+                if world.fail_live_after_write_for == Some(window_id) {
+                    world.fail_live_window_for = Some(window_id);
+                }
+                Ok(())
+            }
         }
-        if world.reject_writes_for == Some(window_id) {
-            return Err(WindowWriteError::Platform("synthetic refusal".into()));
-        }
-        if !world.ignore_writes {
-            let stored_frame = world.clamp_frames_to.unwrap_or(frame);
-            world.frames.insert(window_id, stored_frame);
-        }
-        if world.fail_live_after_write_for == Some(window_id) {
-            world.fail_live_window_for = Some(window_id);
-        }
-        Ok(())
-    }
-
-    /// The bounded off-Space locator. It is the only path that can write a
-    /// window `AXWindows` does not enumerate; a window it cannot find either
-    /// answers a platform failure, never `WindowNotFound` (the window may
-    /// still exist).
-    fn place_off_space(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-        _clamping: bool,
-    ) -> Result<(), WindowWriteError> {
-        let mut world = self.0.borrow_mut();
-        world.writes += 1;
-        world.off_space_writes.push(window_id);
-        world
-            .events
-            .borrow_mut()
-            .push(format!("off-space-write:{}", window_id.0));
-        if world.unlocatable_windows.contains(&window_id) {
-            return Err(WindowWriteError::Platform(format!(
-                "window #{0} could not be located through AXWindows or the off-Space AX token",
-                window_id.0
-            )));
-        }
-        if world.reject_writes_for == Some(window_id) {
-            return Err(WindowWriteError::Platform("synthetic refusal".into()));
-        }
-        if !world.ignore_writes {
-            let stored_frame = world.clamp_frames_to.unwrap_or(frame);
-            world.frames.insert(window_id, stored_frame);
-        }
-        if world.fail_live_after_write_for == Some(window_id) {
-            world.fail_live_window_for = Some(window_id);
-        }
-        Ok(())
-    }
-
-    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        let mut world = self.0.borrow_mut();
-        world.writes += 1;
-        world
-            .events
-            .borrow_mut()
-            .push(format!("animated-write:{}", window_id.0));
-        if world.reject_writes_for == Some(window_id) {
-            return Err(WindowWriteError::Platform("synthetic refusal".into()));
-        }
-        if !world.ignore_writes {
-            let stored_frame = world.clamp_frames_to.unwrap_or(frame);
-            world.frames.insert(window_id, stored_frame);
-        }
-        if world.fail_live_after_write_for == Some(window_id) {
-            world.fail_live_window_for = Some(window_id);
-        }
-        Ok(())
-    }
-
-    fn place_animated_for_pid(
-        &self,
-        _pid: spool_domain::ProcessId,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), WindowWriteError> {
-        self.place_animated(window_id, frame)
-    }
-
-    fn place_interactive_animated(
-        &self,
-        window_id: WindowId,
-        frame: Rect,
-    ) -> Result<(), WindowWriteError> {
-        let mut world = self.0.borrow_mut();
-        world.interactive_writes += 1;
-        world
-            .events
-            .borrow_mut()
-            .push(format!("animated-write:{}", window_id.0));
-        if world.reject_writes_for == Some(window_id) {
-            return Err(WindowWriteError::Platform("synthetic refusal".into()));
-        }
-        if !world.ignore_writes {
-            let stored_frame = world.clamp_frames_to.unwrap_or(frame);
-            world.frames.insert(window_id, stored_frame);
-        }
-        Ok(())
-    }
-
-    fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        let mut world = self.0.borrow_mut();
-        world.interactive_writes += 1;
-        world
-            .events
-            .borrow_mut()
-            .push(format!("write:{}", window_id.0));
-        if world.reject_writes_for == Some(window_id) {
-            return Err(WindowWriteError::Platform("synthetic refusal".into()));
-        }
-        let stored_frame = world.clamp_frames_to.unwrap_or(frame);
-        world.frames.insert(window_id, stored_frame);
-        Ok(())
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {

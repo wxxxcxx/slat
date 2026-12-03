@@ -1,6 +1,6 @@
 use super::containment::{WindowTileState, calculate_offscreen_rect};
 use super::effect::{
-    LayoutEffect, WriteIntent, apply_effect, finish_effect, prepare_effect, write_effect,
+    LayoutEffect, WriteNote, apply_effect, finish_effect, prepare_effect, write_effect,
 };
 use super::reconcile::{
     LayoutMemory, MismatchOutcome, MismatchReport, handle_mismatch, in_place, report_error,
@@ -33,7 +33,7 @@ pub fn apply_window_state(
     let result = write_effect(
         window_id,
         effect,
-        WriteIntent {
+        WriteNote {
             title: None,
             kind: TransitionKind::Instant,
         },
@@ -102,7 +102,7 @@ pub fn apply_maximize_exit_placements(
         report.written_windows.push(window_id);
         let result = apply_effect(
             window_id,
-            WriteIntent {
+            WriteNote {
                 title: None,
                 kind: TransitionKind::Instant,
             },
@@ -275,7 +275,7 @@ pub fn apply_maximize_layout(
             let result = write_effect(
                 target,
                 effect,
-                WriteIntent {
+                WriteNote {
                     title: None,
                     kind: transition.kind,
                 },
@@ -362,7 +362,7 @@ pub fn apply_maximize_layout(
         report.written_windows.push(window_id);
         let result = apply_effect(
             window_id,
-            WriteIntent {
+            WriteNote {
                 title: None,
                 kind: TransitionKind::Instant,
             },

@@ -4,7 +4,7 @@ use super::report::LayoutPassReport;
 use super::{FrameTransition, TransitionKind};
 use crate::{
     DiagnosticsReporting, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
-    WindowWriteError, WindowWriting,
+    WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,9 +125,11 @@ pub(super) fn finish_effect(
     }
 }
 
-/// Diagnostic title and animation intent for one frame write.
+/// Diagnostic title and animation intent for one frame write. The write
+/// itself is a port [`WriteIntent`]; this label only carries what the
+/// diagnostic record and the animation policy contribute.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct WriteIntent<'a> {
+pub(super) struct WriteNote<'a> {
     pub(super) title: Option<&'a str>,
     pub(super) kind: TransitionKind,
 }
@@ -135,7 +137,7 @@ pub(super) struct WriteIntent<'a> {
 pub(super) fn write_effect(
     window_id: WindowId,
     effect: LayoutEffect,
-    intent: WriteIntent<'_>,
+    intent: WriteNote<'_>,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
     report: &mut LayoutPassReport,
@@ -145,10 +147,26 @@ pub(super) fn write_effect(
             // The tiled policy never selects Animated (ticket 08, ADR-0041
             // decision 5), so a tiled write is always instant. The Animated
             // branch stays as the write seam a future degraded policy could
-            // select; Floating Move reaches place_animated directly.
+            // select; Floating Move reaches an animated place directly.
             let result = match intent.kind {
-                TransitionKind::Instant => writer.place(window_id, frame, false),
-                TransitionKind::Animated => writer.place_animated(window_id, frame),
+                TransitionKind::Instant => {
+                    writer.write(window_id, WriteIntent::place(frame, false))
+                }
+                TransitionKind::Animated => writer.write(
+                    window_id,
+                    WriteIntent {
+                        frame,
+                        kind: WriteKind::Place {
+                            transition: TransitionKind::Animated,
+                            reach: crate::Reach::Visible,
+                            clamping: false,
+                            pid: None,
+                            // The interactive pass's writer stack rewrites
+                            // this flag at its assembly point.
+                            interactive: false,
+                        },
+                    },
+                ),
             };
             result.inspect_err(|error| {
                 report_error(
@@ -162,8 +180,9 @@ pub(super) fn write_effect(
             })
         }
         LayoutEffect::SnapshotProxy { offscreen_rect, .. }
-        | LayoutEffect::ParkedRealWindow { offscreen_rect } => {
-            writer.park(window_id, offscreen_rect).inspect_err(|error| {
+        | LayoutEffect::ParkedRealWindow { offscreen_rect } => writer
+            .write(window_id, WriteIntent::park(offscreen_rect))
+            .inspect_err(|error| {
                 report_error(
                     diagnostics,
                     "window write refused",
@@ -172,14 +191,13 @@ pub(super) fn write_effect(
                     intent.title,
                     report,
                 );
-            })
-        }
+            }),
     }
 }
 
 pub(super) fn apply_effect(
     window_id: WindowId,
-    intent: WriteIntent<'_>,
+    intent: WriteNote<'_>,
     effect: LayoutEffect,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,

@@ -4,8 +4,8 @@ use super::{APPEARED_WRITE_CONFIRM_DELAY, ParkedRescue, describe_rect, frames_cl
 use super::{EngineHost, MaximizeExitAttempt};
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, ManualReconcileOutcome,
-    PauseReason, PlannedWindowWrite, SpaceId, SystemEvent, WindowClass, WindowFactChange, WindowId,
-    WindowWriteError, WindowWriting,
+    PauseReason, PlannedWindowWrite, Reach, SpaceId, SystemEvent, TransitionKind, WindowClass,
+    WindowFactChange, WindowId, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -223,11 +223,21 @@ where
         // again just to answer "who owns this window".
         let pid = read.live.window.pid;
         let result = match planned {
-            PlannedWindowWrite::Place(frame) => {
-                self.writer.place_for_pid(pid, window_id, frame, false)
-            }
+            PlannedWindowWrite::Place(frame) => self.writer.write(
+                window_id,
+                WriteIntent {
+                    frame,
+                    kind: WriteKind::Place {
+                        transition: TransitionKind::Instant,
+                        reach: Reach::Visible,
+                        clamping: false,
+                        pid: Some(pid),
+                        interactive: false,
+                    },
+                },
+            ),
             PlannedWindowWrite::Cover { park_at, .. } => {
-                self.writer.place_for_pid(pid, window_id, park_at, false)
+                self.writer.write(window_id, WriteIntent::park(park_at))
             }
         };
         match result {
