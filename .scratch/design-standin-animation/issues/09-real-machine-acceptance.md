@@ -69,3 +69,9 @@
 **结论：#117 的真机验收达成**——统一层全部可构造入口在 85bdbc38 真机上通过正式验收（平滑口径、retarget 无回退、Space 中断无残留、关闭动画 instant、无桌面裸露、RM-INPUT-002 一次落地、动画中拖把手接管 1:1 跟手）；未达成项均为不可构造/环境受限（reconcile 隔离、显示器中断、接管取消分支），不是产品缺陷。
 
 数据：`evidence-09.json` 的 `formal_acceptance` 块（逐场景 verdict、drag 构造参数、回放与负控、桌面清理）；逐场景 JSON + `.build/rm-t09/runs/*` 原始 60Hz 流；进度 `/tmp/handoff-kit-fix.md`。真机时段桌面已还原（Space 回 352、无孤儿探针、无遗留 daemon）。
+
+### #138b 新增真机验收项（常驻 Snapshot Proxy 动画分流，待人工验收；ADR-0044 2026-12-04 Amendment）
+
+- [ ] 常驻 proxy swap 放不下支：交换两个 park 成常驻 Snapshot Proxy 的窗口 slot——两个 proxy 各播出一次 AppKit tween 趋向新 proxy rect（origin+size 同步插值、无瞬移、无 cover 重现），真实窗口全程屏外；`RM-ANIM-001`
+- [ ] 常驻 proxy 放得下支（端点切换无跳变）：容器恢复容纳后，proxy 飞到容器 rect、真实窗口两段式落位、cover 一步撤除，切换时尺寸已吻合无可见跳变；`RM-ANIM-001`
+- [ ] 关闭动画配置：常驻 proxy swap/ratio 同场景 instant 抽查（proxy 一步到位，无 tween）
