@@ -224,10 +224,12 @@ fn standin_windows_select_the_explicit_no_animation_behavior() {
 fn flight_generations_mark_a_canceled_flights_completion_stale() {
     let mut generations = FlightGenerations::default();
     assert_eq!(generations.begin_flight(WindowId(1)), 1);
-    assert!(generations.is_current(WindowId(1), 1));
+    // The first (current) completion settles; a repeat is stale.
+    assert!(generations.settle_if_current(WindowId(1), 1));
+    assert!(!generations.settle_if_current(WindowId(1), 1));
     generations.cancel_flight(WindowId(1));
     // The canceled flight's completion (generation 1) must not match.
-    assert!(!generations.is_current(WindowId(1), 1));
+    assert!(!generations.settle_if_current(WindowId(1), 1));
 }
 
 #[test]
@@ -239,17 +241,21 @@ fn flight_generations_increment_across_cancel_reanimate_cycles() {
     // canceled flight's stale completion alias the next flight's
     // generation and the drain delivered it mid-flight.
     assert_eq!(generations.begin_flight(WindowId(1)), 2);
-    assert!(!generations.is_current(WindowId(1), 1));
-    assert!(generations.is_current(WindowId(1), 2));
+    assert!(!generations.settle_if_current(WindowId(1), 1));
+    assert!(generations.settle_if_current(WindowId(1), 2));
+    assert!(
+        !generations.settle_if_current(WindowId(1), 2),
+        "one settle per flight"
+    );
     // Repeat cancel→animate: generations keep growing, stale
     // completions from every earlier flight stay filtered.
     generations.cancel_flight(WindowId(1));
     assert_eq!(generations.begin_flight(WindowId(1)), 3);
-    assert!(!generations.is_current(WindowId(1), 1));
-    assert!(!generations.is_current(WindowId(1), 2));
-    assert!(generations.is_current(WindowId(1), 3));
+    assert!(!generations.settle_if_current(WindowId(1), 1));
+    assert!(!generations.settle_if_current(WindowId(1), 2));
+    assert!(generations.settle_if_current(WindowId(1), 3));
     // Cancellation of one stand-in leaves another's flight intact.
     assert_eq!(generations.begin_flight(WindowId(2)), 1);
     generations.cancel_flight(WindowId(1));
-    assert!(generations.is_current(WindowId(2), 1));
+    assert!(generations.settle_if_current(WindowId(2), 1));
 }

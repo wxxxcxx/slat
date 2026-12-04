@@ -6,13 +6,13 @@
 //! bookkeeping live there once.
 
 use super::super::apply::{Commit, CommitPolicy, Landing, LandingEntry, SkipKind, land};
-use super::super::containment::persistent_stand_in_limits;
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{LayoutPassReport, LayoutWindowReason};
+use super::super::transitions::route_input_limits;
 use super::preview::{InteractivePreview, InteractivePreviewEntry};
 use crate::{
     DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, PresentationDecision,
-    StandInPresenter, WindowId, WindowLimits, WindowWriting,
+    StandInPresenter, WindowId, WindowWriting,
 };
 use std::collections::BTreeSet;
 
@@ -87,19 +87,11 @@ fn interactive_landing_entry(
         // The accommodation predicate (ADR-0044 §1, 2026-12-03 Amendment)
         // consults the window's own size limits; the interactive pass's
         // facts come from Layout Memory, and an unknown window stays
-        // unconstrained (no readable fact can violate a write). A resident
-        // Snapshot Proxy (2026-12-04 Amendment) routes through the
-        // stand-in branches against the proxy rect, with the same
-        // unknown-min projection the settled adapter uses.
-        let limits = memory
-            .known_limits(window_id)
-            .unwrap_or_else(WindowLimits::unconstrained);
+        // unconstrained (no readable fact can violate a write). The
+        // resident identity and its unknown-min projection are the shared
+        // route input builder's (the settled adapter's body).
         let resident = memory.has_standin_proxy(window_id);
-        let route_limits = if resident {
-            persistent_stand_in_limits(limits, transition.from)
-        } else {
-            limits
-        };
+        let route_limits = route_input_limits(memory, window_id, transition.from, resident);
         match presentation.decide(
             window_id,
             effect,

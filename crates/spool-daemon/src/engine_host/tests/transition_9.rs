@@ -104,8 +104,8 @@ fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
             "the flight carries the new proxy rect (window {window_id:?})"
         );
         assert!(
-            rect.origin.x > 0.0 || rect.origin.y > 0.0,
-            "the flight target is on screen"
+            frame_is_visible(*rect, &[display]),
+            "the flight target is the on-screen container, never the offscreen anchor: {rect:?}"
         );
     }
     // Adjudication 4: no present re-framed the covers mid-episode (the last

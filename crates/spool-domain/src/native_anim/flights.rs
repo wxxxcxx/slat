@@ -54,9 +54,10 @@ impl NativeAnim {
             // is the effect's visible face (`flight_target`): a `SnapshotProxy`
             // effect mid-flight re-proxies the container, and flying toward
             // the effect's `frame()` (the offscreen park) would point the
-            // stand-in offscreen.
-            let route = animation_route(AnimationStart::StandInFlight, visible(effect), limits);
-            return self.decide(window_id, from, route_target(effect), route);
+            // stand-in offscreen. Every stand-in-start effect carries a face.
+            let face = effect.flight_target().unwrap_or_else(|| effect.frame());
+            let route = animation_route(AnimationStart::StandInFlight, face, limits);
+            return self.decide(window_id, from, face, route);
         }
         // A resident static stand-in (2026-12-04 Amendment) is a stand-in
         // start on par with an in-flight flight: it routes through the same
@@ -371,17 +372,4 @@ fn intent_for(route: AnimationRoute) -> FlightIntent {
         // the target fits again (no AppKit work needed for that).
         AnimationRoute::StandInFlight | AnimationRoute::DirectWrite => FlightIntent::Hover,
     }
-}
-
-/// The frame the accommodation predicate judges for a stand-in start (the
-/// effect's visible face, `flight_target`); every stand-in-start effect
-/// carries one. Falls back to the effect's frame so the match stays total.
-fn visible(effect: LayoutEffect) -> Rect {
-    effect.flight_target().unwrap_or_else(|| effect.frame())
-}
-
-/// The frame a stand-in-start flight animates toward: the same visible
-/// face the predicate judged. Falls back like `visible`.
-fn route_target(effect: LayoutEffect) -> Rect {
-    effect.flight_target().unwrap_or_else(|| effect.frame())
 }

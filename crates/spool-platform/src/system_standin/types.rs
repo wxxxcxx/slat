@@ -147,7 +147,15 @@ impl FlightGenerations {
     }
 
     /// Whether a completion's generation is the stand-in's current flight.
-    pub(super) fn is_current(&self, stand_in: StandIn, generation: u64) -> bool {
-        self.active.get(&stand_in) == Some(&generation)
+    /// A current completion also ends that flight: the target tracking goes
+    /// with the `active` entry, so a later present at the same rect is a
+    /// genuine frame command again, not the flight's own endpoint.
+    pub(super) fn settle_if_current(&mut self, stand_in: StandIn, generation: u64) -> bool {
+        if self.active.get(&stand_in) != Some(&generation) {
+            return false;
+        }
+        self.active.remove(&stand_in);
+        self.targets.remove(&stand_in);
+        true
     }
 }

@@ -7,16 +7,16 @@
 use super::super::apply::{
     Commit, CommitPolicy, Landing, LandingEntry, MismatchRetry, SkipKind, land,
 };
-use super::super::containment::persistent_stand_in_limits;
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
 use super::super::transitions::TransitionKind;
+use super::super::transitions::route_input_limits;
 use super::preview::{
     MismatchRetryContext, SettledDiffAction, SettledPreview, SettledPreviewEntry,
 };
 use crate::{
     DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, PresentationDecision,
-    StandInPresenter, WindowLimits, WindowWriting,
+    StandInPresenter, WindowWriting,
 };
 
 /// The settled pass with the presentation strategy (ADR-0042): one preview
@@ -90,24 +90,11 @@ fn settled_landing_entry(
             // The accommodation predicate (ADR-0044 §1, 2026-12-03
             // Amendment) consults the window's own size limits — the fact
             // this pass read (an unread limit stays unconstrained, the
-            // settled read's convention, `preview_settled_layout`).
-            let limits = memory
-                .known_limits(window_id)
-                .unwrap_or_else(WindowLimits::unconstrained);
-            // The persistent-static-stand-in identity (ADR-0044 §1,
-            // 2026-12-04 Amendment): a resident Snapshot Proxy routes
-            // through the stand-in branches against the container/proxy
-            // rect. For an unknown minimum the projection is the live
-            // frame — for a parked proxy that is the parked capture size
-            // (`persistent_stand_in_limits`), the same projection the
-            // three-state evaluation reads, so predicate and evaluation
-            // answer 放不下 together.
+            // settled read's convention, `preview_settled_layout`) — with
+            // the persistent-static-stand-in identity and its unknown-min
+            // projection folded in by the shared route input builder.
             let resident = memory.has_standin_proxy(window_id);
-            let route_limits = if resident {
-                persistent_stand_in_limits(limits, transition.from)
-            } else {
-                limits
-            };
+            let route_limits = route_input_limits(memory, window_id, transition.from, resident);
             let landing = match presentation.decide(
                 window_id,
                 effect,

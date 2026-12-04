@@ -114,17 +114,6 @@ impl LayoutEffect {
         }
     }
 
-    /// The offscreen park rect this effect wants the real window at:
-    /// the same frame `write_effect`'s park leg uses. A
-    /// `PlaceRealWindow` has none — it places the real window on screen.
-    pub(super) fn snapshot_offscreen_rect(self) -> Option<Rect> {
-        match self {
-            Self::SnapshotProxy { offscreen_rect, .. }
-            | Self::ParkedRealWindow { offscreen_rect } => Some(offscreen_rect),
-            Self::PlaceRealWindow(_) => None,
-        }
-    }
-
     pub(super) const fn parks_real_window(self) -> bool {
         !matches!(self, Self::PlaceRealWindow(_))
     }

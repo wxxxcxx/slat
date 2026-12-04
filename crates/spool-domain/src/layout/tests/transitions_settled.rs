@@ -6,6 +6,7 @@ use crate::layout::{
 };
 use crate::{
     ContainerNode, InstantPresentation, OffscreenCorner, Rect, Size, WindowId, WindowLimits,
+    frame_is_visible,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
@@ -389,4 +390,105 @@ fn a_refused_park_reports_and_starts_no_timeline() {
         "the cover stays over the window it failed to park"
     );
     assert!(!memory.last_applied.contains_key(&ids[0]));
+}
+
+/// The resident static stand-in's settled routing (ADR-0044 §1, 2026-12-04
+/// Amendment), through the real preview + landing adapter: a window whose
+/// remembered effect is a Snapshot Proxy and whose container moved takes a
+/// stand-in flight toward the new proxy rect — prepare_effect never presents
+/// (no teleport), the real window's new offscreen park writes instantly, and
+/// the flight is handed to the presentation as a Begin. The ratio entry
+/// shapes the same change: a container resize re-proxies the window the same
+/// way (放不下, both leaves re-proxy on a ratio change of the shared split).
+#[test]
+fn a_resident_proxy_container_change_begins_a_flight_instead_of_teleporting() {
+    let ids = [WindowId(5_200_100), WindowId(5_200_101)];
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    // Known minima far above every container: the three-state evaluation
+    // answers SnapshotProxy for both leaves from the first pass on.
+    let huge_min = WindowLimits {
+        min_width: Some(4000.0),
+        min_height: Some(4000.0),
+        min_width_known: true,
+        min_height_known: true,
+        ..WindowLimits::unconstrained()
+    };
+    let mut fixture = fixture_for(&ids, huge_min);
+    let mut memory = LayoutMemory::default();
+    // Pass one: evaluate both leaves into resident proxy state (the covers
+    // present, the real windows park offscreen, the memory remembers).
+    run(&mut fixture, &mut memory);
+    for window_id in ids {
+        assert!(
+            memory.has_standin_proxy(window_id),
+            "the first pass parks {window_id:?} behind a resident proxy"
+        );
+    }
+    let presents_before = fixture.standins.presentations.borrow().len();
+
+    // The ratio change moves both leaves of the split (the same entry the
+    // swap commands produce their container moves through).
+    let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
+        panic!("dwindle root is a split");
+    };
+    let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
+    fixture
+        .tree
+        .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
+
+    let facts = command_pass(screen, fixture.tree.config.offscreen_corner);
+    let (report, begins) = apply_settled_preview_with_transitions(
+        preview_settled_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.desktop,
+            &fixture.diagnostics,
+            &mut memory,
+            Instant::now(),
+        ),
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+        &mut animated(&BTreeMap::new()),
+        facts,
+    );
+
+    assert_eq!(
+        begins.len(),
+        2,
+        "both resident proxies fly: {begins:?} writes={:?}",
+        fixture.state.borrow().writes
+    );
+    for begin in &begins {
+        let layouts = fixture.tree.compute_layout(fixture.screen);
+        let container = layouts
+            .get(
+                &fixture
+                    .tree
+                    .find_leaf(begin.window_id)
+                    .expect("begin window is a leaf")
+                    .0,
+            )
+            .copied()
+            .unwrap();
+        assert_eq!(
+            begin.to, container,
+            "the flight carries the new proxy rect (== container), never the offscreen anchor"
+        );
+        assert!(
+            frame_is_visible(begin.to, &[screen]),
+            "the flight target is on screen"
+        );
+    }
+    // Adjudication 4: no present re-framed the covers in this pass.
+    assert_eq!(
+        fixture.standins.presentations.borrow().len(),
+        presents_before,
+        "no present teleports the flying covers"
+    );
+    assert_eq!(
+        report.writes, 0,
+        "the real windows' new offscreen parks are park legs, not target writes"
+    );
 }

@@ -200,7 +200,8 @@ impl StandInPresenter for SystemStandInPresenter {
         completions
             .into_iter()
             .filter(|(stand_in, generation)| {
-                self.flight_generations.is_current(*stand_in, *generation)
+                self.flight_generations
+                    .settle_if_current(*stand_in, *generation)
             })
             .map(|(stand_in, _)| stand_in)
             .collect()
