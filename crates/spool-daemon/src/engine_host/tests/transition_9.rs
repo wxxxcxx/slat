@@ -139,6 +139,77 @@ fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
     );
 }
 
+/// Review finding 2 (#138b): a second swap inside the first flight's window
+/// retargets each cover to the newest proxy rect. The running begin must
+/// carry the effect's visible face — the same target `decide` claimed; an
+/// offscreen park frame does not match the claim, the composite host drops it
+/// as a stale aborted-pass claim, and the cover keeps flying to the
+/// superseded target (ADR-0032 latest-wins, no rebound).
+#[test]
+fn resident_proxy_second_swap_mid_flight_retargets_to_the_new_proxy_rects() {
+    let (scenario, _state, recording) = proxy_scenario();
+    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    let swap = EngineCommand::Swap(FocusDirection::Right);
+    assert!(matches!(
+        host.execute(swap),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let flights_after_first = standins.flights().len();
+    assert_eq!(
+        flights_after_first, 2,
+        "the first swap starts one flight per resident proxy"
+    );
+
+    // Second swap before the fake AppKit completes anything: the covers are
+    // still flying toward the first swap's targets. The focused window moved
+    // to the right slot, so the return swap points left.
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Left)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let flights = standins.flights().clone();
+    assert_eq!(
+        flights.len(),
+        4,
+        "the second swap retargets both covers instead of silently dropping \
+         the begins: {flights:?}"
+    );
+
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.spaces)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.spaces).spine_tree();
+    let mut proxy_targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            proxy_targets.insert(window, frame);
+        }
+    }
+    for (window_id, rect, _) in flights.iter().skip(flights_after_first) {
+        assert_eq!(
+            &proxy_targets[window_id], rect,
+            "the retarget flies to the newest proxy rect (window {window_id:?})"
+        );
+    }
+    assert_eq!(
+        host.presentation.animated_windows().len(),
+        2,
+        "the same two windows stay animated, now toward the newest targets"
+    );
+}
+
 /// 放得下支: when the windows' known minima drop below the containers, the
 /// swap routes each resident proxy to the landing flight — the proxy flies
 /// to the container rect and the queued landing writes the real window and
