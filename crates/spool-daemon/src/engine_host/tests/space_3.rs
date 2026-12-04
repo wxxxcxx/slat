@@ -183,12 +183,17 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         &["present:1", "present:2", "dismiss:2"]
     );
 
-    // 2) Restore real window 1 -> places real window onscreen then dismisses stand-in 1.
+    // 2) Restore real window 1 -> the pass flies its resident proxy toward
+    // the now-fitting container (ADR-0044 §1, 2026-12-04 Amendment: the
+    // stand-in start lands the real window at the endpoint) and the fake
+    // AppKit completes the flight at the next drain, which lands the real
+    // window and dismisses the cover.
     state
         .borrow_mut()
         .limits
         .insert(first, WindowLimits::unconstrained());
     host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
     host.on_tick();
     assert_eq!(
         events.borrow().as_slice(),

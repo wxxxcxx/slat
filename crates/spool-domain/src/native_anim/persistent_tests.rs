@@ -1,0 +1,228 @@
+//! The persistent-static-stand-in routing (ADR-0044 §1, 2026-12-04
+//! Amendment, item #138b): a resident Snapshot Proxy starts from the same
+//! four-branch predicate as an in-flight stand-in — never short-circuited
+//! ahead of it — with the accommodation judgment aimed at the proxy rect.
+
+use super::tests::{begin, rect};
+use super::*;
+use crate::layout_presentation::{CompletionDisposition, PresentationDecision};
+use crate::{Rect, WindowId};
+
+//
+// The decision-level four-branch routing for a resident Snapshot Proxy:
+// `decide_for_pass` must not short-circuit the proxy effect to an instant
+// write; the proxy rect is the accommodation target and the flight target.
+
+fn proxy_effect(proxy_rect: Rect, offscreen_rect: Rect) -> crate::LayoutEffect {
+    crate::LayoutEffect::SnapshotProxy {
+        proxy_rect,
+        offscreen_rect,
+        target_aspect_ratio: 1.0,
+        best_capture_size: proxy_rect.size,
+    }
+}
+
+fn command_pass_with(screen: Rect) -> crate::PassFacts {
+    crate::PassFacts {
+        origin: crate::PassOrigin::Swap,
+        screen_bounds: screen,
+        offscreen_corner: crate::OffscreenCorner::BottomRight,
+    }
+}
+
+/// Adjudication 1 (放不下支): a resident proxy whose new proxy rect
+/// violates the window's limits flies its own AppKit tween toward the new
+/// proxy rect — not an instant write, not a cover_and_park begin, and the
+/// real window's offscreen park stays out of the decision (instant write,
+/// invisible).
+#[test]
+fn resident_proxy_unaccommodated_routes_a_stand_in_flight_to_the_proxy_rect() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let old_proxy = rect(0.0, 0.0, 100.0, 100.0);
+    let new_proxy = rect(250.0, 0.0, 100.0, 100.0);
+    let offscreen = rect(5000.0, 5000.0, 100.0, 100.0);
+    let mut native = NativeAnim::default();
+    // Unknown minima, projected by the caller through
+    // persistent_stand_in_limits against the live (parked capture) frame:
+    // the 100×100 target cannot hold a 500×500 minimum.
+    let limits = crate::WindowLimits {
+        min_width: Some(500.0),
+        min_height: Some(500.0),
+        min_width_known: true,
+        min_height_known: true,
+        ..crate::WindowLimits::unconstrained()
+    };
+    let decision = native.decide_for_pass(
+        WindowId(20),
+        proxy_effect(new_proxy, offscreen),
+        Some(old_proxy),
+        &command_pass_with(screen),
+        limits,
+        true,
+        true,
+    );
+    let PresentationDecision::Begin { from, running } = decision else {
+        panic!("the unaccommodated resident proxy flies: {decision:?}");
+    };
+    assert_eq!(from, old_proxy, "the flight starts from the proxy's rect");
+    assert!(!running, "a fresh episode, not a retarget");
+    native.began(&[begin(WindowId(20), old_proxy, new_proxy)]);
+    let pending = native.pending_stand_in_flights();
+    assert_eq!(pending.len(), 1, "one AppKit flight");
+    assert_eq!(
+        pending[0].target, new_proxy,
+        "the flight carries the new proxy rect, never the offscreen park"
+    );
+}
+
+/// Adjudication 1 (放得下支): a resident proxy whose new proxy rect fits
+/// the window's limits routes a landing flight — the proxy flies to the
+/// proxy rect (== container rect) and the endpoint switches identity via
+/// the two-phase landing (FlightIntent::Land, `CompletionDisposition::Land`).
+#[test]
+fn resident_proxy_accommodated_routes_a_landing_flight() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let old_proxy = rect(0.0, 0.0, 100.0, 100.0);
+    let new_proxy = rect(400.0, 0.0, 100.0, 100.0);
+    let offscreen = rect(5000.0, 5000.0, 100.0, 100.0);
+    let mut native = NativeAnim::default();
+    let limits = crate::WindowLimits::unconstrained();
+    let decision = native.decide_for_pass(
+        WindowId(21),
+        proxy_effect(new_proxy, offscreen),
+        Some(old_proxy),
+        &command_pass_with(screen),
+        limits,
+        true,
+        true,
+    );
+    let PresentationDecision::Begin { from, .. } = decision else {
+        panic!("the accommodated resident proxy flies: {decision:?}");
+    };
+    assert_eq!(from, old_proxy);
+    native.began(&[begin(WindowId(21), old_proxy, new_proxy)]);
+    let _ = native.pending_stand_in_flights();
+    // The completed flight lands the real window (endpoint identity
+    // switch), the same two-phase landing the park path runs.
+    assert_eq!(
+        native.notify_animation_completed(WindowId(21)),
+        CompletionDisposition::Land
+    );
+    let tick = native.advance().expect("one landing per boundary");
+    assert_eq!(tick.window_id, WindowId(21));
+    assert_eq!(tick.rect, new_proxy);
+}
+
+/// Adjudication 1's negative: without the resident-proxy fact the proxy
+/// effect keeps today's instant write (the narrowing the amendment
+/// removes) — the identity comes only from the memory/presenter fact.
+#[test]
+fn a_proxy_effect_without_the_resident_fact_still_writes_instantly() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let mut native = NativeAnim::default();
+    let decision = native.decide_for_pass(
+        WindowId(22),
+        proxy_effect(
+            rect(250.0, 0.0, 100.0, 100.0),
+            rect(5000.0, 5000.0, 100.0, 100.0),
+        ),
+        Some(rect(0.0, 0.0, 100.0, 100.0)),
+        &command_pass_with(screen),
+        crate::WindowLimits::unconstrained(),
+        true,
+        false,
+    );
+    assert_eq!(decision, PresentationDecision::Write);
+    assert!(native.is_idle());
+}
+
+/// Adjudication 1's third shape: a resident proxy whose fresh evaluation
+/// flipped to a fitting real window (`PlaceRealWindow`) routes the landing
+/// flight — the proxy flies to the container rect and lands the real
+/// window there (the endpoint switch), not an instant write.
+#[test]
+fn resident_proxy_with_a_fitting_real_target_routes_the_landing_flight() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let old_proxy = rect(0.0, 0.0, 100.0, 100.0);
+    let container = rect(400.0, 0.0, 300.0, 300.0);
+    let mut native = NativeAnim::default();
+    let decision = native.decide_for_pass(
+        WindowId(23),
+        crate::LayoutEffect::PlaceRealWindow(container),
+        Some(old_proxy),
+        &command_pass_with(screen),
+        crate::WindowLimits::unconstrained(),
+        true,
+        true,
+    );
+    let PresentationDecision::Begin { from, .. } = decision else {
+        panic!("the recovered container lands the real window: {decision:?}");
+    };
+    assert_eq!(from, old_proxy);
+    native.began(&[begin(WindowId(23), old_proxy, container)]);
+    let _ = native.pending_stand_in_flights();
+    assert_eq!(
+        native.notify_animation_completed(WindowId(23)),
+        CompletionDisposition::Land
+    );
+    assert_eq!(native.advance().expect("landing").rect, container);
+}
+
+/// A resident proxy whose effect parks the real window further offscreen
+/// (`ParkedRealWindow`) is an instant write: no visible face, nothing to
+/// fly (the ADR's offscreen-leg rule).
+#[test]
+fn resident_proxy_parked_effect_writes_instantly() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let mut native = NativeAnim::default();
+    let decision = native.decide_for_pass(
+        WindowId(24),
+        crate::LayoutEffect::ParkedRealWindow {
+            offscreen_rect: rect(5000.0, 5000.0, 100.0, 100.0),
+        },
+        None,
+        &command_pass_with(screen),
+        crate::WindowLimits::unconstrained(),
+        true,
+        true,
+    );
+    assert_eq!(decision, PresentationDecision::Write);
+    assert!(native.is_idle());
+}
+
+/// A non-animatable origin does not gate the resident branch: whatever
+/// entry produced the change, the cover is already up and the predicate
+/// answers where it moves (mirroring the in-flight branch's un-gated
+/// retarget).
+#[test]
+fn resident_proxy_flies_regardless_of_pass_origin() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let mut native = NativeAnim::default();
+    let pass = crate::PassFacts {
+        origin: crate::PassOrigin::Background,
+        screen_bounds: screen,
+        offscreen_corner: crate::OffscreenCorner::BottomRight,
+    };
+    let decision = native.decide_for_pass(
+        WindowId(25),
+        proxy_effect(
+            rect(250.0, 0.0, 100.0, 100.0),
+            rect(5000.0, 5000.0, 100.0, 100.0),
+        ),
+        Some(rect(0.0, 0.0, 100.0, 100.0)),
+        &pass,
+        crate::WindowLimits {
+            min_width: Some(500.0),
+            min_height: Some(500.0),
+            min_width_known: true,
+            min_height_known: true,
+            ..crate::WindowLimits::unconstrained()
+        },
+        true,
+        true,
+    );
+    assert!(
+        matches!(decision, PresentationDecision::Begin { .. }),
+        "the resident branch is un-gated by origin, like the in-flight one: {decision:?}"
+    );
+}

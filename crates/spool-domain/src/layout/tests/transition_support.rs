@@ -84,9 +84,10 @@ impl LayoutPresentation for ScriptedPresentation {
         from: Option<Rect>,
         pass: &PassFacts,
         limits: WindowLimits,
+        resident_proxy: bool,
     ) -> PresentationDecision {
         self.native
-            .decide_for_pass(window_id, effect, from, pass, limits, true)
+            .decide_for_pass(window_id, effect, from, pass, limits, true, resident_proxy)
     }
 
     fn began(&mut self, begins: &[PresentationBegin]) {

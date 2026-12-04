@@ -204,6 +204,33 @@ pub(in crate::layout) fn land(
                     }
                     continue;
                 }
+                // A resident proxy's flight (ADR-0044 §1, 2026-12-04
+                // Amendment) starts from a cover that is already up: no
+                // `cover_and_park` — its present would teleport the proxy
+                // and cancel the very flight this pass just decided
+                // (adjudication 4). Its begin carries the flight target (the
+                // visible face), not the effect's offscreen park frame.
+                if memory.has_standin_proxy(window_id) {
+                    let flight_to = effect.flight_target().unwrap_or(to);
+                    super::transitions::resident_proxy_begin(
+                        window_id,
+                        effect,
+                        PresentationBegin {
+                            window_id,
+                            from,
+                            to: flight_to,
+                        },
+                        title,
+                        transition,
+                        writer,
+                        diagnostics,
+                        standins,
+                        memory,
+                        &mut report,
+                        &mut begins,
+                    );
+                    continue;
+                }
                 match cover_and_park(window_id, from, to, &facts, writer, standins) {
                     Ok(()) => begins.push(PresentationBegin {
                         window_id,

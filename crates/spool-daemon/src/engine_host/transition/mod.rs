@@ -58,6 +58,7 @@ impl LayoutPresentation for CompositePresentation {
         from: Option<Rect>,
         pass: &PassFacts,
         limits: WindowLimits,
+        resident_proxy: bool,
     ) -> PresentationDecision {
         self.native.decide_for_pass(
             window_id,
@@ -66,6 +67,7 @@ impl LayoutPresentation for CompositePresentation {
             pass,
             limits,
             self.window_frame_animation,
+            resident_proxy,
         )
     }
 

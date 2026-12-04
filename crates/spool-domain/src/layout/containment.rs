@@ -208,6 +208,29 @@ pub fn accommodates(limits: WindowLimits, target: Rect) -> bool {
         && max_height.is_none_or(|maximum| target.size.height <= maximum)
 }
 
+/// The size limits a persistent stand-in's accommodation judgment reads
+/// (ADR-0044 §1, 2026-12-04 Amendment; the unknown-min projection this ADR
+/// leaves to the implementation ticket). An unknown minimum falls back to
+/// the live frame's size — for a window parked behind a resident proxy that
+/// live frame is the parked capture size, the size the application itself
+/// accepted when the proxy was made — so the predicate and the three-state
+/// evaluation answer 放不下 together instead of the predicate admitting a
+/// container the three-state evaluation will immediately re-proxy. Unknown
+/// maxima stay unbounded, exactly as in [`evaluate_window_state_with_frame`]
+/// and [`accommodates`].
+pub fn persistent_stand_in_limits(limits: WindowLimits, live_frame: Option<Rect>) -> WindowLimits {
+    let mut projected = limits;
+    if !limits.min_width_known {
+        projected.min_width = live_frame.map(|frame| frame.size.width);
+        projected.min_width_known = live_frame.is_some();
+    }
+    if !limits.min_height_known {
+        projected.min_height = live_frame.map(|frame| frame.size.height);
+        projected.min_height_known = live_frame.is_some();
+    }
+    projected
+}
+
 pub fn calculate_offscreen_rect(
     window_size: Size,
     screen_bounds: Rect,

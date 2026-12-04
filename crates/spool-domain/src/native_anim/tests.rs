@@ -4,11 +4,11 @@ use crate::layout_presentation::{
 };
 use crate::{AnimationTick, Rect, WindowId};
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+pub(super) fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-fn begin(window_id: WindowId, from: Rect, to: Rect) -> PresentationBegin {
+pub(super) fn begin(window_id: WindowId, from: Rect, to: Rect) -> PresentationBegin {
     PresentationBegin {
         window_id,
         from,

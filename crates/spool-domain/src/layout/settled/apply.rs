@@ -10,12 +10,13 @@ use super::super::apply::{
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
 use super::super::transitions::TransitionKind;
+use super::super::transitions::route_input_limits;
 use super::preview::{
     MismatchRetryContext, SettledDiffAction, SettledPreview, SettledPreviewEntry,
 };
 use crate::{
     DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, PresentationDecision,
-    StandInPresenter, WindowLimits, WindowWriting,
+    StandInPresenter, WindowWriting,
 };
 
 /// The settled pass with the presentation strategy (ADR-0042): one preview
@@ -89,29 +90,36 @@ fn settled_landing_entry(
             // The accommodation predicate (ADR-0044 §1, 2026-12-03
             // Amendment) consults the window's own size limits — the fact
             // this pass read (an unread limit stays unconstrained, the
-            // settled read's convention, `preview_settled_layout`).
-            let limits = memory
-                .known_limits(window_id)
-                .unwrap_or_else(WindowLimits::unconstrained);
-            let landing =
-                match presentation.decide(window_id, effect, transition.from, facts, limits) {
-                    PresentationDecision::Hold => Landing::Hold,
-                    PresentationDecision::Begin { from, running } => Landing::Begin {
-                        from,
-                        running,
-                        skipped_report: false,
-                    },
-                    PresentationDecision::Write => Landing::Write(Commit { reason, mismatch }),
-                    PresentationDecision::WriteAnimated => {
-                        // ADR-0044 §1: the same ordinary write with animation
-                        // intent — the platform leaves the enhanced-UI guard off
-                        // so the application tweens, and the stamped transition
-                        // kind arms the bounded reconciliation exemption
-                        // (ADR-0044 §4) in the engine host.
-                        transition.kind = TransitionKind::Animated;
-                        Landing::Write(Commit { reason, mismatch })
-                    }
-                };
+            // settled read's convention, `preview_settled_layout`) — with
+            // the persistent-static-stand-in identity and its unknown-min
+            // projection folded in by the shared route input builder.
+            let resident = memory.has_standin_proxy(window_id);
+            let route_limits = route_input_limits(memory, window_id, transition.from, resident);
+            let landing = match presentation.decide(
+                window_id,
+                effect,
+                transition.from,
+                facts,
+                route_limits,
+                resident,
+            ) {
+                PresentationDecision::Hold => Landing::Hold,
+                PresentationDecision::Begin { from, running } => Landing::Begin {
+                    from,
+                    running,
+                    skipped_report: false,
+                },
+                PresentationDecision::Write => Landing::Write(Commit { reason, mismatch }),
+                PresentationDecision::WriteAnimated => {
+                    // ADR-0044 §1: the same ordinary write with animation
+                    // intent — the platform leaves the enhanced-UI guard off
+                    // so the application tweens, and the stamped transition
+                    // kind arms the bounded reconciliation exemption
+                    // (ADR-0044 §4) in the engine host.
+                    transition.kind = TransitionKind::Animated;
+                    Landing::Write(Commit { reason, mismatch })
+                }
+            };
             (title, landing)
         }
         SettledDiffAction::SettleInPlace {

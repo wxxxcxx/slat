@@ -220,8 +220,18 @@ pub fn preview_settled_layout(
             } else {
                 None
             };
+        // A changed park/proxy effect is never "in place" even when its
+        // offscreen origin agrees: the offscreen anchor is shared by every
+        // size (the same corner), so origin equality says nothing about the
+        // visible face — a container change moves the proxy_rect, and a
+        // resident cover must route that change through the presentation
+        // decide (ADR-0044 §1, 2026-12-04 Amendment) instead of teleporting
+        // itself in `prepare_effect`. An unchanged effect settles exactly as
+        // before.
+        let changed_park = effect.parks_real_window() && !already_applied;
         let (in_place_now, readback) = match compositor_frame {
             Some(frame) if !in_place(effect, Some(frame)) => (false, Some(frame)),
+            _ if changed_park => (false, live.frame),
             _ => (in_place(effect, live.frame), live.frame),
         };
 

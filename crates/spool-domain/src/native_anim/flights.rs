@@ -26,8 +26,14 @@ impl NativeAnim {
     /// stand-in identity, and the flight reconciliation of
     /// [`NativeAnim::decide`].
     /// `window_frame_animation` is the config grant for the direct-write
-    /// path; the park path keeps flying whatever it says. The one body the
-    /// daemon's composite presentation and the decision-level tests both run.
+    /// path; the park path keeps flying whatever it says. `resident_proxy`
+    /// is the persistent-static-stand-in identity (ADR-0044 §1, 2026-12-04
+    /// Amendment): a resident Snapshot Proxy starts from the same
+    /// stand-in branches as an in-flight flight, with `limits` already
+    /// aimed at the container/proxy rect by the caller (the settled
+    /// adapter projects unknown minima through
+    /// `persistent_stand_in_limits`). The one body the daemon's composite
+    /// presentation and the decision-level tests both run.
     pub fn decide_for_pass(
         &mut self,
         window_id: WindowId,
@@ -36,24 +42,58 @@ impl NativeAnim {
         pass: &PassFacts,
         limits: WindowLimits,
         window_frame_animation: bool,
+        resident_proxy: bool,
     ) -> PresentationDecision {
-        // Park and proxy effects have their own cover-first semantics (`prepare_effect`);
-        // they never fly. They write instantly: the geometry they stage is the
-        // identity switch the animation machinery cannot see.
-        let LayoutEffect::PlaceRealWindow(to) = effect else {
-            return PresentationDecision::Write;
-        };
         // The ADR-0044 §1 four branches (2026-12-03 Amendment): the route
         // consults the accommodation predicate and the stand-in identity.
-        // Stand-in identity is this state machine's own flight record — the
-        // same stand-in/proxy identity machinery the park path stages; no
-        // second judgment exists.
+        // Stand-in identity is this state machine's own flight record or
+        // the caller's resident-proxy fact — no other judgment exists.
         if self.flight(window_id).is_some() {
             // A flight owns this window: retarget/cancel is the flight's
-            // business, whatever the current pass can see.
-            let route = animation_route(AnimationStart::StandInFlight, to, limits);
-            return self.decide(window_id, from, to, route);
+            // business, whatever the current pass can see. The judged frame
+            // is the effect's visible face (`flight_target`): a `SnapshotProxy`
+            // effect mid-flight re-proxies the container, and flying toward
+            // the effect's `frame()` (the offscreen park) would point the
+            // stand-in offscreen. Every stand-in-start effect carries a face.
+            let face = effect.flight_target().unwrap_or_else(|| effect.frame());
+            let route = animation_route(AnimationStart::StandInFlight, face, limits);
+            return self.decide(window_id, from, face, route);
         }
+        // A resident static stand-in (2026-12-04 Amendment) is a stand-in
+        // start on par with an in-flight flight: it routes through the same
+        // four branches with the same `AnimationStart::StandInFlight` — no
+        // short-circuit ahead of the predicate. The gate mirrors the
+        // in-flight branch above, which is likewise un-gated by origin:
+        // whatever entry produced the change, the cover is already up and
+        // the predicate must answer where it moves, not whether a new
+        // animation may begin. The accommodation target is the proxy rect
+        // (the visible face); for the `SnapshotProxy` effect that is also
+        // where the flight ends, and the real window's new offscreen park
+        // stays instant (invisible — no animation to judge on screen).
+        // A resident proxy whose fresh evaluation flipped to a fitting
+        // real window takes the landing branch below and switches identity
+        // at the size-matched endpoint.
+        if resident_proxy {
+            if let Some(face) = effect.flight_target() {
+                let route = animation_route(AnimationStart::StandInFlight, face, limits);
+                return self.decide(window_id, from, face, route);
+            }
+            // No visible face (`ParkedRealWindow`): the effect parks the
+            // real window further offscreen — an instant write, the same
+            // rule the ADR states for offscreen legs.
+            return PresentationDecision::Write;
+        }
+        // Real-window starts. A `SnapshotProxy` evaluation for a window
+        // with no remembered proxy is the park path's own cover-first
+        // staging (`prepare_effect`): it writes instantly, the geometry it
+        // stages is the identity switch the flight machinery only takes
+        // over once the memory records the proxy (the next pass sees
+        // `resident_proxy` and routes here). `PlaceRealWindow` routes
+        // through the dual-path predicate; `ParkedRealWindow` is a pure
+        // offscreen leg and writes instantly.
+        let Some(to) = effect.place_real_window() else {
+            return PresentationDecision::Write;
+        };
         // Every entry routes through the same dual-path predicate now
         // (ADR-0044 §1): animatable origins may begin, and the target's
         // fit decides the path. Non-animatable origins (Background and the

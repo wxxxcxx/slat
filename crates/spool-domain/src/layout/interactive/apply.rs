@@ -8,10 +8,11 @@
 use super::super::apply::{Commit, CommitPolicy, Landing, LandingEntry, SkipKind, land};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{LayoutPassReport, LayoutWindowReason};
+use super::super::transitions::route_input_limits;
 use super::preview::{InteractivePreview, InteractivePreviewEntry};
 use crate::{
     DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, PresentationDecision,
-    StandInPresenter, WindowId, WindowLimits, WindowWriting,
+    StandInPresenter, WindowId, WindowWriting,
 };
 use std::collections::BTreeSet;
 
@@ -86,11 +87,19 @@ fn interactive_landing_entry(
         // The accommodation predicate (ADR-0044 §1, 2026-12-03 Amendment)
         // consults the window's own size limits; the interactive pass's
         // facts come from Layout Memory, and an unknown window stays
-        // unconstrained (no readable fact can violate a write).
-        let limits = memory
-            .known_limits(window_id)
-            .unwrap_or_else(WindowLimits::unconstrained);
-        match presentation.decide(window_id, effect, transition.from, facts, limits) {
+        // unconstrained (no readable fact can violate a write). The
+        // resident identity and its unknown-min projection are the shared
+        // route input builder's (the settled adapter's body).
+        let resident = memory.has_standin_proxy(window_id);
+        let route_limits = route_input_limits(memory, window_id, transition.from, resident);
+        match presentation.decide(
+            window_id,
+            effect,
+            transition.from,
+            facts,
+            route_limits,
+            resident,
+        ) {
             PresentationDecision::Write | PresentationDecision::WriteAnimated => {
                 // The animation-intent decision (ADR-0044 §1) is a settled
                 // reflow concept; the interactive pass commits the same

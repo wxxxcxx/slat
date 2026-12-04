@@ -87,6 +87,14 @@ pub trait LayoutPresentation {
     /// accommodation predicate, 2026-12-03 Amendment): the route consults
     /// whether the target can hold this window — never who occupies the
     /// target — so the decision needs no pass-wide frame set.
+    /// `resident_proxy` is the persistent-static-stand-in identity the
+    /// 2026-12-04 Amendment adds to that predicate's second question
+    /// (当前是不是替身): `true` when the window's remembered effect is a
+    /// resident Snapshot Proxy, the cover the ADR-0038 three-state
+    /// evaluation keeps up while the real window parks offscreen. A
+    /// resident proxy routes through the same four branches as an
+    /// in-flight stand-in — never short-circuited to an instant write —
+    /// with the accommodation judgment aimed at the container/proxy rect.
     fn decide(
         &mut self,
         window_id: WindowId,
@@ -94,6 +102,7 @@ pub trait LayoutPresentation {
         from: Option<Rect>,
         pass: &PassFacts,
         limits: WindowLimits,
+        resident_proxy: bool,
     ) -> PresentationDecision;
 
     /// Take over the windows the pass covered and parked (in pass order).
@@ -161,6 +170,7 @@ impl LayoutPresentation for InstantPresentation {
         _: Option<Rect>,
         _: &PassFacts,
         _: WindowLimits,
+        _: bool,
     ) -> PresentationDecision {
         PresentationDecision::Write
     }
