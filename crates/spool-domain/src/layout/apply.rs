@@ -187,10 +187,17 @@ pub(in crate::layout) fn land(
                 // the real window is already offscreen.
                 let to = effect.frame();
                 if running {
+                    // The running begin carries the effect's visible face —
+                    // the same target `decide` wrote into its claim. A
+                    // `SnapshotProxy`'s `frame()` is the offscreen park, and
+                    // a begin carrying it would not match the claim: the
+                    // composite host drops such a begin as a stale aborted-
+                    // pass claim, silently losing the mid-flight retarget
+                    // (ADR-0032 latest-wins, item #138b review finding 2).
                     begins.push(PresentationBegin {
                         window_id,
                         from,
-                        to,
+                        to: effect.flight_target().unwrap_or(to),
                     });
                     if skipped_report {
                         skip_entry(

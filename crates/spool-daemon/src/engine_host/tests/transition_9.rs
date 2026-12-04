@@ -139,6 +139,77 @@ fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
     );
 }
 
+/// Review finding 2 (#138b): a second swap inside the first flight's window
+/// retargets each cover to the newest proxy rect. The running begin must
+/// carry the effect's visible face — the same target `decide` claimed; an
+/// offscreen park frame does not match the claim, the composite host drops it
+/// as a stale aborted-pass claim, and the cover keeps flying to the
+/// superseded target (ADR-0032 latest-wins, no rebound).
+#[test]
+fn resident_proxy_second_swap_mid_flight_retargets_to_the_new_proxy_rects() {
+    let (scenario, _state, recording) = proxy_scenario();
+    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    let swap = EngineCommand::Swap(FocusDirection::Right);
+    assert!(matches!(
+        host.execute(swap),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let flights_after_first = standins.flights().len();
+    assert_eq!(
+        flights_after_first, 2,
+        "the first swap starts one flight per resident proxy"
+    );
+
+    // Second swap before the fake AppKit completes anything: the covers are
+    // still flying toward the first swap's targets. The focused window moved
+    // to the right slot, so the return swap points left.
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Left)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let flights = standins.flights().clone();
+    assert_eq!(
+        flights.len(),
+        4,
+        "the second swap retargets both covers instead of silently dropping \
+         the begins: {flights:?}"
+    );
+
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.spaces)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.spaces).spine_tree();
+    let mut proxy_targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            proxy_targets.insert(window, frame);
+        }
+    }
+    for (window_id, rect, _) in flights.iter().skip(flights_after_first) {
+        assert_eq!(
+            &proxy_targets[window_id], rect,
+            "the retarget flies to the newest proxy rect (window {window_id:?})"
+        );
+    }
+    assert_eq!(
+        host.presentation.animated_windows().len(),
+        2,
+        "the same two windows stay animated, now toward the newest targets"
+    );
+}
+
 /// 放得下支: when the windows' known minima drop below the containers, the
 /// swap routes each resident proxy to the landing flight — the proxy flies
 /// to the container rect and the queued landing writes the real window and
@@ -229,4 +300,141 @@ fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
             "the cover withdrew after the landing (window {window_id:?})"
         );
     }
+}
+
+/// Review finding 4 (#138b): a resident cover flight's visible endpoint is
+/// the proxy rect, not the real window's landing frame (ADR-0044 §3,
+/// 2026-12-04 Amendment). When the window's Space leaves the visible set,
+/// the cover is withdrawn but the real window stays at its offscreen park —
+/// it must never be placed at the visible proxy rect.
+#[test]
+fn a_space_interrupt_leaves_resident_real_windows_parked() {
+    let (scenario, state, recording) = proxy_scenario();
+    let writer = scenario.writer.clone();
+    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let proxy_targets: BTreeMap<WindowId, Rect> = standins
+        .flights()
+        .iter()
+        .map(|(window_id, rect, _)| (*window_id, *rect))
+        .collect();
+    assert_eq!(proxy_targets.len(), 2, "both resident covers fly");
+    let writes_before = writer.writes().borrow().len();
+
+    // Both windows live on the Space about to become invisible.
+    {
+        let mut world = state.borrow_mut();
+        world.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        world.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        world.displays[0].current_space = Some(SpaceId(2));
+        world.current_space = SpaceId(2);
+    }
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    assert!(
+        host.presentation.is_idle(),
+        "the resident flights are interrupted: {:?}",
+        host.presentation.animated_windows()
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave with their Space: {:?}",
+        standins.presented_windows()
+    );
+    let writes = writer.writes();
+    let resolved = &writes.borrow()[writes_before..];
+    for window_id in [WindowId(1), WindowId(2)] {
+        let landed_at_proxy = resolved
+            .iter()
+            .filter(|write| {
+                write.window_id == window_id
+                    && write.kind.is_off_space_place()
+                    && write.frame == Some(proxy_targets[&window_id])
+            })
+            .count();
+        assert_eq!(
+            landed_at_proxy, 0,
+            "the real window stays at its offscreen park instead of landing \
+             at the visible proxy rect (window {window_id:?}): {resolved:?}"
+        );
+        assert!(
+            resolved.iter().all(|write| write.window_id != window_id),
+            "a resident cover interruption writes nothing to the real window \
+             (window {window_id:?}): {resolved:?}"
+        );
+    }
+    assert!(
+        host.diagnostics.events().borrow().iter().any(|event| {
+            event.message == "layout transition cover interrupted; real window stays parked"
+                && event.fields.get("reason").map(String::as_str) == Some("space no longer visible")
+        }),
+        "the resident interruption path is diagnosed: {:?}",
+        host.diagnostics
+            .events()
+            .borrow()
+            .iter()
+            .map(|event| &event.message)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A resident cover flight retires on its AppKit completion and the
+/// ResizeRequest-parking suppression follows in the same drain: leaving the
+/// window in the suppression set would keep the worker from parking the real
+/// window until an unrelated layout pass (review finding 4).
+#[test]
+fn resident_cover_completion_lifts_the_resize_parking_suppression() {
+    let (scenario, _state, recording) = proxy_scenario();
+    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert_eq!(
+        recording
+            .transition_resize_parking_suppressed
+            .borrow()
+            .last()
+            .map(|set| set.len()),
+        Some(2),
+        "both resident covers animate"
+    );
+
+    standins.complete(&[WindowId(1), WindowId(2)]);
+    host.drain_transition_completions();
+
+    assert!(
+        host.presentation.is_idle(),
+        "the cover flights retire without a landing"
+    );
+    assert_eq!(
+        recording
+            .transition_resize_parking_suppressed
+            .borrow()
+            .last(),
+        Some(&BTreeSet::new()),
+        "the suppression set empties with the flights"
+    );
 }

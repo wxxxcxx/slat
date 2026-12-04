@@ -85,8 +85,19 @@ impl StandInPresenter for ManagedStandIns {
     }
 
     fn animate_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect, duration_ms: u64) -> bool {
-        self.presenter
-            .animate_stand_in_frame(stand_in, rect, duration_ms)
+        let started = self
+            .presenter
+            .animate_stand_in_frame(stand_in, rect, duration_ms);
+        if started {
+            // The flight's visible endpoint is now this rect. Bookkeeping
+            // that presents on the cover's behalf — a snapshot worker `Ready`
+            // arriving mid-flight — must use it, not the pre-flight presented
+            // rect: the platform's endpoint branch would otherwise see a rect
+            // no flight wants and cancel the animation, teleporting the cover
+            // back (ADR-0044 §2, 2026-12-04 Amendment; review finding 1).
+            self.presented_rects.insert(stand_in, rect);
+        }
+        started
     }
 
     fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {

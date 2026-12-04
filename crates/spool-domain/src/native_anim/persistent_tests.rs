@@ -226,3 +226,128 @@ fn resident_proxy_flies_regardless_of_pass_origin() {
         "the resident branch is un-gated by origin, like the in-flight one: {decision:?}"
     );
 }
+
+/// Adjudication 3 (two-frame separation): a resident cover-only flight's
+/// visible endpoint is the new proxy rect, not the real window's landing
+/// frame. An interruption hands the host no real-window landing at all —
+/// the real window keeps its offscreen park while the cover leaves with
+/// its Space.
+#[test]
+fn resident_cover_flight_interruption_has_no_real_window_landing() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let old_proxy = rect(0.0, 0.0, 100.0, 100.0);
+    let new_proxy = rect(250.0, 0.0, 100.0, 100.0);
+    let offscreen = rect(5000.0, 5000.0, 100.0, 100.0);
+    let limits = crate::WindowLimits {
+        min_width: Some(500.0),
+        min_height: Some(500.0),
+        min_width_known: true,
+        min_height_known: true,
+        ..crate::WindowLimits::unconstrained()
+    };
+    let mut native = NativeAnim::default();
+    let decision = native.decide_for_pass(
+        WindowId(26),
+        proxy_effect(new_proxy, offscreen),
+        Some(old_proxy),
+        &command_pass_with(screen),
+        limits,
+        true,
+        true,
+    );
+    let PresentationDecision::Begin { from, .. } = decision else {
+        panic!("the unaccommodated resident proxy flies: {decision:?}");
+    };
+    native.began(&[begin(WindowId(26), from, new_proxy)]);
+    let _ = native.pending_stand_in_flights();
+
+    let interruption = native
+        .interrupt(WindowId(26))
+        .expect("a flight to interrupt");
+    assert_eq!(
+        interruption.target, new_proxy,
+        "the visible endpoint is the proxy rect"
+    );
+    assert_eq!(
+        interruption.landing, None,
+        "a resident cover flight has no real-window landing frame: the real \
+         window stays at its offscreen park"
+    );
+}
+
+/// Adjudication 3's other half: a resident cover flight finishes the moment
+/// the cover reaches its proxy rect — there is nothing to land, so the
+/// flight retires instead of staying `Completed` forever (which would pin
+/// rect convergence and ResizeRequest parking for the window).
+#[test]
+fn resident_cover_flight_retires_on_completion() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let old_proxy = rect(0.0, 0.0, 100.0, 100.0);
+    let new_proxy = rect(250.0, 0.0, 100.0, 100.0);
+    let offscreen = rect(5000.0, 5000.0, 100.0, 100.0);
+    let limits = crate::WindowLimits {
+        min_width: Some(500.0),
+        min_height: Some(500.0),
+        min_width_known: true,
+        min_height_known: true,
+        ..crate::WindowLimits::unconstrained()
+    };
+    let mut native = NativeAnim::default();
+    native.decide_for_pass(
+        WindowId(27),
+        proxy_effect(new_proxy, offscreen),
+        Some(old_proxy),
+        &command_pass_with(screen),
+        limits,
+        true,
+        true,
+    );
+    native.began(&[begin(WindowId(27), old_proxy, new_proxy)]);
+    let _ = native.pending_stand_in_flights();
+
+    assert_eq!(
+        native.notify_animation_completed(WindowId(27)),
+        CompletionDisposition::Hold,
+        "a cover flight does not queue a landing"
+    );
+    assert!(
+        native.flight(WindowId(27)).is_none(),
+        "the completed cover flight retires"
+    );
+    assert!(native.is_idle());
+    assert_eq!(native.animated_windows().count(), 0);
+}
+
+/// The distinction is not blanket: a resident flight whose endpoint fits
+/// switches identity (`Land`), and an interruption must still land the real
+/// window at that container.
+#[test]
+fn resident_landing_flight_interruption_keeps_its_real_window_landing() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let old_proxy = rect(0.0, 0.0, 100.0, 100.0);
+    let container = rect(400.0, 0.0, 300.0, 300.0);
+    let mut native = NativeAnim::default();
+    let decision = native.decide_for_pass(
+        WindowId(28),
+        crate::LayoutEffect::PlaceRealWindow(container),
+        Some(old_proxy),
+        &command_pass_with(screen),
+        crate::WindowLimits::unconstrained(),
+        true,
+        true,
+    );
+    let PresentationDecision::Begin { from, .. } = decision else {
+        panic!("the recovered container lands the real window: {decision:?}");
+    };
+    native.began(&[begin(WindowId(28), from, container)]);
+    let _ = native.pending_stand_in_flights();
+
+    let interruption = native
+        .interrupt(WindowId(28))
+        .expect("a flight to interrupt");
+    assert_eq!(
+        interruption.landing,
+        Some(container),
+        "an accommodated endpoint still lands the real window"
+    );
+}

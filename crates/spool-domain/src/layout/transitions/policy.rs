@@ -59,6 +59,12 @@ pub struct TransitionInterruption {
     pub origin: Rect,
     /// The newest target the interrupted animation would have landed on.
     pub target: Rect,
+    /// The real window's landing frame for this interruption. `None` when the
+    /// animation only moved a resident stand-in cover: the visible target is
+    /// then the cover's proxy rect, and the real window stays at its
+    /// offscreen park — the two frames are separate (ADR-0044 §3, 2026-12-04
+    /// Amendment).
+    pub landing: Option<Rect>,
 }
 
 /// One running layout animation the pointer's follow clock takes over

@@ -83,6 +83,13 @@ where
             self.presentation.notify_animation_completed(stand_in);
         }
         if self.presentation.is_idle() {
+            // A completion can retire the last flight without a landing (the
+            // resident cover-only flight, Finding 4). The suppression set
+            // must follow it even though no pass or landing below runs, or
+            // the window's `ResizeRequest` parking stays suppressed until an
+            // unrelated layout pass.
+            self.standins
+                .set_transition_resize_parking_suppressed(&BTreeSet::new());
             return;
         }
         let mut landed = Vec::new();
@@ -236,6 +243,22 @@ where
             return;
         };
         self.standins.cancel_stand_in_animation(window_id);
+        // A resident cover-only flight has no real-window landing frame
+        // (ADR-0044 §3 two-frame separation): its visible endpoint is the
+        // proxy rect, while the real window already sits at the offscreen
+        // park this flight's begin wrote. Interrupting it withdraws the
+        // cover with its Space and leaves the real window parked — never a
+        // place write at the visible proxy rect.
+        let Some(landing) = interruption.landing else {
+            self.standins.dismiss(window_id);
+            self.standins.unregister_snapshot(window_id);
+            self.report_transition_diagnostic_reason(
+                "layout transition cover interrupted; real window stays parked",
+                BTreeSet::from([window_id]),
+                reason,
+            );
+            return;
+        };
         // A readable Space and display are the only things the landing needs;
         // without both the target is genuinely unavailable and the fallback
         // below applies.
@@ -246,7 +269,7 @@ where
             if self.spaces.land_transition_window_off_space(
                 space,
                 window_id,
-                interruption.target,
+                landing,
                 display.visible_frame,
                 self.spaces.config().offscreen_corner,
                 &self.writer,

@@ -10,6 +10,12 @@ pub enum FlightIntent {
     /// not accommodate the window): the next layout pass re-routes from live
     /// facts.
     Hover,
+    /// A resident Snapshot Proxy's cover-only flight (ADR-0044 §3, 2026-12-04
+    /// Amendment): the visible endpoint is the new proxy rect, while the real
+    /// window stays at its offscreen park — there is no identity switch to
+    /// land. Completions retire the flight; interruptions leave the real
+    /// window parked (the two frames stay separate).
+    Resident,
 }
 
 /// One window's native flight.
