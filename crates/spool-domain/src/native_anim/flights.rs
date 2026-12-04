@@ -8,6 +8,16 @@ use crate::restore::frame_is_visible;
 use crate::{AnimationTick, Rect, TransitionInterruption, WindowId, WindowLimits};
 use std::collections::{BTreeMap, VecDeque};
 
+/// A `decide` hand-off awaiting `began`: the visible flight target, the
+/// flight's endpoint intent, and whether the flight belongs to a resident
+/// Snapshot Proxy (whose real window stays parked, ADR-0044 §3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Claim {
+    target: Rect,
+    intent: FlightIntent,
+    resident: bool,
+}
+
 /// AppKit-native stand-in animation state for the park path (ADR-0044).
 #[derive(Debug, Default)]
 pub struct NativeAnim {
@@ -16,7 +26,7 @@ pub struct NativeAnim {
     /// Claims written by `decide` and consumed by `began`. Decisions must not
     /// mutate (follow-owned windows are dropped before `began` and must never
     /// enter the flight state), so the claim is the hand-off.
-    claims: BTreeMap<WindowId, (Rect, FlightIntent)>,
+    claims: BTreeMap<WindowId, Claim>,
 }
 
 impl NativeAnim {
@@ -48,7 +58,7 @@ impl NativeAnim {
         // consults the accommodation predicate and the stand-in identity.
         // Stand-in identity is this state machine's own flight record or
         // the caller's resident-proxy fact — no other judgment exists.
-        if self.flight(window_id).is_some() {
+        if let Some(flight) = self.flight(window_id) {
             // A flight owns this window: retarget/cancel is the flight's
             // business, whatever the current pass can see. The judged frame
             // is the effect's visible face (`flight_target`): a `SnapshotProxy`
@@ -57,7 +67,13 @@ impl NativeAnim {
             // stand-in offscreen. Every stand-in-start effect carries a face.
             let face = effect.flight_target().unwrap_or_else(|| effect.frame());
             let route = animation_route(AnimationStart::StandInFlight, face, limits);
-            return self.decide(window_id, from, face, route);
+            // A resident proxy's memory entry survives until its landing, so
+            // `resident_proxy` stays true across retargets; the intent also
+            // identifies a resident cover flight. Either fact keeps the
+            // flight resident: its endpoint stays a cover target, never a
+            // real-window landing while the container does not fit.
+            let resident = resident_proxy || flight.intent == FlightIntent::Resident;
+            return self.decide_claim(window_id, from, face, route, resident);
         }
         // A resident static stand-in (2026-12-04 Amendment) is a stand-in
         // start on par with an in-flight flight: it routes through the same
@@ -76,7 +92,7 @@ impl NativeAnim {
         if resident_proxy {
             if let Some(face) = effect.flight_target() {
                 let route = animation_route(AnimationStart::StandInFlight, face, limits);
-                return self.decide(window_id, from, face, route);
+                return self.decide_claim(window_id, from, face, route, true);
             }
             // No visible face (`ParkedRealWindow`): the effect parks the
             // real window further offscreen — an instant write, the same
@@ -133,7 +149,8 @@ impl NativeAnim {
         }
     }
 
-    /// Decide for one settled entry.
+    /// Decide for one settled entry (a real window start: no resident
+    /// identity).
     ///
     /// The caller passes the route computed from the window's own size
     /// limits (ADR-0044 §1 accommodation predicate, 2026-12-03 Amendment);
@@ -147,13 +164,35 @@ impl NativeAnim {
         to: Rect,
         route: AnimationRoute,
     ) -> PresentationDecision {
+        self.decide_claim(window_id, transition_from, to, route, false)
+    }
+
+    /// [`Self::decide`] with the persistent-static-stand-in identity folded
+    /// in (ADR-0044 §1, 2026-12-04 Amendment). A resident cover flight
+    /// re-derives its endpoint intent from the fresh route on every pass: an
+    /// unaccommodated StandInFlight is a cover-only [`FlightIntent::Resident`]
+    /// (the real window stays parked, it does not land on a container that
+    /// cannot hold it); an accommodated StandInFlightWithLanding upgrades to
+    /// the identity switch, [`FlightIntent::Land`]. The non-resident rule is
+    /// unchanged: a flight that was going to land keeps landing at the newest
+    /// target even when the retarget route is StandInFlight (ticket 04's
+    /// slot-drag commit redirect).
+    fn decide_claim(
+        &mut self,
+        window_id: WindowId,
+        transition_from: Option<Rect>,
+        to: Rect,
+        route: AnimationRoute,
+        resident: bool,
+    ) -> PresentationDecision {
         if let Some(flight) = self.flights.get(&window_id) {
             if flight.target == to && flight.phase == FlightPhase::Completed {
-                // The stand-in already sits at the target. A hover flight
-                // (retargeted while a third window blocked the container)
-                // upgrades to a landing once the fresh route says the target
-                // fits again; no AppKit work is needed for that.
-                if flight.intent == FlightIntent::Hover
+                // The stand-in already sits at the target. A hover or
+                // resident-cover flight (retargeted while a third window
+                // blocked the container) upgrades to a landing once the fresh
+                // route says the target fits again; no AppKit work is needed
+                // for that.
+                if matches!(flight.intent, FlightIntent::Hover | FlightIntent::Resident)
                     && route == AnimationRoute::StandInFlightWithLanding
                 {
                     if let Some(flight) = self.flights.get_mut(&window_id) {
@@ -172,18 +211,23 @@ impl NativeAnim {
             // Retarget (or re-issue a queued flight): the platform cancels
             // the old animation before starting the new one (ADR-0044 §2).
             // A landing queued by the previous episode is obsolete — the new
-            // flight re-queues on completion. The landing intent belongs to
-            // the episode, not the hop: a flight that was going to land
-            // keeps landing at the newest target even when the retarget
-            // route itself is a follow-shaped StandInFlight (ticket 04's
-            // slot-drag commit redirect).
-            let intent = if flight.intent == FlightIntent::Land {
+            // flight re-queues on completion.
+            let intent = if resident {
+                resident_intent_for(route)
+            } else if flight.intent == FlightIntent::Land {
                 FlightIntent::Land
             } else {
                 intent_for(route)
             };
             self.landing_queue.retain(|id| *id != window_id);
-            self.claims.insert(window_id, (to, intent));
+            self.claims.insert(
+                window_id,
+                Claim {
+                    target: to,
+                    intent,
+                    resident,
+                },
+            );
             return PresentationDecision::Begin {
                 from: flight.target,
                 running: true,
@@ -194,7 +238,19 @@ impl NativeAnim {
             AnimationRoute::ParkPath
             | AnimationRoute::StandInFlight
             | AnimationRoute::StandInFlightWithLanding => {
-                self.claims.insert(window_id, (to, intent_for(route)));
+                let intent = if resident {
+                    resident_intent_for(route)
+                } else {
+                    intent_for(route)
+                };
+                self.claims.insert(
+                    window_id,
+                    Claim {
+                        target: to,
+                        intent,
+                        resident,
+                    },
+                );
                 PresentationDecision::Begin {
                     from: transition_from.unwrap_or(to),
                     running: false,
@@ -207,10 +263,10 @@ impl NativeAnim {
     /// pass re-routed them elsewhere) drop the claim without starting one.
     pub fn began(&mut self, begins: &[PresentationBegin]) {
         for begin in begins {
-            let Some((to, intent)) = self.claims.remove(&begin.window_id) else {
+            let Some(claim) = self.claims.remove(&begin.window_id) else {
                 continue;
             };
-            if begin.to != to {
+            if begin.to != claim.target {
                 continue;
             }
             // The episode's pre-animation frame survives a retarget, exactly
@@ -223,8 +279,8 @@ impl NativeAnim {
                 begin.window_id,
                 FlightState {
                     origin,
-                    target: to,
-                    intent,
+                    target: claim.target,
+                    intent: claim.intent,
                     phase: FlightPhase::Queued,
                 },
             );
@@ -259,11 +315,24 @@ impl NativeAnim {
             return CompletionDisposition::Unknown;
         }
         flight.phase = FlightPhase::Completed;
-        if flight.intent == FlightIntent::Land {
-            self.landing_queue.push_back(window_id);
-            return CompletionDisposition::Land;
+        let intent = flight.intent;
+        match intent {
+            FlightIntent::Land => {
+                self.landing_queue.push_back(window_id);
+                CompletionDisposition::Land
+            }
+            FlightIntent::Resident => {
+                // A resident cover-only flight ends when the cover reaches
+                // its proxy rect: the real window already sits at its
+                // offscreen park and there is no identity switch. Retire the
+                // flight so the window leaves `animated_windows()` and rect
+                // convergence / ResizeRequest parking resume (review
+                // finding 4).
+                self.flights.remove(&window_id);
+                CompletionDisposition::Hold
+            }
+            FlightIntent::Hover => CompletionDisposition::Hold,
         }
-        CompletionDisposition::Hold
     }
 
     /// The engine loop boundary's landing outcome (ADR-0044 §4): a refused
@@ -331,6 +400,12 @@ impl NativeAnim {
             window_id,
             origin: flight.origin,
             target: flight.target,
+            // A resident cover-only flight's target is the visible proxy
+            // rect, never the real window's landing frame: the real window
+            // already sits at its offscreen park and stays there (ADR-0044
+            // §3 two-frame separation). Every other flight lands at its
+            // visible endpoint, as before.
+            landing: (flight.intent != FlightIntent::Resident).then_some(flight.target),
         })
     }
 
@@ -349,7 +424,7 @@ impl NativeAnim {
     /// pass (for example the park write failed after decide) and must not
     /// swallow the begin (the timeline never receives it then).
     pub fn claim_target(&self, window_id: WindowId) -> Option<Rect> {
-        self.claims.get(&window_id).map(|(to, _)| *to)
+        self.claims.get(&window_id).map(|claim| claim.target)
     }
 
     /// Drop a stale claim without touching any flight. Called by the
@@ -371,5 +446,17 @@ fn intent_for(route: AnimationRoute) -> FlightIntent {
         // upgrades a completed Hover flight the moment the fresh route says
         // the target fits again (no AppKit work needed for that).
         AnimationRoute::StandInFlight | AnimationRoute::DirectWrite => FlightIntent::Hover,
+    }
+}
+
+/// The endpoint intent of a resident Snapshot Proxy's flight: the visible
+/// motion is always the cover's, so an unaccommodated target is a cover-only
+/// `Resident` flight (the real window stays parked), and only an
+/// accommodated target switches identity (`Land`).
+fn resident_intent_for(route: AnimationRoute) -> FlightIntent {
+    match route {
+        AnimationRoute::StandInFlight => FlightIntent::Resident,
+        AnimationRoute::ParkPath | AnimationRoute::StandInFlightWithLanding => FlightIntent::Land,
+        AnimationRoute::DirectWrite => FlightIntent::Hover,
     }
 }

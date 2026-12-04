@@ -301,3 +301,92 @@ fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
         );
     }
 }
+
+/// Review finding 4 (#138b): a resident cover flight's visible endpoint is
+/// the proxy rect, not the real window's landing frame (ADR-0044 §3,
+/// 2026-12-04 Amendment). When the window's Space leaves the visible set,
+/// the cover is withdrawn but the real window stays at its offscreen park —
+/// it must never be placed at the visible proxy rect.
+#[test]
+fn a_space_interrupt_leaves_resident_real_windows_parked() {
+    let (scenario, state, recording) = proxy_scenario();
+    let writer = scenario.writer.clone();
+    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let proxy_targets: BTreeMap<WindowId, Rect> = standins
+        .flights()
+        .iter()
+        .map(|(window_id, rect, _)| (*window_id, *rect))
+        .collect();
+    assert_eq!(proxy_targets.len(), 2, "both resident covers fly");
+    let writes_before = writer.writes().borrow().len();
+
+    // Both windows live on the Space about to become invisible.
+    {
+        let mut world = state.borrow_mut();
+        world.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        world.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        world.displays[0].current_space = Some(SpaceId(2));
+        world.current_space = SpaceId(2);
+    }
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    assert!(
+        host.presentation.is_idle(),
+        "the resident flights are interrupted: {:?}",
+        host.presentation.animated_windows()
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave with their Space: {:?}",
+        standins.presented_windows()
+    );
+    let writes = writer.writes();
+    let resolved = &writes.borrow()[writes_before..];
+    for window_id in [WindowId(1), WindowId(2)] {
+        let landed_at_proxy = resolved
+            .iter()
+            .filter(|write| {
+                write.window_id == window_id
+                    && write.kind.is_off_space_place()
+                    && write.frame == Some(proxy_targets[&window_id])
+            })
+            .count();
+        assert_eq!(
+            landed_at_proxy, 0,
+            "the real window stays at its offscreen park instead of landing \
+             at the visible proxy rect (window {window_id:?}): {resolved:?}"
+        );
+        assert!(
+            resolved.iter().all(|write| write.window_id != window_id),
+            "a resident cover interruption writes nothing to the real window \
+             (window {window_id:?}): {resolved:?}"
+        );
+    }
+    assert!(
+        host.diagnostics.events().borrow().iter().any(|event| {
+            event.message == "layout transition cover interrupted; real window stays parked"
+                && event.fields.get("reason").map(String::as_str) == Some("space no longer visible")
+        }),
+        "the resident interruption path is diagnosed: {:?}",
+        host.diagnostics
+            .events()
+            .borrow()
+            .iter()
+            .map(|event| &event.message)
+            .collect::<Vec<_>>()
+    );
+}
