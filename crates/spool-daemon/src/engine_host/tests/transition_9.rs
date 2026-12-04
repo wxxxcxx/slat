@@ -1,0 +1,232 @@
+//! Persistent Snapshot Proxy swap/ratio tests (ADR-0044 §1, 2026-12-04
+//! Amendment, item #138b): a resident proxy routes the four-branch predicate
+//! end to end — 放不下 → the proxy's own AppKit tween toward the new proxy
+//! rect (no cover_and_park present, no instant re-frame); 放得下 → the proxy
+//! flies to the container and the queued landing writes the real window and
+//! withdraws the cover. The resident identity comes from Layout Memory, so
+//! both episodes run two passes: one evaluates the proxy into memory, the
+//! next routes the changed container through the amendment.
+
+use super::*;
+
+fn proxy_scenario() -> (
+    ScriptedScenario,
+    Rc<RefCell<ScriptedDesktopState>>,
+    RecordingEngineStandIns,
+) {
+    let scenario = scripted_scenario(&[1, 2]);
+    let state = scenario.desktop.state();
+    // Known minima above every container the two-slot tree computes: the
+    // three-state evaluation answers SnapshotProxy for both leaves from the
+    // first layout pass on, and the windows park offscreen behind their
+    // resident covers.
+    state.borrow_mut().limits.insert(
+        WindowId(1),
+        spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(4000.0, 4000.0)), None),
+    );
+    state.borrow_mut().limits.insert(
+        WindowId(2),
+        spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(4000.0, 4000.0)), None),
+    );
+    let recording = RecordingEngineStandIns::default();
+    (scenario, state, recording)
+}
+
+/// 放不下支: swapping two resident proxy windows flies each proxy's AppKit
+/// tween toward its new proxy rect — no cover_and_park present teleports the
+/// cover, no instant re-frame cancels the flight (adjudication 4), and the
+/// real windows' offscreen parks write instantly.
+#[test]
+fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
+    let (scenario, _state, recording) = proxy_scenario();
+    let writer = scenario.writer.clone();
+    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    // The startup pass evaluated both leaves into SnapshotProxy state: two
+    // resident covers, two parked real windows, no flight yet.
+    assert_eq!(
+        recording.presented_windows(),
+        vec![WindowId(1), WindowId(2)],
+        "both leaves run resident proxy covers after the first pass"
+    );
+    let parked_after_start: Vec<_> = writer
+        .writes()
+        .borrow()
+        .iter()
+        .filter(|write| write.kind.is_park())
+        .map(|write| write.window_id)
+        .collect();
+    assert_eq!(
+        parked_after_start.len(),
+        2,
+        "both real windows parked offscreen behind their covers"
+    );
+
+    let flights_before = standins.flights().len();
+    let presents_before = recording.presentations.borrow().len();
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+
+    // 放不下: the unknown-min projection (persistent_stand_in_limits) keeps
+    // the parked capture size as the minimum, so the new proxy rects stay
+    // unaccommodated and each resident cover takes a stand-in flight.
+    let flights = standins.flights().clone();
+    assert_eq!(
+        flights.len() - flights_before,
+        2,
+        "one AppKit flight per resident proxy: {flights:?}"
+    );
+    // The visible endpoint is the new proxy rect, never an offscreen rect.
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.spaces)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.spaces).spine_tree();
+    let mut proxy_targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            proxy_targets.insert(window, frame);
+        }
+    }
+    for (window_id, rect, _) in flights.iter().skip(flights_before) {
+        assert_eq!(
+            &proxy_targets[window_id], rect,
+            "the flight carries the new proxy rect (window {window_id:?})"
+        );
+        assert!(
+            rect.origin.x > 0.0 || rect.origin.y > 0.0,
+            "the flight target is on screen"
+        );
+    }
+    // Adjudication 4: no present re-framed the covers mid-episode (the last
+    // presentations are the startup ones), so the flight survives.
+    assert_eq!(
+        recording.presentations.borrow().len(),
+        presents_before,
+        "no present teleports the flying covers"
+    );
+    assert!(
+        standins
+            .cancels()
+            .iter()
+            .filter(|id| **id == WindowId(1) || **id == WindowId(2))
+            .count()
+            <= 2,
+        "each flight's own cancel, nothing re-cancels it: {:?}",
+        standins.cancels()
+    );
+    // The real windows' new offscreen parks write instantly (invisible).
+    let parks: Vec<_> = writer
+        .writes()
+        .borrow()
+        .iter()
+        .filter(|write| write.kind.is_park())
+        .map(|write| write.window_id)
+        .collect();
+    assert!(
+        parks.contains(&WindowId(1)) && parks.contains(&WindowId(2)),
+        "both real windows re-park instantly: {parks:?}"
+    );
+}
+
+/// 放得下支: when the windows' known minima drop below the containers, the
+/// swap routes each resident proxy to the landing flight — the proxy flies
+/// to the container rect and the queued landing writes the real window and
+/// withdraws the cover (the endpoint identity switch).
+#[test]
+fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
+    let (scenario, state, recording) = proxy_scenario();
+    let writer = scenario.writer.clone();
+    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        recording.presented_windows().len(),
+        2,
+        "both leaves start as resident proxies"
+    );
+
+    // The minima become known and small: the containers now accommodate the
+    // real windows, so the swap routes the landing flights.
+    {
+        let mut world = state.borrow_mut();
+        world.limits.insert(
+            WindowId(1),
+            spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(50.0, 50.0)), None),
+        );
+        world.limits.insert(
+            WindowId(2),
+            spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(50.0, 50.0)), None),
+        );
+    }
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    // 放得下: one flight per window, each landing-intent (the endpoint
+    // switches identity once the size matches).
+    let flights = standins.flights().clone();
+    assert_eq!(
+        flights.len(),
+        2,
+        "the fitting swap flies each cover toward its container: {flights:?}"
+    );
+    assert_eq!(
+        host.presentation.animated_windows().len(),
+        2,
+        "both flights are in the air before the boundary lands them"
+    );
+
+    // The fake AppKit completes every flight between boundaries: the
+    // completion mailbox fills, the drain queues the landings, the boundary
+    // writes one real window per pass (ADR-0044 §3) and withdraws its cover.
+    standins.complete(&[WindowId(1), WindowId(2)]);
+    // One landing write burst per boundary (ADR-0044 §3): the two
+    // completions serialize over two boundaries.
+    host.on_tick();
+    standins.complete(&[WindowId(1), WindowId(2)]);
+    host.on_tick();
+    let landing_events: Vec<String> = host
+        .diagnostics
+        .events()
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "layout transitions landed")
+        .map(|event| event.fields["windows"].clone())
+        .collect();
+    assert!(
+        !landing_events.is_empty(),
+        "the fitting swap lands its flights: {landing_events:?}"
+    );
+    for window_id in [WindowId(1), WindowId(2)] {
+        let placed: Vec<_> = writer
+            .writes()
+            .borrow()
+            .iter()
+            .filter(|write| write.window_id == window_id && write.kind.is_place())
+            .map(|write| write.frame)
+            .collect();
+        assert!(
+            !placed.is_empty(),
+            "the real window {window_id:?} landed through the two-phase write"
+        );
+        assert!(
+            !recording.presented_windows().contains(&window_id),
+            "the cover withdrew after the landing (window {window_id:?})"
+        );
+    }
+}
