@@ -69,6 +69,33 @@ impl LayoutEffect {
         }
     }
 
+    /// The visible frame a flight would animate for this effect, `None` when
+    /// the effect has no visible motion (ADR-0044 §1, 2026-12-04 Amendment).
+    /// The Snapshot Proxy's visible face is its `proxy_rect`; a fitting
+    /// real-window placement's visible face is the container frame itself —
+    /// the stand-in (in flight or resident) tweens there before the
+    /// two-phase landing switches identity at the size-matched endpoint.
+    /// `ParkedRealWindow` is a pure offscreen leg: invisible, nothing to fly.
+    pub const fn flight_target(self) -> Option<Rect> {
+        match self {
+            Self::SnapshotProxy { proxy_rect, .. } => Some(proxy_rect),
+            Self::PlaceRealWindow(frame) => Some(frame),
+            Self::ParkedRealWindow { .. } => None,
+        }
+    }
+
+    /// The real-window frame this effect places, `None` when the effect
+    /// parks the real window offscreen instead (`SnapshotProxy`'s park leg
+    /// and `ParkedRealWindow`). The real-window start of the four-branch
+    /// predicate (ADR-0044 §1) judges this frame; the park legs write
+    /// instantly.
+    pub const fn place_real_window(self) -> Option<Rect> {
+        match self {
+            Self::PlaceRealWindow(frame) => Some(frame),
+            Self::SnapshotProxy { .. } | Self::ParkedRealWindow { .. } => None,
+        }
+    }
+
     /// The snapshot registration this effect implies. `prepare_effect`
     /// registers it during a layout pass, and a rebuild reads it back through
     /// `LayoutMemory` from the remembered effect, so both paths share this
@@ -84,6 +111,17 @@ impl LayoutEffect {
                 best_capture_size,
             }),
             Self::PlaceRealWindow(_) | Self::ParkedRealWindow { .. } => None,
+        }
+    }
+
+    /// The offscreen park rect this effect wants the real window at:
+    /// the same frame `write_effect`'s park leg uses. A
+    /// `PlaceRealWindow` has none — it places the real window on screen.
+    pub(super) fn snapshot_offscreen_rect(self) -> Option<Rect> {
+        match self {
+            Self::SnapshotProxy { offscreen_rect, .. }
+            | Self::ParkedRealWindow { offscreen_rect } => Some(offscreen_rect),
+            Self::PlaceRealWindow(_) => None,
         }
     }
 

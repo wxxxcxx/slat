@@ -5,7 +5,7 @@
 ## 全局结论
 
 - **所有真实窗口 frame 写都收敛到 `WindowWriting` port**（`crates/spool-platform/src/system_window_writer.rs:193-258`）。`place/park/place_instant/place_off_space_instant` 全部 instant；`place_animated/place_interactive_animated` 的"动画"**只是不进 `AXEnhancedUserInterface` 抑制 guard**（system_window_writer.rs:91-97, 149-162），让目标 app 自己插值——daemon 不控制时长/缓动。
-- **Animated 的选择只由 `OnScreenTransitionPolicy` 决定**（`crates/spool-domain/src/layout.rs:61-88`）：`config.window_frame_animation` 开（默认开，config.rs:242，2026-11-27 由 5712bec3 落地，无 ADR）且 from/to 两端都完全在屏内。park/restore/proxy reveal 恒 instant。
+- **Animated 的选择只由 `OnScreenTransitionPolicy` 决定**（`crates/spool-domain/src/layout.rs:61-88`）：`config.window_frame_animation` 开（默认开，config.rs:242，2026-11-27 由 5712bec3 落地，无 ADR）且 from/to 两端都完全在屏内。park/restore/proxy reveal 恒 instant。**〔标注 2026-12-04：proxy 恒 instant 的表述已被 ADR-0044 的 2026-12-04 Amendment（item #138b）取代——常驻 Snapshot Proxy 参与 ADR-0044 四支谓词，不再恒 instant；本文是 2026-11-28 的调研快照，保留原状。〕**
 - 布局写主路径：`write_effect`（layout.rs:811-853，Animated→`writer.place_animated` :826）在 `apply_layout`/`apply_interactive_layout`（layout.rs:1392/1417）内，全部在 Engine Loop 主线程（`engine_loop.rs:148-192`）。唯一例外：graceful restore 的 `ParallelRestoreRunner`（startup.rs:120-158）克隆 port 到后台。
 - 三套替身形态：① ADR-0040 拖拽替身（interaction.rs:703-1018，ManagedStandIns）；② ADR-0024/25 proxy park（standin_space.rs 销毁重建 + snapshot worker `ResizeRequest→park_interactive` standin_host.rs:309-359，ADR-0040 抑制 :322-343）；③ 替身控件 reveal（standin_controls.rs:1401）。
 - Space 归属移动不走 AX frame 写：`dispatch_space_move_and_readback`（engine_host.rs:2710-2758）→ worker 子进程（window_space_worker.rs:16-31）。Space 切换走 skylight 合成手势，`System/Stretch/Instant` + `duration_ms`（config.rs:17-31、skylight.rs:324-356）——全仓唯一有 daemon 侧时长配置的动画点。
@@ -47,6 +47,6 @@
 | 控件 reveal | standin_controls.rs:1401 | instant reveal |
 | Space move（归属） | engine_host.rs:2710→window_space_worker.rs:16-31 | 子进程，不写 frame |
 | Space 切换 | skylight.rs:324-356 | 唯一 daemon 侧时长配置点（stretch），非窗口写 |
-| 键盘/RPC/reconcile 布局写 | layout.rs:811-853 write_effect | instant 除非 window_frame_animation 开且两端在屏（layout.rs:61-88）；proxy/park 恒 instant |
+| 键盘/RPC/reconcile 布局写 | layout.rs:811-853 write_effect | instant 除非 window_frame_animation 开且两端在屏（layout.rs:61-88）；proxy/park 恒 instant（→ 2026-12-04 Amendment #138b：proxy 不再恒 instant，见上方标注） |
 
 **总结**：除 Split Handle 拖拽（ADR-0040）外，所有键盘/RPC/规则/事件触发的布局变化要么一次性 instant 写、要么走 window_frame_animation 的 app 侧插值（时长/缓动不可控）；唯一 daemon 控制时长的是 Space 切换 stretch 手势。

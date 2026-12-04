@@ -20,6 +20,21 @@ impl StandInPresenter for SystemStandInPresenter {
             Ok(rect) => rect,
             Err(_) => return,
         };
+        // Flight-aware present (ADR-0044 §2, 2026-12-04 Amendment
+        // adjudication 4): a present whose rect is a flight's target is
+        // that flight's own endpoint bookkeeping — the same layout episode
+        // decided the flight and re-presented the cover. Cancel-then-frame
+        // here would teleport the stand-in and cancel the animation the
+        // flight just started, reproducing the instant jump the amendment
+        // removes; content updates alone must not touch the frame either
+        // way. Anything else (a rect no flight wants, a dismiss-side
+        // settle) is a genuine frame command and wins over any flight, the
+        // iron rule below.
+        if self.flight_generations.targets(stand_in, rect) {
+            self.ensure_standin(stand_in);
+            self.proxies.show(stand_in);
+            return;
+        }
         // An instant present must win over a flight in progress: the frame
         // write below does not stop a running AppKit animation (spike), so
         // cancel it explicitly first (ADR-0044 §2).
@@ -140,6 +155,11 @@ impl StandInPresenter for SystemStandInPresenter {
         // animation unconditionally.
         self.cancel_stand_in_animation(stand_in);
         let generation = self.flight_generations.begin_flight(stand_in);
+        // Record the flight's target before any frame moves: a `present`
+        // re-issuing this exact rect (the same episode's endpoint
+        // bookkeeping) must recognize the flight instead of canceling it
+        // (2026-12-04 Amendment adjudication 4).
+        self.flight_generations.set_target(stand_in, rect);
         let completions = self.completed_flights.clone();
         // The completion callback only registers the fact (ADR-0014): no
         // engine work here, the engine loop boundary drains the mailbox.

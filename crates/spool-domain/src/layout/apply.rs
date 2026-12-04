@@ -14,7 +14,7 @@ use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, La
 use super::transitions::{FrameTransition, cover_and_park};
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, NodeId, PassFacts, PresentationBegin,
-    Rect, StandInPresenter, WindowId, WindowLimits, WindowWriting,
+    Rect, StandInPresenter, WindowId, WindowLimits, WindowWriting, WriteIntent,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -201,6 +201,88 @@ pub(in crate::layout) fn land(
                             false,
                             false,
                         );
+                    }
+                    continue;
+                }
+                // A resident proxy's flight (ADR-0044 §1, 2026-12-04
+                // Amendment) starts from a cover that is already up: no
+                // `cover_and_park` — its present would teleport the proxy
+                // and cancel the very flight this pass just decided
+                // (adjudication 4). The proxy keeps showing the container
+                // at its current rect while it tweens to `to`; the real
+                // window's new offscreen park is invisible and instant.
+                // A resident proxy whose evaluation flipped to a fitting
+                // real window (the landing branch) needs no park either —
+                // the real window is already parked offscreen by the proxy
+                // state, and the two-phase landing writes it at the
+                // endpoint. Only the park-effect bookkeeping and the
+                // snapshot registration (the target may have changed
+                // aspect/size with the container) run here.
+                if memory.has_standin_proxy(window_id) {
+                    match effect {
+                        LayoutEffect::SnapshotProxy { .. } => {
+                            if let Some(target) = effect.snapshot_target() {
+                                standins.register_snapshot(window_id, target);
+                            }
+                            if let Some(park_at) = effect.snapshot_offscreen_rect() {
+                                let result = writer
+                                    .write(window_id, WriteIntent::park(park_at))
+                                    .inspect_err(|error| {
+                                        report_error(
+                                            diagnostics,
+                                            "transition park write refused",
+                                            window_id,
+                                            error.to_string(),
+                                            title,
+                                            &mut report,
+                                        );
+                                    });
+                                if result.is_ok() {
+                                    memory.record_applied(window_id, effect);
+                                    begins.push(PresentationBegin {
+                                        window_id,
+                                        from,
+                                        to,
+                                    });
+                                }
+                            } else {
+                                begins.push(PresentationBegin {
+                                    window_id,
+                                    from,
+                                    to,
+                                });
+                            }
+                        }
+                        // The flight will land the real window at the
+                        // endpoint (FlightIntent::Land); nothing to stage.
+                        LayoutEffect::PlaceRealWindow(_) => {
+                            begins.push(PresentationBegin {
+                                window_id,
+                                from,
+                                to,
+                            });
+                        }
+                        // Unreachable for a resident proxy (the preview
+                        // never hands one a `ParkedRealWindow` without a
+                        // flight in progress); writing instantly is the
+                        // same degradation a lost memory would take.
+                        LayoutEffect::ParkedRealWindow { .. } => {
+                            let result = apply_effect(
+                                window_id,
+                                WriteNote {
+                                    title,
+                                    kind: transition.kind,
+                                },
+                                effect,
+                                writer,
+                                diagnostics,
+                                standins,
+                                &mut report,
+                            );
+                            if result.is_ok() {
+                                memory.record_applied(window_id, effect);
+                            }
+                        }
                     }
                     continue;
                 }

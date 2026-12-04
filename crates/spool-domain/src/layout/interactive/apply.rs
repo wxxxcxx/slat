@@ -6,6 +6,7 @@
 //! bookkeeping live there once.
 
 use super::super::apply::{Commit, CommitPolicy, Landing, LandingEntry, SkipKind, land};
+use super::super::containment::persistent_stand_in_limits;
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{LayoutPassReport, LayoutWindowReason};
 use super::preview::{InteractivePreview, InteractivePreviewEntry};
@@ -86,11 +87,27 @@ fn interactive_landing_entry(
         // The accommodation predicate (ADR-0044 §1, 2026-12-03 Amendment)
         // consults the window's own size limits; the interactive pass's
         // facts come from Layout Memory, and an unknown window stays
-        // unconstrained (no readable fact can violate a write).
+        // unconstrained (no readable fact can violate a write). A resident
+        // Snapshot Proxy (2026-12-04 Amendment) routes through the
+        // stand-in branches against the proxy rect, with the same
+        // unknown-min projection the settled adapter uses.
         let limits = memory
             .known_limits(window_id)
             .unwrap_or_else(WindowLimits::unconstrained);
-        match presentation.decide(window_id, effect, transition.from, facts, limits) {
+        let resident = memory.has_standin_proxy(window_id);
+        let route_limits = if resident {
+            persistent_stand_in_limits(limits, transition.from)
+        } else {
+            limits
+        };
+        match presentation.decide(
+            window_id,
+            effect,
+            transition.from,
+            facts,
+            route_limits,
+            resident,
+        ) {
             PresentationDecision::Write | PresentationDecision::WriteAnimated => {
                 // The animation-intent decision (ADR-0044 §1) is a settled
                 // reflow concept; the interactive pass commits the same

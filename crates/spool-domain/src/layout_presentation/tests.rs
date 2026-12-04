@@ -38,6 +38,7 @@ fn the_instant_presentation_writes_every_changed_window() {
                     Some(screen),
                     &pass,
                     WindowLimits::unconstrained(),
+                    false,
                 ),
                 PresentationDecision::Write
             );
@@ -58,6 +59,7 @@ fn the_instant_presentation_writes_every_changed_window() {
             None,
             &command_pass(screen),
             WindowLimits::unconstrained(),
+            false,
         ),
         PresentationDecision::Write
     );

@@ -100,6 +100,13 @@ pub(super) struct StandInWindow {
 pub(super) struct FlightGenerations {
     counters: BTreeMap<StandIn, u64>,
     active: BTreeMap<StandIn, u64>,
+    /// The domain rect each active flight tweens toward (ADR-0044 §2,
+    /// 2026-12-04 Amendment adjudication 4): a `present` whose rect is some
+    /// active flight's target is that flight's own endpoint bookkeeping —
+    /// re-framing it there would teleport the stand-in and cancel the
+    /// animation the flight just started. Cancel and retire stay
+    /// unconditional.
+    targets: BTreeMap<StandIn, Rect>,
 }
 
 impl FlightGenerations {
@@ -116,11 +123,27 @@ impl FlightGenerations {
         generation
     }
 
+    /// Record the rect a just-started flight animates toward, so a
+    /// `present` at that rect is recognized as the flight's own endpoint
+    /// and does not cancel it.
+    pub(super) fn set_target(&mut self, stand_in: StandIn, target: Rect) {
+        self.targets.insert(stand_in, target);
+    }
+
+    /// Whether `rect` is the target of a flight currently in the air: the
+    /// caller must not cancel or re-frame that flight.
+    pub(super) fn targets(&self, stand_in: StandIn, rect: Rect) -> bool {
+        self.targets
+            .get(&stand_in)
+            .is_some_and(|target| *target == rect)
+    }
+
     /// Cancel: invalidate the current generation without touching the
     /// counter. The canceled flight's completion still fires and carries
     /// its generation; it is stale because no active generation matches it.
     pub(super) fn cancel_flight(&mut self, stand_in: StandIn) {
         self.active.remove(&stand_in);
+        self.targets.remove(&stand_in);
     }
 
     /// Whether a completion's generation is the stand-in's current flight.

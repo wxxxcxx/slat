@@ -17,6 +17,8 @@
 
 mod flights;
 #[cfg(test)]
+mod persistent_tests;
+#[cfg(test)]
 mod tests;
 mod types;
 

@@ -7,6 +7,7 @@
 use super::super::apply::{
     Commit, CommitPolicy, Landing, LandingEntry, MismatchRetry, SkipKind, land,
 };
+use super::super::containment::persistent_stand_in_limits;
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
 use super::super::transitions::TransitionKind;
@@ -93,25 +94,45 @@ fn settled_landing_entry(
             let limits = memory
                 .known_limits(window_id)
                 .unwrap_or_else(WindowLimits::unconstrained);
-            let landing =
-                match presentation.decide(window_id, effect, transition.from, facts, limits) {
-                    PresentationDecision::Hold => Landing::Hold,
-                    PresentationDecision::Begin { from, running } => Landing::Begin {
-                        from,
-                        running,
-                        skipped_report: false,
-                    },
-                    PresentationDecision::Write => Landing::Write(Commit { reason, mismatch }),
-                    PresentationDecision::WriteAnimated => {
-                        // ADR-0044 §1: the same ordinary write with animation
-                        // intent — the platform leaves the enhanced-UI guard off
-                        // so the application tweens, and the stamped transition
-                        // kind arms the bounded reconciliation exemption
-                        // (ADR-0044 §4) in the engine host.
-                        transition.kind = TransitionKind::Animated;
-                        Landing::Write(Commit { reason, mismatch })
-                    }
-                };
+            // The persistent-static-stand-in identity (ADR-0044 §1,
+            // 2026-12-04 Amendment): a resident Snapshot Proxy routes
+            // through the stand-in branches against the container/proxy
+            // rect. For an unknown minimum the projection is the live
+            // frame — for a parked proxy that is the parked capture size
+            // (`persistent_stand_in_limits`), the same projection the
+            // three-state evaluation reads, so predicate and evaluation
+            // answer 放不下 together.
+            let resident = memory.has_standin_proxy(window_id);
+            let route_limits = if resident {
+                persistent_stand_in_limits(limits, transition.from)
+            } else {
+                limits
+            };
+            let landing = match presentation.decide(
+                window_id,
+                effect,
+                transition.from,
+                facts,
+                route_limits,
+                resident,
+            ) {
+                PresentationDecision::Hold => Landing::Hold,
+                PresentationDecision::Begin { from, running } => Landing::Begin {
+                    from,
+                    running,
+                    skipped_report: false,
+                },
+                PresentationDecision::Write => Landing::Write(Commit { reason, mismatch }),
+                PresentationDecision::WriteAnimated => {
+                    // ADR-0044 §1: the same ordinary write with animation
+                    // intent — the platform leaves the enhanced-UI guard off
+                    // so the application tweens, and the stamped transition
+                    // kind arms the bounded reconciliation exemption
+                    // (ADR-0044 §4) in the engine host.
+                    transition.kind = TransitionKind::Animated;
+                    Landing::Write(Commit { reason, mismatch })
+                }
+            };
             (title, landing)
         }
         SettledDiffAction::SettleInPlace {

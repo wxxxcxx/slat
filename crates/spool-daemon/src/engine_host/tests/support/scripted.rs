@@ -129,6 +129,7 @@ pub(crate) fn seed_stand_in_flight(
         Some(from),
         &pass,
         limits,
+        false,
     );
     let PresentationDecision::Begin {
         from: begin_from, ..
