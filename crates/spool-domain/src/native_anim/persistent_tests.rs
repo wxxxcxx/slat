@@ -22,6 +22,23 @@ fn proxy_effect(proxy_rect: Rect, offscreen_rect: Rect) -> crate::LayoutEffect {
     }
 }
 
+fn unaccommodated_proxy_effect() -> crate::LayoutEffect {
+    proxy_effect(
+        rect(250.0, 0.0, 100.0, 100.0),
+        rect(5000.0, 5000.0, 100.0, 100.0),
+    )
+}
+
+fn unaccommodated_limits() -> crate::WindowLimits {
+    crate::WindowLimits {
+        min_width: Some(500.0),
+        min_height: Some(500.0),
+        min_width_known: true,
+        min_height_known: true,
+        ..crate::WindowLimits::unconstrained()
+    }
+}
+
 fn command_pass_with(screen: Rect) -> crate::PassFacts {
     crate::PassFacts {
         origin: crate::PassOrigin::Swap,
@@ -190,12 +207,34 @@ fn resident_proxy_parked_effect_writes_instantly() {
     assert!(native.is_idle());
 }
 
-/// A non-animatable origin does not gate the resident branch: whatever
-/// entry produced the change, the cover is already up and the predicate
-/// answers where it moves (mirroring the in-flight branch's un-gated
-/// retarget).
+/// Item #138 finding 5 (2026-12-05 adjudication): a resident Snapshot Proxy
+/// with no in-flight record is a *new* flight, so the entry gate applies. An
+/// animatable origin (`Swap` here) begins the cover flight exactly as the
+/// real-window path does.
 #[test]
-fn resident_proxy_flies_regardless_of_pass_origin() {
+fn resident_proxy_swap_pass_begins_a_cover_flight() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let mut native = NativeAnim::default();
+    let decision = native.decide_for_pass(
+        WindowId(25),
+        unaccommodated_proxy_effect(),
+        Some(rect(0.0, 0.0, 100.0, 100.0)),
+        &command_pass_with(screen),
+        unaccommodated_limits(),
+        true,
+        true,
+    );
+    assert!(
+        matches!(decision, PresentationDecision::Begin { .. }),
+        "an animatable origin begins a new resident flight: {decision:?}"
+    );
+}
+
+/// Item #138 finding 5: the same resident start under `Background` (event
+/// reconcile, space-switch tails, startup, rule moves, layer toggles) writes
+/// instantly. The cover is already up, but no *new* animation may begin.
+#[test]
+fn resident_proxy_background_pass_writes_instantly() {
     let screen = rect(0.0, 0.0, 1000.0, 800.0);
     let mut native = NativeAnim::default();
     let pass = crate::PassFacts {
@@ -205,26 +244,64 @@ fn resident_proxy_flies_regardless_of_pass_origin() {
     };
     let decision = native.decide_for_pass(
         WindowId(25),
-        proxy_effect(
-            rect(250.0, 0.0, 100.0, 100.0),
-            rect(5000.0, 5000.0, 100.0, 100.0),
-        ),
+        unaccommodated_proxy_effect(),
         Some(rect(0.0, 0.0, 100.0, 100.0)),
         &pass,
-        crate::WindowLimits {
-            min_width: Some(500.0),
-            min_height: Some(500.0),
-            min_width_known: true,
-            min_height_known: true,
-            ..crate::WindowLimits::unconstrained()
-        },
+        unaccommodated_limits(),
         true,
         true,
     );
-    assert!(
-        matches!(decision, PresentationDecision::Begin { .. }),
-        "the resident branch is un-gated by origin, like the in-flight one: {decision:?}"
+    assert_eq!(decision, PresentationDecision::Write);
+    assert!(native.is_idle(), "no flight may begin from Background");
+}
+
+/// Item #138 finding 5's exception: a resident flight already in progress is
+/// retargeted whatever the pass origin — the entry gate only stops *new*
+/// flights (mirroring the real-window path).
+#[test]
+fn resident_flight_retargets_from_background() {
+    let screen = rect(0.0, 0.0, 1000.0, 800.0);
+    let old_proxy = rect(0.0, 0.0, 100.0, 100.0);
+    let first_proxy = rect(250.0, 0.0, 100.0, 100.0);
+    let second_proxy = rect(400.0, 0.0, 100.0, 100.0);
+    let mut native = NativeAnim::default();
+    let decision = native.decide_for_pass(
+        WindowId(27),
+        proxy_effect(first_proxy, rect(5000.0, 5000.0, 100.0, 100.0)),
+        Some(old_proxy),
+        &command_pass_with(screen),
+        unaccommodated_limits(),
+        true,
+        true,
     );
+    let PresentationDecision::Begin { from, .. } = decision else {
+        panic!("the resident start flies first: {decision:?}");
+    };
+    native.began(&[begin(WindowId(27), from, first_proxy)]);
+
+    let background = crate::PassFacts {
+        origin: crate::PassOrigin::Background,
+        screen_bounds: screen,
+        offscreen_corner: crate::OffscreenCorner::BottomRight,
+    };
+    let decision = native.decide_for_pass(
+        WindowId(27),
+        proxy_effect(second_proxy, rect(5000.0, 5000.0, 100.0, 100.0)),
+        Some(first_proxy),
+        &background,
+        unaccommodated_limits(),
+        true,
+        true,
+    );
+    let PresentationDecision::Begin {
+        from: retarget_from,
+        running,
+    } = decision
+    else {
+        panic!("a running resident flight retargets from Background: {decision:?}");
+    };
+    assert_eq!(retarget_from, first_proxy);
+    assert!(running, "a retarget, not a fresh episode");
 }
 
 /// Adjudication 3 (two-frame separation): a resident cover-only flight's
