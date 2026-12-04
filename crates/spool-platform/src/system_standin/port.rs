@@ -1,5 +1,6 @@
 use super::helpers::{child_visibility, configure_effect_layer, resized_child_frames};
 use super::presenter::SystemStandInPresenter;
+use super::types::StandInWindow;
 use crate::standin_menu::StandInMenuPanel;
 use block2::RcBlock;
 use objc2::AnyThread;
@@ -31,7 +32,18 @@ impl StandInPresenter for SystemStandInPresenter {
         // settle) is a genuine frame command and wins over any flight, the
         // iron rule below.
         if self.flight_generations.targets(stand_in, rect) {
+            // Endpoint bookkeeping or a content refresh arriving while the
+            // flight runs (for example a snapshot worker `Ready`): apply the
+            // content, never the frame. AppKit owns the frame for the length
+            // of the animation — a `setFrame` here would cancel the tween and
+            // teleport the cover back, and dropping the content would lose
+            // the fresh capture (2026-12-04 Amendment adjudication 4; review
+            // finding 1). Geometry is owned by the frame path and by the
+            // animation's autoresizing views.
             self.ensure_standin(stand_in);
+            if let Some(window) = self.windows.get_mut(&stand_in) {
+                apply_content(window, content);
+            }
             self.proxies.show(stand_in);
             return;
         }
@@ -61,37 +73,13 @@ impl StandInPresenter for SystemStandInPresenter {
         window.band_view.setFrame(bounds);
         window.controls_view.setFrame(bounds);
 
-        let visibility = child_visibility(&content);
-        window.snapshot_view.setHidden(visibility.snapshot_hidden);
-        window.icon_view.setHidden(visibility.icon_hidden);
         if let Some(controls) = window.controls.as_mut() {
             controls.set_standin_size(spool_domain::Size::new(
                 bounds.size.width,
                 bounds.size.height,
             ));
         }
-
-        match content {
-            StandInContent::Snapshot(Some(screenshot)) => {
-                let data = unsafe {
-                    NSData::dataWithBytes_length(
-                        screenshot.data.as_ptr() as *const c_void,
-                        screenshot.data.len(),
-                    )
-                };
-                if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
-                    window.snapshot_view.setImage(Some(&image));
-                }
-                if let Some(controls) = window.controls.as_mut() {
-                    controls.set_snapshot(&screenshot);
-                }
-            }
-            StandInContent::Snapshot(None) => {
-                // Keep the last frame while the worker refreshes the proxy. The
-                // image is stretched to the new bounds by AppKit. With no frame
-                // yet this leaves the backdrop and badge visible.
-            }
-        }
+        apply_content(window, content);
         // Showing a resident proxy: same order call as the old create-and-show
         // path, but the instance survives a later dismiss.
         self.proxies.show(stand_in);
@@ -282,5 +270,36 @@ impl StandInPresenter for SystemStandInPresenter {
 
     fn proxy_inventory(&self) -> ProxyInventory {
         SystemStandInPresenter::proxy_inventory(self)
+    }
+}
+
+/// Apply one content payload to an existing stand-in's views without
+/// touching any frame. Shared by the full `present` (after its frame and
+/// child geometry) and the flight-aware branch (whose frame AppKit owns for
+/// the length of the animation).
+fn apply_content(window: &mut StandInWindow, content: StandInContent) {
+    let visibility = child_visibility(&content);
+    window.snapshot_view.setHidden(visibility.snapshot_hidden);
+    window.icon_view.setHidden(visibility.icon_hidden);
+    match content {
+        StandInContent::Snapshot(Some(screenshot)) => {
+            let data = unsafe {
+                NSData::dataWithBytes_length(
+                    screenshot.data.as_ptr() as *const c_void,
+                    screenshot.data.len(),
+                )
+            };
+            if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+                window.snapshot_view.setImage(Some(&image));
+            }
+            if let Some(controls) = window.controls.as_mut() {
+                controls.set_snapshot(&screenshot);
+            }
+        }
+        StandInContent::Snapshot(None) => {
+            // Keep the last frame while the worker refreshes the proxy. The
+            // image is stretched to the new bounds by AppKit. With no frame
+            // yet this leaves the backdrop and badge visible.
+        }
     }
 }

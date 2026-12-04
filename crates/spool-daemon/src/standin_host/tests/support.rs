@@ -48,6 +48,10 @@ pub(super) fn managed(
 #[derive(Default)]
 pub(super) struct Presenter {
     pub(super) events: Rc<RefCell<Vec<(WindowId, StandInContent)>>>,
+    /// The rect of every present, in order: a Ready arriving during an
+    /// AppKit flight must present at the flight's endpoint, not at the
+    /// stale pre-flight rect.
+    pub(super) rects: Rc<RefCell<Vec<(WindowId, Rect)>>>,
     pub(super) dismissed: Rc<RefCell<Vec<WindowId>>>,
     pub(super) controls_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
     pub(super) controls: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
@@ -58,8 +62,9 @@ pub(super) struct Presenter {
 }
 
 impl StandInPresenter for Presenter {
-    fn present(&mut self, stand_in: StandIn, _rect: Rect, content: StandInContent) {
+    fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
         self.events.borrow_mut().push((stand_in, content));
+        self.rects.borrow_mut().push((stand_in, rect));
         self.proxies.borrow_mut().insert(stand_in, true);
     }
 
