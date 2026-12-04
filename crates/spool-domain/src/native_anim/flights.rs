@@ -78,11 +78,13 @@ impl NativeAnim {
         // A resident static stand-in (2026-12-04 Amendment) is a stand-in
         // start on par with an in-flight flight: it routes through the same
         // four branches with the same `AnimationStart::StandInFlight` — no
-        // short-circuit ahead of the predicate. The gate mirrors the
-        // in-flight branch above, which is likewise un-gated by origin:
-        // whatever entry produced the change, the cover is already up and
-        // the predicate must answer where it moves, not whether a new
-        // animation may begin. The accommodation target is the proxy rect
+        // short-circuit ahead of the predicate. The entry gate applies to it
+        // as a *new* flight (2026-12-05 adjudication, item #138 finding 5):
+        // only an animatable origin may begin; `Background` writes instantly.
+        // This deliberately diverges from the in-flight branch above, whose
+        // retarget is origin-free — a running flight is held or redirected
+        // whatever the entry, but a fresh one still needs the gate. The
+        // accommodation target is the proxy rect
         // (the visible face); for the `SnapshotProxy` effect that is also
         // where the flight ends, and the real window's new offscreen park
         // stays instant (invisible — no animation to judge on screen).
@@ -91,6 +93,11 @@ impl NativeAnim {
         // at the size-matched endpoint.
         if resident_proxy {
             if let Some(face) = effect.flight_target() {
+                // A resident proxy with no flight record is a fresh episode:
+                // gate it like the real-window starts below.
+                if !pass.origin.begins_layout_animation() {
+                    return PresentationDecision::Write;
+                }
                 let route = animation_route(AnimationStart::StandInFlight, face, limits);
                 return self.decide_claim(window_id, from, face, route, true);
             }
