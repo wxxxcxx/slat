@@ -83,6 +83,13 @@ where
             self.presentation.notify_animation_completed(stand_in);
         }
         if self.presentation.is_idle() {
+            // A completion can retire the last flight without a landing (the
+            // resident cover-only flight, Finding 4). The suppression set
+            // must follow it even though no pass or landing below runs, or
+            // the window's `ResizeRequest` parking stays suppressed until an
+            // unrelated layout pass.
+            self.standins
+                .set_transition_resize_parking_suppressed(&BTreeSet::new());
             return;
         }
         let mut landed = Vec::new();

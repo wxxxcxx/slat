@@ -390,3 +390,51 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
             .collect::<Vec<_>>()
     );
 }
+
+/// A resident cover flight retires on its AppKit completion and the
+/// ResizeRequest-parking suppression follows in the same drain: leaving the
+/// window in the suppression set would keep the worker from parking the real
+/// window until an unrelated layout pass (review finding 4).
+#[test]
+fn resident_cover_completion_lifts_the_resize_parking_suppression() {
+    let (scenario, _state, recording) = proxy_scenario();
+    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert_eq!(
+        recording
+            .transition_resize_parking_suppressed
+            .borrow()
+            .last()
+            .map(|set| set.len()),
+        Some(2),
+        "both resident covers animate"
+    );
+
+    standins.complete(&[WindowId(1), WindowId(2)]);
+    host.drain_transition_completions();
+
+    assert!(
+        host.presentation.is_idle(),
+        "the cover flights retire without a landing"
+    );
+    assert_eq!(
+        recording
+            .transition_resize_parking_suppressed
+            .borrow()
+            .last(),
+        Some(&BTreeSet::new()),
+        "the suppression set empties with the flights"
+    );
+}
