@@ -1,4 +1,24 @@
 use super::*;
+use spool_domain::LayoutMemory;
+
+/// Arm the ADR-0044 §4 bounded compositor-check exemption for every accepted
+/// animation-intent write a pass reported: the application tweens the frame
+/// over its measured bound, so Fix A's cross-check waits until the window
+/// expires, then judges the settled frame through the existing bounded retry.
+/// The settled direct-write path and the interactive Split Handle release
+/// (ADR-0044 §6) both arm their own pass clock through this one body.
+fn arm_tween_exemptions(report: &LayoutPassReport, memory: &mut LayoutMemory, pass_now: Instant) {
+    for result in &report.window_results {
+        if matches!(result.status, LayoutWindowStatus::Written(_))
+            && result.transition.kind == spool_domain::TransitionKind::Animated
+        {
+            memory.arm_tween_exemption(
+                result.window_id,
+                pass_now + spool_domain::LAYOUT_TRANSITION_ECHO_EXEMPTION,
+            );
+        }
+    }
+}
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -98,16 +118,26 @@ where
         // Space's state, like the settled pass below (see the wiring note
         // there); no current Space is the empty report, not a skipped tail.
         let (report, begins) = match self.spaces.layout_pass_state(None) {
-            Some((tree, memory)) => spool_domain::apply_interactive_layout_with_presentation(
-                &tree,
-                facts,
-                &writer,
-                &self.desktop_diagnostics,
-                self.standins.as_mut(),
-                memory,
-                self.presentation.as_mut(),
-                write_through,
-            ),
+            Some((tree, memory)) => {
+                let pass_now = Instant::now();
+                let (report, begins) = spool_domain::apply_interactive_layout_with_presentation(
+                    &tree,
+                    facts,
+                    &writer,
+                    &self.desktop_diagnostics,
+                    self.standins.as_mut(),
+                    memory,
+                    self.presentation.as_mut(),
+                    write_through,
+                );
+                // The same ADR-0044 §4 bounded compositor-check exemption the
+                // settled direct-write path arms: an interactive animated
+                // write (the Split Handle release, ADR-0044 §6) makes the
+                // application tween too, so a settled pass inside the tween
+                // must not judge its mid-flight WindowServer frames.
+                arm_tween_exemptions(&report, memory, pass_now);
+                (report, begins)
+            }
             None => (LayoutPassReport::default(), Vec::new()),
         };
         self.finish_layout_pass(&report, &begins);
@@ -214,16 +244,7 @@ where
                 // frame through the existing bounded retry. `record_applied`
                 // cleared any earlier deadline during the pass; this arms the
                 // fresh one from the pass's own clock.
-                for result in &report.window_results {
-                    if matches!(result.status, LayoutWindowStatus::Written(_))
-                        && result.transition.kind == spool_domain::TransitionKind::Animated
-                    {
-                        memory.arm_tween_exemption(
-                            result.window_id,
-                            pass_now + spool_domain::LAYOUT_TRANSITION_ECHO_EXEMPTION,
-                        );
-                    }
-                }
+                arm_tween_exemptions(&report, memory, pass_now);
                 (report, begins)
             }
             None => (LayoutPassReport::default(), Vec::new()),

@@ -16,6 +16,7 @@ pub(crate) mod split_handle_release_dual_path {
     pub(crate) struct ReleaseWorld {
         pub(crate) host: EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
         pub(crate) writer: ScriptedWindowWriter,
+        pub(crate) desktop: ScriptedDesktop,
         pub(crate) standins: super::super::native_anim_tracer::FlightRecordingStandIns,
         pub(crate) recording: RecordingEngineStandIns,
         pub(crate) diagnostics: RecordingDiagnostics,
@@ -26,6 +27,7 @@ pub(crate) mod split_handle_release_dual_path {
     pub(crate) fn release_world() -> ReleaseWorld {
         let scenario = scripted_scenario(&[1, 2]);
         let writer = scenario.writer.clone();
+        let desktop = scenario.desktop.clone();
         let diagnostics = scenario.diagnostics.clone();
         let recording = RecordingEngineStandIns::default();
         let standins =
@@ -57,11 +59,34 @@ pub(crate) mod split_handle_release_dual_path {
         ReleaseWorld {
             host,
             writer,
+            desktop,
             standins,
             recording,
             diagnostics,
             handle_centre,
             horizontal,
+        }
+    }
+
+    /// Every place write the release issues carries animation intent: the
+    /// ADR-0044 §1 direct-write path leaves the enhanced-UI no-animation
+    /// guard off so the application tweens the frame. An instant write here
+    /// is the owner's hard jump — the interactive pass degrading
+    /// `WriteAnimated` into a plain `Write`.
+    fn assert_places_are_animated(places: &[&spool_testkit::ScriptedWrite], context: &str) {
+        for place in places {
+            let spool_testkit::ScriptedWriteKind::Layout(intent) = &place.kind else {
+                panic!("{context}: a place is a layout write: {place:?}");
+            };
+            let spool_domain::WriteKind::Place { transition, .. } = intent.kind else {
+                panic!("{context}: a place is a visible placement: {intent:?}");
+            };
+            assert_eq!(
+                transition,
+                spool_domain::TransitionKind::Animated,
+                "{context}: the direct-write release must keep the system tween, \
+                 not degrade to an instant hard jump: {place:?}"
+            );
         }
     }
 
@@ -161,6 +186,7 @@ pub(crate) mod split_handle_release_dual_path {
             release_writes.iter().all(|write| !write.kind.is_park()),
             "a fitting release never parks: {release_writes:?}"
         );
+        assert_places_are_animated(&places, "the ratio release");
         assert_eq!(
             world.recording.presentations.borrow().len(),
             0,
@@ -189,6 +215,44 @@ pub(crate) mod split_handle_release_dual_path {
         assert!(
             world.host.presentation.is_idle(),
             "the direct-write release starts no flight"
+        );
+    }
+
+    /// ADR-0044 §4: the release's animation-intent write arms the bounded
+    /// compositor-check exemption. A settled pass inside the system tween (a
+    /// space-switch tail, a rule reflow) must not judge the compositor's
+    /// mid-flight frame and rewrite the window — that instant rewrite is the
+    /// hard jump that cuts the tween the release just started.
+    #[test]
+    fn a_release_tween_is_exempt_from_the_following_settled_pass() {
+        let mut world = release_world();
+        world.arm_and_drag(-40.0);
+        world.mouse_up(-40.0);
+        let writes_after_release = world.writer.writes().borrow().len();
+        let target = current_layout_targets(&world.host)[&WindowId(1)];
+        // The application is mid-tween: the compositor shows neither endpoint.
+        let mid_tween = Rect::new(
+            target.origin.x - 20.0,
+            target.origin.y,
+            target.size.width,
+            target.size.height,
+        );
+        world
+            .desktop
+            .state()
+            .borrow_mut()
+            .window_server_frames
+            .insert(WindowId(1), mid_tween);
+        let display = world.host.target_display().expect("a display");
+        world
+            .host
+            .apply_layout_for(&display, spool_domain::PassOrigin::Background);
+
+        assert_eq!(
+            world.writer.writes().borrow().len(),
+            writes_after_release,
+            "the mid-tween compositor frame is exempt, not an instant rewrite: {writes:?}",
+            writes = world.writer.writes().borrow()
         );
     }
 
@@ -248,6 +312,7 @@ pub(crate) mod split_handle_release_dual_path {
             release_writes.iter().all(|write| !write.kind.is_park()),
             "an exchange never parks: {release_writes:?}"
         );
+        assert_places_are_animated(&places, "the commanded swap's release");
         assert_eq!(
             world.recording.presentations.borrow().len(),
             0,
