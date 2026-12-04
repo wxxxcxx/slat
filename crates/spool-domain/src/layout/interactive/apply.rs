@@ -8,6 +8,7 @@
 use super::super::apply::{Commit, CommitPolicy, Landing, LandingEntry, SkipKind, land};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{LayoutPassReport, LayoutWindowReason};
+use super::super::transitions::TransitionKind;
 use super::super::transitions::route_input_limits;
 use super::preview::{InteractivePreview, InteractivePreviewEntry};
 use crate::{
@@ -72,7 +73,7 @@ fn interactive_landing_entry(
     let InteractivePreviewEntry {
         window_id,
         effect,
-        transition,
+        mut transition,
         changed,
         had_previous,
     } = entry;
@@ -100,11 +101,22 @@ fn interactive_landing_entry(
             route_limits,
             resident,
         ) {
-            PresentationDecision::Write | PresentationDecision::WriteAnimated => {
-                // The animation-intent decision (ADR-0044 §1) is a settled
-                // reflow concept; the interactive pass commits the same
-                // instant write for it (drag-follow, ticket 03) and never
-                // sees the WindowGone reroute that produces it.
+            PresentationDecision::Write => Landing::Write(Commit {
+                reason: commit_reason(had_previous),
+                mismatch: None,
+            }),
+            PresentationDecision::WriteAnimated => {
+                // ADR-0044 §1: the direct-write path's animation intent. The
+                // interactive pass reaches it exactly like the settled reflow
+                // — the Split Handle release (ADR-0044 §6) and the Slot Drag
+                // commit are user-driven, on-screen, and their targets fit
+                // the windows' own limits. Stamp the same Animated kind the
+                // settled adapter does so the platform leaves the
+                // enhanced-UI no-animation guard off and the application
+                // tweens instead of hard-jumping. Drag-follow windows are
+                // written through before the strategy is consulted, so the
+                // follow clock stays instant.
+                transition.kind = TransitionKind::Animated;
                 Landing::Write(Commit {
                     reason: commit_reason(had_previous),
                     mismatch: None,
