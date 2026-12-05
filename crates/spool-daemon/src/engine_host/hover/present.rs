@@ -1,4 +1,4 @@
-use super::slot::{SlotHandleHover, occludes_slot_handle};
+use super::slot::{SlotHandleHover, occludes_below_normal_carrier};
 use spool_domain::{
     Point, PointerReading, ProcessId, Rect, SlotDragHandlePlacement, Window, WindowReading,
 };
@@ -160,7 +160,7 @@ impl SlotHandlePresenter {
         let own_process = ProcessId(std::process::id() as i32);
         let occluders = windows
             .iter()
-            .filter(|window| occludes_slot_handle(window, own_process))
+            .filter(|window| occludes_below_normal_carrier(window, own_process))
             .filter_map(|window| window.cg_bounds)
             .filter(|bounds| bounds.intersects(hit_rect))
             .collect::<Vec<_>>();

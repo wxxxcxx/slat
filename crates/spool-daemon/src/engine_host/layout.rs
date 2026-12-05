@@ -256,6 +256,7 @@ where
         // at the next tick; the present below still carries the fresh
         // placement geometry either way.
         self.slot_handle_presenter.mark_diff_dirty();
+        self.split_divider_presenter.mark_diff_dirty();
         self.present_current_interaction();
         self.defer_layout_if_unreadable(&report);
     }

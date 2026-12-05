@@ -62,8 +62,10 @@
    这样 0ms / 120ms 的节奏可以单测锁定，不用 sleep。
 5. **遮挡差集复用 `visible_rect_difference`**（`crates/spool-domain/src/slot_drag/occlusion.rs`），
    与 Slot Drag Handle 的显形裁决同源，避免两套遮挡语义。
-6. **旧 `handle_thumb_*` 字段暂时保留**。`crates/spool-platform/src/underlay/plan.rs` 的
-   `split_handle_pill_rect` 还在消费它们；视觉切换是 Ticket 02 的工作，本票不提前改平台。
+6. **旧的 `handle_thumb_*` 字段已经删除**（Ticket 02 完成）：`crates/spool-platform/src/underlay/plan.rs`
+   的 `split_handle_pill_rect` 一并删除，线的矩形与状态全部来自 `SplitHandlePlacement`
+   （`handle_rect`、`seam_gap`、`state`）。本票（Ticket 03）只把 `state` 从几何默认的
+   `Idle` 覆写成 daemon 的 hover/drag 裁决，平台不再自己推导状态。
 7. **光标方向按拖动轴取，不按接缝轴取**。`SplitOrientation::Horizontal` 表示沿宽度切分
    （两列并排），接缝是一条**竖线**，指针要左右移动，所以是 `HorizontalResize`（左右缩放，
    窄形）；`Vertical` 反之。票 #113 的教训是「光标跟拖动轴」而不是「跟接缝的朝向」，

@@ -159,8 +159,10 @@ where
             }
             // An unobserved application's window set changed: the handle's
             // visible difference is derived from the WindowServer stack, so
-            // the change re-computes it at the next tick (ADR-0043 §2).
+            // the change re-computes it at the next tick (ADR-0043 §2). The
+            // Split Divider's occluder list reads the same stack.
             self.slot_handle_presenter.mark_diff_dirty();
+            self.split_divider_presenter.mark_diff_dirty();
             self.scheduler
                 .mark_dirty(spool_domain::DirtyReason::SessionWindowSetChanged);
         }

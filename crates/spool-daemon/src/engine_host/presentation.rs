@@ -9,12 +9,16 @@ where
     /// Present one Space's Split Handles from its current spine tree. While the
     /// Space maximizes the placement list is empty, which retracts the layers
     /// without destroying the resident Underlay panel (ADR-0028).
+    ///
+    /// Each placement carries the divider state the hover presenter holds for
+    /// it (`.scratch/split-divider/spec.md`): the daemon is the only place that
+    /// knows the pointer verdict, so the platform paints what it is handed.
     pub(super) fn present_split_handles_for_space(
         &mut self,
         space: spool_domain::SpaceId,
         display: &DisplayInfo,
     ) {
-        let placements = if self.space_is_maximizing(space) {
+        let mut placements = if self.space_is_maximizing(space) {
             Vec::new()
         } else {
             self.spaces
@@ -25,8 +29,41 @@ where
                 })
                 .unwrap_or_default()
         };
+        self.stamp_divider_states(space, &mut placements);
         self.interaction
             .update_split_handles_for_space(space, &placements);
+    }
+
+    /// Delivers `placements` for `space` with each divider's painted state
+    /// stamped from the hover presenter. Every delivery path funnels through
+    /// here so a line never presents with a stale state.
+    pub(in crate::engine_host) fn present_split_handles_with_divider_state(
+        &mut self,
+        space: spool_domain::SpaceId,
+        placements: &[spool_domain::SplitHandlePlacement],
+    ) {
+        let mut stamped = placements.to_vec();
+        self.stamp_divider_states(space, &mut stamped);
+        self.interaction
+            .update_split_handles_for_space(space, &stamped);
+    }
+
+    /// Stamps the presenter's verdict onto placements of the current Space.
+    /// Another Space's dividers are carried below normal windows for a Space
+    /// the pointer is not in: they present `Idle` and keep no hover.
+    fn stamp_divider_states(
+        &self,
+        space: spool_domain::SpaceId,
+        placements: &mut [spool_domain::SplitHandlePlacement],
+    ) {
+        let current = self.spaces.current_space() == Some(space);
+        for placement in placements.iter_mut() {
+            placement.state = if current {
+                self.split_divider_presenter.state_for(placement)
+            } else {
+                spool_domain::SplitDividerState::Idle
+            };
+        }
     }
 
     pub(super) fn present_visible_space_handles(
@@ -89,6 +126,7 @@ where
         self.cancel_all_pointer_interactions();
         self.reset_standin_controls();
         self.slot_handle_presenter.clear_context();
+        self.split_divider_presenter.reset();
         self.interaction.clear_interaction_presentation();
         self.standins.dismiss_all();
         self.clear_standin_space_rebuilds();
@@ -118,6 +156,7 @@ where
             // when an explicit Space command triggers this refresh. The
             // windows stay resident.
             self.slot_handle_presenter.clear_context();
+            self.split_divider_presenter.reset();
             self.interaction.clear_interaction_presentation();
             return;
         }
@@ -182,6 +221,53 @@ where
             self.interaction
                 .update_slot_drag_handle_for_space(placement.space_id, Some(placement));
         }
+    }
+
+    /// The Split Divider's hover advance on the engine-loop boundary.
+    ///
+    /// A recompute trigger (window-stack fact, the session-window poll, a
+    /// completed layout pass) marks the occluder list stale; this is where the
+    /// mark is consumed, the last pointer point is judged against the fresh
+    /// stack — a window can slide over the seam under a resting pointer — dead
+    /// dividers are pruned, and the exit deadlines advance. A changed verdict
+    /// re-delivers the handles so the painted alpha follows.
+    pub(super) fn advance_split_divider_hover(&mut self, now: Instant) {
+        if !self.facts.effective_tiling_enabled() {
+            return;
+        }
+        let Some(space) = self.spaces.current_space() else {
+            return;
+        };
+        // Only a judged point needs placements. Until the pointer has been
+        // judged the tick has nothing to re-judge, and enumerating displays
+        // here would put a display read on every idle engine iteration.
+        let placements = self
+            .split_divider_presenter
+            .needs_placements()
+            .then(|| self.current_split_handle_placements());
+        let update = self
+            .split_divider_presenter
+            .tick(placements.as_deref(), &self.desktop, now);
+        self.report_divider_unreadable(update.unreadable_episode_started);
+        if update.changed
+            && let Some(placements) = placements
+        {
+            self.present_split_handles_with_divider_state(space, &placements);
+        }
+    }
+
+    /// One diagnostic per unreadable-stack episode: every divider hides at once
+    /// and the user must be able to see why nothing reveals.
+    pub(in crate::engine_host) fn report_divider_unreadable(&self, started: bool) {
+        if !started {
+            return;
+        }
+        self.report_error(
+            "split divider visibility unreadable",
+            "the WindowServer hit-test order could not be read; every Split Divider \
+             hides until the next successful read"
+                .into(),
+        );
     }
 
     /// Hides the current Space's Slot Drag Handle without destroying it. Other
