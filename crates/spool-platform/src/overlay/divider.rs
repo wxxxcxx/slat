@@ -53,9 +53,12 @@ pub(super) fn line_rect(
 }
 
 /// The paint of one divider: the alpha its state asks for, and whether the
-/// layer shows at all. An `Idle` divider stays resident with `opacity == 0`
-/// instead of being ordered out, so a Space switch never rebuilds the set
-/// (ADR-0028); only `visible` decides the layer opacity.
+/// strip shows at all.
+///
+/// An `Idle` divider owns no strip (see [`painted_segments`]), so this only
+/// ever colours a revealed one; `visible` stays in the result because a state
+/// that paints no pixel must not be able to keep a fully transparent layer
+/// around either.
 pub(super) fn paint(state: SplitDividerState, spec: SplitDividerPresentationSpec) -> DividerPaint {
     DividerPaint {
         alpha: state.alpha(spec),
@@ -95,6 +98,25 @@ pub(super) fn visible_segments(
         .collect()
 }
 
+/// The strips one divider actually owns: a revealed divider paints its
+/// reachable runs, and an `Idle` one owns nothing at all.
+///
+/// ADR-0045 §4 makes the `Idle` case structural rather than a matter of
+/// opacity: the layer is not created, so "the resting Overlay carries no
+/// divider pixel" is checkable by counting layers instead of by trusting an
+/// alpha value. A divider that goes idle therefore drops every strip and grows
+/// them back when the pointer reveals it again.
+pub(super) fn painted_segments(
+    placement: &SplitHandlePlacement,
+    spec: SplitDividerPresentationSpec,
+) -> Vec<Rect> {
+    if placement.state.is_visible() {
+        visible_segments(placement, spec)
+    } else {
+        Vec::new()
+    }
+}
+
 /// The overlap of two engine-space rectangles, or `None` when they do not
 /// overlap. Half-open on every edge, matching [`Rect::intersects`]: two rects
 /// that only share an edge produce no segment.
@@ -111,7 +133,7 @@ fn intersect(left: Rect, right: Rect) -> Option<Rect> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DividerPaint, line_rect, line_thickness, visible_segments};
+    use super::{DividerPaint, line_rect, line_thickness, painted_segments, visible_segments};
     use spool_domain::{NodeId, Rect, SplitDividerPresentationSpec, SplitOrientation};
     use spool_domain::{SplitDividerState, SplitHandlePlacement};
 
@@ -218,8 +240,11 @@ mod tests {
     /// Idle paints alpha 0 but stays resident; Hover and Dragging paint their
     /// own alpha. This is the tri-state contract the daemon's verdict feeds.
     #[test]
-    fn idle_stays_resident_and_the_three_states_paint_their_own_alpha() {
+    fn the_three_states_paint_their_own_alpha_and_only_idle_hides() {
         let spec = SplitDividerPresentationSpec::default();
+        // Idle keeps no layer at all (ADR-0045 §4): the zero alpha and the
+        // "not visible" flag are the two halves of that one rule, not a
+        // resident transparent layer.
         assert_eq!(
             super::paint(SplitDividerState::Idle, spec),
             DividerPaint {
@@ -264,6 +289,35 @@ mod tests {
 
     /// The line is never painted where a window covers the seam: the covered
     /// run simply has no strip.
+    /// ADR-0045 §4: the `Idle` state owns no strip. This is the assertion the
+    /// panel's `painted == 0` fact depends on, so it is stated at the geometry
+    /// level where it cannot be masked by layer opacity.
+    #[test]
+    fn an_idle_divider_owns_no_strip_even_with_reachable_pixels() {
+        let mut idle = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 25.0, 12.0, 750.0),
+        );
+        idle.visible_rects = vec![Rect::new(494.0, 25.0, 12.0, 750.0)];
+        assert_eq!(idle.state, SplitDividerState::Idle);
+        assert_eq!(
+            visible_segments(&idle, SplitDividerPresentationSpec::default()).len(),
+            1,
+            "the reachable run itself is geometry, not state"
+        );
+        assert!(
+            painted_segments(&idle, SplitDividerPresentationSpec::default()).is_empty(),
+            "an idle divider must own no strip, or it would insulate a click"
+        );
+
+        idle.state = SplitDividerState::Hover;
+        assert_eq!(
+            painted_segments(&idle, SplitDividerPresentationSpec::default()).len(),
+            1,
+            "revealing the same geometry grows exactly one strip back"
+        );
+    }
+
     #[test]
     fn a_covered_run_paints_no_line_at_all() {
         let spec = SplitDividerPresentationSpec::default();

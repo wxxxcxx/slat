@@ -7,8 +7,8 @@ use crate::overlay::{SpaceAffinity, visible_spaces};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSWindowCollectionBehavior, NSWindowLevel};
 use spool_domain::{
-    BackdropPresentationSpec, BackdropPresenting, BackdropSurface, DiagnosticsReporting,
-    InteractionPresentationSpec, Rect, SpaceId,
+    BackdropPresentationSpec, BackdropPresenting, BackdropSurface, DiagnosticsReporting, Rect,
+    SpaceId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,7 +16,6 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct SystemUnderlay {
     pub(super) marker: MainThreadMarker,
     pub(super) presentation: BackdropPresentationSpec,
-    pub(super) interaction_presentation: InteractionPresentationSpec,
     /// Whether the private input shape is available at all. The Underlay needs
     /// it for nothing (ADR-0045), so it is recorded here only so the
     /// capability diagnostics stay attached to the same composition root.
@@ -41,12 +40,7 @@ impl SystemUnderlay {
             "underlay panels must be created on the AppKit main thread".to_string()
         })?;
         let handles_enabled = input_shape::ensure_supported(marker).is_ok();
-        Self::new_with_handles(
-            presentation,
-            InteractionPresentationSpec::default(),
-            handles_enabled,
-            None,
-        )
+        Self::new_with_handles(presentation, handles_enabled, None)
     }
 
     /// The composition root's entry: reads the one-time input-shape capability
@@ -54,7 +48,6 @@ impl SystemUnderlay {
     /// the capability is supported.
     pub fn new_with_diagnostics(
         presentation: BackdropPresentationSpec,
-        interaction_presentation: InteractionPresentationSpec,
         diagnostics: Box<dyn DiagnosticsReporting>,
     ) -> Result<Self, String> {
         let marker = MainThreadMarker::new().ok_or_else(|| {
@@ -62,12 +55,7 @@ impl SystemUnderlay {
         })?;
         let handles_enabled =
             input_shape::ensure_supported_with_diagnostics(marker, diagnostics.as_ref()).is_ok();
-        Self::new_with_handles(
-            presentation,
-            interaction_presentation,
-            handles_enabled,
-            Some(diagnostics),
-        )
+        Self::new_with_handles(presentation, handles_enabled, Some(diagnostics))
     }
 
     /// The explicit form, used by the probes to exercise both capability
@@ -78,7 +66,6 @@ impl SystemUnderlay {
     /// (fail closed: no invisible hit area, no second presenter).
     pub fn new_with_handles(
         presentation: BackdropPresentationSpec,
-        interaction_presentation: InteractionPresentationSpec,
         handles_enabled: bool,
         diagnostics: Option<Box<dyn DiagnosticsReporting>>,
     ) -> Result<Self, String> {
@@ -91,7 +78,6 @@ impl SystemUnderlay {
         Ok(Self {
             marker,
             presentation,
-            interaction_presentation,
             handles_enabled,
             plans: BTreeMap::new(),
             panels: BTreeMap::new(),

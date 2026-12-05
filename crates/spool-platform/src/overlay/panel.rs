@@ -2,6 +2,7 @@ use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{NSBackingStoreType, NSColor, NSPanel, NSWindowLevel, NSWindowStyleMask};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CATransaction};
+use spool_domain::Rect;
 
 /// Run a layer mutation with Core Animation's implicit animation turned off.
 ///
@@ -29,6 +30,21 @@ pub(crate) fn without_implicit_animations<T>(body: impl FnOnce() -> T) -> T {
 /// bring the trailing-handle bug back.
 pub(crate) fn place_layer(layer: &CALayer, frame: NSRect) {
     without_implicit_animations(|| layer.setFrame(frame));
+}
+
+/// The engine-space → window-local → AppKit conversion for one panel.
+///
+/// Every member of every overlay panel reaches `place_layer` with a frame
+/// produced here: a decoration, the Slot Drag Handle, and each Split Divider
+/// strip. Engine rectangles are global top-left; AppKit layer frames are the
+/// panel's bottom-left origin.
+pub(crate) fn engine_layer_frame(engine_rect: Rect, display_frame: Rect) -> NSRect {
+    let local = crate::input_shape::window_local_rect(engine_rect, display_frame);
+    let appkit = crate::input_shape::appkit_layer_rect(local, display_frame.size.height);
+    NSRect::new(
+        NSPoint::new(appkit.origin.x, appkit.origin.y),
+        NSSize::new(appkit.size.width, appkit.size.height),
+    )
 }
 
 pub(crate) fn interaction_panel(

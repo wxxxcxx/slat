@@ -51,8 +51,10 @@ pub struct OverlaySplitDividerFacts {
 /// no placement at all it has zero visible layers. These facts make that
 /// checkable from the presenter rather than from a screenshot:
 /// `visible_layer_count` is the number whose `hidden` is false and
-/// `input_shape_rects` is non-empty only while the Slot Drag Handle is
-/// revealed (the resting grip is visible but inert).
+/// `input_shape_rects` is the union of the revealed members' visible pixels —
+/// the Slot Drag Handle and, since ADR-0045, any `Hover`/`Dragging` Split
+/// Divider — so it is empty exactly when no member is revealed (the resting
+/// grip is visible but inert).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverlayPanelFacts {
     pub space: SpaceId,

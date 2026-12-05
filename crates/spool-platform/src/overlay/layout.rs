@@ -3,8 +3,7 @@ use super::facts::{
 };
 use super::panel::place_layer;
 use super::window::OverlayWindow;
-use objc2_foundation::{NSPoint, NSRect, NSSize};
-use spool_domain::{Rect, SpaceId};
+use spool_domain::SpaceId;
 
 /// The Overlay's read-only half: where its layers sit, and what it reports.
 ///
@@ -78,15 +77,10 @@ impl OverlayWindow {
         }
     }
 
-    /// The one engine-rectangle → layer-frame conversion the panel uses. Every
-    /// member (decorations, the Slot Drag Handle, the divider strips) reaches
-    /// `place_layer` with a frame produced here.
-    pub(super) fn layer_frame(&self, engine_rect: Rect) -> NSRect {
-        let local = crate::input_shape::window_local_rect(engine_rect, self.display_frame);
-        let appkit = crate::input_shape::appkit_layer_rect(local, self.display_frame.size.height);
-        NSRect::new(
-            NSPoint::new(appkit.origin.x, appkit.origin.y),
-            NSSize::new(appkit.size.width, appkit.size.height),
-        )
+    /// The one engine-rectangle → layer-frame conversion this panel uses. It
+    /// delegates to `panel::engine_layer_frame`, so a decoration, the Slot
+    /// Drag Handle and a divider strip can never disagree about the origin.
+    pub(super) fn layer_frame(&self, engine_rect: spool_domain::Rect) -> objc2_foundation::NSRect {
+        super::panel::engine_layer_frame(engine_rect, self.display_frame)
     }
 }

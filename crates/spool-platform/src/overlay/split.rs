@@ -18,14 +18,12 @@
 //! * Only a revealed divider's reachable pixels join the input shape; the hot
 //!   zone of a divider nobody revealed stays click-through.
 
-use super::divider::{line_thickness, paint, visible_segments};
+use super::divider::{line_thickness, paint, painted_segments, visible_segments};
 use super::facts::OverlaySplitDividerFacts;
-use super::panel::place_layer;
-use crate::input_shape;
+use super::panel::{engine_layer_frame, place_layer};
 use crate::interaction_input;
 use crate::presentation;
 use objc2::rc::Retained;
-use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CATransaction};
 use spool_domain::{InteractionPresentationSpec, Rect, SpaceId, SplitHandlePlacement};
 use std::collections::BTreeMap;
@@ -90,7 +88,7 @@ impl SplitMembers {
         spec: InteractionPresentationSpec,
     ) {
         if self.space != Some(space) {
-            self.clear(root);
+            self.clear();
             self.space = Some(space);
         }
         let z = spec.handle_layer_z;
@@ -98,14 +96,20 @@ impl SplitMembers {
         let mut next = BTreeMap::new();
         for placement in placements {
             let key = SplitHandleKey::of(placement);
-            let segments = visible_segments(placement, divider);
+            // An `Idle` divider keeps no layer and paints no pixel (ADR-0045
+            // §4). The reachable run set is assumed empty while idle rather
+            // than merely unpainted, so "no divider pixel at rest" is true by
+            // construction and not only by opacity.
+            let segments = painted_segments(placement, divider);
             let mut member = self.members.remove(&key).unwrap_or_else(|| DividerMember {
                 placement: placement.clone(),
                 strips: Vec::new(),
             });
             member.placement = placement.clone();
             // A strip is added or dropped only when the reachable run set
-            // changes; a repaint of the same geometry keeps every layer.
+            // changes; a repaint of the same geometry keeps every layer. A
+            // divider that went idle drops every strip here and grows them
+            // back when it is revealed again.
             member
                 .strips
                 .resize_with(segments.len(), || interaction_input::divider_line_layer(z));
@@ -164,14 +168,13 @@ impl SplitMembers {
     /// Drop every divider layer. Global pause, Space retirement and a disabled
     /// input shape all use this: a divider that cannot be shaped must not be
     /// drawn either, or it would cover a window it cannot let clicks through.
-    pub(super) fn clear(&mut self, root: &Retained<CALayer>) {
+    pub(super) fn clear(&mut self) {
         for (_, member) in std::mem::take(&mut self.members) {
             for strip in member.strips {
                 strip.removeFromSuperlayer();
             }
         }
         self.space = None;
-        let _ = root;
     }
 
     /// Repaint the alpha and colour from the current spec. An `Idle` divider
@@ -198,7 +201,7 @@ impl SplitMembers {
     fn place(member: &DividerMember, display_frame: Rect, spec: InteractionPresentationSpec) {
         let segments = visible_segments(&member.placement, spec.split_divider);
         for (strip, segment) in member.strips.iter().zip(segments) {
-            place_layer(strip, layer_frame(segment, display_frame));
+            place_layer(strip, engine_layer_frame(segment, display_frame));
         }
     }
 
@@ -224,17 +227,6 @@ fn revealed_hot_zones<'a>(placements: impl Iterator<Item = &'a SplitHandlePlacem
         .filter(|placement| placement.state.is_visible())
         .flat_map(|placement| placement.visible_rects.iter().copied())
         .collect()
-}
-
-/// The same engine-space → window-local → AppKit conversion every overlay
-/// member uses.
-fn layer_frame(engine_rect: Rect, display_frame: Rect) -> NSRect {
-    let local = input_shape::window_local_rect(engine_rect, display_frame);
-    let appkit = input_shape::appkit_layer_rect(local, display_frame.size.height);
-    NSRect::new(
-        NSPoint::new(appkit.origin.x, appkit.origin.y),
-        NSSize::new(appkit.size.width, appkit.size.height),
-    )
 }
 
 #[cfg(test)]

@@ -105,7 +105,6 @@ pub(crate) fn wire_daemon(
     let band = Rc::new(RefCell::new(
         SystemUnderlay::new_with_diagnostics(
             backdrop_presentation,
-            interaction_presentation,
             Box::new(desktop_diagnostics()),
         )
         .map_err(|error| {

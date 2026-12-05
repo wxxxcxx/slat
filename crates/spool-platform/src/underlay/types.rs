@@ -35,7 +35,9 @@ pub struct UnderlayPanelAttributes {
     pub layers: Vec<UnderlayLayerFacts>,
     /// Band layers whose `hidden` is false.
     pub visible_layer_count: usize,
-    /// Drawn Slot Drag Handle plus Split Handle layers.
+    /// Drawn handle layers. Always zero after ADR-0045: both handle kinds live
+    /// on the Floating Overlay, so any number here is a regression the layer
+    /// checks fire on.
     pub handle_layer_count: usize,
     /// The installed window-local input shape in top-left points. Empty means
     /// every click passes through.

@@ -45,6 +45,8 @@ pub(crate) struct OverlayWindow {
     /// second presenter).
     handles_enabled: bool,
     /// The shape failure that disabled handles, recorded once per episode.
+    /// The last AppKit failure that did not disable handles, kept so a later
+    /// reader can tell a failed panel from a merely empty one.
     shape_failure: Option<String>,
 }
 
@@ -153,14 +155,8 @@ impl OverlayWindow {
         // rule, now applying to the Overlay's own shape).
         self.shape_state().set_window_frame(display_frame);
         self.layout_layers();
-        self.place_slot_handle();
-        self.splits.reposition(
-            self.display_frame,
-            InteractionPresentationSpec {
-                handle_layer_z: self.presentation.handle_layer_z,
-                ..self.presentation
-            },
-        );
+        let framed = self.framed(&self.presentation);
+        self.splits.reposition(self.display_frame, framed);
         Ok(())
     }
 }
@@ -246,10 +242,7 @@ impl OverlayWindow {
             self.hide_slot_handle();
             return Ok(());
         };
-        let z = self
-            .presentation
-            .handle_layer_z
-            .max(presentation.handle_layer_z);
+        let z = self.effective_layer_z(presentation);
         let revealed = self.effective_handles() && placement.revealed;
         let visible = self.effective_handles() && !placement.visible_rects.is_empty();
         let layer = match &self.slot_layer {
@@ -294,13 +287,7 @@ impl OverlayWindow {
             self.clear_split_handles();
             return Ok(());
         }
-        let framed = InteractionPresentationSpec {
-            handle_layer_z: self
-                .presentation
-                .handle_layer_z
-                .max(presentation.handle_layer_z),
-            ..*presentation
-        };
+        let framed = self.framed(presentation);
         self.splits
             .present(&self.root, self.display_frame, space, placements, framed);
         self.install_input_shape()
@@ -309,7 +296,7 @@ impl OverlayWindow {
     /// Drop every Split Divider layer and retract the shape they may own. A
     /// global pause, a Space retirement or a rebuild uses this.
     pub(crate) fn clear_split_handles(&mut self) {
-        self.splits.clear(&self.root);
+        self.splits.clear();
         let _ = self.install_input_shape();
     }
 
@@ -346,6 +333,25 @@ impl OverlayWindow {
         result
     }
 
+    /// The layer order every member draws at: the panel's configured order
+    /// raised to whatever the caller asks for, so a member can never undercut
+    /// the grip the user's config already set.
+    fn effective_layer_z(&self, presentation: &InteractionPresentationSpec) -> f64 {
+        self.presentation
+            .handle_layer_z
+            .max(presentation.handle_layer_z)
+    }
+
+    /// `presentation` with this panel's effective layer order applied: the one
+    /// spec shape a member is presented with, so the handle and the dividers
+    /// cannot derive the order twice.
+    fn framed(&self, presentation: &InteractionPresentationSpec) -> InteractionPresentationSpec {
+        InteractionPresentationSpec {
+            handle_layer_z: self.effective_layer_z(presentation),
+            ..*presentation
+        }
+    }
+
     /// Retract the shape and go back to full click-through.
     fn hide_input_shape(&mut self) {
         let _ = self.shape_state().set_handles(Vec::new());
@@ -361,18 +367,19 @@ impl OverlayWindow {
         let _ = self.install_input_shape();
     }
 
-    /// A stale or uninstallable input shape could eat clicks: hide the handle
-    /// and make the panel mouse-transparent for the rest of the episode
+    /// A stale or uninstallable input shape could eat clicks: hide the Slot
+    /// Drag Handle and every Split Divider, and make the panel mouse-transparent
+    /// for the rest of the episode
     /// (ADR-0043 fail closed, mirroring the Underlay's `fail_handles`).
     ///
     /// The error text lives on the presenter's diagnostics; the overlay only
     /// needs the closed state, so the stored string is a flag.
-    pub(crate) fn fail_slot_handle(&mut self) {
+    pub(crate) fn fail_overlay_shape(&mut self) {
         if let Some(layer) = &self.slot_layer {
             layer.setHidden(true);
         }
         self.fail_shape();
-        self.shape_failure = Some("slot handle input shape failed".to_string());
+        self.shape_failure = Some("overlay input shape failed".to_string());
     }
 
     /// Fail closed for the whole panel: no member may keep a shape or a drawn
@@ -380,7 +387,7 @@ impl OverlayWindow {
     /// a line that cannot be shaped would swallow no click but would still
     /// cover the window it sits on.
     fn fail_shape(&mut self) {
-        self.splits.clear(&self.root);
+        self.splits.clear();
         self.hide_input_shape();
     }
 

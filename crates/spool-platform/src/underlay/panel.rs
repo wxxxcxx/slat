@@ -12,8 +12,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
-    BackdropState, BackdropStyle, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec,
-    Rect, SpaceId, WindowId,
+    BackdropState, BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -58,9 +57,8 @@ impl UnderlayPanel {
         );
         window.setOpaque(false);
         window.setHasShadow(false);
-        // Stay mouse-transparent until `apply` has installed a matching shape.
-        // A window that accepts clicks before its shape is in place would eat
-        // every click over the panel frame.
+        // Click-through for life (ADR-0045): the panel owns only backdrop
+        // bands and the maximized border, so no pixel of it may take a click.
         window.setIgnoresMouseEvents(true);
         window.setBecomesKeyOnlyIfNeeded(true);
         window.setWorksWhenModal(true);
@@ -126,11 +124,15 @@ impl UnderlayPanel {
             layer_keys: self.layers.keys().copied().collect(),
             visible_layer_count: layers.iter().filter(|layer| !layer.hidden).count(),
             layers,
-            // The Underlay carries no handle layer and no input shape any
-            // more (ADR-0045): both handle kinds moved to the Floating
-            // Overlay, and this panel is permanently click-through.
+            // The Underlay owns no handle layer and no input shape any more
+            // (ADR-0045): both handle kinds moved to the Floating Overlay and
+            // this panel is permanently click-through. `handle_layer_count` is
+            // a literal zero because the type no longer has a handle member to
+            // count; the shape is read off the shared model so a regrown
+            // install would still reach the layer checks in
+            // `crates/spool-platform/src/layers/checks.rs`.
             handle_layer_count: 0,
-            input_shape_rects: Vec::new(),
+            input_shape_rects: self.installed_shape_rects(),
             windowserver_is_onscreen: (window_number > 0)
                 .then(|| {
                     cg::window_by_id(WindowId(window_number as u32))
@@ -149,11 +151,7 @@ impl UnderlayPanel {
     /// The panel never installs an input shape and never stops ignoring mouse
     /// events: after ADR-0045 it owns no interactive member at all, so a click
     /// on a band still reaches the window underneath.
-    pub(super) fn apply(
-        &mut self,
-        plan: &UnderlayPlan,
-        presentation: InteractionPresentationSpec,
-    ) -> Result<(), UnderlayError> {
+    pub(super) fn apply(&mut self, plan: &UnderlayPlan) -> Result<(), UnderlayError> {
         self.apply_bands(plan)?;
         let Some(frame) = panel_frame(plan) else {
             return Err(UnderlayError::Layer(
@@ -166,7 +164,6 @@ impl UnderlayPanel {
         for layer in self.layers.values_mut() {
             Self::place(layer, self.frame);
         }
-        let _ = presentation;
         Ok(())
     }
 
@@ -211,6 +208,15 @@ impl UnderlayPanel {
             self.remove_layer(layer);
         }
         let _ = self.shape.set_handles(Vec::new());
+    }
+
+    /// What this panel's own shape model currently holds installed.
+    ///
+    /// Reported rather than asserted empty (ADR-0045 §6): the panel installs
+    /// nothing today, so the honest number is the model's, and the layer check
+    /// fires the moment a member regrows a shape here.
+    fn installed_shape_rects(&self) -> Vec<Rect> {
+        self.shape.applied()
     }
 
     pub(super) fn focus_layer(&self) -> Option<&PanelLayer> {

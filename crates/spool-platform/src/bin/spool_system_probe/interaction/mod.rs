@@ -8,6 +8,7 @@ mod profile_lifecycle;
 mod real_daemon;
 mod slot_drag;
 mod slot_state;
+mod split_divider_contract;
 mod tree_and_profiles;
 mod underlay_contract;
 
@@ -22,6 +23,7 @@ pub(crate) use pointer::{
 };
 pub(crate) use real_daemon::probe_split_handle_profile_lifecycle;
 pub(crate) use slot_drag::probe_slot_drag_swap;
+pub(crate) use split_divider_contract::verify_split_divider_contract;
 pub(crate) use tree_and_profiles::{stop_probe_daemon, wait_for_daemon_responsive};
 pub(crate) use underlay_contract::verify_underlay_contract;
 

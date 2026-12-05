@@ -54,12 +54,11 @@ impl SystemUnderlay {
                 }
             }
         }
-        let interaction = self.interaction_presentation;
         let result = self
             .panels
             .get_mut(&space)
             .expect("the panel was just created")
-            .apply(&plan, interaction);
+            .apply(&plan);
         if let Err(UnderlayError::Layer(error)) = result {
             self.last_error = Some(error);
         }

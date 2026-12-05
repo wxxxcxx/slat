@@ -202,7 +202,7 @@ impl SystemInteraction {
             return;
         };
         if let Err(error) = overlay.present_slot_handle(placement, &presentation) {
-            self.fail_slot_handle(space, error);
+            self.fail_overlay_shape(space, error);
         }
     }
 
@@ -224,7 +224,7 @@ impl SystemInteraction {
             return;
         };
         if let Err(error) = overlay.present_split_handles(space, placements, &presentation) {
-            self.fail_slot_handle(space, error);
+            self.fail_overlay_shape(space, error);
         }
     }
 
@@ -249,16 +249,17 @@ impl SystemInteraction {
             }
         }
         if let Some((space, error)) = failure {
-            self.fail_slot_handle(space, error);
+            self.fail_overlay_shape(space, error);
         }
     }
 
-    /// A stale or uninstallable input shape could eat clicks. Drop the handle
-    /// and make every overlay mouse-transparent; decorations keep drawing.
+    /// A stale or uninstallable input shape could eat clicks. Drop every
+    /// shaped member — the Slot Drag Handle and every Split Divider — and make
+    /// each overlay mouse-transparent; decorations keep drawing.
     /// Mirrors the Underlay's `fail_handles` semantics, with the `desktop`
     /// diagnostics as the sink. Each resident overlay applies the closed
     /// state; the error text is reported once here.
-    fn fail_slot_handle(&mut self, space: SpaceId, error: String) {
+    fn fail_overlay_shape(&mut self, space: SpaceId, error: String) {
         self.last_error = Some(error.clone());
         if let Some(diagnostics) = &self.diagnostics {
             let mut fields = BTreeMap::new();
@@ -266,13 +267,13 @@ impl SystemInteraction {
             fields.insert("reason".into(), error);
             diagnostics.report(DiagnosticEvent::new(
                 DiagnosticLevel::Error,
-                "overlay slot handle input shape failed",
+                "overlay input shape failed",
                 fields,
                 BTreeMap::new(),
             ));
         }
         for overlay in self.overlays.values_mut() {
-            overlay.fail_slot_handle();
+            overlay.fail_overlay_shape();
         }
     }
 

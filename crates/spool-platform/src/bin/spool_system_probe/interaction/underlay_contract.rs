@@ -17,13 +17,12 @@ use spool_domain::{BackdropSurface, BackdropSurfaceKey, WindowId};
 /// is gone rather than merely reported as gone; it needs a live GUI session
 /// with this process frontmost (see [`activate_probe_for_windowserver_reads`]).
 ///
-/// The divider's own contract is `verify_split_divider_contract`.
+/// The divider's own contract is `super::split_divider_contract::verify_split_divider_contract`.
 pub(crate) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("underlay contract needs the main thread".into()))?;
     let mut underlay = spool_platform::SystemUnderlay::new_with_handles(
         BackdropPresentationSpec::default(),
-        spool_domain::InteractionPresentationSpec::default(),
         true,
         None,
     )
@@ -164,7 +163,6 @@ pub(crate) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     // presenter told the capability is unavailable keeps painting bands.
     let mut disabled = spool_platform::SystemUnderlay::new_with_handles(
         BackdropPresentationSpec::default(),
-        spool_domain::InteractionPresentationSpec::default(),
         false,
         None,
     )
