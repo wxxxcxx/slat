@@ -43,8 +43,16 @@ where
         self.standins.drain_events();
         if !self.facts.effective_tiling_enabled() {
             self.appeared_write_confirmations.clear();
+            // Tiling is off: the layout writes that owed size legs no longer
+            // own the windows (Item #145 ticket 2).
+            self.cancel_staged_animated("tiling disabled");
             return;
         }
+        // The staged size legs of animated both-axes writes advance on this
+        // boundary (Item #145 ticket 2). They wait only on a cheap
+        // WindowServer read, never on the AX snapshot generation the
+        // reconcile below is gated on.
+        self.advance_pending_animated_size_stages(now);
         // A hover reveal waits only on its window's capability read, never on
         // the AX snapshot generation the reconcile pass is gated on. Take that
         // read here, before the gate, so pointing at a stand-in reveals its

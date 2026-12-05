@@ -17,7 +17,7 @@ pub use containment::{
     calculate_offscreen_rect, evaluate_window_state, evaluate_window_state_with_frame,
     planned_window_write, rectangles_within_tolerance,
 };
-pub use effect::LayoutEffect;
+pub use effect::{AnimatedWritePlan, LayoutEffect, classify_animated_write_axes};
 #[cfg(test)]
 pub(crate) use interactive::apply_interactive_preview_with_transitions;
 pub use interactive::{

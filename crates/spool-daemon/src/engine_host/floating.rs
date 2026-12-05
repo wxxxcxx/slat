@@ -137,7 +137,7 @@ where
             };
         }
 
-        let write_result = self.write_floating_frame(window_id, requested);
+        let write_result = self.write_floating_frame(window_id, before, requested);
         let observed = if write_result.is_ok() {
             self.await_floating_move(window_id, before)
         } else {
@@ -194,7 +194,7 @@ where
             FloatingGeometry::move_target(before, direction)
         };
 
-        let write_result = self.write_floating_frame(window_id, requested);
+        let write_result = self.write_floating_frame(window_id, before, requested);
         let observed = self.await_floating_geometry(window_id, before);
 
         if let Err(error) = write_result {
@@ -218,14 +218,23 @@ where
     fn write_floating_frame(
         &mut self,
         window_id: WindowId,
+        before: Rect,
         requested: Rect,
     ) -> Result<(), WindowWriteError> {
+        // A Floating write supersedes any size leg an earlier layout write
+        // still owes this window (Item #145 ticket 2): the gesture owns its
+        // frame from here.
+        self.pending_animated_size_stages.remove(&window_id);
         self.floating_geometry_settling = true;
         self.scheduler.set_gate(ReconcileGate::Settling, false);
         // Floating Move has no stand-in, so it is the one path that still
         // consults `windowFrameAnimation`. The bounded settle readback below
         // observes the frame the application actually applied.
         let result = if self.window_frame_animation {
+            // Item #145 ticket 2: a Floating move or resize sends only the
+            // axis that changed, like a layout write does.
+            let axes =
+                spool_domain::classify_animated_write_axes(Some(before), requested).initial_axes;
             self.writer.write(
                 window_id,
                 WriteIntent {
@@ -236,7 +245,7 @@ where
                         clamping: false,
                         pid: None,
                         interactive: false,
-                        axes: WriteAxes::Full,
+                        axes,
                     },
                 },
             )

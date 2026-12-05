@@ -29,11 +29,11 @@ pub(in crate::engine_host) struct ControlFallback {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine_host) struct PendingControlAction {
-    pub(super) action: StandInControlAction,
-    pub(super) deadline: Instant,
+    pub(in crate::engine_host) action: StandInControlAction,
+    pub(in crate::engine_host) deadline: Instant,
     /// `None` for actions with no button fallback (close). Set right after the
     /// write so the fallback knows whether the write was accepted.
-    pub(super) fallback: Option<ControlFallback>,
+    pub(in crate::engine_host) fallback: Option<ControlFallback>,
 }
 
 /// The live handle to the Control Action Grace fact: the pending map itself,

@@ -138,6 +138,7 @@ pub fn apply_maximize_exit_placements(
             WriteNote {
                 title: None,
                 kind: transition.kind,
+                from: transition.from,
             },
             effect,
             writer,
@@ -319,6 +320,7 @@ pub fn apply_maximize_layout(
                 WriteNote {
                     title: None,
                     kind: transition.kind,
+                    from: transition.from,
                 },
                 writer,
                 diagnostics,
@@ -406,6 +408,7 @@ pub fn apply_maximize_layout(
             WriteNote {
                 title: None,
                 kind: transition.kind,
+                from: transition.from,
             },
             effect,
             writer,
