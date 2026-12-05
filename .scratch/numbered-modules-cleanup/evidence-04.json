@@ -1,0 +1,63 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "ed7a59383a65923b315881183045d47e1919d76e",
+  "profiles": {},
+  "commands": [
+    {
+      "command": "cargo fmt --all --check",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check-file-policy .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check-ledger --worktree",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check-ledger --staged",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "The 20 numbered chunks are gone: `rg 'handle_[0-9]|hover_[0-9]|maximize_[0-9]|membership_[0-9]|park_[0-9]|reconcile_[0-9]|rules_[0-9]' crates/spool-daemon/src` returns nothing. The only hit before the last edit was a comment in hover_follow.rs naming `hover_2`, which now names tests/hover/visible_difference.rs.",
+      "status": "PASS"
+    },
+    {
+      "check": "Test count unchanged: `cargo test -p spool-daemon` reports 699 passed / 0 failed before and after the re-cut, `cargo test -p spool-daemon -- --list` lists 699 identities both times, and the sorted set of 699 function names is identical. 212 identities were removed from their old paths and 212 re-added under the new ones.",
+      "status": "PASS"
+    },
+    {
+      "check": "No `#[test]` was renamed, merged or rewritten: all 212 moved tests were diffed against the deleted files at cbde0562. 206 are byte-identical, and the 6 that came from handle_4.rs's `split_handle_release_dual_path` wrapper are byte-identical after the wrapper's four-space indent is removed.",
+      "status": "PASS"
+    },
+    {
+      "check": "scripts/numbered-module-baseline.txt went from 38 to 18 non-comment entries; the 20 deleted lines are the only change to that file and they are exactly the handle_2/3/4, hover_2/3, maximize_2..6, membership_2, park_2..4, reconcile_2/3 and rules_2..5 entries. The 18 remaining entries are Ticket 05's space_*, standin_*, transition_* and writes_* chunks.",
+      "status": "PASS"
+    },
+    {
+      "check": "The 20 numbered files and their 7 unsuffixed parents were deleted and replaced by 7 theme directories holding 28 named module files plus 7 mod.rs files. The largest new test file is tests/maximize/entry_and_press.rs at 903 lines, below the 1000-line pure-test limit; the longest new line is 113 characters in tests/maximize/parking_new_windows.rs, below the 120-character hard limit.",
+      "status": "PASS"
+    },
+    {
+      "check": "Only the allowed edits beyond file moves: one `//!` header and `use super::super::*;` per new module, one explicit `use` per cross-module helper (`super::switch_to_an_empty_background_space` in park/graceful_restore.rs and park/orphan_rescue.rs, `super::dump_rule_source` in rules/adoption_and_diagnostics.rs, `super::moved_window_host` in rules/explain_and_undo.rs, `super::super::support::assert_places_are_animated` in handle/handle_presentation.rs), the `super::super::native_anim_tracer` paths in the former handle_4 body keep their depth because the wrapper module was replaced by a directory level, and `assert_places_are_animated` now lives in tests/support/writer.rs.",
+      "status": "PASS"
+    },
+    {
+      "check": ".scratch/rust-core-rewrite/test-ledger.toml records the new home of every moved Rust test identity in spoolostests-1's replacement array, one array element per source file, so `scripts/check-ledger --worktree` matches each removed identity literally and exits 0.",
+      "status": "PASS"
+    }
+  ]
+}
