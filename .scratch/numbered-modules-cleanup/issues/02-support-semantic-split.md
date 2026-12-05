@@ -1,6 +1,6 @@
 # 02 — `crates/spool-daemon` 测试夹具：按职责重切 `support/helpers_2/_3/_4.rs`
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: 01
 Requires: none
 
@@ -41,7 +41,7 @@ cargo test -p spool-daemon
 覆盖：
 
 - `cargo test -p spool-daemon` 用例数与迁移前一致（迁移前基线由执行者记录进 evidence）。
-- `./scripts/check-file-policy .` 无 FAIL；`scripts/numbered-module-baseline.txt` 从 61 条降到 58 条。
+- `./scripts/check-file-policy .` 无 FAIL；`scripts/numbered-module-baseline.txt` 从 62 条降到 59 条（`9d6d643c` 新增过 `hover_3.rs`，原票面 61 → 58 已过时）。
 - 抽查迁移后的 `support/mod.rs`：无 `helpers_[0-9]` 字样。
 
 ## 真机验收
@@ -50,8 +50,36 @@ cargo test -p spool-daemon
 
 ## 验收
 
-- [ ] `support/helpers_2/_3/_4.rs` 三个文件被按职责命名的模块取代
-- [ ] `support/mod.rs` 不再 glob 重导出数字分块
-- [ ] `scripts/numbered-module-baseline.txt` 删除对应三条，剩余 58 条
-- [ ] `cargo test -p spool-daemon` 用例数不变、全绿
-- [ ] `./scripts/check-file-policy .` 全绿
+- [x] `support/helpers_2/_3/_4.rs` 三个文件被按职责命名的模块取代
+- [x] `support/mod.rs` 不再 glob 重导出数字分块
+- [x] `scripts/numbered-module-baseline.txt` 删除对应三条，剩余 59 条
+- [x] `cargo test -p spool-daemon` 用例数不变、全绿（迁移前后均 692 passed / 0 failed）
+- [x] `./scripts/check-file-policy .` 全绿
+
+## Answer
+
+已实现，三个数字后缀夹具分块被七个按职责命名的模块取代，函数体字节级不变。
+
+**拆分结果。** `support/helpers_2.rs`（461 行）、`support/helpers_3.rs`（421 行）、`support/helpers_4.rs`（99 行）删除，58 个顶层条目落到：
+
+| 新模块 | 行数 | 条目 | 内容 |
+| --- | --- | --- | --- |
+| `support/slot_drag.rs` | 155 | 8 | 拖动树安装、`Slot` 把手定位、settled 布局回声吸收、把手 hover host |
+| `support/drag_worlds.rs` | 137 | 5 | 原生按压世界、替身点击目标世界、点击未生效断言、指针点击 |
+| `support/display_worlds.rs` | 126 | 5 | 单显示器双 Space、并排显示器、唯一可见 Space、隐藏 Space 的 AX 焦点、全屏兄弟布局 |
+| `support/standin_worlds.rs` | 116 | 5 | 替身 Space 探针世界、被代理窗口世界、Space/rect 事件读取器 |
+| `support/control_worlds.rs` | 177 | 11 | 控制替身 host、控制簇几何、绿色控制菜单 |
+| `support/fakes.rs` | 151 | 5 类型 + 实现 | `RecordingPlatformPresenter`、`NoopSnapshotRuntime`、`RecordingSnapshotRuntime`、`RecordingParkWriter`、`NoopWriter` |
+| `support/rules.rs` | 142 | 13 | 规则与规则集构造、scripted 规则 host、应用状态读取器 |
+
+命名按「条目提供什么」而非票面的示例名：`helpers_4.rs` 的 4 条是 1 个世界 + 2 个把手查询 + 1 个 hover host，叫 `handle_worlds.rs` 会变成杂货袋；`fakes.rs` 里放 fake 本身，使用它们的世界已经落在 `control_worlds.rs` 与 `standin_worlds.rs`，因此不需要额外的 `fake_worlds.rs`。票面把这三个名字写成「例如」，未作为硬性要求。
+
+**字节级不变。** 条目体（含前置 `///` 注释、`#[derive]` 行、条目之间的空行）与删除前逐字节相同；新增的只有每个模块两行 `//!` 头、每个模块一行 `use super::*;`、以及 `mod.rs` 的逐项重导出。`control_center` 的唯一调用方是同文件的 `fullscreen_control_center`，因此去掉了 `pub(crate)`。
+
+**`support/mod.rs`。** 17 条 `mod` 声明加逐项 `pub(crate) use`；`helpers_[0-9]` 字样已为零；`helpers/host/interaction/observer/scripted/standins/world/writer/diagnostics` 的原有 glob 保留（这些不是数字后缀分块，本票不动）。58 个测试分块文件一行未改，`use super::support::*;` 照旧可用。
+
+**验证。** `cargo fmt --all --check` OK；`cargo test -p spool-daemon` 692 passed / 0 failed（迁移前基线同样是 692 / 0）；`./scripts/check` 退出码 0；`./scripts/check-file-policy .` 退出码 0；日志 `/tmp/143-t02-verify.log`。
+
+**未做。** 未跑真机（本票不改运行时行为，不登记真机项）；未动 `helpers.rs`（非数字后缀，按票面范围保留）；未改仓库根 `AGENTS.md` 的护栏阈值。
+
+Evidence: `.scratch/numbered-modules-cleanup/evidence-02.json`
