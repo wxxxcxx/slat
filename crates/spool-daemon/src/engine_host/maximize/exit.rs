@@ -1,3 +1,4 @@
+use super::layout::arm_tween_exemptions;
 use super::*;
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -16,17 +17,42 @@ where
     /// the application may still be applying the geometry, so it is not a
     /// deferred layout. An unreadable inventory is unverifiable, which is the
     /// one case the RPC reports as deferred.
+    ///
+    /// A window the pass wrote with animation intent is not judged here: its
+    /// WindowServer bounds are mid-tween by construction, so the read would
+    /// always "mismatch" and arm a spurious retry. Its bounded tween exemption
+    /// (ADR-0044 §4) already hands the settled frame to the next reconcile. A
+    /// refused or unreadable write is still judged, and still retries.
     fn verify_maximize_exit_layout(
         &mut self,
-        placements: &[spool_domain::MaximizeExitPlacement],
+        report: &spool_domain::LayoutPassReport,
         display: &DisplayInfo,
     ) {
-        let expected = placements
+        let mut rejected = false;
+        let expected = report
+            .window_results
             .iter()
-            .filter(|placement| placement.is_visible_placement())
-            .map(|placement| (placement.window_id, placement.frame()))
+            .filter(|result| {
+                let animated = result.transition.kind == spool_domain::TransitionKind::Animated;
+                match &result.status {
+                    LayoutWindowStatus::Written(_) => !animated,
+                    LayoutWindowStatus::Rejected { .. } => {
+                        rejected = true;
+                        true
+                    }
+                    LayoutWindowStatus::Skipped(_) => false,
+                }
+            })
+            .map(|result| (result.window_id, result.transition.to))
             .filter(|(_, frame)| spool_domain::frame_is_visible(*frame, &[display.visible_frame]))
             .collect::<Vec<_>>();
+        if rejected {
+            // The exit plan did not land: the app refused a geometry the plan
+            // needs, so the next settle must retry it instead of reporting a
+            // clean exit with the target still maximized.
+            self.retry_exit_layout();
+            return;
+        }
         if expected.is_empty() {
             return;
         }
@@ -139,12 +165,15 @@ where
         self.pending_maximize_standin_settle.clear();
 
         let placements = self.maximize_exit_placements(space, &exit, &display);
+        let pass_now = std::time::Instant::now();
         let report = {
             let writer = InteractiveWindowWriter(&self.writer);
             let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
             self.spaces.apply_maximize_exit_placements(
                 space,
+                exit.target,
                 &placements,
+                display.visible_frame,
                 &writer,
                 &self.desktop_diagnostics,
                 self.standins.as_mut(),
@@ -156,11 +185,17 @@ where
             .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
             .map(|result| (result.window_id, result.transition))
             .collect::<Vec<_>>();
-        self.echo_ledger
-            .arm_pass_writes(std::time::Instant::now(), &writes);
+        self.echo_ledger.arm_pass_writes(pass_now, &writes);
+        // The restored windows carry the same animation intent their Maximize
+        // entry did, so a tweening restore arms the bounded compositor-check
+        // exemption (ADR-0044 §4) before the exit's own bounds readback and the
+        // next reconcile judge the intermediate frames.
+        if let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space)) {
+            arm_tween_exemptions(&report, memory, pass_now);
+        }
         // No wait for a new AX generation: the plan already resolved every
         // frame, and WindowServer bounds prove the visible ones landed.
-        self.verify_maximize_exit_layout(&placements, &display);
+        self.verify_maximize_exit_layout(&report, &display);
 
         self.retain_managed_standins();
         self.sync_standin_visibility_from_current_displays();

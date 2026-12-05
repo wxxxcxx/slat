@@ -4,11 +4,12 @@ use std::time::Duration;
 /// The transition strategy selected for one window frame change.
 ///
 /// `Instant` suppresses the target application's own frame animation (the
-/// enhanced-UI guard) and is what every production layout write selects today.
-/// `Animated` leaves the guard off so the application may interpolate the
-/// move/resize; no production path constructs it since ticket 08 (ADR-0041
-/// decision 5), and it stays as the write seam a future degraded policy could
-/// select. A park, a restore, or any off-screen leg is always `Instant`.
+/// enhanced-UI guard). `Animated` leaves the guard off so the application may
+/// interpolate the move/resize. Tiled settled writes select it through
+/// `NativeAnim` when the configuration allows animation and the whole leg stays
+/// on one display, and a Maximize entry/exit selects it through the same three
+/// conditions for its target (ADR-0044 §5). A park, a restore, a proxy, or any
+/// off-screen leg is always `Instant` (ADR-0041 decision 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransitionKind {
     Instant,

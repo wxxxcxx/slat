@@ -125,6 +125,25 @@ impl KnownSpaces {
         self.spaces.get(&space).map(|state| &state.layout_memory)
     }
 
+    /// Mutable Layout Memory for one Known Space, or for the current one when
+    /// `space` is `None`. The caller owns what it records: the daemon stamps
+    /// bounded exemptions from a pass it just ran, which no read-only view can
+    /// express.
+    pub fn layout_memory_mut_for_space(
+        &mut self,
+        space: Option<SpaceId>,
+    ) -> Option<&mut LayoutMemory> {
+        match space {
+            Some(space) => self
+                .spaces
+                .get_mut(&space)
+                .map(|state| &mut state.layout_memory),
+            None => self
+                .current_state_mut()
+                .map(|state| &mut state.layout_memory),
+        }
+    }
+
     pub fn slot_profile_for_space(&self, space: SpaceId) -> Option<&SlotProfile> {
         self.spaces
             .get(&space)

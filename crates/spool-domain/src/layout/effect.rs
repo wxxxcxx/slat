@@ -171,10 +171,10 @@ pub(super) fn write_effect(
 ) -> Result<(), WindowWriteError> {
     match effect {
         LayoutEffect::PlaceRealWindow(frame) => {
-            // The tiled policy never selects Animated (ticket 08, ADR-0041
-            // decision 5), so a tiled write is always instant. The Animated
-            // branch stays as the write seam a future degraded policy could
-            // select; Floating Move reaches an animated place directly.
+            // A tiled or Maximize write carries the transition its policy
+            // selected (ADR-0044 §5); every park and proxy below still writes
+            // an instant park. The Animated branch is the one seam that leaves
+            // the enhanced-UI guard off so the application can interpolate.
             let result = match intent.kind {
                 TransitionKind::Instant => {
                     writer.write(window_id, WriteIntent::place(frame, false))

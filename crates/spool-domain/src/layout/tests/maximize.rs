@@ -1,10 +1,68 @@
 use super::support::{fixture, fixture_for};
 use crate::layout::{
-    LayoutMemory, LayoutWindowReason, LayoutWindowStatus, TransitionKind, apply_maximize_layout,
+    LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
+    TransitionKind, WindowTileState, apply_maximize_exit_placements, apply_maximize_layout,
     maximize_target_rect,
 };
 use crate::{ContainerTree, LayoutConfig, LayoutPadding, Rect, WindowId, WindowLimits};
 use std::collections::BTreeMap;
+
+const MAXIMIZE_ANIMATED_IDS: [WindowId; 2] = [WindowId(5_400_001), WindowId(5_400_002)];
+
+/// A two-window Maximize fixture with the tween switches on (the defaults) and
+/// the target already sitting fully on the display, so the animated policy can
+/// select its `Animated` leg. `ring` is the Space padding inset.
+fn animated_maximize_fixture(
+    ids: &[WindowId; 2],
+    ring: f64,
+    target_from: Rect,
+) -> (
+    super::support::Fixture,
+    Rect,
+    LayoutMemory,
+    BTreeMap<WindowId, Rect>,
+) {
+    let mut fixture = fixture_for(ids, WindowLimits::unconstrained());
+    fixture.tree = ContainerTree::new(LayoutConfig {
+        space_padding: LayoutPadding {
+            top: ring,
+            bottom: ring,
+            left: ring,
+            right: ring,
+        },
+        offscreen_corner: crate::OffscreenCorner::BottomRight,
+        ..LayoutConfig::default()
+    });
+    fixture.tree.insert_dwindle(ids, fixture.screen);
+    let screen = Rect::new(0.0, 25.0, 1000.0, 750.0);
+    fixture.screen = screen;
+    if let Some(live) = fixture.state.borrow_mut().windows.get_mut(&ids[0]) {
+        live.frame = Some(target_from);
+        live.window.cg_bounds = Some(target_from);
+    }
+    fixture.state.borrow_mut().events.clear();
+    // Maximize animates only a leg it can prove: the target's `from` frame is
+    // the last geometry this daemon applied, exactly as a settled pass reads
+    // it. The caller seeds that memory, mirroring a window on screen before
+    // the hotkey.
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(ids[0], LayoutEffect::PlaceRealWindow(target_from));
+    // A neighbour's remembered effect is its offscreen park, the one Maximize
+    // entry wrote. Seeding it keeps every consumer honest about the case the
+    // instant-park contract exists for: an unpark is a leg across the display
+    // edge, so it can never tween.
+    memory.record_applied(
+        ids[1],
+        LayoutEffect::ParkedRealWindow {
+            offscreen_rect: crate::layout::calculate_offscreen_rect(
+                crate::Size::new(640.0, 480.0),
+                screen,
+                crate::OffscreenCorner::BottomRight,
+            ),
+        },
+    );
+    (fixture, screen, memory, BTreeMap::new())
+}
 
 #[test]
 fn maximize_target_rect_insets_all_four_sides_without_negative_sizes() {
@@ -105,23 +163,9 @@ fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
 fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_the_configured_corner()
  {
     let ids = [WindowId(5_400_001), WindowId(5_400_002)];
-    let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
-    fixture.tree = ContainerTree::new(LayoutConfig {
-        space_padding: LayoutPadding {
-            top: 0.0,
-            bottom: 0.0,
-            left: 0.0,
-            right: 0.0,
-        },
-        offscreen_corner: crate::OffscreenCorner::BottomRight,
-        ..LayoutConfig::default()
-    });
-    fixture.tree.insert_dwindle(&ids, fixture.screen);
-    let mut memory = LayoutMemory::default();
-    let screen = Rect::new(0.0, 25.0, 1000.0, 750.0);
-    fixture.screen = screen;
-    fixture.state.borrow_mut().events.clear();
-    let mut parked_return_frames = BTreeMap::new();
+    let target_from = Rect::new(100.0, 100.0, 640.0, 480.0);
+    let (mut fixture, screen, mut memory, mut parked_return_frames) =
+        animated_maximize_fixture(&ids, 0.0, target_from);
 
     let report = apply_maximize_layout(
         crate::layout::MaximizeLayoutContext {
@@ -153,21 +197,32 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         Some(expected_park)
     );
     assert_eq!(report.writes, 2);
-    assert!(
-        report
-            .window_results
-            .iter()
-            .all(|result| result.transition.kind == TransitionKind::Instant)
-    );
+    // A Maximize target that stays on one display with the animation switches
+    // on keeps the application's own tween; its neighbours park instantly, so
+    // the visible frame morphs while the hidden windows cannot flash.
+    let target_result = report
+        .window_results
+        .iter()
+        .find(|result| result.window_id == ids[0])
+        .expect("the target reported");
+    assert_eq!(target_result.transition.kind, TransitionKind::Animated);
+    assert_eq!(target_result.transition.from, Some(target_from));
+    assert_eq!(target_result.transition.to, screen);
+    let parked_result = report
+        .window_results
+        .iter()
+        .find(|result| result.window_id == ids[1])
+        .expect("the parked window reported");
+    assert_eq!(parked_result.transition.kind, TransitionKind::Instant);
     let events = fixture.state.borrow().events.clone();
     let target = events
         .iter()
-        .position(|event| event == "write:5400001")
-        .expect("maximize target written first");
+        .position(|event| event == "animated-write:5400001")
+        .expect("maximize target written first, animated");
     let park = events
         .iter()
         .position(|event| event == "write:5400002")
-        .expect("non-target parked");
+        .expect("non-target parked instantly");
     assert!(
         target < park,
         "target owns visible frame before parking others: {events:?}"
@@ -319,4 +374,233 @@ fn maximize_layout_leaves_a_dialog_and_open_panel_visible() {
             "passed-through panels are not recorded as parked"
         );
     }
+}
+
+/// Maximize exit restores the target and the parked neighbours the same way
+/// entry moved them: the target keeps its tween when configuration allows it,
+/// while a neighbour pulled back from its offscreen park stays instant.
+#[test]
+fn maximize_exit_animates_the_restored_target_and_keeps_parked_neighbours_instant() {
+    let ids = MAXIMIZE_ANIMATED_IDS;
+    let maximized = Rect::new(0.0, 25.0, 1000.0, 750.0);
+    let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
+    let (mut fixture, screen, mut memory, _) = animated_maximize_fixture(&ids, 0.0, maximized);
+    let config = fixture.tree.config.clone();
+    fixture.state.borrow_mut().events.clear();
+
+    let placements = [
+        MaximizeExitPlacement {
+            window_id: ids[0],
+            state: WindowTileState::Normal {
+                frame: target_return,
+            },
+        },
+        MaximizeExitPlacement {
+            window_id: ids[1],
+            state: WindowTileState::Normal {
+                frame: Rect::new(500.0, 400.0, 640.0, 480.0),
+            },
+        },
+    ];
+    let report = apply_maximize_exit_placements(
+        ids[0],
+        &placements,
+        screen,
+        &config,
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+    );
+
+    let target = report
+        .window_results
+        .iter()
+        .find(|result| result.window_id == ids[0])
+        .expect("restored target reported");
+    assert_eq!(target.transition.kind, TransitionKind::Animated);
+    assert_eq!(target.transition.from, Some(maximized));
+    assert_eq!(target.transition.to, target_return);
+    let neighbour = report
+        .window_results
+        .iter()
+        .find(|result| result.window_id == ids[1])
+        .expect("restored neighbour reported");
+    assert_eq!(neighbour.transition.kind, TransitionKind::Instant);
+    let events = fixture.state.borrow().events.clone();
+    assert!(
+        events.iter().any(|event| event == "animated-write:5400001"),
+        "the restored target keeps its tween: {events:?}"
+    );
+    assert!(
+        events.iter().any(|event| event == "write:5400002"),
+        "the restored neighbour writes instantly: {events:?}"
+    );
+}
+
+/// The same exit plan with either animation switch off falls back to the
+/// instant baseline, so a user who disabled animation sees no tween.
+#[test]
+fn maximize_exit_writes_instantly_when_animation_is_disabled() {
+    for disabled in [
+        LayoutConfig {
+            window_frame_animation: false,
+            ..LayoutConfig::default()
+        },
+        LayoutConfig {
+            layout_transition_animation: false,
+            ..LayoutConfig::default()
+        },
+        LayoutConfig {
+            layout_transition_duration_ms: 0,
+            ..LayoutConfig::default()
+        },
+    ] {
+        let ids = MAXIMIZE_ANIMATED_IDS;
+        let maximized = Rect::new(0.0, 25.0, 1000.0, 750.0);
+        let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
+        let (mut fixture, screen, mut memory, _) = animated_maximize_fixture(&ids, 0.0, maximized);
+        fixture.state.borrow_mut().events.clear();
+
+        let placements = [MaximizeExitPlacement {
+            window_id: ids[0],
+            state: WindowTileState::Normal {
+                frame: target_return,
+            },
+        }];
+        let report = apply_maximize_exit_placements(
+            ids[0],
+            &placements,
+            screen,
+            &disabled,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert_eq!(
+            report.window_results[0].transition.kind,
+            TransitionKind::Instant
+        );
+        let events = fixture.state.borrow().events.clone();
+        assert!(
+            events.iter().any(|event| event == "write:5400001"),
+            "disabled animation writes instantly: {events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| !event.starts_with("animated-write:")),
+            "disabled animation must not emit a tween write: {events:?}"
+        );
+    }
+}
+
+/// A Maximize target whose remembered leg leaves the display cannot animate:
+/// the `from` frame is the last applied geometry, and an off-screen start would
+/// tween across the desk edge.
+#[test]
+fn maximize_layout_keeps_the_target_instant_when_its_previous_frame_is_off_screen() {
+    let ids = MAXIMIZE_ANIMATED_IDS;
+    let (mut fixture, screen, _, mut parked_return_frames) =
+        animated_maximize_fixture(&ids, 0.0, Rect::new(100.0, 100.0, 640.0, 480.0));
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(
+        ids[0],
+        LayoutEffect::PlaceRealWindow(Rect::new(5_000.0, 5_000.0, 640.0, 480.0)),
+    );
+
+    let report = apply_maximize_layout(
+        crate::layout::MaximizeLayoutContext {
+            window_ids: &ids,
+            target: ids[0],
+            screen_bounds: screen,
+            config: &fixture.tree.config,
+            desktop: &fixture.desktop,
+            writer: &fixture.writer,
+            diagnostics: &fixture.diagnostics,
+            parked_return_frames: &mut parked_return_frames,
+        },
+        &mut memory,
+        &mut fixture.standins,
+    );
+
+    assert_eq!(
+        report.window_results[0].transition.kind,
+        TransitionKind::Instant
+    );
+    assert!(
+        fixture
+            .state
+            .borrow()
+            .events
+            .iter()
+            .all(|event| !event.starts_with("animated-write:")),
+        "an off-screen start never tweens"
+    );
+}
+
+/// Only the target tweens. A neighbour whose remembered effect happens to be a
+/// visible frame — a refused entry park, a rebuilt Layout Memory — must still
+/// unpark instantly, because the identity of the Maximize target is the fact
+/// the policy keys on, not the shape of the leg.
+#[test]
+fn maximize_exit_keeps_a_neighbour_instant_even_when_its_remembered_leg_is_visible() {
+    let ids = MAXIMIZE_ANIMATED_IDS;
+    let maximized = Rect::new(0.0, 25.0, 1000.0, 750.0);
+    let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
+    let neighbour_return = Rect::new(500.0, 400.0, 640.0, 480.0);
+    let (mut fixture, screen, _, _) = animated_maximize_fixture(&ids, 0.0, maximized);
+    let config = fixture.tree.config.clone();
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(ids[0], LayoutEffect::PlaceRealWindow(maximized));
+    memory.record_applied(
+        ids[1],
+        LayoutEffect::PlaceRealWindow(Rect::new(60.0, 60.0, 300.0, 200.0)),
+    );
+    fixture.state.borrow_mut().events.clear();
+
+    let placements = [
+        MaximizeExitPlacement {
+            window_id: ids[0],
+            state: WindowTileState::Normal {
+                frame: target_return,
+            },
+        },
+        MaximizeExitPlacement {
+            window_id: ids[1],
+            state: WindowTileState::Normal {
+                frame: neighbour_return,
+            },
+        },
+    ];
+    let report = apply_maximize_exit_placements(
+        ids[0],
+        &placements,
+        screen,
+        &config,
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+    );
+
+    assert_eq!(
+        report
+            .window_results
+            .iter()
+            .find(|result| result.window_id == ids[0])
+            .map(|result| result.transition.kind),
+        Some(TransitionKind::Animated)
+    );
+    assert_eq!(
+        report
+            .window_results
+            .iter()
+            .find(|result| result.window_id == ids[1])
+            .map(|result| result.transition.kind),
+        Some(TransitionKind::Instant),
+        "a non-target window never tweens, whatever its remembered leg looks like"
+    );
 }
