@@ -31,6 +31,7 @@ fn placement(orientation: SplitOrientation, handle: Rect) -> SplitHandlePlacemen
         parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
         available_length: 1000.0,
         state: SplitDividerState::Idle,
+        seam_gap: 12.0,
     }
 }
 

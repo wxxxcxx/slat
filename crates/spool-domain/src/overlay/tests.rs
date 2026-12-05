@@ -127,6 +127,24 @@ fn zero_padding_still_leaves_an_eight_point_hot_zone() {
     assert_eq!(handles[0].handle_rect, Rect::new(496.0, 0.0, 8.0, 800.0));
 }
 
+/// The placement carries the raw window gap so the platform can clamp the
+/// painted line with `min(gap.max(4), 8)` instead of the floored hot zone.
+#[test]
+fn a_placement_reports_the_raw_seam_gap_beside_its_floored_hot_zone() {
+    for (padding, gap, hot) in [(0.0, 0.0, 8.0), (2.0, 4.0, 8.0), (6.0, 12.0, 12.0)] {
+        let mut tree = split_tree();
+        tree.config.container_padding = padding;
+        let handles = split_handle_placements(&tree, Rect::new(0.0, 0.0, 1000.0, 800.0));
+        assert_eq!(handles[0].seam_gap, gap, "padding {padding}");
+        assert_eq!(handles[0].handle_rect.size.width, hot, "padding {padding}");
+        assert_eq!(
+            crate::divider_line_thickness(handles[0].seam_gap, Default::default()),
+            gap.clamp(4.0, 8.0),
+            "padding {padding}"
+        );
+    }
+}
+
 /// A wide window gap must not make the control look like a slab: the hot
 /// zone follows the gap, but the painted line stops at 8pt.
 #[test]
@@ -238,6 +256,7 @@ fn the_cursor_follows_the_drag_axis_not_the_seam_axis() {
             parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
             available_length: 1000.0,
             state: SplitDividerState::Idle,
+            seam_gap: 12.0,
         }),
         PointerCursor::HorizontalResize,
         "a side-by-side split must show the left-right resize cursor"
@@ -251,6 +270,7 @@ fn the_cursor_follows_the_drag_axis_not_the_seam_axis() {
             parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
             available_length: 800.0,
             state: SplitDividerState::Idle,
+            seam_gap: 12.0,
         }),
         PointerCursor::VerticalResize,
         "a stacked split must show the up-down resize cursor"

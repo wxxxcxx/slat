@@ -99,9 +99,15 @@ pub struct SplitHandlePlacement {
     /// `Horizontal` split, its height for a `Vertical` one.
     pub available_length: f64,
     /// How the painted line presents right now. Geometry production leaves it
-    /// [`SplitDividerState::Idle`]; the daemon's hover verdict overwrites it
-    /// before delivery, so the platform never re-derives the state itself.
+    /// [`SplitDividerState::Idle`]; Ticket 03 makes the daemon overwrite it
+    /// with the hover verdict before delivery, so the platform never
+    /// re-derives the state itself.
     pub state: SplitDividerState,
+    /// The raw window gap across the seam (`2 * Container Padding`), before the
+    /// `min_hot_thickness` floor is applied. The painted line's width clamps
+    /// this value, not the hot-zone thickness: the hot zone is floored at 8pt,
+    /// so feeding it to the clamp would paint 8pt even for a zero gap.
+    pub seam_gap: f64,
 }
 
 impl SplitHandlePlacement {
@@ -142,13 +148,12 @@ pub fn split_handle_placements(
     let layouts = tree.compute_container_layout(screen_bounds);
     let mut placements = Vec::new();
     let presentation = InteractionPresentationSpec::default();
+    let gap = seam_gap(tree.config.container_padding);
     collect(
         root,
         &layouts,
-        divider_thickness(
-            seam_gap(tree.config.container_padding),
-            presentation.split_divider.min_hot_thickness,
-        ),
+        gap,
+        divider_thickness(gap, presentation.split_divider.min_hot_thickness),
         &mut placements,
     );
     placements
@@ -157,6 +162,7 @@ pub fn split_handle_placements(
 fn collect(
     node: &ContainerNode,
     layouts: &std::collections::HashMap<NodeId, Rect>,
+    gap: f64,
     thickness: f64,
     placements: &mut Vec<SplitHandlePlacement>,
 ) {
@@ -226,11 +232,12 @@ fn collect(
                     SplitOrientation::Vertical => parent_rect.size.height.max(0.0),
                 },
                 state: SplitDividerState::Idle,
+                seam_gap: gap,
             });
         }
     }
     for child in children {
-        collect(child, layouts, thickness, placements);
+        collect(child, layouts, gap, thickness, placements);
     }
 }
 

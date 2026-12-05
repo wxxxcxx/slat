@@ -13,23 +13,17 @@ use spool_domain::{
     divider_line_thickness, divider_rect,
 };
 
-/// The hot-zone thickness across the seam: a placement's `handle_rect` is the
-/// band `max(gap, 8pt)` wide, so its short side is that band.
-pub(super) fn hot_thickness(placement: &SplitHandlePlacement) -> f64 {
-    let handle = placement.handle_rect;
-    match placement.orientation {
-        SplitOrientation::Horizontal => handle.size.width,
-        SplitOrientation::Vertical => handle.size.height,
-    }
-}
-
-/// The painted line thickness for one divider. The domain owns the number; this
-/// only feeds it the divider's own hot-zone thickness.
+/// The painted line thickness for one divider.
+///
+/// The clamp takes the raw seam gap (`placement.seam_gap`), never the hot
+/// zone's short side: the hot zone is floored at 8pt so it stays reachable, and
+/// clamping that floor would paint the 8pt cap over a zero-length gap — the spec
+/// asks for `min(gap.max(4), 8)`, i.e. 4pt when the windows meet.
 pub(super) fn line_thickness(
     placement: &SplitHandlePlacement,
     spec: SplitDividerPresentationSpec,
 ) -> f64 {
-    divider_line_thickness(hot_thickness(placement), spec)
+    divider_line_thickness(placement.seam_gap, spec)
 }
 
 /// The line one divider paints: the full seam length of its hot zone, narrowed
@@ -91,6 +85,7 @@ mod tests {
             parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
             available_length: 1000.0,
             state: SplitDividerState::Idle,
+            seam_gap: 12.0,
         }
     }
 
@@ -119,23 +114,65 @@ mod tests {
     }
 
     /// The line is never thinner than the spec's 4pt floor nor wider than its
-    /// 8pt cap, and it stays centred on the seam either way. A 12pt hot zone
-    /// (the default Container Padding) paints the 8pt cap.
+    /// 8pt cap, and it stays centred on the seam either way. A wide gap does
+    /// not thicken the line into a slab.
     #[test]
     fn the_line_is_clamped_to_the_spec_floor_and_cap() {
         let spec = SplitDividerPresentationSpec::default();
-        let tight = placement(
-            SplitOrientation::Horizontal,
-            Rect::new(10.0, 0.0, 2.0, 300.0),
-        );
+        let tight = SplitHandlePlacement {
+            seam_gap: 2.0,
+            ..placement(
+                SplitOrientation::Horizontal,
+                Rect::new(10.0, 0.0, 8.0, 300.0),
+            )
+        };
         assert_eq!(line_thickness(&tight, spec), 4.0);
-        assert_eq!(line_rect(&tight, spec), Rect::new(9.0, 0.0, 4.0, 300.0));
-        let wide = placement(
-            SplitOrientation::Horizontal,
-            Rect::new(0.0, 0.0, 40.0, 300.0),
-        );
+        assert_eq!(line_rect(&tight, spec), Rect::new(12.0, 0.0, 4.0, 300.0));
+        let wide = SplitHandlePlacement {
+            seam_gap: 40.0,
+            ..placement(
+                SplitOrientation::Horizontal,
+                Rect::new(0.0, 0.0, 40.0, 300.0),
+            )
+        };
         assert_eq!(line_thickness(&wide, spec), 8.0);
         assert_eq!(line_rect(&wide, spec), Rect::new(16.0, 0.0, 8.0, 300.0));
+    }
+
+    /// A zero window gap keeps the hot zone at its 8pt floor — the seam must
+    /// stay reachable — but the painted line still clamps the *raw* gap, so it
+    /// stays 4pt instead of covering each window by 4pt.
+    #[test]
+    fn a_narrow_gap_paints_the_floor_while_the_hot_zone_stays_eight_points() {
+        let spec = SplitDividerPresentationSpec::default();
+        let flush = SplitHandlePlacement {
+            seam_gap: 0.0,
+            ..placement(
+                SplitOrientation::Horizontal,
+                Rect::new(496.0, 0.0, 8.0, 800.0),
+            )
+        };
+        assert_eq!(
+            flush.handle_rect.size.width, 8.0,
+            "hot zone keeps its floor"
+        );
+        assert_eq!(line_thickness(&flush, spec), 4.0, "line clamps the raw gap");
+        assert_eq!(line_rect(&flush, spec), Rect::new(498.0, 0.0, 4.0, 800.0));
+        // A 4pt gap is still under the floor, so it paints 4pt too.
+        let narrow = SplitHandlePlacement {
+            seam_gap: 4.0,
+            ..placement(
+                SplitOrientation::Horizontal,
+                Rect::new(496.0, 0.0, 8.0, 800.0),
+            )
+        };
+        assert_eq!(line_thickness(&narrow, spec), 4.0);
+        // The default 12pt Container Padding reaches the 8pt cap.
+        let padded = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 0.0, 12.0, 800.0),
+        );
+        assert_eq!(line_thickness(&padded, spec), 8.0);
     }
 
     /// Idle paints alpha 0 but stays resident; Hover and Dragging paint their
