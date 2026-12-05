@@ -1,8 +1,24 @@
-//! Split-handle geometry and pointer interaction.
+//! Split Divider geometry and pointer interaction.
+//!
+//! The control that resizes a Split is the **Split Divider** (调比分割线): a
+//! full-length line on the seam between two sibling containers
+//! (`.scratch/split-divider/spec.md`). Its geometry, states and hover reveal
+//! live in the sibling [`split_divider`] module; this module keeps the
+//! placement, hit test, cursor mapping and drag state that the daemon and the
+//! platform consume.
+
+mod split_divider;
+#[cfg(test)]
+mod tests;
+
+pub use split_divider::{
+    SplitDividerHover, SplitDividerState, divider_line_thickness, divider_rect, divider_thickness,
+    seam_gap,
+};
 
 use crate::{
     ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect,
-    SlotDragHandlePlacement, SpaceId, SplitOrientation,
+    SlotDragHandlePlacement, SpaceId, SplitOrientation, visible_rect_difference,
 };
 use std::collections::BTreeSet;
 
@@ -51,6 +67,15 @@ pub trait InteractionPresenting {
 }
 
 impl PointerCursor {
+    /// The resize cursor for a divider's orientation.
+    ///
+    /// `SplitOrientation::Horizontal` splits the parent along **width**: its
+    /// children sit side by side, so its seam is a **vertical** line and the
+    /// pointer must move left/right — hence `HorizontalResize`
+    /// (left-right narrow). `Vertical` is the mirror image. This is the
+    /// direction #113 fixed: the cursor follows the **drag**, not the axis the
+    /// seam happens to be drawn on, and
+    /// `the_cursor_follows_the_drag_axis_not_the_seam_axis` locks it.
     pub const fn for_handle(handle: &SplitHandlePlacement) -> Self {
         match handle.orientation {
             SplitOrientation::Horizontal => Self::HorizontalResize,
@@ -64,9 +89,35 @@ pub struct SplitHandlePlacement {
     pub split_id: NodeId,
     pub left_child_index: usize,
     pub orientation: SplitOrientation,
+    /// The full-seam hot zone: it spans the whole shared edge of the two
+    /// siblings and is `max(gap, 8pt)` thick, centred on the seam. Container
+    /// rects tile their parent, so the two windows' facing edges are
+    /// `2 * container_padding` apart and the seam is the midpoint of that gap.
     pub handle_rect: Rect,
     pub parent_rect: Rect,
+    /// The extent the drag normalises against: the parent's width for a
+    /// `Horizontal` split, its height for a `Vertical` one.
     pub available_length: f64,
+}
+
+impl SplitHandlePlacement {
+    /// The hot-zone pixels no window currently covers, in the WindowServer's
+    /// front-to-back order. Empty means the divider is fully hidden behind
+    /// real windows: it must not reveal, must not install a resize cursor and
+    /// must let clicks fall through
+    /// (`.scratch/split-divider/spec.md`). One un-occluded segment is enough to
+    /// reveal and drag.
+    pub fn visible_rects(&self, occluders_front_to_back: &[Rect]) -> Vec<Rect> {
+        visible_rect_difference(self.handle_rect, occluders_front_to_back)
+    }
+
+    /// Whether `point` lands on a pixel of the hot zone that is actually
+    /// visible, i.e. whether the divider should reveal and take the cursor.
+    pub fn reveals_at(&self, point: Point, occluders_front_to_back: &[Rect]) -> bool {
+        self.visible_rects(occluders_front_to_back)
+            .iter()
+            .any(|rect| rect.contains(point))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,9 +141,10 @@ pub fn split_handle_placements(
     collect(
         root,
         &layouts,
-        presentation.handle_thumb_thickness,
-        presentation.handle_thumb_max_length,
-        presentation.handle_thumb_fraction,
+        divider_thickness(
+            seam_gap(tree.config.container_padding),
+            presentation.split_divider.min_hot_thickness,
+        ),
         &mut placements,
     );
     placements
@@ -102,8 +154,6 @@ fn collect(
     node: &ContainerNode,
     layouts: &std::collections::HashMap<NodeId, Rect>,
     thickness: f64,
-    max_length: f64,
-    length_fraction: f64,
     placements: &mut Vec<SplitHandlePlacement>,
 ) {
     let ContainerNode::Split {
@@ -125,41 +175,39 @@ fn collect(
             let Some(right) = layouts.get(&pair[1].id()).copied() else {
                 continue;
             };
-            let handle_rect = match orientation {
+            let (handle_rect, _) = match orientation {
                 SplitOrientation::Horizontal => {
                     let boundary_start = left.origin.y.max(right.origin.y);
                     let boundary_end =
                         (left.origin.y + left.size.height).min(right.origin.y + right.size.height);
-                    let length = (boundary_end - boundary_start)
-                        .max(0.0)
-                        .mul_add(length_fraction, 0.0)
-                        .min(max_length);
                     // Container rects tile the parent, so the shared edge is the
                     // midpoint of the two windows' `2 * containerPadding` gap.
                     let center_x = (left.origin.x + left.size.width + right.origin.x) / 2.0;
-                    let center_y = (boundary_start + boundary_end) / 2.0;
-                    Rect::new(
-                        center_x - thickness / 2.0,
-                        center_y - length / 2.0,
-                        thickness,
-                        length,
+                    (
+                        divider_rect(
+                            SplitOrientation::Horizontal,
+                            boundary_start,
+                            boundary_end,
+                            center_x,
+                            thickness,
+                        ),
+                        boundary_start,
                     )
                 }
                 SplitOrientation::Vertical => {
                     let boundary_start = left.origin.x.max(right.origin.x);
                     let boundary_end =
                         (left.origin.x + left.size.width).min(right.origin.x + right.size.width);
-                    let length = (boundary_end - boundary_start)
-                        .max(0.0)
-                        .mul_add(length_fraction, 0.0)
-                        .min(max_length);
-                    let center_x = (boundary_start + boundary_end) / 2.0;
                     let center_y = (left.origin.y + left.size.height + right.origin.y) / 2.0;
-                    Rect::new(
-                        center_x - length / 2.0,
-                        center_y - thickness / 2.0,
-                        length,
-                        thickness,
+                    (
+                        divider_rect(
+                            SplitOrientation::Vertical,
+                            boundary_start,
+                            boundary_end,
+                            center_y,
+                            thickness,
+                        ),
+                        boundary_start,
                     )
                 }
             };
@@ -177,14 +225,7 @@ fn collect(
         }
     }
     for child in children {
-        collect(
-            child,
-            layouts,
-            thickness,
-            max_length,
-            length_fraction,
-            placements,
-        );
+        collect(child, layouts, thickness, placements);
     }
 }
 
@@ -290,167 +331,5 @@ impl SplitHandleDrag {
 
     pub fn cursor(&self) -> Option<PointerCursor> {
         self.active.as_ref().map(PointerCursor::for_handle)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{PointerCursor, SplitHandleDrag, split_handle_at, split_handle_placements};
-    use crate::{
-        ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, NodeId, Point, Rect, SpaceId,
-        SplitOrientation,
-    };
-
-    fn split_tree() -> ContainerTree {
-        let root = ContainerNode::split(
-            NodeId(3),
-            SplitOrientation::Horizontal,
-            vec![
-                ContainerNode::leaf(NodeId(1), crate::WindowId(101)),
-                ContainerNode::leaf(NodeId(2), crate::WindowId(102)),
-            ],
-            Some(vec![0.5, 0.5]),
-        );
-        let mut tree = ContainerTree::new(LayoutConfig {
-            space_padding: LayoutPadding {
-                top: 0.0,
-                bottom: 0.0,
-                left: 0.0,
-                right: 0.0,
-            },
-            min_container_size: crate::Size::new(100.0, 100.0),
-            ..LayoutConfig::default()
-        });
-        tree.set_root(Some(root));
-        tree
-    }
-
-    #[test]
-    fn handles_use_one_visible_pill_per_sibling_boundary() {
-        let tree = split_tree();
-        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        let handles = split_handle_placements(&tree, screen);
-        assert_eq!(handles.len(), 1);
-        assert_eq!(handles[0].split_id, NodeId(3));
-        assert_eq!(handles[0].left_child_index, 0);
-        assert_eq!(handles[0].handle_rect, Rect::new(496.0, 368.0, 8.0, 64.0));
-        assert_eq!(
-            split_handle_at(Point::new(500.0, 400.0), &handles).map(|handle| handle.split_id),
-            Some(NodeId(3))
-        );
-        assert!(
-            split_handle_at(Point::new(500.0, 100.0), &handles).is_none(),
-            "the old full-gap hit area must not remain"
-        );
-    }
-
-    #[test]
-    fn horizontal_drag_delta_uses_the_actual_parent_width() {
-        let tree = split_tree();
-        let screen = Rect::new(0.0, 0.0, 1900.0, 800.0);
-        let handles = split_handle_placements(&tree, screen);
-        let mut drag = SplitHandleDrag::default();
-        assert!(drag.begin(SpaceId(1), Point::new(950.0, 400.0), &handles));
-        let change = drag
-            .drag(Point::new(1050.0, 400.0))
-            .expect("a horizontal drag produces one ratio delta");
-        assert!((change.delta - 100.0 / 1900.0).abs() < 1e-9, "{change:?}");
-    }
-
-    #[test]
-    fn vertical_drag_down_increases_the_top_child_ratio() {
-        let mut tree = split_tree();
-        tree.set_root(Some(ContainerNode::split(
-            NodeId(3),
-            SplitOrientation::Vertical,
-            vec![
-                ContainerNode::leaf(NodeId(1), crate::WindowId(101)),
-                ContainerNode::leaf(NodeId(2), crate::WindowId(102)),
-            ],
-            Some(vec![0.5, 0.5]),
-        )));
-        let screen = Rect::new(0.0, 0.0, 1900.0, 800.0);
-        let handles = split_handle_placements(&tree, screen);
-        let mut drag = SplitHandleDrag::default();
-        assert!(drag.begin(SpaceId(1), Point::new(950.0, 400.0), &handles));
-        let change = drag
-            .drag(Point::new(950.0, 500.0))
-            .expect("a vertical drag produces one ratio delta");
-        assert!((change.delta - (100.0 / 800.0)).abs() < 1e-9, "{change:?}");
-        tree.adjust_ratio(
-            change.split_id,
-            change.left_child_index,
-            change.delta,
-            tree.config.min_container_size,
-            change.parent_rect,
-        );
-        assert!(
-            tree.root().unwrap().ratios()[0] > 0.5,
-            "dragging down must enlarge the top child"
-        );
-    }
-
-    #[test]
-    fn split_handle_drag_is_bound_to_its_originating_space() {
-        let tree = split_tree();
-        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        let handles = split_handle_placements(&tree, screen);
-        let mut drag = SplitHandleDrag::default();
-        assert!(drag.begin(SpaceId(7), Point::new(500.0, 400.0), &handles));
-        assert_eq!(drag.space_id(), Some(SpaceId(7)));
-        assert!(drag.is_valid_for(SpaceId(7), &handles));
-        assert!(!drag.is_valid_for(SpaceId(8), &handles));
-        assert!(drag.end());
-        assert_eq!(drag.space_id(), None);
-    }
-
-    #[test]
-    fn cursor_and_drag_delta_follow_handle_orientation() {
-        let tree = split_tree();
-        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        let handles = split_handle_placements(&tree, screen);
-        let mut drag = SplitHandleDrag::default();
-        assert_eq!(
-            split_handle_at(Point::new(500.0, 400.0), &handles).map(PointerCursor::for_handle),
-            Some(PointerCursor::HorizontalResize)
-        );
-        assert!(drag.begin(SpaceId(1), Point::new(500.0, 400.0), &handles));
-        let change = drag
-            .drag(Point::new(600.0, 400.0))
-            .expect("a horizontal drag produces one ratio delta");
-        assert_eq!(change.split_id, NodeId(3));
-        assert_eq!(change.left_child_index, 0);
-        assert!((change.delta - 100.0 / 1000.0).abs() < 1e-9);
-        assert_eq!(change.parent_rect, screen);
-        assert!(drag.end());
-    }
-
-    /// 票 06: a tick whose axis delta is real but tiny still produces its
-    /// delta — the cursor projects onto the boundary every tick, so the
-    /// handle never falls behind on slow drags. Only a zero delta (a
-    /// duplicate event or pure perpendicular motion) is a no-op.
-    #[test]
-    fn sub_threshold_drag_ticks_keep_tracking_the_cursor() {
-        let tree = split_tree();
-        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        let handles = split_handle_placements(&tree, screen);
-        let mut drag = SplitHandleDrag::default();
-        assert!(drag.begin(SpaceId(1), Point::new(500.0, 400.0), &handles));
-        // available_length is 1000, so 0.5pt per tick is well under any
-        // magnitude floor; the old `|delta| <= 0.001` dropped every tick
-        // and froze the handle while the cursor moved.
-        let mut expected_x = 500.0;
-        for tick in 1..=20u32 {
-            expected_x += 0.5;
-            let change = drag
-                .drag(Point::new(expected_x, 400.0))
-                .expect("a sub-threshold tick still produces its ratio delta");
-            assert!(
-                (change.delta - 0.0005).abs() < 1e-9,
-                "tick {tick}: {change:?}"
-            );
-        }
-        // Pure perpendicular motion carries no boundary delta: still a no-op.
-        assert!(drag.drag(Point::new(expected_x, 450.0)).is_none());
     }
 }

@@ -279,12 +279,23 @@ band 会被它完全遮住，因此该状态画在窗口之上、矩形取窗口
 用一圈极细外框勾勒轮廓。不是贴在窗口上的边框，也不是发散阴影。只在平铺焦点上出现，
 浮动焦点不画。旧文档里的 `backdropSpread` 就是这个 `Container Padding`，配置已不再读取。
 
-**Split Handle（分割把手）**：
-从某个 Known Space 的 Window Chain 与 Slot Profile 派生、覆盖在相邻容器矩形公共边上的拖拽控件，拖动它改变该 Space 中相邻容器的比例。它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何；`Container Padding = 0` 时窗口相接，把手仍以接缝为中心覆盖两侧窗口边缘。只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才**可见**；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。把手是所属 Space 的 **Interaction Overlay** 里的一个 layer；overlay 按 Space 常驻，Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。焦点变化不单独控制可见性，鼠标进入其边界即显示方向对应的 resize 光标，但仍需按住后才能拖动。按住拖动期间，被调整的整块区域显示一圈 `splitResize` **Backdrop State**；它只表达状态，不参与比例计算。
-_避免_：Space Handle、global overlay（前者把所有权拆成第二个对象，后者抹掉所属 Space）
+**Split Divider（调比分割线）**：
+从某个 Known Space 的 Window Chain 与 Slot Profile 派生、铺满相邻两个容器**整条公共边**的拖拽控件，拖动它改变该 Space 中相邻容器的比例。
+它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何。
+长度取整条接缝的 `available_length`，不再是一小段药丸；横向排列的两列之间是一条**竖直**的分割线，纵向堆叠的两行之间是一条**水平**的分割线。
+点击热区宽度为 `max(gap, 8pt)` 并居中于接缝，`Container Padding = 0` 时窗口相接，热区仍以接缝为中心覆盖两侧窗口边缘；
+画出来的线更细，为 `min(gap.max(4pt), 8pt)`。
+显示分三态：默认 **Idle** 全透明（`alpha = 0`），鼠标移入**未被任何窗口遮挡**的热区像素时 **Hover** 立即显形（`0ms` 延迟，`alpha = 0.6`）并显示方向对应的 resize 光标，移出后延迟 `120ms` 回到 Idle；按住拖动期间为 **Dragging**（`alpha = 0.9`），并配合 `splitResize` 容器高亮。
+热区被完全遮挡时不显形、不变光标、点击穿透给上方窗口；只要还有一小段未被遮挡，移入该段就能显形并拖动。
+它属于所属 Space 的 **Interaction Overlay** 之外的常驻 Underlay 面板（`BelowNormal`），因此被浮动窗口和普通窗口自然遮挡，Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。
+只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才**可见**；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。
+光标方向按**拖动轴**而非接缝轴取：`SplitOrientation::Horizontal`（两列并排）用 `HorizontalResize`（左右缩放，窄形），`Vertical`（两行堆叠）用 `VerticalResize`（上下缩放，扁形）。
+_避免_：Split Handle、分割把手、药丸（旧名与旧形态，都指那段 64pt 上限的把手）；Space Handle、global overlay（前者把所有权拆成第二个对象，后者抹掉所属 Space）
 
-**Split Handle Bounds（分割把手边界）**：
-分割把手药丸条的可见区域，同时也是它接收 hover、cursor 与拖动输入的唯一区域。它不是窗口间距：`Container Padding` 较小时，把手边界可以覆盖到两侧窗口上。
+**Split Divider Hot Zone（分割线热区）**：
+分割线接收 hover、cursor 与拖动输入的唯一区域，铺满整条接缝且宽 `max(gap, 8pt)`。
+它不是窗口间距：`Container Padding` 较小时，热区会覆盖到两侧窗口上；被其他窗口压住的像素不算可交互区域，需要先用遮挡差集裁掉。
+_避免_：Split Handle Bounds（旧名，暗示药丸边界而非整条接缝）
 
 **Focus Parent / Focus Child**：
 可编辑 Container Tree 时代的历史命令。Window Chain 是唯一平铺真值时，链没有可聚焦的父 split 或子 container；当前配置解析与焦点 RPC 都拒绝这两个名字。焦点气泡只围绕具体 Window Chain 槽位。
@@ -344,8 +355,9 @@ _避免_：hover engine（显现节奏只是它的一半）、handle renderer（
 
 **Interaction Overlay（交互 overlay）**：
 每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的拖动轮廓与
-Slot Drag Handle；Split Handle 与背景带属于 BelowNormal 的 **Underlay panel**
-（ADR-0038；ADR-0043 修订：Slot Drag Handle 因系统性遮挡回 Overlay，Split Handle 留守）。
+Slot Drag Handle；Split Divider 与背景带属于 BelowNormal 的 **Underlay panel**
+（ADR-0038；ADR-0043 修订：Slot Drag Handle 因系统性遮挡回 Overlay，Split Divider 继续留守，
+Split Divider 的显形由遮挡差集裁决，见 `.scratch/split-divider/spec.md`）。
 窗口以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；布局变化只
 增删/移动 `CALayer`，拖动不创建窗口。全局暂停、tiling off 与 Stage Manager 暂停只清空 layer
 与输入形状，窗口保持 ordered-in；只有 Known Space 集合收缩或 daemon 停止才销毁。
@@ -353,14 +365,14 @@ Slot Drag Handle；Split Handle 与背景带属于 BelowNormal 的 **Underlay pa
 
 **Input Shape（输入形状）**：
 一个交互 panel 的可交互区域，使用窗口局部、左上原点、points、`y` 向下的坐标。Underlay
-panel 的形状等于当前 Space 每个 Split Handle 矩形的静态并集；Interaction Overlay 的形状
+panel 的形状等于当前 Space 每个 **Split Divider Hot Zone** 矩形的静态并集；Interaction Overlay 的形状
 只在 Slot Drag Handle 显现时装入它的**可见差集**矩形集合，隐藏时为空（整窗穿透）。
 并集/差集之外的像素对 WindowServer 透明，点击落到下面的真实窗口；纯绘制层（拖动轮廓、
 最大化边框）永不进入。私有 `SLSSetWindowEventShape` 不可用时把手 fail closed（不显现、
 不装形状）。拖动期间形状保持 mouse down 时的冻结集（ADR-0029，ADR-0043 §4）。
 
 **Resident Handle Window（常驻把手窗口）**：
-Split Handle 与 Slot Drag Handle 的历史生命周期模型，阶段 1 后由 **Interaction Overlay**
+Split Divider 与 Slot Drag Handle 的历史生命周期模型，阶段 1 后由 **Interaction Overlay**
 承载：实例以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；
 placement 变化只移动 layer/overlay，「取消手势」只清 pointer/Gate/cursor 与该 Space 的拖动状态
 **Backdrop Surface**，不 `orderOut`、不销毁。只有 Known Space 集合收缩或 daemon 停止时才销毁。
@@ -485,7 +497,7 @@ _避免_：switch queue（slot 是 latest-wins 的单槽，不是队列）、ani
 _避免_：session timer（节奏判定在这里，但定时器属于 Engine Loop）、window cache（观察集是变化检测基准，不是缓存）
 
 **Gate（闸门）**：
-"此刻不能跑对账"的开关，共两种：结算中（一次窗口写入正在等落地）与交互拖动中（Split Handle 或 Slot Drag）。
+"此刻不能跑对账"的开关，共两种：结算中（一次窗口写入正在等落地）与交互拖动中（Split Divider 或 Slot Drag）。
 闸门关闭时**脏标记必须保留**——Manual Reconcile 也不例外，等闸门打开后由下一趟 Engine Loop 的 Loop Boundary 看到它。
 这是"该做的事不会丢失"的唯一保证；丢掉标记的表现是某次变化永久不被处理。
 

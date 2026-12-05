@@ -700,7 +700,7 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule(
         "crates/spool-domain/src/slot_drag/", ("input", "engine", "presentation")
     ),
-    PathAreaRule("crates/spool-domain/src/overlay.rs", ("presentation", "input")),
+    PathAreaRule("crates/spool-domain/src/overlay/", ("presentation", "input")),
     PathAreaRule("crates/spool-domain/src/backdrop/", ("presentation",)),
     PathAreaRule("crates/spool-domain/src/display/", ("display", "space", "engine")),
     PathAreaRule("crates/spool-domain/src/capture.rs", ("capture",)),

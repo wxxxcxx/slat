@@ -68,6 +68,56 @@ pub const SLOT_DRAG_HANDLE_ENTER_DELAY: std::time::Duration = std::time::Duratio
 /// the reveal: a quick exit-and-return inside this window does not flicker.
 pub const SLOT_DRAG_HANDLE_EXIT_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
+/// How long the pointer must stay outside before the revealed Split Divider
+/// hides (`.scratch/split-divider/spec.md`). There is deliberately no enter
+/// delay counterpart: a pointer inside an un-occluded hot-zone pixel shows the
+/// divider on that same event, so the control feels immediate while the hide
+/// still trails it instead of flickering on an edge crossing.
+pub const SPLIT_DIVIDER_ENTER_DELAY: std::time::Duration = std::time::Duration::from_millis(0);
+
+/// See [`SPLIT_DIVIDER_ENTER_DELAY`].
+pub const SPLIT_DIVIDER_EXIT_DELAY: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// The Split Divider's look and reveal proportions
+/// (`.scratch/split-divider/spec.md`, `.scratch/split-divider/issues/01`).
+///
+/// The control is a full-length line on the seam between two sibling
+/// containers, carried by the resident BelowNormal Underlay panel (ADR-0038,
+/// ADR-0043 §1) rather than the Floating Interaction Overlay, so real windows
+/// occlude it naturally.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SplitDividerPresentationSpec {
+    /// The hot zone never gets thinner than this across the seam, so a
+    /// zero-padding layout still has a reachable band.
+    pub min_hot_thickness: f64,
+    /// The painted line never gets thinner than this.
+    pub min_line_thickness: f64,
+    /// The painted line never gets thicker than this; a large window gap stays
+    /// a thin, precise line instead of a slab.
+    pub max_line_thickness: f64,
+    pub color: PresentationColor,
+    /// Idle: the divider is painted nothing at all.
+    pub idle_alpha: f64,
+    /// Hover: pointer inside an un-occluded hot-zone pixel.
+    pub hover_alpha: f64,
+    /// Dragging: mouse down on the revealed divider.
+    pub dragging_alpha: f64,
+}
+
+impl Default for SplitDividerPresentationSpec {
+    fn default() -> Self {
+        Self {
+            min_hot_thickness: 8.0,
+            min_line_thickness: 4.0,
+            max_line_thickness: 8.0,
+            color: PresentationColor::White,
+            idle_alpha: 0.0,
+            hover_alpha: 0.6,
+            dragging_alpha: 0.9,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractionPresentationSpec {
     pub handle_window_level: PresentationWindowLevel,
@@ -81,6 +131,10 @@ pub struct InteractionPresentationSpec {
     pub handle_thumb_alpha: f64,
     pub collection_behavior: PresentationCollectionBehavior,
     pub slot_drag_handle: SlotDragHandlePresentationSpec,
+    /// The Split Divider's look and reveal proportions. Replaces the historical
+    /// 64pt thumb, which `handle_thumb_*` still sizes for the platform's
+    /// unchanged pill geometry (Ticket 02 owns the visual switch).
+    pub split_divider: SplitDividerPresentationSpec,
 }
 
 impl Default for InteractionPresentationSpec {
@@ -103,6 +157,7 @@ impl Default for InteractionPresentationSpec {
                 can_join_all_spaces: false,
             },
             slot_drag_handle: SlotDragHandlePresentationSpec::default(),
+            split_divider: SplitDividerPresentationSpec::default(),
         }
     }
 }

@@ -16,7 +16,8 @@ pub use backdrop::{
 };
 pub use interaction::{
     InteractionPresentationSpec, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
-    SlotDragHandlePresentationSpec,
+    SPLIT_DIVIDER_ENTER_DELAY, SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec,
+    SplitDividerPresentationSpec,
 };
 pub use primitives::{
     PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,

@@ -113,8 +113,9 @@ pub use observation::{
     SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
 };
 pub use overlay::{
-    InteractionPresenting, PointerCursor, SplitHandleDelta, SplitHandleDrag, SplitHandlePlacement,
-    split_handle_at, split_handle_placements,
+    InteractionPresenting, PointerCursor, SplitDividerHover, SplitDividerState, SplitHandleDelta,
+    SplitHandleDrag, SplitHandlePlacement, divider_line_thickness, divider_rect, divider_thickness,
+    seam_gap, split_handle_at, split_handle_placements,
 };
 pub use pointer::{PointerEvent, PointerOrigin};
 pub use ports::{
@@ -129,7 +130,8 @@ pub use presentation::{
     BackdropPaint, BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
     InteractionPresentationSpec, PresentationBlending, PresentationCollectionBehavior,
     PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
-    SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY, SlotDragHandlePresentationSpec,
+    SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY, SPLIT_DIVIDER_ENTER_DELAY,
+    SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec, SplitDividerPresentationSpec,
     StandInControlsPresentationSpec, StandInPresentationSpec,
 };
 pub use reconcile::{
