@@ -52,9 +52,6 @@ crates/spool-daemon/src/engine_host/tests/space_5.rs
 crates/spool-daemon/src/engine_host/tests/space_6.rs
 crates/spool-daemon/src/engine_host/tests/space_7.rs
 crates/spool-daemon/src/engine_host/tests/standin_2.rs
-crates/spool-daemon/src/engine_host/tests/support/helpers_2.rs
-crates/spool-daemon/src/engine_host/tests/support/helpers_3.rs
-crates/spool-daemon/src/engine_host/tests/support/helpers_4.rs
 crates/spool-daemon/src/engine_host/tests/transition_2.rs
 crates/spool-daemon/src/engine_host/tests/transition_3.rs
 crates/spool-daemon/src/engine_host/tests/transition_4.rs
