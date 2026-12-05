@@ -1,0 +1,79 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "6fbb46241391877730d59420e5a437a81c9919d7",
+  "profiles": {},
+  "commands": [
+    {
+      "command": "cargo fmt --all --check",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check-ledger --worktree",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check-file-policy .",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "All 18 numbered chunks and their 4 unsuffixed parents are gone: `rg --files crates | rg '_[0-9]+\\.rs$'` exits 1 with no output, and `scripts/numbered-module-baseline.txt` went from 18 entries to 0 (6 lines of comment header only).",
+      "status": "PASS"
+    },
+    {
+      "check": "Test count unchanged: the 22 source files held 619 `#[test]` identities at HEAD and the four new theme directories hold the same 619-name set (set difference empty both ways, measured with the ledger's Rust test-identity regex). `cargo test -p spool-daemon` reports 699 passed / 0 failed, identical to the Ticket 04 baseline.",
+      "status": "PASS"
+    },
+    {
+      "check": "No test body was rewritten: every moved test was compared with its HEAD body. 614 are byte-identical; 5 from the nested `window_gone_direct_write` / `native_anim_tracer` modules differ only by the 4-space dedent that removing the wrapper module required, and their whitespace-normalized bodies are identical. The only textual edit inside a test is transition_8's `super::super::native_anim_tracer::` -> `super::fakes::native_anim_tracer::`, a module path that moved one directory deeper.",
+      "status": "PASS"
+    },
+    {
+      "check": "The 22 deleted files were replaced by 23 files under tests/space, tests/standin, tests/transition and tests/writes: 17 behaviour-named test modules, the `transition/fakes/native_anim_tracer.rs` fixture, and 5 mod.rs files. The largest new file is transition/retarget_and_swap.rs at 878 lines; the longest new line is 108 characters in space/visible_sync.rs.",
+      "status": "PASS"
+    },
+    {
+      "check": "Deviations from the ticket's target table, both stated in the commit message: transition.rs's four reconcile tests were not listed in the table and moved to transition/reconcile_during_flight.rs so no test stays in a mod.rs; retarget_and_swap.rs would have been 1,043 lines with rapid_repeated_swaps and same_key_mid_flight, so those two moved to transition/repeated_swaps.rs. transition_8.rs is the `native_anim_tracer` fixture module (25 methods on FlightRecordingStandIns), not the `CoveragePresenter` the ticket named; it moved whole to transition/fakes/.",
+      "status": "PASS"
+    },
+    {
+      "check": "Only the allowed edits beyond file moves: one `//!` header and `use super::super::*;` per new module (`use super::super::super::*;` in transition/fakes/native_anim_tracer.rs), `pub(crate)` on the two transition_3 flight seeds so commands_and_covers can call seed_two_flights, one explicit `use super::echo_suppression::absorbed_echo_diagnostics;` in writes/write_paths.rs, one `use super::flight_and_landing::seed_two_flights;` in transition/commands_and_covers.rs, `tests/mod.rs` re-exports trimmed to `handle::*` plus `transition::fakes::native_anim_tracer`, and handle/handle_presentation.rs's two `super::super::native_anim_tracer` paths redirected through `transition::fakes`.",
+      "status": "PASS"
+    },
+    {
+      "check": ".scratch/rust-core-rewrite/test-ledger.toml's spoolostests-1 replacement array gained one element per deleted source file (22), each listing that file's old identity strings, so `./scripts/check-ledger --worktree` finds all 619 removed identities recorded and exits 0.",
+      "status": "PASS"
+    }
+  ]
+}
