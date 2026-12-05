@@ -256,6 +256,15 @@ fn the_overlay_installs_a_shape_only_through_the_slot_handle_path() {
              found `{needle}`"
         );
     }
+    // The reveal region's Slot half must never reach the input shape: a
+    // panel shaped over `slot_rect` would eat every click inside the Slot.
+    // The Overlay knows only the handle's visible rectangles, so the reveal
+    // judgement stays a daemon-side fact.
+    assert!(
+        !production.contains("slot_rect"),
+        "the Overlay must shape clicks from `visible_rects` only; `slot_rect` \
+         belongs to the daemon's reveal judgement, not the input shape"
+    );
     assert!(
         production.contains("window.setIgnoresMouseEvents(true)"),
         "the Overlay panel must be mouse-transparent at creation"

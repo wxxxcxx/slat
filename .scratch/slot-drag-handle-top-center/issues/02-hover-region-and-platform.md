@@ -115,7 +115,9 @@ cargo fmt --all --check
 - [x] 点击热区仍只覆盖 `visible_rects`，指针在 `slot_rect` 内不 arm
       （`SlotHandlePresenter::accepts_drag_at` 仍走 `SlotHandleHover::contains`；
       Overlay input shape 仍只装 `placement.visible_rects`；
-      测试 `engine_host::tests::hover_2::a_floating_window_over_the_bar_keeps_its_pixels_undrawn_and_unclickable`）
+      测试 `engine_host::tests::hover_2::a_floating_window_over_the_bar_keeps_its_pixels_undrawn_and_unclickable`
+      与 `spool-platform` 的 `overlay::tests::the_overlay_installs_a_shape_only_through_the_slot_handle_path`
+      新增的「生产代码不得出现 `slot_rect`」结构性断言）
 - [x] `slot_grip` 在 `(3, 2)` / `(36, 10)` 下渲染为三列两行、不越界
       （`crates/spool-platform/src/slot_grip.rs::dot_grid_is_centered_and_spaced_by_the_spec`
       现在直接断言 x = 14/18/22、y = 3/7，并断言每个点的圆盘都在 hit rect 内）
@@ -156,6 +158,12 @@ cargo fmt --all --check
   全仓只剩 `standin_controls` 的同名字段，属于替身控制簇，与本把手无关。
 - `overlay/window.rs` 的 `input_shape_rects` / `present_slot_handle` 未改：hidden 时装
   空形状、revealed 时装 `placement.visible_rects`，符合本票「绝不扩大到 `slot_rect`」。
+  为了让这条不变量不只靠人读，`crates/spool-platform/src/overlay/tests.rs` 的
+  `the_overlay_installs_a_shape_only_through_the_slot_handle_path` 新增一条结构性断言：
+  Overlay 的生产代码（`affinity.rs` / `facts.rs` / `feedback.rs` / `panel.rs` /
+  `surface.rs` / `window.rs` 去掉 `#[cfg(test)]` 之后的部分）不得出现 `slot_rect`
+  字样——显形区是 daemon 侧的判断，平台层一旦知道 `slot_rect` 就有可能把它装进
+  input shape，从而吃掉窗口的点击。
 
 单测：
 
