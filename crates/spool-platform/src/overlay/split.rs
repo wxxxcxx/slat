@@ -109,7 +109,13 @@ impl SplitMembers {
             // A strip is added or dropped only when the reachable run set
             // changes; a repaint of the same geometry keeps every layer. A
             // divider that went idle drops every strip here and grows them
-            // back when it is revealed again.
+            // back when it is revealed again. The dropped strips must leave
+            // the layer tree first: `root.sublayers` keeps them alive, so a
+            // bare `resize_with` shrink would leave the line drawn at its last
+            // alpha forever.
+            if member.strips.len() > segments.len() {
+                Self::retire_strips(member.strips.drain(segments.len()..));
+            }
             member
                 .strips
                 .resize_with(segments.len(), || interaction_input::divider_line_layer(z));
@@ -120,12 +126,14 @@ impl SplitMembers {
             }
             Self::paint(&member, spec);
             Self::place(&member, display_frame, spec);
-            next.insert(key, member);
+            // A duplicate key is the last way a strip could leave `members`
+            // without leaving the tree: retire the member the map replaces.
+            if let Some(replaced) = next.insert(key, member) {
+                Self::retire_strips(replaced.strips);
+            }
         }
         for (_, leftover) in std::mem::take(&mut self.members) {
-            for strip in leftover.strips {
-                strip.removeFromSuperlayer();
-            }
+            Self::retire_strips(leftover.strips);
         }
         for member in next.values() {
             for strip in &member.strips {
@@ -170,11 +178,24 @@ impl SplitMembers {
     /// drawn either, or it would cover a window it cannot let clicks through.
     pub(super) fn clear(&mut self) {
         for (_, member) in std::mem::take(&mut self.members) {
-            for strip in member.strips {
-                strip.removeFromSuperlayer();
-            }
+            Self::retire_strips(member.strips);
         }
         self.space = None;
+    }
+
+    /// Stand `strips` down: remove each layer from its superlayer, then let the
+    /// `Vec` release it.
+    ///
+    /// Once a strip is added to the panel's `root`, the root's `sublayers`
+    /// array is its strong owner — dropping the Rust `Retained` only decrements
+    /// a reference count, so the layer would keep drawing at its last colour and
+    /// alpha. Every path that drops a strip (a shrinking run set, a vanished
+    /// boundary, a `clear`) goes through here, so "removed from the `Vec`" and
+    /// "removed from the layer tree" are always the same event.
+    fn retire_strips(strips: impl IntoIterator<Item = Retained<CALayer>>) {
+        for strip in strips {
+            strip.removeFromSuperlayer();
+        }
     }
 
     /// Repaint the alpha and colour from the current spec. An `Idle` divider
@@ -231,8 +252,13 @@ fn revealed_hot_zones<'a>(placements: impl Iterator<Item = &'a SplitHandlePlacem
 
 #[cfg(test)]
 mod tests {
-    use super::revealed_hot_zones;
-    use spool_domain::{NodeId, Rect, SplitDividerState, SplitHandlePlacement, SplitOrientation};
+    use super::{SplitMembers, revealed_hot_zones};
+    use objc2::rc::Retained;
+    use objc2_quartz_core::CALayer;
+    use spool_domain::{
+        InteractionPresentationSpec, NodeId, Rect, SpaceId, SplitDividerState,
+        SplitHandlePlacement, SplitOrientation,
+    };
 
     fn placement(state: SplitDividerState, reachable: &[Rect]) -> SplitHandlePlacement {
         SplitHandlePlacement {
@@ -293,6 +319,162 @@ mod tests {
         assert_eq!(
             revealed_hot_zones([&first, &second].into_iter()),
             vec![Rect::new(1.0, 2.0, 3.0, 4.0), Rect::new(5.0, 6.0, 7.0, 8.0)]
+        );
+    }
+
+    /// Stands in for the overlay content view's layer: the real owner of every
+    /// divider strip once it has been added.
+    fn root_layer() -> Retained<CALayer> {
+        CALayer::new()
+    }
+
+    /// The layers a viewer would actually see, taken from `root.sublayers`
+    /// rather than from the Rust `Vec` that `facts()` counts. The ghost bug
+    /// lives exactly in the difference between the two.
+    fn drawn_layers(root: &CALayer) -> usize {
+        // SAFETY: the root is a test-created layer on this thread; nothing else
+        // mutates its sublayers.
+        unsafe { root.sublayers() }.map_or(0, |sublayers| sublayers.len())
+    }
+
+    fn present(
+        members: &mut SplitMembers,
+        root: &Retained<CALayer>,
+        state: SplitDividerState,
+        reachable: &[Rect],
+    ) {
+        members.present(
+            root,
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            SpaceId(1),
+            &[placement(state, reachable)],
+            InteractionPresentationSpec::default(),
+        );
+    }
+
+    /// ADR-0045 §4 measured on the layer tree, not on the `Vec`: an `Idle`
+    /// divider stands its strip down, so a second reveal shows one line instead
+    /// of adding a second one next to the ghost of the first.
+    #[test]
+    fn an_idle_divider_retires_its_strips_from_the_layer_tree() {
+        let root = root_layer();
+        let mut members = SplitMembers::default();
+        let reachable = [Rect::new(494.0, 25.0, 12.0, 750.0)];
+
+        present(&mut members, &root, SplitDividerState::Hover, &reachable);
+        assert_eq!(drawn_layers(&root), 1, "hover paints one strip");
+
+        present(&mut members, &root, SplitDividerState::Idle, &reachable);
+        assert_eq!(
+            drawn_layers(&root),
+            0,
+            "idle must not leave a hover-coloured strip behind"
+        );
+
+        present(&mut members, &root, SplitDividerState::Hover, &reachable);
+        present(&mut members, &root, SplitDividerState::Dragging, &reachable);
+        present(&mut members, &root, SplitDividerState::Idle, &reachable);
+        assert_eq!(
+            drawn_layers(&root),
+            0,
+            "a second hover session leaves no line at all, not two"
+        );
+    }
+
+    /// A window sliding over the seam splits one run into two and merges it
+    /// again without leaving `Hover`: the strip that stops painting must leave
+    /// the tree too.
+    #[test]
+    fn a_shrinking_run_set_retires_the_dropped_strip() {
+        let root = root_layer();
+        let mut members = SplitMembers::default();
+        let two_runs = [
+            Rect::new(494.0, 25.0, 12.0, 300.0),
+            Rect::new(494.0, 500.0, 12.0, 275.0),
+        ];
+
+        present(&mut members, &root, SplitDividerState::Hover, &two_runs);
+        assert_eq!(drawn_layers(&root), 2);
+        present(
+            &mut members,
+            &root,
+            SplitDividerState::Hover,
+            &two_runs[..1],
+        );
+        assert_eq!(drawn_layers(&root), 1, "the merged run keeps one strip");
+        present(&mut members, &root, SplitDividerState::Idle, &[]);
+        assert_eq!(drawn_layers(&root), 0);
+    }
+
+    /// Both whole-member paths — a boundary that vanished from the presentation
+    /// and an explicit `clear` — stand their strips down as well.
+    #[test]
+    fn a_vanished_boundary_and_a_clear_retire_their_strips() {
+        let root = root_layer();
+        let mut members = SplitMembers::default();
+        let reachable = [Rect::new(494.0, 25.0, 12.0, 750.0)];
+
+        present(&mut members, &root, SplitDividerState::Hover, &reachable);
+        assert_eq!(drawn_layers(&root), 1);
+        members.present(
+            &root,
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            SpaceId(1),
+            &[],
+            InteractionPresentationSpec::default(),
+        );
+        assert_eq!(
+            drawn_layers(&root),
+            0,
+            "a vanished boundary leaves no layer"
+        );
+
+        present(&mut members, &root, SplitDividerState::Hover, &reachable);
+        assert_eq!(drawn_layers(&root), 1);
+        members.clear();
+        assert_eq!(drawn_layers(&root), 0, "clear removes every divider layer");
+    }
+
+    /// The `split_id`/`left_child_index` key excludes geometry, so a repeated
+    /// key would let one member overwrite another in the next map. The member
+    /// it replaces is still on the root from an earlier presentation, so it
+    /// must be retired before the overwrite, not dropped with the map entry.
+    #[test]
+    fn a_repeated_key_retires_the_member_it_replaces() {
+        let root = root_layer();
+        let mut members = SplitMembers::default();
+        let spec = InteractionPresentationSpec::default();
+        let one_run = placement(
+            SplitDividerState::Hover,
+            &[Rect::new(494.0, 25.0, 12.0, 750.0)],
+        );
+        let two_runs = placement(
+            SplitDividerState::Dragging,
+            &[
+                Rect::new(494.0, 25.0, 12.0, 300.0),
+                Rect::new(494.0, 500.0, 12.0, 275.0),
+            ],
+        );
+
+        members.present(
+            &root,
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            SpaceId(1),
+            std::slice::from_ref(&one_run),
+            spec,
+        );
+        assert_eq!(drawn_layers(&root), 1);
+        members.present(
+            &root,
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            SpaceId(1),
+            &[one_run, two_runs],
+            spec,
+        );
+        assert_eq!(
+            drawn_layers(&root),
+            2,
+            "the replaced member's strip must not stay on the root"
         );
     }
 }
