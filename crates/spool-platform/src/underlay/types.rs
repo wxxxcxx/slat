@@ -35,7 +35,9 @@ pub struct UnderlayPanelAttributes {
     pub layers: Vec<UnderlayLayerFacts>,
     /// Band layers whose `hidden` is false.
     pub visible_layer_count: usize,
-    /// Drawn Slot Drag Handle plus Split Handle layers.
+    /// Drawn handle layers. Always zero after ADR-0045: both handle kinds live
+    /// on the Floating Overlay, so any number here is a regression the layer
+    /// checks fire on.
     pub handle_layer_count: usize,
     /// The installed window-local input shape in top-left points. Empty means
     /// every click passes through.
@@ -43,11 +45,11 @@ pub struct UnderlayPanelAttributes {
     pub windowserver_is_onscreen: Option<bool>,
 }
 
-/// Why applying a desired state to a panel failed. A shape failure is the
-/// dangerous direction (a stale or uninstallable region could eat clicks), so
-/// it disables handles instead of only recording an error.
+/// Why applying a desired band state to a panel failed.
+///
+/// There is no shape variant any more (ADR-0045): the Underlay installs no
+/// input shape, so the only way it can fail is a layer or an empty member set.
 #[derive(Debug)]
 pub(super) enum UnderlayError {
-    Shape(String),
     Layer(String),
 }

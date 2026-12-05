@@ -75,6 +75,57 @@ fn a_frozen_gesture_follows_the_panel_and_still_ends_on_the_latest_placements() 
     assert!(model.frozen_handles().is_none());
 }
 
+/// The Overlay's merged shape (ADR-0043 §4 + ADR-0045 §2) is one union: a
+/// revealed Slot Drag Handle and a revealed Split Divider install together, and
+/// dropping either one leaves the other installed. The model never learns which
+/// member a rectangle came from, which is exactly the property the single
+/// funnel relies on.
+#[test]
+fn a_merged_member_union_installs_and_uninstalls_as_one_shape() {
+    let display = Rect::new(0.0, 0.0, 1440.0, 900.0);
+    let slot = Rect::new(700.0, 400.0, 44.0, 44.0);
+    let divider = Rect::new(494.0, 25.0, 12.0, 750.0);
+    let mut shape = ShapeModel::new(display);
+
+    // Nothing revealed: every click passes through.
+    assert!(shape.desired().is_empty());
+
+    // Only the divider revealed: the panel accepts clicks on the seam only.
+    shape.set_handles(vec![divider]);
+    assert_eq!(shape.desired(), vec![divider]);
+
+    // Both revealed: one union, still exactly two rectangles.
+    shape.set_handles(vec![slot, divider]);
+    assert_eq!(shape.desired(), vec![slot, divider]);
+
+    // The divider retracts while the slot handle stays: the shape narrows
+    // instead of disappearing.
+    shape.set_handles(vec![slot]);
+    assert_eq!(shape.desired(), vec![slot]);
+
+    // Everything retracts: full click-through again.
+    shape.set_handles(Vec::new());
+    assert!(shape.desired().is_empty());
+}
+
+/// A drag that starts on a revealed divider freezes the merged union, so the
+/// seam keeps receiving events while the pointer moves across it.
+#[test]
+fn a_gesture_on_the_merged_union_freezes_every_member() {
+    let display = Rect::new(0.0, 0.0, 1440.0, 900.0);
+    let slot = Rect::new(700.0, 400.0, 44.0, 44.0);
+    let divider = Rect::new(494.0, 25.0, 12.0, 750.0);
+    let mut shape = ShapeModel::new(display);
+    shape.set_handles(vec![slot, divider]);
+    shape.begin_drag();
+    // The presenter retracts the divider mid-drag (the pointer left the seam):
+    // the frozen union keeps the original pixels until the mouse up.
+    shape.set_handles(vec![slot]);
+    assert_eq!(shape.desired(), vec![slot, divider]);
+    assert!(shape.end_drag());
+    assert_eq!(shape.desired(), vec![slot]);
+}
+
 #[test]
 fn the_applied_set_is_only_what_the_model_was_told_was_installed() {
     let mut model = ShapeModel::new(Rect::new(0.0, 0.0, 10.0, 10.0));

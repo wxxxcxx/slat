@@ -2,8 +2,9 @@
 
 > Status: Accepted. 2026-11-30.
 > 修订：ADR-0038 §4（接受把手被遮挡）与 §5/§6 中依赖 §4 的结论；ADR-0028 的生命周期原则保留但载体再次变更。
-> 修订（几何与显现节奏）：§3 的 hit rect 由 20×20 改为 36×10 的横向 3×2 grip，placement 从「骑聚焦 Slot 右边缘」改为「Slot 顶边正上方外侧、水平居中」（压入 Slot 内容 0px，窄间隙自适应压缩）；§5 的 enter delay 由 ≈80ms 改为 0ms，exit delay 保持 150ms。见 `.scratch/slot-drag-handle-top-center/spec.md`。
+> 修订（几何与显现节奏）：§3 的 hit rect 由 20×20 改为 36×10 的横向 3×2 grip，placement 从「骑聚焦 Slot 右边缘」改为「指针悬停的平铺 Slot 顶边正上方外侧、水平居中」（压入 Slot 内容 0px，窄间隙自适应压缩）；§5 的 enter delay 由 ≈80ms 改为 0ms，exit delay 保持 150ms。见 `.scratch/slot-drag-handle-top-center/spec.md`。
 > 修订（ticket 142，实测纠正两处落地偏差）：placement 的来源由「聚焦 Slot」改为「指针悬停的平铺 Slot」（§2、§5）；rest 态不再绘制——未 `revealed` 时把手图层隐藏，`rest_color` 只作为颜色插值的起点保留（§1 的「hover 才显现」此前被实现成常驻绘制 + 仅 input shape 跟随 hover，与本节矛盾，已按本节改正）。
+> 修订（2026-12-05，ADR-0045）：§1 的「Split Handle 留在 Underlay」被反转——Split Divider 与 Slot Drag Handle 同住 Overlay；§1 末尾「该豁免目前只有 Slot Drag Handle 一例」的单例裁定改为按三条判据开放（不做手势时不可见、不可点、Underlay 上可达像素被系统性夺走），该豁免仍只覆盖这两类把手，backdrop band 不在内。§4 的「显现才可点、形状只含把手像素」推广为对 Overlay 上所有显现中的成员成立，形状是各成员 `visible_rects` 的并集。
 > 保留：ADR-0021、ADR-0023、ADR-0024、ADR-0025、ADR-0027、ADR-0029、ADR-0031。
 > 起点票：`.scratch/handle-overlay/`（item #132）。
 
@@ -22,6 +23,8 @@ ADR-0038 把 Split Handle 与 Slot Drag Handle 从 Floating Overlay 沉到 Under
 - **Split Handle**：留在 Underlay。它在两容器接缝上，接缝处被窗口覆盖的像素占比远小于 Slot 顶部的 padding 带，且它已经按 ADR-0022 跟随 Visible Space；实测未出现「点不到」的报告。把它一并搬回会让 Overlay 重新变成常驻把手画板，ADR-0038 §2 的「常驻 → 下面」规则对它继续成立。
 
 这条规则被修订为：**常驻物放 Underlay，但「承载唯一交互入口的常驻物」如果实测在正常布局下被系统性遮挡，允许移到 Overlay 并以 hover 显现换取常驻感。** 该豁免目前只有 Slot Drag Handle 一例；新增豁免必须走新的 ADR，不在实现票里随手扩大。
+
+> **2026-12-05 修订（ADR-0045）**：Split Handle 也已迁到 Overlay，成为第二例。豁免从此按三条判据判定（不做手势时不可见、不做手势时不可点、Underlay 上可达像素被别的窗口或窗口的输入边缘系统性夺走），三条同时满足即可迁移，不必再逐控件点名；判据与 Split Divider 的落地细节见 `docs/adr/0045-split-divider-moves-to-overlay-with-visible-shape.md`。backdrop band 不满足第二条与第三条，继续留在 Underlay。
 
 ### 2. hover 显现：可见区域按真实遮挡计算
 
@@ -64,7 +67,8 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 
 ### 4. 输入语义：显现才可点，形状只含把手像素
 
-- Overlay 面板的 input shape（ADR-0029 的私有形状语义不变）**只在把手显现时**装入该把手的 hit rect；隐藏时空形状 = 整窗穿透。静止时（无手势、无显现）Overlay 仍满足 ADR-0038 的「零可见图层、零输入形状」不变式。
+- Overlay 面板的 input shape（ADR-0029 的私有形状语义不变）**只在成员显现时**装入该成员的 hit rect；隐藏时空形状 = 整窗穿透。静止时（无手势、无显现）Overlay 仍满足 ADR-0038 的「零可见图层、零输入形状」不变式。
+- **ADR-0045 推广**：同一块 Overlay 上的多个可交互成员（Slot Drag Handle 与 Split Divider）共用一个形状，装入的是各自 `visible_rects` 的**并集**，只经 `OverlayWindow::install_input_shape` 一条路径安装；任一成员撤回只缩小并集，不会抹掉另一个成员的可点像素。
 - 显现中的 hit rect 是**差集后的可见区域**而不是整个 placement 矩形：被盖住的那部分像素不进 input shape，点击穿透到盖住它的窗口。这把 #123 的「daemon 拒绝 arm」修复在源头——形状里根本没有不可达像素。
 - 拖动开始后的形状冻结沿用现行 `ShapeState` 语义（mouse down 时冻结，mouse up 重算）；拖动中把手保持显现与 pressed 色。
 - **`PointerOrigin::Local` 门保持不变**：点击落在本进程 Floating 面板上本身就是 Local（`crates/spool-daemon/src/engine_host/interaction.rs:433`），所以显现的把手可 arm；这替代了 Underlay 时代「Local = 落在 Underlay 上」的等价判断。确定性断言「把手矩形外、被盖像素穿透」由 shape 纯函数 + 差集纯函数共同承担。
@@ -82,11 +86,11 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 
 | 对象 | 影响 |
 | --- | --- |
-| ADR-0038 §4（接受把手被遮挡） | **对 Slot Drag Handle 反转**：不再接受系统性遮挡；§4 对 Split Handle 继续成立。 |
-| ADR-0038 §2（常驻 → 下面） | **修订为带豁免**（§1），豁免单例且需 ADR。 |
+| ADR-0038 §4（接受把手被遮挡） | **对 Slot Drag Handle 反转**：不再接受系统性遮挡；§4 对 Split Handle 继续成立（**ADR-0045 又把它一并反转**）。 |
+| ADR-0038 §2（常驻 → 下面） | **修订为带豁免**（§1），豁免需 ADR（**ADR-0045 把单例改为三条判据**）。 |
 | ADR-0028（把手窗口常驻、macOS 管显隐） | 生命周期原则**保留**；载体从 Underlay 面板变回 Overlay 面板的 layer。「常驻」含义弱化为「placement 派生与 Space 键控常驻」，可见性由 hover 控制。 |
 | ADR-0029（Backdrop 状态指示器 / input shape 语义） | 私有形状语义**原样沿用**，只是载体回到 Floating 窗口（#05 票已验证 SLSSetWindowEventShape 不假设层级）。 |
-| ADR-0022（Split Handle 跟随 Visible Space） | **保留**，Split Handle 不迁回。 |
+| ADR-0022（Split Handle 跟随 Visible Space） | **保留**，Split Handle 不迁回；**ADR-0045 之后它仍跟随 Visible Space，只是载体换成 Overlay**。 |
 | GLOSSARY `Slot Drag Handle` / `Interaction Overlay` / `Input Shape` | 实现票落地时同步：把手承载回到 Overlay、显隐由 hover 控制、形状 = 差集后 hit rect。ADR-0038 已把这些条目标记为「后续票必须同步」。 |
 
 ## 后果
@@ -94,6 +98,7 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 ### 代码接缝（票的依据，不在此展开实现）
 
 - 绘制与输入迁回：`UnderlayPanel` 的 slot 成员（`crates/spool-platform/src/underlay.rs:544` `update_slot_drag_handle_for_space`、`:575` `update_slot_drag_handle`、HandlePlan 的 slot 字段）回到 `OverlayWindow` 的 layer 注册表；Split Handle 相关入口留在 Underlay。
+  - **ADR-0045 已改动这条**：Split Divider 的入口也路由到 Overlay（`crates/spool-daemon/src/level_dispatch.rs::update_split_handles_for_space`），Underlay 只剩 backdrop band，`HandlePlan` 与 `handle_z` 已删除。
 - 差集计算：新纯函数落在 `spool-domain`（输入 placement + 窗口 rect 列表，输出可见 rect），daemon 在 placement 变化与窗口栈事件处调用；`window_hit_test_order` 已具备（ADR-0038 时代为 native press 建立）。
 - 样式常量：`SlotDragHandlePresentationSpec` 扩展为 grip 常量组（§3 表），`presentation.rs` 是唯一来源。
 - hover 状态机：daemon 侧，驱动 Overlay 的显隐与颜色态；平台层只接收「显现/隐藏/颜色态 + shape rects」这类声明式指令。

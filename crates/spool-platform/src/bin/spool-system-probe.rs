@@ -187,7 +187,8 @@ pub(crate) use hotkey_probes::probe_global_hotkeys;
 pub(crate) use interaction_probes::{
     center, fact_kind, post_mouse_pair_async, probe_interactive_latency, probe_mouse_monitors,
     probe_native_input_pass_through, probe_slot_drag_swap, probe_split_handle_profile_lifecycle,
-    pump_main_loop, retry_settled, verify_overlay_slot_contract, verify_underlay_contract,
+    pump_main_loop, retry_settled, verify_overlay_slot_contract, verify_split_divider_contract,
+    verify_underlay_contract,
 };
 pub(crate) use launch_and_io::*;
 pub(crate) use legacy_runner::run_probe;

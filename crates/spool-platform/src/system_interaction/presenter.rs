@@ -5,7 +5,7 @@ use objc2_app_kit::NSCursor;
 use spool_domain::{
     BackdropPresentationSpec, BackdropSurface, DiagnosticEvent, DiagnosticLevel,
     DiagnosticsReporting, InteractionPresentationSpec, PointerCursor, SlotDragHandlePlacement,
-    SpaceId,
+    SpaceId, SplitHandlePlacement,
 };
 use std::collections::BTreeMap;
 
@@ -202,15 +202,38 @@ impl SystemInteraction {
             return;
         };
         if let Err(error) = overlay.present_slot_handle(placement, &presentation) {
-            self.fail_slot_handle(space, error);
+            self.fail_overlay_shape(space, error);
         }
     }
 
-    /// Global pause, tiling-off or rebuild: retract the handle and its shape
-    /// from every overlay. Decorations and the resident windows stay.
+    /// Present one Space's Split Dividers (ADR-0045) on its Overlay. The
+    /// daemon decides which dividers are `Hover`/`Dragging` and which pixels
+    /// of each are reachable; the Overlay paints one strip per reachable run
+    /// and merges those pixels into the panel's single input shape.
+    ///
+    /// The same fail-closed rule as the Slot Drag Handle applies: a divider
+    /// whose shape cannot be installed must not draw either, because a line
+    /// without a shape would still cover the window it sits on.
+    pub fn update_split_handles_for_space(
+        &mut self,
+        space: SpaceId,
+        placements: &[SplitHandlePlacement],
+    ) {
+        let presentation = self.presentation;
+        let Some(overlay) = self.ensure_overlay(space) else {
+            return;
+        };
+        if let Err(error) = overlay.present_split_handles(space, placements, &presentation) {
+            self.fail_overlay_shape(space, error);
+        }
+    }
+
+    /// Global pause, tiling-off or rebuild: retract the handles and their
+    /// shapes from every overlay. Decorations and the resident windows stay.
     pub fn clear_slot_handle_presentation(&mut self) {
         for overlay in self.overlays.values_mut() {
             overlay.clear_slot_handle();
+            overlay.clear_split_handles();
         }
     }
 
@@ -226,16 +249,17 @@ impl SystemInteraction {
             }
         }
         if let Some((space, error)) = failure {
-            self.fail_slot_handle(space, error);
+            self.fail_overlay_shape(space, error);
         }
     }
 
-    /// A stale or uninstallable input shape could eat clicks. Drop the handle
-    /// and make every overlay mouse-transparent; decorations keep drawing.
+    /// A stale or uninstallable input shape could eat clicks. Drop every
+    /// shaped member — the Slot Drag Handle and every Split Divider — and make
+    /// each overlay mouse-transparent; decorations keep drawing.
     /// Mirrors the Underlay's `fail_handles` semantics, with the `desktop`
     /// diagnostics as the sink. Each resident overlay applies the closed
     /// state; the error text is reported once here.
-    fn fail_slot_handle(&mut self, space: SpaceId, error: String) {
+    fn fail_overlay_shape(&mut self, space: SpaceId, error: String) {
         self.last_error = Some(error.clone());
         if let Some(diagnostics) = &self.diagnostics {
             let mut fields = BTreeMap::new();
@@ -243,13 +267,13 @@ impl SystemInteraction {
             fields.insert("reason".into(), error);
             diagnostics.report(DiagnosticEvent::new(
                 DiagnosticLevel::Error,
-                "overlay slot handle input shape failed",
+                "overlay input shape failed",
                 fields,
                 BTreeMap::new(),
             ));
         }
         for overlay in self.overlays.values_mut() {
-            overlay.fail_slot_handle();
+            overlay.fail_overlay_shape();
         }
     }
 

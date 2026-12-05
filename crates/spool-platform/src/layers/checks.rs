@@ -18,10 +18,9 @@ fn check_underlay(space: &SpaceLayerFacts<'_>, violations: &mut Vec<LayerViolati
             violations.push(LayerViolation {
                 rule: LayerRule::UnderlayBandMembers,
                 detail: format!(
-                    "space {} expects {} bands and {} handles but has no resident panel",
+                    "space {} expects {} bands but has no resident panel",
                     space.space.0,
-                    space.expected.bands.len(),
-                    space.expected.handles
+                    space.expected.bands.len()
                 ),
             });
         }
@@ -70,20 +69,24 @@ fn check_underlay(space: &SpaceLayerFacts<'_>, violations: &mut Vec<LayerViolati
             ),
         });
     }
-    if panel.handle_layer_count != space.expected.handles {
+    // ADR-0045: the Underlay owns no handle layer and no input shape, ever.
+    // Both handle kinds live on the Floating Overlay, so a handle layer or a
+    // shape here would be a second, competing hit area.
+    if panel.handle_layer_count != 0 {
         violations.push(LayerViolation {
             rule: LayerRule::UnderlayHandleMembers,
             detail: format!(
-                "space {} draws {} handle layers but the engine expects {}",
-                space.space.0, panel.handle_layer_count, space.expected.handles
+                "space {} draws {} handle layers but the Underlay owns none",
+                space.space.0, panel.handle_layer_count
             ),
         });
     }
-    if space.expected.handles == 0 && !panel.input_shape_rects.is_empty() {
+    if !panel.input_shape_rects.is_empty() {
         violations.push(LayerViolation {
             rule: LayerRule::UnderlayInputShape,
             detail: format!(
-                "space {} has no handles but still installs shape {:?}",
+                "space {} installs shape {:?} on the Underlay, which must be \
+                 permanently click-through",
                 space.space.0, panel.input_shape_rects
             ),
         });
@@ -103,16 +106,21 @@ fn check_overlay(space: &SpaceLayerFacts<'_>, violations: &mut Vec<LayerViolatio
             ),
         });
     }
-    let revealed = space
+    let handle = space
         .slot_handle_revealed
         .then_some(overlay.slot_handle.as_ref())
         .flatten()
         .filter(|handle| handle.revealed);
-    // A revealed handle is the one sanctioned exception to the idle contract:
-    // its layer may be visible and its visible rectangles are the installed
-    // shape, while every pixel of the full-screen panel outside them still
-    // passes through (ADR-0043 §4).
-    if revealed.is_none() {
+    let divider = space
+        .split_divider_revealed
+        .then_some(overlay.split_dividers.as_ref())
+        .flatten()
+        .filter(|dividers| dividers.revealed);
+    // A revealed member is the sanctioning exception to the idle contract: its
+    // layer may be visible and its visible rectangles are the installed shape,
+    // while every pixel of the full-screen panel outside them still passes
+    // through (ADR-0043 §4, ADR-0045 §2).
+    if handle.is_none() && divider.is_none() {
         if overlay.visible_layer_count != 0 {
             let layers: Vec<_> = overlay
                 .layers
@@ -149,14 +157,18 @@ fn check_overlay(space: &SpaceLayerFacts<'_>, violations: &mut Vec<LayerViolatio
         }
         return;
     }
-    let handle = revealed.expect("checked above");
+    let what = if handle.is_some() {
+        "the Slot Drag Handle"
+    } else {
+        "a Split Divider"
+    };
     if overlay.input_shape_rects.is_empty() {
         violations.push(LayerViolation {
             rule: LayerRule::OverlayInputShape,
             detail: format!(
-                "space {} reveals the Slot Drag Handle but installs no shape; \
-                 a revealed handle without a shape would deliver clicks to \
-                 whatever window the WindowServer picks",
+                "space {} reveals {what} but installs no shape; a revealed member \
+                 without a shape would deliver clicks to whatever window the \
+                 WindowServer picks",
                 space.space.0
             ),
         });
@@ -165,13 +177,15 @@ fn check_overlay(space: &SpaceLayerFacts<'_>, violations: &mut Vec<LayerViolatio
         violations.push(LayerViolation {
             rule: LayerRule::OverlayMouseTransparent,
             detail: format!(
-                "space {} reveals the Slot Drag Handle but the panel ignores \
-                 the mouse, so the revealed handle cannot be clicked",
+                "space {} reveals {what} but the panel ignores the mouse, so the \
+                 revealed member cannot be clicked",
                 space.space.0
             ),
         });
     }
-    if handle.input_shape_rects.is_empty() {
+    if let Some(handle) = handle
+        && handle.input_shape_rects.is_empty()
+    {
         violations.push(LayerViolation {
             rule: LayerRule::OverlayInputShape,
             detail: format!(

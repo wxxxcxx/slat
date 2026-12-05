@@ -1,12 +1,12 @@
 use super::{ExpectedMembers, LayerFacts, LayerRule, SpaceLayerFacts, layer_violations};
 use crate::{
-    OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts, UnderlayLayerFacts,
-    UnderlayPanelAttributes,
+    OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts, OverlaySplitDividerFacts,
+    UnderlayLayerFacts, UnderlayPanelAttributes,
 };
 use spool_domain::{
     BackdropState, BackdropSurfaceKey, ProxyFacts, ProxyInventory, Rect, SpaceId, WindowId,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn underlay(space: SpaceId, layers: Vec<UnderlayLayerFacts>) -> UnderlayPanelAttributes {
     UnderlayPanelAttributes {
@@ -44,6 +44,7 @@ fn overlay(space: SpaceId, layers: Vec<OverlayLayerFacts>) -> OverlayPanelFacts 
         layers,
         input_shape_rects: Vec::new(),
         slot_handle: None,
+        split_dividers: None,
         windowserver_is_onscreen: Some(true),
     }
 }
@@ -72,6 +73,7 @@ fn facts<'a>(
             overlay,
             expected,
             slot_handle_revealed: false,
+            split_divider_revealed: false,
         },
         proxies,
         presented,
@@ -237,8 +239,10 @@ fn missing_members_with_no_panel_are_a_violation_and_idle_is_not() {
     assert!(idle.is_empty(), "{idle:?}");
 
     let expected = ExpectedMembers {
-        handles: 1,
-        ..ExpectedMembers::default()
+        bands: BTreeMap::from([(
+            BackdropSurfaceKey::Window(WindowId(1)),
+            BackdropState::Focus,
+        )]),
     };
     let missing = layer_violations(&facts(None, None, expected, &proxies, &presented));
     assert_eq!(missing[0].rule, LayerRule::UnderlayBandMembers);
@@ -288,4 +292,105 @@ fn proxy_counts_must_agree_with_the_states() {
     ));
     let rules: Vec<_> = violations.iter().map(|violation| violation.rule).collect();
     assert_eq!(rules, vec![LayerRule::ProxyCounts, LayerRule::ProxyCounts]);
+}
+
+/// ADR-0045 §2: a revealed Split Divider is the same sanctioned idle
+/// exception as a revealed Slot Drag Handle — its strips may be visible and its
+/// reachable pixels may be the installed shape, and the idle rules do not fire.
+#[test]
+fn a_revealed_split_divider_requires_a_shape_and_click_capture() {
+    let panel = underlay(SpaceId(3), Vec::new());
+    let mut revealed = overlay(SpaceId(3), Vec::new());
+    revealed.ignores_mouse_events = false;
+    revealed.input_shape_rects = vec![Rect::new(494.0, 25.0, 12.0, 300.0)];
+    revealed.split_dividers = Some(OverlaySplitDividerFacts {
+        members: 1,
+        painted: 1,
+        revealed: true,
+    });
+    let proxies = ProxyInventory::default();
+    let presented = BTreeSet::new();
+    let mut facts = facts(
+        Some(&panel),
+        Some(&revealed),
+        ExpectedMembers::default(),
+        &proxies,
+        &presented,
+    );
+    facts.space.split_divider_revealed = true;
+    assert!(
+        layer_violations(&facts).is_empty(),
+        "a revealed divider with its shape installed breaks no rule: {:?}",
+        layer_violations(&facts)
+    );
+
+    // A revealed divider that installs no shape is the same click trap the
+    // Slot Drag Handle rule forbids.
+    let mut shapeless = revealed.clone();
+    shapeless.input_shape_rects = Vec::new();
+    facts.space.overlay = Some(&shapeless);
+    let violations = layer_violations(&facts);
+    assert_eq!(
+        violations
+            .iter()
+            .map(|violation| violation.rule)
+            .collect::<Vec<_>>(),
+        vec![LayerRule::OverlayInputShape]
+    );
+
+    // Dividers resident but none revealed falls back to the strict idle
+    // contract: the shape must be gone and the panel must ignore the mouse.
+    let mut idle_dividers = revealed.clone();
+    idle_dividers.split_dividers = Some(OverlaySplitDividerFacts {
+        members: 1,
+        painted: 0,
+        revealed: false,
+    });
+    facts.space.overlay = Some(&idle_dividers);
+    facts.space.split_divider_revealed = false;
+    let rules: Vec<_> = layer_violations(&facts)
+        .iter()
+        .map(|violation| violation.rule)
+        .collect();
+    assert_eq!(
+        rules,
+        vec![
+            LayerRule::OverlayInputShape,
+            LayerRule::OverlayMouseTransparent
+        ]
+    );
+}
+
+/// The Underlay's half of ADR-0045: a handle layer or an installed shape on the
+/// band panel is a violation even when no divider is expected anywhere.
+#[test]
+fn an_underlay_handle_layer_or_shape_is_a_violation() {
+    let proxies = ProxyInventory::default();
+    let presented = BTreeSet::new();
+    let mut panel = underlay(SpaceId(3), vec![band(BackdropState::Focus)]);
+    panel.handle_layer_count = 1;
+    let expected = ExpectedMembers {
+        bands: BTreeMap::from([(
+            BackdropSurfaceKey::Window(WindowId(1)),
+            BackdropState::Focus,
+        )]),
+    };
+    let violations = layer_violations(&facts(
+        Some(&panel),
+        None,
+        expected.clone(),
+        &proxies,
+        &presented,
+    ));
+    assert_eq!(violations[0].rule, LayerRule::UnderlayHandleMembers);
+
+    let mut shaped = underlay(SpaceId(3), vec![band(BackdropState::Focus)]);
+    shaped.input_shape_rects = vec![Rect::new(0.0, 0.0, 8.0, 64.0)];
+    let violations = layer_violations(&facts(Some(&shaped), None, expected, &proxies, &presented));
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.rule == LayerRule::UnderlayInputShape),
+        "{violations:?}"
+    );
 }

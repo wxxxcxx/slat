@@ -108,25 +108,29 @@ pub struct SplitHandlePlacement {
     /// this value, not the hot-zone thickness: the hot zone is floored at 8pt,
     /// so feeding it to the clamp would paint 8pt even for a zero gap.
     pub seam_gap: f64,
+    /// The hot-zone pixels no window currently covers, as the daemon's
+    /// occlusion difference computed them (front-to-back window order). Empty
+    /// means the divider is fully hidden behind real windows: it must not
+    /// reveal, must not install a shape and must let clicks fall through
+    /// (`.scratch/split-divider/spec.md`). Geometry production leaves this
+    /// empty; only the daemon's divider presenter fills it in, exactly like
+    /// [`SplitHandlePlacement::state`].
+    pub visible_rects: Vec<Rect>,
 }
 
 impl SplitHandlePlacement {
-    /// The hot-zone pixels no window currently covers, in the WindowServer's
-    /// front-to-back order. Empty means the divider is fully hidden behind
-    /// real windows: it must not reveal, must not install a resize cursor and
-    /// must let clicks fall through
-    /// (`.scratch/split-divider/spec.md`). One un-occluded segment is enough to
-    /// reveal and drag.
-    pub fn visible_rects(&self, occluders_front_to_back: &[Rect]) -> Vec<Rect> {
+    /// The hot-zone pixels no window currently covers, computed on demand from
+    /// a front-to-back occluder list. The daemon computes this once per
+    /// refresh and stores it in the placement; this helper stays for the
+    /// geometry tests that have no reader.
+    pub fn visible_rects_against(&self, occluders_front_to_back: &[Rect]) -> Vec<Rect> {
         visible_rect_difference(self.handle_rect, occluders_front_to_back)
     }
 
     /// Whether `point` lands on a pixel of the hot zone that is actually
     /// visible, i.e. whether the divider should reveal and take the cursor.
-    pub fn reveals_at(&self, point: Point, occluders_front_to_back: &[Rect]) -> bool {
-        self.visible_rects(occluders_front_to_back)
-            .iter()
-            .any(|rect| rect.contains(point))
+    pub fn reveals_at(&self, point: Point) -> bool {
+        self.visible_rects.iter().any(|rect| rect.contains(point))
     }
 }
 
@@ -233,6 +237,7 @@ fn collect(
                 },
                 state: SplitDividerState::Idle,
                 seam_gap: gap,
+                visible_rects: Vec::new(),
             });
         }
     }

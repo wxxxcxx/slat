@@ -23,8 +23,9 @@ use objc2_quartz_core::CALayer;
 use super::input_shape::{self, ShapeModel};
 
 /// The layer one Split Divider paints. Geometry, corner radius and colour are
-/// written by the Underlay panel from the presentation spec on every apply, so
-/// this helper only builds the empty, mask-bounded layer and seeds its order.
+/// written by the Overlay panel from the presentation spec on every present, so
+/// this helper only builds the empty, mask-bounded layer and seeds its order
+/// (ADR-0045 moved the painter out of the Underlay).
 pub(crate) fn divider_line_layer(z: f64) -> Retained<CALayer> {
     let layer = CALayer::new();
     layer.setMasksToBounds(true);
@@ -60,17 +61,6 @@ impl ShapeState {
     /// The window-local rectangles currently installed.
     pub(crate) fn applied(&self) -> Vec<Rect> {
         self.model.borrow().applied().to_vec()
-    }
-
-    /// Install the panel frame and handle set in one pass. The private call
-    /// costs ~12-19 us, so a presentation pass must not issue it twice.
-    pub(crate) fn update(&self, window_frame: Rect, handles: Vec<Rect>) -> Result<(), String> {
-        {
-            let mut model = self.model.borrow_mut();
-            model.set_window_frame(window_frame);
-            model.set_handles(handles);
-        }
-        self.recompute()
     }
 
     pub(crate) fn set_handles(&self, handles: Vec<Rect>) -> Result<(), String> {

@@ -1,8 +1,7 @@
-use super::plan::{HandlePlan, UnderlayPlan, handle_z, panel_frame, panel_layer_rect, union};
+use super::plan::{UnderlayPlan, panel_frame, panel_layer_rect, union};
 use spool_domain::{
     BackdropColor, BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey,
-    InteractionPresentationSpec, NodeId, Rect, SplitDividerPresentationSpec, SplitDividerState,
-    SplitHandlePlacement, SplitOrientation, WindowId,
+    Rect, WindowId,
 };
 
 fn surface(key: BackdropSurfaceKey, state: BackdropState, rect: Rect) -> BackdropSurface {
@@ -22,24 +21,7 @@ fn focus(window: u32, rect: Rect) -> BackdropSurface {
     )
 }
 
-fn placement(orientation: SplitOrientation, handle: Rect) -> SplitHandlePlacement {
-    SplitHandlePlacement {
-        split_id: NodeId(3),
-        left_child_index: 0,
-        orientation,
-        handle_rect: handle,
-        parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
-        available_length: 1000.0,
-        state: SplitDividerState::Idle,
-        seam_gap: 12.0,
-    }
-}
-
-fn empty_handles() -> HandlePlan {
-    HandlePlan::default()
-}
-
-// ---- Band planning (unchanged rules, now shared with handles). ----
+// ---- Band planning (the Underlay keeps bands only; ADR-0045). ----
 
 #[test]
 fn a_key_owns_exactly_one_layer_and_the_last_surface_wins() {
@@ -131,7 +113,7 @@ fn an_unchanged_plan_reports_reuse_and_an_empty_plan_clears_it() {
 fn the_panel_frame_is_the_union_of_its_bands() {
     let presentation = BackdropPresentationSpec::default();
     let mut plan = UnderlayPlan::default();
-    assert_eq!(panel_frame(&plan, &empty_handles()), None);
+    assert_eq!(panel_frame(&plan), None);
     plan.replace(
         &presentation,
         &[
@@ -143,10 +125,7 @@ fn the_panel_frame_is_the_union_of_its_bands() {
             ),
         ],
     );
-    assert_eq!(
-        panel_frame(&plan, &empty_handles()),
-        Some(Rect::new(0.0, 10.0, 120.0, 200.0))
-    );
+    assert_eq!(panel_frame(&plan), Some(Rect::new(0.0, 10.0, 120.0, 200.0)));
     assert_eq!(
         union(
             Rect::new(0.0, 0.0, 10.0, 10.0),
@@ -171,19 +150,16 @@ fn a_band_keeps_its_geometry_inside_a_larger_panel() {
 
 #[test]
 fn an_idle_space_draws_no_layer_and_installs_no_shape() {
-    // No surfaces, no handles: the panel frame is empty, so `refresh`
-    // clears the resident panel instead of drawing. The same pure facts
-    // that drive that path are asserted here.
+    // No surfaces: the panel frame is empty, so `refresh` clears the resident
+    // panel instead of drawing. The same pure facts that drive that path are
+    // asserted here.
     let presentation = BackdropPresentationSpec::default();
     let mut plan = UnderlayPlan::default();
-    let handles = HandlePlan::default();
     assert!(!plan.replace(&presentation, &[]));
     assert!(plan.is_empty());
-    assert_eq!(panel_frame(&plan, &handles), None);
-    assert_eq!(handles.input_rects(), Vec::new());
+    assert_eq!(panel_frame(&plan), None);
 
-    // The shape model agrees: no handles is an empty desired shape, which
-    // the installer turns into "every click passes through".
+    // The Underlay installs no shape at all, so every click passes through.
     let shape = crate::input_shape::ShapeModel::new(Rect::new(0.0, 0.0, 100.0, 100.0));
     assert_eq!(shape.desired(), Vec::<Rect>::new());
 }
@@ -288,7 +264,7 @@ fn the_maximized_border_is_a_band_layer_above_the_panel_frame() {
         "the border layer must not be fully covered by the window"
     );
     assert_eq!(
-        panel_frame(&plan, &empty_handles()),
+        panel_frame(&plan),
         Some(visible),
         "the panel covers the ring"
     );
@@ -322,137 +298,23 @@ fn every_band_state_shares_one_panel_level_and_behavior() {
     }
 }
 
-// ---- Handle planning and input shape. ----
+// ---- ADR-0045: the Underlay keeps no handle member and no input shape. ----
 
 #[test]
-fn the_input_shape_is_exactly_the_split_handle_rectangles() {
-    let mut handles = HandlePlan::default();
-    let split_rect = Rect::new(200.0, 30.0, 8.0, 64.0);
-    handles.replace_splits(&[placement(SplitOrientation::Horizontal, split_rect)]);
-    assert_eq!(handles.input_rects(), vec![split_rect]);
-
-    // A band over the same Space never joins the shape, even though the
-    // panel frame must cover it.
-    let presentation = BackdropPresentationSpec::default();
-    let mut plan = UnderlayPlan::default();
-    let band_rect = Rect::new(0.0, 0.0, 1000.0, 800.0);
-    plan.replace(&presentation, &[focus(1, band_rect)]);
-    assert!(!handles.input_rects().contains(&band_rect));
-    assert_eq!(
-        panel_frame(&plan, &handles),
-        Some(Rect::new(0.0, 0.0, 1000.0, 800.0))
-    );
-}
-
-#[test]
-fn no_split_handles_produce_no_input_rectangles() {
-    let mut handles = HandlePlan::default();
-    assert!(handles.is_empty());
-    assert_eq!(handles.input_rects(), Vec::new());
-    let split = placement(SplitOrientation::Horizontal, Rect::new(0.0, 0.0, 8.0, 64.0));
-    assert!(handles.replace_splits(std::slice::from_ref(&split)));
-    assert!(!handles.replace_splits(std::slice::from_ref(&split)));
-    assert_eq!(handles.input_rects(), vec![split.handle_rect]);
-    let mut clears = HandlePlan::default();
-    clears.replace_splits(std::slice::from_ref(&split));
-    clears.replace_splits(&[]);
-    assert!(clears.is_empty());
-    assert_eq!(clears.input_rects(), Vec::new());
-}
-
-/// Ticket 02: the painted line is thinner than the hot zone, but the input
-/// shape keeps the whole hot zone — shrinking it to the line would make most of
-/// the seam unreachable.
-#[test]
-fn the_input_shape_keeps_the_whole_hot_zone_not_the_thin_line() {
-    let spec = SplitDividerPresentationSpec::default();
-    let seam = placement(
-        SplitOrientation::Horizontal,
-        Rect::new(494.0, 0.0, 12.0, 800.0),
-    );
-    let mut handles = HandlePlan::default();
-    handles.replace_splits(std::slice::from_ref(&seam));
-    assert_eq!(handles.input_rects(), vec![seam.handle_rect]);
-    assert_ne!(
-        handles.input_rects(),
-        vec![super::divider::line_rect(&seam, spec)],
-        "the shape must not shrink to the painted line"
-    );
-}
-
-/// Two boundaries in one Space keep two members, one layer each.
-#[test]
-fn two_boundaries_keep_two_handle_members() {
-    let mut second = placement(
-        SplitOrientation::Vertical,
-        Rect::new(20.0, 396.0, 960.0, 12.0),
-    );
-    second.split_id = NodeId(4);
-    let mut handles = HandlePlan::default();
-    handles.replace_splits(&[
-        placement(
-            SplitOrientation::Horizontal,
-            Rect::new(494.0, 0.0, 12.0, 800.0),
-        ),
-        second,
-    ]);
-    assert_eq!(handles.splits().count(), 2);
-    assert_eq!(handles.input_rects().len(), 2);
-}
-
-#[test]
-fn an_unchanged_split_set_reuses_every_layer() {
-    let mut handles = HandlePlan::default();
-    let split = placement(SplitOrientation::Vertical, Rect::new(10.0, 10.0, 64.0, 8.0));
-    assert!(handles.replace_splits(std::slice::from_ref(&split)));
-    assert!(!handles.replace_splits(std::slice::from_ref(&split)));
-    assert_eq!(handles.input_rects(), vec![split.handle_rect]);
-}
-
-#[test]
-fn a_split_handle_outside_every_band_expands_the_panel_frame() {
+fn a_handle_rectangle_never_enlarges_the_panel_frame() {
+    // The divider used to expand the panel so it could draw outside every
+    // band. The Overlay owns the divider now, so the panel frame is exactly
+    // the band union — and a Space with no band has no panel at all.
     let presentation = BackdropPresentationSpec::default();
     let mut plan = UnderlayPlan::default();
     plan.replace(
         &presentation,
         &[focus(1, Rect::new(100.0, 100.0, 200.0, 100.0))],
     );
-    let mut handles = HandlePlan::default();
-    handles.replace_splits(&[placement(
-        SplitOrientation::Horizontal,
-        Rect::new(500.0, 400.0, 8.0, 64.0),
-    )]);
     assert_eq!(
-        panel_frame(&plan, &handles),
-        Some(Rect::new(100.0, 100.0, 408.0, 364.0)),
-        "the panel must grow to draw a handle that no band contains"
+        panel_frame(&plan),
+        Some(Rect::new(100.0, 100.0, 200.0, 100.0)),
+        "the divider hot zone must not grow the panel"
     );
-
-    // A Space with only handles still needs a panel; without either, none.
-    let mut handles_only = HandlePlan::default();
-    handles_only.replace_splits(&[placement(
-        SplitOrientation::Vertical,
-        Rect::new(5.0, 6.0, 64.0, 8.0),
-    )]);
-    assert_eq!(
-        panel_frame(&UnderlayPlan::default(), &handles_only),
-        Some(Rect::new(5.0, 6.0, 64.0, 8.0))
-    );
-    assert_eq!(
-        panel_frame(&UnderlayPlan::default(), &HandlePlan::default()),
-        None
-    );
-}
-
-#[test]
-fn handle_layers_sit_above_every_band_layer() {
-    let presentation = InteractionPresentationSpec::default();
-    assert!(handle_z(0, presentation.handle_layer_z) > 0.0);
-    for band_count in 1..5 {
-        let last_band_z = (band_count - 1) as f64;
-        assert!(
-            handle_z(band_count, presentation.handle_layer_z) > last_band_z,
-            "{band_count} bands"
-        );
-    }
+    assert_eq!(panel_frame(&UnderlayPlan::default()), None);
 }

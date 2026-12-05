@@ -7,18 +7,17 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum LayerRule {
     /// At rest the Overlay has no visible layer (ADR-0038 §2).
     OverlayIdleLayers,
-    /// The Overlay's input shape is only the revealed handle's visible
-    /// rectangles (ADR-0043 §4); empty while hidden.
+    /// The Overlay's input shape is only the revealed members' visible
+    /// rectangles (ADR-0043 §4, ADR-0045 §2); empty while nothing is revealed.
     OverlayInputShape,
     /// The Overlay never intercepts a click outside the revealed handle's
     /// visible pixels.
     OverlayMouseTransparent,
     /// The Underlay band layers equal the engine's current band set.
     UnderlayBandMembers,
-    /// The Underlay holds no Split Handle layer the engine did not ask for.
+    /// The Underlay holds no handle layer at all (ADR-0045).
     UnderlayHandleMembers,
-    /// With no handles the input shape is empty, so every click passes
-    /// through.
+    /// The Underlay installs no input shape, so every click passes through.
     UnderlayInputShape,
     /// A `Hidden` proxy must not appear in any presented set.
     HiddenProxyNotPresented,
@@ -35,16 +34,18 @@ pub struct LayerViolation {
 
 /// One Space's expected resident members. `bands` is the set the engine
 /// currently says this Space paints (empty at rest, the focus band, or the
-/// maximized ring); `handles` is how many handle layers it owns.
+/// maximized ring).
+///
+/// There is no handle count any more: since ADR-0045 both handle kinds live on
+/// the Floating Overlay, and the Underlay owns bands only.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExpectedMembers {
     pub bands: BTreeMap<BackdropSurfaceKey, BackdropState>,
-    pub handles: usize,
 }
 
 impl ExpectedMembers {
     pub fn is_idle(&self) -> bool {
-        self.bands.is_empty() && self.handles == 0
+        self.bands.is_empty()
     }
 }
 
@@ -61,6 +62,10 @@ pub struct SpaceLayerFacts<'a> {
     /// Drag Handle right now (ADR-0043 §5). `false` asserts the strict idle
     /// contract: zero visible layers, empty shape, fully click-through.
     pub slot_handle_revealed: bool,
+    /// Whether this Space's Overlay is allowed to present a revealed Split
+    /// Divider right now (ADR-0045 §2). It is the same sanctioned exception as
+    /// a revealed Slot Drag Handle.
+    pub split_divider_revealed: bool,
 }
 
 /// The full fact set: one Space's boards plus the proxy facts shared by the

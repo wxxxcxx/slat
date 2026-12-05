@@ -231,10 +231,10 @@ where
             .target_display_in(&displays)
             .map(|display| self.split_handle_placements_for(&display))
             .unwrap_or_default();
-        // The Underlay panel sits below normal windows, so only a click that
-        // actually reached a Spool window (Local) is a handle click. A click
-        // on a handle pixel covered by a window is delivered to that window
-        // and must not start a Split Handle drag (ADR-0038).
+        // Only a click that actually reached a Spool window (Local) is a handle
+        // click. The Overlay installs the divider's shape over its reachable
+        // pixels only (ADR-0045 §2), so a covered divider pixel is delivered to
+        // the window above and must not start a Split Handle drag.
         if origin == spool_domain::PointerOrigin::Local
             && self
                 .spaces

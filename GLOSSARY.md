@@ -287,7 +287,7 @@ band 会被它完全遮住，因此该状态画在窗口之上、矩形取窗口
 画出来的线更细，为 `min(gap.max(4pt), 8pt)`。
 显示分三态：默认 **Idle** 全透明（`alpha = 0`），鼠标移入**未被任何窗口遮挡**的热区像素时 **Hover** 立即显形（`0ms` 延迟，`alpha = 0.6`）并显示方向对应的 resize 光标，移出后延迟 `120ms` 回到 Idle；按住拖动期间为 **Dragging**（`alpha = 0.9`），并配合 `splitResize` 容器高亮。
 热区被完全遮挡时不显形、不变光标、点击穿透给上方窗口；只要还有一小段未被遮挡，移入该段就能显形并拖动。
-它属于所属 Space 的 **Interaction Overlay** 之外的常驻 Underlay 面板（`BelowNormal`），因此被浮动窗口和普通窗口自然遮挡，Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。
+它是所属 Space 的 **Interaction Overlay**（Floating）上的成员（ADR-0045）：`Hover`/`Dragging` 时按**可达段**逐段绘制——每段一个 `CALayer`，被浮窗或普通窗口盖住的段不进可达集，因此线不会被画在窗口上；`Idle` 时**不建任何图层**，也不进 `input_shape`，静止态整窗穿透。它原先住在 Underlay 面板（`BelowNormal`），迁出原因是接缝两端被旁窗的 resize 边缘抢走点击、且画在下面的线会被两侧窗口盖住（ADR-0045 §1）。Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。
 只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才**可见**；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。
 光标方向按**拖动轴**而非接缝轴取：`SplitOrientation::Horizontal`（两列并排）用 `HorizontalResize`（左右缩放，窄形），`Vertical`（两行堆叠）用 `VerticalResize`（上下缩放，扁形）。
 _避免_：Split Handle、分割把手、药丸（旧名与旧形态，都指那段 64pt 上限的把手）；Space Handle、global overlay（前者把所有权拆成第二个对象，后者抹掉所属 Space）
@@ -358,10 +358,12 @@ daemon 侧对单个 Slot Drag Handle 的可见性裁决者：持有 hover 状态
 _避免_：hover engine（显现节奏只是它的一半）、handle renderer（它不画像素，只裁决 placement）
 
 **Interaction Overlay（交互 overlay）**：
-每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的拖动轮廓与
-Slot Drag Handle；Split Divider 与背景带属于 BelowNormal 的 **Underlay panel**
-（ADR-0038；ADR-0043 修订：Slot Drag Handle 因系统性遮挡回 Overlay，Split Divider 继续留守，
-Split Divider 的显形由遮挡差集裁决，见 `.scratch/split-divider/spec.md`）。
+每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的拖动轮廓、
+Slot Drag Handle 与 Split Divider；背景带（focus band、最大化边框、`splitResize` 高亮）属于
+BelowNormal 的 **Underlay panel**（ADR-0038）。ADR-0043 把 Slot Drag Handle 因系统性遮挡迁回
+Overlay，ADR-0045 又因「旁窗 resize 边缘抢点击 + 线被两侧窗口盖住」把 Split Divider 一并迁上
+Overlay，并把豁免规则从单例点名改成三条判据；同一块 Overlay 上的可交互成员共用一个
+`input_shape`，装入的是各成员 `visible_rects` 的并集。
 窗口以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；布局变化只
 增删/移动 `CALayer`，拖动不创建窗口。全局暂停、tiling off 与 Stage Manager 暂停只清空 layer
 与输入形状，窗口保持 ordered-in；只有 Known Space 集合收缩或 daemon 停止才销毁。
@@ -369,11 +371,13 @@ Split Divider 的显形由遮挡差集裁决，见 `.scratch/split-divider/spec.
 
 **Input Shape（输入形状）**：
 一个交互 panel 的可交互区域，使用窗口局部、左上原点、points、`y` 向下的坐标。Underlay
-panel 的形状等于当前 Space 每个 **Split Divider Hot Zone** 矩形的静态并集；Interaction Overlay 的形状
-只在 Slot Drag Handle 显现时装入它的**可见差集**矩形集合，隐藏时为空（整窗穿透）。
+panel 不装形状，永久穿透（ADR-0045）；Interaction Overlay 的形状是**各显现中成员的并集**——
+Slot Drag Handle 显形时的**可见差集**，加上 `Hover`/`Dragging` 的分割线可达像素——无成员显现时
+为空（整窗穿透）。
 并集/差集之外的像素对 WindowServer 透明，点击落到下面的真实窗口；纯绘制层（拖动轮廓、
-最大化边框）永不进入。私有 `SLSSetWindowEventShape` 不可用时把手 fail closed（不显现、
-不装形状）。拖动期间形状保持 mouse down 时的冻结集（ADR-0029，ADR-0043 §4）。
+最大化边框）永不进入。私有 `SLSSetWindowEventShape` 不可用时所有成员 fail closed（不显现、
+不装形状、不绘制，因为一条不能接收点击的线仍然会盖住窗口）。拖动期间形状保持 mouse down 时的
+冻结集（ADR-0029，ADR-0043 §4，ADR-0045 §2）。
 
 **Resident Handle Window（常驻把手窗口）**：
 Split Divider 与 Slot Drag Handle 的历史生命周期模型，阶段 1 后由 **Interaction Overlay**

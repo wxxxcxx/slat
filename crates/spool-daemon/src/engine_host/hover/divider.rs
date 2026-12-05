@@ -171,11 +171,28 @@ impl SplitDividerPresenter {
             .map_or(SplitDividerState::Idle, |entry| entry.hover.state())
     }
 
+    /// The hot-zone pixels the current window stack leaves reachable for
+    /// `placement`, in the WindowServer's front-to-back order. Empty whenever
+    /// the stack is unreadable: a divider nobody could measure reveals
+    /// nothing and shapes nothing.
+    ///
+    /// This is the one place the difference is computed; the presenter stamps
+    /// it onto the placement before delivery (ADR-0045 §3), so the Overlay
+    /// paints exactly the pixels the daemon judged reachable.
+    pub(crate) fn visible_rects_for(&self, placement: &SplitHandlePlacement) -> Vec<Rect> {
+        if self.unreadable {
+            return Vec::new();
+        }
+        placement.visible_rects_against(&self.occluders)
+    }
+
     /// Whether `point` lands on a hot-zone pixel of `placement` the window stack
     /// leaves visible, i.e. whether the divider may take the resize cursor or
     /// accept a press. `false` whenever the stack is unreadable.
     pub(crate) fn reveals_at(&self, placement: &SplitHandlePlacement, point: Point) -> bool {
-        !self.unreadable && placement.reveals_at(point, &self.occluders)
+        self.visible_rects_for(placement)
+            .iter()
+            .any(|rect| rect.contains(point))
     }
 
     /// The drag began (`true`) or ended (`false`) on `placement`. A finished

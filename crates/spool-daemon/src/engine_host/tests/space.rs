@@ -343,6 +343,35 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
         &current_view(&host.spaces).spine_tree(),
         active.visible_frame,
     );
+    // The published set is the geometry *plus* the daemon's occlusion
+    // difference (ADR-0045 §3). The occlusion itself is a fact about the
+    // window stack, not about the display that owns the Space — but the
+    // *placement* it is computed against is the owner's, so a second display
+    // that computed the difference from its own frame would publish a
+    // different reachable set. Comparing the geometry alone would hide that,
+    // so the comparison keeps the state and the reachable rectangles too.
+    let geometry = |placements: &[spool_domain::SplitHandlePlacement]| {
+        placements
+            .iter()
+            .map(|placement| {
+                (
+                    placement.split_id,
+                    placement.left_child_index,
+                    placement.handle_rect,
+                    placement.parent_rect,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    // The occlusion difference the daemon stamps on top of the geometry: it is
+    // computed against the owning display's frame, so the full placement — not
+    // just the geometry — is what proves the wrong display did not compute it.
+    let reached = |placements: &[spool_domain::SplitHandlePlacement]| {
+        placements
+            .iter()
+            .map(|placement| (placement.state, placement.visible_rects.clone()))
+            .collect::<Vec<_>>()
+    };
     {
         // The record is read in its own scope: the press below publishes a
         // fresh set (the pressed divider presents `Dragging`) and the
@@ -353,15 +382,31 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
             .filter(|(space, _)| *space == SpaceId(1))
             .collect();
         assert!(
-            space_one.iter().all(|(_, set)| *set == expected),
+            space_one
+                .iter()
+                .all(|(_, set)| geometry(set) == geometry(&expected)),
             "the active display owns the Space, not the first listed display: {space_one:?}"
         );
-        let mut distinct = space_one.iter().map(|(_, set)| set).collect::<Vec<_>>();
+        let mut distinct = space_one
+            .iter()
+            .map(|(_, set)| geometry(set))
+            .collect::<Vec<_>>();
         distinct.dedup();
         assert_eq!(
             distinct.len(),
             1,
             "one Space must generate one geometry set: {space_one:?}"
+        );
+        let mut distinct_reach = space_one
+            .iter()
+            .map(|(_, set)| reached(set))
+            .collect::<Vec<_>>();
+        distinct_reach.dedup();
+        assert_eq!(
+            distinct_reach.len(),
+            1,
+            "one Space must generate one reachable set, whichever display owns it: \
+             {space_one:?}"
         );
     }
 

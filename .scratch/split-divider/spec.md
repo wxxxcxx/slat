@@ -1,6 +1,6 @@
 # Spool Split Divider 规格（调比分割线：全长覆盖、默认透明、hover 显形）
 
-> **Status:** `ready-for-agent`（Ticket 01 已落地在 `spool-domain`；Ticket 02/03 待做）
+> **Status:** `ready-for-agent`（Ticket 01 已落地在 `spool-domain`；Ticket 02/03 已落地，但载体在 Ticket 04 从 Underlay 迁到 Overlay，见 `docs/adr/0045-split-divider-moves-to-overlay-with-visible-shape.md`）
 
 ## 问题陈述
 
@@ -32,9 +32,18 @@
   能换光标、能接收点击；完全被遮挡时不显形、不变光标、点击穿透给上方窗口。
   只要还有一小段未遮挡，移入该段就能显形并拖动。
 
-层级**不动**：控件继续留在 **Underlay**（`BelowNormal(1)`），由真实窗口自然遮挡，
-不改 ADR-0038 的分层裁决，也不把它搬回 Floating Interaction Overlay
-（ADR-0043 §1 已裁定 Split Handle 留守 Underlay）。
+层级：**控件住在 Floating Overlay**（ADR-0045）。最初的裁定是「层级不动、控件留在
+Underlay（`BelowNormal(1)`）、由真实窗口自然遮挡」，实测推翻了它：
+
+1. **Underlay 在正常窗口之下，接缝两端归旁窗的 resize 边缘。** 8pt 热区的边缘部分正好落进
+   macOS 窗口边缘的抓取带，点击被那个窗口拿走——热区边缘系统性失守。
+2. **画在 Underlay 上的线被它分隔的两个窗口盖住。** 窗口贴边时线完全看不见，
+   「默认透明、hover 显形」的控件在显形时也看不见，显形就白花了。
+
+因此控件迁到 Overlay，并用 ADR-0043 验证过的两条约束压住「线在窗口之上」的代价：
+**显形才画**（`Idle` 不建图层）与**只对可达像素装 input shape**（形状是各成员
+`visible_rects` 的并集，静止时为空，整窗穿透）。被判据化的迁移条件、并集规则、
+逐段裁剪理由见 `docs/adr/0045-split-divider-moves-to-overlay-with-visible-shape.md`。
 
 ## 用户故事
 
@@ -64,12 +73,19 @@
    与 Slot Drag Handle 的显形裁决同源，避免两套遮挡语义。
 6. **旧的 `handle_thumb_*` 字段已经删除**（Ticket 02 完成）：`crates/spool-platform/src/underlay/plan.rs`
    的 `split_handle_pill_rect` 一并删除，线的矩形与状态全部来自 `SplitHandlePlacement`
-   （`handle_rect`、`seam_gap`、`state`）。本票（Ticket 03）只把 `state` 从几何默认的
+   （`handle_rect`、`seam_gap`、`state`）。Ticket 03 只把 `state` 从几何默认的
    `Idle` 覆写成 daemon 的 hover/drag 裁决，平台不再自己推导状态。
+   Ticket 04 之后 `crates/spool-platform/src/underlay/plan.rs` 只剩 `UnderlayPlan` 与
+   `panel_frame`（纯 band 并集），`HandlePlan` 与 `handle_z` 已删除；线几何在
+   `crates/spool-platform/src/overlay/divider.rs`。
 7. **光标方向按拖动轴取，不按接缝轴取**。`SplitOrientation::Horizontal` 表示沿宽度切分
    （两列并排），接缝是一条**竖线**，指针要左右移动，所以是 `HorizontalResize`（左右缩放，
    窄形）；`Vertical` 反之。票 #113 的教训是「光标跟拖动轴」而不是「跟接缝的朝向」，
    这条由 `the_cursor_follows_the_drag_axis_not_the_seam_axis` 锁定。
+8. **可达段逐段成一个图层**（Ticket 04，ADR-0045 §3）。`visible_rects` 与线几何求交得到的
+   每一段一个 `CALayer`，完全被遮挡时不建图层；不用 mask / `CAShapeLayer` 裁剪，
+   因为那会引入第二条几何写入路径，而 strip 方案让「画哪里」退化成「几个图层、每个多大」，
+   可被确定性测试直接断言。
 
 ## 名词
 
@@ -86,10 +102,14 @@
    并把默认透明 / hover 显形 / drag 高亮三态接上 `SplitDividerPresentationSpec`。
 3. **Ticket 03（`spool-daemon` 串联 + 门禁）**：daemon 侧 hover 轮询、遮挡后的光标与显形、
    drag 高亮串联，全量测试与构建门禁。
+4. **Ticket 04（载体迁移，ADR-0045）**：Split Divider 从 Underlay 迁到 Floating Overlay，
+   与 Slot Drag Handle 共用一块面板与一个并集 `input_shape`；Underlay 回归纯 backdrop band
+   并永久穿透；`SplitHandlePlacement.visible_rects` 承载差集结果；探针口径随载体改写。
 
 ## 不做
 
 - 不改 `crates/spool-platform` 的绘制与动画（Ticket 02）。
 - 不改 `crates/spool-daemon` 的 hover 串联（Ticket 03）。
-- 不把控件搬到 Overlay，不改 ADR-0038 / ADR-0043 §1 的分层裁决。
+- ~~不把控件搬到 Overlay~~：**Ticket 04 反转了这条**，理由与判据见 ADR-0045；
+  backdrop band 仍留在 Underlay，ADR-0038 §2 对它继续成立。
 - 不改 ADR-0044 的拖拽动画路径（拖动中仍然零窗口写、零替身写）。

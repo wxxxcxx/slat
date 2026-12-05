@@ -160,6 +160,25 @@ fn the_painted_line_is_thinner_than_a_wide_hot_zone() {
     );
 }
 
+/// ADR-0045: the visible difference is a daemon fact carried inside the
+/// placement, it is not re-derived by the carrier. Geometry production leaves
+/// `visible_rects` empty, so a freshly placed divider reveals nothing until
+/// the presenter stamps the difference.
+#[test]
+fn geometry_production_leaves_the_visible_difference_empty() {
+    let tree = split_tree();
+    let handles = split_handle_placements(&tree, Rect::new(0.0, 0.0, 1000.0, 800.0));
+    let divider = &handles[0];
+    assert!(
+        divider.visible_rects.is_empty(),
+        "a placement carries no occlusion difference before the daemon computes it"
+    );
+    assert!(
+        !divider.reveals_at(Point::new(500.0, 400.0)),
+        "an unstamped divider must reveal nothing: it has no reachable pixel"
+    );
+}
+
 #[test]
 fn only_unoccluded_pixels_reveal_the_divider() {
     let tree = split_tree();
@@ -168,16 +187,23 @@ fn only_unoccluded_pixels_reveal_the_divider() {
     // A window covering the top half of the hot zone leaves the bottom half
     // reachable.
     let covering_top = Rect::new(480.0, 0.0, 40.0, 400.0);
-    assert!(!divider.reveals_at(Point::new(500.0, 100.0), &[covering_top]));
-    assert!(divider.reveals_at(Point::new(500.0, 600.0), &[covering_top]));
+    let mut stamped = divider.clone();
+    stamped.visible_rects = stamped.visible_rects_against(&[covering_top]);
+    assert!(!stamped.reveals_at(Point::new(500.0, 100.0)));
+    assert!(stamped.reveals_at(Point::new(500.0, 600.0)));
     // A window covering the whole hot zone hides the divider entirely: it
     // must not reveal, must not take the cursor and must pass clicks
     // through.
     let covering_all = Rect::new(0.0, 0.0, 1000.0, 800.0);
-    assert!(divider.visible_rects(&[covering_all]).is_empty());
-    assert!(!divider.reveals_at(Point::new(500.0, 400.0), &[covering_all]));
+    assert!(divider.visible_rects_against(&[covering_all]).is_empty());
+    let mut covered = divider.clone();
+    covered.visible_rects = covered.visible_rects_against(&[covering_all]);
+    assert!(!covered.reveals_at(Point::new(500.0, 400.0)));
     // No occluder at all: every hot-zone pixel is reachable.
-    assert_eq!(divider.visible_rects(&[]), vec![divider.handle_rect]);
+    assert_eq!(
+        divider.visible_rects_against(&[]),
+        vec![divider.handle_rect]
+    );
 }
 
 #[test]
@@ -257,6 +283,7 @@ fn the_cursor_follows_the_drag_axis_not_the_seam_axis() {
             available_length: 1000.0,
             state: SplitDividerState::Idle,
             seam_gap: 12.0,
+            visible_rects: Vec::new(),
         }),
         PointerCursor::HorizontalResize,
         "a side-by-side split must show the left-right resize cursor"
@@ -271,6 +298,7 @@ fn the_cursor_follows_the_drag_axis_not_the_seam_axis() {
             available_length: 800.0,
             state: SplitDividerState::Idle,
             seam_gap: 12.0,
+            visible_rects: Vec::new(),
         }),
         PointerCursor::VerticalResize,
         "a stacked split must show the up-down resize cursor"

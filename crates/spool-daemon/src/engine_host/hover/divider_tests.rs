@@ -20,6 +20,7 @@ fn placement() -> SplitHandlePlacement {
         available_length: 1000.0,
         state: SplitDividerState::Idle,
         seam_gap: 12.0,
+        visible_rects: Vec::new(),
     }
 }
 

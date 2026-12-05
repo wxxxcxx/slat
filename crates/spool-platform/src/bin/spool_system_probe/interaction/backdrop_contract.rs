@@ -24,13 +24,8 @@ pub(super) fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
     // would take clicks and this contract would never hold on a host where the
     // private shape works. The handle-bearing presenter is covered by
     // `verify_underlay_contract`.
-    let mut underlay = spool_platform::SystemUnderlay::new_with_handles(
-        presentation,
-        InteractionPresentationSpec::default(),
-        false,
-        None,
-    )
-    .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag probe: {error}")))?;
+    let mut underlay = spool_platform::SystemUnderlay::new_with_handles(presentation, false, None)
+        .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag probe: {error}")))?;
     // A per-Space panel only orders in while its own Space is visible, and
     // that is what binds it to the Space; the probe must present for the Space
     // a display actually shows, not a synthetic ID.
@@ -140,6 +135,7 @@ pub(super) fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
                 overlay: None,
                 expected: ExpectedMembers::default(),
                 slot_handle_revealed: false,
+                split_divider_revealed: false,
             },
             proxies: &idle_proxies,
             presented: &idle_presented,
@@ -216,6 +212,7 @@ pub(super) fn verify_idle_layer_contract() -> Result<(), ProbeFailure> {
             overlay: Some(panel),
             expected: ExpectedMembers::default(),
             slot_handle_revealed: false,
+            split_divider_revealed: false,
         },
         proxies: &proxies,
         presented: &presented,

@@ -58,6 +58,7 @@ pub(crate) fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFa
     if case.is_some_and(ProbeCase::uses_underlay_contract) {
         verify_underlay_contract()?;
         verify_overlay_slot_contract()?;
+        verify_split_divider_contract()?;
     }
 
     let root = std::env::temp_dir().join(format!(

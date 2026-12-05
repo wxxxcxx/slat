@@ -1,11 +1,7 @@
-use super::divider::{line_rect, line_thickness, paint};
-use super::plan::{
-    HandlePlan, SplitHandleKey, UnderlayLayer, UnderlayPlan, handle_z, panel_frame,
-    panel_layer_rect,
-};
+use super::plan::{UnderlayLayer, UnderlayPlan, panel_frame, panel_layer_rect};
 use super::types::{UnderlayError, UnderlayLayerFacts, UnderlayPanelAttributes};
 use crate::cg;
-use crate::interaction_input::{self, InteractionContentView, ShapeState};
+use crate::interaction_input::{InteractionContentView, ShapeState};
 use crate::overlay::place_layer;
 use crate::presentation;
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
@@ -14,10 +10,9 @@ use objc2_app_kit::{
     NSWindowLevel, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::{CALayer, CATransaction};
+use objc2_quartz_core::CALayer;
 use spool_domain::{
-    BackdropState, BackdropStyle, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec,
-    Rect, SpaceId, SplitHandlePlacement, WindowId,
+    BackdropState, BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -26,16 +21,12 @@ pub(super) struct UnderlayPanel {
     pub(super) window: Retained<NSPanel>,
     content: Retained<InteractionContentView>,
     root: Retained<CALayer>,
-    /// Engine-space union of every drawn member (bands and handles).
+    /// Engine-space union of every drawn band.
     pub(super) frame: Rect,
+    /// Kept click-through for life (ADR-0045): the panel owns no interactive
+    /// member any more, because both handle kinds live on the Floating Overlay.
     pub(super) shape: Rc<ShapeState>,
-    handles_enabled: bool,
     pub(super) layers: BTreeMap<BackdropSurfaceKey, PanelLayer>,
-    splits: BTreeMap<SplitHandleKey, SplitHandlePlacement>,
-    pub(super) split_layers: BTreeMap<SplitHandleKey, Retained<CALayer>>,
-    /// The `zPosition` divider layers use, recomputed from the band count on
-    /// every apply so a vanished band can never leave a divider behind one.
-    base_handle_z: f64,
 }
 
 /// One drawn band. `effect_view` is set exactly for a material band; its layer
@@ -56,7 +47,6 @@ impl UnderlayPanel {
         frame: Rect,
         level: NSWindowLevel,
         behavior: NSWindowCollectionBehavior,
-        handles_enabled: bool,
     ) -> Result<Self, String> {
         let window = NSPanel::initWithContentRect_styleMask_backing_defer(
             NSPanel::alloc(marker),
@@ -67,9 +57,8 @@ impl UnderlayPanel {
         );
         window.setOpaque(false);
         window.setHasShadow(false);
-        // Stay mouse-transparent until `apply` has installed a matching shape.
-        // A window that accepts clicks before its shape is in place would eat
-        // every click over the panel frame.
+        // Click-through for life (ADR-0045): the panel owns only backdrop
+        // bands and the maximized border, so no pixel of it may take a click.
         window.setIgnoresMouseEvents(true);
         window.setBecomesKeyOnlyIfNeeded(true);
         window.setWorksWhenModal(true);
@@ -97,19 +86,11 @@ impl UnderlayPanel {
             root,
             frame,
             shape,
-            handles_enabled,
             layers: BTreeMap::new(),
-            splits: BTreeMap::new(),
-            split_layers: BTreeMap::new(),
-            base_handle_z: 0.0,
         })
     }
 
-    pub(super) fn attributes(
-        &self,
-        space: SpaceId,
-        handles_enabled: bool,
-    ) -> UnderlayPanelAttributes {
+    pub(super) fn attributes(&self, space: SpaceId) -> UnderlayPanelAttributes {
         let behavior = self.window.collectionBehavior();
         let window_number = self.window.windowNumber();
         let layers: Vec<UnderlayLayerFacts> = self
@@ -143,12 +124,15 @@ impl UnderlayPanel {
             layer_keys: self.layers.keys().copied().collect(),
             visible_layer_count: layers.iter().filter(|layer| !layer.hidden).count(),
             layers,
-            handle_layer_count: self.handle_layer_count(),
-            input_shape_rects: if handles_enabled {
-                self.shape.applied()
-            } else {
-                Vec::new()
-            },
+            // The Underlay owns no handle layer and no input shape any more
+            // (ADR-0045): both handle kinds moved to the Floating Overlay and
+            // this panel is permanently click-through. `handle_layer_count` is
+            // a literal zero because the type no longer has a handle member to
+            // count; the shape is read off the shared model so a regrown
+            // install would still reach the layer checks in
+            // `crates/spool-platform/src/layers/checks.rs`.
+            handle_layer_count: 0,
+            input_shape_rects: self.installed_shape_rects(),
             windowserver_is_onscreen: (window_number > 0)
                 .then(|| {
                     cg::window_by_id(WindowId(window_number as u32))
@@ -160,27 +144,16 @@ impl UnderlayPanel {
         }
     }
 
-    pub(super) fn handle_layer_count(&self) -> usize {
-        self.split_layers.len()
-    }
-
-    /// Apply the desired band and handle state: drop vanished keys, reuse the
-    /// layer of every key that persists, create only genuinely new keys, then
-    /// resize the panel and install the shape.
-    pub(super) fn apply(
-        &mut self,
-        plan: &UnderlayPlan,
-        handles: &HandlePlan,
-        presentation: InteractionPresentationSpec,
-        handles_enabled: bool,
-    ) -> Result<(), UnderlayError> {
-        self.handles_enabled = handles_enabled;
+    /// Apply the desired band state: drop vanished keys, reuse the layer of
+    /// every key that persists, create only genuinely new keys, then resize the
+    /// panel.
+    ///
+    /// The panel never installs an input shape and never stops ignoring mouse
+    /// events: after ADR-0045 it owns no interactive member at all, so a click
+    /// on a band still reaches the window underneath.
+    pub(super) fn apply(&mut self, plan: &UnderlayPlan) -> Result<(), UnderlayError> {
         self.apply_bands(plan)?;
-        // Handle layers sit above every band layer. Band layers use their index
-        // as `zPosition`, so the handle offset is added to the band count.
-        self.base_handle_z = handle_z(self.layers.len(), presentation.handle_layer_z);
-        self.apply_handles(handles)?;
-        let Some(frame) = panel_frame(plan, handles) else {
+        let Some(frame) = panel_frame(plan) else {
             return Err(UnderlayError::Layer(
                 "an underlay panel needs at least one member".into(),
             ));
@@ -190,18 +163,6 @@ impl UnderlayPanel {
         }
         for layer in self.layers.values_mut() {
             Self::place(layer, self.frame);
-        }
-        self.place_handles(presentation);
-        if self.handles_enabled {
-            self.style_handles(presentation);
-            self.shape
-                .update(self.frame, handles.input_rects())
-                .map_err(UnderlayError::Shape)?;
-            // Only now may the panel accept clicks: the installed shape is
-            // the sole thing keeping non-handle pixels click-through.
-            self.window.setIgnoresMouseEvents(false);
-        } else {
-            self.window.setIgnoresMouseEvents(true);
         }
         Ok(())
     }
@@ -241,120 +202,21 @@ impl UnderlayPanel {
         Ok(())
     }
 
-    fn apply_handles(&mut self, handles: &HandlePlan) -> Result<(), UnderlayError> {
-        let z = self.base_handle_z;
-        // Split Handles: same reuse rules as bands, keyed by the boundary. The
-        // Slot Drag Handle is not a member here: it lives in the Floating
-        // Overlay with its hover-gated input shape (ADR-0043, ticket 02).
-        let active: BTreeMap<SplitHandleKey, SplitHandlePlacement> = if self.handles_enabled {
-            handles
-                .splits()
-                .map(|placement| {
-                    (
-                        SplitHandleKey {
-                            split_id: placement.split_id,
-                            left_child_index: placement.left_child_index,
-                        },
-                        placement.clone(),
-                    )
-                })
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
-        let removed: Vec<_> = self
-            .split_layers
-            .keys()
-            .filter(|key| !active.contains_key(key))
-            .copied()
-            .collect();
-        for key in removed {
-            if let Some(layer) = self.split_layers.remove(&key) {
-                layer.removeFromSuperlayer();
-            }
-        }
-        for key in active.keys() {
-            if !self.split_layers.contains_key(key) {
-                let layer = interaction_input::divider_line_layer(z);
-                self.root.addSublayer(&layer);
-                self.split_layers.insert(*key, layer);
-            }
-        }
-        for layer in self.split_layers.values() {
-            layer.setZPosition(z);
-            layer.setHidden(false);
-        }
-        self.splits = active;
-        Ok(())
-    }
-
-    /// Paint the three states from the spec and the divider's own state. An
-    /// `Idle` divider keeps its layer resident with `opacity == 0` instead of
-    /// being ordered out, so a Space switch never rebuilds the divider set
-    /// (ADR-0028). No implicit fade competes with the hover machine's timing.
-    fn style_handles(&self, presentation: InteractionPresentationSpec) {
-        let divider = presentation.split_divider;
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-        for (key, placement) in &self.splits {
-            let Some(layer) = self.split_layers.get(key) else {
-                continue;
-            };
-            let drawn = paint(placement.state, divider);
-            layer.setBackgroundColor(Some(
-                &presentation::color(divider.color)
-                    .colorWithAlphaComponent(drawn.alpha)
-                    .CGColor(),
-            ));
-            // A line reads as a rounded seam: the round cap is half its width.
-            layer.setCornerRadius(line_thickness(placement, divider) / 2.0);
-            layer.setOpacity(if drawn.visible { 1.0 } else { 0.0 });
-        }
-        CATransaction::commit();
-    }
-
-    fn place_handles(&self, presentation: InteractionPresentationSpec) {
-        if !self.handles_enabled {
-            return;
-        }
-        let divider = presentation.split_divider;
-        for (key, placement) in &self.splits {
-            if let Some(layer) = self.split_layers.get(key) {
-                place_layer(layer, self.layer_frame(line_rect(placement, divider)));
-            }
-        }
-    }
-
-    fn layer_frame(&self, engine_rect: Rect) -> NSRect {
-        let rect = panel_layer_rect(engine_rect, self.frame);
-        NSRect::new(
-            NSPoint::new(rect.origin.x, rect.origin.y),
-            NSSize::new(rect.size.width, rect.size.height),
-        )
-    }
-
     /// Drop every layer and clear the shape, keeping the window resident.
     pub(crate) fn clear(&mut self) {
         for (_, layer) in std::mem::take(&mut self.layers) {
             self.remove_layer(layer);
         }
-        for (_, layer) in std::mem::take(&mut self.split_layers) {
-            layer.removeFromSuperlayer();
-        }
-        self.splits.clear();
-        if self.handles_enabled {
-            let _ = self.shape.set_handles(Vec::new());
-        }
+        let _ = self.shape.set_handles(Vec::new());
     }
 
-    /// Input is unavailable: stop drawing handles and let every click through.
-    pub(super) fn disable_handles(&mut self) {
-        self.handles_enabled = false;
-        for (_, layer) in std::mem::take(&mut self.split_layers) {
-            layer.removeFromSuperlayer();
-        }
-        self.splits.clear();
-        self.window.setIgnoresMouseEvents(true);
+    /// What this panel's own shape model currently holds installed.
+    ///
+    /// Reported rather than asserted empty (ADR-0045 §6): the panel installs
+    /// nothing today, so the honest number is the model's, and the layer check
+    /// fires the moment a member regrows a shape here.
+    fn installed_shape_rects(&self) -> Vec<Rect> {
+        self.shape.applied()
     }
 
     pub(super) fn focus_layer(&self) -> Option<&PanelLayer> {
