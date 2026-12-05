@@ -1,6 +1,7 @@
+use super::divider::{line_rect, line_thickness, paint};
 use super::plan::{
     HandlePlan, SplitHandleKey, UnderlayLayer, UnderlayPlan, handle_z, panel_frame,
-    panel_layer_rect, split_handle_pill_rect,
+    panel_layer_rect,
 };
 use super::types::{UnderlayError, UnderlayLayerFacts, UnderlayPanelAttributes};
 use crate::cg;
@@ -13,10 +14,10 @@ use objc2_app_kit::{
     NSWindowLevel, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::CALayer;
+use objc2_quartz_core::{CALayer, CATransaction};
 use spool_domain::{
     BackdropState, BackdropStyle, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec,
-    PresentationColor, Rect, SpaceId, SplitHandlePlacement, WindowId,
+    Rect, SpaceId, SplitHandlePlacement, WindowId,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -32,6 +33,9 @@ pub(super) struct UnderlayPanel {
     pub(super) layers: BTreeMap<BackdropSurfaceKey, PanelLayer>,
     splits: BTreeMap<SplitHandleKey, SplitHandlePlacement>,
     pub(super) split_layers: BTreeMap<SplitHandleKey, Retained<CALayer>>,
+    /// The `zPosition` divider layers use, recomputed from the band count on
+    /// every apply so a vanished band can never leave a divider behind one.
+    base_handle_z: f64,
 }
 
 /// One drawn band. `effect_view` is set exactly for a material band; its layer
@@ -97,6 +101,7 @@ impl UnderlayPanel {
             layers: BTreeMap::new(),
             splits: BTreeMap::new(),
             split_layers: BTreeMap::new(),
+            base_handle_z: 0.0,
         })
     }
 
@@ -171,7 +176,10 @@ impl UnderlayPanel {
     ) -> Result<(), UnderlayError> {
         self.handles_enabled = handles_enabled;
         self.apply_bands(plan)?;
-        self.apply_handles(handles, presentation)?;
+        // Handle layers sit above every band layer. Band layers use their index
+        // as `zPosition`, so the handle offset is added to the band count.
+        self.base_handle_z = handle_z(self.layers.len(), presentation.handle_layer_z);
+        self.apply_handles(handles)?;
         let Some(frame) = panel_frame(plan, handles) else {
             return Err(UnderlayError::Layer(
                 "an underlay panel needs at least one member".into(),
@@ -185,6 +193,7 @@ impl UnderlayPanel {
         }
         self.place_handles(presentation);
         if self.handles_enabled {
+            self.style_handles(presentation);
             self.shape
                 .update(self.frame, handles.input_rects())
                 .map_err(UnderlayError::Shape)?;
@@ -232,13 +241,8 @@ impl UnderlayPanel {
         Ok(())
     }
 
-    fn apply_handles(
-        &mut self,
-        handles: &HandlePlan,
-        presentation: InteractionPresentationSpec,
-    ) -> Result<(), UnderlayError> {
-        let z = handle_z(self.layers.len(), presentation.handle_layer_z);
-
+    fn apply_handles(&mut self, handles: &HandlePlan) -> Result<(), UnderlayError> {
+        let z = self.base_handle_z;
         // Split Handles: same reuse rules as bands, keyed by the boundary. The
         // Slot Drag Handle is not a member here: it lives in the Floating
         // Overlay with its hover-gated input shape (ADR-0043, ticket 02).
@@ -271,12 +275,7 @@ impl UnderlayPanel {
         }
         for key in active.keys() {
             if !self.split_layers.contains_key(key) {
-                let layer = interaction_input::handle_pill_layer(
-                    PresentationColor::Label,
-                    presentation.handle_thumb_alpha,
-                    presentation.handle_corner_radius,
-                    z,
-                );
+                let layer = interaction_input::divider_line_layer(z);
                 self.root.addSublayer(&layer);
                 self.split_layers.insert(*key, layer);
             }
@@ -289,16 +288,39 @@ impl UnderlayPanel {
         Ok(())
     }
 
+    /// Paint the three states from the spec and the divider's own state. An
+    /// `Idle` divider keeps its layer resident with `opacity == 0` instead of
+    /// being ordered out, so a Space switch never rebuilds the divider set
+    /// (ADR-0028). No implicit fade competes with the hover machine's timing.
+    fn style_handles(&self, presentation: InteractionPresentationSpec) {
+        let divider = presentation.split_divider;
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        for (key, placement) in &self.splits {
+            let Some(layer) = self.split_layers.get(key) else {
+                continue;
+            };
+            let drawn = paint(placement.state, divider);
+            layer.setBackgroundColor(Some(
+                &presentation::color(divider.color)
+                    .colorWithAlphaComponent(drawn.alpha)
+                    .CGColor(),
+            ));
+            // A line reads as a rounded seam: the round cap is half its width.
+            layer.setCornerRadius(line_thickness(placement, divider) / 2.0);
+            layer.setOpacity(if drawn.visible { 1.0 } else { 0.0 });
+        }
+        CATransaction::commit();
+    }
+
     fn place_handles(&self, presentation: InteractionPresentationSpec) {
         if !self.handles_enabled {
             return;
         }
+        let divider = presentation.split_divider;
         for (key, placement) in &self.splits {
             if let Some(layer) = self.split_layers.get(key) {
-                place_layer(
-                    layer,
-                    self.layer_frame(split_handle_pill_rect(placement, presentation)),
-                );
+                place_layer(layer, self.layer_frame(line_rect(placement, divider)));
             }
         }
     }

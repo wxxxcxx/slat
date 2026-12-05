@@ -19,27 +19,14 @@ use std::ffi::c_void;
 use std::rc::Rc;
 
 use objc2_quartz_core::CALayer;
-use spool_domain::PresentationColor;
 
 use super::input_shape::{self, ShapeModel};
 
-/// The interactive handle pill layer both carriers draw (the Underlay's Split
-/// Handles and the Overlay's Slot Drag Handle), styled from the presentation
-/// spec. Ticket 03 replaces the Slot Drag Handle's pill with the six-dot grip;
-/// the constants stay single-sourced in `spool-domain::presentation`.
-pub(crate) fn handle_pill_layer(
-    color: PresentationColor,
-    alpha: f64,
-    corner_radius: f64,
-    z: f64,
-) -> objc2::rc::Retained<CALayer> {
+/// The layer one Split Divider paints. Geometry, corner radius and colour are
+/// written by the Underlay panel from the presentation spec on every apply, so
+/// this helper only builds the empty, mask-bounded layer and seeds its order.
+pub(crate) fn divider_line_layer(z: f64) -> Retained<CALayer> {
     let layer = CALayer::new();
-    layer.setBackgroundColor(Some(
-        &super::presentation::color(color)
-            .colorWithAlphaComponent(alpha)
-            .CGColor(),
-    ));
-    layer.setCornerRadius(corner_radius);
     layer.setMasksToBounds(true);
     layer.setZPosition(z);
     layer

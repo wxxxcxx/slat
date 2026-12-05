@@ -1,10 +1,8 @@
-use super::plan::{
-    HandlePlan, UnderlayPlan, handle_z, panel_frame, panel_layer_rect, split_handle_pill_rect,
-    union,
-};
+use super::plan::{HandlePlan, UnderlayPlan, handle_z, panel_frame, panel_layer_rect, union};
 use spool_domain::{
     BackdropColor, BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey,
-    InteractionPresentationSpec, NodeId, Rect, SplitHandlePlacement, SplitOrientation, WindowId,
+    InteractionPresentationSpec, NodeId, Rect, SplitDividerPresentationSpec, SplitDividerState,
+    SplitHandlePlacement, SplitOrientation, WindowId,
 };
 
 fn surface(key: BackdropSurfaceKey, state: BackdropState, rect: Rect) -> BackdropSurface {
@@ -32,6 +30,7 @@ fn placement(orientation: SplitOrientation, handle: Rect) -> SplitHandlePlacemen
         handle_rect: handle,
         parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
         available_length: 1000.0,
+        state: SplitDividerState::Idle,
     }
 }
 
@@ -360,6 +359,46 @@ fn no_split_handles_produce_no_input_rectangles() {
     assert_eq!(clears.input_rects(), Vec::new());
 }
 
+/// Ticket 02: the painted line is thinner than the hot zone, but the input
+/// shape keeps the whole hot zone — shrinking it to the line would make most of
+/// the seam unreachable.
+#[test]
+fn the_input_shape_keeps_the_whole_hot_zone_not_the_thin_line() {
+    let spec = SplitDividerPresentationSpec::default();
+    let seam = placement(
+        SplitOrientation::Horizontal,
+        Rect::new(494.0, 0.0, 12.0, 800.0),
+    );
+    let mut handles = HandlePlan::default();
+    handles.replace_splits(std::slice::from_ref(&seam));
+    assert_eq!(handles.input_rects(), vec![seam.handle_rect]);
+    assert_ne!(
+        handles.input_rects(),
+        vec![super::divider::line_rect(&seam, spec)],
+        "the shape must not shrink to the painted line"
+    );
+}
+
+/// Two boundaries in one Space keep two members, one layer each.
+#[test]
+fn two_boundaries_keep_two_handle_members() {
+    let mut second = placement(
+        SplitOrientation::Vertical,
+        Rect::new(20.0, 396.0, 960.0, 12.0),
+    );
+    second.split_id = NodeId(4);
+    let mut handles = HandlePlan::default();
+    handles.replace_splits(&[
+        placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 0.0, 12.0, 800.0),
+        ),
+        second,
+    ]);
+    assert_eq!(handles.splits().count(), 2);
+    assert_eq!(handles.input_rects().len(), 2);
+}
+
 #[test]
 fn an_unchanged_split_set_reuses_every_layer() {
     let mut handles = HandlePlan::default();
@@ -415,44 +454,4 @@ fn handle_layers_sit_above_every_band_layer() {
             "{band_count} bands"
         );
     }
-}
-
-#[test]
-fn the_pill_keeps_the_previous_per_window_geometry() {
-    let presentation = InteractionPresentationSpec::default();
-    // Vertical boundary: the pill is centred on the handle thickness and
-    // its length is half of the 64pt cap.
-    assert_eq!(
-        split_handle_pill_rect(
-            &placement(
-                SplitOrientation::Horizontal,
-                Rect::new(496.0, 368.0, 8.0, 400.0)
-            ),
-            presentation
-        ),
-        Rect::new(496.0, 552.0, 8.0, 32.0)
-    );
-    // Horizontal boundary: the historical x uses the capped 64pt length,
-    // not the scaled 32pt thumb.
-    assert_eq!(
-        split_handle_pill_rect(
-            &placement(
-                SplitOrientation::Vertical,
-                Rect::new(468.0, 396.0, 400.0, 8.0)
-            ),
-            presentation
-        ),
-        Rect::new(636.0, 396.0, 32.0, 8.0)
-    );
-    // A short boundary is limited by its own length, not the cap.
-    assert_eq!(
-        split_handle_pill_rect(
-            &placement(
-                SplitOrientation::Horizontal,
-                Rect::new(100.0, 100.0, 8.0, 40.0)
-            ),
-            presentation
-        ),
-        Rect::new(100.0, 110.0, 8.0, 20.0)
-    );
 }

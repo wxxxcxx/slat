@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, NodeId, Point, Rect, SpaceId,
-    SplitOrientation,
+    SplitDividerState, SplitOrientation,
 };
 
 fn split_tree() -> ContainerTree {
@@ -237,6 +237,7 @@ fn the_cursor_follows_the_drag_axis_not_the_seam_axis() {
             handle_rect: Rect::new(494.0, 0.0, 12.0, 800.0),
             parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
             available_length: 1000.0,
+            state: SplitDividerState::Idle,
         }),
         PointerCursor::HorizontalResize,
         "a side-by-side split must show the left-right resize cursor"
@@ -249,6 +250,7 @@ fn the_cursor_follows_the_drag_axis_not_the_seam_axis() {
             handle_rect: Rect::new(0.0, 394.0, 1000.0, 12.0),
             parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
             available_length: 800.0,
+            state: SplitDividerState::Idle,
         }),
         PointerCursor::VerticalResize,
         "a stacked split must show the up-down resize cursor"

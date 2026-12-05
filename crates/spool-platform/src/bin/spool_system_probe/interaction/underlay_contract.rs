@@ -68,6 +68,7 @@ pub(crate) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         handle_rect: split_handle,
         parent_rect: display.visible_frame,
         available_length: display.visible_frame.size.width,
+        state: spool_domain::SplitDividerState::Idle,
     };
     // Bands and handles travel through the same panel; a band that covers the
     // handles keeps the panel frame large enough to draw them.
@@ -218,6 +219,7 @@ pub(crate) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         handle_rect: outside_handle,
         parent_rect: display.visible_frame,
         available_length: display.visible_frame.size.width,
+        state: spool_domain::SplitDividerState::Idle,
     };
     underlay
         .update_split_handles_for_space(space, &[split_placement.clone(), outside_split.clone()]);

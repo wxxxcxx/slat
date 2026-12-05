@@ -124,16 +124,12 @@ pub struct InteractionPresentationSpec {
     /// Layer order inside the overlay: the grip sits above pure-drawing outlines.
     pub handle_layer_z: f64,
     pub decoration_layer_z: f64,
-    pub handle_corner_radius: f64,
-    pub handle_thumb_thickness: f64,
-    pub handle_thumb_max_length: f64,
-    pub handle_thumb_fraction: f64,
-    pub handle_thumb_alpha: f64,
     pub collection_behavior: PresentationCollectionBehavior,
     pub slot_drag_handle: SlotDragHandlePresentationSpec,
-    /// The Split Divider's look and reveal proportions. Replaces the historical
-    /// 64pt thumb, which `handle_thumb_*` still sizes for the platform's
-    /// unchanged pill geometry (Ticket 02 owns the visual switch).
+    /// The Split Divider's look and reveal proportions. It replaced the
+    /// historical 64pt `handle_thumb_*` pill entirely (Split Divider ticket 02):
+    /// the painted line's length, width, colour and three-state alpha all come
+    /// from here, so no other field describes the divider.
     pub split_divider: SplitDividerPresentationSpec,
 }
 
@@ -143,11 +139,6 @@ impl Default for InteractionPresentationSpec {
             handle_window_level: PresentationWindowLevel::Floating,
             handle_layer_z: 1.0,
             decoration_layer_z: 0.0,
-            handle_corner_radius: 2.0,
-            handle_thumb_thickness: 8.0,
-            handle_thumb_max_length: 64.0,
-            handle_thumb_fraction: 0.5,
-            handle_thumb_alpha: 0.6,
             collection_behavior: PresentationCollectionBehavior {
                 transient: true,
                 // space-handles/spec.md: Split Handle windows must not enter

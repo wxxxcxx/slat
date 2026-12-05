@@ -1,6 +1,6 @@
 use spool_domain::{
-    BackdropPresentationSpec, BackdropStyle, BackdropSurface, BackdropSurfaceKey,
-    InteractionPresentationSpec, NodeId, Rect, SplitHandlePlacement, SplitOrientation,
+    BackdropPresentationSpec, BackdropStyle, BackdropSurface, BackdropSurfaceKey, NodeId, Rect,
+    SplitHandlePlacement,
 };
 use std::collections::BTreeMap;
 
@@ -187,36 +187,4 @@ pub(crate) fn panel_layer_rect(rect: Rect, panel: Rect) -> Rect {
         rect.size.width,
         rect.size.height,
     )
-}
-
-/// The thumb geometry the per-handle windows used before the overlay. The
-/// vertical-boundary branch keeps its historical centering: it positions the
-/// pill using the capped length, not the scaled one.
-pub(crate) fn split_handle_pill_rect(
-    placement: &SplitHandlePlacement,
-    presentation: InteractionPresentationSpec,
-) -> Rect {
-    let handle = placement.handle_rect;
-    let thickness = presentation.handle_thumb_thickness;
-    match placement.orientation {
-        SplitOrientation::Horizontal => {
-            let length = handle.size.height.min(presentation.handle_thumb_max_length)
-                * presentation.handle_thumb_fraction;
-            Rect::new(
-                handle.origin.x + (handle.size.width - thickness) / 2.0,
-                handle.origin.y + (handle.size.height - length) / 2.0,
-                thickness,
-                length,
-            )
-        }
-        SplitOrientation::Vertical => {
-            let capped = handle.size.width.min(presentation.handle_thumb_max_length);
-            Rect::new(
-                handle.origin.x + (handle.size.width - capped) / 2.0,
-                handle.origin.y + (handle.size.height - thickness) / 2.0,
-                capped * presentation.handle_thumb_fraction,
-                thickness,
-            )
-        }
-    }
 }

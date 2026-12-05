@@ -98,6 +98,10 @@ pub struct SplitHandlePlacement {
     /// The extent the drag normalises against: the parent's width for a
     /// `Horizontal` split, its height for a `Vertical` one.
     pub available_length: f64,
+    /// How the painted line presents right now. Geometry production leaves it
+    /// [`SplitDividerState::Idle`]; the daemon's hover verdict overwrites it
+    /// before delivery, so the platform never re-derives the state itself.
+    pub state: SplitDividerState,
 }
 
 impl SplitHandlePlacement {
@@ -221,6 +225,7 @@ fn collect(
                     SplitOrientation::Horizontal => parent_rect.size.width.max(0.0),
                     SplitOrientation::Vertical => parent_rect.size.height.max(0.0),
                 },
+                state: SplitDividerState::Idle,
             });
         }
     }

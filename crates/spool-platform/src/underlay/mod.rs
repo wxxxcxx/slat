@@ -29,6 +29,7 @@
 //! is visible, with a deferred read that destroys a panel found on another
 //! Space instead of reusing it.
 
+mod divider;
 mod lifecycle;
 mod panel;
 mod plan;

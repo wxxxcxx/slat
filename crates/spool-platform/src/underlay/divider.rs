@@ -1,0 +1,203 @@
+//! What one Split Divider paints, as pure geometry.
+//!
+//! The Underlay draws the Split Divider (调比分割线) as a full-seam line, not as
+//! the historical centred 32pt pill: the line spans the whole hot zone along the
+//! seam and is narrowed across it to `min(gap.max(4), 8)` (Ticket 02,
+//! `.scratch/split-divider/spec.md`). Everything here is arithmetic on
+//! `spool-domain` rectangles and the presentation spec, so the rules are
+//! testable without AppKit; [`super::panel`] only applies the results to
+//! `CALayer`s.
+
+use spool_domain::{
+    Rect, SplitDividerPresentationSpec, SplitDividerState, SplitHandlePlacement, SplitOrientation,
+    divider_line_thickness, divider_rect,
+};
+
+/// The hot-zone thickness across the seam: a placement's `handle_rect` is the
+/// band `max(gap, 8pt)` wide, so its short side is that band.
+pub(super) fn hot_thickness(placement: &SplitHandlePlacement) -> f64 {
+    let handle = placement.handle_rect;
+    match placement.orientation {
+        SplitOrientation::Horizontal => handle.size.width,
+        SplitOrientation::Vertical => handle.size.height,
+    }
+}
+
+/// The painted line thickness for one divider. The domain owns the number; this
+/// only feeds it the divider's own hot-zone thickness.
+pub(super) fn line_thickness(
+    placement: &SplitHandlePlacement,
+    spec: SplitDividerPresentationSpec,
+) -> f64 {
+    divider_line_thickness(hot_thickness(placement), spec)
+}
+
+/// The line one divider paints: the full seam length of its hot zone, narrowed
+/// across the seam and centred on it.
+pub(super) fn line_rect(
+    placement: &SplitHandlePlacement,
+    spec: SplitDividerPresentationSpec,
+) -> Rect {
+    let handle = placement.handle_rect;
+    let thickness = line_thickness(placement, spec);
+    match placement.orientation {
+        SplitOrientation::Horizontal => divider_rect(
+            SplitOrientation::Horizontal,
+            handle.origin.y,
+            handle.origin.y + handle.size.height,
+            handle.origin.x + handle.size.width / 2.0,
+            thickness,
+        ),
+        SplitOrientation::Vertical => divider_rect(
+            SplitOrientation::Vertical,
+            handle.origin.x,
+            handle.origin.x + handle.size.width,
+            handle.origin.y + handle.size.height / 2.0,
+            thickness,
+        ),
+    }
+}
+
+/// The paint of one divider: the alpha its state asks for, and whether the
+/// layer shows at all. An `Idle` divider stays resident with `opacity == 0`
+/// instead of being ordered out, so a Space switch never rebuilds the set
+/// (ADR-0028); only `visible` decides the layer opacity.
+pub(super) fn paint(state: SplitDividerState, spec: SplitDividerPresentationSpec) -> DividerPaint {
+    DividerPaint {
+        alpha: state.alpha(spec),
+        visible: state.is_visible(),
+    }
+}
+
+/// The resolved look of one divider layer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct DividerPaint {
+    pub(super) alpha: f64,
+    pub(super) visible: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DividerPaint, line_rect, line_thickness};
+    use spool_domain::{NodeId, Rect, SplitDividerPresentationSpec, SplitOrientation};
+    use spool_domain::{SplitDividerState, SplitHandlePlacement};
+
+    fn placement(orientation: SplitOrientation, handle: Rect) -> SplitHandlePlacement {
+        SplitHandlePlacement {
+            split_id: NodeId(3),
+            left_child_index: 0,
+            orientation,
+            handle_rect: handle,
+            parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            available_length: 1000.0,
+            state: SplitDividerState::Idle,
+        }
+    }
+
+    /// Ticket 02: the layer covers the whole seam. A vertical seam keeps the
+    /// full 800pt height of its hot zone and paints only the 8pt line.
+    #[test]
+    fn a_vertical_seam_paints_the_whole_height_and_only_the_line_width() {
+        let spec = SplitDividerPresentationSpec::default();
+        let seam = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 0.0, 12.0, 800.0),
+        );
+        assert_eq!(line_thickness(&seam, spec), 8.0);
+        assert_eq!(line_rect(&seam, spec), Rect::new(496.0, 0.0, 8.0, 800.0));
+    }
+
+    /// The horizontal mirror: full 960pt width, 8pt tall.
+    #[test]
+    fn a_horizontal_seam_paints_the_whole_width_and_only_the_line_height() {
+        let spec = SplitDividerPresentationSpec::default();
+        let seam = placement(
+            SplitOrientation::Vertical,
+            Rect::new(20.0, 396.0, 960.0, 12.0),
+        );
+        assert_eq!(line_rect(&seam, spec), Rect::new(20.0, 398.0, 960.0, 8.0));
+    }
+
+    /// The line is never thinner than the spec's 4pt floor nor wider than its
+    /// 8pt cap, and it stays centred on the seam either way. A 12pt hot zone
+    /// (the default Container Padding) paints the 8pt cap.
+    #[test]
+    fn the_line_is_clamped_to_the_spec_floor_and_cap() {
+        let spec = SplitDividerPresentationSpec::default();
+        let tight = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(10.0, 0.0, 2.0, 300.0),
+        );
+        assert_eq!(line_thickness(&tight, spec), 4.0);
+        assert_eq!(line_rect(&tight, spec), Rect::new(9.0, 0.0, 4.0, 300.0));
+        let wide = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(0.0, 0.0, 40.0, 300.0),
+        );
+        assert_eq!(line_thickness(&wide, spec), 8.0);
+        assert_eq!(line_rect(&wide, spec), Rect::new(16.0, 0.0, 8.0, 300.0));
+    }
+
+    /// Idle paints alpha 0 but stays resident; Hover and Dragging paint their
+    /// own alpha. This is the tri-state contract the daemon's verdict feeds.
+    #[test]
+    fn idle_stays_resident_and_the_three_states_paint_their_own_alpha() {
+        let spec = SplitDividerPresentationSpec::default();
+        assert_eq!(
+            super::paint(SplitDividerState::Idle, spec),
+            DividerPaint {
+                alpha: 0.0,
+                visible: false
+            }
+        );
+        assert_eq!(
+            super::paint(SplitDividerState::Hover, spec),
+            DividerPaint {
+                alpha: 0.6,
+                visible: true
+            }
+        );
+        assert_eq!(
+            super::paint(SplitDividerState::Dragging, spec),
+            DividerPaint {
+                alpha: 0.9,
+                visible: true
+            }
+        );
+    }
+
+    /// The state changes the paint, never the geometry.
+    #[test]
+    fn the_state_never_moves_or_resizes_the_line() {
+        let spec = SplitDividerPresentationSpec::default();
+        let handle = Rect::new(494.0, 0.0, 12.0, 800.0);
+        let mut placement = placement(SplitOrientation::Horizontal, handle);
+        let idle = line_rect(&placement, spec);
+        for state in [
+            SplitDividerState::Hover,
+            SplitDividerState::Dragging,
+            SplitDividerState::Idle,
+        ] {
+            placement.state = state;
+            assert_eq!(line_rect(&placement, spec), idle, "{state:?}");
+        }
+    }
+
+    /// Two dividers keep their own boundaries: the geometry is per placement,
+    /// so a Space with two seams paints two distinct lines.
+    #[test]
+    fn two_placements_paint_two_distinct_lines() {
+        let spec = SplitDividerPresentationSpec::default();
+        let first = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 0.0, 12.0, 800.0),
+        );
+        let mut second = placement(
+            SplitOrientation::Vertical,
+            Rect::new(20.0, 396.0, 960.0, 12.0),
+        );
+        second.split_id = NodeId(4);
+        assert_eq!(line_rect(&first, spec), Rect::new(496.0, 0.0, 8.0, 800.0));
+        assert_eq!(line_rect(&second, spec), Rect::new(20.0, 398.0, 960.0, 8.0));
+    }
+}
