@@ -1,7 +1,9 @@
 //! The Slot Drag Handle's six-dot grip (ADR-0043 §3, ticket 03).
 //!
-//! The grip is the only visible drawing the Slot Drag Handle owns: a 2×3
-//! grid of dots centered inside the invisible hit rectangle. The hit rect
+//! The grip is the only visible drawing the Slot Drag Handle owns: a 3×2
+//! grid of dots centered inside the invisible hit rectangle (a wide, flat bar
+//! riding the gap above a Slot's top edge —
+//! `.scratch/slot-drag-handle-top-center/spec.md`). The hit rect
 //! itself drives the hover diff, the input shape and the drag hit test and
 //! is never painted. The three interaction states are color targets on this
 //! one layer tree — no state machine lives here: `rest` until the daemon's
@@ -155,9 +157,11 @@ mod tests {
         assert_eq!(spec.pressed_color, PresentationColor::Accent);
     }
 
-    /// The 2×3 grid is centered in the 20×20 hit rect with the declared
-    /// spacing: columns at x 8/12, rows at y 6/10/14 in top-left visual
-    /// coordinates, every inset at least `grip_padding`.
+    /// The 3×2 grid is centered in the 36×10 hit rect with the declared
+    /// spacing: columns at x 14/18/22, rows at y 4/8 in top-left visual
+    /// coordinates. The columns keep the declared `grip_padding`; the rows
+    /// are tighter than that because 10pt of height cannot hold 2 × 3pt dots
+    /// 4pt apart plus 3pt of padding on both sides.
     #[test]
     fn dot_grid_is_centered_and_spaced_by_the_spec() {
         let spec = InteractionPresentationSpec::default().slot_drag_handle;
@@ -175,7 +179,17 @@ mod tests {
             (left - right).abs() < 1e-9 && left >= spec.grip_padding - 1e-9 && extent >= 0.0
         };
         assert!(centered(xs.clone(), spec.hit_size.0), "columns {xs:?}");
-        assert!(centered(ys.clone(), spec.hit_size.1), "rows {ys:?}");
+        // Rows are centered with the same slack on both sides, but the flat
+        // 10pt hit rect leaves less than `grip_padding` there.
+        let extent_y = spec.dot_diameter + spec.dot_spacing;
+        assert!(
+            (spec.hit_size.1 - extent_y) / 2.0 >= 0.0,
+            "the two rows must fit inside the hit height"
+        );
+        assert!(
+            centered_with_slack(ys.clone(), spec.hit_size.1),
+            "rows {ys:?}"
+        );
 
         // Adjacent centers sit exactly one `dot_spacing` apart on each axis.
         let mut unique_xs = xs.clone();
@@ -227,6 +241,13 @@ mod tests {
         // overlay's `place_slot_handle` funnel.
         assert_eq!(container.bounds().size.width, 0.0);
         assert_eq!(hit_width, spec.hit_size.0);
+    }
+
+    fn centered_with_slack(mut values: Vec<f64>, hit: f64) -> bool {
+        values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let left = values[0] - 1.5;
+        let right = hit - (values[values.len() - 1] + 1.5);
+        (left - right).abs() < 1e-9 && left >= 0.0
     }
 
     /// `apply_state` is the only recolor path: every dot moves to the

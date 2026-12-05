@@ -18,8 +18,12 @@ fn window(layer: WindowLayer, pid: i32) -> spool_domain::Window {
 }
 
 #[test]
-fn the_debounce_constants_match_adr_0043() {
-    assert_eq!(SLOT_DRAG_HANDLE_ENTER_DELAY, Duration::from_millis(80));
+fn the_debounce_constants_match_the_adr_and_the_handle_spec() {
+    // `.scratch/slot-drag-handle-top-center/spec.md`: the bar is a 36×10 strip
+    // above the Slot's top edge, so aiming at it is the delay. A dwell gate on
+    // top of that already-precise target only reads as sluggish, hence 0ms;
+    // the exit keeps its 150ms lag so a quick crossing cannot flicker.
+    assert_eq!(SLOT_DRAG_HANDLE_ENTER_DELAY, Duration::ZERO);
     assert_eq!(SLOT_DRAG_HANDLE_EXIT_DELAY, Duration::from_millis(150));
     assert!(
         SLOT_DRAG_HANDLE_EXIT_DELAY > SLOT_DRAG_HANDLE_ENTER_DELAY,

@@ -1,8 +1,8 @@
 use super::super::SlotDragState;
 use crate::{
     ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutConfig,
-    LayoutMemory, NodeId, Point, Rect, SlotDragContext, SlotDragWindowRect, SlotProfile, SpaceId,
-    SplitOrientation, WindowId,
+    LayoutMemory, LayoutPadding, NodeId, Point, Rect, SlotDragContext, SlotDragWindowRect,
+    SlotProfile, SpaceId, SplitOrientation, WindowId,
 };
 
 fn tree() -> ContainerTree {
@@ -27,59 +27,72 @@ fn profile() -> SlotProfile {
     SlotProfile::from_ratios(vec![0.4, 0.6]).unwrap()
 }
 
-#[test]
-fn handle_placement_belongs_only_to_the_focused_tiled_slot() {
+fn bounds() -> Rect {
+    Rect::new(0.0, 0.0, 900.0, 600.0)
+}
+
+fn placement_of(window_id: WindowId, screen_bounds: Rect) -> crate::SlotDragHandlePlacement {
     let tree = tree();
-    let bounds = Rect::new(0.0, 0.0, 900.0, 600.0);
-    let handle = SlotDragState::handle_placement(
+    SlotDragState::handle_placement(
         SpaceId(7),
         &tree,
-        FocusOwner::Tiling(WindowId(2)),
-        bounds,
+        FocusOwner::Tiling(window_id),
+        screen_bounds,
         InteractionPresentationSpec::default(),
     )
-    .expect("a focused tiled window has a handle");
-    assert_eq!(handle.source_slot, 1);
-    assert_eq!(handle.source_window, WindowId(2));
-    assert!(
-        (handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0
-            - (handle.slot_rect.origin.x + handle.slot_rect.size.width))
-            .abs()
-            < 1e-9,
-        "the handle straddles the Slot's trailing edge"
+    .expect("a focused tiled window has a handle")
+}
+
+/// The handle hangs above the focused Slot's top edge, horizontally centered
+/// on it, and covers zero pixels of the Slot it names: 450pt wide Slot 1
+/// starting at x = 6 leaves the default 36pt bar at x = 213, and the 12pt
+/// default top gap holds the whole 10pt bar.
+#[test]
+fn handle_sits_above_the_slot_top_edge_horizontally_centered() {
+    let handle = placement_of(WindowId(1), bounds());
+    let (hit_width, hit_height) = InteractionPresentationSpec::default()
+        .slot_drag_handle
+        .hit_size;
+    assert_eq!(handle.source_slot, 0);
+    assert_eq!(handle.source_window, WindowId(1));
+    assert_eq!(handle.slot_rect, Rect::new(12.0, 12.0, 284.0, 576.0));
+    assert_eq!(
+        handle.handle_rect,
+        Rect::new(136.0, 2.0, hit_width, hit_height)
     );
-    assert!(
-        (handle.handle_rect.origin.y
-            - (handle.slot_rect.origin.y
-                + InteractionPresentationSpec::default()
-                    .slot_drag_handle
-                    .top_inset))
-            .abs()
-            < 1e-9
+    assert_eq!(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.slot_rect.origin.x + handle.slot_rect.size.width / 2.0,
+        "the bar is centered on the Slot, not hung off an edge"
+    );
+    assert_eq!(
+        handle.handle_rect.origin.y + handle.handle_rect.size.height,
+        handle.slot_rect.origin.y,
+        "the bar's bottom edge touches the Slot's top edge without crossing it"
     );
 
     assert!(
         SlotDragState::handle_placement(
             SpaceId(7),
-            &tree,
+            &tree(),
             FocusOwner::Floating(WindowId(2)),
-            bounds,
+            bounds(),
             InteractionPresentationSpec::default(),
         )
         .is_none()
     );
 }
 
-/// ADR-0038 §4: the Underlay sits below real windows, so a tiled window
-/// that fills its leaf covers every pixel of the handle inside its own
-/// slot rect. Whatever the focused Slot, the handle must keep a strip of
-/// pixels outside *every* tiled window — otherwise Slot Drag has no
-/// reachable entry point at all (`RM-INPUT-002`).
+/// The handle must not intrude on Slot content at all (0px): for every Slot in
+/// a tiled layout its rect ends exactly at the Slot's top edge and its
+/// reachable pixels lie outside every tiled window, so a click on it arms Slot
+/// Drag while a click one pixel lower belongs to the window.
 #[test]
-fn the_handle_keeps_a_clickable_pixel_outside_every_tiled_window() {
+fn the_handle_takes_zero_pixels_of_the_slot_and_keeps_a_clickable_pixel_outside_every_tiled_window()
+{
     let tree = tree();
-    let bounds = Rect::new(0.0, 0.0, 900.0, 600.0);
-    let layouts = tree.compute_layout(bounds);
+    let screen_bounds = bounds();
+    let layouts = tree.compute_layout(screen_bounds);
     let presentation = InteractionPresentationSpec::default();
     let windows = tree
         .all_leaves()
@@ -92,17 +105,21 @@ fn the_handle_keeps_a_clickable_pixel_outside_every_tiled_window() {
             SpaceId(7),
             &tree,
             FocusOwner::Tiling(*window_id),
-            bounds,
+            screen_bounds,
             presentation,
         )
         .unwrap_or_else(|| panic!("Slot {slot} exposes a handle"));
         let uncovered = placement
             .uncovered_rect()
             .unwrap_or_else(|| panic!("Slot {slot}'s handle keeps pixels outside its window"));
+        assert_eq!(
+            uncovered, placement.handle_rect,
+            "Slot {slot}: the whole handle is outside the source window"
+        );
         for window in &windows {
             assert!(
                 !rects_overlap(uncovered, *window),
-                "Slot {slot}: uncovered handle strip {uncovered:?} overlaps tiled window {window:?}"
+                "Slot {slot}: uncovered handle {uncovered:?} overlaps tiled window {window:?}"
             );
         }
         let point = placement.click_point().expect("the strip has a centre");
@@ -120,13 +137,30 @@ fn the_handle_keeps_a_clickable_pixel_outside_every_tiled_window() {
                     memory: &LayoutMemory::default(),
                     focus_owner: FocusOwner::Tiling(*window_id),
                     profile: &profile(),
-                    screen_bounds: bounds,
+                    screen_bounds,
                     presentation,
                     windows_front_to_back: &[],
                 },
             )
             .is_some(),
             "Slot {slot}: a click on the uncovered pixel must start Slot Drag"
+        );
+        assert!(
+            SlotDragState::begin(
+                Point::new(point.x, placement.slot_rect.origin.y + 1.0),
+                SlotDragContext {
+                    space_id: SpaceId(7),
+                    tree: &tree,
+                    memory: &LayoutMemory::default(),
+                    focus_owner: FocusOwner::Tiling(*window_id),
+                    profile: &profile(),
+                    screen_bounds,
+                    presentation,
+                    windows_front_to_back: &[],
+                },
+            )
+            .is_none(),
+            "Slot {slot}: one pixel inside the Slot is window content, not the handle"
         );
     }
 }
@@ -138,20 +172,96 @@ fn rects_overlap(left: Rect, right: Rect) -> bool {
         && right.origin.y < left.origin.y + left.size.height
 }
 
+/// A narrow top gap shrinks the bar to the room that exists instead of letting
+/// it push into Slot content: with only 4pt of room above the Slot's top edge,
+/// the bar becomes 4pt tall and starts at the ceiling. Zero room collapses it
+/// to nothing rather than covering one pixel of the Slot.
+#[test]
+fn a_narrow_top_gap_shrinks_the_bar_instead_of_intruding() {
+    let narrow = placement_with_top_gap(4.0);
+    assert_eq!(narrow.slot_rect.origin.y, 4.0);
+    assert_eq!(narrow.handle_rect, Rect::new(432.0, 0.0, 36.0, 4.0));
+
+    // Exactly 10pt of room: the bar fills the gap at full height.
+    let exact = placement_with_top_gap(10.0);
+    assert_eq!(exact.slot_rect.origin.y, 10.0);
+    assert_eq!(exact.handle_rect, Rect::new(432.0, 0.0, 36.0, 10.0));
+
+    // Zero room (the Slot starts at the Space's top edge): the bar collapses
+    // to nothing rather than covering one pixel of the Slot.
+    let none = placement_with_top_gap(0.0);
+    assert_eq!(none.handle_rect.size.height, 0.0);
+    assert_eq!(none.handle_rect.origin.y, none.slot_rect.origin.y);
+    assert_eq!(none.uncovered_rect(), None);
+}
+
+/// The ceiling is the Space's own top edge, not a constant: shifting the whole
+/// Space down by 100pt moves the bar down with it and still stops at the top of
+/// the narrow gap.
+#[test]
+fn the_shrunk_bar_hangs_from_the_spaces_top_edge() {
+    let handle = placement_with_top_gap_at(4.0, 100.0);
+    assert_eq!(handle.slot_rect.origin.y, 104.0);
+    assert_eq!(handle.handle_rect, Rect::new(432.0, 100.0, 36.0, 4.0));
+}
+
+/// A Slot narrower than the bar clamps the bar to the Slot's width and keeps
+/// it centered, so the handle never spills over a neighbouring Slot.
+#[test]
+fn a_narrow_slot_clamps_the_bar_to_its_own_width() {
+    let handle = placement_of(WindowId(1), Rect::new(0.0, 0.0, 40.0, 600.0));
+    assert!(handle.slot_rect.size.width < 36.0, "{:?}", handle.slot_rect);
+    assert_eq!(handle.handle_rect.size.width, handle.slot_rect.size.width);
+    assert_eq!(handle.handle_rect.origin.x, handle.slot_rect.origin.x);
+    assert_eq!(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.slot_rect.origin.x + handle.slot_rect.size.width / 2.0
+    );
+    assert_eq!(
+        handle.handle_rect.origin.y + handle.handle_rect.size.height,
+        handle.slot_rect.origin.y
+    );
+}
+
+/// One-slot trees whose top row starts `gap` points below the Space's top edge.
+/// A leaf is inset by `space_padding + container_padding`, so zeroing the
+/// Space padding and setting the container padding to `gap` puts the Slot's top
+/// edge exactly `gap` points down.
+fn placement_with_top_gap(gap: f64) -> crate::SlotDragHandlePlacement {
+    placement_with_top_gap_at(gap, 0.0)
+}
+
+fn placement_with_top_gap_at(gap: f64, screen_y: f64) -> crate::SlotDragHandlePlacement {
+    let root = ContainerNode::leaf(NodeId(1), WindowId(1));
+    let mut config = LayoutConfig {
+        container_padding: gap,
+        ..LayoutConfig::default()
+    };
+    config.space_padding = LayoutPadding {
+        top: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+        right: 0.0,
+    };
+    let mut tree = ContainerTree::new(config);
+    tree.set_root(Some(root));
+    let screen_bounds = Rect::new(0.0, screen_y, 900.0, 600.0);
+    SlotDragState::handle_placement(
+        SpaceId(7),
+        &tree,
+        FocusOwner::Tiling(WindowId(1)),
+        screen_bounds,
+        InteractionPresentationSpec::default(),
+    )
+    .expect("the single Slot has a handle")
+}
+
 #[test]
 fn only_the_handle_starts_and_the_source_slot_is_not_a_target() {
     let tree = tree();
-    let bounds = Rect::new(0.0, 0.0, 900.0, 600.0);
     let memory = LayoutMemory::default();
     let presentation = InteractionPresentationSpec::default();
-    let handle = SlotDragState::handle_placement(
-        SpaceId(7),
-        &tree,
-        FocusOwner::Tiling(WindowId(2)),
-        bounds,
-        presentation,
-    )
-    .unwrap();
+    let handle = placement_of(WindowId(2), bounds());
     let handle_center = Point::new(
         handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
@@ -166,7 +276,7 @@ fn only_the_handle_starts_and_the_source_slot_is_not_a_target() {
                 memory: &memory,
                 focus_owner: FocusOwner::Tiling(WindowId(2)),
                 profile: &profile(),
-                screen_bounds: bounds,
+                screen_bounds: bounds(),
                 presentation,
                 windows_front_to_back: &[],
             },
@@ -183,7 +293,7 @@ fn only_the_handle_starts_and_the_source_slot_is_not_a_target() {
             memory: &memory,
             focus_owner: FocusOwner::Tiling(WindowId(2)),
             profile: &profile(),
-            screen_bounds: bounds,
+            screen_bounds: bounds(),
             presentation,
             windows_front_to_back: &[],
         },
@@ -210,17 +320,9 @@ fn only_the_handle_starts_and_the_source_slot_is_not_a_target() {
 #[test]
 fn frontmost_non_tiled_window_masks_the_target_but_background_occluders_do_not() {
     let tree = tree();
-    let bounds = Rect::new(0.0, 0.0, 900.0, 600.0);
     let memory = LayoutMemory::default();
     let presentation = InteractionPresentationSpec::default();
-    let handle = SlotDragState::handle_placement(
-        SpaceId(7),
-        &tree,
-        FocusOwner::Tiling(WindowId(2)),
-        bounds,
-        presentation,
-    )
-    .unwrap();
+    let handle = placement_of(WindowId(2), bounds());
     let point = Point::new(
         handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
@@ -244,7 +346,7 @@ fn frontmost_non_tiled_window_masks_the_target_but_background_occluders_do_not()
             memory: &memory,
             focus_owner: FocusOwner::Tiling(WindowId(2)),
             profile: &profile(),
-            screen_bounds: bounds,
+            screen_bounds: bounds(),
             presentation,
             windows_front_to_back: &front,
         },
@@ -271,7 +373,7 @@ fn frontmost_non_tiled_window_masks_the_target_but_background_occluders_do_not()
             memory: &memory,
             focus_owner: FocusOwner::Tiling(WindowId(2)),
             profile: &profile(),
-            screen_bounds: bounds,
+            screen_bounds: bounds(),
             presentation,
             windows_front_to_back: &behind,
         },
@@ -287,17 +389,9 @@ fn frontmost_non_tiled_window_masks_the_target_but_background_occluders_do_not()
 #[test]
 fn snapshot_invalidates_on_space_chain_or_profile_change() {
     let tree = tree();
-    let bounds = Rect::new(0.0, 0.0, 900.0, 600.0);
     let memory = LayoutMemory::default();
     let presentation = InteractionPresentationSpec::default();
-    let handle = SlotDragState::handle_placement(
-        SpaceId(7),
-        &tree,
-        FocusOwner::Tiling(WindowId(2)),
-        bounds,
-        presentation,
-    )
-    .unwrap();
+    let handle = placement_of(WindowId(2), bounds());
     let point = Point::new(
         handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
@@ -310,7 +404,7 @@ fn snapshot_invalidates_on_space_chain_or_profile_change() {
             memory: &memory,
             focus_owner: FocusOwner::Tiling(WindowId(2)),
             profile: &profile(),
-            screen_bounds: bounds,
+            screen_bounds: bounds(),
             presentation,
             windows_front_to_back: &[],
         },

@@ -2,14 +2,16 @@ use super::primitives::{
     PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel,
 };
 
-/// The Slot Drag Handle's grip look (ADR-0043 §3, ticket 03): a resident
-/// 2×3 grid of white dots inside an invisible hit rectangle, with one color
-/// per interaction state. The hit rectangle itself is never painted — it
-/// drives the hover diff, the input shape and the drag hit test; the dot
-/// grid is the only visible drawing.
+/// The Slot Drag Handle's grip look (ADR-0043 §3, `.scratch/slot-drag-handle-top-center/`):
+/// a resident 3×2 grid of white dots inside an invisible hit rectangle, with
+/// one color per interaction state. The hit rectangle itself is never painted
+/// — it drives the hover diff, the input shape and the drag hit test; the dot
+/// grid is the only visible drawing. The bar is wide and flat because it rides
+/// the horizontal gap above a Slot's top edge: 36pt wide reads as "this
+/// window's handle", 10pt tall fits inside the default 12pt top gap.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SlotDragHandlePresentationSpec {
-    /// Dot grid shape: (columns, rows) of the 2×3 grip.
+    /// Dot grid shape: (columns, rows) of the 3×2 grip.
     pub dot_count: (usize, usize),
     /// One dot's diameter in points.
     pub dot_diameter: f64,
@@ -35,17 +37,21 @@ pub struct SlotDragHandlePresentationSpec {
     /// The hit rect's corner radius. The rect is never painted; the radius
     /// rides the grip container layer for symmetry with the hit geometry.
     pub corner_radius: f64,
+    /// Retained for source compatibility only: the handle used to hang
+    /// `top_inset` below its Slot's top edge, and now hangs above it, so the
+    /// placement ignores this field (see
+    /// `crate::slot_drag::placement::handle_rect`).
     pub top_inset: f64,
 }
 
 impl Default for SlotDragHandlePresentationSpec {
     fn default() -> Self {
         Self {
-            dot_count: (2, 3),
+            dot_count: (3, 2),
             dot_diameter: 3.0,
             dot_spacing: 4.0,
-            grip_padding: 4.0,
-            hit_size: (20.0, 20.0),
+            grip_padding: 3.0,
+            hit_size: (36.0, 10.0),
             rest_color: PresentationColor::White,
             rest_alpha: 0.55,
             hover_color: PresentationColor::White,
@@ -59,9 +65,12 @@ impl Default for SlotDragHandlePresentationSpec {
 }
 
 /// How long the pointer must stay inside a Slot Drag Handle's visible region
-/// before the handle reveals (ADR-0043 §5). Absorbs a pass-through gesture:
-/// a pointer that leaves again within this delay never reveals the handle.
-pub const SLOT_DRAG_HANDLE_ENTER_DELAY: std::time::Duration = std::time::Duration::from_millis(80);
+/// before the handle reveals (`.scratch/slot-drag-handle-top-center/spec.md`).
+/// Zero: the pointer landing on the handle's reachable pixel shows it on that
+/// same event, so the control feels immediate. A pass-through crossing no
+/// longer needs absorbing — the handle only reveals once the pointer is on it,
+/// and its hide is what gets debounced.
+pub const SLOT_DRAG_HANDLE_ENTER_DELAY: std::time::Duration = std::time::Duration::from_millis(0);
 
 /// How long the pointer must stay outside after leaving before the revealed
 /// handle hides (ADR-0043 §5). Longer than the enter delay so the hide trails

@@ -49,16 +49,21 @@ impl SlotDragHandlePlacement {
     /// source window hides and swallows every pixel of the handle inside
     /// `slot_rect`; only this strip is visible and clickable. `None` means the
     /// handle has no overhang and therefore no reachable pixel at all.
+    ///
+    /// The handle hangs above the Slot's top edge (see [`handle_rect`]), so
+    /// under the current geometry this is the whole handle: none of it sits
+    /// inside the source window. The clip against `slot_rect.origin.y` keeps
+    /// the answer honest for a caller that hands in an overlapping handle, so
+    /// "uncovered" never claims a pixel the source window owns.
     pub fn uncovered_rect(&self) -> Option<Rect> {
-        let slot_right = self.slot_rect.origin.x + self.slot_rect.size.width;
-        let handle_right = self.handle_rect.origin.x + self.handle_rect.size.width;
-        let width = handle_right - slot_right;
-        (width > 0.0 && self.handle_rect.size.height > 0.0).then(|| {
+        let handle_bottom = self.handle_rect.origin.y + self.handle_rect.size.height;
+        let height = handle_bottom.min(self.slot_rect.origin.y) - self.handle_rect.origin.y;
+        (height > 0.0 && self.handle_rect.size.width > 0.0).then(|| {
             Rect::new(
-                slot_right,
+                self.handle_rect.origin.x,
                 self.handle_rect.origin.y,
-                width,
-                self.handle_rect.size.height,
+                self.handle_rect.size.width,
+                height,
             )
         })
     }
@@ -100,6 +105,7 @@ pub(super) fn source_slot_placement(
     tree: &ContainerTree,
     focus_owner: FocusOwner,
     layouts: &std::collections::HashMap<crate::NodeId, Rect>,
+    screen_bounds: Rect,
     presentation: InteractionPresentationSpec,
 ) -> Option<SourceSlotPlacement> {
     let source_window = focus_owner.tiling_window_id()?;
@@ -113,35 +119,47 @@ pub(super) fn source_slot_placement(
         source_slot,
         source_window,
         slot_rect,
-        handle_rect: handle_rect(slot_rect, presentation.slot_drag_handle),
+        handle_rect: handle_rect(
+            slot_rect,
+            screen_bounds.origin.y,
+            presentation.slot_drag_handle,
+        ),
     })
 }
 
-/// Place the Slot Drag Handle on the focused Slot's trailing edge, just below
-/// its top edge, straddling the window edge the way a Split Handle straddles a
-/// container seam.
+/// Place the Slot Drag Handle in the gap just above the focused Slot's top
+/// edge, horizontally centered on that Slot, without covering one pixel of
+/// the Slot's own content.
 ///
-/// The Underlay panel that carries the handle sits below real windows
-/// (ADR-0038 §1-2), and a tiled window fills its whole leaf, so a handle fully
-/// inside `slot_rect` has no reachable pixel: the WindowServer delivers every
-/// click to the window and the daemon only arms Slot Drag from a `Local`
-/// event (ADR-0038 §4). Hanging the handle on the trailing edge keeps half of
-/// it in the `2 * container_padding` gap (or the Space padding when the Slot
-/// is the last one), where clicks still reach the Underlay, while the half
-/// over the window keeps the handle attached to the Slot it names.
+/// The handle is a horizontal bar riding the top gap (`space_padding +
+/// container_padding`, 12pt by default) instead of straddling the Slot's
+/// trailing edge: a bar above the window reads as "this window", stays clear
+/// of the titlebar traffic lights, and keeps the whole hit rect off the
+/// content the user came to click. The carrier is the Floating Interaction
+/// Overlay (ADR-0043 §1), so pixels above the window stay clickable from
+/// `PointerOrigin::Local` even though the window's own edges moved no closer.
 ///
-/// The trailing edge is used rather than the leading one so the visible half
-/// stays clear of the traffic lights, and the handle sits `top_inset` below
-/// the top edge so it never reaches into a Split Handle thumb riding the seam
-/// above the Slot.
-fn handle_rect(slot_rect: Rect, presentation: crate::SlotDragHandlePresentationSpec) -> Rect {
+/// A narrow gap degrades instead of intruding: when the available room
+/// between `ceiling_y` and the Slot's top edge is shorter than the hit height,
+/// the bar shrinks to the room available and stops at `ceiling_y`. A Slot
+/// wider than the bar centers it; a narrower one clamps the bar to the Slot's
+/// width, so the handle never spills sideways over a neighbour.
+///
+/// `ceiling_y` is the top of the room the bar may use — the Space's own top
+/// edge, passed down by the callers as `screen_bounds.origin.y`.
+fn handle_rect(
+    slot_rect: Rect,
+    ceiling_y: f64,
+    presentation: crate::SlotDragHandlePresentationSpec,
+) -> Rect {
     let (hit_width, hit_height) = presentation.hit_size;
-    let width = hit_width.max(0.0).min(slot_rect.size.width.max(0.0));
-    let height = hit_height.max(0.0).min(slot_rect.size.height.max(0.0));
-    let maximum_y = (slot_rect.origin.y + slot_rect.size.height - height).max(slot_rect.origin.y);
+    let slot_width = slot_rect.size.width.max(0.0);
+    let width = hit_width.max(0.0).min(slot_width);
+    let available_gap = (slot_rect.origin.y - ceiling_y).max(0.0);
+    let height = hit_height.max(0.0).min(available_gap);
     Rect::new(
-        slot_rect.origin.x + slot_rect.size.width - width / 2.0,
-        (slot_rect.origin.y + presentation.top_inset).min(maximum_y),
+        slot_rect.origin.x + (slot_width - width) / 2.0,
+        slot_rect.origin.y - height,
         width,
         height,
     )

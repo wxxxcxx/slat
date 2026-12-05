@@ -2,6 +2,7 @@
 
 > Status: Accepted. 2026-11-30.
 > 修订：ADR-0038 §4（接受把手被遮挡）与 §5/§6 中依赖 §4 的结论；ADR-0028 的生命周期原则保留但载体再次变更。
+> 修订（几何与显现节奏）：§3 的 hit rect 由 20×20 改为 36×10 的横向 3×2 grip，placement 从「骑聚焦 Slot 右边缘」改为「聚焦 Slot 顶边正上方外侧、水平居中」（压入 Slot 内容 0px，窄间隙自适应压缩）；§5 的 enter delay 由 ≈80ms 改为 0ms，exit delay 保持 150ms。见 `.scratch/slot-drag-handle-top-center/spec.md`。
 > 保留：ADR-0021、ADR-0023、ADR-0024、ADR-0025、ADR-0027、ADR-0029、ADR-0031。
 > 起点票：`.scratch/handle-overlay/`（item #132）。
 
