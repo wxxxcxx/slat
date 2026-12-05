@@ -4,21 +4,3 @@
 # delete its entry. When an entry's file is gone the check prints a NOTE asking
 # you to remove it. Do not add entries for new files — give the new file a
 # descriptive name, or rename its numbered siblings in the same change.
-crates/spool-daemon/src/engine_host/tests/space_2.rs
-crates/spool-daemon/src/engine_host/tests/space_3.rs
-crates/spool-daemon/src/engine_host/tests/space_4.rs
-crates/spool-daemon/src/engine_host/tests/space_5.rs
-crates/spool-daemon/src/engine_host/tests/space_6.rs
-crates/spool-daemon/src/engine_host/tests/space_7.rs
-crates/spool-daemon/src/engine_host/tests/standin_2.rs
-crates/spool-daemon/src/engine_host/tests/transition_2.rs
-crates/spool-daemon/src/engine_host/tests/transition_3.rs
-crates/spool-daemon/src/engine_host/tests/transition_4.rs
-crates/spool-daemon/src/engine_host/tests/transition_5.rs
-crates/spool-daemon/src/engine_host/tests/transition_6.rs
-crates/spool-daemon/src/engine_host/tests/transition_7.rs
-crates/spool-daemon/src/engine_host/tests/transition_8.rs
-crates/spool-daemon/src/engine_host/tests/transition_9.rs
-crates/spool-daemon/src/engine_host/tests/writes_2.rs
-crates/spool-daemon/src/engine_host/tests/writes_3.rs
-crates/spool-daemon/src/engine_host/tests/writes_4.rs

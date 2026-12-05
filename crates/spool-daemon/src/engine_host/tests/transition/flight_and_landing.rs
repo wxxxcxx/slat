@@ -1,9 +1,11 @@
-use super::*;
+//! Parked flights, cancellations, refused landings and their terminal states.
+
+use super::super::*;
 
 /// The live frame and in-screen flight target for the first two managed
 /// windows — the seed input. The target shifts each slot origin left 60pt
 /// (the on-screen gate requires full containment).
-fn seeded_flight_frames(desktop: &ScriptedDesktop) -> Vec<(Rect, Rect)> {
+pub(crate) fn seeded_flight_frames(desktop: &ScriptedDesktop) -> Vec<(Rect, Rect)> {
     desktop.state().borrow().windows[..2]
         .iter()
         .map(|live| {
@@ -477,5 +479,350 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
         host.presentation.animated_windows(),
         BTreeSet::from([WindowId(1), WindowId(2)]),
         "a visible fullscreen Space keeps its transitions animating"
+    );
+}
+
+/// Seed one park-path flight per managed window (windows 1..=2), with
+/// covers, through the real decision body — the state a running animation
+/// episode presents. Targets shift each slot origin left 60pt (the on-screen
+/// gate requires full containment).
+pub(crate) fn seed_two_flights(
+    host: &mut EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+    writer: &ScriptedWindowWriter,
+    standins: &mut dyn StandInPresenter,
+    desktop: &ScriptedDesktop,
+) {
+    for index in 0..2 {
+        let window_id = WindowId(index + 1);
+        let from = desktop
+            .state()
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        let to = Rect::new(
+            from.origin.x.max(60.0) - 60.0,
+            from.origin.y,
+            from.size.width,
+            from.size.height,
+        );
+        seed_stand_in_flight(host, writer, standins, window_id, from, to);
+    }
+}
+
+/// Ticket 06: when the interrupted transition's newest target cannot be
+/// written (its window left every Known Space), the animation layer restores
+/// the pre-animation frame instead and says which path it took. The cover
+/// leaves after the restore, so nothing is left animating a window no
+/// reconcile will lay out.
+#[test]
+fn an_unobtainable_target_restores_the_pre_animation_frame() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let mut standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    // The flights are seeded through the real presentation decision (the
+    // amended predicate routes only limit-violating targets to the park
+    // path), one per managed window; no drain runs before the external
+    // fact, so both flights are still in flight when it arrives.
+    seed_two_flights(&mut host, &writer, &mut standins, &desktop);
+    // The pre-animation frame is the rect the cover first showed.
+    let origin = standins
+        .presentations
+        .borrow()
+        .iter()
+        .find(|(window_id, _, _)| *window_id == WindowId(1))
+        .map(|(_, rect, _)| *rect)
+        .expect("the seeded cover shows the pre-flight frame");
+    // The window leaves every Known Space without a per-window fact: the
+    // landing has nowhere to go, so the pre-animation frame is restored.
+    host.spaces
+        .remove_windows_from_space(SpaceId(1), &[WindowId(1)]);
+    let writes_before = writer.writes().borrow().len();
+
+    {
+        let state_ref = desktop.state();
+        let mut state = state_ref.borrow_mut();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        state.displays[0].current_space = Some(SpaceId(2));
+        state.current_space = SpaceId(2);
+    }
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    let writes = writer.writes();
+    let resolved = &writes.borrow()[writes_before..];
+    let restore = resolved
+        .iter()
+        .rev()
+        .find(|write| write.window_id == WindowId(1))
+        .expect("the interrupted window is written back");
+    assert_eq!(
+        restore.frame,
+        Some(origin),
+        "the pre-animation frame is restored: {resolved:?}"
+    );
+    assert!(
+        !host.presentation.animated_windows().contains(&WindowId(1)),
+        "the restored window no longer animates"
+    );
+    assert!(
+        !standins.presented_windows().contains(&WindowId(1)),
+        "the cover leaves after the restore write"
+    );
+    let events = diagnostics.events();
+    assert!(
+        events.borrow().iter().any(|event| {
+            event.message == "layout transition restored its pre-animation frame"
+                && event.fields.get("reason").map(String::as_str) == Some("space no longer visible")
+        }),
+        "the fallback path is diagnosed, not reported as a landing: {:?}",
+        events
+            .borrow()
+            .iter()
+            .map(|event| &event.message)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// Ticket 06 / ticket 04 landing semantics: a refused landing is not a
+/// missing target. The newest target still exists, so no rollback is written:
+/// the cover stays for the reconcile convergence path and the episode is
+/// diagnosed as retained, never as a landing or a restore.
+#[test]
+fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let mut standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    // The flights are seeded through the real presentation decision (the
+    // amended predicate routes only limit-violating targets to the park
+    // path), one per managed window; no drain runs before the external
+    // fact, so both flights are still in flight when it arrives.
+    seed_two_flights(&mut host, &writer, &mut standins, &desktop);
+    // Only the window whose landing is refused; the other still lands.
+    writer.reject_window(WindowId(1));
+    let writes_before = writer.writes().borrow().len();
+
+    // The completion callbacks fire between loop boundaries; the engine loop
+    // emits the landings serially, one window per call (ADR-0044 §3).
+    host.drain_transition_completions();
+    host.drain_transition_completions();
+
+    {
+        let state_ref = desktop.state();
+        let mut state = state_ref.borrow_mut();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        // The covers were presented on the leaving Space; pin their platform
+        // windows there so the ADR-0024 Space-mismatch fallback does not
+        // dismiss them and only the transition path under test moves them.
+        state.window_spaces.insert(WindowId(1001), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(1002), vec![SpaceId(1)]);
+        state.displays[0].current_space = Some(SpaceId(2));
+        state.current_space = SpaceId(2);
+    }
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    assert!(
+        !host.presentation.animated_windows().contains(&WindowId(1)),
+        "the refused window's timeline is dropped, not left animating"
+    );
+    assert!(
+        standins.presented_windows().contains(&WindowId(1)),
+        "the refused window's cover is retained for reconcile: {:?}",
+        standins.presented_windows()
+    );
+    let writes = writer.writes();
+    assert!(
+        writes.borrow()[writes_before..]
+            .iter()
+            .all(|write| write.window_id != WindowId(1)),
+        "a refused landing writes no rollback to the pre-animation frame: {:?}",
+        &writes.borrow()[writes_before..]
+    );
+    let events = diagnostics.events();
+    let messages: Vec<_> = events
+        .borrow()
+        .iter()
+        .map(|event| event.message.clone())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "window write refused"),
+        "the landing refusal is an Error: {messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "transition landing retained until reconcile converges"),
+        "the retained state is announced, never reported as a landing: {messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message
+                == "layout transition landings retained until reconcile converges"),
+        "the boundary drain announces the retained state too: {messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message == "layout transition restored its pre-animation frame"),
+        "a refused landing must not also report a restore: {messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message == "transition pre-animation restore refused"),
+        "no restore is attempted after a refused landing: {messages:?}"
+    );
+}
+
+/// Ticket 06 / engineering rule 5: when the target is genuinely unavailable
+/// and the pre-animation restore is refused too, the failure is diagnosed as
+/// its own Error and the episode is never reported as a landing or a restore.
+#[test]
+fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let mut standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    // The flights are seeded through the real presentation decision (the
+    // amended predicate routes only limit-violating targets to the park
+    // path), one per managed window; no drain runs before the external
+    // fact, so both flights are still in flight when it arrives.
+    seed_two_flights(&mut host, &writer, &mut standins, &desktop);
+    // The window leaves every Known Space: there is no target to land on, so
+    // only the pre-animation restore remains — and the writer refuses it.
+    host.spaces
+        .remove_windows_from_space(SpaceId(1), &[WindowId(1)]);
+    writer.reject_window(WindowId(1));
+
+    {
+        let state_ref = desktop.state();
+        let mut state = state_ref.borrow_mut();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        state.displays[0].current_space = Some(SpaceId(2));
+        state.current_space = SpaceId(2);
+    }
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    assert!(
+        !host.presentation.animated_windows().contains(&WindowId(1)),
+        "the interrupted timeline never survives the resolve"
+    );
+    let events = diagnostics.events();
+    let messages: Vec<_> = events
+        .borrow()
+        .iter()
+        .map(|event| event.message.clone())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "transition pre-animation restore refused"),
+        "the refused restore is its own diagnosed failure: {messages:?}"
+    );
+    assert!(
+        messages.iter().any(
+            |message| message == "layout transition landing retained until reconcile converges"
+        ),
+        "the unresolved state is announced: {messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message == "layout transition restored its pre-animation frame"),
+        "a refused restore must not be reported as a restore: {messages:?}"
+    );
+}
+
+/// Ticket 06: an application terminating has no per-window fact. The
+/// reconcile stops managing its windows and the same pass drops their
+/// timelines, so the dismissed covers are never re-presented by a later tick.
+#[test]
+fn an_application_termination_mid_animation_drops_the_timelines_with_the_window() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let mut standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+    // The flights are seeded through the real presentation decision (the
+    // amended predicate routes only limit-violating targets to the park
+    // path), one per managed window; no drain runs before the external
+    // fact, so both flights are still in flight when it arrives.
+    seed_two_flights(&mut host, &writer, &mut standins, &desktop);
+    let writes_before = writer.writes().borrow().len();
+
+    desktop.state().borrow_mut().windows.clear();
+    host.on_system_event(SystemEvent::ApplicationTerminated(ProcessId(101)));
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert!(
+        host.presentation.is_idle(),
+        "no timeline outlives the windows it animated: {:?}",
+        host.presentation.animated_windows()
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "no cover residue after the termination: {:?}",
+        standins.presented_windows()
+    );
+    assert!(
+        writer.writes().borrow()[writes_before..]
+            .iter()
+            .all(|write| write.window_id != WindowId(1) && write.window_id != WindowId(2)),
+        "no landing write is issued for a terminated application's window"
+    );
+    let events = diagnostics.events();
+    assert!(
+        events.borrow().iter().any(|event| {
+            event.message == "layout transition cancelled"
+                && event.fields.get("reason").map(String::as_str)
+                    == Some("window no longer managed")
+        }),
+        "the termination cancellation is filterable: {:?}",
+        events
+            .borrow()
+            .iter()
+            .map(|event| &event.message)
+            .collect::<Vec<_>>()
     );
 }

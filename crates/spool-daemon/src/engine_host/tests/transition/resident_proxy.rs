@@ -1,13 +1,6 @@
-//! Persistent Snapshot Proxy swap/ratio tests (ADR-0044 §1, 2026-12-04
-//! Amendment, item #138b): a resident proxy routes the four-branch predicate
-//! end to end — 放不下 → the proxy's own AppKit tween toward the new proxy
-//! rect (no cover_and_park present, no instant re-frame); 放得下 → the proxy
-//! flies to the container and the queued landing writes the real window and
-//! withdraws the cover. The resident identity comes from Layout Memory, so
-//! both episodes run two passes: one evaluates the proxy into memory, the
-//! next routes the changed container through the amendment.
+//! Persistent Snapshot Proxy swap/ratio flights and their landings.
 
-use super::*;
+use super::super::*;
 
 fn proxy_scenario() -> (
     ScriptedScenario,
@@ -436,5 +429,86 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
             .last(),
         Some(&BTreeSet::new()),
         "the suppression set empties with the flights"
+    );
+}
+
+/// ADR-0044 §2 iron rule, deterministic test: every AppKit flight is
+/// preceded by an explicit cancel (the spike proved a plain frame write
+/// does not interrupt a running animation), and the flight carries the
+/// whole target rect — origin and size interpolated together, one
+/// animation call, zero Spool-drawn frames. The flight is seeded through
+/// the real presentation decision (the amended predicate routes only
+/// limit-violating targets to the park path).
+#[test]
+fn a_swap_flight_cancels_before_it_animates_and_flies_the_whole_target() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let recording = RecordingEngineStandIns::default();
+    let mut standins =
+        super::fakes::native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.spaces.set_focused_window(Some(WindowId(1)));
+
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.spaces)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.spaces).spine_tree();
+    for (node_id, frame) in layouts {
+        let Some(window_id) = tree.find_node(node_id).and_then(|node| node.window_id()) else {
+            continue;
+        };
+        let from = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, from, frame);
+    }
+
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.spaces)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.spaces).spine_tree();
+    let mut targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            targets.insert(window, frame);
+        }
+    }
+
+    let flights = standins.flights().clone();
+    let cancels = standins.cancels().clone();
+    assert_eq!(flights.len(), 2, "one animation call per changed window");
+    assert_eq!(cancels.len(), 2, "one cancel per changed window");
+    for (index, (window_id, rect, duration_ms)) in flights.iter().enumerate() {
+        assert_eq!(
+            rect, &targets[window_id],
+            "the flight carries the whole target rect"
+        );
+        assert_eq!(
+            *duration_ms, 200,
+            "the flight runs at the configured transition duration"
+        );
+        assert_eq!(
+            cancels.get(index),
+            Some(window_id),
+            "each animation is immediately preceded by its own cancel"
+        );
+    }
+    assert_eq!(
+        recording.presentations.borrow().len(),
+        2,
+        "the covers present once at begin; AppKit owns every frame after"
     );
 }

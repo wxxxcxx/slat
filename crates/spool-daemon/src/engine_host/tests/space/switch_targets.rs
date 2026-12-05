@@ -1,61 +1,6 @@
-use super::*;
+//! Target resolution and platform mode for explicit and relative Space switches.
 
-#[test]
-fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
-    let (mut host, world, diagnostics) = host_with_state();
-    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
-    host.start();
-
-    for outcome in [SpaceSwitchOutcome::Failed, SpaceSwitchOutcome::Unsupported] {
-        let current_space = host.spaces.current_space();
-        let tree = current_view(&host.spaces).spine_tree().clone();
-        let activated = world.borrow().activated.clone();
-        let writes = world.borrow().writes;
-        let reported = diagnostics.0.borrow().len();
-        world.borrow_mut().switch_space_outcome = outcome;
-
-        assert_eq!(
-            host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
-            SpaceSwitchCommandOutcome::from(outcome)
-        );
-        assert_eq!(host.spaces.current_space(), current_space);
-        assert_eq!(current_view(&host.spaces).spine_tree(), tree.clone());
-        assert_eq!(world.borrow().activated, activated);
-        assert_eq!(world.borrow().writes, writes);
-        assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(7)));
-        let events = diagnostics.0.borrow();
-        let failure = events
-            .iter()
-            .skip(reported)
-            .find(|event| event.message == "Space switch failed")
-            .expect("a failed Space switch leaves a diagnostic");
-        assert_eq!(failure.level, spool_domain::DiagnosticLevel::Error);
-        assert_eq!(
-            failure.fields.get("outcome"),
-            Some(&outcome.as_str().to_string())
-        );
-        assert_eq!(failure.fields.get("space"), Some(&"8".to_string()));
-        assert_eq!(failure.fields.get("display"), Some(&"main".to_string()));
-    }
-}
-
-#[test]
-fn unsupported_window_space_bridge_does_not_mutate_the_container_tree() {
-    let (mut host, world, _) = host_with_state();
-    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
-    host.start();
-    let before = current_view(&host.spaces).spine_tree().all_window_ids();
-    world.borrow_mut().window_move_outcome = WindowSpaceMoveOutcome::Unsupported;
-
-    let outcome =
-        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
-
-    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Unsupported);
-    assert_eq!(
-        current_view(&host.spaces).spine_tree().all_window_ids(),
-        before
-    );
-}
+use super::super::*;
 
 #[test]
 fn switch_space_target_updates_the_focus_display_space_and_can_be_a_noop() {
@@ -386,98 +331,113 @@ fn switch_space_platform_noop_commits_local_state_and_reports_switched() {
 }
 
 #[test]
-fn tree_payload_reports_remembered_focus_for_each_initialized_space() {
-    fn focused_window(node: &serde_json::Value) -> Option<&str> {
-        if node["focused"].as_bool() == Some(true) {
-            return node["windowId"].as_str();
-        }
-        node["children"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find_map(focused_window)
-    }
-
-    let (mut host, _, _) = host_with_state();
+fn relative_space_switch_steps_onto_a_fullscreen_neighbour() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![DisplayInfo {
+        id: DisplayId("main".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![
+            SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            },
+            SpaceInfo {
+                id: SpaceId(456),
+                kind: SpaceType::FullscreenApp,
+            },
+        ]),
+        current_space: Some(SpaceId(7)),
+        name: "Main".into(),
+        is_active: true,
+    }];
     host.start();
-    let _ = host.facts.execute(
-        &mut host.spaces,
-        EngineCommand::Focus {
-            command: FocusCommand::Right,
-            floating_entry: None,
-        },
-    );
 
-    host.spaces.ensure_space(SpaceId(8));
-    host.spaces.switch_space(SpaceId(8));
-    host.facts.retile(
-        &mut host.spaces,
-        &[WindowId(3), WindowId(4)],
-        Rect::new(0.0, 0.0, 1000.0, 750.0),
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Step(
+            spool_domain::SpaceStep::Next
+        )),
+        SpaceSwitchCommandOutcome::Switched
     );
-    let _ = host.facts.execute(
-        &mut host.spaces,
-        EngineCommand::Focus {
-            command: FocusCommand::Right,
-            floating_entry: None,
-        },
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(456)));
+    assert_eq!(
+        world.borrow().space_switch_requests,
+        vec![(SpaceId(456), DisplayId("main".into()))],
+        "a fullscreen Space is a real step, not a skipped entry"
     );
-    host.spaces.ensure_space(SpaceId(7));
-    host.spaces.switch_space(SpaceId(7));
-
-    let payload = host.tree_payload();
-    let spaces = payload["spaces"].as_array().unwrap();
-    let focused_in = |space_id: &str| {
-        spaces
-            .iter()
-            .find(|space| space["spaceId"] == space_id)
-            .and_then(|space| focused_window(&space["tree"]))
-    };
-
-    assert_eq!(focused_in("7"), Some("2"), "{payload}");
-    assert_eq!(focused_in("8"), Some("4"), "{payload}");
 }
 
 #[test]
-fn tree_payload_falls_back_when_hidden_space_focused_container_is_removed() {
-    fn focused_window(node: &serde_json::Value) -> Option<&str> {
-        if node["focused"].as_bool() == Some(true) {
-            return node["windowId"].as_str();
-        }
-        node["children"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find_map(focused_window)
-    }
-
-    let (mut host, _, _) = host_with_state();
-    host.start();
-    host.spaces.ensure_space(SpaceId(8));
-    host.spaces.switch_space(SpaceId(8));
-    host.facts.retile(
-        &mut host.spaces,
-        &[WindowId(3), WindowId(4)],
-        Rect::new(0.0, 0.0, 1000.0, 750.0),
-    );
-    let _ = host.facts.execute(
-        &mut host.spaces,
-        EngineCommand::Focus {
-            command: FocusCommand::Right,
-            floating_entry: None,
+fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_switch() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Left".into(),
+            is_active: true,
         },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![
+                SpaceInfo {
+                    id: SpaceId(8),
+                    kind: SpaceType::UserDesktop,
+                },
+                SpaceInfo {
+                    id: SpaceId(9),
+                    kind: SpaceType::UserDesktop,
+                },
+            ]),
+            current_space: Some(SpaceId(8)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    let activated_before_focus = world.borrow().activated.clone();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
     );
-    host.spaces.ensure_space(SpaceId(7));
-    host.spaces.switch_space(SpaceId(7));
-    host.spaces.remove_from_space(SpaceId(8), WindowId(4));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.spaces.focus_owner(), FocusOwner::None);
+    assert_eq!(world.borrow().focused_window, Some(WindowId(1)));
+    assert_eq!(world.borrow().activated, activated_before_focus);
+    assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));
 
-    let payload = host.tree_payload();
-    let hidden_space = payload["spaces"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|space| space["spaceId"] == "8")
-        .unwrap();
+    let _ = host.request_reconcile();
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Step(
+            spool_domain::SpaceStep::Next
+        )),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(9)));
+    assert_eq!(world.borrow().displays[1].current_space, Some(SpaceId(9)));
 
-    assert_eq!(focused_window(&hidden_space["tree"]), Some("3"));
+    world.borrow_mut().pointer = Point::new(500.0, 400.0);
+    let _ = host.request_reconcile();
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Step(
+            spool_domain::SpaceStep::Next
+        )),
+        SpaceSwitchCommandOutcome::Noop
+    );
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
 }

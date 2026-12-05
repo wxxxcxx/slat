@@ -75,7 +75,7 @@ serena 启动 `rust-analyzer` 时优先走 rustup，其次才看 `PATH`（`solid
 
 存量超标文件记在 `scripts/file-length-baseline.txt` 与 `scripts/line-width-baseline.txt`（按文件记录），语义都是**只许收缩**——超过基线 FAIL，低于基线请顺手下调对应条目。推荐值是软约束：接近 300 行就该考虑拆分；适合拆分的文件即使不到 500 行也应拆（判断性规则，靠 review 把关，不做机械检查）。
 
-**禁止新增数字后缀模块。** `crates/` 下任何文件名以 `_<数字>.rs` 结尾的新文件都直接 FAIL；`scripts/numbered-module-baseline.txt` 只登记清理前的存量（当前 61 个，全部在 `crates/spool-daemon/src/engine_host/tests/` 与它的 `support/`），语义同样是**只许减少**：清理掉一个就从基线删一行，基线里文件已不存在的条目会打印 NOTE 要求移除。新文件请按语义命名（`space/moves.rs`、`rules/explain.rs`），实在要拆测试就按被测行为分文件，不要用 `_2`、`_3` 续号。护栏自测在 `scripts/test-file-policy`。
+**禁止新增数字后缀模块。** `crates/` 下任何文件名以 `_<数字>.rs` 结尾的新文件都直接 FAIL；`scripts/numbered-module-baseline.txt` 只登记清理前的存量（基线已清零，条目为 0），语义同样是**只许减少**：清理掉一个就从基线删一行，基线里文件已不存在的条目会打印 NOTE 要求移除。新文件请按语义命名（`space/moves.rs`、`rules/explain.rs`），实在要拆测试就按被测行为分文件，不要用 `_2`、`_3` 续号。护栏自测在 `scripts/test-file-policy`。
 
 违规处理：deny 档修代码或带理由 targeted allow；warn 档评估后再改；文件长度、行宽与数字后缀模块以基线为准、只许收缩。
 
