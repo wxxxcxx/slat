@@ -75,7 +75,7 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 
 ### 5. 显现状态机与防抖
 
-- **enter/leave 防抖**：指针跨越差集边界用 `enter_delay`（显现前延迟 ≈80ms）+ `exit_delay`（隐藏前延迟 ≈150ms，且退出滞后于进入），快速划过不闪烁；两个延迟是 presentation 常量，不是魔数。延迟实现走 daemon 侧 hover 状态机（平台层不持有定时状态）。
+- **enter/leave 防抖**：指针跨越差集边界用 `enter_delay`（0ms，已由文首修订行从 ≈80ms 改为 0ms）+ `exit_delay`（隐藏前延迟 150ms，且退出滞后于进入），快速划过不闪烁；两个延迟是 presentation 常量，不是魔数。延迟实现走 daemon 侧显现裁决（平台层不持有定时状态）。
 - **手势优先**：Slot Drag / Split resize 进行中显现状态冻结（不因指针划出而隐藏）；手势取消（Space 切换、pause）走既有 `clear_interaction_presentation` → 显现复位为隐藏。
 - **替身/动画期间**：替身（Proxy，`Normal` 层）盖住 placement 时，差集自然收缩替身像素；替身完全盖住则差集为空 → 不显现。无需替身感知的特殊分支。
 - **Space 切换**：切换瞬间显现在目标 Space 复位为隐藏（hover 是指针事实，不跨 Space 记忆）；`window_hit_test_order` 只枚举 on-screen 窗口，跨 Space 窗口天然不进差集。

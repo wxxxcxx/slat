@@ -347,15 +347,19 @@ ADR-0015 的历史 UI 契约，已由 ADR-0020 废止。当前交互以 Slot 为
 _避免_：原生 drag-to-swap、拖拽移动、Drop Zone、drag-to-insert
 
 **Slot Drag Handle（槽位拖动把手）**：
-挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个常驻 layer，placement 随该 Space 的聚焦平铺 Slot 变化——一根 36×10 的横向三点两行细条，水平居中、底边贴着该 Slot 的顶边、整个落在**其上方的 Top Gap 里**，因此压入 Slot 内容的高度恒为 0；间隙不足 10pt 时高度压缩到间隙本身（见 **Top Gap**、`.scratch/slot-drag-handle-top-center/spec.md`）。可见性由 daemon 侧 hover 显现状态机控制——指针进入把手的可见差集（placement 减去更高 z 序窗口，见 **Visible Difference**）即刻显现（enter delay 0ms），离开过 150ms exit delay 后隐藏；完全被盖住时差集为空，把手保持隐藏（ADR-0043）。
+挂在指针悬停平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个常驻 layer，placement 随指针悬停的平铺 Slot 变化（不再绑定聚焦 Slot）——一根 36×10 的横向三点两行细条，水平居中、底边贴着该 Slot 的顶边、整个落在**其上方的 Top Gap 里**，因此压入 Slot 内容的高度恒为 0；间隙不足 10pt 时高度压缩到间隙本身（见 **Top Gap**、`.scratch/slot-drag-handle-top-center/spec.md`）。可见性由 **Overlay Reveal** 裁决——指针进入把手的 **Visible Difference** 即刻显现（enter delay 0ms），离开过 150ms exit delay 后隐藏；完全被盖住时差集为空，把手保持隐藏（ADR-0043）。
 
 **Top Gap（顶部间隙）**：
 Slot 顶边到它所在 Space 顶边之间的空隙，默认 `space_padding.top + container_padding = 6 + 6 = 12pt`。**Slot Drag Handle** 就落在这条空隙里：底边贴 Slot 顶边、水平居中，因此既不压住窗口内容，也不跨到邻居的间隙里。空隙不足把手高度时把手被压缩到空隙本身，上限由调用方传入的 `ceiling_y`（Space 顶边）决定。
 _避免_：padding 带（会把 Split Divider 的接缝带混进来）、margin（不是外边距概念）
 
-**Slot Handle Presenter（把手可见性裁决）**：
-daemon 侧对单个 Slot Drag Handle 的可见性裁决者：持有 hover 状态机与可见差集缓存，负责昂贵的那一半——读 WindowServer hit-test 顺序、按层级规则过滤遮挡窗口、算可见差集、读不到指针时 fail-closed。调用方只决定何时刷新、填充后的 placement 交到哪； unreadable 诊断只在 outage episode 的第一次刷新发一条。
-_避免_：hover engine（显现节奏只是它的一半）、handle renderer（它不画像素，只裁决 placement）
+**Visible Difference（可见差集）**：
+Interaction Overlay 上某个可交互成员的命中矩形减去所有 z 序更高的遮挡窗口矩形后剩余的可达像素集合（矩形列表）。差集为空意味着该成员在当前窗口栈下完全被盖住，必须保持隐藏且不进入 **Input Shape**（ADR-0043 §2、ADR-0045 §2）。
+_避免_：hit rect（未减遮挡前的原始热区）、clip region（纯绘制裁剪，不等同于可点击区域）
+
+**Overlay Reveal（Overlay 显现裁决）**：
+daemon 侧对 **Interaction Overlay** 上两类可交互成员（**Slot Drag Handle** 与 **Split Divider**）的统一显现裁决模块：共享一份 WindowServer 窗口栈遮挡快照、单一脏标记与一次性 unreadable 诊断，分别以各自退出滞后（150ms / 120ms，进入均为 0ms）独立计算两类成员的显现态与 **Visible Difference**（互不覆盖），并在任一拖拽手势期间冻结非拖拽成员。它不持有平台绘制 adapter，只产出声明式结果交由 `EngineHost` 下发（`.scratch/overlay-reveal/spec.md`）。
+_避免_：Slot Handle Presenter / Split Divider Presenter（旧单边裁决器）、hover engine（显现节奏只是它的一半）、handle renderer（它不画像素，只裁决 placement）
 
 **Interaction Overlay（交互 overlay）**：
 每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的拖动轮廓、
