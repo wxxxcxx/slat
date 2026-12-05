@@ -1,3 +1,4 @@
+use super::layout::arm_tween_exemptions;
 use super::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -191,6 +192,7 @@ where
         self.settle_pending_maximize_standins();
         let writer = InteractiveWindowWriter(&self.writer);
         let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
+        let pass_now = std::time::Instant::now();
         let report = self.spaces.apply_maximize_layout(
             display.visible_frame,
             &self.desktop,
@@ -204,8 +206,15 @@ where
             .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
             .map(|result| (result.window_id, result.transition))
             .collect::<Vec<_>>();
-        self.echo_ledger
-            .arm_pass_writes(std::time::Instant::now(), &writes);
+        self.echo_ledger.arm_pass_writes(pass_now, &writes);
+        // An animated Maximize write makes the application tween the frame
+        // exactly as a settled direct write does, so it arms the same bounded
+        // compositor-check exemption (ADR-0044 §4). The pass is deliberately
+        // outside the settled pipeline — Maximize never waits for a layout
+        // reconcile — so it arms its own exemption from its own clock.
+        if let Some(memory) = self.spaces.layout_memory_mut_for_space(None) {
+            arm_tween_exemptions(&report, memory, pass_now);
+        }
         // The target's cover is retained for one frame so its real window can
         // accept the new geometry without exposing the desktop. The engine
         // loop owns that settlement (see `settle_pending_maximize_standins`);

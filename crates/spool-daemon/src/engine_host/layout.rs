@@ -7,7 +7,11 @@ use spool_domain::LayoutMemory;
 /// expires, then judges the settled frame through the existing bounded retry.
 /// The settled direct-write path and the interactive Split Handle release
 /// (ADR-0044 §6) both arm their own pass clock through this one body.
-fn arm_tween_exemptions(report: &LayoutPassReport, memory: &mut LayoutMemory, pass_now: Instant) {
+pub(super) fn arm_tween_exemptions(
+    report: &LayoutPassReport,
+    memory: &mut LayoutMemory,
+    pass_now: Instant,
+) {
     for result in &report.window_results {
         if matches!(result.status, LayoutWindowStatus::Written(_))
             && result.transition.kind == spool_domain::TransitionKind::Animated

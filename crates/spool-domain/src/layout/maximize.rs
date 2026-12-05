@@ -8,6 +8,7 @@ use super::reconcile::{
 };
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
 use super::transitions::{FrameTransition, TransitionKind};
+use crate::WindowLimits;
 use crate::{
     DiagnosticsReporting, LayoutConfig, Rect, StandInPresenter, WindowId, WindowReading,
     WindowWriting,
@@ -42,6 +43,58 @@ impl MaximizeExitPlacement {
     }
 }
 
+/// The transition one Maximize write may carry.
+///
+/// Maximize is a transient geometry change, not a structural one: the target
+/// leaves and rejoins the visible frame, while its neighbours park and unpark.
+/// Only the target may keep the application's own tween, and only when the
+/// user's configuration allows animation (ADR-0044 §5), the whole move happens
+/// inside one display, and the target fits the size limits Layout Memory
+/// recorded — the frame conditions `NativeAnim::decide_for_pass` applies to a
+/// settled direct write. Maximize reaches this policy directly instead of
+/// through `NativeAnim` because it never runs a settled pass, and it always
+/// originates from a command, so no `PassOrigin` gate applies. A park, a proxy,
+/// a non-target window, an off-screen leg, or a disabled switch stays `Instant`
+/// so the historical no-flash contract holds (ADR-0041 decision 5).
+fn maximize_transition(
+    config: &LayoutConfig,
+    memory: &LayoutMemory,
+    window_id: WindowId,
+    from: Option<Rect>,
+    to: Rect,
+    screen_bounds: Rect,
+    on_screen_leg: bool,
+) -> FrameTransition {
+    let animation_enabled = config.window_frame_animation
+        && config.layout_transition_animation
+        && config.layout_transition_duration_ms > 0;
+    // A remembered leg is not proof the window is still there: the user may
+    // have moved it since the last pass. The live frame Layout Memory recorded
+    // is the newer fact, so it must be on screen too.
+    let remembered_live_on_screen = memory
+        .window_facts(window_id)
+        .and_then(|facts| facts.live_frame)
+        .is_none_or(|frame| crate::frame_is_visible(frame, &[screen_bounds]));
+    let within_screen = from.is_some_and(|frame| crate::frame_is_visible(frame, &[screen_bounds]))
+        && crate::frame_is_visible(to, &[screen_bounds])
+        && remembered_live_on_screen;
+    let fits = crate::accommodates(
+        memory
+            .known_limits(window_id)
+            .unwrap_or_else(WindowLimits::unconstrained),
+        to,
+    );
+    if on_screen_leg && animation_enabled && within_screen && fits {
+        FrameTransition {
+            from,
+            to,
+            kind: TransitionKind::Animated,
+        }
+    } else {
+        FrameTransition::instant(from, to)
+    }
+}
+
 /// Apply a Maximize exit plan through the settled prepare/write/finish path
 /// without reading live Accessibility facts.
 ///
@@ -49,7 +102,10 @@ impl MaximizeExitPlacement {
 /// restored presentation. A refused write leaves the previous park effect in
 /// place, which is what makes the next dirty reconcile retry it.
 pub fn apply_maximize_exit_placements(
+    target: WindowId,
     placements: &[MaximizeExitPlacement],
+    screen_bounds: Rect,
+    config: &LayoutConfig,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
@@ -63,14 +119,25 @@ pub fn apply_maximize_exit_placements(
             .last_applied
             .get(&window_id)
             .map(|effect| effect.frame());
-        let transition = FrameTransition::instant(from, effect.frame());
+        let transition = maximize_transition(
+            config,
+            memory,
+            window_id,
+            from,
+            effect.frame(),
+            screen_bounds,
+            // Only the Maximize target tweens: a neighbour is restored from
+            // its offscreen park, and unparking it across the display edge is
+            // exactly the flash the instant park contract prevents.
+            matches!(effect, LayoutEffect::PlaceRealWindow(_)) && window_id == target,
+        );
         report.writes += 1;
         report.written_windows.push(window_id);
         let result = apply_effect(
             window_id,
             WriteNote {
                 title: None,
-                kind: TransitionKind::Instant,
+                kind: transition.kind,
             },
             effect,
             writer,
@@ -230,7 +297,15 @@ pub fn apply_maximize_layout(
             live_frames.get(&window_id).copied().flatten()
         };
         let last_applied = memory.last_applied.get(&window_id).copied();
-        let transition = FrameTransition::instant(live_frame, effect.frame());
+        let transition = maximize_transition(
+            config,
+            memory,
+            window_id,
+            live_frame,
+            effect.frame(),
+            screen_bounds,
+            matches!(effect, LayoutEffect::PlaceRealWindow(_)),
+        );
         let already_applied = last_applied == Some(effect);
 
         if window_id == target && target_was_proxy && last_applied.is_some() {
@@ -330,7 +405,7 @@ pub fn apply_maximize_layout(
             window_id,
             WriteNote {
                 title: None,
-                kind: TransitionKind::Instant,
+                kind: transition.kind,
             },
             effect,
             writer,

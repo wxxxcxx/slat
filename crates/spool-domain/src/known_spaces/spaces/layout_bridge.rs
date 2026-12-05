@@ -90,16 +90,22 @@ impl KnownSpaces {
     pub fn apply_maximize_exit_placements(
         &mut self,
         space: SpaceId,
+        target: WindowId,
         placements: &[crate::MaximizeExitPlacement],
+        screen_bounds: Rect,
         writer: &dyn WindowWriting,
         diagnostics: &dyn DiagnosticsReporting,
         standins: &mut dyn StandInPresenter,
     ) -> LayoutPassReport {
+        let config = self.config.clone();
         let Some(state) = self.spaces.get_mut(&space) else {
             return LayoutPassReport::default();
         };
         crate::apply_maximize_exit_placements(
+            target,
             placements,
+            screen_bounds,
+            &config,
             writer,
             diagnostics,
             standins,
