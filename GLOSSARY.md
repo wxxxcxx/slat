@@ -347,7 +347,11 @@ ADR-0015 的历史 UI 契约，已由 ADR-0020 废止。当前交互以 Slot 为
 _避免_：原生 drag-to-swap、拖拽移动、Drop Zone、drag-to-insert
 
 **Slot Drag Handle（槽位拖动把手）**：
-挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个常驻 layer，placement 随该 Space 的聚焦平铺 Slot 变化；可见性由 daemon 侧 hover 显现状态机控制——指针进入把手的可见差集（placement 减去更高 z 序窗口，见 **Visible Difference**）并停过 enter delay 才显现，离开过 exit delay 后隐藏；完全被盖住时差集为空，把手保持隐藏（ADR-0043）。
+挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个常驻 layer，placement 随该 Space 的聚焦平铺 Slot 变化——一根 36×10 的横向三点两行细条，水平居中、底边贴着该 Slot 的顶边、整个落在**其上方的 Top Gap 里**，因此压入 Slot 内容的高度恒为 0；间隙不足 10pt 时高度压缩到间隙本身（见 **Top Gap**、`.scratch/slot-drag-handle-top-center/spec.md`）。可见性由 daemon 侧 hover 显现状态机控制——指针进入把手的可见差集（placement 减去更高 z 序窗口，见 **Visible Difference**）即刻显现（enter delay 0ms），离开过 150ms exit delay 后隐藏；完全被盖住时差集为空，把手保持隐藏（ADR-0043）。
+
+**Top Gap（顶部间隙）**：
+Slot 顶边到它所在 Space 顶边之间的空隙，默认 `space_padding.top + container_padding = 6 + 6 = 12pt`。**Slot Drag Handle** 就落在这条空隙里：底边贴 Slot 顶边、水平居中，因此既不压住窗口内容，也不跨到邻居的间隙里。空隙不足把手高度时把手被压缩到空隙本身，上限由调用方传入的 `ceiling_y`（Space 顶边）决定。
+_避免_：padding 带（会把 Split Divider 的接缝带混进来）、margin（不是外边距概念）
 
 **Slot Handle Presenter（把手可见性裁决）**：
 daemon 侧对单个 Slot Drag Handle 的可见性裁决者：持有 hover 状态机与可见差集缓存，负责昂贵的那一半——读 WindowServer hit-test 顺序、按层级规则过滤遮挡窗口、算可见差集、读不到指针时 fail-closed。调用方只决定何时刷新、填充后的 placement 交到哪； unreadable 诊断只在 outage episode 的第一次刷新发一条。

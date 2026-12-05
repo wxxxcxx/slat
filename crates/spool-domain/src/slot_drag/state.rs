@@ -24,6 +24,7 @@ impl SlotDragState {
             context.tree,
             context.focus_owner,
             &layouts,
+            context.screen_bounds,
             context.presentation,
         )?;
         if !source.handle_rect.contains(point) {
@@ -75,7 +76,8 @@ impl SlotDragState {
         presentation: InteractionPresentationSpec,
     ) -> Option<SlotDragHandlePlacement> {
         let layouts = tree.compute_layout(screen_bounds);
-        let source = source_slot_placement(tree, focus_owner, &layouts, presentation)?;
+        let source =
+            source_slot_placement(tree, focus_owner, &layouts, screen_bounds, presentation)?;
         Some(SlotDragHandlePlacement {
             space_id,
             source_slot: source.source_slot,

@@ -1,7 +1,7 @@
 use super::{
     BackdropColor, BackdropPresentationSpec, BackdropState, InteractionPresentationSpec,
-    PresentationColor, PresentationWindowLevel, SlotDragHandlePresentationSpec,
-    StandInPresentationSpec,
+    PresentationColor, PresentationWindowLevel, SLOT_DRAG_HANDLE_ENTER_DELAY,
+    SLOT_DRAG_HANDLE_EXIT_DELAY, SlotDragHandlePresentationSpec, StandInPresentationSpec,
 };
 
 #[test]
@@ -206,18 +206,19 @@ fn product_presentation_choices_are_explicit_engine_values() {
     assert_eq!(interaction.slot_drag_handle.top_inset, 6.0);
 }
 
-/// ADR-0043 §3 (ticket 03): the grip constants are the single source of
-/// truth for the hit rectangle, the dot grid and the three state colors.
+/// `.scratch/slot-drag-handle-top-center/spec.md`: the bar rides the gap above
+/// the Slot's top edge, so its hit rect is wide and flat (36×10) and its dot
+/// grid is 3 columns × 2 rows. The old 20×20 / 2×3 grip was a square pill; the
+/// new one reads as a horizontal handle on a window's top edge.
 #[test]
-fn slot_drag_handle_grip_constants_match_the_adr_table() {
+fn slot_drag_handle_grip_constants_match_the_top_center_table() {
     let spec = SlotDragHandlePresentationSpec::default();
-    assert_eq!(spec.dot_count, (2, 3));
+    assert_eq!(spec.dot_count, (3, 2));
     assert_eq!(spec.dot_diameter, 3.0);
     assert_eq!(spec.dot_spacing, 4.0);
-    assert_eq!(spec.grip_padding, 4.0);
-    assert_eq!(spec.hit_size, (20.0, 20.0));
+    assert_eq!(spec.grip_padding, 3.0);
+    assert_eq!(spec.hit_size, (36.0, 10.0));
     assert_eq!(spec.corner_radius, 4.0);
-    assert_eq!(spec.top_inset, 6.0);
     assert_eq!(spec.rest_color, PresentationColor::White);
     assert_eq!(spec.rest_alpha, 0.55);
     assert_eq!(spec.hover_color, PresentationColor::White);
@@ -225,11 +226,23 @@ fn slot_drag_handle_grip_constants_match_the_adr_table() {
     assert_eq!(spec.pressed_color, PresentationColor::Accent);
     assert_eq!(spec.pressed_alpha, 1.0);
 
-    // The dot grid must fit inside the hit rect with at least the
-    // declared padding on every side, or the grip would paint past the
-    // hover geometry it lives in.
+    // `.scratch/slot-drag-handle-top-center/spec.md`: the pointer reveals the
+    // handle on the event that puts it on the bar, and the hide still trails by
+    // 150ms so a quick exit-and-return does not flicker.
+    assert_eq!(SLOT_DRAG_HANDLE_ENTER_DELAY, std::time::Duration::ZERO);
+    assert_eq!(
+        SLOT_DRAG_HANDLE_EXIT_DELAY,
+        std::time::Duration::from_millis(150)
+    );
+
+    // The dot grid must fit inside the hit rect, or the grip would paint
+    // past the hover geometry it lives in. The 10pt height is the tight
+    // axis: two rows of 3pt dots 4pt apart occupy 7pt, so 1.5pt of slack
+    // remains per side — less than `grip_padding`, which is why the
+    // vertical assertion is `extent <= hit` while the horizontal one still
+    // holds the padding.
     let (columns, rows) = spec.dot_count;
     let extent = |count| (count - 1) as f64 * spec.dot_spacing + spec.dot_diameter;
     assert!(extent(columns) + 2.0 * spec.grip_padding <= spec.hit_size.0);
-    assert!(extent(rows) + 2.0 * spec.grip_padding <= spec.hit_size.1);
+    assert!(extent(rows) <= spec.hit_size.1);
 }
