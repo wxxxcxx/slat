@@ -76,7 +76,6 @@ impl ShapeModel {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn is_frozen(&self) -> bool {
         self.frozen_handles.is_some()
     }

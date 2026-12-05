@@ -68,6 +68,14 @@ impl ShapeState {
         self.recompute()
     }
 
+    /// Whether the content view froze the shape for a MouseDown gesture.
+    /// While frozen the installed region is the mouse-down set, not the
+    /// `handles` field, so an empty fresh union does not mean the panel has
+    /// nothing to hit-test.
+    pub(crate) fn is_frozen(&self) -> bool {
+        self.model.borrow().is_frozen()
+    }
+
     pub(crate) fn begin_drag(&self) {
         self.model.borrow_mut().begin_drag();
     }

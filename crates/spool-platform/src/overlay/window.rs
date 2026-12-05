@@ -356,9 +356,14 @@ impl OverlayWindow {
             return result;
         }
         // Only now may the panel accept clicks: the installed shape is the
-        // sole thing keeping every other pixel click-through.
+        // sole thing keeping every other pixel click-through. A frozen gesture
+        // is the exception: the mouse-down set is what Skylight still holds, so
+        // the panel must keep receiving the drag even when the fresh union is
+        // empty — otherwise the mouse-up lands elsewhere and the gesture never
+        // ends.
+        let frozen = shape.is_frozen();
         self.window
-            .setIgnoresMouseEvents(rects.is_empty() || !self.effective_handles());
+            .setIgnoresMouseEvents((rects.is_empty() && !frozen) || !self.effective_handles());
         result
     }
 

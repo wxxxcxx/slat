@@ -244,3 +244,16 @@ pub(crate) fn occludes_below_normal_carrier(window: &Window, own_process: Proces
         layer => layer.raw() > WindowLayer::Normal.raw() && window.pid != own_process,
     }
 }
+
+/// Whether `window` still clips a control the pointer is *dragging*.
+///
+/// A Split Handle drag moves the seam before the tiled windows are written
+/// (ADR-0044 §6), so the not-yet-resized Normal-layer windows sit over the new
+/// seam and would blank the very line the pointer is holding. Only windows
+/// above the carrier that are not ordinary app windows — other applications'
+/// floating panels — keep clipping; the tiled Normal windows are exactly what
+/// the release is about to move. Spool's own above-Normal windows stay excluded
+/// because its floating carrier is transparent and full-screen.
+pub(crate) fn occludes_dragging_carrier(window: &Window, own_process: ProcessId) -> bool {
+    window.layer != WindowLayer::Normal && occludes_below_normal_carrier(window, own_process)
+}

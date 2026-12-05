@@ -385,3 +385,87 @@ fn an_unreadable_stack_hides_every_divider_and_reports_once() {
         diagnostics.0.borrow()
     );
 }
+
+/// Regression (symptom 1): the exit debounce was only ever started by a
+/// `MouseMoved` that judged the pointer outside. A motion event that never
+/// reached the daemon pinned the line on screen forever. The engine tick now
+/// re-reads where the pointer actually is.
+#[test]
+fn a_missed_mouse_moved_still_hides_the_divider_when_the_tick_reads_the_pointer() {
+    let (mut host, world, interaction, _diagnostics) = divider_host();
+    world.borrow_mut().hit_test_order = vec![];
+    let handle = delivered_divider(&interaction).handle_rect;
+    let point = Point::new(
+        handle.origin.x + handle.size.width / 2.0,
+        handle.origin.y + handle.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseMoved {
+        origin: PointerOrigin::Local,
+        point,
+    });
+    assert_eq!(
+        delivered_divider(&interaction).state,
+        spool_domain::SplitDividerState::Hover
+    );
+
+    // The pointer left the seam, but no MouseMoved reached the daemon: only
+    // the desktop's own reading knows where it is.
+    world.borrow_mut().pointer = Point::new(0.0, 0.0);
+    let start = Instant::now();
+    host.advance_split_divider_hover(start);
+    assert_eq!(
+        delivered_divider(&interaction).state,
+        spool_domain::SplitDividerState::Hover,
+        "the exit is debounced, not instant"
+    );
+
+    host.advance_split_divider_hover(start + Duration::from_millis(120));
+    assert_eq!(
+        delivered_divider(&interaction).state,
+        spool_domain::SplitDividerState::Idle,
+        "the tick's pointer read starts and finishes the exit on its own"
+    );
+}
+
+/// Regression (symptom 3): releasing the drag outside the seam must drop the
+/// line to `Idle`, never leave the `Dragging` highlight behind even though the
+/// stale tiled windows still cover the seam's old pixels.
+#[test]
+fn a_release_outside_the_seam_drops_the_dragging_line_to_idle() {
+    let (mut host, world, interaction, _diagnostics) = divider_host();
+    world.borrow_mut().hit_test_order = vec![];
+    let handle = delivered_divider(&interaction).handle_rect;
+    let point = Point::new(
+        handle.origin.x + handle.size.width / 2.0,
+        handle.origin.y + handle.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseMoved {
+        origin: PointerOrigin::Local,
+        point,
+    });
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point,
+    });
+    assert_eq!(
+        delivered_divider(&interaction).state,
+        spool_domain::SplitDividerState::Dragging
+    );
+
+    let outside = Point::new(point.x, handle.origin.y - 100.0);
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: outside,
+    });
+
+    assert!(
+        !host.split_handle_drag.is_active(),
+        "the release ended the Split Handle drag"
+    );
+    assert_eq!(
+        delivered_divider(&interaction).state,
+        spool_domain::SplitDividerState::Idle,
+        "a release away from the seam retracts the line"
+    );
+}
