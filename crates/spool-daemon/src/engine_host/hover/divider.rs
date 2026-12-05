@@ -10,7 +10,8 @@
 use super::present::HandleFrameReading;
 use super::slot::occludes_below_normal_carrier;
 use spool_domain::{
-    NodeId, Point, ProcessId, Rect, SplitDividerHover, SplitDividerState, SplitHandlePlacement,
+    NodeId, Point, ProcessId, Rect, SpaceId, SplitDividerHover, SplitDividerState,
+    SplitHandlePlacement,
 };
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -67,6 +68,11 @@ pub(crate) struct SplitDividerPresenter {
     unreadable: bool,
     /// One diagnostic per outage episode.
     reported_unreadable: bool,
+    /// The Space the verdicts belong to. Hover is a pointer fact about one
+    /// Space's dividers and never survives a switch: the new Space's dividers
+    /// can reuse a `(split, index)` key, so a carried verdict would paint a
+    /// line the pointer never visited.
+    space: Option<SpaceId>,
 }
 
 impl Default for SplitDividerPresenter {
@@ -81,6 +87,7 @@ impl Default for SplitDividerPresenter {
             dirty: true,
             unreadable: false,
             reported_unreadable: false,
+            space: None,
         }
     }
 }
@@ -108,11 +115,13 @@ impl SplitDividerPresenter {
     /// The pointer fact arrived: judge every divider and feed its machine.
     pub(crate) fn pointer_moved<R: HandleFrameReading>(
         &mut self,
+        space: SpaceId,
         point: Point,
         placements: &[SplitHandlePlacement],
         reader: &R,
         now: Instant,
     ) -> DividerUpdate {
+        self.enter_space(space);
         let mut update = self.refresh(reader);
         self.last_point = Some(point);
         update.changed |= self.judge(point, placements, now);
@@ -124,10 +133,25 @@ impl SplitDividerPresenter {
     /// vanished dividers, then advance the exit deadlines.
     pub(crate) fn tick<R: HandleFrameReading>(
         &mut self,
+        space: SpaceId,
         placements: Option<&[SplitHandlePlacement]>,
         reader: &R,
         now: Instant,
     ) -> DividerUpdate {
+        // A Space switch is itself a reset: nothing carries over to re-judge or
+        // to advance, and the dropped verdict asks the caller to re-present so
+        // the lines the pointer left behind stop painting their old alpha. The
+        // occluder list is still refreshed below — the new Space's dividers
+        // are judged against the same window stack from the first event on.
+        let switched = self.space != Some(space);
+        if switched {
+            let dropped = !self.hovers.is_empty();
+            self.reset();
+            self.space = Some(space);
+            let mut update = self.refresh(reader);
+            update.changed |= dropped;
+            return update;
+        }
         let mut update = self.refresh(reader);
         if let Some(placements) = placements {
             if let Some(point) = self.last_point {
@@ -174,6 +198,18 @@ impl SplitDividerPresenter {
         self.hovers.clear();
         self.last_point = None;
         self.engaged = false;
+        self.space = None;
+    }
+
+    /// Adopt `space`, dropping the previous Space's verdicts. Cheap when the
+    /// Space is unchanged, which is the common case on every pointer event.
+    fn enter_space(&mut self, space: SpaceId) {
+        if self.space != Some(space) {
+            self.hovers.clear();
+            self.last_point = None;
+            self.engaged = false;
+            self.space = Some(space);
+        }
     }
 
     /// Re-read the occluder list when a trigger fired. An unreadable stack

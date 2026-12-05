@@ -56,6 +56,7 @@ where
         };
         let placements = self.current_split_handle_placements();
         let update = self.split_divider_presenter.pointer_moved(
+            space,
             point,
             &placements,
             &self.desktop,
@@ -99,6 +100,7 @@ where
         let placements = self.current_split_handle_placements();
         let mut changed = self.split_divider_presenter.set_dragging(released, false);
         let update = self.split_divider_presenter.pointer_moved(
+            space,
             point,
             &placements,
             &self.desktop,

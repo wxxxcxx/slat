@@ -245,9 +245,9 @@ where
             .split_divider_presenter
             .needs_placements()
             .then(|| self.current_split_handle_placements());
-        let update = self
-            .split_divider_presenter
-            .tick(placements.as_deref(), &self.desktop, now);
+        let update =
+            self.split_divider_presenter
+                .tick(space, placements.as_deref(), &self.desktop, now);
         self.report_divider_unreadable(update.unreadable_episode_started);
         if update.changed
             && let Some(placements) = placements

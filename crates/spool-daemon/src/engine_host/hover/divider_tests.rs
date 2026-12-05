@@ -1,10 +1,13 @@
 use super::SplitDividerPresenter;
 use crate::engine_host::hover::present::HandleFrameReading;
 use spool_domain::{
-    NodeId, Point, Rect, SPLIT_DIVIDER_EXIT_DELAY, SplitDividerState, SplitHandlePlacement,
-    SplitOrientation, Window, WindowId, WindowLayer,
+    NodeId, Point, Rect, SPLIT_DIVIDER_EXIT_DELAY, SpaceId, SplitDividerState,
+    SplitHandlePlacement, SplitOrientation, Window, WindowId, WindowLayer,
 };
 use std::time::{Duration, Instant};
+
+/// The Space every fixture divider belongs to.
+const SPACE: SpaceId = SpaceId(7);
 
 /// The hot zone of a vertical seam at x = 500: 12pt wide, 750pt tall.
 fn placement() -> SplitHandlePlacement {
@@ -92,7 +95,7 @@ fn a_visible_pixel_hovers_immediately_and_a_covered_one_never_does() {
     let mut presenter = SplitDividerPresenter::default();
     let stack = Stack::readable(Vec::new());
 
-    let update = presenter.pointer_moved(left_half_point(), &placements, &stack, now);
+    let update = presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, now);
     assert!(update.changed, "the enter is immediate");
     assert_eq!(
         presenter.state_for(&placements[0]),
@@ -107,7 +110,7 @@ fn a_visible_pixel_hovers_immediately_and_a_covered_one_never_does() {
         true,
     )]);
     presenter.mark_diff_dirty();
-    presenter.pointer_moved(left_half_point(), &placements, &covered, now);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &covered, now);
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Idle,
@@ -133,7 +136,7 @@ fn a_partially_covered_divider_reveals_only_on_its_visible_segment() {
     let stack = Stack::readable(vec![occluder(right_half, WindowLayer::Normal, true)]);
     let mut presenter = SplitDividerPresenter::default();
 
-    presenter.pointer_moved(right_half_point(), &placements, &stack, now);
+    presenter.pointer_moved(SPACE, right_half_point(), &placements, &stack, now);
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Idle,
@@ -141,7 +144,7 @@ fn a_partially_covered_divider_reveals_only_on_its_visible_segment() {
     );
     assert!(!presenter.reveals_at(&placements[0], right_half_point()));
 
-    presenter.pointer_moved(left_half_point(), &placements, &stack, now);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, now);
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Hover,
@@ -157,15 +160,16 @@ fn the_exit_waits_for_the_delay_and_a_recompute_re_judges_the_last_point() {
     let stack = Stack::readable(Vec::new());
     let mut presenter = SplitDividerPresenter::default();
 
-    presenter.pointer_moved(left_half_point(), &placements, &stack, start);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, start);
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Hover
     );
 
     // Leaving only starts the exit clock.
-    presenter.pointer_moved(Point::new(100.0, 100.0), &placements, &stack, start);
+    presenter.pointer_moved(SPACE, Point::new(100.0, 100.0), &placements, &stack, start);
     presenter.tick(
+        SPACE,
         Some(&placements),
         &stack,
         start + Duration::from_millis(119),
@@ -175,7 +179,12 @@ fn the_exit_waits_for_the_delay_and_a_recompute_re_judges_the_last_point() {
         SplitDividerState::Hover,
         "119ms after leaving the divider still shows"
     );
-    presenter.tick(Some(&placements), &stack, start + SPLIT_DIVIDER_EXIT_DELAY);
+    presenter.tick(
+        SPACE,
+        Some(&placements),
+        &stack,
+        start + SPLIT_DIVIDER_EXIT_DELAY,
+    );
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Idle,
@@ -183,10 +192,15 @@ fn the_exit_waits_for_the_delay_and_a_recompute_re_judges_the_last_point() {
     );
 
     // Re-entering cancels a running hide.
-    presenter.pointer_moved(left_half_point(), &placements, &stack, start);
-    presenter.pointer_moved(Point::new(100.0, 100.0), &placements, &stack, start);
-    presenter.pointer_moved(left_half_point(), &placements, &stack, start);
-    presenter.tick(Some(&placements), &stack, start + SPLIT_DIVIDER_EXIT_DELAY);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, start);
+    presenter.pointer_moved(SPACE, Point::new(100.0, 100.0), &placements, &stack, start);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, start);
+    presenter.tick(
+        SPACE,
+        Some(&placements),
+        &stack,
+        start + SPLIT_DIVIDER_EXIT_DELAY,
+    );
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Hover,
@@ -200,7 +214,7 @@ fn the_exit_waits_for_the_delay_and_a_recompute_re_judges_the_last_point() {
         true,
     )]);
     presenter.mark_diff_dirty();
-    let update = presenter.tick(Some(&placements), &covered, start);
+    let update = presenter.tick(SPACE, Some(&placements), &covered, start);
     assert!(update.changed, "the verdict flipped");
     assert_eq!(
         presenter.state_for(&placements[0]),
@@ -216,9 +230,9 @@ fn a_drag_outranks_hover_until_the_release_re_judges() {
     let stack = Stack::readable(Vec::new());
     let mut presenter = SplitDividerPresenter::default();
 
-    presenter.pointer_moved(left_half_point(), &placements, &stack, now);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, now);
     assert!(presenter.set_dragging(&placements[0], true));
-    presenter.pointer_moved(Point::new(100.0, 100.0), &placements, &stack, now);
+    presenter.pointer_moved(SPACE, Point::new(100.0, 100.0), &placements, &stack, now);
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Dragging,
@@ -231,7 +245,7 @@ fn a_drag_outranks_hover_until_the_release_re_judges() {
         SplitDividerState::Idle,
         "the release drops to Idle"
     );
-    presenter.pointer_moved(left_half_point(), &placements, &stack, now);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, now);
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Hover,
@@ -245,7 +259,7 @@ fn an_unreadable_stack_fails_closed_and_reports_one_episode() {
     let now = Instant::now();
     let readable = Stack::readable(Vec::new());
     let mut presenter = SplitDividerPresenter::default();
-    presenter.pointer_moved(left_half_point(), &placements, &readable, now);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &readable, now);
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Hover
@@ -253,7 +267,7 @@ fn an_unreadable_stack_fails_closed_and_reports_one_episode() {
 
     let blind = Stack::unreadable();
     presenter.mark_diff_dirty();
-    let first = presenter.pointer_moved(left_half_point(), &placements, &blind, now);
+    let first = presenter.pointer_moved(SPACE, left_half_point(), &placements, &blind, now);
     assert!(first.unreadable_episode_started, "the outage reports once");
     assert!(
         first.changed,
@@ -266,7 +280,7 @@ fn an_unreadable_stack_fails_closed_and_reports_one_episode() {
     );
 
     presenter.mark_diff_dirty();
-    let again = presenter.pointer_moved(left_half_point(), &placements, &blind, now);
+    let again = presenter.pointer_moved(SPACE, left_half_point(), &placements, &blind, now);
     assert!(
         !again.unreadable_episode_started,
         "the same episode reports once"
@@ -274,7 +288,7 @@ fn an_unreadable_stack_fails_closed_and_reports_one_episode() {
 
     // A later successful read restores the verdict ability.
     presenter.mark_diff_dirty();
-    presenter.pointer_moved(left_half_point(), &placements, &readable, now);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &readable, now);
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Hover
@@ -288,19 +302,51 @@ fn a_vanished_divider_drops_its_verdict_and_reset_keeps_nothing() {
     let stack = Stack::readable(Vec::new());
     let mut presenter = SplitDividerPresenter::default();
 
-    presenter.pointer_moved(left_half_point(), &placements, &stack, now);
-    presenter.tick(Some(&[]), &stack, now);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, now);
+    presenter.tick(SPACE, Some(&[]), &stack, now);
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Idle,
         "a divider that left the placement list carries no verdict"
     );
 
-    presenter.pointer_moved(left_half_point(), &placements, &stack, now);
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, now);
     presenter.reset();
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Idle,
         "a Space switch carries nothing over"
+    );
+}
+
+#[test]
+fn a_space_switch_drops_the_previous_spaces_verdicts() {
+    let placements = [placement()];
+    let now = Instant::now();
+    let stack = Stack::readable(Vec::new());
+    let mut presenter = SplitDividerPresenter::default();
+    presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, now);
+    assert_eq!(
+        presenter.state_for(&placements[0]),
+        SplitDividerState::Hover,
+        "the pointer is on the divider of its own Space"
+    );
+
+    // The next Space has a divider with the same `(split, index)` key: a
+    // carried verdict would paint it although the pointer never visited it.
+    let other = SpaceId(8);
+    let update = presenter.tick(other, Some(&placements), &stack, now);
+    assert!(
+        update.changed,
+        "the dropped verdict asks the caller to re-present"
+    );
+    assert_eq!(
+        presenter.state_for(&placements[0]),
+        SplitDividerState::Idle,
+        "the new Space starts with no verdict"
+    );
+    assert!(
+        !presenter.needs_placements(),
+        "no judged point carries over"
     );
 }
