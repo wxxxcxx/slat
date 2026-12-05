@@ -311,6 +311,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use parse::{",
     },
     "spool-ipc": {
+        "pub use client::RpcCallError;",
         "pub use client::RpcClient;",
         "pub use protocol::FloatingMove;",
         "pub use protocol::{",

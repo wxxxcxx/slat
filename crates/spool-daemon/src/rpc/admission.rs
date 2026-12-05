@@ -37,7 +37,6 @@ fn rpc_blocked_while_paused(method: RPCMethod) -> bool {
             | RPCMethod::Focus
             | RPCMethod::Swap
             | RPCMethod::Layout
-            | RPCMethod::Rescue
             | RPCMethod::MoveWindow
             | RPCMethod::FloatingMove
             | RPCMethod::ResizeWindow
@@ -66,7 +65,11 @@ pub(crate) fn rpc_admission(
     if !settling
         || matches!(
             method,
-            RPCMethod::Status | RPCMethod::Reconcile | RPCMethod::Dump | RPCMethod::RulesExplain
+            RPCMethod::Status
+                | RPCMethod::Reconcile
+                | RPCMethod::Rescue
+                | RPCMethod::Dump
+                | RPCMethod::RulesExplain
         )
     {
         return RpcAdmission::Handle;

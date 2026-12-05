@@ -48,6 +48,19 @@ pub(super) struct FakeWorld {
     pub(super) cross_app_overlaps: usize,
     /// Windows whose write call models a slow application.
     pub(super) slow: BTreeMap<WindowId, Duration>,
+    /// Windows whose live read reports them hidden by their application.
+    pub(super) hidden: BTreeSet<WindowId>,
+    /// Windows whose live read reports them in macOS full screen.
+    pub(super) full_screen: BTreeSet<WindowId>,
+    /// Windows whose snapshot read carried no Accessibility element, as for a
+    /// window of a background Space. `live_window_read_now` still answers.
+    pub(super) ax_facts_missing: BTreeSet<WindowId>,
+    /// Windows whose Space membership cannot be read at all.
+    pub(super) space_unreadable: BTreeSet<WindowId>,
+    /// Windows whose direct (`read_now`) read fails, as a transient AX fault.
+    pub(super) read_now_error: BTreeSet<WindowId>,
+    /// The error every enumeration returns once `fail_enumerations` ran out.
+    pub(super) enumeration_error: Option<ReadError>,
 }
 
 fn pid_of(world: &FakeWorld, window_id: WindowId) -> ProcessId {
@@ -213,9 +226,12 @@ impl WindowReading for FakeDesktop {
         let mut world = self.0.lock().unwrap();
         if world.fail_enumerations > 0 {
             world.fail_enumerations -= 1;
-            return Err(ReadError::Unavailable(
-                "AX window snapshot was invalidated".into(),
-            ));
+            return Err(world
+                .enumeration_error
+                .clone()
+                .unwrap_or(ReadError::Unavailable(
+                    "AX window snapshot was invalidated".into(),
+                )));
         }
         Ok(world.windows.clone())
     }
@@ -237,8 +253,58 @@ impl WindowReading for FakeDesktop {
                 if world.immovable.contains(&window_id) {
                     live.is_movable = false;
                 }
+                if world.hidden.contains(&window_id) {
+                    live.is_hidden = true;
+                }
+                if world.full_screen.contains(&window_id) {
+                    live.is_full_screen = true;
+                }
+                if world.ax_facts_missing.contains(&window_id) {
+                    live.title = None;
+                    live.subrole = None;
+                    live.identifier = None;
+                    live.has_titlebar = false;
+                    live.is_movable = false;
+                    live.is_resizable = false;
+                }
                 live
             }))
+    }
+
+    /// The generation-free read: unlike `live_window` it always carries the
+    /// Accessibility facts the snapshot may have missed.
+    fn live_window_read_now(
+        &self,
+        window_id: WindowId,
+    ) -> Result<Option<crate::LiveWindowRead>, ReadError> {
+        let world = self.0.lock().unwrap();
+        if world.read_now_error.contains(&window_id) {
+            return Err(ReadError::Platform("synthetic direct read failure".into()));
+        }
+        if world.unreadable.contains(&window_id) {
+            return Ok(None);
+        }
+        let live = world
+            .windows
+            .iter()
+            .find(|window| window.id == window_id)
+            .map(|window| {
+                let mut live = live(window, world.frames.get(&window_id).copied());
+                if world.minimized.contains(&window_id) {
+                    live.is_minimized = true;
+                }
+                if world.hidden.contains(&window_id) {
+                    live.is_hidden = true;
+                }
+                if world.full_screen.contains(&window_id) {
+                    live.is_full_screen = true;
+                }
+                live
+            });
+        Ok(live.map(|live| crate::LiveWindowRead {
+            live,
+            limits: WindowLimits::unconstrained(),
+        }))
     }
 
     fn size_limits(&self, _window_id: WindowId) -> Result<WindowLimits, ReadError> {
@@ -295,7 +361,11 @@ impl DisplayAndSpaceReading for FakeDesktop {
     }
 
     fn spaces_of_window(&self, window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
-        Ok(self.0.lock().unwrap().spaces.get(&window_id).cloned())
+        let world = self.0.lock().unwrap();
+        if world.space_unreadable.contains(&window_id) {
+            return Ok(None);
+        }
+        Ok(world.spaces.get(&window_id).cloned())
     }
 }
 

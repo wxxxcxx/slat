@@ -168,6 +168,30 @@ impl<'a> RestoreCore<'a> {
     }
 
     /// The facts the restore decision stands on.
+    /// The snapshot facts, completed by a direct read when the snapshot
+    /// carried none — or `None` when the direct read cannot find the window.
+    ///
+    /// [`Self::restore_live_window`] falls back to the snapshot's shape when
+    /// the direct read fails, because a parked window must still be attempted.
+    /// A rescue that owes the window nothing takes the other branch: without
+    /// facts it cannot tell a movable orphan from a window its application is
+    /// keeping out of the way, so it does not move it.
+    pub(in crate::restore) fn refresh_missing_accessibility_facts(
+        &self,
+        window_id: WindowId,
+        snapshot: LiveWindow,
+    ) -> Option<LiveWindow> {
+        if snapshot.has_accessibility_facts() {
+            return Some(snapshot);
+        }
+        match self.desktop.live_window_read_now(window_id) {
+            Ok(Some(read)) => Some(read.live),
+            Ok(None) => None,
+            Err(_) => Some(snapshot),
+        }
+    }
+
+    /// The facts the restore decision stands on.
     ///
     /// The shared snapshot carries Accessibility facts only for windows its
     /// generation enumerated, and `AXWindows` is scoped to the displayed

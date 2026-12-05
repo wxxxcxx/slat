@@ -151,6 +151,16 @@ fn the_hotkey_tap_retry_is_immediate_then_throttled_and_never_for_a_created_tap(
     assert!(!retry.due(&healthy, now), "a created tap is never retried");
 }
 
+/// Rescue is admitted while floating geometry settles: it does not read the
+/// layout, and a window stranded offscreen must not wait on it.
+#[test]
+fn rescue_is_admitted_while_floating_geometry_settles() {
+    assert_eq!(
+        rpc_admission(Some(RPCMethod::Rescue), true, None),
+        RpcAdmission::Handle
+    );
+}
+
 #[test]
 fn unknown_method_is_classified_before_the_busy_gate() {
     assert_eq!(rpc_admission(None, true, None), RpcAdmission::Unknown);
@@ -165,7 +175,6 @@ fn stage_manager_paused_rpc_admission_rejects_layout_but_allows_status_toggle_an
         RPCMethod::Focus,
         RPCMethod::Swap,
         RPCMethod::Layout,
-        RPCMethod::Rescue,
         RPCMethod::MoveWindow,
         RPCMethod::FloatingMove,
         RPCMethod::ResizeWindow,
@@ -184,6 +193,7 @@ fn stage_manager_paused_rpc_admission_rejects_layout_but_allows_status_toggle_an
     }
     for method in [
         RPCMethod::Status,
+        RPCMethod::Rescue,
         RPCMethod::Toggle,
         RPCMethod::Tree,
         RPCMethod::Dump,

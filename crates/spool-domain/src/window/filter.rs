@@ -56,6 +56,12 @@ impl WindowFilterOptions {
         Self::new(true, true, Some(SizeKey::FLOOR_50), true)
     }
 
+    /// Every standard window of every Space, excluding the caller's own
+    /// process: the inventory a standalone rescue without an engine scans.
+    pub const fn all_spaces_standard() -> Self {
+        Self::new(false, true, Some(SizeKey::FLOOR_50), true)
+    }
+
     pub const fn on_screen_any_window() -> Self {
         Self::new(true, false, Some(SizeKey::FLOOR_50), true)
     }

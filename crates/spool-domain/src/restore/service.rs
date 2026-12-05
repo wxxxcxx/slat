@@ -1,9 +1,10 @@
 use super::core::{RestoreCore, SpaceScope};
-use super::diagnostics::{report_global_error, report_window_error};
+use super::diagnostics::report_window_error;
 use super::geometry::{centered, is_offscreen};
+use super::standalone::StandaloneRescue;
 use super::types::{RESCUE_SIZE, RescueOutcome};
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, ReadError,
     WindowFilterOptions, WindowId, WindowReading, WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,20 +45,26 @@ impl<'a> RestoreService<'a> {
     /// safe and does not migrate it into the visible Space. Only an unreadable
     /// Space membership stops the move (ADR-0032).
     pub fn orphan_rescue(&self, parked: impl Fn(WindowId) -> bool) -> RescueOutcome {
+        self.try_orphan_rescue(parked)
+            .unwrap_or_else(|_| RescueOutcome::new(0, 0, 0, 0))
+    }
+
+    /// [`Self::orphan_rescue`] that answers the enumeration failure instead
+    /// of folding it into an empty outcome: a daemon without Accessibility
+    /// permission must report "could not read any window", not "nothing to
+    /// rescue" (ADR-0032 — a failed read is not "no change").
+    pub fn try_orphan_rescue(
+        &self,
+        parked: impl Fn(WindowId) -> bool,
+    ) -> Result<RescueOutcome, ReadError> {
         let areas = self.core.screen_areas(self.diagnostics);
         let screens = &areas.screens;
         self.core.wait_for_snapshot();
-        let windows = match self
-            .core
-            .desktop
-            .windows(WindowFilterOptions::standard_visible(), None)
-        {
-            Ok(windows) => windows,
-            Err(error) => {
-                report_global_error(self.diagnostics, "rescue window enumeration failed", error);
-                return RescueOutcome::new(0, 0, 0, 0);
-            }
-        };
+        let windows = self.core.windows_for_rescue(
+            WindowFilterOptions::standard_visible(),
+            "rescue window enumeration failed",
+            self.diagnostics,
+        )?;
 
         let mut readable = 0;
         let mut offscreen = 0;
@@ -144,7 +151,29 @@ impl<'a> RestoreService<'a> {
             }
         }
 
-        RescueOutcome::new(windows.len(), readable, offscreen, moved)
+        Ok(RescueOutcome::new(
+            windows.len(),
+            readable,
+            offscreen,
+            moved,
+        ))
+    }
+
+    /// Rescue every offscreen standard window of every Space without an
+    /// engine behind it: nothing is parked, so every candidate is an orphan.
+    /// Spool's own surfaces are not candidates, and a window its application
+    /// keeps out of the way (minimized, hidden, full screen, immovable) is
+    /// left alone with an `Info` diagnostic rather than counted as a failure.
+    ///
+    /// The enumeration failure is answered: without Accessibility permission
+    /// the caller must report "could not read any window", not "nothing to
+    /// rescue" (ADR-0032).
+    pub fn standalone_rescue(&self) -> Result<RescueOutcome, ReadError> {
+        StandaloneRescue {
+            core: &self.core,
+            diagnostics: self.diagnostics,
+        }
+        .rescue()
     }
 
     /// Restore every managed offscreen window, including this engine's own

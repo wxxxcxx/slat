@@ -90,9 +90,8 @@ pub(crate) fn dispatch_value(
             let outcome = engine.request_reconcile();
             RPCResponse::success(request.id.clone(), json!({"status": outcome.as_str()}))
         }
-        RPCMethod::Rescue => {
-            let outcome = engine.rescue();
-            RPCResponse::success(
+        RPCMethod::Rescue => match engine.rescue_checked() {
+            Ok(outcome) => RPCResponse::success(
                 request.id.clone(),
                 json!({
                     "status": "rescued",
@@ -101,8 +100,9 @@ pub(crate) fn dispatch_value(
                     "moved": outcome.moved,
                     "unreadable": outcome.unreadable(),
                 }),
-            )
-        }
+            ),
+            Err(error) => RPCResponse::failure(request.id.clone(), error.to_string()),
+        },
         RPCMethod::Toggle => {
             let result = engine.execute(spool_domain::EngineCommand::Toggle);
             let deferred = engine.layout_deferred();
