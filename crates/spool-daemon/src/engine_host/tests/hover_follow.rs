@@ -59,7 +59,7 @@ fn the_handle_follows_the_pointer_into_a_non_focused_slot() {
         point: slot_content_center(&target),
     });
     // The reveal verdict is painted on the next presentation pass, the same
-    // way every other hover path settles (hover_2's content-reveal case).
+    // way every other hover path settles (the content-reveal case in tests/hover/visible_difference.rs).
     host.on_tick();
     host.present_current_interaction();
 

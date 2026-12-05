@@ -4,26 +4,6 @@
 # delete its entry. When an entry's file is gone the check prints a NOTE asking
 # you to remove it. Do not add entries for new files — give the new file a
 # descriptive name, or rename its numbered siblings in the same change.
-crates/spool-daemon/src/engine_host/tests/handle_2.rs
-crates/spool-daemon/src/engine_host/tests/handle_3.rs
-crates/spool-daemon/src/engine_host/tests/handle_4.rs
-crates/spool-daemon/src/engine_host/tests/hover_2.rs
-crates/spool-daemon/src/engine_host/tests/hover_3.rs
-crates/spool-daemon/src/engine_host/tests/maximize_2.rs
-crates/spool-daemon/src/engine_host/tests/maximize_3.rs
-crates/spool-daemon/src/engine_host/tests/maximize_4.rs
-crates/spool-daemon/src/engine_host/tests/maximize_5.rs
-crates/spool-daemon/src/engine_host/tests/maximize_6.rs
-crates/spool-daemon/src/engine_host/tests/membership_2.rs
-crates/spool-daemon/src/engine_host/tests/park_2.rs
-crates/spool-daemon/src/engine_host/tests/park_3.rs
-crates/spool-daemon/src/engine_host/tests/park_4.rs
-crates/spool-daemon/src/engine_host/tests/reconcile_2.rs
-crates/spool-daemon/src/engine_host/tests/reconcile_3.rs
-crates/spool-daemon/src/engine_host/tests/rules_2.rs
-crates/spool-daemon/src/engine_host/tests/rules_3.rs
-crates/spool-daemon/src/engine_host/tests/rules_4.rs
-crates/spool-daemon/src/engine_host/tests/rules_5.rs
 crates/spool-daemon/src/engine_host/tests/space_2.rs
 crates/spool-daemon/src/engine_host/tests/space_3.rs
 crates/spool-daemon/src/engine_host/tests/space_4.rs
