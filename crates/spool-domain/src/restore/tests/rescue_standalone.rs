@@ -235,11 +235,12 @@ fn standalone_rescue_skips_a_window_the_direct_read_cannot_find() {
     assert!(standalone.world().writes.is_empty());
 }
 
-/// A direct read that fails hands back the snapshot's defaults. Those are a
-/// failed read (ADR-0032), not the application keeping the window out of the
-/// way: the window is diagnosed as unreadable, never as a deliberate skip.
+/// A direct read that fails hands back the snapshot's defaults: no facts,
+/// `is_movable == false`. That is a failed read, not the application keeping
+/// the window immovable (ADR-0032), so the write is still attempted through
+/// the off-Space locator and a window that lands is counted as rescued.
 #[test]
-fn standalone_rescue_reports_a_failed_direct_read_instead_of_skipping_as_immovable() {
+fn standalone_rescue_still_attempts_the_write_when_the_direct_read_fails() {
     let standalone = Standalone::new(&[(WindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
     {
         let mut world = standalone.world();
@@ -249,17 +250,12 @@ fn standalone_rescue_reports_a_failed_direct_read_instead_of_skipping_as_immovab
 
     let outcome = standalone.service().standalone_rescue().unwrap();
 
-    assert_eq!(outcome, crate::RescueOutcome::new(1, 1, 0, 0));
-    assert!(standalone.world().writes.is_empty());
-    assert!(standalone.events().iter().any(|event| {
-        event.level == DiagnosticLevel::Error
-            && event.message == "window frame unreadable during rescue"
-            && event.fields.get("window") == Some(&"1".to_string())
-            && event
-                .fields
-                .get("reason")
-                .is_some_and(|reason| reason.contains("direct Accessibility read"))
-    }));
+    assert_eq!(outcome, crate::RescueOutcome::new(1, 1, 1, 1));
+    assert_eq!(
+        standalone.world().frames[&WindowId(1)],
+        centered(RESCUE_SIZE, VISIBLE),
+        "the orphan is written back through the off-Space locator"
+    );
     assert!(
         !standalone.events().iter().any(|event| {
             event.message
@@ -267,6 +263,35 @@ fn standalone_rescue_reports_a_failed_direct_read_instead_of_skipping_as_immovab
         }),
         "a failed read is not reported as the application's choice"
     );
+}
+
+/// When that write is refused the refusal is what gets counted: the outcome
+/// is a failure the summary reports, never `(1, 1, 0, 0)` reading as
+/// "Nothing to rescue" with exit code 0.
+#[test]
+fn standalone_rescue_counts_a_refused_write_after_a_failed_direct_read() {
+    let standalone = Standalone::new(&[(WindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
+    {
+        let mut world = standalone.world();
+        world.ax_facts_missing.insert(WindowId(1));
+        world.read_now_error.insert(WindowId(1));
+        world.refused.insert(WindowId(1));
+    }
+
+    let outcome = standalone.service().standalone_rescue().unwrap();
+
+    assert_eq!(outcome, crate::RescueOutcome::new(1, 1, 1, 0));
+    let summary = crate::RescueSummary::describe(outcome);
+    assert!(summary.is_failure);
+    assert!(
+        !summary.message.contains("Nothing to rescue"),
+        "a refused write must not be summarised as a clean pass: {}",
+        summary.message
+    );
+    assert_eq!(standalone.world().frames[&WindowId(1)], OFFSCREEN);
+    assert!(standalone.events().iter().any(|event| {
+        event.level == DiagnosticLevel::Error && event.message == "window write refused"
+    }));
 }
 
 #[test]

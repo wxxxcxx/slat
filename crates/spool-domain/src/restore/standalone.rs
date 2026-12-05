@@ -113,25 +113,17 @@ impl StandaloneRescue<'_> {
                 );
                 continue;
             };
-            let Some(frame) = live.frame else {
-                continue;
-            };
-            if !is_offscreen(frame, screens) {
-                continue;
-            }
-            // A direct read that failed hands back the snapshot's defaults
-            // (`is_movable == false` and no other fact). Those defaults are
-            // not the application keeping the window out of the way
-            // (ADR-0032): the window is a failed read, diagnosed and counted
-            // as such, never a deliberate skip.
-            if !live.has_accessibility_facts() {
-                report_window_error(
-                    self.diagnostics,
-                    "window frame unreadable during rescue",
-                    metadata.id,
-                    "a direct Accessibility read of the window failed".into(),
-                    None,
-                );
+            // The refresh only ever moves a window *out* of the candidate
+            // set when it is now known to be on screen. A refresh that came
+            // back without a frame, or without Accessibility facts (a direct
+            // read that failed falls back to the snapshot's defaults), says
+            // nothing new about the frame — the snapshot already showed it
+            // offscreen — so the write is attempted and a real refusal is
+            // counted, never a silent skip (ADR-0032). `is_worth_restoring`
+            // makes the same distinction for `is_movable`.
+            if let Some(refreshed_frame) = live.frame
+                && !is_offscreen(refreshed_frame, screens)
+            {
                 continue;
             }
             if !is_worth_restoring(&live) {

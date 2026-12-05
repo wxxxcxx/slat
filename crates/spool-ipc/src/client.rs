@@ -49,7 +49,6 @@ impl RpcClient {
         let request_bytes = serde_json::to_vec(&request)
             .map_err(|error| RpcCallError::Protocol(std::io::Error::other(error)))?;
         write_all(&mut stream, &request_bytes)?;
-        write_all(&mut stream, &[])?;
 
         let mut response_bytes = Vec::new();
         let mut buffer = [0_u8; 4096];
