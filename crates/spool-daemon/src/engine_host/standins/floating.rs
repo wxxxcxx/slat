@@ -47,6 +47,7 @@ where
         };
         let tree = view.spine_tree();
         let focus_owner = view.focus_owner();
+        let hovered = self.slot_handle_hovered();
         // Maximize keeps the target focused but parks every neighbour, so the
         // Slot Drag Handle would still point at the target's old Slot inside a
         // layout the screen no longer shows. Retract it for the maximizing
@@ -54,9 +55,10 @@ where
         let slot_drag_handle = current_space
             .filter(|space| !self.space_is_maximizing(*space))
             .and_then(|space| {
-                SlotDragState::handle_placement(
+                SlotDragState::handle_placement_for(
                     space,
                     &tree,
+                    hovered,
                     focus_owner,
                     display.visible_frame,
                     spool_domain::InteractionPresentationSpec::default(),

@@ -1,4 +1,4 @@
-use super::slot::{SlotHandleHover, occludes_below_normal_carrier, reveal_contains};
+use super::slot::{SlotHandleHover, occludes_below_normal_carrier};
 use spool_domain::{
     Point, PointerReading, ProcessId, Rect, SlotDragHandlePlacement, Window, WindowReading,
 };
@@ -75,6 +75,19 @@ impl SlotHandlePresenter {
         self.hover.clear_context();
     }
 
+    /// Whether the pointer currently rests on a window that must never carry
+    /// a bar, so neither the reveal region nor the arm path counts.
+    pub(crate) fn pointer_blocked(&self) -> bool {
+        self.hover.pointer_blocked()
+    }
+
+    /// The pointer moved onto a window that owns the hover judgement but is
+    /// not a tiled Slot (a floating window, a foreign window): the reveal
+    /// region stops counting until the pointer leaves that window.
+    pub(crate) fn set_pointer_blocked(&mut self, blocked: bool) {
+        self.hover.set_pointer_blocked(blocked);
+    }
+
     /// The engine-loop boundary advance (ADR-0043 §5): consume recompute
     /// marks, advance the machine through its debounce deadlines, and report
     /// whether the present/hide verdict flipped (the re-presentation trigger).
@@ -113,9 +126,15 @@ impl SlotHandlePresenter {
                 // the hit region: pointing at the Slot's content shows the
                 // handle, while `accepts_drag_at` keeps insisting on the
                 // handle's own reachable pixels.
+                // A pointer resting on a window that must never carry a bar
+                // (a floating window over the Slot) is not a reveal: the
+                // window under the pointer owns the judgement (ADR-0043 §2).
                 let pointer_inside = reader
                     .handle_pointer_location()
-                    .map(|point| reveal_contains(point, Some(placement.slot_rect), &rects))
+                    .map(|point| {
+                        self.hover
+                            .pointer_inside(point, Some(placement.slot_rect), &rects)
+                    })
                     .unwrap_or(false);
                 self.hover.adopt_region(rects, pointer_inside, now);
                 self.hover.observe_placement(placement);

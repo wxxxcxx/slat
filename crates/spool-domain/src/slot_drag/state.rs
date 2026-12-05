@@ -17,12 +17,34 @@ pub struct SlotDragState {
     windows_front_to_back: Vec<SlotDragWindowRect>,
 }
 
+/// Pick the tiled window a gesture and its handle follow: the pointer-hovered
+/// Slot when the daemon resolved one, the focus owner otherwise.
+///
+/// A hovered window that is no longer a tiled leaf (the pointer fact predates
+/// the last layout pass) falls back to the focus owner instead of failing, so
+/// a stale fact can never leave the user without a handle.
+fn source_window_of(
+    tree: &ContainerTree,
+    hovered: Option<WindowId>,
+    focus_owner: FocusOwner,
+) -> Option<WindowId> {
+    let focused = focus_owner.tiling_window_id();
+    let is_tiled = |window_id: WindowId| tree.all_leaves().iter().any(|(_, id)| *id == window_id);
+    match hovered {
+        Some(hovered) if is_tiled(hovered) => Some(hovered),
+        Some(_) => focused,
+        None => focused,
+    }
+}
+
 impl SlotDragState {
     pub fn begin(point: Point, context: SlotDragContext<'_>) -> Option<Self> {
         let layouts = context.tree.compute_layout(context.screen_bounds);
+        let source_window =
+            source_window_of(context.tree, context.hovered_source, context.focus_owner)?;
         let source = source_slot_placement(
             context.tree,
-            context.focus_owner,
+            source_window,
             &layouts,
             context.screen_bounds,
             context.presentation,
@@ -75,9 +97,36 @@ impl SlotDragState {
         screen_bounds: Rect,
         presentation: InteractionPresentationSpec,
     ) -> Option<SlotDragHandlePlacement> {
+        Self::handle_placement_for(
+            space_id,
+            tree,
+            None,
+            focus_owner,
+            screen_bounds,
+            presentation,
+        )
+    }
+
+    /// Place the handle on the Slot under the pointer, falling back to the
+    /// focused Slot.
+    ///
+    /// `hovered` is the tiled window the pointer currently hovers, as resolved
+    /// by the daemon from the WindowServer hit-test order. It wins over
+    /// `focus_owner` because the handle belongs to the window the user points
+    /// at (ADR-0043 §5): hovering a non-focused tiled window must show that
+    /// window's handle without moving focus first.
+    pub fn handle_placement_for(
+        space_id: SpaceId,
+        tree: &ContainerTree,
+        hovered: Option<WindowId>,
+        focus_owner: FocusOwner,
+        screen_bounds: Rect,
+        presentation: InteractionPresentationSpec,
+    ) -> Option<SlotDragHandlePlacement> {
         let layouts = tree.compute_layout(screen_bounds);
+        let source_window = source_window_of(tree, hovered, focus_owner)?;
         let source =
-            source_slot_placement(tree, focus_owner, &layouts, screen_bounds, presentation)?;
+            source_slot_placement(tree, source_window, &layouts, screen_bounds, presentation)?;
         Some(SlotDragHandlePlacement {
             space_id,
             source_slot: source.source_slot,

@@ -2,14 +2,15 @@
 
 > Status: Accepted. 2026-11-30.
 > 修订：ADR-0038 §4（接受把手被遮挡）与 §5/§6 中依赖 §4 的结论；ADR-0028 的生命周期原则保留但载体再次变更。
-> 修订（几何与显现节奏）：§3 的 hit rect 由 20×20 改为 36×10 的横向 3×2 grip，placement 从「骑聚焦 Slot 右边缘」改为「聚焦 Slot 顶边正上方外侧、水平居中」（压入 Slot 内容 0px，窄间隙自适应压缩）；§5 的 enter delay 由 ≈80ms 改为 0ms，exit delay 保持 150ms。见 `.scratch/slot-drag-handle-top-center/spec.md`。
+> 修订（几何与显现节奏）：§3 的 hit rect 由 20×20 改为 36×10 的横向 3×2 grip，placement 从「骑聚焦 Slot 右边缘」改为「Slot 顶边正上方外侧、水平居中」（压入 Slot 内容 0px，窄间隙自适应压缩）；§5 的 enter delay 由 ≈80ms 改为 0ms，exit delay 保持 150ms。见 `.scratch/slot-drag-handle-top-center/spec.md`。
+> 修订（ticket 142，实测纠正两处落地偏差）：placement 的来源由「聚焦 Slot」改为「指针悬停的平铺 Slot」（§2、§5）；rest 态不再绘制——未 `revealed` 时把手图层隐藏，`rest_color` 只作为颜色插值的起点保留（§1 的「hover 才显现」此前被实现成常驻绘制 + 仅 input shape 跟随 hover，与本节矛盾，已按本节改正）。
 > 保留：ADR-0021、ADR-0023、ADR-0024、ADR-0025、ADR-0027、ADR-0029、ADR-0031。
 > 起点票：`.scratch/handle-overlay/`（item #132）。
 
 ADR-0038 把 Split Handle 与 Slot Drag Handle 从 Floating Overlay 沉到 Underlay（`BelowNormal(1)`），换来分层规则统一，并明确接受「把手被普通窗口遮挡即不可见、不可点」（§4）。真机回归否定了这个接受：
 
 - `RM-INPUT-002`：fixture 把手被 owner 的 Chrome 窗口占据同一矩形后 `BLOCKED`；换成 Ghostty 占据同一矩形复现，证明这是对任意普通层窗口成立的限制（`.scratch/layer-model/issues/07-real-machine-acceptance.md`）。
-- 正常布局下，Slot Drag Handle 挂在聚焦平铺 Slot 顶部 padding 带内（`top_inset` 6pt，`crates/spool-domain/src/presentation.rs:566`），这条带通常紧贴上一行窗口的底边或直接被窗口覆盖；ADR-0038 假设的「把手只在 padding 带/接缝附近出现，大部分区域可见」在真实布局下不成立——padding 带要么太窄，要么整条被盖。#121（Underlay 把手被真实窗口盖住）与 #123（全平铺下把手零未覆盖像素，daemon 拒绝 arm）踩的就是这个坑。
+- 正常布局下，Slot Drag Handle 挂在 Slot 顶部 padding 带内（当时由 `top_inset` 6pt 定位，定义在今日的 `crates/spool-domain/src/presentation/`；该常量已在 §3 随顶部外侧几何删除），这条带通常紧贴上一行窗口的底边或直接被窗口覆盖；ADR-0038 假设的「把手只在 padding 带/接缝附近出现，大部分区域可见」在真实布局下不成立——padding 带要么太窄，要么整条被盖。#121（Underlay 把手被真实窗口盖住）与 #123（全平铺下把手零未覆盖像素，daemon 拒绝 arm）踩的就是这个坑。
 
 结论：**Slot Drag Handle 必须回到 Overlay（`Floating`）**。代价是把手会盖住窗口内容的一小块，本文用两条新约束压住这个代价：**hover 才显现**（平时隐藏，可见区域按真实遮挡计算）与**把手缩小成六点 grip**（视觉占用远小于旧的 24×18 药丸）。
 
@@ -24,10 +25,13 @@ ADR-0038 把 Split Handle 与 Slot Drag Handle 从 Floating Overlay 沉到 Under
 
 ### 2. hover 显现：可见区域按真实遮挡计算
 
-把手平时不显示；指针进入「该把手的可见区域」时显现，离开后隐藏。**可见区域 = placement 矩形减去所有 z 序更高的窗口与面板在该矩形上实际占用的部分**——不是「指针在 placement 矩形内」就算 hover。
+把手平时不显示；指针进入「该把手的可见区域」时显现，离开后隐藏。「不显示」指图层隐藏，不是「用 rest 色画着但不可点」——后者在实测中被用户直接观察到为「红色/白色小点常驻」，见 ticket 142。
+
+把手的归属跟着指针走：指针所在的平铺窗口就是 placement 的 source Slot，**不是**焦点所在的 Slot。指向非焦点窗口时该窗口的把手显现且可起拖，焦点不动（ticket 142）。指针落在浮窗、其他进程窗口或任何非平铺窗口上时，不显示任何 Slot Drag Handle——判定依据是 WindowServer 命中栈里最前的那个非本进程窗口：它是平铺 leaf 才轮到该 Slot 的把手，否则一律不显示（浮窗即使几何上盖在 Slot 内也一样，见 ticket 142）。指针落在空桌面（最前窗口不是本 Space 的任何 leaf）时仍保留上一个悬停目标，让 150ms 退出防抖在原处跑完，而不是让把手跳到聚焦 Slot。**可见区域 = placement 矩形减去所有 z 序更高的窗口与面板在该矩形上实际占用的部分**——不是「指针在 placement 矩形内」就算 hover。
 
 owner 给出两种口径，本文选定 **daemon 侧差集**：
 
+- **准入判定用的是「最前窗口是不是这个 leaf」，差集只决定一个已准入的把手还剩多少像素。** 两者不混用：差集从不让浮窗上的指针显现把手（ticket 142 实测到的「把手盖在浮窗上、还能点」就是这么来的）。
 - **选定：daemon 按窗口可见性算 hit rect。** daemon 在 placement 变化或窗口栈变化时，用 `WindowReading::window_hit_test_order`（`crates/spool-domain/src/ports.rs:248`；实现 `crates/spool-platform/src/system_desktop.rs:488`，CoreGraphics `OptionOnScreenOnly` 枚举，顺序即 WindowServer 前后栈序）取 z 序窗口列表，从 placement 矩形里减去所有 `cg_bounds` 与之相交且在把手之上的窗口 rect，得到可见差集。指针进入差集 → 显现；差集为空 → 该把手在当前布局下不可 hover（等价于 #123 的失败模式，但语义是「正确隐藏」而不是「把手画了点不到」）。
 - **否决：platform 侧按 WindowServer 实时命中判定。** 理论上更准（命中判定与窗口系统一致），但把手是 layer 不是窗口，WindowServer 只回答「这个点归哪个窗口」，不回答「这个点在 Spool 面板的哪个 layer 上」；要拿到 layer 级答案就得让整个 Floating 面板参与命中再反查 layer——这等于把手显现前就要让面板收全屏指针事件，与静止时 Overlay 零输入的约束冲突。此外该路径只能在真机上验证，可测试性差。
 
@@ -48,12 +52,13 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 | `dot_spacing` | 4.0 pt | 相邻点中心距（横竖同值） |
 | `grip_padding` | 4.0 pt | 点阵外沿到 hit rect 边缘 |
 | `hit_size` | 20.0 × 20.0 pt | 命中/hover 判定矩形；含 padding，保证手指容差 |
-| `rest_color` | 白 `alpha 0.55` | 常驻色（hover 前的静止态，即「白色半透明」） |
+| `rest_color` | 白 `alpha 0.55` | 颜色插值起点（把手隐藏时不绘制，故不构成「常驻」外观） |
 | `hover_color` | 白 `alpha 0.90` | 指针在可见差集内 |
 | `pressed_color` | Accent `alpha 1.0` | 按下态：换强调色 + 全不透明，与系统控件按下反馈同构 |
 | `corner_radius` | 4.0 pt（hit rect） | hit rect 自身不绘制，只用于形状/命中 |
 
 - 三个态是 `SlotDragHandlePresentationSpec` 上的**颜色插值目标**，不引入新状态机：rest → hover 由 pointer enter/leave 驱动，hover → pressed 由 mouse down 驱动，mouse up / drag start 后进入既有 Slot Drag 手势路径。
+- 显隐与颜色是两件事：图层只在 `revealed` 为真时可见（`crates/spool-platform/src/overlay/window.rs` 的 `slot_handle_layer_visible`），`rest_color` 只在插值的第一帧被用到。
 - 旧常量 `width` / `height` / `fill_color` / `fill_alpha`（药丸）被 grip 常量组替代；`top_inset` 随「顶部外侧居中」几何（`.scratch/slot-drag-handle-top-center/spec.md`）失去意义，Ticket 02 已从 `SlotDragHandlePresentationSpec` 删除——placement 不再消费它。
 - hit rect（20×20）大于可见绘制（约 14×14 点阵），visible-diff 与 input shape 都按 hit rect 计算；绘制层居中。
 
@@ -70,6 +75,7 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 - **手势优先**：Slot Drag / Split resize 进行中显现状态冻结（不因指针划出而隐藏）；手势取消（Space 切换、pause）走既有 `clear_interaction_presentation` → 显现复位为隐藏。
 - **替身/动画期间**：替身（Proxy，`Normal` 层）盖住 placement 时，差集自然收缩替身像素；替身完全盖住则差集为空 → 不显现。无需替身感知的特殊分支。
 - **Space 切换**：切换瞬间显现在目标 Space 复位为隐藏（hover 是指针事实，不跨 Space 记忆）；`window_hit_test_order` 只枚举 on-screen 窗口，跨 Space 窗口天然不进差集。
+- **hover 目标切换**：指针从窗口 A 移入窗口 B 时立即重新解析 hover 目标，A 的 hover 上下文作废、B 的把手按 B 的几何重新显现；离开所有平铺窗口后仍需等 `exit_delay`（150ms）才隐藏，避免掠过窗口边缘时闪烁（ticket 142）。
 - **多显示器**：placement 属于 owner display 的 Space；差集只减 `cg_bounds` 与 hit rect 相交的窗口，与显示器拓扑解耦（缺第二台显示器时差集退化为单屏情形，不是错误）。
 
 ## 与既有 ADR / 术语的关系

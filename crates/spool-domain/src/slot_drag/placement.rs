@@ -88,6 +88,11 @@ pub struct SlotDragContext<'a> {
     pub tree: &'a ContainerTree,
     pub memory: &'a LayoutMemory,
     pub focus_owner: FocusOwner,
+    /// The tiled Slot the pointer hovers right now, when the daemon knows it.
+    /// The handle lives on the Slot the pointer points at, not on the focused
+    /// one, so a gesture starts from the hovered Slot and falls back to the
+    /// focus owner only when no hover target was resolved.
+    pub hovered_source: Option<WindowId>,
     pub profile: &'a SlotProfile,
     pub screen_bounds: Rect,
     pub presentation: InteractionPresentationSpec,
@@ -101,14 +106,20 @@ pub(super) struct SourceSlotPlacement {
     pub(super) handle_rect: Rect,
 }
 
+/// Resolve the Slot a Slot Drag Handle belongs to.
+///
+/// `source_window` is the tiled window the handle follows: the pointer-hovered
+/// Slot when the daemon resolved one, the focus owner otherwise. The two
+/// differ whenever the pointer rests over a tiled window that is not the
+/// focused one, which is exactly when the handle must appear over the window
+/// under the pointer (ADR-0043 §5, ticket 142).
 pub(super) fn source_slot_placement(
     tree: &ContainerTree,
-    focus_owner: FocusOwner,
+    source_window: WindowId,
     layouts: &std::collections::HashMap<crate::NodeId, Rect>,
     screen_bounds: Rect,
     presentation: InteractionPresentationSpec,
 ) -> Option<SourceSlotPlacement> {
-    let source_window = focus_owner.tiling_window_id()?;
     let leaves = tree.all_leaves();
     let source_slot = leaves
         .iter()
@@ -127,7 +138,7 @@ pub(super) fn source_slot_placement(
     })
 }
 
-/// Place the Slot Drag Handle in the gap just above the focused Slot's top
+/// Place the Slot Drag Handle in the gap just above the source Slot's top
 /// edge, horizontally centered on that Slot, without covering one pixel of
 /// the Slot's own content.
 ///
@@ -147,7 +158,7 @@ pub(super) fn source_slot_placement(
 ///
 /// `ceiling_y` is the top of the room the bar may use — the Space's own top
 /// edge, passed down by the callers as `screen_bounds.origin.y`.
-fn handle_rect(
+pub(super) fn handle_rect(
     slot_rect: Rect,
     ceiling_y: f64,
     presentation: crate::SlotDragHandlePresentationSpec,

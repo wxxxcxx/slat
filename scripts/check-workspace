@@ -186,6 +186,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-domain/src/rules/ledger.rs"),
     Path("crates/spool-domain/src/rules/matcher.rs"),
     Path("crates/spool-domain/src/rules/mod.rs"),
+    Path("crates/spool-domain/src/slot_drag/hover.rs"),
     Path("crates/spool-domain/src/slot_drag/mod.rs"),
     Path("crates/spool-domain/src/slot_drag/occlusion.rs"),
     Path("crates/spool-domain/src/slot_drag/placement.rs"),

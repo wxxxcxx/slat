@@ -55,6 +55,15 @@ pub(crate) struct SlotHandleHover {
     /// Whether the "inventory unreadable" diagnostic has fired for the
     /// current failure episode, so one outage logs one line.
     reported_unreadable: bool,
+    /// Whether the pointer rests on a window that must never carry a bar
+    /// (a floating window, another process's window). Its geometry may still
+    /// overlap the hovered Slot, but ADR-0043 §2 gives that window the pointer
+    /// judgement, so the reveal region does not count while it holds.
+    ///
+    /// Deliberately outside [`SlotHandleHover::clear_context`]: a hover-target
+    /// switch clears the reveal machine but must not lose the pointer fact
+    /// that produced the switch.
+    pointer_blocked: bool,
 }
 
 /// Whether `point` lies in the reveal region `slot_rect ∪ visible_rects`.
@@ -92,7 +101,23 @@ impl SlotHandleHover {
     /// show, so hovering the Slot must not flip the machine `Visible` behind
     /// an invisible handle (ADR-0043 §2).
     pub(crate) fn reveal_contains(&self, point: Point) -> bool {
-        reveal_contains(point, self.slot_rect, &self.visible_rects)
+        !self.pointer_blocked && reveal_contains(point, self.slot_rect, &self.visible_rects)
+    }
+
+    pub(crate) const fn pointer_blocked(&self) -> bool {
+        self.pointer_blocked
+    }
+
+    /// Whether `point` reveals a handle covering `rects` on `slot_rect`. The
+    /// blocked-pointer rule lives here so every caller — the event path and
+    /// the recompute path — judges the pointer the same way.
+    pub(crate) fn pointer_inside(
+        &self,
+        point: Point,
+        slot_rect: Option<Rect>,
+        rects: &[Rect],
+    ) -> bool {
+        !self.pointer_blocked && reveal_contains(point, slot_rect, rects)
     }
 
     pub(crate) fn visible_rects(&self) -> &[Rect] {
@@ -103,6 +128,10 @@ impl SlotHandleHover {
     /// it *and* at least one pixel of it is reachable.
     pub(crate) fn presents(&self) -> bool {
         self.machine.presents() && !self.visible_rects.is_empty()
+    }
+
+    pub(crate) fn set_pointer_blocked(&mut self, blocked: bool) {
+        self.pointer_blocked = blocked;
     }
 
     pub(crate) fn mark_diff_dirty(&mut self) {

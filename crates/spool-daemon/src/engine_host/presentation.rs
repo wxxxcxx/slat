@@ -207,6 +207,17 @@ where
         if self.slot_drag.is_some() || self.split_handle_drag.is_active() {
             return;
         }
+        // A window can slide under a resting pointer, or leave from under it,
+        // without a pointer event: re-resolve the hovered Slot here so the
+        // handle follows the window the pointer really is over (ticket 142).
+        if let Ok(point) = self.desktop.pointer_location() {
+            // A window can slide under a resting pointer: the switch re-delivers
+            // the new Slot's bar here, exactly as the MouseMoved path does.
+            let switched = self.refresh_slot_handle_hovered(point);
+            if switched {
+                self.represent_slot_handle_for_hover();
+            }
+        }
         if self.slot_handle_presenter.advance(now) {
             // Verdict flipped (debounced enter completed, exit completed, or
             // the difference emptied): re-deliver the placement so the
@@ -221,6 +232,22 @@ where
             self.interaction
                 .update_slot_drag_handle_for_space(placement.space_id, Some(placement));
         }
+    }
+
+    /// The hovered Slot changed: retract the old Slot's hover context and
+    /// deliver the new Slot's bar (ADR-0043 §5, ticket 142).
+    ///
+    /// The reveal machine is per-placement — `PlacementIdentity` — so the old
+    /// Slot's verdict cannot survive into the new geometry. Clearing resets
+    /// it, and the pointer fact is re-established on the very next
+    /// `pointer_moved`, which gives the new bar its 0 ms enter immediately
+    /// instead of waiting for the exit debounce of the old one.
+    pub(super) fn represent_slot_handle_for_hover(&mut self) {
+        self.slot_handle_presenter.clear_context();
+        let Some(placement) = self.current_slot_drag_handle_placement() else {
+            return;
+        };
+        self.present_slot_drag_handle(Some(placement.space_id), Some(placement));
     }
 
     /// The Split Divider's hover advance on the engine-loop boundary.

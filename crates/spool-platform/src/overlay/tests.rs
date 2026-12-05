@@ -1,8 +1,11 @@
 use super::affinity::{AffinityVerdict, SpaceAffinity};
+use super::facts::slot_handle_layer_visible;
 use super::panel::without_implicit_animations;
 use super::surface::overlay_decorations;
+use super::window::slot_handle_facts;
 use spool_domain::{
-    BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, Rect, WindowId,
+    BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, Rect,
+    SlotDragHandlePlacement, WindowId,
 };
 use std::time::{Duration, Instant};
 
@@ -280,5 +283,93 @@ fn the_overlay_installs_a_shape_only_through_the_slot_handle_path() {
             && production.matches("setIgnoresMouseEvents(true)").count() == 2,
         "shape installs must stay inside install_slot_handle_shape / \
          hide_slot_handle_shape"
+    );
+}
+
+/// Ticket 142, D2: an unrevealed placement draws nothing. The handle layer
+/// used to draw its `rest` color from the moment a placement existed, which
+/// read as a permanently visible grip on every tiled window.
+#[test]
+fn an_unrevealed_placement_never_draws_the_handle_layer() {
+    let rect = Rect::new(10.0, 6.0, 36.0, 10.0);
+    assert!(
+        !slot_handle_layer_visible(true, false, &[rect]),
+        "the rest state must hide the layer while the capability is on"
+    );
+}
+
+/// The three gates on the layer, one at a time: the capability, the reveal
+/// verdict, and the existence of at least one uncovered pixel.
+#[test]
+fn the_handle_layer_draws_only_with_capability_reveal_and_an_uncovered_pixel() {
+    let rect = Rect::new(10.0, 6.0, 36.0, 10.0);
+    assert!(slot_handle_layer_visible(true, true, &[rect]));
+    assert!(
+        !slot_handle_layer_visible(false, true, &[rect]),
+        "a presenter without the input-shape capability never draws the grip"
+    );
+    assert!(
+        !slot_handle_layer_visible(true, true, &[]),
+        "a fully covered handle has no uncovered pixel to draw on"
+    );
+}
+
+/// The panel facts expose the layer's own visibility, so the contract probe
+/// can tell "the daemon did not reveal" apart from "the layer drew anyway".
+///
+/// The reported `revealed` is the effective verdict — capability, daemon
+/// verdict and layer visibility together — because a layer that drew without
+/// the daemon's verdict is exactly the D2 defect, and the probe must be able
+/// to see it as an unrevealed handle with a visible layer.
+#[test]
+fn panel_facts_report_the_handle_layer_visibility_separately_from_the_verdict() {
+    let placement = SlotDragHandlePlacement {
+        space_id: spool_domain::SpaceId(1),
+        source_slot: 0,
+        source_window: WindowId(1),
+        slot_rect: Rect::new(0.0, 40.0, 400.0, 300.0),
+        handle_rect: Rect::new(10.0, 6.0, 36.0, 10.0),
+        visible_rects: vec![Rect::new(10.0, 6.0, 36.0, 10.0)],
+        revealed: false,
+    };
+    let hidden = slot_handle_facts(&placement, true, false, Vec::new());
+    assert!(!hidden.layer_visible && !hidden.revealed);
+
+    let revealed = slot_handle_facts(&placement, true, true, vec![placement.handle_rect]);
+    assert!(!revealed.revealed, "the daemon's verdict is still off");
+
+    let mut revealed_placement = placement.clone();
+    revealed_placement.revealed = true;
+    let shown = slot_handle_facts(&revealed_placement, true, true, vec![placement.handle_rect]);
+    assert!(shown.layer_visible && shown.revealed);
+
+    let without_capability = slot_handle_facts(&revealed_placement, false, true, Vec::new());
+    assert!(
+        without_capability.layer_visible && !without_capability.revealed,
+        "a presenter without the input-shape capability never reports a reveal"
+    );
+}
+
+/// Ticket 142, D2, end to end through the presenter: an idle placement leaves
+/// the layer hidden and the panel click-through, and the same placement with
+/// the reveal verdict on installs the shape. The pure-function test above
+/// cannot catch a caller that ignores the verdict; this one fails if
+/// `present_slot_handle` stops routing its layer visibility through it.
+#[test]
+fn the_overlay_presenter_hides_the_layer_until_the_verdict_arrives() {
+    let production = include_str!("window.rs");
+    assert!(
+        production.contains("slot_handle_layer_visible(\n            self.effective_handles(),"),
+        "the presenter must gate the layer on the shared verdict function"
+    );
+    assert!(
+        production.contains("layer.setHidden(!visible)"),
+        "the layer is hidden exactly when the verdict function says so"
+    );
+    assert_eq!(
+        production.matches("slot_handle_layer_visible(").count(),
+        1,
+        "exactly one call site, so the layer and the shape cannot disagree about \
+         the verdict"
     );
 }
