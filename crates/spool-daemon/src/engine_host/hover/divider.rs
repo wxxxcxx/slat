@@ -181,6 +181,12 @@ impl SplitDividerPresenter {
     /// The drag began (`true`) or ended (`false`) on `placement`. A finished
     /// drag drops to `Idle`; the caller re-feeds the pointer so a pointer still
     /// on the seam returns to `Hover`.
+    ///
+    /// The cached membership is dropped on both edges: a drag overwrites the
+    /// painted state, so the next `judge` must re-feed the machine even though
+    /// the pointer never left. Without this, a press and release on a revealed
+    /// divider would be skipped as "membership unchanged" and the line would
+    /// stay `Idle` instead of returning to `Hover`.
     pub(crate) fn set_dragging(
         &mut self,
         placement: &SplitHandlePlacement,
@@ -189,6 +195,7 @@ impl SplitDividerPresenter {
         let entry = self.hovers.entry(key_of(placement)).or_default();
         let before = entry.hover.state();
         entry.hover.set_dragging(dragging);
+        entry.inside = None;
         entry.hover.state() != before
     }
 

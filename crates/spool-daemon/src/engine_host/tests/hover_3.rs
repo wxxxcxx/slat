@@ -198,6 +198,17 @@ fn a_press_on_the_seam_paints_dragging_and_the_release_restores_hover() {
         handle.origin.x + handle.size.width / 2.0,
         handle.origin.y + handle.size.height / 2.0,
     );
+    // The real sequence starts with motion: a press arrives on a divider the
+    // pointer already revealed.
+    host.on_pointer_event(PointerEvent::MouseMoved {
+        origin: PointerOrigin::Local,
+        point,
+    });
+    assert_eq!(
+        delivered_divider(&interaction).state,
+        spool_domain::SplitDividerState::Hover,
+        "the pointer already revealed the divider"
+    );
 
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
@@ -223,6 +234,66 @@ fn a_press_on_the_seam_paints_dragging_and_the_release_restores_hover() {
         delivered_divider(&interaction).state,
         spool_domain::SplitDividerState::Hover,
         "the release re-judges the pointer, still on the seam"
+    );
+}
+
+/// Regression: a divider the pointer revealed keeps its membership verdict
+/// cached, so the release has to invalidate that cache — otherwise the press
+/// and release on the same pixel leave the line painted `Idle` even though the
+/// pointer never left the seam.
+#[test]
+fn a_revealed_divider_returns_to_hover_after_a_press_and_release_on_the_same_pixel() {
+    let (mut host, world, interaction, _diagnostics) = divider_host();
+    world.borrow_mut().hit_test_order = vec![];
+    let handle = delivered_divider(&interaction).handle_rect;
+    let point = Point::new(
+        handle.origin.x + handle.size.width / 2.0,
+        handle.origin.y + handle.size.height / 2.0,
+    );
+
+    host.on_pointer_event(PointerEvent::MouseMoved {
+        origin: PointerOrigin::Local,
+        point,
+    });
+    assert_eq!(
+        delivered_divider(&interaction).state,
+        spool_domain::SplitDividerState::Hover
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point,
+    });
+    assert_eq!(
+        delivered_divider(&interaction).state,
+        spool_domain::SplitDividerState::Dragging
+    );
+
+    // No motion between the press and the release: the pointer is on exactly
+    // the pixel the pre-press hover judged.
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point,
+    });
+
+    assert!(
+        !host.split_handle_drag.is_active(),
+        "the release ended the Split Handle drag"
+    );
+    assert_eq!(
+        delivered_divider(&interaction).state,
+        spool_domain::SplitDividerState::Hover,
+        "the pointer never left the seam, so the line returns to Hover, not Idle"
+    );
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .rfind(|event| event.starts_with("cursor:"))
+            .is_some_and(|event| event == "cursor:HorizontalResize"),
+        "the released pointer still reveals the seam: {:?}",
+        interaction.events.borrow()
     );
 }
 
