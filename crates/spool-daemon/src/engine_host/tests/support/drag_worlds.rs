@@ -135,3 +135,14 @@ pub(crate) fn native_press_world() -> (
     ];
     (host, world, diagnostics)
 }
+
+pub(crate) fn native_press_mouse_down(
+    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    point: Point,
+) {
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point,
+    });
+}

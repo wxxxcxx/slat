@@ -1,6 +1,6 @@
 use super::{
-    EchoDecision, EchoLedger, EngineHost, EngineHostDependencies, EngineUiPorts,
-    FOCUS_READ_RETRY_LIMIT, GracefulRestoreRunner, INVISIBLE_AX_FOCUS_MESSAGE,
+    DirectionalHotkeyOutcome, EchoDecision, EchoLedger, EngineHost, EngineHostDependencies,
+    EngineUiPorts, FOCUS_READ_RETRY_LIMIT, GracefulRestoreRunner, INVISIBLE_AX_FOCUS_MESSAGE,
     LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho, NativePress, WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
 };
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
@@ -41,34 +41,13 @@ use support::*;
 
 mod adopt;
 mod commands;
-mod commands_2;
-mod commands_3;
-mod commands_4;
-mod commands_5;
-mod commands_6;
-mod commands_7;
-mod commands_8;
 mod control;
-mod control_2;
-mod control_3;
-mod control_4;
 mod display;
-mod display_2;
-mod display_3;
-mod display_4;
 mod drag;
-mod drag_2;
-mod drag_3;
-mod drag_4;
-mod drag_5;
 mod dump;
 mod floating;
-mod floating_2;
-mod floating_3;
 mod focus;
-mod focus_2;
 mod fullscreen;
-mod fullscreen_2;
 mod handle;
 mod handle_2;
 mod handle_3;
@@ -121,7 +100,6 @@ mod writes;
 mod writes_2;
 mod writes_3;
 mod writes_4;
-pub(crate) use drag_4::*;
 pub(crate) use handle::*;
 pub(crate) use rules_2::*;
 pub(crate) use space_5::*;

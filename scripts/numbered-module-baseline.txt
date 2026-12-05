@@ -4,27 +4,6 @@
 # delete its entry. When an entry's file is gone the check prints a NOTE asking
 # you to remove it. Do not add entries for new files — give the new file a
 # descriptive name, or rename its numbered siblings in the same change.
-crates/spool-daemon/src/engine_host/tests/commands_2.rs
-crates/spool-daemon/src/engine_host/tests/commands_3.rs
-crates/spool-daemon/src/engine_host/tests/commands_4.rs
-crates/spool-daemon/src/engine_host/tests/commands_5.rs
-crates/spool-daemon/src/engine_host/tests/commands_6.rs
-crates/spool-daemon/src/engine_host/tests/commands_7.rs
-crates/spool-daemon/src/engine_host/tests/commands_8.rs
-crates/spool-daemon/src/engine_host/tests/control_2.rs
-crates/spool-daemon/src/engine_host/tests/control_3.rs
-crates/spool-daemon/src/engine_host/tests/control_4.rs
-crates/spool-daemon/src/engine_host/tests/display_2.rs
-crates/spool-daemon/src/engine_host/tests/display_3.rs
-crates/spool-daemon/src/engine_host/tests/display_4.rs
-crates/spool-daemon/src/engine_host/tests/drag_2.rs
-crates/spool-daemon/src/engine_host/tests/drag_3.rs
-crates/spool-daemon/src/engine_host/tests/drag_4.rs
-crates/spool-daemon/src/engine_host/tests/drag_5.rs
-crates/spool-daemon/src/engine_host/tests/floating_2.rs
-crates/spool-daemon/src/engine_host/tests/floating_3.rs
-crates/spool-daemon/src/engine_host/tests/focus_2.rs
-crates/spool-daemon/src/engine_host/tests/fullscreen_2.rs
 crates/spool-daemon/src/engine_host/tests/handle_2.rs
 crates/spool-daemon/src/engine_host/tests/handle_3.rs
 crates/spool-daemon/src/engine_host/tests/handle_4.rs

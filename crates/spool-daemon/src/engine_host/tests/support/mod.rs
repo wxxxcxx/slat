@@ -30,7 +30,7 @@ pub(crate) use display_worlds::{
 };
 pub(crate) use drag_worlds::{
     assert_click_was_not_a_spool_interaction, click_pointer_at, host_with_stand_in_click_target,
-    host_with_stand_in_click_target_and_diagnostics, native_press_world,
+    host_with_stand_in_click_target_and_diagnostics, native_press_mouse_down, native_press_world,
 };
 pub(crate) use fakes::{
     NoopSnapshotRuntime, NoopWriter, RecordingParkWriter, RecordingPlatformPresenter,

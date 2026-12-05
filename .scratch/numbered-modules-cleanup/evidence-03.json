@@ -1,0 +1,67 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "2325797e",
+  "profiles": {},
+  "commands": [
+    {
+      "command": "cargo fmt --all --check",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check-file-policy .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check-ledger --staged",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check-ledger --worktree",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Test count unchanged: `cargo test -p spool-daemon -- --list` reports 692 test identities before and after the re-cut, and the 249 identities under the seven re-cut themes are byte-identical by name (commands 66, control 50, display 32, drag 33, floating 30, focus 26, fullscreen 12).",
+      "status": "PASS"
+    },
+    {
+      "check": "The 21 numbered chunks are gone: `rg 'commands_[0-9]|control_[0-9]|display_[0-9]|drag_[0-9]|floating_[0-9]|focus_[0-9]|fullscreen_[0-9]' crates/spool-daemon/src` returns nothing (exit 1), and 28 files were deleted: the 21 numbered chunks plus their 7 unsuffixed parents (commands.rs, control.rs, display.rs, drag.rs, floating.rs, focus.rs, fullscreen.rs).",
+      "status": "PASS"
+    },
+    {
+      "check": "scripts/numbered-module-baseline.txt went from 59 to 38 non-comment entries; the 21 deleted lines are the only change to that file. The issue text predicted 61 -> 40, but Ticket 02 had already taken the baseline to 59, so 59 - 21 = 38 is the correct value.",
+      "status": "PASS"
+    },
+    {
+      "check": "No `#[test]` was renamed or removed and no test body changed: all 251 moved items were diffed against the deleted files at 1fd00333. 244 are byte-identical; 6 differ only because the qualified path `super::super::DirectionalHotkeyOutcome` became the re-exported bare name `DirectionalHotkeyOutcome`; 1 (`slot_drag_grip_states`, a `pub(crate) mod` rather than a test) differs only because the `use super::super::*;` inside it gained one `super::`. 0 items changed a token beyond those path spellings.",
+      "status": "PASS"
+    },
+    {
+      "check": "Item bodies kept their leading doc comments and blank lines. One defect found during review was fixed before commit: the doc comment `/// A binding for the override slot, standing in for a tap callback press.` had migrated above the wrong item and was restored to `switch_binding` in tests/commands/pending_and_deferred.rs.",
+      "status": "PASS"
+    },
+    {
+      "check": "Only the allowed edits beyond file moves: `super::` depth changes, four cross-file helper relocations (switch_binding, assert_tiled_window_on_display, control_diagnostic_count, assert_chain_geometry_matches_slots into the modules that call them; native_press_mouse_down into tests/support/drag_worlds.rs), and one `DirectionalHotkeyOutcome` re-export in tests/mod.rs so the moved blocks keep one short path.",
+      "status": "PASS"
+    },
+    {
+      "check": "The largest new test file is tests/drag/slot_drag_commit.rs at 791 lines, below the 1000-line pure-test limit; the longest new line is 102 characters, below the 120-character hard limit.",
+      "status": "PASS"
+    },
+    {
+      "check": ".scratch/rust-core-rewrite/test-ledger.toml records every moved Rust test identity in spoolostests-1's replacement array, grouped one array element per source file: one entry per moved test identity, 246 in all, so `scripts/check-ledger` matches each identity literally rather than through prose.",
+      "status": "PASS"
+    }
+  ]
+}
