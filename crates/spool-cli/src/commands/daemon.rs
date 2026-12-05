@@ -1,5 +1,4 @@
 use crate::rpc_helpers::{request, socket_path, swift_style_io_error};
-use spool_domain::{RescueOutcome, RescueSummary};
 use spool_ipc::{RPCMethod, RPCRequest, RpcClient};
 use std::time::Duration;
 
@@ -71,63 +70,6 @@ pub(super) fn reconcile() -> i32 {
         }
     }
     0
-}
-
-pub(super) fn rescue() -> i32 {
-    let client = RpcClient::new(socket_path());
-    let response = match client.call(request(RPCMethod::Rescue), Duration::from_secs(3)) {
-        Ok(response) => response,
-        Err(_) => {
-            println!(
-                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
-            );
-            return 0;
-        }
-    };
-    if !response.success {
-        println!(
-            "❌ Failed: {}",
-            response.error.unwrap_or_else(|| "Unknown error".into())
-        );
-        return 0;
-    }
-    let data = response.data.unwrap_or_default();
-    let Some(scanned) = data.get("scanned").and_then(serde_json::Value::as_u64) else {
-        println!(concat!(
-            "❌ Failed: rescue returned no outcome counts ",
-            "(is the daemon or the CLI out of date? the rescue payload keys changed)",
-        ));
-        return 1;
-    };
-    let Some(offscreen) = data.get("offscreen").and_then(serde_json::Value::as_u64) else {
-        println!(concat!(
-            "❌ Failed: rescue returned no outcome counts ",
-            "(is the daemon or the CLI out of date? the rescue payload keys changed)",
-        ));
-        return 1;
-    };
-    let Some(moved) = data.get("moved").and_then(serde_json::Value::as_u64) else {
-        println!(concat!(
-            "❌ Failed: rescue returned no outcome counts ",
-            "(is the daemon or the CLI out of date? the rescue payload keys changed)",
-        ));
-        return 1;
-    };
-    let Some(unreadable) = data.get("unreadable").and_then(serde_json::Value::as_u64) else {
-        println!(concat!(
-            "❌ Failed: rescue returned no outcome counts ",
-            "(is the daemon or the CLI out of date? the rescue payload keys changed)",
-        ));
-        return 1;
-    };
-    let summary = RescueSummary::describe(RescueOutcome::new(
-        scanned as usize,
-        scanned.saturating_sub(unreadable) as usize,
-        offscreen as usize,
-        moved as usize,
-    ));
-    println!("{}", summary.message);
-    if summary.is_failure { 1 } else { 0 }
 }
 
 pub(super) fn rpc(args: &[String]) -> i32 {

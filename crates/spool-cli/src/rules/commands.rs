@@ -13,7 +13,7 @@ const RULES_USAGE: &str = "Usage:
   spool rules undo <window-id>      Move a window a rule sent to another Space back to
                                     its visible Space and clear its rule state
 
-`spool rescue` only recalls off-screen parked windows; it does not return a
+`spool rescue` only recalls off-screen windows within their own Space; it does not return a
 window a rule moved to another Space. Use `rules undo` for that.";
 
 const DAEMON_UNAVAILABLE: &str =

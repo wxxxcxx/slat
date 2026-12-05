@@ -469,7 +469,7 @@ _避免_：source callback、AX callback（它们只能提交事实，不能直�
 用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Window Chain 或 Slot Profile，也不绕过 Gate。结果为 `ran` / `queued` / `disabled`；所需事实不可读（成员清单不可读，或显示器清单读不到 / 没有显示器报告 current Space）时它在同一请求内有界重读，仍未读完则返回 `retrying` 且不计入完成数。
 
 **Orphan Rescue（孤儿召回）**：
-启动时把上次异常中止遗留在屏幕外的窗口拉回屏幕内。
+启动时把上次异常中止遗留在屏幕外的窗口拉回屏幕内。通过 `spool rescue [--standalone]` 触发时：daemon 在运行则由 daemon 执行；daemon 未运行则 CLI 自动回退本地 standalone 救援（跨所有 Space，输出标注 `[standalone]`），`--standalone` 强制走本地。两者都只把离屏窗口拉回所属屏幕的可见区（daemon 模式限可见 Space 的标准窗，standalone 覆盖所有 Space），**不改变 Space 归属**；规则跨 Space 迁移的回滚由 `rules undo` 负责。
 
 **Graceful Restore（优雅复原）**：
 正常退出前把所有离屏停放的窗口移回可视区域。
@@ -668,7 +668,7 @@ _避免_：startup rules、rescan（前者暗示一套独立规则，后者暗�
 _避免_：rule origin（与 Owner Display 的推导术语混淆）
 
 **Rule Undo（规则撤销）**：
-`spool rules undo <window-id>`：把被规则移到另一个 Space 的窗口移回它所属显示器的可见 Space，并把该窗口的会话内 Rule Decision 替换为终态 `undone`、清除 class override。它只依赖实时窗口与 Space 事实，因此 daemon 重启后仍然可用；`undone` 在本会话内阻止规则再次评估该窗口。它与 **Orphan Rescue（孤儿召回）** 分工不同：rescue 只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来。
+`spool rules undo <window-id>`：把被规则移到另一个 Space 的窗口移回它所属显示器的可见 Space，并把该窗口的会话内 Rule Decision 替换为终态 `undone`、清除 class override。它只依赖实时窗口与 Space 事实，因此 daemon 重启后仍然可用；`undone` 在本会话内阻止规则再次评估该窗口。它与 **Orphan Rescue（孤儿召回）** 分工不同：rescue（含 `--standalone`）把各 Space 的离屏窗口拉回所属屏幕的可见区，但不改变 Space 归属，不会把规则移到另一个 Space 的窗口迁回。
 _避免_：rescue（那只处理离屏停放）、rule rollback（暗示重放规则的其他动作）
 
 **RuleLedgers（规则台账）**：

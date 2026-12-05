@@ -4,6 +4,7 @@ mod floating;
 mod help;
 mod layout;
 mod navigation;
+mod rescue;
 mod status_cmd;
 mod tree;
 
@@ -18,6 +19,10 @@ pub(crate) use help::HELP;
 pub(crate) use layout::{layout, parse_profile_ratio};
 #[cfg(test)]
 pub(crate) use navigation::{display, space};
+#[cfg(test)]
+pub(crate) use rescue::{
+    RescueCommand, RescueOutput, execute_rescue, parse_rescue_options, rescue,
+};
 #[cfg(test)]
 pub(crate) use status_cmd::{StatusOptions, parse_status_options, status};
 #[cfg(test)]
