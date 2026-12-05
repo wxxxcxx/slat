@@ -1,186 +1,6 @@
-use super::*;
+//! Misplaced stand-ins, pending rebuild rounds and Space-change surface gating.
 
-#[test]
-fn tree_payload_exposes_namespaced_container_ids_and_structure() {
-    let (mut host, _, _) = host_with_state();
-    host.start();
-    let payload = host.tree_payload();
-    let space = &payload["spaces"][0];
-    assert_eq!(space["spaceId"], "7");
-    let root = &space["tree"];
-    assert!(
-        root["containerId"]
-            .as_str()
-            .is_some_and(|id| id.starts_with("t:"))
-    );
-    assert!(root.get("children").is_some());
-}
-
-/// Two displays show a Space each while a third, active display reports no
-/// current Space. That is the half-read SkyLight case: the pass can still
-/// traverse both Visible Spaces, but the active display cannot name the Space
-/// to restore afterwards.
-pub(crate) fn displays_with_an_active_display_reporting_no_current_space(
-    left: SpaceId,
-    right: SpaceId,
-) -> Vec<DisplayInfo> {
-    let mut displays = side_by_side_displays(left, right);
-    displays[0].is_active = false;
-    displays.push(DisplayInfo {
-        id: DisplayId("active".into()),
-        frame: Rect::new(2200.0, 0.0, 1000.0, 800.0),
-        visible_frame: Rect::new(2200.0, 25.0, 1000.0, 750.0),
-        menu_bar_height: 25.0,
-        spaces: None,
-        current_space: None,
-        name: "Active".into(),
-        is_active: true,
-    });
-    displays
-}
-
-#[test]
-fn tree_payload_marks_only_the_active_floating_container_when_focus_leaves_the_tree() {
-    let (mut host, _, _) = host_with_state();
-    host.start();
-    host.spaces.add_floating_window(WindowId(77));
-    host.spaces.focus_floating_window(WindowId(77));
-
-    let payload = host.tree_payload();
-    let mut focused_tree_containers = Vec::new();
-    fn collect_focused(node: &serde_json::Value, found: &mut Vec<String>) {
-        if node["focused"].as_bool() == Some(true) {
-            found.push(node["containerId"].as_str().unwrap_or("?").into());
-        }
-        for child in node["children"].as_array().into_iter().flatten() {
-            collect_focused(child, found);
-        }
-    }
-    collect_focused(&payload["spaces"][0]["tree"], &mut focused_tree_containers);
-
-    assert!(focused_tree_containers.is_empty());
-    assert_eq!(
-        payload["spaces"][0]["floating"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|container| container["focused"] == true)
-            .count(),
-        1
-    );
-}
-
-#[test]
-fn relative_space_switch_steps_onto_a_fullscreen_neighbour() {
-    let (mut host, world, _) = host_with_state();
-    world.borrow_mut().displays = vec![DisplayInfo {
-        id: DisplayId("main".into()),
-        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
-        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
-        menu_bar_height: 25.0,
-        spaces: Some(vec![
-            SpaceInfo {
-                id: SpaceId(7),
-                kind: SpaceType::UserDesktop,
-            },
-            SpaceInfo {
-                id: SpaceId(456),
-                kind: SpaceType::FullscreenApp,
-            },
-        ]),
-        current_space: Some(SpaceId(7)),
-        name: "Main".into(),
-        is_active: true,
-    }];
-    host.start();
-
-    assert_eq!(
-        host.switch_space_target(spool_domain::SpaceTarget::Step(
-            spool_domain::SpaceStep::Next
-        )),
-        SpaceSwitchCommandOutcome::Switched
-    );
-    assert_eq!(host.spaces.current_space(), Some(SpaceId(456)));
-    assert_eq!(
-        world.borrow().space_switch_requests,
-        vec![(SpaceId(456), DisplayId("main".into()))],
-        "a fullscreen Space is a real step, not a skipped entry"
-    );
-}
-
-#[test]
-fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_switch() {
-    let (mut host, world, _) = host_with_state();
-    world.borrow_mut().displays = vec![
-        DisplayInfo {
-            id: DisplayId("left".into()),
-            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
-            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(7),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(7)),
-            name: "Left".into(),
-            is_active: true,
-        },
-        DisplayInfo {
-            id: DisplayId("right".into()),
-            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
-            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![
-                SpaceInfo {
-                    id: SpaceId(8),
-                    kind: SpaceType::UserDesktop,
-                },
-                SpaceInfo {
-                    id: SpaceId(9),
-                    kind: SpaceType::UserDesktop,
-                },
-            ]),
-            current_space: Some(SpaceId(8)),
-            name: "Right".into(),
-            is_active: false,
-        },
-    ];
-    host.start();
-    world.borrow_mut().focused_window = Some(WindowId(1));
-    let activated_before_focus = world.borrow().activated.clone();
-
-    assert_eq!(
-        host.focus_display_target(spool_domain::DisplayTarget::Direction(
-            FocusDirection::Right,
-        )),
-        DisplayFocusOutcome::Focused
-    );
-    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::None);
-    assert_eq!(world.borrow().focused_window, Some(WindowId(1)));
-    assert_eq!(world.borrow().activated, activated_before_focus);
-    assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));
-
-    let _ = host.request_reconcile();
-    assert_eq!(
-        host.switch_space_target(spool_domain::SpaceTarget::Step(
-            spool_domain::SpaceStep::Next
-        )),
-        SpaceSwitchCommandOutcome::Switched
-    );
-    assert_eq!(host.spaces.current_space(), Some(SpaceId(9)));
-    assert_eq!(world.borrow().displays[1].current_space, Some(SpaceId(9)));
-
-    world.borrow_mut().pointer = Point::new(500.0, 400.0);
-    let _ = host.request_reconcile();
-    assert_eq!(
-        host.switch_space_target(spool_domain::SpaceTarget::Step(
-            spool_domain::SpaceStep::Next
-        )),
-        SpaceSwitchCommandOutcome::Noop
-    );
-    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
-}
+use super::super::*;
 
 /// §4.2 says "insert after the target focus". The generic tiling-insert path
 /// first honours a *departure slot*: a window that has left this Known Space
@@ -442,5 +262,139 @@ fn a_persistently_unreadable_standin_space_escalates_to_one_error() {
             .get("consecutiveFailures")
             .map(String::as_str),
         Some("4")
+    );
+}
+
+#[test]
+fn a_target_space_visibility_flip_allows_a_new_rebuild_round() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(8)), standins.clone());
+    host.start();
+    for _ in 0..4 {
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+    }
+    let abandoned = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "stand-in Space rebuild abandoned")
+        .count();
+    assert_eq!(abandoned, 1, "the window abandons after three failures");
+
+    // The target Space leaves the foreground and comes back: one visibility
+    // flip clears the abandonment flag and allows a new round.
+    world.borrow_mut().space = SpaceId(8);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    world.borrow_mut().space = SpaceId(7);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    let rebuild_counts = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "stand-in Space mismatch detected")
+        .filter_map(|event| event.fields.get("rebuildCount").cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rebuild_counts.last().map(String::as_str),
+        Some("0"),
+        "the new round starts from a zero failure count: {rebuild_counts:?}"
+    );
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "stand-in Space stand-in rebuilt"),
+        "the flip allows one more rebuild attempt"
+    );
+}
+
+#[test]
+fn a_window_that_moved_while_pending_rebuilds_in_its_current_space() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    world
+        .borrow_mut()
+        .spaces
+        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+    world.borrow_mut().space = SpaceId(8);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "dismiss:1"]
+    );
+
+    // The real window moves to another Known Space while its rebuild is
+    // pending.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(9)]);
+    world.borrow_mut().space = SpaceId(9);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    let expected_spaces = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "stand-in Space mismatch detected")
+        .filter_map(|event| event.fields.get("expectedSpace").cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        expected_spaces.last().map(String::as_str),
+        Some("9"),
+        "the rebuild follows the window into its current Space: {expected_spaces:?}"
+    );
+    let rebuild_rect = standins.presentations.borrow().last().map(|entry| entry.1);
+    assert_eq!(
+        rebuild_rect,
+        Some(DomainRect::new(6.0, 31.0, 988.0, 738.0)),
+        "the rebuild uses the current Space's cached rect"
+    );
+}
+
+#[test]
+fn space_change_never_presents_surfaces_for_a_space_no_display_shows() {
+    let (mut host, world, _) = host_with_ax_focus_in_a_hidden_space();
+    // The user just left Space 7; `SpaceChanged` reaches the daemon before the
+    // next reconcile adopts the new Space, so the engine still names the Space
+    // it is leaving.
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
+    world.borrow_mut().backdrop.clear();
+    world.borrow_mut().backdrop_spaces.clear();
+
+    host.on_system_event(SystemEvent::SpaceChanged);
+
+    let world = world.borrow();
+    let presented_on_the_invisible_space = world
+        .backdrop_spaces
+        .iter()
+        .zip(&world.backdrop)
+        .filter(|(space, surfaces)| **space == Some(SpaceId(8)) && surfaces.is_some())
+        .count();
+    assert_eq!(
+        presented_on_the_invisible_space, 0,
+        "a per-Space window binds to the frontmost Space on first order-in; \
+         Space 8 must not receive surfaces while Space 7 is the only visible Space: {:?}",
+        world.backdrop_spaces
+    );
+    assert!(
+        world
+            .backdrop_spaces
+            .iter()
+            .zip(&world.backdrop)
+            .any(|(space, surfaces)| *space == Some(SpaceId(8)) && surfaces.is_none()),
+        "the stale Space must be cleared, not left holding its last surfaces: {:?}",
+        world.backdrop_spaces
     );
 }

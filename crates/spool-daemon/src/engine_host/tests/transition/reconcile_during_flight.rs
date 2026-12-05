@@ -1,4 +1,6 @@
-use super::*;
+//! Reconcile passes that arrive before, during and after a running flight.
+
+use super::super::*;
 
 /// The keyboard swap under the ADR-0044 2026-12-03 Amendment (item #138):
 /// both swapped windows' targets hold each window's own size limits, so the

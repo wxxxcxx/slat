@@ -293,7 +293,8 @@ pub(crate) struct ReleaseWorld {
     pub(crate) host: EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
     pub(crate) writer: ScriptedWindowWriter,
     pub(crate) desktop: ScriptedDesktop,
-    pub(crate) standins: super::super::native_anim_tracer::FlightRecordingStandIns,
+    pub(crate) standins:
+        super::super::transition::fakes::native_anim_tracer::FlightRecordingStandIns,
     pub(crate) recording: RecordingEngineStandIns,
     pub(crate) diagnostics: RecordingDiagnostics,
     pub(crate) handle_centre: Point,
@@ -307,7 +308,9 @@ pub(crate) fn release_world() -> ReleaseWorld {
     let diagnostics = scenario.diagnostics.clone();
     let recording = RecordingEngineStandIns::default();
     let standins =
-        super::super::native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+        super::super::transition::fakes::native_anim_tracer::FlightRecordingStandIns::new(
+            recording.clone(),
+        );
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
