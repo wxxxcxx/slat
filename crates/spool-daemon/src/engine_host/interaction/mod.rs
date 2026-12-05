@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 mod drag;
+mod probe;
+mod split;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -35,6 +37,80 @@ where
         }
         self.slot_handle_presenter
             .pointer_moved(point, Instant::now());
+    }
+
+    /// Feeds one pointer position into every Split Divider's reveal machine
+    /// (`.scratch/split-divider/spec.md`).
+    ///
+    /// Membership is judged per divider against the hot-zone pixels the window
+    /// stack leaves visible, so a pointer over a covered pixel is outside for
+    /// every divider. A Split Handle drag owns the pointer until it ends: motion
+    /// neither enters nor exits while it runs, and the drag's own paths set the
+    /// `Dragging` state.
+    fn update_split_divider_hover(&mut self, point: spool_domain::Point) {
+        if self.split_handle_drag.is_active() {
+            return;
+        }
+        let Some(space) = self.spaces.current_space() else {
+            return;
+        };
+        let placements = self.current_split_handle_placements();
+        let update = self.split_divider_presenter.pointer_moved(
+            space,
+            point,
+            &placements,
+            &self.desktop,
+            Instant::now(),
+        );
+        self.report_divider_unreadable(update.unreadable_episode_started);
+        if update.changed {
+            self.present_split_handles_with_divider_state(space, &placements);
+        }
+    }
+
+    /// The press armed a Split Handle drag: the pressed divider paints
+    /// `Dragging` (the highlight) until the release, and re-delivers the handles
+    /// so the platform applies the new alpha.
+    fn begin_split_divider_drag(&mut self, placements: &[spool_domain::SplitHandlePlacement]) {
+        let Some(space) = self.spaces.current_space() else {
+            return;
+        };
+        let pressed = self
+            .split_handle_drag
+            .current_placement(placements)
+            .cloned();
+        if let Some(pressed) = pressed
+            && self.split_divider_presenter.set_dragging(&pressed, true)
+        {
+            self.present_split_handles_with_divider_state(space, placements);
+        }
+    }
+
+    /// The release ended the drag: the divider drops to `Idle` and the pointer
+    /// is judged again, so a release on the seam returns to `Hover` instead of
+    /// leaving a stale highlight.
+    fn end_split_divider_drag(
+        &mut self,
+        released: &spool_domain::SplitHandlePlacement,
+        point: spool_domain::Point,
+    ) {
+        let Some(space) = self.spaces.current_space() else {
+            return;
+        };
+        let placements = self.current_split_handle_placements();
+        let mut changed = self.split_divider_presenter.set_dragging(released, false);
+        let update = self.split_divider_presenter.pointer_moved(
+            space,
+            point,
+            &placements,
+            &self.desktop,
+            Instant::now(),
+        );
+        changed |= update.changed;
+        self.report_divider_unreadable(update.unreadable_episode_started);
+        if changed {
+            self.present_split_handles_with_divider_state(space, &placements);
+        }
     }
 
     pub(crate) fn on_pointer_event(&mut self, event: PointerEvent) {
@@ -74,94 +150,24 @@ where
             PointerEvent::MouseDown { origin, point, .. } => {
                 self.update_slot_handle_hover(point);
                 self.begin_pointer_interaction(origin, point);
+                // A press on a covered pixel reaches the window above the
+                // divider and never starts a drag, so the divider is judged
+                // after the press decided what the pointer landed on. The
+                // press already owns the cursor when a gesture armed.
+                self.update_split_divider_hover(point);
             }
             PointerEvent::MouseMoved { point, .. } => {
                 self.update_slot_handle_hover(point);
+                self.update_split_divider_hover(point);
                 self.update_standin_control_hover(point);
                 self.refresh_pointer_cursor_at(point);
             }
             PointerEvent::MouseDragged { point, .. } => self.update_pointer_drag(point),
-            PointerEvent::MouseUp { point, .. } => self.end_pointer_interaction(point),
-        }
-    }
-
-    fn report_probe_pointer_event(&self, event: &PointerEvent) {
-        #[cfg(debug_assertions)]
-        if crate::debug_seam::system_probe_window_ids().is_some() {
-            let point = match event {
-                PointerEvent::MouseDown { point, .. }
-                | PointerEvent::MouseDragged { point, .. }
-                | PointerEvent::MouseMoved { point, .. }
-                | PointerEvent::MouseUp { point, .. } => Some(*point),
-            };
-            let placements = self.current_split_handle_placements();
-            let hit = point
-                .and_then(|point| split_handle_at(point, &placements))
-                .is_some();
-            let slot_handle = self.current_slot_drag_handle_placement();
-            let slot_handle_hit = point
-                .zip(slot_handle.as_ref())
-                .is_some_and(|(point, placement)| placement.handle_rect.contains(point));
-            let mut fields = std::collections::BTreeMap::new();
-            fields.insert(
-                "event".into(),
-                match event {
-                    PointerEvent::MouseDown { .. } => "down",
-                    PointerEvent::MouseDragged { .. } => "drag",
-                    PointerEvent::MouseMoved { .. } => "move",
-                    PointerEvent::MouseUp { .. } => "up",
-                }
-                .into(),
-            );
-            fields.insert(
-                "point".into(),
-                point
-                    .map(|point| format!("{:.1},{:.1}", point.x, point.y))
-                    .unwrap_or_else(|| "unreadable".into()),
-            );
-            fields.insert("placements".into(), placements.len().to_string());
-            fields.insert(
-                "handle_rects".into(),
-                placements
-                    .iter()
-                    .map(|placement| {
-                        let rect = placement.handle_rect;
-                        format!(
-                            "{:.1},{:.1},{:.1},{:.1}",
-                            rect.origin.x, rect.origin.y, rect.size.width, rect.size.height
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("|"),
-            );
-            fields.insert("hit".into(), hit.to_string());
-            fields.insert("slot_handle_hit".into(), slot_handle_hit.to_string());
-            fields.insert(
-                "slot_handle_rect".into(),
-                slot_handle
-                    .map(|placement| {
-                        let rect = placement.handle_rect;
-                        format!(
-                            "{:.1},{:.1},{:.1},{:.1}",
-                            rect.origin.x, rect.origin.y, rect.size.width, rect.size.height
-                        )
-                    })
-                    .unwrap_or_default(),
-            );
-            fields.insert(
-                "slot_drag_active".into(),
-                self.slot_drag.is_some().to_string(),
-            );
-            fields.insert(
-                "active".into(),
-                self.split_handle_drag.is_active().to_string(),
-            );
-            self.diagnostics.report(DiagnosticEvent::new(
-                spool_domain::DiagnosticLevel::Notice,
-                "probe pointer event",
-                fields,
-                std::collections::BTreeMap::new(),
-            ));
+            PointerEvent::MouseUp { point, .. } => {
+                self.end_pointer_interaction(point);
+                self.update_split_divider_hover(point);
+                self.refresh_pointer_cursor_at(point);
+            }
         }
     }
 
@@ -217,6 +223,7 @@ where
         {
             self.split_handle_profile_changed = false;
             self.set_drag_producer(super::DragGateProducer::SplitHandle, true);
+            self.begin_split_divider_drag(&placements);
             self.present_backdrop();
             self.refresh_pointer_cursor_at(point);
             return;

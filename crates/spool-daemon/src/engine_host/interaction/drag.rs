@@ -217,8 +217,7 @@ where
                 }
                 let placements = self.current_split_handle_placements();
                 if let Some(space) = self.spaces.current_space() {
-                    self.interaction
-                        .update_split_handles_for_space(space, &placements);
+                    self.present_split_handles_with_divider_state(space, &placements);
                 }
                 self.present_backdrop();
             }
@@ -266,29 +265,7 @@ where
         }
 
         if self.split_handle_drag.is_active() {
-            let placements = self.current_split_handle_placements();
-            let valid = self
-                .spaces
-                .current_space()
-                .is_some_and(|space| self.split_handle_drag.is_valid_for(space, &placements));
-            if !valid {
-                self.cancel_split_handle_drag();
-                self.refresh_pointer_cursor_at(point);
-                return;
-            }
-            let profile_changed = self.split_handle_profile_changed;
-            self.split_handle_profile_changed = false;
-            self.split_handle_drag.end();
-            self.present_backdrop();
-            self.set_drag_producer(DragGateProducer::SplitHandle, false);
-            self.refresh_pointer_cursor_at(point);
-            // ADR-0044 §6: the drag wrote nothing, so this pass is the first
-            // and only layout write of the episode; it lands through the
-            // §1 dual path.
-            let _report = self.apply_split_handle_release_layout();
-            if profile_changed {
-                self.persist_slot_profiles();
-            }
+            self.end_split_handle_drag(point);
         } else if self.native_press.is_some() {
             // Last branch by design: the begin guard makes a native press
             // mutually exclusive with slot/split gestures, so a MouseUp that
@@ -305,26 +282,42 @@ where
             PointerCursor::Arrow
         } else if self.slot_drag.is_some() {
             PointerCursor::ClosedHand
-        } else {
+        } else if self.split_handle_drag.is_active() {
+            // A live Split Handle gesture owns the pointer: the drag's own
+            // axis decides the cursor, whatever the occlusion verdict says.
             self.split_handle_drag
                 .cursor()
-                .or_else(|| {
-                    split_handle_at(point, &self.current_split_handle_placements())
-                        .map(PointerCursor::for_handle)
-                })
-                .or_else(|| {
-                    // ADR-0043 §5 (ticket 02): the handle's cursor follows the
-                    // reveal verdict, not the raw placement rectangle. A
-                    // hidden handle gives no directional cursor, so leaving
-                    // the visible region restores the arrow instead of
-                    // sticking to the open hand.
-                    self.current_slot_drag_handle_placement()
-                        .filter(|_| self.slot_handle_presenter.accepts_drag_at(point))
-                        .map(|_| PointerCursor::OpenHand)
-                })
                 .unwrap_or(PointerCursor::Arrow)
+        } else {
+            self.idle_pointer_cursor_at(point)
         };
         self.interaction.set_cursor(cursor);
+    }
+
+    /// The cursor for a pointer that no gesture owns: the Split Divider the
+    /// pointer reveals, else the revealed Slot Drag Handle, else the arrow.
+    fn idle_pointer_cursor_at(&self, point: spool_domain::Point) -> PointerCursor {
+        // `.scratch/split-divider/spec.md`: only hot-zone pixels no window
+        // covers take the resize cursor. A pointer over a covered pixel is
+        // over the window above the divider, so it keeps the arrow and its
+        // click falls through.
+        let resize = self
+            .current_split_handle_placements()
+            .iter()
+            .find(|placement| self.split_divider_presenter.reveals_at(placement, point))
+            .map(PointerCursor::for_handle);
+        resize
+            .or_else(|| {
+                // ADR-0043 §5 (ticket 02): the handle's cursor follows the
+                // reveal verdict, not the raw placement rectangle. A hidden
+                // handle gives no directional cursor, so leaving the visible
+                // region restores the arrow instead of sticking to the open
+                // hand.
+                self.current_slot_drag_handle_placement()
+                    .filter(|_| self.slot_handle_presenter.accepts_drag_at(point))
+                    .map(|_| PointerCursor::OpenHand)
+            })
+            .unwrap_or(PointerCursor::Arrow)
     }
 
     pub(in crate::engine_host) fn current_split_handle_placements(
@@ -397,27 +390,6 @@ where
     /// ADR-0044 §1 dual path — windows whose new frame does not fit their
     /// current real frame park and fly, windows that fit direct-write with
     /// the system tween.
-    fn apply_split_handle_release_layout(&mut self) -> Option<LayoutPassReport> {
-        let display = self.target_display()?;
-        self.apply_interactive_layout_for(
-            &display,
-            spool_domain::PassOrigin::SplitHandleRelease,
-            &BTreeSet::new(),
-        )
-    }
-
-    fn cancel_split_handle_drag(&mut self) {
-        let profile_changed = self.split_handle_profile_changed;
-        self.split_handle_profile_changed = false;
-        self.split_handle_drag.end();
-        self.present_backdrop();
-        self.set_drag_producer(DragGateProducer::SplitHandle, false);
-        self.interaction.set_cursor(PointerCursor::Arrow);
-        if profile_changed {
-            self.persist_slot_profiles();
-        }
-    }
-
     pub(in crate::engine_host) fn cancel_pointer_interactions_not_visible(
         &mut self,
         visible_spaces: &BTreeSet<SpaceId>,

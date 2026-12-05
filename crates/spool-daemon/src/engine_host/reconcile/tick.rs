@@ -19,6 +19,9 @@ where
         // are loop-boundary work, and the recompute triggers the window-stack
         // events marked are consumed here (ADR-0043 §2/§5).
         self.advance_slot_handle_hover(now);
+        // The Split Divider's exit deadline and occluder recompute ride the
+        // same boundary (`.scratch/split-divider/spec.md`).
+        self.advance_split_divider_hover(now);
         self.confirm_appeared_writes(now);
         self.poll_session_window_set_if_due();
         // A Maximize layout pass keeps the target's stand-in for one frame.

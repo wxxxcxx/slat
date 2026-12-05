@@ -75,6 +75,7 @@ mod handle_3;
 mod handle_4;
 mod hover;
 mod hover_2;
+mod hover_3;
 mod maximize;
 mod maximize_2;
 mod maximize_3;

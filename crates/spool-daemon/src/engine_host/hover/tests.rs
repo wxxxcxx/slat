@@ -1,4 +1,4 @@
-use super::{HandleRevealMachine, RevealState, SlotHandleHover, occludes_slot_handle};
+use super::{HandleRevealMachine, RevealState, SlotHandleHover, occludes_below_normal_carrier};
 use spool_domain::{
     Point, ProcessId, Rect, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
     SlotDragHandlePlacement, WindowLayer,
@@ -217,26 +217,32 @@ fn the_placement_identity_tracks_only_geometry() {
 #[test]
 fn occlusion_follows_the_carrier_layer_rule() {
     let own = ProcessId(42);
-    assert!(occludes_slot_handle(&window(WindowLayer::Normal, 999), own));
+    assert!(occludes_below_normal_carrier(
+        &window(WindowLayer::Normal, 999),
+        own
+    ));
     assert!(
-        occludes_slot_handle(&window(WindowLayer::Normal, 42), own),
+        occludes_below_normal_carrier(&window(WindowLayer::Normal, 42), own),
         "Spool's own stand-ins render above the carrier and occlude"
     );
-    assert!(!occludes_slot_handle(
+    assert!(!occludes_below_normal_carrier(
         &window(WindowLayer::Desktop, 999),
         own
     ));
     assert!(
-        !occludes_slot_handle(&window(WindowLayer::Floating, 42), own),
+        !occludes_below_normal_carrier(&window(WindowLayer::Floating, 42), own),
         "Spool's own Floating overlay is a transparent carrier, not an occluder"
     );
     assert!(
-        occludes_slot_handle(&window(WindowLayer::Floating, 999), own),
+        occludes_below_normal_carrier(&window(WindowLayer::Floating, 999), own),
         "a foreign floating panel really covers the handle"
     );
-    assert!(occludes_slot_handle(&window(WindowLayer::Dock, 999), own));
+    assert!(occludes_below_normal_carrier(
+        &window(WindowLayer::Dock, 999),
+        own
+    ));
     assert!(
-        !occludes_slot_handle(&window(WindowLayer::Other(-1), 999), own),
+        !occludes_below_normal_carrier(&window(WindowLayer::Other(-1), 999), own),
         "a BelowNormal window sits below the carrier"
     );
 }

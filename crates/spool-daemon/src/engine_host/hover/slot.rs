@@ -197,16 +197,18 @@ impl SlotHandleHover {
     }
 }
 
-/// Whether `window` occludes the Slot Drag Handle's carrier.
+/// Whether `window` covers the pixels of a control carried below normal
+/// windows.
 ///
-/// The carrier sits at BelowNormal (ADR-0038), so every Normal-layer window
-/// hides the handle pixels beneath it — other applications' windows and
-/// Spool's own stand-ins alike. Windows above Normal occlude only when they
-/// belong to another process: Spool's own Floating overlay is a transparent
-/// carrier whose full-screen frame must not blank the difference out, while
-/// a foreign floating panel really does cover the handle. Desktop-layer
-/// windows are below the carrier and never occlude.
-pub(crate) fn occludes_slot_handle(window: &Window, own_process: ProcessId) -> bool {
+/// Both interaction surfaces that use this rule — the Slot Drag Handle's
+/// carrier and the Split Divider's line — sit at BelowNormal (ADR-0038), so
+/// every Normal-layer window hides the pixels beneath it: other applications'
+/// windows and Spool's own stand-ins alike. Windows above Normal occlude only
+/// when they belong to another process: Spool's own Floating overlay is a
+/// transparent carrier whose full-screen frame must not blank the difference
+/// out, while a foreign floating panel really does cover the control.
+/// Desktop-layer windows are below the carrier and never occlude.
+pub(crate) fn occludes_below_normal_carrier(window: &Window, own_process: ProcessId) -> bool {
     match window.layer {
         WindowLayer::Normal => true,
         WindowLayer::Desktop => false,

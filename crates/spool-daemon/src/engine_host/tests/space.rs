@@ -338,27 +338,32 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
 
     host.sync_visible_spaces(false);
 
-    let published = placements.borrow();
-    let space_one: Vec<_> = published
-        .iter()
-        .filter(|(space, _)| *space == SpaceId(1))
-        .collect();
     let active = world.borrow().displays[1].clone();
     let expected = spool_domain::split_handle_placements(
         &current_view(&host.spaces).spine_tree(),
         active.visible_frame,
     );
-    assert!(
-        space_one.iter().all(|(_, set)| *set == expected),
-        "the active display owns the Space, not the first listed display: {space_one:?}"
-    );
-    let mut distinct = space_one.iter().map(|(_, set)| set).collect::<Vec<_>>();
-    distinct.dedup();
-    assert_eq!(
-        distinct.len(),
-        1,
-        "one Space must generate one geometry set: {space_one:?}"
-    );
+    {
+        // The record is read in its own scope: the press below publishes a
+        // fresh set (the pressed divider presents `Dragging`) and the
+        // recorder's cell must be free for that write.
+        let published = placements.borrow();
+        let space_one: Vec<_> = published
+            .iter()
+            .filter(|(space, _)| *space == SpaceId(1))
+            .collect();
+        assert!(
+            space_one.iter().all(|(_, set)| *set == expected),
+            "the active display owns the Space, not the first listed display: {space_one:?}"
+        );
+        let mut distinct = space_one.iter().map(|(_, set)| set).collect::<Vec<_>>();
+        distinct.dedup();
+        assert_eq!(
+            distinct.len(),
+            1,
+            "one Space must generate one geometry set: {space_one:?}"
+        );
+    }
 
     let handle = expected.first().expect("two windows expose a split handle");
     host.on_pointer_event(PointerEvent::MouseDown {

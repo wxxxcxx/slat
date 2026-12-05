@@ -16,14 +16,16 @@
 //!   refresh (hit-test-order read, occluder filter, fail-closed pointer
 //!   read); callers decide when to refresh and where the placement goes.
 
+mod divider;
 mod machine;
 mod present;
 mod slot;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use divider::SplitDividerPresenter;
 #[cfg(test)]
 use machine::{HandleRevealMachine, RevealState};
 pub(crate) use present::{HandleRead, SlotHandlePresenter};
 #[cfg(test)]
-pub(crate) use slot::{SlotHandleHover, occludes_slot_handle};
+pub(crate) use slot::{SlotHandleHover, occludes_below_normal_carrier};

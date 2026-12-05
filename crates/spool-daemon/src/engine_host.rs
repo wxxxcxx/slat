@@ -59,7 +59,7 @@ use crate::debug_seam::e2e_empty_desktop;
 use crate::profile_store::SlotProfileStore;
 use crate::standin_host::EngineStandIns;
 use focus::{FocusGuard, PointerSpaceRefusal};
-use hover::SlotHandlePresenter;
+use hover::{SlotHandlePresenter, SplitDividerPresenter};
 use space::SpaceSwitchSequencer;
 use spool_domain::{
     BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, BackdropState,
@@ -198,6 +198,10 @@ where
     /// (ADR-0043 §5): the visible difference, the debounced reveal machine
     /// and the recompute triggers' dirty flag.
     slot_handle_presenter: SlotHandlePresenter,
+    /// Hover reveal and occlusion state for every Split Divider of the current
+    /// Space (`.scratch/split-divider/spec.md`): one machine per divider, the
+    /// cached hot-zone occluder list, and the fail-closed read policy.
+    split_divider_presenter: SplitDividerPresenter,
     /// Which producer holds the drag gate closed. Every gesture closes the
     /// gate through [`Self::set_drag_producer`], so the scheduler's gate opens
     /// only once every producer has released its half.
