@@ -29,6 +29,7 @@ crates/spool-daemon/src/engine_host/tests/handle_2.rs
 crates/spool-daemon/src/engine_host/tests/handle_3.rs
 crates/spool-daemon/src/engine_host/tests/handle_4.rs
 crates/spool-daemon/src/engine_host/tests/hover_2.rs
+crates/spool-daemon/src/engine_host/tests/hover_3.rs
 crates/spool-daemon/src/engine_host/tests/maximize_2.rs
 crates/spool-daemon/src/engine_host/tests/maximize_3.rs
 crates/spool-daemon/src/engine_host/tests/maximize_4.rs
