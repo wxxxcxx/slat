@@ -7,6 +7,7 @@ mod client;
 mod protocol;
 mod server;
 
+pub use client::RpcCallError;
 pub use client::RpcClient;
 pub use protocol::FloatingMove;
 pub use protocol::{

@@ -5,6 +5,7 @@ mod diagnostics;
 mod geometry;
 mod parallel;
 mod service;
+mod standalone;
 #[cfg(test)]
 mod tests;
 mod types;

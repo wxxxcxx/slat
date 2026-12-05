@@ -182,7 +182,7 @@ impl<'a> RestoreCore<'a> {
     }
 }
 
-fn is_worth_restoring(window: &LiveWindow) -> bool {
+pub(in crate::restore) fn is_worth_restoring(window: &LiveWindow) -> bool {
     !window.is_minimized
         && !window.is_full_screen
         && !window.is_hidden
@@ -204,7 +204,7 @@ fn must_leave_alone(window: &LiveWindow) -> bool {
 }
 
 /// Names the states [`must_leave_alone`] reacted to, for the skip diagnostic.
-fn leave_alone_reason(window: &LiveWindow) -> String {
+pub(in crate::restore) fn leave_alone_reason(window: &LiveWindow) -> String {
     let mut states = Vec::new();
     if window.is_minimized {
         states.push("minimized");

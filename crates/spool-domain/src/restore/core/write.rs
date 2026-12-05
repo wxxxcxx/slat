@@ -182,6 +182,29 @@ impl<'a> RestoreCore<'a> {
     /// generation and asks only this window's owner. A direct read that fails
     /// falls back to the snapshot's shape so the caller still attempts the
     /// write and counts a real failure instead of skipping the window.
+    /// The snapshot facts, completed by a direct read when the snapshot
+    /// carried none — or `None` when the direct read cannot find the window.
+    ///
+    /// [`Self::restore_live_window`] falls back to the snapshot's shape when
+    /// the direct read fails, because a parked window must still be attempted.
+    /// A rescue that owes the window nothing takes the other branch: without
+    /// facts it cannot tell a movable orphan from a window its application is
+    /// keeping out of the way, so it does not move it.
+    pub(in crate::restore) fn refresh_missing_accessibility_facts(
+        &self,
+        window_id: WindowId,
+        snapshot: LiveWindow,
+    ) -> Option<LiveWindow> {
+        if snapshot.has_accessibility_facts() {
+            return Some(snapshot);
+        }
+        match self.desktop.live_window_read_now(window_id) {
+            Ok(Some(read)) => Some(read.live),
+            Ok(None) => None,
+            Err(_) => Some(snapshot),
+        }
+    }
+
     pub(super) fn restore_live_window(&self, window_id: WindowId) -> Option<LiveWindow> {
         let snapshot = self.fresh_live_window(window_id).ok().flatten();
         match snapshot {

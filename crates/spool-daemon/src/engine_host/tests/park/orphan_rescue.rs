@@ -187,3 +187,115 @@ fn rescue_counts_an_orphan_neither_locator_can_find() {
             && event.fields.get("spaces") == Some(&"8".to_string())
     }));
 }
+
+/// Paused by Stage Manager the engine still rescues orphans: the pause only
+/// stops the engine's own layout writes, so a genuine orphan is brought back
+/// while the engine's parked window stays where the layout memory put it.
+#[test]
+fn rescue_runs_while_paused_by_stage_manager_and_skips_parked_windows() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    world.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(2_000.0),
+            min_height: Some(1_200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    host.start();
+    assert!(host.spaces.parks_real_window(WindowId(1)));
+    let parked_frame = world.borrow().frames[&WindowId(1)];
+
+    world.borrow_mut().windows.push(live_window(WindowId(9)));
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(9), Rect::new(2_000.0, 100.0, 500.0, 400.0));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(9), vec![SpaceId(7)]);
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+    assert_eq!(host.pause_reason(), Some(PauseReason::StageManager));
+    world.borrow_mut().writes = 0;
+
+    let outcome = host.rescue_checked().unwrap();
+
+    assert_eq!(outcome, RescueOutcome::new(2, 2, 1, 1));
+    assert!(
+        !is_offscreen(
+            world.borrow().frames[&WindowId(9)],
+            &[host.target_display().unwrap().visible_frame]
+        ),
+        "the orphan is brought back while paused"
+    );
+    assert_eq!(
+        world.borrow().frames[&WindowId(1)],
+        parked_frame,
+        "the parked window is not touched"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        1,
+        "only the orphan write happened: no layout pass follows"
+    );
+    assert!(!diagnostics.0.borrow().iter().any(|event| {
+        event.message == "window rescued from offscreen"
+            && event.fields.get("window") == Some(&"1".to_string())
+    }));
+}
+
+/// Tiling switched off is the other pause: rescue still answers.
+#[test]
+fn rescue_runs_while_tiling_is_switched_off() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    host.start();
+    assert!(
+        matches!(
+            host.execute(EngineCommand::Toggle),
+            EngineCommandResult::Toggled {
+                tiling_enabled: false
+            }
+        ),
+        "the toggle switched tiling off"
+    );
+    assert!(!host.effective_tiling_enabled());
+    world.borrow_mut().windows.push(live_window(WindowId(9)));
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(9), Rect::new(2_000.0, 100.0, 500.0, 400.0));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(9), vec![SpaceId(7)]);
+
+    let outcome = host.rescue_checked().unwrap();
+
+    assert_eq!(outcome.scanned, 2);
+    assert_eq!(outcome.moved, 1);
+}
+
+/// Without Accessibility permission the read failure is answered as an error,
+/// not as "nothing to rescue".
+#[test]
+fn rescue_reports_an_accessibility_denied_enumeration_as_an_error() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    world.borrow_mut().fail_windows = true;
+
+    let error = host.rescue_checked().unwrap_err();
+
+    assert_eq!(
+        error,
+        ReadError::Unavailable("synthetic window enumeration".into())
+    );
+    assert!(diagnostics.0.borrow().iter().any(|event| {
+        event.level == spool_domain::DiagnosticLevel::Error
+            && event.message == "rescue window enumeration failed"
+    }));
+    // The legacy entry point keeps its empty-outcome shape.
+    assert_eq!(host.rescue(), RescueOutcome::new(0, 0, 0, 0));
+}

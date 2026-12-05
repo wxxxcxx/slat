@@ -1,7 +1,7 @@
 use super::{EngineHost, GracefulRestoreRunner, restore_settle_delay};
 use spool_domain::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, RescueOutcome, RestoreService,
-    WindowWriting,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ReadError, RescueOutcome,
+    RestoreService, WindowWriting,
 };
 use std::collections::BTreeMap;
 
@@ -66,9 +66,14 @@ where
         self.start_stage_manager();
     }
 
-    pub(crate) fn rescue(&mut self) -> RescueOutcome {
-        if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled {
-            return RescueOutcome::new(0, 0, 0, 0);
+    /// Orphan rescue that answers the enumeration failure. The engine's own
+    /// pause does not block it: a pause stops layout writes, while a window
+    /// stranded offscreen is exactly what rescue exists for. Only the
+    /// desktop-I/O gate applies, and the engine's parked windows are skipped
+    /// by the same layout-memory predicate as before.
+    pub(crate) fn rescue_checked(&mut self) -> Result<RescueOutcome, ReadError> {
+        if !self.desktop_io_enabled {
+            return Ok(RescueOutcome::new(0, 0, 0, 0));
         }
         // The restore service waits for a fresh snapshot per read and never
         // pins one across its writes: a pinned generation would answer the
@@ -80,7 +85,12 @@ where
             &self.desktop_diagnostics,
         )
         .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
-        .orphan_rescue(|window_id| self.spaces.parks_real_window(window_id))
+        .try_orphan_rescue(|window_id| self.spaces.parks_real_window(window_id))
+    }
+
+    pub(crate) fn rescue(&mut self) -> RescueOutcome {
+        self.rescue_checked()
+            .unwrap_or_else(|_| RescueOutcome::new(0, 0, 0, 0))
     }
 
     pub(crate) fn graceful_restore(&mut self) -> usize {

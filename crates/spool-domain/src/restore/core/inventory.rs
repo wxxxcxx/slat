@@ -108,6 +108,23 @@ impl<'a> RestoreCore<'a> {
         None
     }
 
+    /// One rescue inventory read: a failure is diagnosed once and returned, so
+    /// the caller can answer it instead of reporting an empty pass.
+    pub(in crate::restore) fn windows_for_rescue(
+        &self,
+        filter: WindowFilterOptions,
+        failure_message: &str,
+        diagnostics: &dyn DiagnosticsReporting,
+    ) -> Result<Vec<Window>, ReadError> {
+        match self.desktop.windows(filter, None) {
+            Ok(windows) => Ok(windows),
+            Err(error) => {
+                report_global_error(diagnostics, failure_message, error.clone());
+                Err(error)
+            }
+        }
+    }
+
     /// Applies the candidate rule to a readable inventory.
     pub(in crate::restore) fn plan(
         &self,
