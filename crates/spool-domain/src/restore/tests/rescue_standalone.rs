@@ -235,6 +235,40 @@ fn standalone_rescue_skips_a_window_the_direct_read_cannot_find() {
     assert!(standalone.world().writes.is_empty());
 }
 
+/// A direct read that fails hands back the snapshot's defaults. Those are a
+/// failed read (ADR-0032), not the application keeping the window out of the
+/// way: the window is diagnosed as unreadable, never as a deliberate skip.
+#[test]
+fn standalone_rescue_reports_a_failed_direct_read_instead_of_skipping_as_immovable() {
+    let standalone = Standalone::new(&[(WindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
+    {
+        let mut world = standalone.world();
+        world.ax_facts_missing.insert(WindowId(1));
+        world.read_now_error.insert(WindowId(1));
+    }
+
+    let outcome = standalone.service().standalone_rescue().unwrap();
+
+    assert_eq!(outcome, crate::RescueOutcome::new(1, 1, 0, 0));
+    assert!(standalone.world().writes.is_empty());
+    assert!(standalone.events().iter().any(|event| {
+        event.level == DiagnosticLevel::Error
+            && event.message == "window frame unreadable during rescue"
+            && event.fields.get("window") == Some(&"1".to_string())
+            && event
+                .fields
+                .get("reason")
+                .is_some_and(|reason| reason.contains("direct Accessibility read"))
+    }));
+    assert!(
+        !standalone.events().iter().any(|event| {
+            event.message
+                == "standalone rescue skipped: the application keeps the window off screen"
+        }),
+        "a failed read is not reported as the application's choice"
+    );
+}
+
 #[test]
 fn standalone_rescue_counts_an_unreadable_space_as_a_failed_rescue() {
     let standalone = Standalone::new(&[

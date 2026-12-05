@@ -3,7 +3,7 @@
 //! whose application keeps it out of the way is left alone.
 
 use super::core::{RestoreCore, SpaceScope, is_worth_restoring, leave_alone_reason};
-use super::diagnostics::report_window_error;
+use super::diagnostics::{report_window_error, report_window_event};
 use super::geometry::{centered, is_offscreen};
 use super::types::{RESCUE_SIZE, RescueOutcome};
 use crate::{
@@ -119,9 +119,25 @@ impl StandaloneRescue<'_> {
             if !is_offscreen(frame, screens) {
                 continue;
             }
-            if !is_worth_restoring(&live) {
-                report_window_info(
+            // A direct read that failed hands back the snapshot's defaults
+            // (`is_movable == false` and no other fact). Those defaults are
+            // not the application keeping the window out of the way
+            // (ADR-0032): the window is a failed read, diagnosed and counted
+            // as such, never a deliberate skip.
+            if !live.has_accessibility_facts() {
+                report_window_error(
                     self.diagnostics,
+                    "window frame unreadable during rescue",
+                    metadata.id,
+                    "a direct Accessibility read of the window failed".into(),
+                    None,
+                );
+                continue;
+            }
+            if !is_worth_restoring(&live) {
+                report_window_event(
+                    self.diagnostics,
+                    DiagnosticLevel::Info,
                     SKIPPED_MESSAGE,
                     metadata.id,
                     leave_alone_reason(&live),
@@ -148,7 +164,7 @@ impl StandaloneRescue<'_> {
                 };
 
             offscreen += 1;
-            self.report_notice(metadata.id);
+            report_rescued(self.diagnostics, metadata.id);
             let rescue_rect = centered(RESCUE_SIZE, areas.target_for(&spaces));
             if self.core.place(
                 metadata.id,
@@ -170,37 +186,16 @@ impl StandaloneRescue<'_> {
             moved,
         ))
     }
-
-    fn report_notice(&self, window_id: WindowId) {
-        let mut fields = BTreeMap::new();
-        fields.insert("window".into(), window_id.0.to_string());
-        self.diagnostics.report(DiagnosticEvent::new(
-            DiagnosticLevel::Notice,
-            "window rescued from offscreen",
-            fields,
-            BTreeMap::new(),
-        ));
-    }
 }
 
-fn report_window_info(
-    diagnostics: &dyn DiagnosticsReporting,
-    message: &str,
-    window_id: WindowId,
-    reason: String,
-    title: Option<&str>,
-) {
+/// The per-window `Notice` that a rescue wrote a window back on screen.
+fn report_rescued(diagnostics: &dyn DiagnosticsReporting, window_id: WindowId) {
     let mut fields = BTreeMap::new();
     fields.insert("window".into(), window_id.0.to_string());
-    fields.insert("reason".into(), reason);
-    let mut private_fields = BTreeMap::new();
-    if let Some(title) = title {
-        private_fields.insert("title".into(), title.into());
-    }
     diagnostics.report(DiagnosticEvent::new(
-        DiagnosticLevel::Info,
-        message,
+        DiagnosticLevel::Notice,
+        "window rescued from offscreen",
         fields,
-        private_fields,
+        BTreeMap::new(),
     ));
 }

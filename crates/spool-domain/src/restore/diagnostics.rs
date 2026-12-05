@@ -67,6 +67,26 @@ pub(super) fn report_window_error(
     report_window_failure(diagnostics, message, window_id, reason, title, &[]);
 }
 
+/// [`report_window_error`] at an explicit level, for a deliberate skip that
+/// is information rather than a failure.
+pub(super) fn report_window_event(
+    diagnostics: &dyn DiagnosticsReporting,
+    level: DiagnosticLevel,
+    message: &str,
+    window_id: WindowId,
+    reason: String,
+    title: Option<&str>,
+) {
+    let mut fields = BTreeMap::new();
+    fields.insert("window".into(), window_id.0.to_string());
+    fields.insert("reason".into(), reason);
+    let mut private_fields = BTreeMap::new();
+    if let Some(title) = title {
+        private_fields.insert("title".into(), title.into());
+    }
+    diagnostics.report(DiagnosticEvent::new(level, message, fields, private_fields));
+}
+
 /// [`report_window_error`] with the window's live Space membership attached.
 ///
 /// A failed restore of a background-Space window is only actionable if the

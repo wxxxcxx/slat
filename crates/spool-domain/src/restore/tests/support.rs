@@ -57,6 +57,8 @@ pub(super) struct FakeWorld {
     pub(super) ax_facts_missing: BTreeSet<WindowId>,
     /// Windows whose Space membership cannot be read at all.
     pub(super) space_unreadable: BTreeSet<WindowId>,
+    /// Windows whose direct (`read_now`) read fails, as a transient AX fault.
+    pub(super) read_now_error: BTreeSet<WindowId>,
     /// The error every enumeration returns once `fail_enumerations` ran out.
     pub(super) enumeration_error: Option<ReadError>,
 }
@@ -276,6 +278,9 @@ impl WindowReading for FakeDesktop {
         window_id: WindowId,
     ) -> Result<Option<crate::LiveWindowRead>, ReadError> {
         let world = self.0.lock().unwrap();
+        if world.read_now_error.contains(&window_id) {
+            return Err(ReadError::Platform("synthetic direct read failure".into()));
+        }
         if world.unreadable.contains(&window_id) {
             return Ok(None);
         }

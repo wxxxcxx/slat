@@ -167,21 +167,6 @@ impl<'a> RestoreCore<'a> {
     }
 
     /// The facts the restore decision stands on.
-    ///
-    /// The shared snapshot carries Accessibility facts only for windows its
-    /// generation enumerated, and `AXWindows` is scoped to the displayed
-    /// Space's on-screen windows (ADR-0034). A parked, minimized or hidden
-    /// window can therefore arrive with `facts: None`, and every AX field at
-    /// its default — including `is_minimized == false`, `is_hidden == false`
-    /// and `is_movable == false`. Those defaults are a failed read, not the
-    /// application's answer (ADR-0032): reading them as facts both skipped
-    /// parked windows silently and rewrote the frame of a minimized window.
-    ///
-    /// When the snapshot cannot describe the window, name it directly:
-    /// [`WindowReading::live_window_read_now`] bypasses the snapshot
-    /// generation and asks only this window's owner. A direct read that fails
-    /// falls back to the snapshot's shape so the caller still attempts the
-    /// write and counts a real failure instead of skipping the window.
     /// The snapshot facts, completed by a direct read when the snapshot
     /// carried none — or `None` when the direct read cannot find the window.
     ///
@@ -205,6 +190,22 @@ impl<'a> RestoreCore<'a> {
         }
     }
 
+    /// The facts the restore decision stands on.
+    ///
+    /// The shared snapshot carries Accessibility facts only for windows its
+    /// generation enumerated, and `AXWindows` is scoped to the displayed
+    /// Space's on-screen windows (ADR-0034). A parked, minimized or hidden
+    /// window can therefore arrive with `facts: None`, and every AX field at
+    /// its default — including `is_minimized == false`, `is_hidden == false`
+    /// and `is_movable == false`. Those defaults are a failed read, not the
+    /// application's answer (ADR-0032): reading them as facts both skipped
+    /// parked windows silently and rewrote the frame of a minimized window.
+    ///
+    /// When the snapshot cannot describe the window, name it directly:
+    /// [`WindowReading::live_window_read_now`] bypasses the snapshot
+    /// generation and asks only this window's owner. A direct read that fails
+    /// falls back to the snapshot's shape so the caller still attempts the
+    /// write and counts a real failure instead of skipping the window.
     pub(super) fn restore_live_window(&self, window_id: WindowId) -> Option<LiveWindow> {
         let snapshot = self.fresh_live_window(window_id).ok().flatten();
         match snapshot {
