@@ -1,0 +1,67 @@
+# Numbered-suffix module baseline (item #143).
+# `scripts/check-file-policy` FAILS on any `_[0-9]+.rs` file under crates/ that
+# is not listed here. The list may only shrink: split or rename a file, then
+# delete its entry. When an entry's file is gone the check prints a NOTE asking
+# you to remove it. Do not add entries for new files — give the new file a
+# descriptive name, or rename its numbered siblings in the same change.
+crates/spool-daemon/src/engine_host/tests/commands_2.rs
+crates/spool-daemon/src/engine_host/tests/commands_3.rs
+crates/spool-daemon/src/engine_host/tests/commands_4.rs
+crates/spool-daemon/src/engine_host/tests/commands_5.rs
+crates/spool-daemon/src/engine_host/tests/commands_6.rs
+crates/spool-daemon/src/engine_host/tests/commands_7.rs
+crates/spool-daemon/src/engine_host/tests/commands_8.rs
+crates/spool-daemon/src/engine_host/tests/control_2.rs
+crates/spool-daemon/src/engine_host/tests/control_3.rs
+crates/spool-daemon/src/engine_host/tests/control_4.rs
+crates/spool-daemon/src/engine_host/tests/display_2.rs
+crates/spool-daemon/src/engine_host/tests/display_3.rs
+crates/spool-daemon/src/engine_host/tests/display_4.rs
+crates/spool-daemon/src/engine_host/tests/drag_2.rs
+crates/spool-daemon/src/engine_host/tests/drag_3.rs
+crates/spool-daemon/src/engine_host/tests/drag_4.rs
+crates/spool-daemon/src/engine_host/tests/drag_5.rs
+crates/spool-daemon/src/engine_host/tests/floating_2.rs
+crates/spool-daemon/src/engine_host/tests/floating_3.rs
+crates/spool-daemon/src/engine_host/tests/focus_2.rs
+crates/spool-daemon/src/engine_host/tests/fullscreen_2.rs
+crates/spool-daemon/src/engine_host/tests/handle_2.rs
+crates/spool-daemon/src/engine_host/tests/handle_3.rs
+crates/spool-daemon/src/engine_host/tests/handle_4.rs
+crates/spool-daemon/src/engine_host/tests/hover_2.rs
+crates/spool-daemon/src/engine_host/tests/maximize_2.rs
+crates/spool-daemon/src/engine_host/tests/maximize_3.rs
+crates/spool-daemon/src/engine_host/tests/maximize_4.rs
+crates/spool-daemon/src/engine_host/tests/maximize_5.rs
+crates/spool-daemon/src/engine_host/tests/maximize_6.rs
+crates/spool-daemon/src/engine_host/tests/membership_2.rs
+crates/spool-daemon/src/engine_host/tests/park_2.rs
+crates/spool-daemon/src/engine_host/tests/park_3.rs
+crates/spool-daemon/src/engine_host/tests/park_4.rs
+crates/spool-daemon/src/engine_host/tests/reconcile_2.rs
+crates/spool-daemon/src/engine_host/tests/reconcile_3.rs
+crates/spool-daemon/src/engine_host/tests/rules_2.rs
+crates/spool-daemon/src/engine_host/tests/rules_3.rs
+crates/spool-daemon/src/engine_host/tests/rules_4.rs
+crates/spool-daemon/src/engine_host/tests/rules_5.rs
+crates/spool-daemon/src/engine_host/tests/space_2.rs
+crates/spool-daemon/src/engine_host/tests/space_3.rs
+crates/spool-daemon/src/engine_host/tests/space_4.rs
+crates/spool-daemon/src/engine_host/tests/space_5.rs
+crates/spool-daemon/src/engine_host/tests/space_6.rs
+crates/spool-daemon/src/engine_host/tests/space_7.rs
+crates/spool-daemon/src/engine_host/tests/standin_2.rs
+crates/spool-daemon/src/engine_host/tests/support/helpers_2.rs
+crates/spool-daemon/src/engine_host/tests/support/helpers_3.rs
+crates/spool-daemon/src/engine_host/tests/support/helpers_4.rs
+crates/spool-daemon/src/engine_host/tests/transition_2.rs
+crates/spool-daemon/src/engine_host/tests/transition_3.rs
+crates/spool-daemon/src/engine_host/tests/transition_4.rs
+crates/spool-daemon/src/engine_host/tests/transition_5.rs
+crates/spool-daemon/src/engine_host/tests/transition_6.rs
+crates/spool-daemon/src/engine_host/tests/transition_7.rs
+crates/spool-daemon/src/engine_host/tests/transition_8.rs
+crates/spool-daemon/src/engine_host/tests/transition_9.rs
+crates/spool-daemon/src/engine_host/tests/writes_2.rs
+crates/spool-daemon/src/engine_host/tests/writes_3.rs
+crates/spool-daemon/src/engine_host/tests/writes_4.rs

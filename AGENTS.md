@@ -6,7 +6,7 @@
 
 **先看工具的自我描述再动手**：`ast-grep` 有配套的 skill（结构查询、规则语法），serena 有 MCP 工具描述（语义查询、编辑）。按它们的说明选工具，比套用固定流程更准；下文的示例只是起点，不是必须遵守的顺序。
 
-**不要整读大文件。** 这个仓库最大的三个文件是 `engine_host/tests.rs`（25,633 行，约 30 万 token）、`engine_host.rs`（6,653 行，约 9 万 token）、`layout.rs`（4,008 行，约 4.8 万 token）。整读任一个就会把上下文窗口吃光。先看骨架，再只读相关的那一段。
+**不要整读大文件。** 这个仓库没有剩下哪个单独的大文件值得警惕，但没有哪个目录可以整读：`crates/` 现在有 680 个 `.rs` 文件、共 143,982 行，最大的单文件是 `crates/spool-daemon/src/engine_host/standins/space.rs`（499 行）；而 `crates/spool-daemon/src/engine_host/tests/` 一个目录就有 95 个文件、34,598 行（`crates/spool-daemon/src/engine_host` 整棵子树 158 个文件、49,439 行）。整读任何一个目录都会把上下文窗口吃光。先看骨架，再只读相关的那几个文件。
 
 ### 优先顺序（指引非禁令）
 
@@ -15,9 +15,9 @@
   - 改函数签名 / 改名之前，用 `find_referencing_symbols` 列出该符号的全部引用方，确认影响面再动手；
   - 排查「这个字段被谁写入 / 这个方法被谁调用」——引用查询按符号解析，不会撞字符串、注释里的同名字样；
   - trait 有多个实现时，用 `find_implementations` 找某 trait / trait 方法的所有实现；
-  - 改名用 `rename_symbol`（引用感知）——纯文本替换会误伤同名局部变量、别的结构体同名字段和字符串里的同名字样（这个仓库 17 万行 Rust，撞名很常见）。
+  - 改名用 `rename_symbol`（引用感知）——纯文本替换会误伤同名局部变量、别的结构体同名字段和字符串里的同名字样（这个仓库 14.5 万行 Rust，撞名很常见）。
 
-  具体示例：改 `apply_settled_preview` 的签名前，先对它跑引用查询——serena 返回全部调用方的 file:line 清单（实测：唯一调用方是 `crates/spool-domain/src/layout.rs` 里 `impl LayoutPass` 的 `apply`，layout.rs:964），影响面确认后再改。
+  具体示例：改 `apply_settled_preview_with_transitions` 的签名前，先对它跑引用查询——生产侧唯一调用方是 `crates/spool-domain/src/layout/settled/pass.rs:32` 里 `apply_settled_layout_with_transitions` 的末尾调用（`crates/spool-domain/src/layout.rs` 已拆为 `crates/spool-domain/src/layout/` 目录），影响面确认后再改。
 - **纯文本**（字符串字面量、配置键、日志、文档）→ `rg`。
 
 ### ast-grep 用法示例（2026-11-29 在本仓 `crates/` 实测命中）
@@ -67,9 +67,17 @@ serena 启动 `rust-analyzer` 时优先走 rustup，其次才看 `PATH`（`solid
 - **deny（阻止合入）**：`unwrap_used`、`expect_used`、`panic`、`todo`、`unimplemented`、`dbg_macro`、`print_stdout`、`print_stderr`、`lossy_float_literal`、`rest_pat_in_fully_bound_structs`。测试目标由 crate 根 `#![cfg_attr(test, allow(...))]` 放宽；个别生产豁免必须是带理由注释的 targeted allow（如 `spool-platform` 的 Apple 框架契约 expect、`spool-system-probe` 诊断工具、`spool-cli` 的 `String` 渲染 sink）。
 - **warn（advisory，不阻塞门禁）**：`cognitive_complexity`、`too_many_lines`、`too_many_arguments`、`type_complexity`、`struct_excessive_bools`、`similar_names`、`shadow_unrelated`。`scripts/check` 对这一组用 `-A` 豁免以保持门禁确定性；裸 `cargo clippy --workspace --all-targets` 仍会全部显示。命中就评估，能顺手修就修。
 
-文件长度与行宽护栏在 `scripts/check`：`crates/**/*.rs` 单文件硬上限 **500 行**、单行硬上限 **120 字符**；推荐值分别是 **300 行**、**100 字符**（rustfmt `max_width = 100` 已固定在根 `rustfmt.toml`）。存量超标文件记在 `scripts/file-length-baseline.txt` 与 `scripts/line-width-baseline.txt`（按文件记录），语义都是**只许收缩**——超过基线 FAIL，低于基线请顺手下调对应条目。推荐值是软约束：接近 300 行就该考虑拆分；适合拆分的文件即使不到 500 行也应拆（判断性规则，靠 review 把关，不做机械检查）。
+文件形状护栏在 `scripts/check-file-policy`（由 `scripts/check` 第一步调用），分三层：
 
-违规处理：deny 档修代码或带理由 targeted allow；warn 档评估后再改；文件长度与行宽以基线为准、只许收缩。
+- **生产 `.rs` 文件硬上限 500 行**，推荐 300 行。
+- **纯测试 `.rs` 文件硬上限 1000 行**。判定按路径：文件路径含 `tests/` 段、文件名为 `tests.rs`、或文件名以 `_tests.rs` 结尾。放宽是因为测试体本身难拆，不是鼓励把生产代码搬进测试目录。
+- **单行硬上限 120 字符**，推荐 100 字符（rustfmt `max_width = 100` 已固定在根 `rustfmt.toml`）。
+
+存量超标文件记在 `scripts/file-length-baseline.txt` 与 `scripts/line-width-baseline.txt`（按文件记录），语义都是**只许收缩**——超过基线 FAIL，低于基线请顺手下调对应条目。推荐值是软约束：接近 300 行就该考虑拆分；适合拆分的文件即使不到 500 行也应拆（判断性规则，靠 review 把关，不做机械检查）。
+
+**禁止新增数字后缀模块。** `crates/` 下任何文件名以 `_<数字>.rs` 结尾的新文件都直接 FAIL；`scripts/numbered-module-baseline.txt` 只登记清理前的存量（当前 61 个，全部在 `crates/spool-daemon/src/engine_host/tests/` 与它的 `support/`），语义同样是**只许减少**：清理掉一个就从基线删一行，基线里文件已不存在的条目会打印 NOTE 要求移除。新文件请按语义命名（`space/moves.rs`、`rules/explain.rs`），实在要拆测试就按被测行为分文件，不要用 `_2`、`_3` 续号。护栏自测在 `scripts/test-file-policy`。
+
+违规处理：deny 档修代码或带理由 targeted allow；warn 档评估后再改；文件长度、行宽与数字后缀模块以基线为准、只许收缩。
 
 ## Verification
 

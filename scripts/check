@@ -4,68 +4,13 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
-# File-length guardrail (item #135): crates/**/*.rs files over the hard limit
-# (500 lines) must be registered in scripts/file-length-baseline.txt, and
-# baseline files may only shrink — growth past the baseline FAILS, shrinkage
-# prints a NOTE asking to lower the entry. The soft target is ~300 lines;
-# files that are natural split candidates should be split even below 500.
-check_file_lengths() {
-  baseline="$repo_root/scripts/file-length-baseline.txt"
-  limit=500
-  status=0
-  while IFS= read -r f; do
-    lines=$(wc -l < "$f" | tr -d ' ')
-    base=$(awk -v path="$f" '$1 == path { print $2 }' "$baseline")
-    if [ -n "$base" ]; then
-      if [ "$lines" -gt "$base" ]; then
-        echo "FAIL: $f grew to $lines lines (baseline $base, limit $limit); files may only shrink" >&2
-        status=1
-      elif [ "$lines" -lt "$base" ]; then
-        echo "NOTE: $f shrank to $lines lines (baseline $base); lower the entry in scripts/file-length-baseline.txt" >&2
-      fi
-    elif [ "$lines" -gt "$limit" ]; then
-      echo "FAIL: $f is $lines lines (limit $limit); shrink the file instead of growing it" >&2
-      status=1
-    fi
-  done <<EOF
-$(find crates -name '*.rs' -type f | sort)
-EOF
-  while read -r path lines; do
-    case "$path" in ''|'#'*) continue ;; esac
-    [ -f "$path" ] || echo "NOTE: baseline entry for missing file: $path; remove it" >&2
-  done < "$baseline"
-  return $status
-}
-
-# Line-width guardrail (item #135): no new lines over 120 chars in crates/**/*.rs.
-# rustfmt enforces max_width=100 for code; only long string literals can exceed
-# 120, so the baseline records the per-file count of existing over-wide lines
-# with the same only-shrink semantics as the file-length baseline.
-check_line_widths() {
-  baseline="$repo_root/scripts/line-width-baseline.txt"
-  max_width=120
-  status=0
-  while IFS= read -r f; do
-    over=$(awk -v w="$max_width" 'length($0) > w' "$f" | wc -l | tr -d ' ')
-    base=$(awk -v path="$f" '$1 == path { print $2 }' "$baseline")
-    if [ -n "$base" ]; then
-      if [ "$over" -gt "$base" ]; then
-        echo "FAIL: $f has $over lines over $max_width chars (baseline $base); wrap new lines instead" >&2
-        status=1
-      elif [ "$over" -lt "$base" ]; then
-        echo "NOTE: $f has $over lines over $max_width chars (baseline $base); lower the entry in scripts/line-width-baseline.txt" >&2
-      fi
-    elif [ "$over" -gt 0 ]; then
-      echo "FAIL: $f has $over lines over $max_width chars; wrap them (long string literals: split the literal)" >&2
-      status=1
-    fi
-  done <<EOF
-$(find crates -name '*.rs' -type f | sort)
-EOF
-  return $status
-}
-check_file_lengths
-check_line_widths
+# File-shape guardrails (items #135 and #143): tiered file length, line width,
+# and the numbered-module ban live in scripts/check-file-policy so they can be
+# exercised directly by scripts/test-file-policy.
+./scripts/check-file-policy "$repo_root"
+# The guardrail's own tests: a 501-line production file, a 1001-line pure test
+# file, a new `_2.rs`, and baseline shrinkage must each behave as documented.
+./scripts/test-file-policy
 
 cargo fmt --all -- --check
 # Advisory (warn-tier) clippy lints are suppressed here so the gate stays
