@@ -198,6 +198,12 @@ where
     /// (ADR-0043 §5): the visible difference, the debounced reveal machine
     /// and the recompute triggers' dirty flag.
     slot_handle_presenter: SlotHandlePresenter,
+    /// The tiled Slot the pointer hovers (ADR-0043 §5, ticket 142): the
+    /// handle hangs on the window under the pointer, not on the focused one.
+    /// Resolved from the WindowServer hit-test order when the pointer crosses
+    /// into another Slot, and kept across a leave so the exit debounce runs
+    /// where the handle already is.
+    slot_handle_hovered: Option<WindowId>,
     /// Hover reveal and occlusion state for every Split Divider of the current
     /// Space (`.scratch/split-divider/spec.md`): one machine per divider, the
     /// cached hot-zone occluder list, and the fail-closed read policy.

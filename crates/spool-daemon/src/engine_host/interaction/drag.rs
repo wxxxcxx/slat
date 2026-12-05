@@ -46,9 +46,24 @@ where
             )
         };
         let presentation = InteractionPresentationSpec::default();
-        let Some(handle) = SlotDragState::handle_placement(
+        // The press lands on the bar of the Slot under the pointer; a stale
+        // fact is re-resolved here so a press never arms the wrong Slot
+        // (ADR-0043 §5, ticket 142).
+        self.refresh_slot_handle_hovered(point);
+        if self.slot_handle_presenter.pointer_blocked() {
+            // The pointer rests on a floating or foreign window: ADR-0043 §2
+            // gives that window the judgement, so no bar behind it is
+            // pressable either.
+            if debug {
+                self.debug_pointer_stage("pointer-on-foreign-window", origin, point, Some(space));
+            }
+            return None;
+        }
+        let hovered = self.slot_handle_hovered();
+        let Some(handle) = SlotDragState::handle_placement_for(
             space,
             &tree,
+            hovered,
             focus_owner,
             display.visible_frame,
             presentation,
@@ -82,6 +97,7 @@ where
                 tree: &tree,
                 memory: &memory,
                 focus_owner,
+                hovered_source: hovered,
                 profile: &profile,
                 screen_bounds: display.visible_frame,
                 presentation,
@@ -347,9 +363,10 @@ where
         let space = self.spaces.current_space()?;
         let view = self.spaces.current_view()?;
         let tree = view.spine_tree();
-        SlotDragState::handle_placement(
+        SlotDragState::handle_placement_for(
             space,
             &tree,
+            self.slot_handle_hovered(),
             view.focus_owner(),
             display.visible_frame,
             InteractionPresentationSpec::default(),

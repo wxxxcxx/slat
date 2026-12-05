@@ -1,5 +1,6 @@
 use super::facts::{
     OverlayLayerFacts, OverlayPanelFacts, OverlayPanelWindowFacts, OverlaySlotHandleFacts,
+    slot_handle_layer_visible,
 };
 use super::feedback::SlotGripFeedback;
 use super::panel::{interaction_panel, place_layer};
@@ -153,6 +154,27 @@ impl OverlayWindow {
     }
 }
 
+/// The handle facts one panel reports for one placement (ticket 142, D2).
+///
+/// The reveal verdict reported to the contract probe is the *effective* one:
+/// the presenter's capability, the daemon's verdict and the layer's own
+/// visibility, all three. Reporting the daemon's verdict alone would hide a
+/// layer that drew without permission, and reporting the layer alone would
+/// hide a reveal that never reached the screen.
+pub(crate) fn slot_handle_facts(
+    placement: &spool_domain::SlotDragHandlePlacement,
+    handles_enabled: bool,
+    layer_visible: bool,
+    input_shape_rects: Vec<Rect>,
+) -> OverlaySlotHandleFacts {
+    OverlaySlotHandleFacts {
+        rect: placement.handle_rect,
+        layer_visible,
+        revealed: handles_enabled && placement.revealed && layer_visible,
+        input_shape_rects,
+    }
+}
+
 impl OverlayWindow {
     /// Present the pure-drawing backdrop surfaces owned by the Floating layer.
     /// `None` hides every decoration for a global pause; the overlays stay
@@ -212,19 +234,19 @@ impl OverlayWindow {
     /// 03).
     ///
     /// `None` retracts the placement: the layer is hidden and no shape is
-    /// installed. `Some(placement)` draws the grip from the rest state on
-    /// (ADR-0043 §3): the dots stay visible in the rest color before the
-    /// reveal verdict, brighten to hover while revealed, and flash pressed
-    /// from the content view's mouse down. The layer still hides whenever
-    /// every pixel of the hit rect is covered (empty visible rects) or the
-    /// input-shape capability is off — dots must never draw over a covering
-    /// window.
+    /// installed. `Some(placement)` draws nothing until the daemon reveals it
+    /// (ADR-0043 §3): the layer is hidden, no shape is installed and the panel
+    /// stays fully click-through for as long as `revealed` is false, so an
+    /// idle Space shows no grip at all. A revealed placement draws the dots,
+    /// brightens them for hover and flashes them pressed from the content
+    /// view's mouse down. The layer still hides whenever every pixel of the
+    /// hit rect is covered (empty visible rects) or the input-shape capability
+    /// is off — dots must never draw over a covering window.
     ///
     /// While revealed the installed shape is the placement's visible
     /// rectangles — the pixels no other window covers — so a click on a
     /// covered pixel reaches the covering window, never Spool (ADR-0043 §4).
-    /// Every other pixel of the full-screen panel passes through, and while
-    /// the handle only rests, the panel stays fully click-through.
+    /// Every other pixel of the full-screen panel passes through.
     pub(crate) fn present_slot_handle(
         &mut self,
         placement: Option<SlotDragHandlePlacement>,
@@ -239,7 +261,14 @@ impl OverlayWindow {
             .handle_layer_z
             .max(presentation.handle_layer_z);
         let revealed = self.effective_handles() && placement.revealed;
-        let visible = self.effective_handles() && !placement.visible_rects.is_empty();
+        // Nothing draws before the reveal: an idle Space must show no grip,
+        // so the layer is only ever visible while the daemon says so *and* at
+        // least one uncovered pixel exists (ADR-0043 §3; ticket 142, D2).
+        let visible = slot_handle_layer_visible(
+            self.effective_handles(),
+            placement.revealed,
+            &placement.visible_rects,
+        );
         let layer = match &self.slot_layer {
             Some(layer) => Retained::clone(layer),
             None => {
@@ -380,10 +409,13 @@ impl OverlayWindow {
             .slot_layer
             .as_ref()
             .is_some_and(|layer| !layer.isHidden());
-        let slot_handle = self.slot.as_ref().map(|placement| OverlaySlotHandleFacts {
-            rect: placement.handle_rect,
-            revealed: self.effective_handles() && placement.revealed && layer_revealed,
-            input_shape_rects: self.input_shape_rects(),
+        let slot_handle = self.slot.as_ref().map(|placement| {
+            slot_handle_facts(
+                placement,
+                self.effective_handles(),
+                layer_revealed,
+                self.input_shape_rects(),
+            )
         });
         OverlayPanelFacts::from_parts(
             OverlayPanelWindowFacts {

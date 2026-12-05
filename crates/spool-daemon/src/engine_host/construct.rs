@@ -81,6 +81,7 @@ where
             slot_drag: None,
             slot_drag_hover: None,
             slot_handle_presenter: SlotHandlePresenter::default(),
+            slot_handle_hovered: None,
             split_divider_presenter: SplitDividerPresenter::default(),
             drag_gate_producers: DragGateProducers::default(),
             #[cfg(debug_assertions)]

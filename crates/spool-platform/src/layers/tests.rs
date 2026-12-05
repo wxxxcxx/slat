@@ -155,6 +155,7 @@ fn a_revealed_slot_handle_requires_a_shape_and_click_capture() {
     revealed.input_shape_rects = vec![Rect::new(10.0, 6.0, 24.0, 18.0)];
     revealed.slot_handle = Some(OverlaySlotHandleFacts {
         rect: Rect::new(10.0, 6.0, 24.0, 18.0),
+        layer_visible: true,
         revealed: true,
         input_shape_rects: vec![Rect::new(10.0, 6.0, 24.0, 18.0)],
     });

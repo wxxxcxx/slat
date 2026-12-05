@@ -20,6 +20,7 @@ mod divider;
 mod machine;
 mod present;
 mod slot;
+mod target;
 #[cfg(test)]
 mod tests;
 

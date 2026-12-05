@@ -301,7 +301,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、input-monitoring
 - Capability：Global hotkeys and native input pass-through
 
-- Method：验证 exact hotkey 与 downstream event consumption；用 `SessionEventTap` 合成无修饰真实标题栏 mouse down/drag/up，验证普通窗口拖动保持原生且 Window Chain 顺序不变；拖动 helper 内容区域跨越窗口。Slot Drag 只允许从聚焦平铺 Slot 的 Spool 自有 handle 开始，普通标题栏和内容拖动不得命中该入口。
+- Method：验证 exact hotkey 与 downstream event consumption；用 `SessionEventTap` 合成无修饰真实标题栏 mouse down/drag/up，验证普通窗口拖动保持原生且 Window Chain 顺序不变；拖动 helper 内容区域跨越窗口。Slot Drag 只允许从指针所在平铺 Slot 的 Spool 自有 handle 开始（把手跟随指针，不跟随焦点，见 ADR-0043 §2/§5），普通标题栏和内容拖动不得命中该入口。
 - Pass：精确热键只派发一次并被消费，非精确组合仍下传；真实标题栏拖动不改变 Window Chain 顺序且不创建 Slot Drag target overlay；内容拖动不改变链、不显示 Slot Drag 目标，也不关闭布局闸门。
 
 ### RM-INPUT-002 — Slot Drag real-daemon swap and isolation
@@ -311,7 +311,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Capability：Slot Drag real-daemon swap and isolation
 - Granularity：One temporary daemon fixture proves the two isolation directions together: a real handle-originated Slot Drag must swap and lay out exactly once, and a native drag that crosses another Slot must stay unowned. Splitting them would run two fixtures without proving the same daemon input path distinguishes the two gestures.
 
-- Method：用三个 helper window 启动临时 production daemon，先 `layout profileSet` 写入非默认 Slot Profile 并等待链/profile 稳定；从聚焦 Slot 的 24x18 Slot Drag Handle 中心拖到另一个 Slot 中心松手；然后分别从原生标题栏与内容区域开始，拖过一个不同 Slot 后松手。逐项读取 `tree`、`status`、`profiles.json` 与 debug-only daemon 日志。
+- Method：用三个 helper window 启动临时 production daemon，先 `layout profileSet` 写入非默认 Slot Profile 并等待链/profile 稳定；把指针移入源 Slot 让它的 36x10 Slot Drag Handle 显现，按住 handle 中心拖到另一个 Slot 中心松手；然后分别从原生标题栏与内容区域开始，拖过一个不同 Slot 后松手。逐项读取 `tree`、`status`、`profiles.json` 与 debug-only daemon 日志。
 - Pass：Slot Drag 只交换源/目标 Slot 内容，其他 Window Chain 项、Slot Profile 与槽位几何不变；Focus 仍是被拖动的源 WindowID，daemon 继续保持响应；提交恰好产生一次 interactive layout，且其呈现只涉及源/目标两个窗口——默认动画开时表现为 `begins=2`（替身过渡），`layoutTransitionAnimation=false` 时表现为 `written=2`（instant 写）；探针从 daemon 加载的配置读取该开关并只接受与之对应的形状，不符即失败。松手后目标处没有残留 overlay。原生标题栏/内容拖动产生零 interactive layout、零 Slot Drag/Split Handle arm，链/profile/focus 不变。缺少 accessibility 或 input-monitoring 时为 `BLOCKED`，不得写成 `PASS`。
 - Evidence boundary：本 case 用调试构建的 `probe pointer event` 与 `probe interactive layout` 诊断证明“未 arm”与“恰好一次布局”；替身过渡的平滑观感由 ticket 09 的真机项统一验收，本 case 不替代它，也不覆盖 Chrome 标签转移。
 

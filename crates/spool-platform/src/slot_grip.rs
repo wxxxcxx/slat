@@ -9,7 +9,9 @@
 //! one layer tree — no state machine lives here: `rest` until the daemon's
 //! reveal verdict flips, `hover` while revealed, `pressed` from the content
 //! view's mouse down to mouse up so the feedback lands in the frame the
-//! click lands.
+//! click lands. The layer is hidden outright while the verdict is not
+//! revealed (ADR-0043 §2, ticket 142), so `rest` colors nothing on screen —
+//! it only seeds the first interpolated frame.
 
 use objc2::rc::Retained;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -19,8 +21,8 @@ use spool_domain::{PresentationColor, SlotDragHandlePresentationSpec};
 use super::overlay::place_layer;
 
 /// The grip's three visual states (ADR-0043 §3): `rest` before the pointer
-/// hovers, `hover` while the daemon's reveal verdict holds, `pressed`
-/// between mouse down and mouse up.
+/// hovers (the layer is hidden then, so this never paints), `hover` while the
+/// daemon's reveal verdict holds, `pressed` between mouse down and mouse up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GripVisualState {
     Rest,

@@ -20,6 +20,10 @@ pub struct OverlayLayerFacts {
 pub struct OverlaySlotHandleFacts {
     /// Engine-space rectangle the handle's layer covers.
     pub rect: Rect,
+    /// Whether the handle's own layer is drawn right now. False at rest: the
+    /// layer hides until the reveal verdict arrives, so an idle Space shows no
+    /// grip at all (ticket 142, D2).
+    pub layer_visible: bool,
     /// Whether the layer is visible (the daemon's reveal verdict).
     pub revealed: bool,
     /// The rectangles installed as the input shape while revealed, in
@@ -27,16 +31,29 @@ pub struct OverlaySlotHandleFacts {
     pub input_shape_rects: Vec<Rect>,
 }
 
+/// Whether the resident handle layer may draw at all (ADR-0043 §3, ticket
+/// 142 D2). All three must hold: the input-shape capability is on, the daemon
+/// revealed the placement, and at least one uncovered pixel exists. A grip
+/// that draws without a reveal is a visible element the user cannot act on,
+/// so nothing draws at rest.
+pub(crate) const fn slot_handle_layer_visible(
+    handles_enabled: bool,
+    revealed: bool,
+    visible_rects: &[Rect],
+) -> bool {
+    handles_enabled && revealed && !visible_rects.is_empty()
+}
+
 /// Idle-state facts for one resident Overlay panel.
 ///
-/// The invariant is stated in ADR-0038 §2 and narrowed by ADR-0043 and
-/// ticket 03: with no gesture the Overlay's only possible visible layer is
-/// the resting grip — translucent dots over an empty input shape — and with
-/// no placement at all it has zero visible layers. These facts make that
+/// The invariant is stated in ADR-0038 §2 and narrowed by ADR-0043, ticket 03
+/// and ticket 142: with no gesture the Overlay draws nothing at all — no
+/// resting grip, no input shape, zero visible layers. These facts make that
 /// checkable from the presenter rather than from a screenshot:
-/// `visible_layer_count` is the number whose `hidden` is false and
+/// `visible_layer_count` is the number of decorations whose `hidden` is false,
+/// `slot_handle.layer_visible` covers the handle's own layer, and
 /// `input_shape_rects` is non-empty only while the Slot Drag Handle is
-/// revealed (the resting grip is visible but inert).
+/// revealed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverlayPanelFacts {
     pub space: SpaceId,

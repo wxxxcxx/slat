@@ -150,7 +150,7 @@ pub use rules::{
 };
 pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
-    visible_rect_difference,
+    hovered_tiled_window, visible_rect_difference,
 };
 pub use standin::{
     ProxyFacts, ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding,

@@ -31,9 +31,23 @@ where
     /// paths own the reset. The machine's verdict is consumed by the draw
     /// migration (ticket 02); this ticket only keeps it driven and its state
     /// deterministic.
+    /// Motion re-resolves the hovered Slot and re-delivers the bar when the
+    /// pointer crossed into another tiled window (ADR-0043 §5, ticket 142).
+    ///
+    /// A press only re-resolves: pressing a window's content must not present
+    /// a handle by itself, because the press may be an ordinary native drag
+    /// that never touched a bar.
     fn update_slot_handle_hover(&mut self, point: spool_domain::Point) {
         if self.slot_drag.is_some() || self.split_handle_drag.is_active() {
             return;
+        }
+        if self.refresh_slot_handle_hovered(point) {
+            // Retract the old Slot's hover context and deliver the new Slot's
+            // bar before feeding the machine: the reveal region belongs to the
+            // new Slot, and the pointer fact is re-established against it a
+            // line below, which gives the new bar its 0 ms enter immediately
+            // instead of the old Slot's exit debounce.
+            self.represent_slot_handle_for_hover();
         }
         self.slot_handle_presenter
             .pointer_moved(point, Instant::now());
@@ -148,7 +162,13 @@ where
         self.report_probe_pointer_event(&event);
         match event {
             PointerEvent::MouseDown { origin, point, .. } => {
-                self.update_slot_handle_hover(point);
+                // A press re-resolves the hovered Slot so it can never arm the
+                // previous Slot's bar, but it does not re-deliver a placement:
+                // the geometry already presented by the last motion is the one
+                // the press lands on.
+                if self.slot_drag.is_none() && !self.split_handle_drag.is_active() {
+                    self.refresh_slot_handle_hovered(point);
+                }
                 self.begin_pointer_interaction(origin, point);
                 // A press on a covered pixel reaches the window above the
                 // divider and never starts a drag, so the divider is judged

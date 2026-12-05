@@ -78,6 +78,10 @@ pub(crate) fn verify_overlay_slot_contract() -> Result<(), ProbeFailure> {
             facts.len()
         )));
     };
+    // Ticket 142, D2: an unrevealed placement must also keep the handle's own
+    // layer hidden. A resting grip that draws while no input shape is
+    // installed is a visible element the user cannot interact with, and it is
+    // exactly what made the handle look permanently on screen.
     if panel.window_number <= 0
         || !panel.is_visible
         || !panel.ignores_mouse_events
@@ -85,11 +89,16 @@ pub(crate) fn verify_overlay_slot_contract() -> Result<(), ProbeFailure> {
         || panel
             .slot_handle
             .as_ref()
-            .is_some_and(|handle| handle.revealed)
+            .is_none_or(|handle| handle.revealed)
+        || panel
+            .slot_handle
+            .as_ref()
+            .is_some_and(|handle| handle.layer_visible)
         || panel.visible_layer_count != 0
     {
         return Err(ProbeFailure::Failed(format!(
-            "the hidden Slot Drag Handle must leave the Overlay fully click-through: {panel:?}"
+            "the hidden Slot Drag Handle must draw nothing and leave the Overlay \
+             fully click-through: {panel:?}"
         )));
     }
     let idle_proxies = ProxyInventory::default();
@@ -135,7 +144,7 @@ pub(crate) fn verify_overlay_slot_contract() -> Result<(), ProbeFailure> {
         || panel
             .slot_handle
             .as_ref()
-            .is_none_or(|handle| !handle.revealed)
+            .is_none_or(|handle| !handle.revealed || !handle.layer_visible)
     {
         return Err(ProbeFailure::Failed(format!(
             "the revealed Slot Drag Handle must install its visible shape: \
@@ -192,7 +201,7 @@ pub(crate) fn verify_overlay_slot_contract() -> Result<(), ProbeFailure> {
         || panel
             .slot_handle
             .as_ref()
-            .is_some_and(|handle| handle.revealed)
+            .is_some_and(|handle| handle.revealed || handle.layer_visible)
     {
         return Err(ProbeFailure::Failed(format!(
             "the hidden Slot Drag Handle must uninstall its shape again: {panel:?}"
@@ -232,7 +241,7 @@ pub(crate) fn verify_overlay_slot_contract() -> Result<(), ProbeFailure> {
         || disabled
             .slot_handle
             .as_ref()
-            .is_some_and(|handle| handle.revealed)
+            .is_some_and(|handle| handle.revealed || handle.layer_visible)
         || disabled.visible_layer_count != 0
     {
         return Err(ProbeFailure::Failed(format!(
