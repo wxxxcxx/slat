@@ -237,8 +237,13 @@ fn a_press_on_a_covered_divider_pixel_arms_nothing() {
     cover_with_normal_window(&mut host, &world, Rect::new(0.0, 0.0, 10_000.0, 10_000.0));
     interaction.events.borrow_mut().clear();
 
-    host.on_pointer_event(PointerEvent::MouseMoved {
-        origin: PointerOrigin::Local,
+    // A click on the seam while a normal window covers it is delivered to that
+    // window, so only the global monitor sees it. The press must not arm: the
+    // Underlay is below normal windows and the click belongs to the window
+    // above (ADR-0038).
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
         point,
     });
     assert!(
@@ -247,7 +252,17 @@ fn a_press_on_a_covered_divider_pixel_arms_nothing() {
     );
     assert_eq!(
         delivered_divider(&interaction).state,
-        spool_domain::SplitDividerState::Idle
+        spool_domain::SplitDividerState::Idle,
+        "the covered divider never paints Dragging"
+    );
+    assert!(
+        !interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "cursor:HorizontalResize"),
+        "a covered pixel takes no resize cursor: {:?}",
+        interaction.events.borrow()
     );
 }
 
