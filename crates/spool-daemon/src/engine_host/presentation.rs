@@ -278,9 +278,21 @@ where
             .split_divider_presenter
             .needs_placements()
             .then(|| self.current_split_handle_placements());
-        let update =
-            self.split_divider_presenter
-                .tick(space, placements.as_deref(), &self.desktop, now);
+        // While a verdict exists and no drag owns the pointer, re-read where
+        // the pointer actually is: a `MouseMoved` that never arrived must not
+        // pin a hovered line on screen forever. The machine ignores a repeat
+        // verdict, so the exit debounce still runs from the first "outside".
+        let fresh_point = (self.split_divider_presenter.has_state()
+            && !self.split_handle_drag.is_active())
+        .then(|| self.desktop.pointer_location().ok())
+        .flatten();
+        let update = self.split_divider_presenter.tick(
+            space,
+            placements.as_deref(),
+            fresh_point,
+            &self.desktop,
+            now,
+        );
         self.report_divider_unreadable(update.unreadable_episode_started);
         if update.changed
             && let Some(placements) = placements

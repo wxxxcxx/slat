@@ -73,7 +73,28 @@ where
         let placements = self.current_split_handle_placements();
         self.split_handle_drag.end();
         self.split_divider_presenter.reset();
-        if had_verdict && let Some(space) = self.spaces.current_space() {
+        // A cancel must never leave a `Dragging`/`Hover` layer behind, but it
+        // also must not strand an `Idle` line under a pointer that still rests
+        // on the seam: re-judge the pointer that actually is where it is.
+        let space = self.spaces.current_space();
+        let mut present = had_verdict;
+        if let Some(space) = space
+            && let Ok(point) = spool_domain::PointerReading::pointer_location(&self.desktop)
+            && placements
+                .iter()
+                .any(|placement| self.split_divider_presenter.reveals_at(placement, point))
+        {
+            let update = self.split_divider_presenter.pointer_moved(
+                space,
+                point,
+                &placements,
+                &self.desktop,
+                Instant::now(),
+            );
+            self.report_divider_unreadable(update.unreadable_episode_started);
+            present |= update.changed;
+        }
+        if present && let Some(space) = space {
             self.present_split_handles_with_divider_state(space, &placements);
         }
         self.present_backdrop();

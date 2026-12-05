@@ -172,6 +172,7 @@ fn the_exit_waits_for_the_delay_and_a_recompute_re_judges_the_last_point() {
     presenter.tick(
         SPACE,
         Some(&placements),
+        None,
         &stack,
         start + Duration::from_millis(119),
     );
@@ -183,6 +184,7 @@ fn the_exit_waits_for_the_delay_and_a_recompute_re_judges_the_last_point() {
     presenter.tick(
         SPACE,
         Some(&placements),
+        None,
         &stack,
         start + SPLIT_DIVIDER_EXIT_DELAY,
     );
@@ -199,6 +201,7 @@ fn the_exit_waits_for_the_delay_and_a_recompute_re_judges_the_last_point() {
     presenter.tick(
         SPACE,
         Some(&placements),
+        None,
         &stack,
         start + SPLIT_DIVIDER_EXIT_DELAY,
     );
@@ -215,7 +218,7 @@ fn the_exit_waits_for_the_delay_and_a_recompute_re_judges_the_last_point() {
         true,
     )]);
     presenter.mark_diff_dirty();
-    let update = presenter.tick(SPACE, Some(&placements), &covered, start);
+    let update = presenter.tick(SPACE, Some(&placements), None, &covered, start);
     assert!(update.changed, "the verdict flipped");
     assert_eq!(
         presenter.state_for(&placements[0]),
@@ -304,7 +307,7 @@ fn a_vanished_divider_drops_its_verdict_and_reset_keeps_nothing() {
     let mut presenter = SplitDividerPresenter::default();
 
     presenter.pointer_moved(SPACE, left_half_point(), &placements, &stack, now);
-    presenter.tick(SPACE, Some(&[]), &stack, now);
+    presenter.tick(SPACE, Some(&[]), None, &stack, now);
     assert_eq!(
         presenter.state_for(&placements[0]),
         SplitDividerState::Idle,
@@ -336,7 +339,7 @@ fn a_space_switch_drops_the_previous_spaces_verdicts() {
     // The next Space has a divider with the same `(split, index)` key: a
     // carried verdict would paint it although the pointer never visited it.
     let other = SpaceId(8);
-    let update = presenter.tick(other, Some(&placements), &stack, now);
+    let update = presenter.tick(other, Some(&placements), None, &stack, now);
     assert!(
         update.changed,
         "the dropped verdict asks the caller to re-present"
@@ -349,5 +352,103 @@ fn a_space_switch_drops_the_previous_spaces_verdicts() {
     assert!(
         !presenter.needs_placements(),
         "no judged point carries over"
+    );
+}
+
+/// A Split Handle drag moves the seam before the tiled windows are written
+/// (ADR-0044 §6): the not-yet-resized Normal rectangles sit over the new seam.
+/// The drag's line must survive their stale geometry, while a floating window
+/// keeps clipping it.
+#[test]
+fn a_dragging_divider_ignores_the_unwritten_tiled_windows_but_not_floating_ones() {
+    let placements = [placement()];
+    let now = Instant::now();
+    let handle = placements[0].handle_rect;
+    // Everything left of the seam's midline is the stale left tiled window; a
+    // foreign floating panel sits inside the region the seam moves into.
+    let stale_tiled = Rect::new(
+        0.0,
+        0.0,
+        handle.origin.x + handle.size.width / 2.0,
+        10_000.0,
+    );
+    let floating = Rect::new(handle.origin.x - 40.0, 0.0, 4.0, 10_000.0);
+    let stack = Stack::readable(vec![
+        occluder(stale_tiled, WindowLayer::Normal, false),
+        occluder(floating, WindowLayer::Floating, true),
+    ]);
+    let mut presenter = SplitDividerPresenter::default();
+    presenter.pointer_moved(SPACE, right_half_point(), &placements, &stack, now);
+    assert_eq!(
+        presenter.state_for(&placements[0]),
+        SplitDividerState::Hover,
+        "the seam's own gap is uncovered at hover time"
+    );
+
+    presenter.set_dragging(&placements[0], true);
+    // The drag moved the seam 46pt left, into the stale left window.
+    let mut dragged = placements[0].clone();
+    dragged.handle_rect = Rect::new(
+        handle.origin.x - 46.0,
+        handle.origin.y,
+        handle.size.width,
+        handle.size.height,
+    );
+    assert_eq!(
+        presenter.state_for(&dragged),
+        SplitDividerState::Dragging,
+        "the drag owns the painted state"
+    );
+    let visible = presenter.visible_rects_for(&dragged);
+    assert_eq!(
+        visible,
+        vec![
+            Rect::new(
+                handle.origin.x - 46.0,
+                handle.origin.y,
+                6.0,
+                handle.size.height
+            ),
+            Rect::new(
+                handle.origin.x - 36.0,
+                handle.origin.y,
+                2.0,
+                handle.size.height
+            ),
+        ],
+        "the stale tiled window subtracts nothing; the floating panel still clips"
+    );
+    assert!(
+        !visible.is_empty(),
+        "the dragged line keeps a strip instead of vanishing mid-gesture"
+    );
+
+    // A floating panel that starts covering the dragged seam repaints the line
+    // without dropping the highlight the pointer holds.
+    let clipped = Stack::readable(vec![
+        occluder(stale_tiled, WindowLayer::Normal, false),
+        occluder(
+            Rect::new(0.0, 0.0, 10_000.0, 10_000.0),
+            WindowLayer::Floating,
+            true,
+        ),
+    ]);
+    presenter.mark_diff_dirty();
+    let update = presenter.tick(
+        SPACE,
+        Some(std::slice::from_ref(&dragged)),
+        None,
+        &clipped,
+        now,
+    );
+    assert!(update.changed, "the clip change asks for a repaint");
+    assert_eq!(
+        presenter.state_for(&dragged),
+        SplitDividerState::Dragging,
+        "a stack fact never drops the drag's own state"
+    );
+    assert!(
+        presenter.visible_rects_for(&dragged).is_empty(),
+        "the foreign floating panel still hides the dragged line"
     );
 }

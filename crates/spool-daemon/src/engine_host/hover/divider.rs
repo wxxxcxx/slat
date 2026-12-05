@@ -8,7 +8,7 @@
 //! the stack leaves visible reveal, take the resize cursor, or accept a click.
 
 use super::present::HandleFrameReading;
-use super::slot::occludes_below_normal_carrier;
+use super::slot::{occludes_below_normal_carrier, occludes_dragging_carrier};
 use spool_domain::{
     NodeId, Point, ProcessId, Rect, SpaceId, SplitDividerHover, SplitDividerState,
     SplitHandlePlacement,
@@ -53,6 +53,12 @@ pub(crate) struct SplitDividerPresenter {
     /// Hot-zone occluders in the WindowServer's front-to-back order, cached
     /// until a recompute trigger marks them stale.
     occluders: Vec<Rect>,
+    /// The occluders that still clip a divider the pointer is *dragging*: the
+    /// tiled windows do not get a layout write until the release (ADR-0044 §6),
+    /// so their stale Normal-layer rectangles sit over the seam the drag just
+    /// moved. Subtracting them would blank the line mid-gesture; only floating
+    /// windows keep clipping it.
+    drag_occluders: Vec<Rect>,
     /// The last point judged, so a recompute re-judges it without waiting for
     /// the next pointer event.
     last_point: Option<Point>,
@@ -80,6 +86,7 @@ impl Default for SplitDividerPresenter {
         Self {
             hovers: BTreeMap::new(),
             occluders: Vec::new(),
+            drag_occluders: Vec::new(),
             last_point: None,
             engaged: false,
             // The first judgement must read the stack, never trust an empty
@@ -128,13 +135,20 @@ impl SplitDividerPresenter {
         update
     }
 
-    /// The engine-loop boundary: re-judge the last point when a recompute
-    /// trigger fired (a window slid over the seam under a still pointer), prune
+    /// The engine-loop boundary: re-judge the pointer when a recompute trigger
+    /// fired (a window slid over the seam under a still pointer), prune
     /// vanished dividers, then advance the exit deadlines.
+    ///
+    /// `fresh_point` is the pointer location read on this tick. A hover verdict
+    /// that never hears the matching `MouseMoved` (the event was coalesced, or
+    /// it landed on another application) would otherwise stay painted forever:
+    /// re-judging the pointer that actually is where it is turns the missing
+    /// event into the same `Leave` that starts the exit debounce.
     pub(crate) fn tick<R: HandleFrameReading>(
         &mut self,
         space: SpaceId,
         placements: Option<&[SplitHandlePlacement]>,
+        fresh_point: Option<Point>,
         reader: &R,
         now: Instant,
     ) -> DividerUpdate {
@@ -154,6 +168,9 @@ impl SplitDividerPresenter {
         }
         let mut update = self.refresh(reader);
         if let Some(placements) = placements {
+            if let Some(point) = fresh_point {
+                self.last_point = Some(point);
+            }
             if let Some(point) = self.last_point {
                 update.changed |= self.judge(point, placements, now);
             }
@@ -182,6 +199,9 @@ impl SplitDividerPresenter {
     pub(crate) fn visible_rects_for(&self, placement: &SplitHandlePlacement) -> Vec<Rect> {
         if self.unreadable {
             return Vec::new();
+        }
+        if self.state_for(placement) == SplitDividerState::Dragging {
+            return placement.visible_rects_against(&self.drag_occluders);
         }
         placement.visible_rects_against(&self.occluders)
     }
@@ -252,25 +272,40 @@ impl SplitDividerPresenter {
                     .filter(|window| occludes_below_normal_carrier(window, own_process))
                     .filter_map(|window| window.cg_bounds)
                     .collect::<Vec<_>>();
+                let drag_occluders = windows
+                    .iter()
+                    .filter(|window| occludes_dragging_carrier(window, own_process))
+                    .filter_map(|window| window.cg_bounds)
+                    .collect::<Vec<_>>();
                 let stack_moved = occluders != self.occluders;
+                let drag_moved = drag_occluders != self.drag_occluders;
                 self.occluders = occluders;
+                self.drag_occluders = drag_occluders;
                 self.unreadable = false;
                 self.reported_unreadable = false;
                 // A window that covered the divider the pointer is on hides it
                 // now, not after the exit delay: the divider is behind that
                 // window and its pixels are no longer reachable.
-                let covered = stack_moved && self.engaged;
+                // A drag owns the pointer and its own painted state until it
+                // ends: a stack fact that moves under the seam may clip the
+                // line (the drag occluders were just refreshed), never drop the
+                // highlight the user is holding.
+                let covered = stack_moved && self.engaged && !self.dragging();
                 if covered {
                     self.hovers.clear();
                     self.engaged = false;
                 }
+                // A dragging divider paints the drag occluders, so a floating
+                // window that started clipping it must repaint even though no
+                // verdict flipped.
                 DividerUpdate {
-                    changed: covered,
+                    changed: covered || (drag_moved && self.dragging()),
                     unreadable_episode_started: false,
                 }
             }
             Err(_) => {
                 self.occluders.clear();
+                self.drag_occluders.clear();
                 self.unreadable = true;
                 // Clear every verdict now: the exit delay must not keep a
                 // divider painted for a stack nobody could read.
@@ -303,6 +338,13 @@ impl SplitDividerPresenter {
         }
         self.engaged = engaged;
         changed
+    }
+
+    /// Whether any divider is currently painted `Dragging`.
+    fn dragging(&self) -> bool {
+        self.hovers
+            .values()
+            .any(|entry| entry.hover.state() == SplitDividerState::Dragging)
     }
 
     fn advance(&mut self, now: Instant) -> bool {
