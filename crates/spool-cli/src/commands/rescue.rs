@@ -3,8 +3,8 @@
 //! Default mode asks the daemon over Local IPC with a 30s timeout. Only when
 //! no daemon is listening (socket path missing or a stale socket with nothing
 //! bound) does the CLI fall back to a local standalone rescue across all
-//! Spaces; a timeout, a protocol error or a refused connection is reported
-//! instead, so a hung daemon never causes two writers at once.
+//! Spaces; a timeout, a protocol error, or a permission-denied connect error
+//! is reported instead, so a hung daemon never causes two writers at once.
 
 use crate::rpc_helpers::{request, socket_path};
 use spool_domain::{

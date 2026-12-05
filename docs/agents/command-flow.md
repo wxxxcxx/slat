@@ -174,8 +174,12 @@ spool rules undo <window-id>
 ```
 
 `rules undo` is the recovery path for a window a rule moved to another Space.
-`spool rescue` is unchanged: it only recalls off-screen parked windows and must
-not be described as returning another Space's window. Undo depends on live
+`spool rescue [--standalone]` recalls off-screen standard windows back to their
+display without changing Space membership: when the daemon is running (including
+while paused) it asks the daemon so Spool-parked windows stay skipped; when no
+daemon is listening (or with `--standalone`) it runs a local standalone rescue
+across all Spaces. It still must not be described as returning a window a rule
+moved to another Space — use `rules undo` for that. Undo depends on live
 window/Space facts, not on the session Decision ledger, so it still works after
 a daemon restart. The terminal `undone` Decision keeps a still-matching rule
 from moving the window straight back for the rest of the session (ADR-0032:
