@@ -1,0 +1,141 @@
+#!/bin/sh
+# Exercise scripts/check-file-policy against throwaway trees.
+#
+# Covers the tiered file-length limits (production 500 / pure test 1000), the
+# numbered-suffix module ban, and the only-shrink baseline semantics, so a
+# broken guardrail fails here instead of silently letting a 900-line production
+# file or a new `_2.rs` through.
+set -eu
+
+repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+guard="$repo_root/scripts/check-file-policy"
+tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/spool-file-policy-tests.XXXXXX")
+trap 'rm -rf "$tmp_root"' EXIT HUP INT TERM
+
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+pass() {
+    echo "PASS: $*"
+}
+
+# new_tree <name> — prints a repo root holding the guard and empty baselines.
+new_tree() {
+    name=$1
+    tree="$tmp_root/$name"
+    mkdir -p "$tree/scripts" "$tree/crates/sample/src"
+    cp "$guard" "$tree/scripts/check-file-policy"
+    printf '# baseline\n' > "$tree/scripts/file-length-baseline.txt"
+    printf '# baseline\n' > "$tree/scripts/line-width-baseline.txt"
+    printf '# baseline\n' > "$tree/scripts/numbered-module-baseline.txt"
+    printf '%s\n' "$tree"
+}
+
+# lines_file <path> <count> — writes a file with exactly <count> lines.
+lines_file() {
+    path=$1
+    count=$2
+    j=0
+    : > "$path"
+    while [ "$j" -lt "$count" ]; do
+        printf '// line %s\n' "$j" >> "$path"
+        j=$((j + 1))
+    done
+}
+
+run_guard() {
+    tree=$1
+    set +e
+    output=$("$tree/scripts/check-file-policy" "$tree" 2>&1)
+    status=$?
+    set -e
+}
+
+expect_pass() {
+    tree=$1
+    label=$2
+    run_guard "$tree"
+    [ "$status" -eq 0 ] || fail "$label: expected pass, got $status: $output"
+    pass "$label"
+}
+
+expect_fail() {
+    tree=$1
+    label=$2
+    expected=$3
+    run_guard "$tree"
+    [ "$status" -ne 0 ] || fail "$label: expected failure, but the guard passed"
+    case "$output" in
+        *"$expected"*) ;;
+        *) fail "$label: output did not mention '$expected': $output" ;;
+    esac
+    pass "$label"
+}
+
+test_production_limit_is_500() {
+    tree=$(new_tree production-limit)
+    lines_file "$tree/crates/sample/src/boundary.rs" 500
+    lines_file "$tree/crates/sample/src/too_long.rs" 501
+    expect_fail "$tree" "rejects a 501-line production file" "crates/sample/src/too_long.rs is 501 lines (production limit 500)"
+    rm "$tree/crates/sample/src/too_long.rs"
+    expect_pass "$tree" "allows a 500-line production file"
+}
+
+test_test_limit_is_1000() {
+    tree=$(new_tree test-limit)
+    mkdir -p "$tree/crates/sample/src/tests"
+    lines_file "$tree/crates/sample/src/tests/behaviour.rs" 900
+    lines_file "$tree/crates/sample/src/tests.rs" 1000
+    lines_file "$tree/crates/sample/src/legacy_tests.rs" 950
+    expect_pass "$tree" "allows 900-1000 line pure test files"
+    lines_file "$tree/crates/sample/src/tests/behaviour.rs" 1001
+    expect_fail "$tree" "rejects a 1001-line pure test file" "crates/sample/src/tests/behaviour.rs is 1001 lines (test limit 1000)"
+}
+
+test_numbered_modules_need_a_baseline_entry() {
+    tree=$(new_tree numbered-modules)
+    lines_file "$tree/crates/sample/src/alpha_2.rs" 10
+    expect_fail "$tree" "rejects a new numbered-suffix module" "crates/sample/src/alpha_2.rs is a numbered-suffix module"
+    printf 'crates/sample/src/alpha_2.rs\n' >> "$tree/scripts/numbered-module-baseline.txt"
+    expect_pass "$tree" "allows a numbered-suffix module recorded in the baseline"
+    rm "$tree/crates/sample/src/alpha_2.rs"
+    run_guard "$tree"
+    [ "$status" -eq 0 ] || fail "removing a baselined numbered module must not fail: $output"
+    case "$output" in
+        *"numbered-module baseline entry for missing file: crates/sample/src/alpha_2.rs"*) ;;
+        *) fail "removing a baselined numbered module must print a NOTE: $output" ;;
+    esac
+    pass "prints a NOTE for a baselined numbered module whose file is gone"
+}
+
+test_baselines_only_shrink() {
+    tree=$(new_tree baseline-shrink)
+    lines_file "$tree/crates/sample/src/legacy.rs" 800
+    printf 'crates/sample/src/legacy.rs 800\n' >> "$tree/scripts/file-length-baseline.txt"
+    expect_pass "$tree" "allows a baselined file at its recorded size"
+    lines_file "$tree/crates/sample/src/legacy.rs" 801
+    expect_fail "$tree" "rejects growth past the file-length baseline" "grew to 801 lines (baseline 800"
+    lines_file "$tree/crates/sample/src/legacy.rs" 700
+    run_guard "$tree"
+    [ "$status" -eq 0 ] || fail "shrinkage must not fail: $output"
+    case "$output" in
+        *"lower the entry"*) ;;
+        *) fail "shrinkage must print a NOTE asking to lower the entry: $output" ;;
+    esac
+    pass "prints a NOTE when a baselined file shrinks"
+}
+
+test_line_width_limit_is_120() {
+    tree=$(new_tree line-width)
+    printf '%s\n' "$(printf 'a%.0s' $(seq 121))" > "$tree/crates/sample/src/wide.rs"
+    expect_fail "$tree" "rejects a 121-character line" "has 1 lines over 120 chars"
+}
+
+test_production_limit_is_500
+test_test_limit_is_1000
+test_numbered_modules_need_a_baseline_entry
+test_baselines_only_shrink
+test_line_width_limit_is_120
+echo "file policy guardrail tests passed"

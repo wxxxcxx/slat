@@ -1,0 +1,131 @@
+#!/bin/sh
+# File-shape guardrails (items #135 and #143): tiered file length, line width,
+# and the numbered-module ban.
+#
+# Usage: scripts/check-file-policy [repo-root]
+#
+# Tiered file length (item #143):
+#   production `crates/**/*.rs`  hard limit 500 lines (soft target ~300)
+#   pure test `crates/**/*.rs`   hard limit 1000 lines
+# A file counts as a pure test file when its path contains a `tests/` segment,
+# is named `tests.rs`, or is named `*_tests.rs`. Files over their tier limit must
+# be registered in scripts/file-length-baseline.txt; baseline entries may only
+# shrink — growth past the entry FAILS, shrinkage prints a NOTE.
+#
+# Numbered-module ban (item #143): a new `_[0-9]+.rs` file under crates/ FAILS
+# unless it is registered in scripts/numbered-module-baseline.txt. The baseline
+# only shrinks: entries whose file is gone print a NOTE to remove them.
+#
+# Line width: no new lines over 120 chars in crates/**/*.rs, with the same
+# only-shrink baseline semantics in scripts/line-width-baseline.txt.
+#
+# Exit 0 when every guardrail passes; exit 1 when at least one violation prints.
+set -eu
+
+repo_root=${1:-}
+if [ -z "$repo_root" ]; then
+  repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+fi
+cd "$repo_root"
+
+production_limit=500
+test_limit=1000
+max_width=120
+
+is_test_file() {
+  case "$1" in
+    */tests/*|*/tests.rs|*_tests.rs) return 0 ;;
+  esac
+  return 1
+}
+
+baseline_path() {
+  if [ -f "$repo_root/scripts/$1" ]; then
+    printf '%s\n' "$repo_root/scripts/$1"
+  else
+    printf '%s\n' /dev/null
+  fi
+}
+
+check_file_lengths() {
+  baseline=$(baseline_path file-length-baseline.txt)
+  length_status=0
+  while IFS= read -r f; do
+    lines=$(wc -l < "$f" | tr -d ' ')
+    if is_test_file "$f"; then
+      limit=$test_limit
+      kind="test"
+    else
+      limit=$production_limit
+      kind="production"
+    fi
+    base=$(awk -v path="$f" '$1 == path { print $2 }' "$baseline")
+    if [ -n "$base" ]; then
+      if [ "$lines" -gt "$base" ]; then
+        echo "FAIL: $f grew to $lines lines (baseline $base, $kind limit $limit); files may only shrink" >&2
+        length_status=1
+      elif [ "$lines" -lt "$base" ]; then
+        echo "NOTE: $f shrank to $lines lines (baseline $base); lower the entry in scripts/file-length-baseline.txt" >&2
+      fi
+    elif [ "$lines" -gt "$limit" ]; then
+      echo "FAIL: $f is $lines lines ($kind limit $limit); shrink the file instead of growing it" >&2
+      length_status=1
+    fi
+  done <<EOF
+$(find crates -name '*.rs' -type f | sort)
+EOF
+  while read -r path lines; do
+    case "$path" in ''|'#'*) continue ;; esac
+    [ -f "$path" ] || echo "NOTE: baseline entry for missing file: $path; remove it" >&2
+  done < "$baseline"
+  return $length_status
+}
+
+check_line_widths() {
+  baseline=$(baseline_path line-width-baseline.txt)
+  width_status=0
+  while IFS= read -r f; do
+    over=$(awk -v w="$max_width" 'length($0) > w' "$f" | wc -l | tr -d ' ')
+    base=$(awk -v path="$f" '$1 == path { print $2 }' "$baseline")
+    if [ -n "$base" ]; then
+      if [ "$over" -gt "$base" ]; then
+        echo "FAIL: $f has $over lines over $max_width chars (baseline $base); wrap new lines instead" >&2
+        width_status=1
+      elif [ "$over" -lt "$base" ]; then
+        echo "NOTE: $f has $over lines over $max_width chars (baseline $base); lower the entry in scripts/line-width-baseline.txt" >&2
+      fi
+    elif [ "$over" -gt 0 ]; then
+      echo "FAIL: $f has $over lines over $max_width chars; wrap them (long string literals: split the literal)" >&2
+      width_status=1
+    fi
+  done <<EOF
+$(find crates -name '*.rs' -type f | sort)
+EOF
+  return $width_status
+}
+
+check_numbered_modules() {
+  baseline=$(baseline_path numbered-module-baseline.txt)
+  numbered_status=0
+  while IFS= read -r f; do
+    printf '%s\n' "${f##*/}" | grep -Eq '_[0-9]+\.rs$' || continue
+    if awk -v path="$f" '$1 == path { found = 1 } END { exit !found }' "$baseline"; then
+      continue
+    fi
+    echo "FAIL: $f is a numbered-suffix module (${f##*/}); split the file semantically or give it a descriptive name instead of adding _2/_3 suffixes" >&2
+    numbered_status=1
+  done <<EOF
+$(find crates -name '*.rs' -type f | sort)
+EOF
+  while read -r path extra; do
+    case "$path" in ''|'#'*) continue ;; esac
+    [ -f "$path" ] || echo "NOTE: numbered-module baseline entry for missing file: $path; remove it" >&2
+  done < "$baseline"
+  return $numbered_status
+}
+
+overall=0
+check_file_lengths || overall=1
+check_line_widths || overall=1
+check_numbered_modules || overall=1
+exit $overall
