@@ -158,10 +158,13 @@ mod tests {
     }
 
     /// The 3×2 grid is centered in the 36×10 hit rect with the declared
-    /// spacing: columns at x 14/18/22, rows at y 4/8 in top-left visual
-    /// coordinates. The columns keep the declared `grip_padding`; the rows
-    /// are tighter than that because 10pt of height cannot hold 2 × 3pt dots
-    /// 4pt apart plus 3pt of padding on both sides.
+    /// spacing: three columns one `dot_spacing` apart at x 14/18/22, two rows
+    /// at y 3/7 in top-left visual coordinates (row 0 on top). The columns
+    /// keep far more than the declared `grip_padding` on both sides; the rows
+    /// keep 1.5pt on both sides, less than `grip_padding`, because the flat
+    /// 10pt bar cannot hold 2 × 3pt dots 4pt apart plus 3pt of padding at each
+    /// end. Every dot's circle stays inside the hit rect, so the container's
+    /// rounded mask never clips one.
     #[test]
     fn dot_grid_is_centered_and_spaced_by_the_spec() {
         let spec = InteractionPresentationSpec::default().slot_drag_handle;
@@ -198,6 +201,28 @@ mod tests {
         let mut unique_ys = ys.clone();
         unique_ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
         unique_ys.dedup();
+
+        // The declared concretes, asserted rather than described: a change to
+        // `dot_count`, `dot_spacing`, `dot_diameter` or `hit_size` that moves
+        // the grid shows up here with the exact expect
+        assert_eq!(unique_xs, vec![14.0, 18.0, 22.0], "columns");
+        assert_eq!(unique_ys, vec![3.0, 7.0], "rows");
+
+        // No dot clips: each circle's box lies inside the hit rect on both
+        // axes, so the container's `masksToBounds` never cuts a dot.
+        let half = spec.dot_diameter / 2.0;
+        for (x, y) in &centers {
+            assert!(
+                x - half >= 0.0 && x + half <= spec.hit_size.0,
+                "column {x} clips the {}-wide hit rect",
+                spec.hit_size.0
+            );
+            assert!(
+                y - half >= 0.0 && y + half <= spec.hit_size.1,
+                "row {y} clips the {}-tall hit rect",
+                spec.hit_size.1
+            );
+        }
         for pair in [
             unique_xs.windows(2).collect::<Vec<_>>(),
             unique_ys.windows(2).collect::<Vec<_>>(),

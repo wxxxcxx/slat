@@ -54,7 +54,7 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 | `corner_radius` | 4.0 pt（hit rect） | hit rect 自身不绘制，只用于形状/命中 |
 
 - 三个态是 `SlotDragHandlePresentationSpec` 上的**颜色插值目标**，不引入新状态机：rest → hover 由 pointer enter/leave 驱动，hover → pressed 由 mouse down 驱动，mouse up / drag start 后进入既有 Slot Drag 手势路径。
-- 旧常量 `width` / `height` / `fill_color` / `fill_alpha`（药丸）被 grip 常量组替代；`top_inset` 保留（grip 仍挂在聚焦 Slot 顶部 padding 带内，placement 语义不变）。
+- 旧常量 `width` / `height` / `fill_color` / `fill_alpha`（药丸）被 grip 常量组替代；`top_inset` 随「顶部外侧居中」几何（`.scratch/slot-drag-handle-top-center/spec.md`）失去意义，Ticket 02 已从 `SlotDragHandlePresentationSpec` 删除——placement 不再消费它。
 - hit rect（20×20）大于可见绘制（约 14×14 点阵），visible-diff 与 input shape 都按 hit rect 计算；绘制层居中。
 
 ### 4. 输入语义：显现才可点，形状只含把手像素

@@ -1,4 +1,4 @@
-use super::slot::{SlotHandleHover, occludes_slot_handle};
+use super::slot::{SlotHandleHover, occludes_slot_handle, reveal_contains};
 use spool_domain::{
     Point, PointerReading, ProcessId, Rect, SlotDragHandlePlacement, Window, WindowReading,
 };
@@ -108,10 +108,14 @@ impl SlotHandlePresenter {
         let outcome = match self.visible_rects(placement.handle_rect, reader) {
             Some(rects) => {
                 // An unreadable pointer reads as outside: without a pointer
-                // fact the machine fails closed to hidden.
+                // fact the machine fails closed to hidden. Membership is
+                // judged against the reveal region (`slot_rect ∪ rects`), not
+                // the hit region: pointing at the Slot's content shows the
+                // handle, while `accepts_drag_at` keeps insisting on the
+                // handle's own reachable pixels.
                 let pointer_inside = reader
                     .handle_pointer_location()
-                    .map(|point| rects.iter().any(|rect| rect.contains(point)))
+                    .map(|point| reveal_contains(point, Some(placement.slot_rect), &rects))
                     .unwrap_or(false);
                 self.hover.adopt_region(rects, pointer_inside, now);
                 self.hover.observe_placement(placement);

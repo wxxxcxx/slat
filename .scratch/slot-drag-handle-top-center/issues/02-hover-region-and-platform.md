@@ -1,6 +1,6 @@
 # 02 — `spool-daemon` 显形触发区 + `spool-platform` 横向 grip 渲染 + 全量门禁
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 Requires: none
 
@@ -108,10 +108,70 @@ cargo fmt --all --check
 
 ## 验收
 
-- [ ] 显形触发区 = `slot_rect ∪ visible_rects`，`visible_rects` 为空时不显形
-- [ ] 点击热区仍只覆盖 `visible_rects`，指针在 `slot_rect` 内不 arm
-- [ ] `slot_grip` 在 `(3, 2)` / `(36, 10)` 下渲染为三列两行、不越界
-- [ ] `cargo test -p spool-daemon`、`cargo test -p spool-platform`、`cargo check --workspace`、
-      `cargo fmt --all --check`、`./scripts/check` 全绿
-- [ ] `./scripts/test-fast`、`./scripts/test-contract`、`./scripts/test-e2e` 全绿
-- [ ] 真机项登记为**待人工验收**（不勾选）
+- [x] 显形触发区 = `slot_rect ∪ visible_rects`，`visible_rects` 为空时不显形
+      （`crates/spool-daemon/src/engine_host/hover/slot.rs` 的 `reveal_contains`；
+      测试 `engine_host::tests::hover_2::slot_content_reveals_the_handle_while_every_click_stays_with_the_window`、
+      `engine_host::hover::tests::a_fully_covered_handle_reveals_nothing_even_from_the_slot_content`）
+- [x] 点击热区仍只覆盖 `visible_rects`，指针在 `slot_rect` 内不 arm
+      （`SlotHandlePresenter::accepts_drag_at` 仍走 `SlotHandleHover::contains`；
+      Overlay input shape 仍只装 `placement.visible_rects`；
+      测试 `engine_host::tests::hover_2::a_floating_window_over_the_bar_keeps_its_pixels_undrawn_and_unclickable`）
+- [x] `slot_grip` 在 `(3, 2)` / `(36, 10)` 下渲染为三列两行、不越界
+      （`crates/spool-platform/src/slot_grip.rs::dot_grid_is_centered_and_spaced_by_the_spec`
+      现在直接断言 x = 14/18/22、y = 3/7，并断言每个点的圆盘都在 hit rect 内）
+- [x] `cargo test --workspace`、`cargo fmt --all --check`、`./scripts/check` 全绿
+- [x] `swift test --package-path .`、`./scripts/test-fast`、`./scripts/test-contract`、`./scripts/test-e2e`、`./scripts/build` 全绿
+      （日志 `/tmp/142-t02-verify.log`）
+- [ ] 真机项登记为**待人工验收**（不勾选，见下节）
+
+## Answer
+
+显形区与可点区在 `crates/spool-daemon/src/engine_host/hover/slot.rs` 里彻底分开：
+
+- `SlotHandleHover` 新增 `slot_rect: Option<Rect>`（由 `observe_placement` 从
+  `placement.slot_rect` 取，`clear_context` 清掉），新增模块级纯函数
+  `reveal_contains(point, slot_rect, visible_rects)`：`visible_rects` 为空直接 `false`，
+  否则「命中任一可见像素 **或** 落在 `slot_rect` 内」。
+- `pointer_moved` 改判 `reveal_contains`，`contains` 保持只认 `visible_rects`，
+  `SlotHandlePresenter::accepts_drag_at`（`presents() && contains`）与 Overlay 的
+  input shape 都因此仍只覆盖把手可见像素，窗口内容照常收点击。
+- `present.rs` 的 `refresh` 里 `pointer_inside` 同步换成 `reveal_contains(point,
+  Some(placement.slot_rect), &rects)`，否则一次刷新会把刚显形的状态判成「指针在外」。
+- `presents()` 语义与空差集短路都没动：把手被完全盖住时 `adopt_region` 走
+  `machine.reset()`，即使指针在 Slot 里也不显形。
+
+遮挡不变量：`visible_rects` 始终由 `handle_rect` 减去遮挡窗口算出，而顶部外侧居中的
+`handle_rect` 整条落在 `slot_rect` 外面，所以目标窗口自身绝不会出现在遮挡清单里——
+不需要额外过滤，`reveal_contains` 的 `slot_rect` 那半边也只是「判断指针位置」，不参与
+遮挡计算。
+
+`crates/spool-platform` 只做核查与清理，几何计算未改：
+
+- `dot_centers` 在 `dot_count = (3, 2)` / `hit_size = (36, 10)` 下给出三列 x = 14/18/22、
+  两行 y = 3/7（左上原点）。上一版注释写 y 4/8 是错的（`(10 - (3 + 4)) / 2 + 1.5 = 3.0`），
+  本次连同注释一起改正，并在测试里直接断言这两组具体数值，另加「每个点的圆盘都在
+  hit rect 内」的越界断言。
+- `top_inset` 已从 `SlotDragHandlePresentationSpec` 删除（字段、`Default` 初始化、
+  `crates/spool-domain/src/presentation/tests.rs` 的断言、ADR-0043 的表述一并更新）。
+  全仓只剩 `standin_controls` 的同名字段，属于替身控制簇，与本把手无关。
+- `overlay/window.rs` 的 `input_shape_rects` / `present_slot_handle` 未改：hidden 时装
+  空形状、revealed 时装 `placement.visible_rects`，符合本票「绝不扩大到 `slot_rect`」。
+
+单测：
+
+- `crates/spool-daemon/src/engine_host/hover/tests.rs` 新增 4 条（`slot_rect` 命名
+  `slot_content`）：
+
+  - `the_slot_content_reveals_the_handle_but_never_arms_it`
+  - `moving_from_the_slot_content_onto_the_bar_keeps_the_reveal_and_arms_it`
+  - `a_fully_covered_handle_reveals_nothing_even_from_the_slot_content`
+  - `leaving_the_slot_and_the_bar_hides_after_the_exit_delay`
+
+- `crates/spool-daemon/src/engine_host/tests/hover_2.rs` 新增 4 条集成用例：
+
+  - `slot_content_reveals_the_handle_while_every_click_stays_with_the_window`
+  - `moving_from_the_slot_content_onto_the_bar_keeps_the_handle_revealed_and_arms_it`
+  - `a_floating_window_over_the_bar_keeps_its_pixels_undrawn_and_unclickable`
+  - `leaving_both_the_slot_and_the_bar_hides_after_the_exit_delay`
+
+全是新增测试，没有删除或改名，`test-ledger.toml` 无需更新。

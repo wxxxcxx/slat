@@ -240,3 +240,122 @@ fn occlusion_follows_the_carrier_layer_rule() {
         "a BelowNormal window sits below the carrier"
     );
 }
+
+// ---- Reveal region = slot_rect ∪ visible_rects (ticket 02). ----
+
+/// The geometry of one focused Slot: a 400×300 Slot whose 36×10 handle hangs
+/// entirely above it, in the top gap (`handle_rect.bottom == slot_rect.top`).
+fn top_center_placement() -> SlotDragHandlePlacement {
+    SlotDragHandlePlacement {
+        space_id: spool_domain::SpaceId(7),
+        source_slot: 0,
+        source_window: spool_domain::WindowId(1),
+        slot_rect: Rect::new(0.0, 100.0, 400.0, 300.0),
+        handle_rect: Rect::new(182.0, 90.0, 36.0, 10.0),
+        visible_rects: Vec::new(),
+        revealed: false,
+    }
+}
+
+#[test]
+fn the_slot_content_reveals_the_handle_but_never_arms_it() {
+    let mut hover = SlotHandleHover::default();
+    let placement = top_center_placement();
+    hover.observe_placement(&placement);
+    let t0 = Instant::now();
+
+    // A point deep inside the Slot, far from the 36×10 bar above it.
+    let content_point = Point::new(200.0, 250.0);
+    hover.adopt_region(vec![placement.handle_rect], false, t0);
+    assert!(
+        !hover.contains(content_point),
+        "the hit region is the handle's own pixels only"
+    );
+    assert!(
+        hover.reveal_contains(content_point),
+        "the Slot's content is inside the reveal region"
+    );
+
+    hover.pointer_moved(content_point, t0);
+    hover.advance(t0 + SLOT_DRAG_HANDLE_ENTER_DELAY);
+    assert!(
+        hover.presents(),
+        "0ms enter: the handle shows on the event that puts the pointer on the Slot"
+    );
+    assert!(
+        !hover.contains(content_point),
+        "a revealed handle still does not arm over window content"
+    );
+}
+
+#[test]
+fn moving_from_the_slot_content_onto_the_bar_keeps_the_reveal_and_arms_it() {
+    let mut hover = SlotHandleHover::default();
+    let placement = top_center_placement();
+    hover.observe_placement(&placement);
+    let t0 = Instant::now();
+    hover.adopt_region(vec![placement.handle_rect], false, t0);
+    hover.pointer_moved(Point::new(200.0, 250.0), t0);
+    hover.advance(t0 + SLOT_DRAG_HANDLE_ENTER_DELAY);
+    assert!(hover.presents());
+
+    // Cross the Slot's top edge onto the bar above it: still inside the
+    // reveal region, now inside the hit region too.
+    let bar_point = Point::new(200.0, 95.0);
+    hover.pointer_moved(bar_point, t0 + Duration::from_millis(10));
+    assert!(
+        hover.presents(),
+        "crossing onto the bar must not start an exit debounce"
+    );
+    assert!(
+        hover.contains(bar_point),
+        "the bar itself is the hit region"
+    );
+}
+
+#[test]
+fn a_fully_covered_handle_reveals_nothing_even_from_the_slot_content() {
+    let mut hover = SlotHandleHover::default();
+    let placement = top_center_placement();
+    hover.observe_placement(&placement);
+    let t0 = Instant::now();
+    // No reachable pixel: a floating window sits over the whole bar.
+    hover.adopt_region(Vec::new(), false, t0);
+    hover.pointer_moved(Point::new(200.0, 250.0), t0);
+    hover.advance(t0 + SLOT_DRAG_HANDLE_ENTER_DELAY);
+    assert!(
+        !hover.presents(),
+        "an empty difference is a first-class hidden answer, whatever the region says"
+    );
+    assert!(
+        !hover.reveal_contains(Point::new(200.0, 250.0)),
+        "the Slot half of the reveal region needs at least one reachable handle pixel"
+    );
+}
+
+#[test]
+fn leaving_the_slot_and_the_bar_hides_after_the_exit_delay() {
+    let mut hover = SlotHandleHover::default();
+    let placement = top_center_placement();
+    hover.observe_placement(&placement);
+    let t0 = Instant::now();
+    hover.adopt_region(vec![placement.handle_rect], false, t0);
+    hover.pointer_moved(Point::new(200.0, 250.0), t0);
+    hover.advance(t0 + SLOT_DRAG_HANDLE_ENTER_DELAY);
+    assert!(hover.presents());
+
+    // Outside both halves of the reveal region.
+    let leave = t0 + Duration::from_millis(500);
+    hover.pointer_moved(Point::new(900.0, 700.0), leave);
+    assert!(
+        hover.presents(),
+        "the exit window keeps the handle up while it waits"
+    );
+    hover.advance(leave + SLOT_DRAG_HANDLE_EXIT_DELAY - Duration::from_millis(1));
+    assert!(hover.presents());
+    hover.advance(leave + SLOT_DRAG_HANDLE_EXIT_DELAY);
+    assert!(
+        !hover.presents(),
+        "150ms outside the reveal region hides it"
+    );
+}

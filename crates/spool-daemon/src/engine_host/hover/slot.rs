@@ -35,7 +35,14 @@ pub(crate) struct SlotHandleHover {
     /// The handle's pixels the current window stack leaves visible
     /// (ADR-0043 §2). Empty means fully covered: the handle is correctly
     /// hidden and never hoverable, whatever the machine's timing says.
+    /// This is the *hit* region: only these pixels arm the drag.
     visible_rects: Vec<Rect>,
+    /// The source Slot's own window rect, the *reveal* region's second half
+    /// (`.scratch/slot-drag-handle-top-center/spec.md`). The handle hangs
+    /// above the Slot's top edge, so pointing at the Slot's content — the
+    /// area the user works in — reveals the handle while staying outside the
+    /// hit region, which is what keeps window clicks untouched.
+    slot_rect: Option<Rect>,
     /// The placement the visible difference was computed for.
     observed: Option<PlacementIdentity>,
     /// Set by the recompute triggers (window-stack facts, session-window
@@ -50,10 +57,42 @@ pub(crate) struct SlotHandleHover {
     reported_unreadable: bool,
 }
 
+/// Whether `point` lies in the reveal region `slot_rect ∪ visible_rects`.
+///
+/// The Slot half only counts while at least one handle pixel is reachable:
+/// a fully covered handle has nothing to reveal, and revealing it would flip
+/// the machine `Visible` behind an invisible control. This is the *reveal*
+/// judgement only — hit membership stays [`SlotHandleHover::contains`], which
+/// never consults `slot_rect`, so window content keeps every click.
+pub(crate) fn reveal_contains(
+    point: Point,
+    slot_rect: Option<Rect>,
+    visible_rects: &[Rect],
+) -> bool {
+    if visible_rects.is_empty() {
+        return false;
+    }
+    visible_rects.iter().any(|rect| rect.contains(point))
+        || slot_rect.is_some_and(|slot_rect| slot_rect.contains(point))
+}
+
 impl SlotHandleHover {
-    /// Whether the pointer point lies in the current visible difference.
+    /// Whether the pointer point lies in the current visible difference: the
+    /// hit region, the only one `accepts_drag_at` ever consults.
     pub(crate) fn contains(&self, point: Point) -> bool {
         self.visible_rects.iter().any(|rect| rect.contains(point))
+    }
+
+    /// Whether the pointer point lies in the reveal region, `slot_rect ∪
+    /// visible_rects`.
+    ///
+    /// Reveal and hit are deliberately different sets: the whole Slot reveals
+    /// the handle, only the handle's reachable pixels arm it. A fully covered
+    /// handle (`visible_rects` empty) reveals nothing — there is no pixel to
+    /// show, so hovering the Slot must not flip the machine `Visible` behind
+    /// an invisible handle (ADR-0043 §2).
+    pub(crate) fn reveal_contains(&self, point: Point) -> bool {
+        reveal_contains(point, self.slot_rect, &self.visible_rects)
     }
 
     pub(crate) fn visible_rects(&self) -> &[Rect] {
@@ -87,6 +126,7 @@ impl SlotHandleHover {
 
     pub(crate) fn observe_placement(&mut self, placement: &SlotDragHandlePlacement) {
         self.observed = Some(PlacementIdentity::of(placement));
+        self.slot_rect = Some(placement.slot_rect);
     }
 
     /// Adopt a freshly computed visible difference. `pointer_inside` is the
@@ -107,7 +147,9 @@ impl SlotHandleHover {
 
     pub(crate) fn pointer_moved(&mut self, point: Point, now: Instant) {
         let was_presenting = self.presents();
-        let inside = self.contains(point);
+        // Reveal membership, not hit membership: pointing anywhere in the
+        // Slot shows the handle, but only the handle's own pixels arm it.
+        let inside = self.reveal_contains(point);
         self.machine.pointer_moved(inside, now);
         self.note_verdict_change(was_presenting);
     }
@@ -130,6 +172,7 @@ impl SlotHandleHover {
     pub(crate) fn clear_context(&mut self) {
         self.machine.reset();
         self.visible_rects = Vec::new();
+        self.slot_rect = None;
         self.observed = None;
         self.reported_unreadable = false;
     }

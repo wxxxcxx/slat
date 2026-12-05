@@ -203,7 +203,6 @@ fn product_presentation_choices_are_explicit_engine_values() {
     assert!(!interaction.collection_behavior.can_join_all_spaces);
     assert_eq!(interaction.handle_layer_z, 1.0);
     assert_eq!(interaction.decoration_layer_z, 0.0);
-    assert_eq!(interaction.slot_drag_handle.top_inset, 6.0);
 }
 
 /// `.scratch/slot-drag-handle-top-center/spec.md`: the bar rides the gap above

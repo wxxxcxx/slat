@@ -37,11 +37,6 @@ pub struct SlotDragHandlePresentationSpec {
     /// The hit rect's corner radius. The rect is never painted; the radius
     /// rides the grip container layer for symmetry with the hit geometry.
     pub corner_radius: f64,
-    /// Retained for source compatibility only: the handle used to hang
-    /// `top_inset` below its Slot's top edge, and now hangs above it, so the
-    /// placement ignores this field (see
-    /// `crate::slot_drag::placement::handle_rect`).
-    pub top_inset: f64,
 }
 
 impl Default for SlotDragHandlePresentationSpec {
@@ -59,7 +54,6 @@ impl Default for SlotDragHandlePresentationSpec {
             pressed_color: PresentationColor::Accent,
             pressed_alpha: 1.0,
             corner_radius: 4.0,
-            top_inset: 6.0,
         }
     }
 }

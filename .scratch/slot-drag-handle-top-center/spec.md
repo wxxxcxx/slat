@@ -58,9 +58,12 @@ ADR-0043 §1 已经把把手从 Underlay 搬回 Floating Interaction Overlay，�
    把手。所以语义收成「`handle_rect` 减去 `slot_rect.origin.y` 以下的像素」。
    `click_point` 不变（取 `uncovered_rect` 的中心），因此所有把 `click_point()` 当点击源的
    调用方（daemon 测试、系统探针）无需改语义。
-4. **`top_inset` 保留字段但不再参与几何**。`crates/spool-platform` 与
-   `crates/spool-domain::presentation` 的测试还在读它；直接删字段会把无关的编译单元
-   一起拖进来。字段注释写明「已不参与 placement」，留待 Ticket 02 连同 `slot_grip` 一起清理。
+4. **`top_inset` 保留字段但不再参与几何**（Ticket 02 已删除）。Ticket 01 当时
+   `crates/spool-platform` 与 `crates/spool-domain::presentation` 的测试还在读它，
+   直接删字段会把无关的编译单元一起拖进来；Ticket 02 确认全仓只有
+   `crates/spool-domain/src/presentation/tests.rs` 的断言一处还在读，已连同字段、
+   `Default` 初始化与 ADR 表述一起删除。`standin_controls` 的 `top_inset` 是替身控制簇
+   的字段，与本把手无关，未动。
 5. **`grip_padding` 从 4.0 降到 3.0**。10pt 高度装不下「2 × 3pt 点 + 4pt 间距 + 两侧 4pt
    padding」，3.0 是让列方向仍满足 padding、行方向只保证不出界的最大值。
    这是 `spool-domain::presentation` 的常量，平台只是照抄。
@@ -88,7 +91,7 @@ ADR-0043 §1 已经把把手从 Underlay 搬回 Floating Interaction Overlay，�
 ## 不做
 
 - 不改 Split Divider / Split Handle 的任何几何。
-- 不把 `top_inset` 从 `SlotDragHandlePresentationSpec` 删除（Ticket 02 连同平台清理）。
+- ~~不把 `top_inset` 从 `SlotDragHandlePresentationSpec` 删除~~ → Ticket 02 已删除（见上「关键取舍」第 4 条）。
 - 不重新设计 grip 的三态颜色（rest / hover / pressed 全部保持不变）。
 - 不为多显示器、Stage Manager、替身写显式分支：`ceiling_y` 就是 Space 顶边，
   跨屏时它自然来自 `screen_bounds`。
