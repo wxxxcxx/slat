@@ -123,7 +123,7 @@ pub use ports::{
     DisplayAndSpaceReading, LiveWindowRead, PermissionReading, PermissionStatus, PointerReading,
     PointerWriting, Reach, ReadError, RecentWindowSnapshot, SpaceSwitching, WindowControlState,
     WindowFact, WindowFactAge, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
-    WindowWriteError, WindowWriting, WriteIntent, WriteKind,
+    WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
 pub use presentation::{
     BACKDROP_BACKGROUND_ALPHA, BAND_VEIL_PLATEAU_TRANSITION, BackdropColor, BackdropOverlayPaint,

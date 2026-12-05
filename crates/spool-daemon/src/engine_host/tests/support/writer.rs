@@ -20,6 +20,7 @@ impl WindowWriting for TestWriter {
                 clamping: _,
                 pid: _,
                 interactive,
+                axes: _,
             } => {
                 let animated = transition == TransitionKind::Animated;
                 if reach == Reach::OffSpace {

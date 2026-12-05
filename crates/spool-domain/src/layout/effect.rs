@@ -4,7 +4,7 @@ use super::report::LayoutPassReport;
 use super::{FrameTransition, TransitionKind};
 use crate::{
     DiagnosticsReporting, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
-    WindowWriteError, WindowWriting, WriteIntent, WriteKind,
+    WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -191,6 +191,7 @@ pub(super) fn write_effect(
                             // The interactive pass's writer stack rewrites
                             // this flag at its assembly point.
                             interactive: false,
+                            axes: WriteAxes::Full,
                         },
                     },
                 ),

@@ -35,6 +35,7 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
                 reach,
                 clamping,
                 pid,
+                axes,
                 ..
             } => WriteIntent {
                 frame: intent.frame,
@@ -44,6 +45,7 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
                     clamping,
                     pid,
                     interactive: true,
+                    axes,
                 },
             },
             WriteKind::Park { .. } => WriteIntent {
@@ -101,8 +103,13 @@ impl<W: WindowWriting> ParkedLandingWriter<'_, W> {
         );
         self.inner
             .write(window_id, spool_domain::WriteIntent::park(resize_at))?;
-        self.inner
-            .write(window_id, spool_domain::WriteIntent::place(frame, false))
+        // The landing is always a whole frame: a narrowed intent that reached
+        // the gesture path would leave the parked window's off-screen resize
+        // or its final placement half-applied.
+        self.inner.write(
+            window_id,
+            spool_domain::WriteIntent::place(frame, false).with_axes(spool_domain::WriteAxes::Full),
+        )
     }
 }
 
@@ -138,4 +145,127 @@ impl<T> EngineDesktop for T where
         + SpaceSwitching
         + WindowSpaceMoving
 {
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{InteractiveWindowWriter, ParkedLandingWriter};
+    use spool_domain::{
+        OffscreenCorner, Rect, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent,
+        WriteKind,
+    };
+    use std::cell::RefCell;
+
+    /// Records every intent it is handed, so the wrapper's effect on the
+    /// intent is the only thing under test.
+    #[derive(Default)]
+    struct RecordingWriter {
+        intents: RefCell<Vec<WriteIntent>>,
+    }
+
+    impl WindowWriting for RecordingWriter {
+        fn write(&self, _window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+            self.intents.borrow_mut().push(intent);
+            Ok(())
+        }
+
+        fn raise(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+            Ok(())
+        }
+
+        fn activate(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+            Ok(())
+        }
+
+        fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+            Ok(())
+        }
+    }
+
+    fn frame() -> Rect {
+        Rect::new(10.0, 20.0, 300.0, 200.0)
+    }
+
+    #[test]
+    fn the_interactive_wrapper_keeps_the_narrowed_axes() {
+        let inner = RecordingWriter::default();
+        let writer = InteractiveWindowWriter(&inner);
+
+        for axes in [
+            WriteAxes::PositionOnly,
+            WriteAxes::SizeOnly,
+            WriteAxes::Full,
+        ] {
+            writer
+                .write(
+                    WindowId(1),
+                    WriteIntent::place(frame(), false).with_axes(axes),
+                )
+                .unwrap();
+        }
+
+        let intents = inner.intents.borrow();
+        let recorded: Vec<WriteAxes> = intents.iter().map(WriteIntent::axes).collect();
+        assert_eq!(
+            recorded,
+            vec![
+                WriteAxes::PositionOnly,
+                WriteAxes::SizeOnly,
+                WriteAxes::Full
+            ],
+            "the assembly point only rewrites `interactive`, never the axes"
+        );
+        assert!(
+            intents.iter().all(|intent| matches!(
+                intent.kind,
+                WriteKind::Place {
+                    interactive: true,
+                    ..
+                }
+            )),
+            "the assembly point still forces the interactive path"
+        );
+    }
+
+    #[test]
+    fn the_parked_landing_always_writes_a_full_frame() {
+        let inner = RecordingWriter::default();
+        let parked: std::collections::BTreeSet<WindowId> = [WindowId(1)].into_iter().collect();
+        let writer = ParkedLandingWriter {
+            inner: &inner,
+            parked: &parked,
+            visible_frame: frame(),
+            offscreen_corner: OffscreenCorner::Right,
+        };
+
+        writer
+            .write(
+                WindowId(1),
+                WriteIntent::place(frame(), false).with_axes(WriteAxes::PositionOnly),
+            )
+            .unwrap();
+
+        let intents = inner.intents.borrow();
+        assert_eq!(intents.len(), 2, "the landing is still two legs");
+        assert!(
+            matches!(intents[0].kind, WriteKind::Park { .. }),
+            "the first leg resizes the window at its off-screen anchor"
+        );
+        assert_eq!(
+            intents[1].axes(),
+            WriteAxes::Full,
+            "a narrowed intent never reaches the parked landing as-is"
+        );
+        assert!(
+            matches!(
+                intents[1].kind,
+                WriteKind::Place {
+                    axes: WriteAxes::Full,
+                    ..
+                }
+            ),
+            "the second leg carries the full-frame protocol"
+        );
+        assert_eq!(intents[1].frame, frame());
+    }
 }

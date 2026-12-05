@@ -142,6 +142,7 @@ where
                                         clamping: true,
                                         pid: None,
                                         interactive: false,
+                                        axes: WriteAxes::Full,
                                     },
                                 },
                             );
@@ -167,6 +168,7 @@ where
                                 clamping: true,
                                 pid: None,
                                 interactive: false,
+                                axes: WriteAxes::Full,
                             },
                         },
                     );

@@ -86,7 +86,27 @@ impl WriteIntent {
                 clamping,
                 pid: None,
                 interactive: false,
+                axes: WriteAxes::Full,
             },
+        }
+    }
+
+    /// Narrow the placement to the axes it actually changes.
+    ///
+    /// A park is never narrowed: parking geometry is one frame, so a park
+    /// keeps [`WriteAxes::Full`] whatever the caller asks for.
+    pub fn with_axes(mut self, axes: WriteAxes) -> Self {
+        if let WriteKind::Place { axes: current, .. } = &mut self.kind {
+            *current = axes;
+        }
+        self
+    }
+
+    /// The axes this intent asks the writer to change.
+    pub const fn axes(&self) -> WriteAxes {
+        match self.kind {
+            WriteKind::Place { axes, .. } => axes,
+            WriteKind::Park { .. } => WriteAxes::Full,
         }
     }
 
@@ -137,7 +157,27 @@ pub enum WriteKind {
         /// pass rewrites this field after assembling its writer stack, never
         /// per call site.
         interactive: bool,
+        /// Which axes of the frame this write actually changes. Defaults to
+        /// [`WriteAxes::Full`]; narrowing is a caller decision, the writer
+        /// never infers it.
+        axes: WriteAxes,
     },
+}
+
+/// Which frame axes one placement write changes.
+///
+/// macOS drops one of two `AXSize`→`AXPosition` writes issued back to back, so
+/// the shapes below are the only three the adapter issues: the full protocol,
+/// and each single-axis write used when only that axis moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WriteAxes {
+    /// Full frame protocol: `size → position → size`.
+    #[default]
+    Full,
+    /// Write `AXPosition` only (no `AXSize` write, no size-limit clamping).
+    PositionOnly,
+    /// Write `AXSize` only (no `AXPosition` write).
+    SizeOnly,
 }
 
 /// Which locator a placement may use to find the window element.

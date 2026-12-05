@@ -772,7 +772,7 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         "crates/spool-platform/src/standin_menu.rs", ("capture", "presentation")
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_window_writer.rs",
+        "crates/spool-platform/src/system_window_writer/",
         ("engine", "restore", "focus", "space"),
     ),
     PathAreaRule(

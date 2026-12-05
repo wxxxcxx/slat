@@ -236,6 +236,7 @@ where
                         clamping: false,
                         pid: None,
                         interactive: false,
+                        axes: WriteAxes::Full,
                     },
                 },
             )

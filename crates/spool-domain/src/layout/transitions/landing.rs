@@ -3,7 +3,7 @@ use super::super::effect::{LayoutEffect, finish_effect};
 use super::super::reconcile::{LayoutMemory, emit_window_error};
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, OffscreenCorner, Reach, Rect,
-    StandInPresenter, TransitionKind, WindowId, WindowWriting, WriteIntent, WriteKind,
+    StandInPresenter, TransitionKind, WindowId, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
 use std::collections::BTreeMap;
 
@@ -83,6 +83,7 @@ fn landing_place_intent(frame: Rect, reach: Reach) -> WriteIntent {
             clamping: false,
             pid: None,
             interactive: false,
+            axes: WriteAxes::Full,
         },
     }
 }

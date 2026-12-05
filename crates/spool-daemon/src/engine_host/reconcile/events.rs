@@ -159,6 +159,7 @@ where
                         clamping: false,
                         pid: Some(confirmation.pid),
                         interactive: false,
+                        axes: WriteAxes::Full,
                     },
                 },
             ) {

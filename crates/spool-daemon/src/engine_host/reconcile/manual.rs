@@ -164,6 +164,7 @@ where
                     clamping: false,
                     pid: None,
                     interactive: false,
+                    axes: WriteAxes::Full,
                 },
             },
         ) {
@@ -178,6 +179,7 @@ where
                         clamping: false,
                         pid: None,
                         interactive: false,
+                        axes: WriteAxes::Full,
                     },
                 },
             ),

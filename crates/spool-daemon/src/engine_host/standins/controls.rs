@@ -260,7 +260,7 @@ mod tests {
     use super::ControlGraceWriter;
     use spool_domain::{
         Rect, StandInControlAction, TransitionKind, WindowId, WindowWriteError, WindowWriting,
-        WriteIntent, WriteKind,
+        WriteAxes, WriteIntent, WriteKind,
     };
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
@@ -325,6 +325,7 @@ mod tests {
                 clamping,
                 pid: None,
                 interactive: false,
+                axes: WriteAxes::Full,
             },
         };
         let place_animated = WriteIntent {
@@ -335,6 +336,7 @@ mod tests {
                 clamping: false,
                 pid: None,
                 interactive: false,
+                axes: WriteAxes::Full,
             },
         };
 

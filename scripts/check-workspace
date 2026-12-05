@@ -239,7 +239,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-platform/src/system_standin/mod.rs"),
     Path("crates/spool-platform/src/system_standin/presenter.rs"),
     Path("crates/spool-platform/src/system_standin/types.rs"),
-    Path("crates/spool-platform/src/system_window_writer.rs"),
+    Path("crates/spool-platform/src/system_window_writer/mod.rs"),
     Path("crates/spool-config/src/files/discovery.rs"),
     Path("crates/spool-config/src/files/io.rs"),
     Path("crates/spool-config/src/files/mod.rs"),

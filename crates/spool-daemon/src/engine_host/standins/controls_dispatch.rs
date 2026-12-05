@@ -1,8 +1,8 @@
 use super::control_grace::{ControlFallback, PendingControlAction};
 use super::*;
 use spool_domain::{
-    Reach, StandInControl, StandInControlAction, TransitionKind, WindowWriteError, WriteIntent,
-    WriteKind,
+    Reach, StandInControl, StandInControlAction, TransitionKind, WindowWriteError, WriteAxes,
+    WriteIntent, WriteKind,
 };
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -115,6 +115,7 @@ where
                         clamping: false,
                         pid: None,
                         interactive: true,
+                        axes: WriteAxes::Full,
                     },
                 },
             ) {

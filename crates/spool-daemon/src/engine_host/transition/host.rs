@@ -305,6 +305,7 @@ where
                     clamping: false,
                     pid: None,
                     interactive: false,
+                    axes: spool_domain::WriteAxes::Full,
                 },
             },
         ) {

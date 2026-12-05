@@ -77,8 +77,9 @@ use spool_domain::{
     SystemEventObserving, TransitionKind, Window, WindowClass, WindowFactChange,
     WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
     WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState, WindowWriteError,
-    WindowWriting, WriteIntent, WriteKind, backdrop_surfaces, current_space_is_fullscreen,
-    resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
+    WindowWriting, WriteAxes, WriteIntent, WriteKind, backdrop_surfaces,
+    current_space_is_fullscreen, resolve_display_target, resolve_space_target,
+    split_handle_placements, surface_window,
 };
 use standins::SessionPoll;
 use std::cell::RefCell;

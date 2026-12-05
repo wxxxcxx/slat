@@ -15,5 +15,5 @@ pub use types::{
 };
 pub use write::{
     PointerWriting, Reach, SpaceSwitching, WindowSpaceMoveOutcome, WindowSpaceMoving,
-    WindowWriting, WriteIntent, WriteKind,
+    WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };

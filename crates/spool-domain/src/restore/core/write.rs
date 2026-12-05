@@ -3,7 +3,7 @@ use super::super::geometry::frame_is_visible;
 use super::RestoreCore;
 use crate::{
     DiagnosticsReporting, LiveWindow, Reach, ReadError, Rect, SpaceId, TransitionKind, WindowId,
-    WindowWriteError, WriteIntent, WriteKind,
+    WindowWriteError, WriteAxes, WriteIntent, WriteKind,
 };
 use std::thread;
 
@@ -92,6 +92,7 @@ impl<'a> RestoreCore<'a> {
                 clamping: true,
                 pid: None,
                 interactive: false,
+                axes: WriteAxes::Full,
             },
         };
         if !on_visible_space {

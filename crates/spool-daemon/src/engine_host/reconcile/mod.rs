@@ -5,7 +5,7 @@ use super::{EngineHost, MaximizeExitAttempt};
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, ManualReconcileOutcome,
     PauseReason, PlannedWindowWrite, Reach, SpaceId, SystemEvent, TransitionKind, WindowClass,
-    WindowFactChange, WindowId, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
+    WindowFactChange, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -235,6 +235,7 @@ where
                         clamping: false,
                         pid: Some(pid),
                         interactive: false,
+                        axes: WriteAxes::Full,
                     },
                 },
             ),
