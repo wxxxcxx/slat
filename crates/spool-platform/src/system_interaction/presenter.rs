@@ -5,7 +5,7 @@ use objc2_app_kit::NSCursor;
 use spool_domain::{
     BackdropPresentationSpec, BackdropSurface, DiagnosticEvent, DiagnosticLevel,
     DiagnosticsReporting, InteractionPresentationSpec, PointerCursor, SlotDragHandlePlacement,
-    SpaceId,
+    SpaceId, SplitHandlePlacement,
 };
 use std::collections::BTreeMap;
 
@@ -206,11 +206,34 @@ impl SystemInteraction {
         }
     }
 
-    /// Global pause, tiling-off or rebuild: retract the handle and its shape
-    /// from every overlay. Decorations and the resident windows stay.
+    /// Present one Space's Split Dividers (ADR-0045) on its Overlay. The
+    /// daemon decides which dividers are `Hover`/`Dragging` and which pixels
+    /// of each are reachable; the Overlay paints one strip per reachable run
+    /// and merges those pixels into the panel's single input shape.
+    ///
+    /// The same fail-closed rule as the Slot Drag Handle applies: a divider
+    /// whose shape cannot be installed must not draw either, because a line
+    /// without a shape would still cover the window it sits on.
+    pub fn update_split_handles_for_space(
+        &mut self,
+        space: SpaceId,
+        placements: &[SplitHandlePlacement],
+    ) {
+        let presentation = self.presentation;
+        let Some(overlay) = self.ensure_overlay(space) else {
+            return;
+        };
+        if let Err(error) = overlay.present_split_handles(space, placements, &presentation) {
+            self.fail_slot_handle(space, error);
+        }
+    }
+
+    /// Global pause, tiling-off or rebuild: retract the handles and their
+    /// shapes from every overlay. Decorations and the resident windows stay.
     pub fn clear_slot_handle_presentation(&mut self) {
         for overlay in self.overlays.values_mut() {
             overlay.clear_slot_handle();
+            overlay.clear_split_handles();
         }
     }
 

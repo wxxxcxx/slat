@@ -1,6 +1,6 @@
 use super::lifecycle::record_handle_capability;
 use super::panel::UnderlayPanel;
-use super::plan::{HandlePlan, UnderlayPlan};
+use super::plan::UnderlayPlan;
 use super::types::UnderlayPanelAttributes;
 use crate::input_shape;
 use crate::overlay::{SpaceAffinity, visible_spaces};
@@ -8,7 +8,7 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSWindowCollectionBehavior, NSWindowLevel};
 use spool_domain::{
     BackdropPresentationSpec, BackdropPresenting, BackdropSurface, DiagnosticsReporting,
-    InteractionPresentationSpec, Rect, SpaceId, SplitHandlePlacement,
+    InteractionPresentationSpec, Rect, SpaceId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,16 +17,13 @@ pub struct SystemUnderlay {
     pub(super) marker: MainThreadMarker,
     pub(super) presentation: BackdropPresentationSpec,
     pub(super) interaction_presentation: InteractionPresentationSpec,
-    /// Whether this presenter was told to draw and install handles. Runtime
-    /// shape failures turn it off for the rest of the process.
+    /// Whether the private input shape is available at all. The Underlay needs
+    /// it for nothing (ADR-0045), so it is recorded here only so the
+    /// capability diagnostics stay attached to the same composition root.
     pub(super) handles_enabled: bool,
-    pub(super) shape_failure: Option<String>,
-    pub(super) diagnostics: Option<Box<dyn DiagnosticsReporting>>,
     /// Desired bands per Space, kept even while the panel is hidden or absent
     /// so a rebuild can repopulate it without waiting for another pass.
     pub(super) plans: BTreeMap<SpaceId, UnderlayPlan>,
-    /// Desired handles per Space, with the same lifetime.
-    pub(super) handles: BTreeMap<SpaceId, HandlePlan>,
     pub(super) panels: BTreeMap<SpaceId, UnderlayPanel>,
     /// Binding state per panel, kept across a rebuild so a panel that keeps
     /// landing on the wrong Space cannot recreate itself forever.
@@ -96,10 +93,7 @@ impl SystemUnderlay {
             presentation,
             interaction_presentation,
             handles_enabled,
-            shape_failure: None,
-            diagnostics,
             plans: BTreeMap::new(),
-            handles: BTreeMap::new(),
             panels: BTreeMap::new(),
             affinity: BTreeMap::new(),
             active_space: None,
@@ -107,13 +101,10 @@ impl SystemUnderlay {
         })
     }
 
-    /// Whether handle layers are drawn and the input shape is installed.
+    /// Whether the private input shape is available. Bands do not depend on
+    /// it: after ADR-0045 the Underlay installs no shape at all.
     pub fn handles_enabled(&self) -> bool {
-        self.effective_handles()
-    }
-
-    pub(super) fn effective_handles(&self) -> bool {
-        self.handles_enabled && self.shape_failure.is_none()
+        self.handles_enabled
     }
 
     fn active_panel(&self) -> Option<&UnderlayPanel> {
@@ -131,7 +122,7 @@ impl SystemUnderlay {
     pub fn panel_attributes(&self) -> Vec<UnderlayPanelAttributes> {
         self.panels
             .iter()
-            .map(|(space, panel)| panel.attributes(*space, self.effective_handles()))
+            .map(|(space, panel)| panel.attributes(*space))
             .collect()
     }
 
@@ -146,20 +137,16 @@ impl SystemUnderlay {
         self.active_panel().map_or(0, |panel| panel.layers.len())
     }
 
-    /// Handle layers (Slot Drag Handle plus Split Handles) in the active panel.
+    /// Handle layers in the active panel. Always zero: both handle kinds live
+    /// on the Floating Overlay (ADR-0045).
     pub fn handle_layer_count(&self) -> usize {
-        self.active_panel()
-            .map_or(0, UnderlayPanel::handle_layer_count)
+        0
     }
 
-    /// The installed input shape in the active panel.
+    /// The installed input shape in the active panel. Always empty: the
+    /// Underlay is permanently click-through (ADR-0045).
     pub fn input_shape_rects(&self) -> Vec<Rect> {
-        if !self.effective_handles() {
-            return Vec::new();
-        }
-        self.active_panel()
-            .map(|panel| panel.shape.applied())
-            .unwrap_or_default()
+        Vec::new()
     }
 
     pub fn window_number(&self) -> isize {
@@ -214,62 +201,11 @@ impl SystemUnderlay {
             .map(|layer| layer.surface.rect)
     }
 
-    // ---- Handle input (the `InteractionPresenting` half of the panel). ----
-
-    /// Replace one Space's Split Handles.
-    pub fn update_split_handles_for_space(
-        &mut self,
-        space: SpaceId,
-        placements: &[SplitHandlePlacement],
-    ) {
-        self.active_space = Some(space);
-        let mut handles = self.handles.remove(&space).unwrap_or_default();
-        handles.replace_splits(placements);
-        if !handles.is_empty() {
-            self.handles.insert(space, handles);
-        }
-        self.refresh(space, visible_spaces());
-    }
-
-    /// Pause, tiling-off or Stage Manager: drop every handle layer and clear
-    /// the input shape, but keep every panel and band resident.
-    pub fn clear_interaction_presentation(&mut self) {
-        self.handles.clear();
-        let spaces: Vec<SpaceId> = self
-            .panels
-            .keys()
-            .chain(self.plans.keys())
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let visible = visible_spaces();
-        for space in spaces {
-            self.refresh(space, visible.clone());
-        }
-    }
-
     /// Retire panels whose Space is no longer Known. An empty set retires all.
     /// Identical to `BackdropPresenting::retain_spaces`; both entry points name
     /// the same Known Space set.
     pub fn retain_handle_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
         self.retain_spaces(spaces);
-    }
-
-    /// Forget a frozen gesture. The daemon calls this when it cancels pointer
-    /// interactions (Space switch, pause, lost display). `false` means a freeze
-    /// was released and the shape had to be reinstalled.
-    pub fn release_drag_freeze(&mut self) {
-        let mut failure = None;
-        for panel in self.panels.values() {
-            if let Err(error) = panel.shape.release_freeze() {
-                failure = Some(error);
-                break;
-            }
-        }
-        if let Some(error) = failure {
-            self.fail_handles(error);
-        }
     }
 }
 
@@ -296,7 +232,6 @@ impl BackdropPresenting for SystemUnderlay {
 
     fn retain_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
         self.plans.retain(|space, _| spaces.contains(space));
-        self.handles.retain(|space, _| spaces.contains(space));
         self.panels.retain(|space, panel| {
             if spaces.contains(space) {
                 return true;

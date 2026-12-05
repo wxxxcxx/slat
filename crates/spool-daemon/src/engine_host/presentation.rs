@@ -49,8 +49,9 @@ where
     }
 
     /// Stamps the presenter's verdict onto placements of the current Space.
-    /// Another Space's dividers are carried below normal windows for a Space
-    /// the pointer is not in: they present `Idle` and keep no hover.
+    /// Another Space's dividers are carried on that Space's Overlay while the
+    /// pointer is elsewhere: they present `Idle`, keep no hover and carry no
+    /// visible pixel, so they never install an input shape.
     fn stamp_divider_states(
         &self,
         space: spool_domain::SpaceId,
@@ -62,6 +63,11 @@ where
                 self.split_divider_presenter.state_for(placement)
             } else {
                 spool_domain::SplitDividerState::Idle
+            };
+            placement.visible_rects = if current {
+                self.split_divider_presenter.visible_rects_for(placement)
+            } else {
+                Vec::new()
             };
         }
     }

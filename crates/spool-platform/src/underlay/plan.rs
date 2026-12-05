@@ -1,6 +1,5 @@
 use spool_domain::{
-    BackdropPresentationSpec, BackdropStyle, BackdropSurface, BackdropSurfaceKey, NodeId, Rect,
-    SplitHandlePlacement,
+    BackdropPresentationSpec, BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect,
 };
 use std::collections::BTreeMap;
 
@@ -18,64 +17,6 @@ pub(crate) struct UnderlayPlan {
 pub(crate) struct UnderlayLayer {
     pub(crate) surface: BackdropSurface,
     pub(crate) style: BackdropStyle,
-}
-
-/// One Split Handle, keyed by the boundary it sits on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct SplitHandleKey {
-    pub(super) split_id: NodeId,
-    pub(super) left_child_index: usize,
-}
-
-/// The Split Handle members of one Space's underlay, each with the engine-space
-/// rectangle the panel draws and the input shape installs. The Slot Drag Handle
-/// is not a member: since ADR-0043 it is a layer of the Floating Overlay
-/// (its hover reveal rides the Overlay's input shape; ticket 02).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct HandlePlan {
-    splits: BTreeMap<SplitHandleKey, SplitHandlePlacement>,
-}
-
-impl HandlePlan {
-    /// Replace the Split Handle set. Returns whether the set changed; unchanged
-    /// means every key reuses its existing layer.
-    pub(crate) fn replace_splits(&mut self, placements: &[SplitHandlePlacement]) -> bool {
-        let next: BTreeMap<SplitHandleKey, SplitHandlePlacement> = placements
-            .iter()
-            .map(|placement| {
-                (
-                    SplitHandleKey {
-                        split_id: placement.split_id,
-                        left_child_index: placement.left_child_index,
-                    },
-                    placement.clone(),
-                )
-            })
-            .collect();
-        if next == self.splits {
-            return false;
-        }
-        self.splits = next;
-        true
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.splits.is_empty()
-    }
-
-    pub(crate) fn splits(&self) -> impl Iterator<Item = &SplitHandlePlacement> {
-        self.splits.values()
-    }
-
-    /// The engine-space rectangles the input shape installs: interactive
-    /// handles only. Bands, drag outlines and the maximized border are never
-    /// part of it.
-    pub(crate) fn input_rects(&self) -> Vec<Rect> {
-        self.splits
-            .values()
-            .map(|split| split.handle_rect)
-            .collect()
-    }
 }
 
 impl UnderlayPlan {
@@ -136,22 +77,15 @@ impl UnderlayPlan {
     }
 }
 
-/// The engine-space frame a panel needs: the union of every band and handle
-/// rectangle.
+/// The engine-space frame a panel needs: the union of every band rectangle.
 ///
 /// A union needs no display inventory, so a panel can be built on any display
 /// and multi-display origins need no extra lookup. The panel is transparent and
-/// its input shape is handles-only, so covering the gaps between disjoint
-/// members is inert. The frame must cover the handles as well as the bands;
-/// otherwise a handle outside every band would be clipped.
-pub(crate) fn panel_frame(plan: &UnderlayPlan, handles: &HandlePlan) -> Option<Rect> {
-    let band_rects = plan.iter().map(|(_, layer)| layer.surface.rect);
-    union_of(band_rects)
-        .map(|bands| match union_of(handles.input_rects().into_iter()) {
-            Some(handles) => union(bands, handles),
-            None => bands,
-        })
-        .or_else(|| union_of(handles.input_rects().into_iter()))
+/// permanently click-through, so covering the gaps between disjoint bands is
+/// inert. Handles no longer extend the frame: both handle kinds live on the
+/// Floating Overlay (ADR-0045).
+pub(crate) fn panel_frame(plan: &UnderlayPlan) -> Option<Rect> {
+    union_of(plan.iter().map(|(_, layer)| layer.surface.rect))
 }
 
 fn union_of(rects: impl Iterator<Item = Rect>) -> Option<Rect> {
@@ -166,13 +100,6 @@ pub(super) fn union(left: Rect, right: Rect) -> Rect {
     let max_x = (left.origin.x + left.size.width).max(right.origin.x + right.size.width);
     let max_y = (left.origin.y + left.size.height).max(right.origin.y + right.size.height);
     Rect::new(x, y, max_x - x, max_y - y)
-}
-
-/// Handle layers sit above every band layer. Band layers use their index as
-/// `zPosition`, so adding the configured handle offset to the band count keeps
-/// the relative order regardless of how many bands the Space paints.
-pub(crate) fn handle_z(band_count: usize, handle_layer_z: f64) -> f64 {
-    band_count as f64 + handle_layer_z
 }
 
 /// Translate an engine-space rectangle into the panel's flipped layer

@@ -18,6 +18,36 @@ fn surface(key: BackdropSurfaceKey, state: BackdropState) -> BackdropSurface {
     }
 }
 
+/// Every production line of this module, with each file's own test module
+/// removed.
+///
+/// The files are stripped **before** concatenation: joining them first and
+/// splitting once would truncate at the first file that has tests, silently
+/// dropping every later file from the guard.
+fn module_production() -> String {
+    const FILES: [(&str, &str); 9] = [
+        ("affinity", include_str!("affinity.rs")),
+        ("divider", include_str!("divider.rs")),
+        ("facts", include_str!("facts.rs")),
+        ("layout", include_str!("layout.rs")),
+        ("feedback", include_str!("feedback.rs")),
+        ("panel", include_str!("panel.rs")),
+        ("split", include_str!("split.rs")),
+        ("surface", include_str!("surface.rs")),
+        ("window", include_str!("window.rs")),
+    ];
+    FILES
+        .iter()
+        .map(|(_, source)| {
+            source
+                .split("#[cfg(test)]")
+                .next()
+                .expect("split always yields the first part")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The idle invariant as data: with no surfaces there is nothing to draw,
 /// so a resident Overlay panel owns zero decoration layers.
 #[test]
@@ -192,18 +222,7 @@ fn without_implicit_animations_disables_actions_for_its_body_only() {
 /// directly would start trailing the pointer again.
 #[test]
 fn every_layer_geometry_write_goes_through_the_funnel() {
-    let source = concat!(
-        include_str!("affinity.rs"),
-        include_str!("facts.rs"),
-        include_str!("feedback.rs"),
-        include_str!("panel.rs"),
-        include_str!("surface.rs"),
-        include_str!("window.rs"),
-    );
-    let production = source
-        .split("#[cfg(test)]")
-        .next()
-        .expect("the module has a production part");
+    let production = module_production();
     let needles = [".setFrame(", ".setBounds(", ".setPosition("];
     let mut unexplained = Vec::new();
     for (index, line) in production.lines().enumerate() {
@@ -225,25 +244,15 @@ fn every_layer_geometry_write_goes_through_the_funnel() {
     );
 }
 
-/// The Overlay installs the private input shape only through the Slot
-/// Handle's reveal path, and only over the handle's visible rectangles
-/// (ADR-0043 §4). This guard is structural: the raw SkyLight call stays
-/// behind `input_shape`'s wrappers, every install goes through
-/// `ShapeState`, and the panel is created mouse-transparent so a shape
-/// that never arrives cannot eat clicks.
+/// The Overlay installs the private input shape only through its single
+/// merged funnel, and only over the revealed members' visible rectangles
+/// (ADR-0043 §4, ADR-0045 §2). This guard is structural: the raw SkyLight
+/// call stays behind `input_shape`'s wrappers, every install goes through
+/// `ShapeState`, and the panel is created mouse-transparent so a shape that
+/// never arrives cannot eat clicks.
 #[test]
-fn the_overlay_installs_a_shape_only_through_the_slot_handle_path() {
-    let production = concat!(
-        include_str!("affinity.rs"),
-        include_str!("facts.rs"),
-        include_str!("feedback.rs"),
-        include_str!("panel.rs"),
-        include_str!("surface.rs"),
-        include_str!("window.rs"),
-    )
-    .split("#[cfg(test)]")
-    .next()
-    .expect("the module has a production part");
+fn the_overlay_installs_a_shape_only_through_its_merged_funnel() {
+    let production = module_production();
     for needle in [
         "input_shape::apply",
         "apply_to_window",
@@ -258,7 +267,7 @@ fn the_overlay_installs_a_shape_only_through_the_slot_handle_path() {
     }
     // The reveal region's Slot half must never reach the input shape: a
     // panel shaped over `slot_rect` would eat every click inside the Slot.
-    // The Overlay knows only the handle's visible rectangles, so the reveal
+    // The Overlay knows only the members' visible rectangles, so the reveal
     // judgement stays a daemon-side fact.
     assert!(
         !production.contains("slot_rect"),
@@ -270,15 +279,25 @@ fn the_overlay_installs_a_shape_only_through_the_slot_handle_path() {
         "the Overlay panel must be mouse-transparent at creation"
     );
     // Every install and every uninstall flows through one funnel, so the
-    // fail-closed path and the reveal path cannot drift apart. The
-    // `interaction_panel` helper's own `setIgnoresMouseEvents(false)` is
-    // the pre-creation default; `OverlayWindow::new_with_handles` sets
-    // `true` before the panel can receive events.
-    assert!(
-        production.matches("set_handles(").count() == 2
-            && production.matches("setIgnoresMouseEvents(false)").count() == 2
-            && production.matches("setIgnoresMouseEvents(true)").count() == 2,
-        "shape installs must stay inside install_slot_handle_shape / \
-         hide_slot_handle_shape"
+    // fail-closed path and the reveal path cannot drift apart: one install
+    // site, one uninstall site, and one helper-level default that the panel
+    // overrides at creation. A second install path for dividers would let the
+    // merged region disagree with the layers drawn above it.
+    assert_eq!(
+        production.matches("set_handles(").count(),
+        2,
+        "shape installs must stay inside install_input_shape / hide_input_shape"
+    );
+    assert_eq!(
+        production.matches("setIgnoresMouseEvents(").count(),
+        4,
+        "only the creation default, the creation override, the merged install \
+         and the retract may touch mouse events"
+    );
+    assert_eq!(
+        production.matches("setIgnoresMouseEvents(false)").count(),
+        1,
+        "`panel.rs` is the single pre-creation default; the install site passes \
+         a computed flag instead, so it cannot enable clicks unconditionally"
     );
 }

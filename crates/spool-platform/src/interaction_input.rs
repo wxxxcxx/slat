@@ -62,17 +62,6 @@ impl ShapeState {
         self.model.borrow().applied().to_vec()
     }
 
-    /// Install the panel frame and handle set in one pass. The private call
-    /// costs ~12-19 us, so a presentation pass must not issue it twice.
-    pub(crate) fn update(&self, window_frame: Rect, handles: Vec<Rect>) -> Result<(), String> {
-        {
-            let mut model = self.model.borrow_mut();
-            model.set_window_frame(window_frame);
-            model.set_handles(handles);
-        }
-        self.recompute()
-    }
-
     pub(crate) fn set_handles(&self, handles: Vec<Rect>) -> Result<(), String> {
         self.model.borrow_mut().set_handles(handles);
         self.recompute()

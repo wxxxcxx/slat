@@ -1,5 +1,5 @@
 use super::panel::UnderlayPanel;
-use super::plan::{HandlePlan, UnderlayPlan, panel_frame};
+use super::plan::{UnderlayPlan, panel_frame};
 use super::presenter::SystemUnderlay;
 use super::types::UnderlayError;
 use crate::overlay::{AffinityVerdict, window_spaces};
@@ -28,14 +28,7 @@ impl SystemUnderlay {
             affinity.observe(visible.as_ref().map(|spaces| spaces.contains(known)));
         }
         let plan = self.plans.get(&space).cloned().unwrap_or_default();
-        // Without the private input shape the handle members do not exist:
-        // the panel draws bands only and its frame ignores handle rectangles.
-        let handles = if self.effective_handles() {
-            self.handles.get(&space).cloned().unwrap_or_default()
-        } else {
-            HandlePlan::default()
-        };
-        let Some(frame) = panel_frame(&plan, &handles) else {
+        let Some(frame) = panel_frame(&plan) else {
             // Nothing to draw: hide the panel but keep the window resident.
             self.clear_active_panel(space);
             return;
@@ -51,13 +44,7 @@ impl SystemUnderlay {
             }
             let level = presentation::window_level(self.presentation.focus.window_level);
             let behavior = presentation::behavior(self.presentation.collection_behavior);
-            match UnderlayPanel::new(
-                self.marker,
-                frame,
-                level,
-                behavior,
-                self.effective_handles(),
-            ) {
+            match UnderlayPanel::new(self.marker, frame, level, behavior) {
                 Ok(panel) => {
                     self.panels.insert(space, panel);
                 }
@@ -67,21 +54,14 @@ impl SystemUnderlay {
                 }
             }
         }
-        let enabled = self.effective_handles();
         let interaction = self.interaction_presentation;
         let result = self
             .panels
             .get_mut(&space)
             .expect("the panel was just created")
-            .apply(&plan, &handles, interaction, enabled);
-        match result {
-            Ok(()) => {}
-            Err(UnderlayError::Shape(error)) => {
-                self.fail_handles(error);
-            }
-            Err(UnderlayError::Layer(error)) => {
-                self.last_error = Some(error);
-            }
+            .apply(&plan, interaction);
+        if let Err(UnderlayError::Layer(error)) = result {
+            self.last_error = Some(error);
         }
         let space_visible = visible.as_ref().map(|spaces| spaces.contains(&space));
         if self.apply_affinity(space, space_visible, now) {
@@ -91,28 +71,6 @@ impl SystemUnderlay {
             if let Some(affinity) = self.affinity.get_mut(&space) {
                 affinity.mark_ordered_out();
             }
-        }
-    }
-
-    /// A stale or uninstallable input shape could eat clicks. Drop every
-    /// handle and make every panel mouse-transparent; bands keep drawing.
-    pub(super) fn fail_handles(&mut self, error: String) {
-        self.last_error = Some(error.clone());
-        if self.shape_failure.is_none() {
-            self.shape_failure = Some(error.clone());
-            if let Some(diagnostics) = &self.diagnostics {
-                let mut fields = BTreeMap::new();
-                fields.insert("reason".into(), error);
-                diagnostics.report(DiagnosticEvent::new(
-                    DiagnosticLevel::Error,
-                    "underlay handle input shape failed",
-                    fields,
-                    BTreeMap::new(),
-                ));
-            }
-        }
-        for panel in self.panels.values_mut() {
-            panel.disable_handles();
         }
     }
 

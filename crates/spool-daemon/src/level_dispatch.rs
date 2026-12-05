@@ -22,8 +22,9 @@ use std::rc::Rc;
 pub(crate) type SharedUnderlay = Rc<RefCell<SystemUnderlay>>;
 pub(crate) type SharedSystemInteraction = Rc<RefCell<SystemInteraction>>;
 
-/// The interaction port half: resident handles live in the Underlay, the
-/// cursor and transient overlays in the Floating presenter.
+/// The interaction port half: backdrop bands live in the Underlay, every
+/// interactive member (both handle kinds, the cursor, transient overlays) in
+/// the Floating presenter (ADR-0045).
 pub(crate) struct SharedInteraction {
     pub(crate) underlay: SharedUnderlay,
     pub(crate) overlay: SharedSystemInteraction,
@@ -72,19 +73,19 @@ impl InteractionPresenting for SharedInteraction {
         space: SpaceId,
         placements: &[SplitHandlePlacement],
     ) {
-        // Split Handles stay in the Underlay (ADR-0043 §1): their registration
-        // and entry points are untouched by this migration.
-        self.underlay
+        // ADR-0045: the Split Divider rides the Floating Overlay, alongside the
+        // Slot Drag Handle. Both handle kinds share the Overlay's one input
+        // shape, so the Underlay is left with bands only.
+        self.overlay
             .borrow_mut()
             .update_split_handles_for_space(space, placements);
     }
 
     fn clear_interaction_presentation(&mut self) {
         // Global pause keeps every panel and overlay resident; only the layers
-        // and the input shapes go away so nothing stays clickable. The clear
-        // splits by carrier: the Overlay's slot part and the Underlay's split
-        // part.
-        self.underlay.borrow_mut().clear_interaction_presentation();
+        // and the input shapes go away so nothing stays clickable. The Overlay
+        // carries every interactive member (ADR-0045), so clearing there is
+        // enough; the Underlay's bands are pure drawing.
         let mut overlay = self.overlay.borrow_mut();
         overlay.clear_slot_handle_presentation();
         overlay.present_overlay_surfaces(None, &[]);
@@ -101,10 +102,9 @@ impl InteractionPresenting for SharedInteraction {
         // The daemon cancels gestures by setting the arrow cursor. That is the
         // one signal that a frozen drag shape must be released even if the
         // matching mouse up never arrived (Space switch, pause, lost display).
-        // Both carriers freeze: the Underlay's split union and the Overlay's
-        // slot handle shape.
+        // The Overlay holds every interactive member (ADR-0045), so it is the
+        // only carrier with a freeze to release.
         if cursor == PointerCursor::Arrow {
-            self.underlay.borrow_mut().release_drag_freeze();
             self.overlay.borrow_mut().release_slot_drag_freeze();
         }
         self.overlay.borrow_mut().set_cursor(cursor);

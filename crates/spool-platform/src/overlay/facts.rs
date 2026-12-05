@@ -27,6 +27,22 @@ pub struct OverlaySlotHandleFacts {
     pub input_shape_rects: Vec<Rect>,
 }
 
+/// The resident Split Dividers' facts for one Overlay panel (ADR-0045).
+///
+/// A revealed divider is the same sanctioned idle exception as the revealed
+/// Slot Drag Handle: the panel may paint its strips and accept clicks on their
+/// pixels. While every divider is `Idle` the panel keeps no divider layer at
+/// all, so the idle invariant is unchanged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverlaySplitDividerFacts {
+    /// How many dividers this panel carries, revealed or not.
+    pub members: usize,
+    /// How many of them currently paint. Zero is the idle state.
+    pub painted: usize,
+    /// Whether at least one divider paints and owns reachable pixels.
+    pub revealed: bool,
+}
+
 /// Idle-state facts for one resident Overlay panel.
 ///
 /// The invariant is stated in ADR-0038 §2 and narrowed by ADR-0043 and
@@ -57,6 +73,9 @@ pub struct OverlayPanelFacts {
     /// The resident Slot Drag Handle's reveal facts, or `None` when this panel
     /// currently holds no handle placement.
     pub slot_handle: Option<OverlaySlotHandleFacts>,
+    /// The resident Split Dividers' facts, or `None` when this panel holds no
+    /// divider at all (ADR-0045).
+    pub split_dividers: Option<OverlaySplitDividerFacts>,
     pub windowserver_is_onscreen: Option<bool>,
 }
 
@@ -67,6 +86,8 @@ impl OverlayPanelFacts {
         window: OverlayPanelWindowFacts,
         layers: Vec<OverlayLayerFacts>,
         slot_handle: Option<OverlaySlotHandleFacts>,
+        split_dividers: Option<OverlaySplitDividerFacts>,
+        input_shape_rects: Vec<Rect>,
     ) -> Self {
         Self {
             space: window.space,
@@ -77,11 +98,9 @@ impl OverlayPanelFacts {
             ignores_mouse_events: window.ignores_mouse_events,
             visible_layer_count: layers.iter().filter(|layer| !layer.hidden).count(),
             layers,
-            input_shape_rects: slot_handle
-                .as_ref()
-                .map(|handle| handle.input_shape_rects.clone())
-                .unwrap_or_default(),
+            input_shape_rects,
             slot_handle,
+            split_dividers,
             windowserver_is_onscreen: (window.number > 0)
                 .then(|| {
                     cg::window_by_id(WindowId(window.number as u32))

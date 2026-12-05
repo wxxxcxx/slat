@@ -101,6 +101,7 @@ pub(crate) fn verify_overlay_slot_contract() -> Result<(), ProbeFailure> {
             overlay: Some(panel),
             expected: ExpectedMembers::default(),
             slot_handle_revealed: false,
+            split_divider_revealed: false,
         },
         proxies: &idle_proxies,
         presented: &idle_presented,

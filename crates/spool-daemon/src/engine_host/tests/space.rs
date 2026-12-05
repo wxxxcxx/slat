@@ -343,6 +343,23 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
         &current_view(&host.spaces).spine_tree(),
         active.visible_frame,
     );
+    // The published set is the geometry *plus* the daemon's occlusion
+    // difference (ADR-0045 §3), which is a fact about the window stack rather
+    // than about the display that owns the Space. This test is about display
+    // ownership, so it compares the geometry alone.
+    let geometry = |placements: &[spool_domain::SplitHandlePlacement]| {
+        placements
+            .iter()
+            .map(|placement| {
+                (
+                    placement.split_id,
+                    placement.left_child_index,
+                    placement.handle_rect,
+                    placement.parent_rect,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
     {
         // The record is read in its own scope: the press below publishes a
         // fresh set (the pressed divider presents `Dragging`) and the
@@ -353,10 +370,15 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
             .filter(|(space, _)| *space == SpaceId(1))
             .collect();
         assert!(
-            space_one.iter().all(|(_, set)| *set == expected),
+            space_one
+                .iter()
+                .all(|(_, set)| geometry(set) == geometry(&expected)),
             "the active display owns the Space, not the first listed display: {space_one:?}"
         );
-        let mut distinct = space_one.iter().map(|(_, set)| set).collect::<Vec<_>>();
+        let mut distinct = space_one
+            .iter()
+            .map(|(_, set)| geometry(set))
+            .collect::<Vec<_>>();
         distinct.dedup();
         assert_eq!(
             distinct.len(),

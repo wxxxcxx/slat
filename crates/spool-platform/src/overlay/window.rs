@@ -1,10 +1,7 @@
-use super::facts::{
-    OverlayLayerFacts, OverlayPanelFacts, OverlayPanelWindowFacts, OverlaySlotHandleFacts,
-};
 use super::feedback::SlotGripFeedback;
 use super::panel::{interaction_panel, place_layer};
+use super::split::SplitMembers;
 use super::surface::{DecorationLayer, estimated_surface_bytes, overlay_decorations};
-use crate::input_shape;
 use crate::interaction_input::{InteractionContentView, ShapeState};
 use crate::presentation;
 use crate::slot_grip;
@@ -14,25 +11,32 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
     BackdropPresentationSpec, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec,
-    Rect, SlotDragHandlePlacement, SpaceId,
+    Rect, SlotDragHandlePlacement, SpaceId, SplitHandlePlacement,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// One resident overlay panel and its layer registries.
 pub(crate) struct OverlayWindow {
-    window: Retained<NSPanel>,
+    /// `pub(super)` members are read (never written) by `overlay::layout`,
+    /// which owns the panel's fact assembly and layer placement.
+    pub(super) window: Retained<NSPanel>,
     content: Retained<InteractionContentView>,
     root: Retained<CALayer>,
-    display_frame: Rect,
+    pub(super) display_frame: Rect,
     presentation: InteractionPresentationSpec,
-    decorations: BTreeMap<BackdropSurfaceKey, DecorationLayer>,
+    pub(super) decorations: BTreeMap<BackdropSurfaceKey, DecorationLayer>,
     /// The resident Slot Drag Handle: the grip layer is created once and
     /// recolored between rest, hover and pressed; the shape rides the shared
     /// `ShapeState` the content view freezes between mouse down and mouse up
     /// (ADR-0029).
-    slot_layer: Option<Retained<CALayer>>,
-    slot: Option<SlotDragHandlePlacement>,
+    pub(super) slot_layer: Option<Retained<CALayer>>,
+    pub(super) slot: Option<SlotDragHandlePlacement>,
+    /// The Space's Split Dividers (ADR-0045). They share this panel's single
+    /// input shape with the Slot Drag Handle: whichever members are revealed
+    /// contribute their reachable pixels, and an empty union makes the whole
+    /// panel click-through again.
+    pub(super) splits: SplitMembers,
     /// The grip's visual state, shared with the content view's press hook.
     feedback: Rc<SlotGripFeedback>,
     /// Whether the shape capability concluded "supported" for this process.
@@ -104,6 +108,7 @@ impl OverlayWindow {
             decorations: BTreeMap::new(),
             slot_layer: None,
             slot: None,
+            splits: SplitMembers::default(),
             feedback,
             handles_enabled,
             shape_failure: None,
@@ -123,7 +128,7 @@ impl OverlayWindow {
         self.content.shape_state()
     }
 
-    fn effective_handles(&self) -> bool {
+    pub(super) fn effective_handles(&self) -> bool {
         self.handles_enabled && self.shape_failure.is_none()
     }
 
@@ -149,6 +154,13 @@ impl OverlayWindow {
         self.shape_state().set_window_frame(display_frame);
         self.layout_layers();
         self.place_slot_handle();
+        self.splits.reposition(
+            self.display_frame,
+            InteractionPresentationSpec {
+                handle_layer_z: self.presentation.handle_layer_z,
+                ..self.presentation
+            },
+        );
         Ok(())
     }
 }
@@ -258,33 +270,86 @@ impl OverlayWindow {
         self.slot = Some(placement.clone());
         self.place_slot_handle();
         self.feedback.set_revealed(revealed);
-        if !revealed {
-            self.hide_slot_handle_shape();
-            return Ok(());
-        }
-        self.install_slot_handle_shape(&placement)
+        self.install_input_shape()
     }
 
-    /// Install the revealed handle's shape: the visible rectangles translated
-    /// into this panel's window-local coordinates. On any shape failure the
-    /// presenter fails closed (ADR-0029's dangerous direction): the handle
-    /// hides, the panel goes back to fully click-through, and the episode is
-    /// recorded once.
-    fn install_slot_handle_shape(
+    /// Present this Space's Split Dividers (ADR-0045).
+    ///
+    /// `Idle` dividers paint nothing: they keep no layer, so they cannot
+    /// insulate a click from the window underneath. `Hover` and `Dragging`
+    /// dividers paint one straight strip per reachable run of their line, which
+    /// is how the line is kept off every covering window — and only their
+    /// reachable pixels join the panel's input shape, so the hot zone of a
+    /// divider nobody revealed stays click-through.
+    pub(crate) fn present_split_handles(
         &mut self,
-        placement: &SlotDragHandlePlacement,
+        space: SpaceId,
+        placements: &[SplitHandlePlacement],
+        presentation: &InteractionPresentationSpec,
     ) -> Result<(), String> {
+        if !self.effective_handles() {
+            // Fail closed: a divider cannot be shaped, so it must not be drawn
+            // either — a line that swallows no click would still cover the
+            // window it sits on.
+            self.clear_split_handles();
+            return Ok(());
+        }
+        let framed = InteractionPresentationSpec {
+            handle_layer_z: self
+                .presentation
+                .handle_layer_z
+                .max(presentation.handle_layer_z),
+            ..*presentation
+        };
+        self.splits
+            .present(&self.root, self.display_frame, space, placements, framed);
+        self.install_input_shape()
+    }
+
+    /// Drop every Split Divider layer and retract the shape they may own. A
+    /// global pause, a Space retirement or a rebuild uses this.
+    pub(crate) fn clear_split_handles(&mut self) {
+        self.splits.clear(&self.root);
+        let _ = self.install_input_shape();
+    }
+
+    /// Install the union of every revealed member's reachable pixels. This is
+    /// the Overlay's single shape funnel: the Slot Drag Handle and the Split
+    /// Dividers both go through it, so the merged region can never disagree
+    /// with the layers drawn above it (ADR-0045 §2).
+    ///
+    /// An empty union returns the panel to full click-through; a non-empty one
+    /// installs it and lets the panel receive only those pixels.
+    fn install_input_shape(&mut self) -> Result<(), String> {
+        if !self.effective_handles() {
+            self.hide_input_shape();
+            return Ok(());
+        }
+        let mut rects = self
+            .slot
+            .as_ref()
+            .filter(|slot| slot.revealed)
+            .map(|slot| slot.visible_rects.clone())
+            .unwrap_or_default();
+        rects.extend(self.splits.input_rects());
         let shape = self.shape_state();
         shape.set_window_frame(self.display_frame);
-        let result = shape.set_handles(placement.visible_rects.clone());
+        let result = shape.set_handles(rects.clone());
         if result.is_err() {
-            self.fail_slot_handle();
+            self.fail_shape();
             return result;
         }
         // Only now may the panel accept clicks: the installed shape is the
-        // sole thing keeping every non-handle pixel click-through.
-        self.window.setIgnoresMouseEvents(false);
+        // sole thing keeping every other pixel click-through.
+        self.window
+            .setIgnoresMouseEvents(rects.is_empty() || !self.effective_handles());
         result
+    }
+
+    /// Retract the shape and go back to full click-through.
+    fn hide_input_shape(&mut self) {
+        let _ = self.shape_state().set_handles(Vec::new());
+        self.window.setIgnoresMouseEvents(true);
     }
 
     fn hide_slot_handle(&mut self) {
@@ -293,12 +358,7 @@ impl OverlayWindow {
         }
         self.slot = None;
         self.feedback.set_revealed(false);
-        self.hide_slot_handle_shape();
-    }
-
-    fn hide_slot_handle_shape(&mut self) {
-        let _ = self.shape_state().set_handles(Vec::new());
-        self.window.setIgnoresMouseEvents(true);
+        let _ = self.install_input_shape();
     }
 
     /// A stale or uninstallable input shape could eat clicks: hide the handle
@@ -311,8 +371,17 @@ impl OverlayWindow {
         if let Some(layer) = &self.slot_layer {
             layer.setHidden(true);
         }
-        self.hide_slot_handle_shape();
+        self.fail_shape();
         self.shape_failure = Some("slot handle input shape failed".to_string());
+    }
+
+    /// Fail closed for the whole panel: no member may keep a shape or a drawn
+    /// layer while the capability is off. Split Dividers are dropped as well —
+    /// a line that cannot be shaped would swallow no click but would still
+    /// cover the window it sits on.
+    fn fail_shape(&mut self) {
+        self.splits.clear(&self.root);
+        self.hide_input_shape();
     }
 
     /// Drop every Slot Drag Handle layer and shape. Global pause, retirement
@@ -330,21 +399,13 @@ impl OverlayWindow {
     /// current handle shape, or leave the panel click-through when the
     /// resident placement is hidden.
     pub(crate) fn release_slot_drag_freeze(&mut self) -> Result<(), String> {
-        let placement = self.slot.clone();
         // The daemon cancels pointer interactions without a matching mouse
         // up (Space switch, pause, lost display): the pressed color must not
         // stick to a drag that never happened.
         self.feedback.set_pressed(false);
         self.shape_state().release_freeze()?;
-        match placement {
-            Some(placement) if self.effective_handles() && placement.revealed => {
-                self.install_slot_handle_shape(&placement)
-            }
-            _ => {
-                self.hide_slot_handle_shape();
-                Ok(())
-            }
-        }
+        let _ = self.install_input_shape();
+        Ok(())
     }
 
     pub(crate) fn estimated_surface_bytes(&self) -> u64 {
@@ -370,77 +431,6 @@ impl OverlayWindow {
 
     pub(crate) fn decoration_layer_count(&self) -> usize {
         self.decorations.len()
-    }
-
-    /// Idle-state facts for this panel. `visible_layer_count` counts the
-    /// decorations the panel is actually drawing right now; the input shape is
-    /// reported empty unless a revealed handle owns clicks right now.
-    pub(crate) fn panel_facts(&self, space: SpaceId) -> OverlayPanelFacts {
-        let layer_revealed = self
-            .slot_layer
-            .as_ref()
-            .is_some_and(|layer| !layer.isHidden());
-        let slot_handle = self.slot.as_ref().map(|placement| OverlaySlotHandleFacts {
-            rect: placement.handle_rect,
-            revealed: self.effective_handles() && placement.revealed && layer_revealed,
-            input_shape_rects: self.input_shape_rects(),
-        });
-        OverlayPanelFacts::from_parts(
-            OverlayPanelWindowFacts {
-                space,
-                number: self.window.windowNumber(),
-                frame: self.display_frame,
-                level: self.window.level(),
-                is_visible: self.window.isVisible(),
-                ignores_mouse_events: self.window.ignoresMouseEvents(),
-            },
-            self.decorations
-                .iter()
-                .map(|(key, decoration)| OverlayLayerFacts {
-                    key: *key,
-                    state: decoration.state,
-                    rect: decoration.rect,
-                    hidden: decoration.layer.isHidden(),
-                })
-                .collect(),
-            slot_handle,
-        )
-    }
-
-    fn layout_layers(&mut self) {
-        for decoration in self.decorations.values() {
-            let frame = self.layer_frame(decoration.rect);
-            place_layer(&decoration.layer, frame);
-        }
-        self.place_slot_handle();
-    }
-
-    /// Position the resident handle layer inside the panel's layer coordinate
-    /// space. The engine rectangle is global top-left; the layer frame is the
-    /// panel's bottom-left origin (the same funnel every member uses).
-    fn place_slot_handle(&self) {
-        if let (Some(layer), Some(placement)) = (&self.slot_layer, &self.slot) {
-            let rect = input_shape::appkit_layer_rect(
-                input_shape::window_local_rect(placement.handle_rect, self.display_frame),
-                self.display_frame.size.height,
-            );
-            place_layer(
-                layer,
-                NSRect::new(
-                    NSPoint::new(rect.origin.x, rect.origin.y),
-                    NSSize::new(rect.size.width, rect.size.height),
-                ),
-            );
-        }
-    }
-
-    fn layer_frame(&self, engine_rect: Rect) -> NSRect {
-        let local = input_shape::window_local_rect(engine_rect, self.display_frame);
-        let appkit = input_shape::appkit_layer_rect(local, self.display_frame.size.height);
-        NSRect::new(
-            NSPoint::new(appkit.origin.x, appkit.origin.y),
-            NSSize::new(appkit.size.width, appkit.size.height),
-        )
     }
 }
 

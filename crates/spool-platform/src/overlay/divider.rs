@@ -1,11 +1,11 @@
 //! What one Split Divider paints, as pure geometry.
 //!
-//! The Underlay draws the Split Divider (调比分割线) as a full-seam line, not as
+//! The Overlay draws the Split Divider (调比分割线) as a full-seam line, not as
 //! the historical centred 32pt pill: the line spans the whole hot zone along the
-//! seam and is narrowed across it to `min(gap.max(4), 8)` (Ticket 02,
+//! seam and is narrowed across it to `min(gap.max(4), 8)` (ADR-0045,
 //! `.scratch/split-divider/spec.md`). Everything here is arithmetic on
 //! `spool-domain` rectangles and the presentation spec, so the rules are
-//! testable without AppKit; [`super::panel`] only applies the results to
+//! testable without AppKit; [`super::split`] only applies the results to
 //! `CALayer`s.
 
 use spool_domain::{
@@ -70,9 +70,48 @@ pub(super) struct DividerPaint {
     pub(super) visible: bool,
 }
 
+/// The segments one divider actually paints: the painted line cut down to the
+/// hot-zone pixels no window covers (ADR-0045 §3).
+///
+/// The line is always thinner than the hot zone and centred on it, so
+/// intersecting each visible hot-zone segment with the line yields one straight
+/// strip per reachable run. A covered middle section produces no strip at all —
+/// the divider is never painted over a covering window — and a divider whose
+/// visible set is empty paints nothing, which is exactly the Idle rendering the
+/// spec asks for.
+///
+/// Segments are expressed in engine space; the caller converts them to layer
+/// frames through the ordinary geometry funnel.
+pub(super) fn visible_segments(
+    placement: &SplitHandlePlacement,
+    spec: SplitDividerPresentationSpec,
+) -> Vec<Rect> {
+    let line = line_rect(placement, spec);
+    placement
+        .visible_rects
+        .iter()
+        .filter_map(|reachable| intersect(*reachable, line))
+        .filter(|segment| segment.size.width > 0.0 && segment.size.height > 0.0)
+        .collect()
+}
+
+/// The overlap of two engine-space rectangles, or `None` when they do not
+/// overlap. Half-open on every edge, matching [`Rect::intersects`]: two rects
+/// that only share an edge produce no segment.
+fn intersect(left: Rect, right: Rect) -> Option<Rect> {
+    let x = left.origin.x.max(right.origin.x);
+    let y = left.origin.y.max(right.origin.y);
+    let right_edge = (left.origin.x + left.size.width).min(right.origin.x + right.size.width);
+    let bottom_edge = (left.origin.y + left.size.height).min(right.origin.y + right.size.height);
+    if right_edge <= x || bottom_edge <= y {
+        return None;
+    }
+    Some(Rect::new(x, y, right_edge - x, bottom_edge - y))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DividerPaint, line_rect, line_thickness};
+    use super::{DividerPaint, line_rect, line_thickness, visible_segments};
     use spool_domain::{NodeId, Rect, SplitDividerPresentationSpec, SplitOrientation};
     use spool_domain::{SplitDividerState, SplitHandlePlacement};
 
@@ -86,6 +125,7 @@ mod tests {
             available_length: 1000.0,
             state: SplitDividerState::Idle,
             seam_gap: 12.0,
+            visible_rects: Vec::new(),
         }
     }
 
@@ -218,6 +258,76 @@ mod tests {
             placement.state = state;
             assert_eq!(line_rect(&placement, spec), idle, "{state:?}");
         }
+    }
+
+    // ---- Painting is cut down to the reachable pixels (ADR-0045 §3). ----
+
+    /// The line is never painted where a window covers the seam: the covered
+    /// run simply has no strip.
+    #[test]
+    fn a_covered_run_paints_no_line_at_all() {
+        let spec = SplitDividerPresentationSpec::default();
+        // Vertical seam at x = 500, hot zone 12pt wide, 800pt tall.
+        let mut seam = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 0.0, 12.0, 800.0),
+        );
+        // A floating window covers y 300..500 of the seam.
+        seam.visible_rects = seam.visible_rects_against(&[Rect::new(480.0, 300.0, 40.0, 200.0)]);
+        assert_eq!(
+            visible_segments(&seam, spec),
+            vec![
+                Rect::new(496.0, 0.0, 8.0, 300.0),
+                Rect::new(496.0, 500.0, 8.0, 300.0),
+            ],
+            "the covered middle produces no strip, so the line is never drawn \
+             over the covering window"
+        );
+    }
+
+    /// A fully covered seam paints nothing: the Idle rendering and "behind a
+    /// window" must look identical.
+    #[test]
+    fn a_fully_covered_seam_paints_no_strip() {
+        let spec = SplitDividerPresentationSpec::default();
+        let mut seam = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 0.0, 12.0, 800.0),
+        );
+        seam.visible_rects = seam.visible_rects_against(&[Rect::new(0.0, 0.0, 1000.0, 800.0)]);
+        assert!(seam.visible_rects.is_empty());
+        assert!(visible_segments(&seam, spec).is_empty());
+    }
+
+    /// An unstamped placement (geometry production, or another Space) carries
+    /// no reachable pixel and therefore paints nothing, even though its state
+    /// may say `Hover`.
+    #[test]
+    fn a_placement_without_reachable_pixels_paints_nothing() {
+        let spec = SplitDividerPresentationSpec::default();
+        let mut seam = placement(
+            SplitOrientation::Vertical,
+            Rect::new(20.0, 396.0, 960.0, 12.0),
+        );
+        seam.state = SplitDividerState::Hover;
+        assert!(seam.visible_rects.is_empty());
+        assert!(visible_segments(&seam, spec).is_empty());
+    }
+
+    /// The strips stay inside the painted line, never the whole hot zone: a
+    /// reachable hot-zone pixel outside the line must not widen the paint.
+    #[test]
+    fn a_strip_is_the_line_intersected_with_the_reachable_run() {
+        let spec = SplitDividerPresentationSpec::default();
+        let mut seam = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 0.0, 12.0, 800.0),
+        );
+        seam.visible_rects = vec![Rect::new(494.0, 100.0, 12.0, 50.0)];
+        assert_eq!(
+            visible_segments(&seam, spec),
+            vec![Rect::new(496.0, 100.0, 8.0, 50.0)]
+        );
     }
 
     /// Two dividers keep their own boundaries: the geometry is per placement,

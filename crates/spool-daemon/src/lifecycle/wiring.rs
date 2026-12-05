@@ -98,10 +98,10 @@ pub(crate) fn wire_daemon(
             spool_domain::DiagnosticCategory::Desktop,
         )
     };
-    // The private input shape is proven once for the process. Its
-    // conclusion decides whether the Underlay draws handles at all: without
-    // it the panel still paints bands but draws no handle and installs no
-    // shape, so no invisible hit area and no second presenter exists.
+    // The private input shape is proven once for the process. The Underlay no
+    // longer depends on it (ADR-0045) — it paints bands only — but the
+    // conclusion is still recorded here so both presenters report the same
+    // capability from the same composition root.
     let band = Rc::new(RefCell::new(
         SystemUnderlay::new_with_diagnostics(
             backdrop_presentation,

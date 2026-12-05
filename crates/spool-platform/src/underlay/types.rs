@@ -43,11 +43,11 @@ pub struct UnderlayPanelAttributes {
     pub windowserver_is_onscreen: Option<bool>,
 }
 
-/// Why applying a desired state to a panel failed. A shape failure is the
-/// dangerous direction (a stale or uninstallable region could eat clicks), so
-/// it disables handles instead of only recording an error.
+/// Why applying a desired band state to a panel failed.
+///
+/// There is no shape variant any more (ADR-0045): the Underlay installs no
+/// input shape, so the only way it can fail is a layer or an empty member set.
 #[derive(Debug)]
 pub(super) enum UnderlayError {
-    Shape(String),
     Layer(String),
 }
