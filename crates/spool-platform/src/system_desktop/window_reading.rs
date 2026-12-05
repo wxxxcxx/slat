@@ -232,10 +232,19 @@ impl WindowReading for SystemDesktop {
     /// after a write, when that generation is invalid, and it needs it for a
     /// window in another Space that AX cannot enumerate.
     fn window_server_frame(&self, window_id: WindowId) -> Option<spool_domain::Rect> {
-        cg::window_by_id(window_id)
+        cg::window_description(window_id)
             .ok()
             .flatten()
             .and_then(|window| window.cg_bounds)
+    }
+
+    /// One WindowServer round trip for the whole batch, independent of the AX
+    /// snapshot generation like [`Self::window_server_frame`].
+    fn window_server_windows(
+        &self,
+        window_ids: &[WindowId],
+    ) -> Result<Vec<spool_domain::Window>, ReadError> {
+        cg::window_descriptions(window_ids)
     }
 
     fn commit_window_snapshot(&self) {
@@ -249,7 +258,7 @@ impl WindowReading for SystemDesktop {
         &self,
         window_id: WindowId,
     ) -> Result<Option<spool_domain::StandInControlCapabilities>, ReadError> {
-        let Some(pid) = cg::window_by_id(window_id)
+        let Some(pid) = cg::window_description(window_id)
             .map_err(|error| ReadError::Platform(error.to_string()))?
             .map(|window| window.pid)
         else {

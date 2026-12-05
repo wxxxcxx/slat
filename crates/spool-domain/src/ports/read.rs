@@ -4,7 +4,7 @@ use super::types::{
 };
 use crate::{
     DisplayId, DisplayInfo, LiveWindow, Point, ProcessId, Rect, SpaceId, Window,
-    WindowFilterOptions, WindowId, WindowLimits, WindowLimitsAvailability,
+    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowLimitsAvailability,
 };
 
 pub trait PermissionReading {
@@ -147,6 +147,37 @@ pub trait WindowReading {
     /// [`Self::live_window`].
     fn window_server_frame(&self, _window_id: WindowId) -> Option<Rect> {
         None
+    }
+
+    /// Batch WindowServer metadata lookup for an explicit set of window IDs,
+    /// including windows that are off screen or on another Space.
+    ///
+    /// Returns only windows that WindowServer still knows about (destroyed
+    /// windows are omitted). Independent of the AX snapshot generation.
+    ///
+    /// The default answers one [`Self::window_server_frame`] per ID, so only
+    /// identity and CoreGraphics bounds are facts; adapters with a
+    /// WindowServer description read override it to also report the owning
+    /// process. Everything else in a default record is a placeholder, not a
+    /// read: `pid` is `ProcessId(0)`, `layer` is `Normal` and `is_on_screen`
+    /// is `true` regardless of the window. Callers that need those facts must
+    /// not take them from a default record.
+    fn window_server_windows(&self, window_ids: &[WindowId]) -> Result<Vec<Window>, ReadError> {
+        let mut windows = Vec::new();
+        for &window_id in window_ids {
+            if let Some(frame) = self.window_server_frame(window_id) {
+                windows.push(Window {
+                    id: window_id,
+                    pid: ProcessId(0),
+                    app_name: None,
+                    layer: WindowLayer::Normal,
+                    is_on_screen: true,
+                    snapshot: None,
+                    cg_bounds: Some(frame),
+                });
+            }
+        }
+        Ok(windows)
     }
 
     /// Acknowledge that the snapshot returned by the last successful prepare
