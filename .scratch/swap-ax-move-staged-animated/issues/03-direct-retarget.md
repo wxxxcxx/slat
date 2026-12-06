@@ -4,7 +4,7 @@
 
 **阻塞于：** 无（可立即开始）。派单时机与 Item #137 票 137b 共有 `engine_host/reconcile/tick.rs`，必须等 137b 合入 `main` 后再从最新 `main` 建工作树。
 
-**状态：** ready-for-agent
+**状态：** Canceled（2026-12-06 由 Item #152 路线 B「逐帧 AX 自持时间线」取代；跨进程取消补间不可用这条事实仍然有效，写进了 ADR-0044 Amendment）
 
 **依据：** ADR-0044 2026-12-06 Amendment「直写路径的在飞 retarget 改为『等这一段落地，再从落点起动画』」；真机探针报告 `/tmp/facts-145-probe.md`；诊断事实包 `/tmp/facts-145-retarget.md`。
 
