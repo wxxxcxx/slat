@@ -168,6 +168,17 @@ pub struct AnimatedWritePlan {
     pub needs_size_stage: bool,
 }
 
+/// Whether two frames disagree beyond their per-axis tolerances
+/// ([`crate::ORIGIN_TOLERANCE`], [`crate::SIZE_TOLERANCE`]). Both axis
+/// classifiers below share this one judgment so they cannot drift.
+fn axes_off(from: Rect, to: Rect) -> (bool, bool) {
+    let origin_off = (from.origin.x - to.origin.x).abs() > crate::ORIGIN_TOLERANCE
+        || (from.origin.y - to.origin.y).abs() > crate::ORIGIN_TOLERANCE;
+    let size_off = (from.size.width - to.size.width).abs() > crate::SIZE_TOLERANCE
+        || (from.size.height - to.size.height).abs() > crate::SIZE_TOLERANCE;
+    (origin_off, size_off)
+}
+
 /// Classify an animated frame write `from` → `to` into its axes plan.
 ///
 /// Each axis counts as changed when it differs by more than its tolerance
@@ -181,10 +192,7 @@ pub fn classify_animated_write_axes(from: Option<Rect>, to: Rect) -> AnimatedWri
             needs_size_stage: false,
         };
     };
-    let pos_changed = (from.origin.x - to.origin.x).abs() > crate::ORIGIN_TOLERANCE
-        || (from.origin.y - to.origin.y).abs() > crate::ORIGIN_TOLERANCE;
-    let size_changed = (from.size.width - to.size.width).abs() > crate::SIZE_TOLERANCE
-        || (from.size.height - to.size.height).abs() > crate::SIZE_TOLERANCE;
+    let (pos_changed, size_changed) = axes_off(from, to);
     let (initial_axes, needs_size_stage) = match (pos_changed, size_changed) {
         (true, false) => (WriteAxes::PositionOnly, false),
         (false, true) => (WriteAxes::SizeOnly, false),
@@ -203,11 +211,7 @@ pub fn classify_animated_write_axes(from: Option<Rect>, to: Rect) -> AnimatedWri
 /// more than its tolerance; a frame that landed gets `None`, so the caller
 /// keeps its default whole-frame write.
 pub fn classify_settle_write_axes(expected: Rect, observed: Rect) -> Option<WriteAxes> {
-    let origin_off = (expected.origin.x - observed.origin.x).abs() > crate::ORIGIN_TOLERANCE
-        || (expected.origin.y - observed.origin.y).abs() > crate::ORIGIN_TOLERANCE;
-    let size_off = (expected.size.width - observed.size.width).abs() > crate::SIZE_TOLERANCE
-        || (expected.size.height - observed.size.height).abs() > crate::SIZE_TOLERANCE;
-    match (origin_off, size_off) {
+    match axes_off(expected, observed) {
         (true, false) => Some(WriteAxes::PositionOnly),
         (false, true) => Some(WriteAxes::SizeOnly),
         (true, true) => Some(WriteAxes::Full),
@@ -244,6 +248,12 @@ impl<'a> WriteNote<'a> {
             from,
             axes: WriteAxes::Full,
         }
+    }
+
+    /// Narrow this note to `axes` (a tween settle check, ADR-0044 Amendment 6).
+    pub(super) fn with_axes(mut self, axes: WriteAxes) -> Self {
+        self.axes = axes;
+        self
     }
 }
 

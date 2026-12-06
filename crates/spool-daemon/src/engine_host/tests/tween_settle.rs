@@ -79,7 +79,7 @@ fn an_expired_tween_exemption_is_cleared_and_marks_one_settle_check() {
         .iter()
         .find(|event| event.message == "tween settle check")
         .unwrap_or_else(|| panic!("the settle check reports itself: {events:?}"));
-    assert_eq!(check.fields.get("windows").map(String::as_str), Some("1"));
+    assert_eq!(check.fields.get("count").map(String::as_str), Some("1"));
     // The mark reaches the pass as `DirtyReason::TweenSettleCheck`; a
     // background pass never begins a layout animation, so the only write this
     // tick could issue would be an instant one.

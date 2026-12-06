@@ -38,21 +38,8 @@ where
         if expired.is_empty() {
             return;
         }
-        let windows = expired.len().to_string();
-        let targets: Vec<String> = expired
-            .iter()
-            .filter_map(|window_id| {
-                let effect = memory.applied_effect(*window_id)?;
-                Some(format!("{}={:?}", window_id.0, effect.frame()))
-            })
-            .collect();
+        let count = expired.len().to_string();
         self.scheduler.mark_dirty(DirtyReason::TweenSettleCheck);
-        self.report_state_transition("tween settle check", "windows", windows);
-        if self
-            .desktop_diagnostics
-            .is_enabled(spool_domain::DiagnosticLevel::Debug)
-        {
-            self.report_state_transition("tween settle targets", "targets", targets.join(" "));
-        }
+        self.report_state_transition("tween settle check", "count", count);
     }
 }

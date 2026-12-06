@@ -9,6 +9,7 @@ mod interruption;
 mod maximize;
 mod proxy_and_restore;
 mod reconcile_mismatch;
+mod settle_axes;
 mod support;
 mod transition_support;
 mod transitions_landing;
