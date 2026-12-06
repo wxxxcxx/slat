@@ -236,6 +236,48 @@ fn startup_uses_bundled_defaults_without_creating_a_missing_file() {
     fs::remove_dir_all(directory).unwrap();
 }
 
+/// The daemon startup path keeps a file with unknown keys: the whole document
+/// loads, the warnings travel with it, and stderr gets one line each.
+#[test]
+fn startup_keeps_a_file_with_unknown_keys_and_carries_its_warnings() {
+    let directory = temp_dir("startup-warnings");
+    let path = directory.join("config.toml");
+    fs::write(
+        &path,
+        "containerPadding = 30\nfocusRing = { enabled = false, glow = 1 }\nfutureField = 1\n",
+    )
+    .unwrap();
+    let document = super::io::load_startup_document(&path);
+    assert_eq!(document.layout.container_padding, 30.0);
+    assert!(!document.layout.focus_ring.enabled);
+    assert_eq!(document.layout.key_bindings.len(), 0);
+    let paths: Vec<&str> = document
+        .warnings
+        .iter()
+        .map(crate::ConfigWarning::path)
+        .collect();
+    assert_eq!(paths, ["focusRing.glow", "futureField"]);
+    assert!(
+        document
+            .warnings
+            .iter()
+            .all(|warning| warning.file() == path.display().to_string()
+                && warning.line().is_some())
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn the_bundled_default_has_no_unknown_keys() {
+    let document =
+        crate::load_document(bundled_default(), ConfigFormat::Toml, "default.toml").unwrap();
+    assert_eq!(document.warnings, Vec::new());
+    assert_eq!(
+        document.layout.focus_ring,
+        spool_domain::FocusRingConfig::default()
+    );
+}
+
 #[test]
 fn startup_invalid_file_uses_the_whole_bundled_default() {
     let directory = temp_dir("fallback");

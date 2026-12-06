@@ -1,7 +1,7 @@
 use crate::cli::ConfigCommand;
 use spool_config::{
-    ConfigFormat, bundled_source, check, check_document, discover_user, report_discovery, reset,
-    user_config_path,
+    ConfigFormat, bundled_source, check_document, discover_user, report_discovery, report_warnings,
+    reset, user_config_path,
 };
 use std::io::{self, Write};
 
@@ -20,8 +20,11 @@ pub(crate) fn run(command: ConfigCommand) -> i32 {
             let discovery = discover_user();
             report_discovery(&discovery);
             let path = discovery.selected_path().to_path_buf();
-            match check(&path) {
-                Ok(_config) => {
+            match check_document(&path) {
+                Ok(document) => {
+                    // Unknown keys only warn: the document still loads, so a
+                    // file with warnings stays exit 0.
+                    report_warnings(&document.warnings);
                     println!("ok");
                     0
                 }
@@ -37,7 +40,9 @@ pub(crate) fn run(command: ConfigCommand) -> i32 {
             let path = discovery.selected_path().to_path_buf();
             match check_document(&path) {
                 Ok(document) => {
+                    report_warnings(&document.warnings);
                     let format = discovery.selected_format();
+                    let focus_ring = document.layout.focus_ring;
                     println!("config: {}", path.display());
                     println!("format: {}", format.as_str());
                     println!(
@@ -59,6 +64,12 @@ pub(crate) fn run(command: ConfigCommand) -> i32 {
                     println!(
                         "spaceStretchDurationMs: {}",
                         document.layout.space_stretch_duration_ms
+                    );
+                    println!(
+                        "focusRing: enabled={} color={} durationMs={}",
+                        focus_ring.enabled,
+                        color_name(focus_ring.color),
+                        focus_ring.duration_ms
                     );
                     println!("keys: {}", document.layout.key_bindings.len());
                     for binding in document.layout.key_bindings {
@@ -116,6 +127,22 @@ fn run_show(name: &str) -> i32 {
         Err(error) => {
             print_error(&error);
             1
+        }
+    }
+}
+
+/// The colour spelling the config accepts, so `config effective` prints a
+/// value the user can paste back.
+fn color_name(color: spool_domain::BackdropColor) -> String {
+    use spool_domain::{BackdropColor, PresentationColor};
+    match color {
+        BackdropColor::None => "none".to_owned(),
+        BackdropColor::Semantic(PresentationColor::White) => "white".to_owned(),
+        BackdropColor::Semantic(PresentationColor::Label) => "label".to_owned(),
+        BackdropColor::Semantic(PresentationColor::Accent) => "accent".to_owned(),
+        BackdropColor::Semantic(PresentationColor::Rgba(red, green, blue, alpha))
+        | BackdropColor::Rgba(red, green, blue, alpha) => {
+            format!("#{red:02X}{green:02X}{blue:02X}{alpha:02X}")
         }
     }
 }

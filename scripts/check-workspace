@@ -307,7 +307,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use window::{",
     },
     "spool-config": {
-        "pub use error::{ConfigError, ConfigFileError};",
+        "pub use error::{ConfigError, ConfigFileError, ConfigWarning};",
         "pub use files::{",
         "pub use parse::{",
     },

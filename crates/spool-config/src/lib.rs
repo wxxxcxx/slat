@@ -22,11 +22,11 @@ mod validate;
 mod value;
 mod yaml;
 
-pub use error::{ConfigError, ConfigFileError};
+pub use error::{ConfigError, ConfigFileError, ConfigWarning};
 pub use files::{
     ConfigCandidate, ConfigDiscovery, ResetReport, bundled_default, bundled_source, check,
     check_document, config_dir, discover, discover_user, load_startup, load_startup_document,
-    report_discovery, reset, user_config_path,
+    report_discovery, report_warnings, reset, user_config_path,
 };
 pub use parse::{
     ConfigDocument, ConfigFormat, load_document, load_from_source, parse_bindings, parse_source,

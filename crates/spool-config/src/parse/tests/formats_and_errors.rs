@@ -52,19 +52,12 @@ fn json_unknown_schema_version_rejects_the_document_with_position() {
 
 #[test]
 fn json_errors_carry_line_column_and_field_path() {
-    for (source, path) in [
-        ("{\"containerPadding\": \"wide\"\n}", "containerPadding"),
-        (
-            "{\"windowRules\": {\"rules\": [{\"match\": {\"typo\": 1}, \"action\": {\"floating\": true}}]}}",
-            "windowRules.rules[1].match.typo",
-        ),
-    ] {
-        let error = load_document(source, ConfigFormat::Json, "config.json")
-            .unwrap_err()
-            .to_string();
-        assert!(error.starts_with("config.json:"), "{error}");
-        assert!(error.contains(path), "{error}");
-    }
+    let source = "{\"containerPadding\": \"wide\"\n}";
+    let error = load_document(source, ConfigFormat::Json, "config.json")
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("config.json:"), "{error}");
+    assert!(error.contains("containerPadding"), "{error}");
     let syntax = load_document("{\"a\": }\n", ConfigFormat::Json, "config.json")
         .unwrap_err()
         .to_string();
@@ -72,19 +65,55 @@ fn json_errors_carry_line_column_and_field_path() {
 }
 
 #[test]
-fn unknown_top_level_fields_are_ignored_but_rule_subtrees_reject_them() {
+fn unknown_top_level_fields_are_ignored_everywhere() {
     let config = parse("futureField = { nested = true }\ncontainerPadding = 9").unwrap();
     assert_eq!(config.container_padding, 9.0);
-
-    for (source, path) in [
-        (
-            "keys = [ { chord = 'alt+r', action = 'reconcile', typo = 1 } ]",
-            "keys[1].typo",
-        ),
-        ("windowRules = { typo = 1 }", "windowRules.typo"),
+    for source in [
+        "keys = [ { chord = 'alt+r', action = 'reconcile', typo = 1 } ]",
+        "windowRules = { typo = 1 }",
     ] {
-        let error = parse(&source.replace('\'', "\"")).unwrap_err().to_string();
-        assert!(error.contains(path), "{source}: {error}");
+        assert!(parse(&source.replace('\'', "\"")).is_ok(), "{source}");
+    }
+}
+
+/// Every front-end reports the same unknown key the same way: same path, and
+/// a position inside the source file.
+#[test]
+fn each_front_end_warns_about_a_typo_in_its_own_positioning() {
+    for (format, source, name, position) in [
+        (
+            ConfigFormat::Json,
+            "{\"containerPadding\": 9, \"typo\": 1}",
+            "config.json",
+            "config.json:1:",
+        ),
+        (
+            ConfigFormat::Toml,
+            "containerPadding = 9\ntypo = 1\n",
+            "config.toml",
+            "config.toml:2:",
+        ),
+        (
+            ConfigFormat::Yaml,
+            "containerPadding: 9\ntypo: 1\n",
+            "config.yaml",
+            "config.yaml:2:",
+        ),
+    ] {
+        let document = load_document(source, format, name).unwrap();
+        assert_eq!(document.layout.container_padding, 9.0, "{name}");
+        assert_eq!(document.warnings.len(), 1, "{name}");
+        let warning = &document.warnings[0];
+        assert_eq!(warning.path(), "typo", "{name}");
+        assert!(warning.line().is_some(), "{name}: {warning}");
+        assert!(
+            warning.to_string().starts_with(position),
+            "{name}: {warning}"
+        );
+        assert!(
+            warning.to_string().ends_with(": typo: unknown config key"),
+            "{name}"
+        );
     }
 }
 
@@ -247,11 +276,6 @@ fn toml_errors_carry_line_column_and_field_path() {
             "containerPadding",
         ),
         ("schemaVersion = 2\n", "config.toml:1:", "schemaVersion"),
-        (
-            "[windowRules]\ntypo = 1\n",
-            "config.toml:2:",
-            "windowRules.typo",
-        ),
     ] {
         let error = load_document(source, ConfigFormat::Toml, "config.toml")
             .unwrap_err()
@@ -275,11 +299,6 @@ fn yaml_errors_carry_line_column_and_field_path() {
             "containerPadding",
         ),
         ("schemaVersion: 2\n", "config.yaml:1:", "schemaVersion"),
-        (
-            "windowRules:\n  typo: 1\n",
-            "config.yaml:2:",
-            "windowRules.typo",
-        ),
         (
             "containerPadding: 1\ncontainerPadding: 2\n",
             "config.yaml:2:",

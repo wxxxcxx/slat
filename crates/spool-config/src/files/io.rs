@@ -70,7 +70,12 @@ pub fn load_startup_document(path: &Path) -> ConfigDocument {
         }
     };
     match load_document(&source, format, &path.display().to_string()) {
-        Ok(document) => document,
+        Ok(document) => {
+            // The daemon owns stdout; config diagnostics go to stderr, and an
+            // unknown key never costs the user the rest of the document.
+            report_warnings(&document.warnings);
+            document
+        }
         Err(error) => {
             eprintln!("spool: config error: {error}; using bundled defaults.");
             bundled_document(Some(bundled_default()))
@@ -128,6 +133,13 @@ pub(super) fn reset_with_default(
         path: path.to_path_buf(),
         backup_path,
     })
+}
+
+/// Print every warning with one `spool: config warning:` prefix.
+pub fn report_warnings(warnings: &[crate::ConfigWarning]) {
+    for warning in warnings {
+        eprintln!("spool: config warning: {warning}; the key is ignored.");
+    }
 }
 
 fn report_file_failure(path: &Path, reason: &str) {
