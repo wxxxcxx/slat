@@ -593,6 +593,7 @@ def real_app_status_timeout(root: Path) -> None:
                 except socket.timeout:
                     continue
                 with client:
+                    request: dict = {}
                     chunks = bytearray()
                     while not stop.is_set():
                         try:
@@ -607,7 +608,7 @@ def real_app_status_timeout(root: Path) -> None:
                             break
                         except json.JSONDecodeError:
                             continue
-                    if not chunks:
+                    if not chunks or not request:
                         continue
                     method = request.get("method")
                     if method == "status":
@@ -675,6 +676,7 @@ def real_app_stage_manager_status(root: Path) -> None:
                 except socket.timeout:
                     continue
                 with client:
+                    request: dict = {}
                     chunks = bytearray()
                     while not stop.is_set():
                         try:
@@ -689,7 +691,7 @@ def real_app_stage_manager_status(root: Path) -> None:
                             break
                         except json.JSONDecodeError:
                             continue
-                    if not chunks:
+                    if not chunks or not request:
                         continue
                     if request.get("method") != "status":
                         response = {
@@ -1784,7 +1786,7 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
                 for container_id in leaf_container_ids(child)
             ]
 
-        leaves = leaf_container_ids(tree["data"]["spaces"][0]["action", "tree"])
+        leaves = leaf_container_ids(tree["data"]["spaces"][0]["tree"])
         explicit = rpc(
             socket_path,
             "swap",
