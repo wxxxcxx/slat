@@ -153,10 +153,11 @@ impl KnownSpaces {
     ) -> Option<LayoutPassReport> {
         let config = self.config.clone();
         let departed = (handoff.previous_target, handoff.previous_return_frame);
-        let state = self
-            .spaces
-            .get_mut(&handoff.space)?
-            .retarget_maximize(handoff.target, handoff.target_return_frame, Some(departed))?;
+        let state = self.spaces.get_mut(&handoff.space)?.retarget_maximize(
+            handoff.target,
+            handoff.target_return_frame,
+            Some(departed),
+        )?;
         // The handoff's writes belong to this Space's Layout Memory, the same
         // record the entry and the exit record into.
         let memory = &mut self.spaces.get_mut(&handoff.space)?.layout_memory;

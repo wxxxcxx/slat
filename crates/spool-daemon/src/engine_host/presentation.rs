@@ -129,6 +129,11 @@ where
     /// that is being torn down; the backdrop is emptied last so it never
     /// shows through a layer that is still up.
     pub(super) fn clear_tiling_presentation(&mut self) {
+        // Clear Tiling Presentation owns every transient layout mode, Monocle
+        // included: the active maximize exits (the toggle already restored the
+        // parked windows, this lands the target back in its slot) and no Space
+        // keeps the flag for a tiling that is off.
+        self.close_monocle_modes();
         self.cancel_all_pointer_interactions();
         self.reset_standin_controls();
         self.overlay_reveal.reset_context();

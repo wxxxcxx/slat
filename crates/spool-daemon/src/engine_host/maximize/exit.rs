@@ -80,23 +80,6 @@ where
             .mark_dirty(spool_domain::DirtyReason::LayoutFactsUnreadable);
     }
 
-    pub(in crate::engine_host) fn exit_maximize(&mut self) -> EngineCommandResult {
-        let Some(space) = self.spaces.current_space() else {
-            return EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Unsupported,
-            };
-        };
-        if self.exit_maximize_in_space(space).exited() {
-            EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Exited,
-            }
-        } else {
-            EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Unsupported,
-            }
-        }
-    }
-
     /// Global lifecycle exits apply to every Known Space that still holds
     /// transient Maximize state. Layout Memory is about to be dropped or
     /// paused as a whole, so leaving a background Space behind would strand

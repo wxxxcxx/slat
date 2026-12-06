@@ -175,9 +175,11 @@ impl KnownSpaces {
         target_return_frame: Rect,
         parked_return_frames: BTreeMap<WindowId, Rect>,
     ) -> Option<MaximizeState> {
-        self.spaces
-            .get_mut(&space)?
-            .start_maximize(target, target_return_frame, parked_return_frames)
+        self.spaces.get_mut(&space)?.start_maximize(
+            target,
+            target_return_frame,
+            parked_return_frames,
+        )
     }
 
     /// Whether `window_id` is a tiling (Window Chain) window of `space`. Only a
@@ -236,8 +238,10 @@ impl KnownSpaces {
         target_return_frame: Rect,
         departed_return_frame: Option<(WindowId, Rect)>,
     ) -> Option<MaximizeState> {
-        self.spaces
-            .get_mut(&space)?
-            .retarget_maximize(target, target_return_frame, departed_return_frame)
+        self.spaces.get_mut(&space)?.retarget_maximize(
+            target,
+            target_return_frame,
+            departed_return_frame,
+        )
     }
 }

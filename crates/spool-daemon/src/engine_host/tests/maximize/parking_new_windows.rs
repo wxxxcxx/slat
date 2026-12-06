@@ -327,7 +327,7 @@ fn maximize_retries_a_refused_new_window_park_without_reading_back() {
 /// window where the snapshot still names the previous owner must park the
 /// window the user just clicked.
 #[test]
-fn maximize_uses_the_live_focus_fact_instead_of_the_last_snapshot() {
+fn monocle_target_follows_the_focus_event_trace_not_the_live_read() {
     let (mut host, world, _) = host_with_state();
     host.start();
     while host.scheduler.take_for_tick().is_some() {
@@ -349,8 +349,17 @@ fn maximize_uses_the_live_focus_fact_instead_of_the_last_snapshot() {
     );
     assert_eq!(
         host.spaces.maximize_target(),
+        Some(WindowId(1)),
+        "the press only turns the mode on; the target is the focus event trace's"
+    );
+    // The live read never becomes a third focus source: a focus event naming
+    // window 2 is what moves the target.
+    world.borrow_mut().focused_window = Some(WindowId(2));
+    host.on_system_event(spool_domain::SystemEvent::FocusChanged(Some(WindowId(2))));
+    assert_eq!(
+        host.spaces.maximize_target(),
         Some(WindowId(2)),
-        "Maximize must act on the window the system focuses now, not the cached owner"
+        "the focus event hands the maximize frame over"
     );
 }
 

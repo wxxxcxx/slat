@@ -129,13 +129,22 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
     host.on_tick();
 
     assert!(
-        host.spaces.maximize_for_space(SpaceId(7)).is_none(),
+        host.maximize_exits.pending_spaces.is_empty(),
         "the pending topology exit runs once the display inventory is readable"
+    );
+    // Monocle keeps the Space's mode, so its own evaluation maximizes the
+    // tiled focus again at the geometry the readable inventory reports.
+    assert!(host.spaces.is_monocle_in_space(SpaceId(7)));
+    assert_eq!(
+        host.spaces
+            .maximize_for_space(SpaceId(7))
+            .map(|state| state.target),
+        Some(WindowId(1))
     );
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
-        "the retried topology exit restores the parked neighbour: {:?}",
+        !spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "the re-evaluated Monocle parks the neighbour again: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
 }

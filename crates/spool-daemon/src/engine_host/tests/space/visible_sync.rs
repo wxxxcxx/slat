@@ -171,9 +171,14 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
         host.spaces.maximize_for_space(SpaceId(7)).is_some(),
         "a Space whose display facts were unreadable keeps its exit pending"
     );
-    assert!(
-        host.spaces.maximize_for_space(SpaceId(8)).is_none(),
-        "the Space whose display facts were readable still exits"
+    assert_eq!(
+        host.maximize_exits
+            .pending_spaces
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![SpaceId(7)],
+        "the readable Space's exit is consumed and only the unreadable one stays pending"
     );
     assert!(
         diagnostics
@@ -184,10 +189,19 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
         "the deferred exit is diagnosed: {:?}",
         diagnostics.0.borrow()
     );
+    // The readable Space exited and then re-evaluated its own Monocle, so its
+    // tiled focus holds the frame again and its neighbour parks once more.
+    assert!(host.spaces.is_monocle_in_space(SpaceId(8)));
+    assert_eq!(
+        host.spaces
+            .maximize_for_space(SpaceId(8))
+            .map(|state| state.target),
+        Some(WindowId(3))
+    );
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(4)], &[display]),
-        "the readable Space's parked neighbour returns: {:?}",
+        !spool_domain::frame_is_visible(world.borrow().frames[&WindowId(4)], &[display]),
+        "the re-evaluated Monocle parks the neighbour again: {:?}",
         world.borrow().frames[&WindowId(4)]
     );
 
@@ -204,8 +218,8 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
         world.borrow().frames[&WindowId(2)]
     );
 
-    // Both exits are done, so the intent is gone: a Maximize entered now is
-    // untouched by later dirty ticks.
+    // Both exits are done: the chord now turns Space 8's Monocle off, and
+    // later dirty ticks never revive a mode the user ended.
     world.borrow_mut().focused_window = Some(WindowId(3));
     host.note_focus_event(Some(WindowId(3)));
     world.borrow_mut().focused_window = Some(WindowId(3));
@@ -213,16 +227,17 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: spool_domain::MaximizeOutcome::Entered,
+            outcome: spool_domain::MaximizeOutcome::Exited,
         }
     );
+    assert!(!host.spaces.is_monocle_in_space(SpaceId(8)));
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
     host.on_window_fact(WindowFactChange::Appeared(WindowId(4)));
     host.on_tick();
     assert!(
-        host.spaces.maximize_for_space(SpaceId(8)).is_some(),
-        "once every triggered exit ran, later Maximize state is never retired"
+        host.spaces.maximize_for_space(SpaceId(8)).is_none(),
+        "once the mode is off, later Maximize state is never revived"
     );
 }
 

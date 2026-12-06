@@ -38,163 +38,29 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    pub(crate) fn execute_maximize(&mut self) -> EngineCommandResult {
-        if self.floating_geometry_settling || !self.desktop_io_enabled {
-            return EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Unsupported,
-            };
-        }
-        // The press acts on the window the user is focused on. Maximize is a
-        // per-Space transient fact, so deciding from `is_maximizing()` alone
-        // would exit the recorded target after focus moved to another window,
-        // and the user would need a second press to maximize the new one.
-        let Some(target) = self.system_focused_managed_window() else {
-            // No managed focus: an active Maximize is still an explicit cancel.
-            if self.spaces.is_maximizing() {
-                return self.exit_maximize();
-            }
-            return EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::NoFocusedWindow,
-            };
+    /// One transient maximize pass over the current Known Space.
+    pub(in crate::engine_host) fn apply_maximize_layout_for(&mut self, display: &DisplayInfo) {
+        let Some(space) = self.spaces.current_space() else {
+            return;
         };
-        let mut resumed_return_frame = None;
-        if self.spaces.is_maximizing() {
-            if self.spaces.maximize_target() == Some(target) {
-                return self.exit_maximize();
-            }
-            // A sheet, dialog, or panel that briefly owns system focus is not
-            // a new Maximize target; the press stays a cancel. This also keeps
-            // an unreadable AX snapshot from silently replacing the visible
-            // Maximize with a target we cannot park or restore.
-            let can_take_over = match self.desktop.live_window(target) {
-                Ok(Some(live)) => {
-                    spool_domain::maximize_window_disposition(&live)
-                        == spool_domain::MaximizeWindowDisposition::Park
-                }
-                Ok(None) | Err(_) => false,
-            };
-            if !can_take_over {
-                return self.exit_maximize();
-            }
-            let Some(space) = self.spaces.current_space() else {
-                return EngineCommandResult::Maximized {
-                    outcome: MaximizeOutcome::Unsupported,
-                };
-            };
-            // The old Maximize parked this window, so its live frame is
-            // offscreen. The park record is the frame it must return to once
-            // the new Maximize ends.
-            resumed_return_frame = self
-                .spaces
-                .maximize_for_space(space)
-                .and_then(|state| state.parked_return_frames.get(&target).copied());
-            if !self.exit_maximize_in_space(space).exited() {
-                return EngineCommandResult::Maximized {
-                    outcome: MaximizeOutcome::Unsupported,
-                };
-            }
-        }
-        let Some(display) = self.target_display() else {
-            return EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Unsupported,
-            };
-        };
-        let Some(space) = self
-            .spaces
-            .window_space(target)
-            .filter(|space| Some(*space) == self.spaces.current_space())
-        else {
-            return EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Unsupported,
-            };
-        };
-        let memory = self.spaces.layout_memory_for_space(space);
-        let target_was_proxy = memory.is_some_and(|memory| memory.has_standin_proxy(target));
-        // The previous command's writes invalidate the AX snapshot, so a press
-        // that lands before the next generation publishes may not read the
-        // target. Layout Memory still holds the presentation that command
-        // landed; use it instead of dropping the press.
-        let live = match self.desktop.live_window(target) {
-            Ok(Some(live)) => Some(live),
-            Ok(None) => {
-                return EngineCommandResult::Maximized {
-                    outcome: MaximizeOutcome::NoFocusedWindow,
-                };
-            }
-            Err(error) => {
-                self.report_window_error("maximize target unreadable", target, error.to_string());
-                None
-            }
-        };
-        let remembered_frame = memory.and_then(|memory| memory.interaction_rect(target));
-        let target_return_frame = resumed_return_frame.or_else(|| {
-            if target_was_proxy {
-                remembered_frame.or_else(|| live.as_ref().and_then(|live| live.frame))
-            } else {
-                live.as_ref()
-                    .and_then(|live| live.frame)
-                    .or(remembered_frame)
-            }
-        });
-        let Some(target_return_frame) = target_return_frame else {
-            self.report_window_error(
-                "maximize target frame unreadable",
-                target,
-                "Accessibility returned no frame".into(),
-            );
-            return EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Unsupported,
-            };
-        };
-        let window_ids = self.spaces.window_ids_for_space(space);
-        let mut parked_return_frames = std::collections::BTreeMap::new();
-        for window_id in window_ids.iter().filter(|window_id| **window_id != target) {
-            let live = self.desktop.live_window(*window_id).ok().flatten();
-            if live.as_ref().is_some_and(|live| {
-                spool_domain::maximize_window_disposition(live)
-                    == spool_domain::MaximizeWindowDisposition::LeaveVisible
-            }) {
-                continue;
-            }
-            let frame = memory
-                .and_then(|memory| memory.interaction_rect(*window_id))
-                .or_else(|| live.and_then(|live| live.frame));
-            if let Some(frame) = frame {
-                parked_return_frames.insert(*window_id, frame);
-            }
-        }
-        if self
-            .spaces
-            .start_maximize(target, target_return_frame, parked_return_frames)
-            .is_none()
-        {
-            return EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Unsupported,
-            };
-        }
-        self.cancel_all_pointer_interactions();
-        self.apply_maximize_layout_for(&display);
-        self.sync_standin_visibility_from_current_displays();
-        self.retain_managed_standins();
-        self.activate_window(target);
-        self.raise_floating_windows();
-        // The maximized window covers the Space's container geometry: retract
-        // the tiled Split Handles now instead of waiting for the next
-        // reconcile, which derives the same empty list from the parking pass.
-        self.present_split_handles_for_space(space, &display);
-        self.present_backdrop();
-        EngineCommandResult::Maximized {
-            outcome: MaximizeOutcome::Entered,
-        }
+        self.apply_maximize_layout_in_space(space, display);
     }
 
-    pub(in crate::engine_host) fn apply_maximize_layout_for(&mut self, display: &DisplayInfo) {
+    /// One transient maximize pass over a named Known Space. Monocle evaluates
+    /// the Space a display shows, so the pass is addressed by Space rather than
+    /// by whatever the engine last adopted.
+    pub(in crate::engine_host) fn apply_maximize_layout_in_space(
+        &mut self,
+        space: spool_domain::SpaceId,
+        display: &DisplayInfo,
+    ) {
         self.settle_pending_maximize_standins();
         let frame_writer = writers::FrameAnimatingWriter::new(&self.writer);
         let writer = InteractiveWindowWriter(&frame_writer);
         let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
         let pass_now = std::time::Instant::now();
-        let report = self.spaces.apply_maximize_layout(
+        let report = self.spaces.apply_maximize_layout_in_space(
+            space,
             display.visible_frame,
             &self.desktop,
             &writer,
@@ -213,13 +79,12 @@ where
         // compositor-check exemption (ADR-0044 §4). The pass is deliberately
         // outside the settled pipeline — Maximize never waits for a layout
         // reconcile — so it arms its own exemption from its own clock.
-        if let Some(memory) = self.spaces.layout_memory_mut_for_space(None) {
+        if let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space)) {
             arm_animation_guards(&report, memory, pass_now);
         }
         // An animated Maximize write starts a frame timeline for the engine
         // loop to drive.
-        let space_id = self.spaces.current_space();
-        self.register_frame_animations(&report, space_id, false, &BTreeSet::new(), pass_now);
+        self.register_frame_animations(&report, Some(space), false, &BTreeSet::new(), pass_now);
         // The target's cover is retained for one frame so its real window can
         // accept the new geometry without exposing the desktop. The engine
         // loop owns that settlement (see `settle_pending_maximize_standins`);

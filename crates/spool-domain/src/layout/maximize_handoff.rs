@@ -1,7 +1,7 @@
 //! Monocle's direct target handoff (ADR-0023 2026-12-06 Amendment §3).
 
 use super::containment::calculate_offscreen_rect;
-use super::effect::{apply_effect, WriteNote};
+use super::effect::{WriteNote, apply_effect};
 use super::maximize::maximize_target_rect;
 use super::reconcile::LayoutMemory;
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
@@ -68,7 +68,7 @@ pub fn apply_maximize_handoff(
         let from = memory
             .last_applied
             .get(&window_id)
-            .map(|effect| effect.frame());
+            .map(|remembered| remembered.frame());
         let transition = FrameTransition::instant(from, effect.frame());
         report.writes += 1;
         report.written_windows.push(window_id);
