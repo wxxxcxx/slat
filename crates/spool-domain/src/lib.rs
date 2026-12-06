@@ -135,9 +135,9 @@ pub use presentation::{
     InteractionPresentationSpec, PresentationBlending, PresentationCollectionBehavior,
     PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
     REFRESH_RATE_SANITY_MAX_HZ, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
-    SPLIT_DIVIDER_ENTER_DELAY, SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec,
-    SplitDividerPresentationSpec, StandInControlsPresentationSpec, StandInPresentationSpec,
-    frame_rate_ceiling_hz, sane_refresh_rate_hz,
+    SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec, SplitDividerPresentationSpec,
+    StandInControlsPresentationSpec, StandInPresentationSpec, frame_rate_ceiling_hz,
+    sane_refresh_rate_hz,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,
