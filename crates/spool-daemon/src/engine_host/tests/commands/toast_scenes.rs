@@ -90,6 +90,76 @@ fn the_tiling_switch_announces_what_it_reached() {
 }
 
 #[test]
+fn the_monocle_toggle_announces_which_way_the_mode_went() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.start();
+    focus_window_one(&mut host, &world);
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert_eq!(
+        primaries(&interaction),
+        vec![spool_domain::TOAST_MONOCLE_ON.to_string()],
+        "the press really turned Monocle on, so the hint says so"
+    );
+    assert_eq!(
+        toasts(&interaction)[0].0,
+        SpaceId(7),
+        "a global scene draws on the current Space's panel"
+    );
+
+    reset_toasts(&interaction);
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    assert_eq!(
+        primaries(&interaction),
+        vec![spool_domain::TOAST_MONOCLE_OFF.to_string()]
+    );
+}
+
+#[test]
+fn a_refused_monocle_toggle_sends_nothing() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.start();
+    // Tiling off refuses the press: `Unsupported` is a mode that never moved.
+    assert_eq!(
+        host.execute(EngineCommand::Toggle),
+        EngineCommandResult::Toggled {
+            tiling_enabled: false
+        }
+    );
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Unsupported,
+        }
+    );
+    assert!(
+        toasts(&interaction).is_empty(),
+        "a refused press never changed the mode and owes no hint"
+    );
+}
+
+#[test]
 fn a_disabled_toast_switch_sends_no_scene() {
     let (mut host, world, interaction) = recording_host();
     {
@@ -102,7 +172,22 @@ fn a_disabled_toast_switch_sends_no_scene() {
     host.start();
     reset_toasts(&interaction);
 
-    host.execute(EngineCommand::Toggle);
+    // Monocle is a scene of its own (spec scene 2) and honours the same
+    // switch: the press comes first, while tiling is still on and the mode
+    // really enters.
+    focus_window_one(&mut host, &world);
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert_eq!(
+        host.execute(EngineCommand::Toggle),
+        EngineCommandResult::Toggled {
+            tiling_enabled: false
+        }
+    );
     focus_window_one(&mut host, &world);
     host.execute(EngineCommand::ToggleFloating);
     host.execute(EngineCommand::AdjustLayoutRatio(

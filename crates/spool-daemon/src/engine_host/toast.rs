@@ -145,10 +145,23 @@ where
     ///
     /// Callers present this only after `EngineFacts` really flipped the switch.
     pub(in crate::engine_host) fn announce_tiling_toggle(&mut self, enabled: bool) {
+        self.announce_switch(ToastText::tiling(enabled));
+    }
+
+    /// The Monocle switch scene: `MONOCLE ON` / `MONOCLE OFF`.
+    ///
+    /// A global scene like the tiling switch: it draws on the current Space's
+    /// panel. Callers present it only after the mode flag really changed.
+    pub(in crate::engine_host) fn announce_monocle_toggle(&mut self, enabled: bool) {
+        self.announce_switch(ToastText::monocle(enabled));
+    }
+
+    /// The boolean-switch shape both switch scenes share: a global scene, so it
+    /// draws on the current Space's panel against its owner display.
+    fn announce_switch(&mut self, text: ToastText) {
         let Some((space, visible_frame)) = self.current_space_toast_anchor() else {
             return;
         };
-        let text = ToastText::tiling(enabled);
         self.present_toast(space, &text, visible_frame);
     }
 
