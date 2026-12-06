@@ -1,286 +1,39 @@
 //! The Toast: one transient line of large text on the Interaction Overlay.
 //!
 //! A Toast describes what the user just did (`3 / 4` after a Space switch).
-//! It draws for [`ToastPresentationSpec::duration_ms`], fades over
-//! [`ToastPresentationSpec::fade_ms`] and removes itself, so the panel is back
-//! to zero visible layers once the last Toast is gone (ADR-0038 §2). It never
-//! joins the input shape: a hint must not swallow a click.
+//! It draws for [`ToastPresentationSpec::duration_ms`], slides in and out, and
+//! removes itself, so the panel is back to zero visible layers once the last
+//! Toast is gone (ADR-0038 §2). It never joins the input shape: a hint must not
+//! swallow a click.
 //!
 //! The look is engine-owned like every other presentation value: the platform
-//! maps [`BackdropColor`] to an AppKit colour and the numbers below to a text
-//! layer; it never invents a font size, an inset or a duration of its own.
-//! [`ToastText`] is the text contract: the daemon produces it through pure
+//! maps [`BackdropColor`] to an AppKit colour and the spec's numbers to a plate
+//! layer; it never invents a font size, an inset, a radius or a duration of its
+//! own. [`ToastText`] is the text contract: the daemon produces it through pure
 //! constructors, the platform only renders the lines.
 
-use super::backdrop::BackdropColor;
-use super::focus_ring::FocusRingEasing;
-use super::primitives::PresentationColor;
-use crate::{PauseReason, Rect, TOAST_DEFAULT_DURATION_MS, ToastConfig, WindowClass};
+mod spec;
+mod text;
 
-/// The fade's length. The dwell in [`ToastPresentationSpec::duration_ms`]
-/// ends first, then the text fades over this window.
-pub const TOAST_FADE_DURATION_MS: u32 = 300;
-/// How far the text sits below the display's visible-frame top edge, in points.
-pub const TOAST_TOP_INSET: f64 = 64.0;
-/// The font size as a fraction of the visible frame's height, so a 4K display
-/// reads the same as a 1080p one instead of shrinking into a whisper.
-pub const TOAST_FONT_SIZE_RATIO: f64 = 0.04;
-/// The floor for very short visible frames: proportional sizing must never
-/// produce an unreadable line.
-pub const TOAST_MIN_FONT_SIZE: f64 = 24.0;
-/// The box's height per point of font size. Sized for the single-line case the
-/// ticket ships; the secondary line (ticket 02's scenes) reuses the same box.
-pub const TOAST_LINE_HEIGHT_RATIO: f64 = 1.4;
-/// The text box's width as a fraction of the visible frame's width. The box is
-/// centred, so there is room for a long display name without clipping.
-pub const TOAST_WIDTH_RATIO: f64 = 0.4;
-
-/// Every literal the Toast can say (`.scratch/toast/spec.md` scenes 2–6). The
-/// copy lives here so the daemon never composes a sentence.
-pub const TOAST_TILING_ON: &str = "TILING ON";
-pub const TOAST_TILING_OFF: &str = "TILING OFF";
-pub const TOAST_TILING_PAUSED: &str = "TILING PAUSED";
-pub const TOAST_MONOCLE_ON: &str = "MONOCLE ON";
-pub const TOAST_MONOCLE_OFF: &str = "MONOCLE OFF";
-pub const TOAST_FLOATING: &str = "FLOATING";
-pub const TOAST_TILING: &str = "TILING";
-/// Decimal places for the ratio scene (`0.618`). Trailing zeros are trimmed
-/// afterwards, so `0.5` reads as `0.5` and not `0.500`.
-pub const TOAST_SHARE_DECIMALS: usize = 3;
-/// The reason line the pause scene puts under `TILING PAUSED`.
-pub const TOAST_REASON_STAGE_MANAGER: &str = "Stage Manager";
-
-/// One declarative Toast request: what it looks like and how long it stays.
-///
-/// The daemon decides *whether* a Toast is owed and what it says; this spec
-/// decides *how* it looks. The platform presenter owns nothing but the
-/// enumeration → AppKit mapping.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ToastPresentationSpec {
-    /// The text colour.
-    pub color: BackdropColor,
-    /// How long the text stays fully opaque, in milliseconds.
-    pub duration_ms: u32,
-    /// How long the fade takes, in milliseconds. Zero removes the text the
-    /// moment the dwell ends.
-    pub fade_ms: u32,
-    /// The offset from the visible frame's top edge.
-    pub top_inset: f64,
-    /// The font size as a fraction of the visible frame's height.
-    pub font_size_ratio: f64,
-    /// The floor for the proportional font size.
-    pub min_font_size: f64,
-    /// The text box's height per point of font size.
-    pub line_height_ratio: f64,
-    /// The text box's width as a fraction of the visible frame's width.
-    pub width_ratio: f64,
-    /// The fade's easing curve. The same enumeration the focus ring uses, so
-    /// the platform never invents a timing function of its own.
-    pub easing: FocusRingEasing,
-}
-
-impl Default for ToastPresentationSpec {
-    fn default() -> Self {
-        Self {
-            color: BackdropColor::Semantic(PresentationColor::White),
-            duration_ms: TOAST_DEFAULT_DURATION_MS,
-            fade_ms: TOAST_FADE_DURATION_MS,
-            top_inset: TOAST_TOP_INSET,
-            font_size_ratio: TOAST_FONT_SIZE_RATIO,
-            min_font_size: TOAST_MIN_FONT_SIZE,
-            line_height_ratio: TOAST_LINE_HEIGHT_RATIO,
-            width_ratio: TOAST_WIDTH_RATIO,
-            easing: FocusRingEasing::EaseOut,
-        }
-    }
-}
-
-impl ToastPresentationSpec {
-    /// Resolve the configured Toast into a presentation spec.
-    ///
-    /// `None` means "draw nothing": `toast.enabled` is off. The config owns
-    /// only `durationMs` (and the position, which has one legal value);
-    /// every geometric value stays a built-in default so a user cannot turn
-    /// the Toast into a full-screen billboard.
-    pub fn from_config(config: &ToastConfig) -> Option<Self> {
-        config.enabled.then(|| Self {
-            duration_ms: config.duration_ms,
-            ..Self::default()
-        })
-    }
-
-    /// The dwell in Core Animation's seconds unit.
-    pub fn duration_seconds(&self) -> f64 {
-        f64::from(self.duration_ms) / 1000.0
-    }
-
-    /// The fade in Core Animation's seconds unit.
-    pub fn fade_seconds(&self) -> f64 {
-        f64::from(self.fade_ms) / 1000.0
-    }
-
-    /// The dwell plus the fade: the layer's whole lifetime in seconds.
-    pub fn lifetime_seconds(&self) -> f64 {
-        self.duration_seconds() + self.fade_seconds()
-    }
-
-    /// The fraction of the animation spent holding the text fully opaque.
-    /// A zero-length lifetime has nothing to hold.
-    pub fn hold_fraction(&self) -> f64 {
-        let lifetime = self.lifetime_seconds();
-        if lifetime <= 0.0 {
-            return 0.0;
-        }
-        (self.duration_seconds() / lifetime).clamp(0.0, 1.0)
-    }
-
-    /// The font size for one display: proportional to the visible frame's
-    /// height, floored so a short frame never renders unreadable text.
-    pub fn font_size(&self, visible_frame: Rect) -> f64 {
-        (visible_frame.size.height * self.font_size_ratio).max(self.min_font_size)
-    }
-
-    /// The text box, in engine coordinates (global top-left).
-    ///
-    /// Horizontally centred on the visible frame, `top_inset` below its top
-    /// edge. The box is pure geometry; the layer frame goes through the panel's
-    /// own conversion funnel afterwards.
-    pub fn toast_rect(&self, visible_frame: Rect) -> Rect {
-        let font_size = self.font_size(visible_frame);
-        let width = visible_frame.size.width * self.width_ratio;
-        Rect::new(
-            visible_frame.origin.x + (visible_frame.size.width - width) / 2.0,
-            visible_frame.origin.y + self.top_inset,
-            width,
-            font_size * self.line_height_ratio,
-        )
-    }
-}
-
-/// The text contract: one primary line plus an optional secondary line.
-///
-/// The literal strings live here so the daemon never invents copy and the
-/// platform never composes a sentence. Every scene of the toast spec has its
-/// own constructor on this type.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToastText {
-    pub primary: String,
-    pub secondary: Option<String>,
-}
-
-impl ToastText {
-    /// One line of text.
-    pub fn new(primary: impl Into<String>) -> Self {
-        Self {
-            primary: primary.into(),
-            secondary: None,
-        }
-    }
-
-    /// One primary line with a secondary detail line.
-    pub fn with_secondary(primary: impl Into<String>, secondary: impl Into<String>) -> Self {
-        Self {
-            primary: primary.into(),
-            secondary: Some(secondary.into()),
-        }
-    }
-
-    /// The Space scene: `<ordinal> / <total>` in the owner display's own
-    /// Space strip (GLOSSARY.md "Space Strip"), never a cross-display order.
-    ///
-    /// `None` when the strip holds one Space: a `1 / 1` hint is noise, and
-    /// the spec explicitly asks for no Toast in that case. An ordinal outside
-    /// `1..=total` is not a fact the engine can state, so it draws nothing
-    /// either.
-    pub fn space(ordinal: usize, total: usize) -> Option<Self> {
-        (total > 1 && ordinal >= 1 && ordinal <= total)
-            .then(|| Self::new(format!("{ordinal} / {total}")))
-    }
-
-    /// The tiling switch scene: `TILING ON` / `TILING OFF`.
-    pub fn tiling(enabled: bool) -> Self {
-        Self::switch(TOAST_TILING_ON, TOAST_TILING_OFF, enabled)
-    }
-
-    /// The Monocle switch scene: `MONOCLE ON` / `MONOCLE OFF`.
-    ///
-    /// The Maximize hotkey toggles Monocle per Space (ADR-0023 2026-12-06
-    /// Amendment); this is what the press says once the mode flag really
-    /// changed.
-    pub fn monocle(enabled: bool) -> Self {
-        Self::switch(TOAST_MONOCLE_ON, TOAST_MONOCLE_OFF, enabled)
-    }
-
-    /// The boolean-switch shape both switch scenes share: the copy a flag
-    /// reads as.
-    fn switch(on: &str, off: &str, enabled: bool) -> Self {
-        Self::new(if enabled { on } else { off })
-    }
-
-    /// The Stage Manager pause scene: `TILING PAUSED` with the reason below
-    /// it, so a user who never opened the setting still learns where the
-    /// pause comes from.
-    pub fn pause(reason: PauseReason) -> Self {
-        Self::with_secondary(TOAST_TILING_PAUSED, pause_reason_label(reason))
-    }
-
-    /// The window layer scene: `FLOATING` / `TILING`.
-    ///
-    /// `None` for [`WindowClass::Ignored`]: an ignored window never joined the
-    /// managed layers, so a layer name would describe a change that did not
-    /// happen.
-    pub fn window_layer(class: WindowClass) -> Option<Self> {
-        match class {
-            WindowClass::Floating => Some(Self::new(TOAST_FLOATING)),
-            WindowClass::Tiled => Some(Self::new(TOAST_TILING)),
-            WindowClass::Ignored => None,
-        }
-    }
-
-    /// The ratio scene: the focused window's current share of its split.
-    ///
-    /// Rounded to [`TOAST_SHARE_DECIMALS`] and stripped of trailing zeros, so
-    /// the preset cycle reads `0.5` → `0.618`. `None` for a value that is not
-    /// a real share: a hint cannot state a number the split does not have.
-    pub fn layout_share(share: f64) -> Option<Self> {
-        if !share.is_finite() || share <= 0.0 || share >= 1.0 {
-            return None;
-        }
-        let formatted = format!("{share:.TOAST_SHARE_DECIMALS$}");
-        let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
-        Some(Self::new(trimmed))
-    }
-
-    /// The display scene: the target display's name.
-    ///
-    /// `None` when the desktop has one display (the spec suppresses the hint
-    /// there: the name answers a question nobody asked) or when the display
-    /// reports no name to show.
-    pub fn display_name(name: &str, display_count: usize) -> Option<Self> {
-        let name = name.trim();
-        (display_count > 1 && !name.is_empty()).then(|| Self::new(name))
-    }
-
-    /// The lines joined with a newline, the form one text layer renders.
-    pub fn layer_string(&self) -> String {
-        match &self.secondary {
-            Some(secondary) => format!("{}\n{secondary}", self.primary),
-            None => self.primary.clone(),
-        }
-    }
-}
-
-/// The human label for a pause reason. The engine's `as_str` is the JSON
-/// identifier (`stageManager`); this is the copy a user reads.
-const fn pause_reason_label(reason: PauseReason) -> &'static str {
-    match reason {
-        PauseReason::StageManager => TOAST_REASON_STAGE_MANAGER,
-    }
-}
+pub use spec::{
+    TOAST_APPEAR_DURATION_MS, TOAST_BACKGROUND_ALPHA, TOAST_CORNER_RADIUS, TOAST_FADE_DURATION_MS,
+    TOAST_FONT_SIZE_RATIO, TOAST_LINE_HEIGHT_RATIO, TOAST_MIN_FONT_SIZE, TOAST_PADDING_X,
+    TOAST_PADDING_Y, TOAST_SHADOW_COLOR, TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY,
+    TOAST_SHADOW_RADIUS, TOAST_SLIDE_DISTANCE_RATIO, TOAST_STROKE_COLOR, TOAST_STROKE_WIDTH_OFF,
+    TOAST_TOP_INSET, TOAST_WIDTH_RATIO, ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec,
+};
+pub use text::{
+    TOAST_FLOATING, TOAST_MONOCLE_OFF, TOAST_MONOCLE_ON, TOAST_REASON_STAGE_MANAGER,
+    TOAST_SHARE_DECIMALS, TOAST_TILING, TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED,
+    ToastText,
+};
 
 #[cfg(test)]
 mod tests {
+    use super::super::backdrop::BackdropColor;
+    use super::super::primitives::PresentationColor;
     use super::*;
+    use crate::{Rect, ToastConfig};
 
     #[test]
     fn defaults_hold_the_documented_beats() {
@@ -289,7 +42,68 @@ mod tests {
         assert_eq!(spec.fade_ms, TOAST_FADE_DURATION_MS, "the fade is 300ms");
         assert_eq!(spec.top_inset, TOAST_TOP_INSET);
         assert_eq!(spec.font_size_ratio, TOAST_FONT_SIZE_RATIO);
-        assert_eq!(spec.hold_fraction(), 800.0 / 1100.0);
+        assert_eq!(
+            spec.lifetime_seconds(),
+            1.28,
+            "180ms slide-in + 800ms dwell + 300ms fade"
+        );
+        assert_eq!(
+            spec.hold_fraction(),
+            980.0 / 1280.0,
+            "the plate is opaque from the landing through the dwell"
+        );
+    }
+
+    #[test]
+    fn the_default_plate_is_a_rounded_shadowed_block() {
+        let spec = ToastPresentationSpec::default();
+        assert_eq!(spec.corner_radius, TOAST_CORNER_RADIUS);
+        assert_eq!(spec.padding_x, TOAST_PADDING_X);
+        assert_eq!(spec.padding_y, TOAST_PADDING_Y);
+        assert_eq!(spec.background_alpha, TOAST_BACKGROUND_ALPHA);
+        assert_eq!(spec.background, BackdropColor::Rgba(0, 0, 0, 0xFF));
+        assert_eq!(
+            spec.color,
+            BackdropColor::Semantic(PresentationColor::White)
+        );
+        assert!(
+            spec.shadow.enabled,
+            "the ticket asks for the shadow to be on by default"
+        );
+        assert_eq!(spec.shadow.opacity, TOAST_SHADOW_OPACITY);
+        assert_eq!(spec.shadow.radius, TOAST_SHADOW_RADIUS);
+        assert_eq!(spec.shadow.offset_y, TOAST_SHADOW_OFFSET_Y);
+        assert_eq!(
+            spec.stroke.width, TOAST_STROKE_WIDTH_OFF,
+            "the stroke is off unless the user turns it on"
+        );
+        assert_eq!(spec.stroke.color, TOAST_STROKE_COLOR);
+    }
+
+    #[test]
+    fn the_slide_comes_from_a_fraction_of_the_plate_height() {
+        let spec = ToastPresentationSpec::default();
+        assert_eq!(spec.appear_seconds(), 0.18, "the slide-in is 180ms");
+        assert_eq!(spec.appear_fraction(), 180.0 / 1280.0);
+        assert_eq!(spec.slide_distance(100.0), 60.0);
+        assert_eq!(spec.slide_distance(0.0), 0.0);
+        assert_eq!(
+            spec.slide_distance(-5.0),
+            0.0,
+            "a degenerate frame must not invent travel"
+        );
+    }
+
+    #[test]
+    fn a_zero_length_config_has_no_lifetime_to_animate() {
+        let spec = ToastPresentationSpec {
+            duration_ms: 0,
+            fade_ms: 0,
+            ..ToastPresentationSpec::default()
+        };
+        assert_eq!(spec.lifetime_seconds(), 0.0);
+        assert_eq!(spec.appear_fraction(), 0.0);
+        assert_eq!(spec.hold_fraction(), 0.0);
     }
 
     #[test]
@@ -314,6 +128,31 @@ mod tests {
     }
 
     #[test]
+    fn an_enabled_config_carries_the_shadow_switch_and_the_stroke() {
+        let config = ToastConfig {
+            shadow: false,
+            stroke: crate::ToastStrokeConfig {
+                color: BackdropColor::Semantic(PresentationColor::Accent),
+                width: 2.0,
+            },
+            ..ToastConfig::default()
+        };
+        let spec = ToastPresentationSpec::from_config(&config).expect("enabled draws");
+        assert!(
+            !spec.shadow.enabled,
+            "`shadow = false` turns the shadow off"
+        );
+        assert_eq!(
+            spec.stroke.width, 2.0,
+            "the configured width reaches the spec"
+        );
+        assert_eq!(
+            spec.stroke.color,
+            BackdropColor::Semantic(PresentationColor::Accent)
+        );
+    }
+
+    #[test]
     fn the_font_grows_with_the_visible_frame_height() {
         let spec = ToastPresentationSpec::default();
         let hd = Rect::new(0.0, 0.0, 1920.0, 1080.0);
@@ -335,7 +174,11 @@ mod tests {
         assert_eq!(rect.origin.x, 100.0 + (1000.0 - 400.0) / 2.0);
         assert_eq!(rect.origin.y, 50.0 + TOAST_TOP_INSET);
         assert_eq!(rect.size.width, 400.0);
-        assert_eq!(rect.size.height, 800.0 * 0.04 * 1.4);
+        assert_eq!(
+            rect.size.height,
+            800.0 * 0.04 * 1.4 + 2.0 * TOAST_PADDING_Y,
+            "the plate is the text box plus the vertical padding"
+        );
     }
 
     #[test]
