@@ -81,6 +81,49 @@ impl DividerMember {
             .map_or(SplitDividerState::Idle, DividerEntry::state)
     }
 
+    /// The hot-zone pixels the current stack leaves reachable for `placement`.
+    ///
+    /// A judged divider carries the geometry its verdict was stamped with, so a
+    /// frozen member keeps exactly the pixels the platform painted. A divider
+    /// with no verdict yet is measured against the snapshot here — the same
+    /// difference a pointer event would compute — so a delivery before the
+    /// first judgement still carries real hot-zone pixels. An unreadable stack
+    /// yields nothing: a divider nobody could measure reveals nothing and
+    /// shapes nothing.
+    pub(super) fn visible_rects_for(
+        &self,
+        placement: &SplitHandlePlacement,
+        stack: &OccluderSnapshot,
+    ) -> Vec<Rect> {
+        let key = key_of(placement);
+        if let Some(entry) = self.entries.get(&key) {
+            return entry.visible_rects.clone();
+        }
+        if stack.unreadable() {
+            return Vec::new();
+        }
+        placement.visible_rects_against(stack.normal())
+    }
+
+    /// Whether `point` lands on a reachable hot-zone pixel of `placement`, i.e.
+    /// whether the divider may take the resize cursor or accept a press.
+    pub(super) fn reveals_at(
+        &self,
+        placement: &SplitHandlePlacement,
+        point: Point,
+        stack: &OccluderSnapshot,
+    ) -> bool {
+        self.visible_rects_for(placement, stack)
+            .iter()
+            .any(|rect| rect.contains(point))
+    }
+
+    /// Whether any divider holds a verdict. A cancelled gesture that held none
+    /// has nothing to retract, so the caller skips the re-delivery.
+    pub(super) fn has_state(&self) -> bool {
+        !self.entries.is_empty()
+    }
+
     /// Drop every verdict and cached geometry, returning whether any divider
     /// was presenting before.
     pub(super) fn reset(&mut self) -> bool {
@@ -108,9 +151,11 @@ impl DividerMember {
         let frozen = gesture.is_active();
         let was_presenting = self.any_presenting();
         let mut rects_changed = false;
+        let mut states_changed = false;
         for placement in placements.iter_mut() {
             let key = key_of(placement);
             let entry = self.entries.entry(key).or_insert_with(DividerEntry::new);
+            let before_state = entry.state();
             entry.dragging = dragging == Some(key);
             if entry.dragging {
                 // A drag owns the pointer until it ends: hover cannot override
@@ -135,8 +180,17 @@ impl DividerMember {
                 rects_changed |= entry.adopt(rects);
             }
             entry.stamp(placement);
+            states_changed |= entry.state() != before_state;
         }
-        verdict_change(was_presenting, self.any_presenting(), rects_changed)
+        // The painted state is not just "presenting": `Hover` → `Dragging`
+        // keeps the member on screen, so a caller that only watched presentation
+        // would never repaint the pressed highlight.
+        let change = verdict_change(was_presenting, self.any_presenting(), rects_changed);
+        if states_changed {
+            change.strongest(RevealChange::Present)
+        } else {
+            change
+        }
     }
 
     /// The pointer fact arrived with no new placement: judge membership

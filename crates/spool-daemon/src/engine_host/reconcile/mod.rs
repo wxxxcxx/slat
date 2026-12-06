@@ -121,8 +121,7 @@ where
         // (ADR-0043 §2): the mark schedules the recompute at the next tick
         // boundary, it is never a synchronous recompute per fact. The Split
         // Divider reads the same stack for its occluder list.
-        self.slot_handle_presenter.mark_diff_dirty();
-        self.split_divider_presenter.mark_diff_dirty();
+        self.overlay_reveal.mark_stack_dirty();
         self.scheduler.mark_dirty(change.dirty_reason());
     }
 

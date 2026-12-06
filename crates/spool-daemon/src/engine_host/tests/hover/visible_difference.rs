@@ -148,11 +148,11 @@ fn slot_content_reveals_the_handle_while_every_click_stays_with_the_window() {
         "revealing never resizes the clickable difference"
     );
     assert!(
-        !host.slot_handle_presenter.accepts_drag_at(content),
+        !host.overlay_reveal.slot_accepts_drag_at(content),
         "a revealed handle still refuses to arm over window content"
     );
     assert!(
-        host.slot_handle_presenter.accepts_drag_at(
+        host.overlay_reveal.slot_accepts_drag_at(
             handle_hit_point(&revealed).expect("an unoccluded handle has a visible centre")
         ),
         "the bar itself arms the drag"
@@ -196,7 +196,7 @@ fn moving_from_the_slot_content_onto_the_bar_keeps_the_handle_revealed_and_arms_
         "crossing from content onto the bar never leaves the reveal region"
     );
     assert!(
-        host.slot_handle_presenter.accepts_drag_at(bar),
+        host.overlay_reveal.slot_accepts_drag_at(bar),
         "on the bar the drag arms and the OpenHand cursor can follow"
     );
 
@@ -249,18 +249,18 @@ fn a_floating_window_over_the_bar_keeps_its_pixels_undrawn_and_unclickable() {
         "a covered pixel is not part of the input shape: {:?}",
         placement.visible_rects
     );
-    host.slot_handle_presenter
-        .pointer_moved(slot_content_point(&placement), Instant::now());
-    host.slot_handle_presenter
-        .advance(Instant::now() + SLOT_DRAG_HANDLE_ENTER_DELAY);
+    host.overlay_reveal
+        .slot_pointer_moved(slot_content_point(&placement), Instant::now());
+    host.overlay_reveal
+        .slot_advance(Instant::now() + SLOT_DRAG_HANDLE_ENTER_DELAY);
     assert!(
-        host.slot_handle_presenter.accepts_drag_at(
+        host.overlay_reveal.slot_accepts_drag_at(
             handle_hit_point(&placement).expect("the uncovered half has a centre")
         ),
         "the Slot's content still reveals the uncovered half of the bar"
     );
     assert!(
-        !host.slot_handle_presenter.accepts_drag_at(covered),
+        !host.overlay_reveal.slot_accepts_drag_at(covered),
         "a covered pixel never arms the drag"
     );
 }
@@ -284,20 +284,20 @@ fn leaving_both_the_slot_and_the_bar_hides_after_the_exit_delay() {
     assert!(last_slot_handle_placement(&interaction).revealed);
 
     let leave_at = Instant::now();
-    host.slot_handle_presenter
-        .pointer_moved(Point::new(5000.0, 5000.0), leave_at);
-    host.slot_handle_presenter
-        .advance(leave_at + SLOT_DRAG_HANDLE_ENTER_DELAY);
+    host.overlay_reveal
+        .slot_pointer_moved(Point::new(5000.0, 5000.0), leave_at);
+    host.overlay_reveal
+        .slot_advance(leave_at + SLOT_DRAG_HANDLE_ENTER_DELAY);
     assert!(
-        host.slot_handle_presenter.accepts_drag_at(
+        host.overlay_reveal.slot_accepts_drag_at(
             handle_hit_point(&placement).expect("an unoccluded handle has a visible centre")
         ),
         "the exit window keeps the handle up while it waits"
     );
-    host.slot_handle_presenter
-        .advance(leave_at + SLOT_DRAG_HANDLE_EXIT_DELAY);
+    host.overlay_reveal
+        .slot_advance(leave_at + SLOT_DRAG_HANDLE_EXIT_DELAY);
     assert!(
-        !host.slot_handle_presenter.accepts_drag_at(
+        !host.overlay_reveal.slot_accepts_drag_at(
             handle_hit_point(&placement).expect("an unoccluded handle has a visible centre")
         ),
         "150ms outside both halves of the reveal region hides the handle"

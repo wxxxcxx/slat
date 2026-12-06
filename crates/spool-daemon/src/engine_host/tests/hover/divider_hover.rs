@@ -76,8 +76,8 @@ fn an_uncovered_divider_pixel_hovers_and_takes_the_resize_cursor() {
         "the pointer is on a visible divider pixel"
     );
     assert_eq!(
-        host.split_divider_presenter
-            .state_for(&delivered_divider(&interaction)),
+        host.overlay_reveal
+            .divider_state(&delivered_divider(&interaction)),
         spool_domain::SplitDividerState::Hover
     );
     assert!(
@@ -102,8 +102,8 @@ fn a_fully_covered_divider_never_reveals_and_keeps_the_arrow() {
     cover_with_normal_window(&mut host, &world, Rect::new(0.0, 0.0, 10_000.0, 10_000.0));
     assert!(
         !host
-            .split_divider_presenter
-            .reveals_at(&delivered_divider(&interaction), point),
+            .overlay_reveal
+            .divider_reveals_at(&delivered_divider(&interaction), point),
         "the test's occluder really covers the hot zone"
     );
     interaction.events.borrow_mut().clear();
@@ -153,13 +153,13 @@ fn only_the_uncovered_segment_of_a_partly_covered_divider_reveals() {
     let divider = delivered_divider(&interaction);
     assert!(
         !host
-            .split_divider_presenter
-            .reveals_at(&divider, covered_point),
+            .overlay_reveal
+            .divider_reveals_at(&divider, covered_point),
         "the covered half is occluded"
     );
     assert!(
-        host.split_divider_presenter
-            .reveals_at(&divider, visible_point),
+        host.overlay_reveal
+            .divider_reveals_at(&divider, visible_point),
         "the left half of the hot zone survives the occluder"
     );
 
@@ -363,7 +363,7 @@ fn an_unreadable_stack_hides_every_divider_and_reports_once() {
     // The stack read is event-driven: a window fact is what asks for the next
     // read, so the outage only becomes visible on the following trigger.
     world.borrow_mut().fail_hit_test_order = true;
-    host.split_divider_presenter.mark_diff_dirty();
+    host.overlay_reveal.mark_stack_dirty();
     host.on_pointer_event(PointerEvent::MouseMoved {
         origin: PointerOrigin::Local,
         point,
@@ -373,7 +373,7 @@ fn an_unreadable_stack_hides_every_divider_and_reports_once() {
         spool_domain::SplitDividerState::Idle,
         "an unreadable stack fails closed"
     );
-    host.split_divider_presenter.mark_diff_dirty();
+    host.overlay_reveal.mark_stack_dirty();
     host.on_pointer_event(PointerEvent::MouseMoved {
         origin: PointerOrigin::Local,
         point,
@@ -383,7 +383,7 @@ fn an_unreadable_stack_hides_every_divider_and_reports_once() {
             .0
             .borrow()
             .iter()
-            .filter(|event| event.message == "split divider visibility unreadable")
+            .filter(|event| event.message == "overlay reveal visibility unreadable")
             .count(),
         1,
         "one diagnostic per outage episode: {:?}",
@@ -417,14 +417,14 @@ fn a_missed_mouse_moved_still_hides_the_divider_when_the_tick_reads_the_pointer(
     // the desktop's own reading knows where it is.
     world.borrow_mut().pointer = Point::new(0.0, 0.0);
     let start = Instant::now();
-    host.advance_split_divider_hover(start);
+    host.advance_overlay_reveal(start);
     assert_eq!(
         delivered_divider(&interaction).state,
         spool_domain::SplitDividerState::Hover,
         "the exit is debounced, not instant"
     );
 
-    host.advance_split_divider_hover(start + Duration::from_millis(120));
+    host.advance_overlay_reveal(start + Duration::from_millis(120));
     assert_eq!(
         delivered_divider(&interaction).state,
         spool_domain::SplitDividerState::Idle,

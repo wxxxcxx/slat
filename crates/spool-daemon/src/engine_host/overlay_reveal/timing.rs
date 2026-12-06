@@ -94,9 +94,4 @@ impl RevealTiming {
         self.deadline = None;
         was_presenting
     }
-
-    #[cfg(test)]
-    pub(super) const fn phase(&self) -> RevealPhase {
-        self.phase
-    }
 }

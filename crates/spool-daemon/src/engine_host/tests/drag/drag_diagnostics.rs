@@ -209,7 +209,7 @@ fn an_unreadable_hit_test_inventory_clears_the_difference_and_diagnoses_once() {
         .0
         .borrow()
         .iter()
-        .filter(|event| event.message == "slot drag handle visibility unreadable")
+        .filter(|event| event.message == "overlay reveal visibility unreadable")
         .count();
     assert_eq!(failures, 1, "one outage episode reports one line");
 
@@ -221,7 +221,7 @@ fn an_unreadable_hit_test_inventory_clears_the_difference_and_diagnoses_once() {
             .0
             .borrow()
             .iter()
-            .filter(|event| event.message == "slot drag handle visibility unreadable")
+            .filter(|event| event.message == "overlay reveal visibility unreadable")
             .count(),
         1,
         "the same outage episode does not repeat the diagnostic"
@@ -281,9 +281,9 @@ pub(crate) mod slot_drag_grip_states {
         // Enter: one pointer move plus one advance through the enter delay.
         interaction.slot_placements.borrow_mut().clear();
         let enter_at = Instant::now();
-        host.slot_handle_presenter.pointer_moved(point, enter_at);
-        host.slot_handle_presenter
-            .advance(enter_at + SLOT_DRAG_HANDLE_ENTER_DELAY);
+        host.overlay_reveal.slot_pointer_moved(point, enter_at);
+        host.overlay_reveal
+            .slot_advance(enter_at + SLOT_DRAG_HANDLE_ENTER_DELAY);
         host.present_current_interaction();
         assert_step_revealed(
             &interaction,
@@ -322,10 +322,10 @@ pub(crate) mod slot_drag_grip_states {
         // delay parks the machine back at rest.
         interaction.slot_placements.borrow_mut().clear();
         let leave_at = Instant::now();
-        host.slot_handle_presenter
-            .pointer_moved(Point::new(5000.0, 5000.0), leave_at);
-        host.slot_handle_presenter
-            .advance(leave_at + SLOT_DRAG_HANDLE_EXIT_DELAY);
+        host.overlay_reveal
+            .slot_pointer_moved(Point::new(5000.0, 5000.0), leave_at);
+        host.overlay_reveal
+            .slot_advance(leave_at + SLOT_DRAG_HANDLE_EXIT_DELAY);
         host.present_current_interaction();
         let sequence = revealed_sequence(&interaction);
         assert!(!sequence.is_empty(), "the exit verdict: no delivery");

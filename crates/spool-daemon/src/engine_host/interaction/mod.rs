@@ -14,6 +14,7 @@ use std::time::Instant;
 mod drag;
 mod probe;
 mod split;
+mod target;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -21,112 +22,13 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    /// Feeds one pointer position into the Slot Drag Handle's reveal machine
-    /// (ADR-0043 §5).
+    /// Feeds one pointer position into both Overlay members through the single
+    /// `OverlayReveal` seam (ADR-0043 §5, `.scratch/split-divider/spec.md`).
     ///
-    /// Membership is judged against the current visible difference, so a
-    /// pointer over a covered pixel is simply outside. While a Slot Drag or
-    /// Split Handle gesture owns the pointer the machine is frozen: the
-    /// reveal neither enters nor exits on motion, and the gesture's cancel
-    /// paths own the reset. The machine's verdict is consumed by the draw
-    /// migration (ticket 02); this ticket only keeps it driven and its state
-    /// deterministic.
-    /// Motion re-resolves the hovered Slot and re-delivers the bar when the
-    /// pointer crossed into another tiled window (ADR-0043 §5, ticket 142).
-    ///
-    /// A press only re-resolves: pressing a window's content must not present
-    /// a handle by itself, because the press may be an ordinary native drag
-    /// that never touched a bar.
-    fn update_slot_handle_hover(&mut self, point: spool_domain::Point) {
-        if self.slot_drag.is_some() || self.split_handle_drag.is_active() {
-            return;
-        }
-        if self.refresh_slot_handle_hovered(point) {
-            // Retract the old Slot's hover context and deliver the new Slot's
-            // bar before feeding the machine: the reveal region belongs to the
-            // new Slot, and the pointer fact is re-established against it a
-            // line below, which gives the new bar its 0 ms enter immediately
-            // instead of the old Slot's exit debounce.
-            self.represent_slot_handle_for_hover();
-        }
-        self.slot_handle_presenter
-            .pointer_moved(point, Instant::now());
-    }
-
-    /// Feeds one pointer position into every Split Divider's reveal machine
-    /// (`.scratch/split-divider/spec.md`).
-    ///
-    /// Membership is judged per divider against the hot-zone pixels the window
-    /// stack leaves visible, so a pointer over a covered pixel is outside for
-    /// every divider. A Split Handle drag owns the pointer until it ends: motion
-    /// neither enters nor exits while it runs, and the drag's own paths set the
-    /// `Dragging` state.
-    fn update_split_divider_hover(&mut self, point: spool_domain::Point) {
-        if self.split_handle_drag.is_active() {
-            return;
-        }
-        let Some(space) = self.spaces.current_space() else {
-            return;
-        };
-        let placements = self.current_split_handle_placements();
-        let update = self.split_divider_presenter.pointer_moved(
-            space,
-            point,
-            &placements,
-            &self.desktop,
-            Instant::now(),
-        );
-        self.report_divider_unreadable(update.unreadable_episode_started);
-        if update.changed {
-            self.present_split_handles_with_divider_state(space, &placements);
-        }
-    }
-
-    /// The press armed a Split Handle drag: the pressed divider paints
-    /// `Dragging` (the highlight) until the release, and re-delivers the handles
-    /// so the platform applies the new alpha.
-    fn begin_split_divider_drag(&mut self, placements: &[spool_domain::SplitHandlePlacement]) {
-        let Some(space) = self.spaces.current_space() else {
-            return;
-        };
-        let pressed = self
-            .split_handle_drag
-            .current_placement(placements)
-            .cloned();
-        if let Some(pressed) = pressed
-            && self.split_divider_presenter.set_dragging(&pressed, true)
-        {
-            self.present_split_handles_with_divider_state(space, placements);
-        }
-    }
-
-    /// The release ended the drag: the divider drops to `Idle` and the pointer
-    /// is judged again, so a release on the seam returns to `Hover` instead of
-    /// leaving a stale highlight.
-    fn end_split_divider_drag(
-        &mut self,
-        released: &spool_domain::SplitHandlePlacement,
-        point: spool_domain::Point,
-    ) {
-        let Some(space) = self.spaces.current_space() else {
-            return;
-        };
-        let placements = self.current_split_handle_placements();
-        let mut changed = self.split_divider_presenter.set_dragging(released, false);
-        let update = self.split_divider_presenter.pointer_moved(
-            space,
-            point,
-            &placements,
-            &self.desktop,
-            Instant::now(),
-        );
-        changed |= update.changed;
-        self.report_divider_unreadable(update.unreadable_episode_started);
-        if changed {
-            self.present_split_handles_with_divider_state(space, &placements);
-        }
-    }
-
+    /// The Slot under the pointer is re-resolved first, then both members are
+    /// judged against one shared window-stack read. A live gesture owns the
+    /// pointer: the module freezes the other member and keeps the dragged one
+    /// painted, so this path never clears a verdict the gesture set.
     pub(crate) fn on_pointer_event(&mut self, event: PointerEvent) {
         if crate::debug_seam::pointer_debug_enabled() {
             let mut fields = std::collections::BTreeMap::new();
@@ -162,30 +64,26 @@ where
         self.report_probe_pointer_event(&event);
         match event {
             PointerEvent::MouseDown { origin, point, .. } => {
-                // A press re-resolves the hovered Slot so it can never arm the
-                // previous Slot's bar, but it does not re-deliver a placement:
-                // the geometry already presented by the last motion is the one
-                // the press lands on.
-                if self.slot_drag.is_none() && !self.split_handle_drag.is_active() {
-                    self.refresh_slot_handle_hovered(point);
-                }
+                // The press re-resolves the hovered Slot inside
+                // `begin_slot_drag_at`, so it can never arm the previous
+                // Slot's bar.
                 self.begin_pointer_interaction(origin, point);
                 // A press on a covered pixel reaches the window above the
-                // divider and never starts a drag, so the divider is judged
+                // divider and never starts a drag, so both members are judged
                 // after the press decided what the pointer landed on. The
-                // press already owns the cursor when a gesture armed.
-                self.update_split_divider_hover(point);
+                // press already owns the cursor when a gesture armed, and it
+                // never re-delivers the Slot Drag Handle.
+                self.overlay_pointer_judged(point, Instant::now());
             }
             PointerEvent::MouseMoved { point, .. } => {
-                self.update_slot_handle_hover(point);
-                self.update_split_divider_hover(point);
+                self.overlay_pointer_moved(point, Instant::now());
                 self.update_standin_control_hover(point);
                 self.refresh_pointer_cursor_at(point);
             }
             PointerEvent::MouseDragged { point, .. } => self.update_pointer_drag(point),
             PointerEvent::MouseUp { point, .. } => {
                 self.end_pointer_interaction(point);
-                self.update_split_divider_hover(point);
+                self.overlay_pointer_judged(point, Instant::now());
                 self.refresh_pointer_cursor_at(point);
             }
         }
@@ -248,7 +146,9 @@ where
             self.cancel_staged_animated("split handle drag started");
             self.split_handle_profile_changed = false;
             self.set_drag_producer(super::DragGateProducer::SplitHandle, true);
-            self.begin_split_divider_drag(&placements);
+            // The gesture owns the pointer now: judging paints the pressed
+            // divider `Dragging` and freezes every other member.
+            self.overlay_pointer_judged(point, Instant::now());
             self.present_backdrop();
             self.refresh_pointer_cursor_at(point);
             return;
