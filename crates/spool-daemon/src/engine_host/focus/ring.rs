@@ -13,13 +13,15 @@
 //! - `focusRing.enabled` is on.
 //!
 //! A Space switch landing replays the same judgement once against the live
-//! focus, because focus usually follows the Space without a new system event.
+//! focus fact, because focus usually follows the Space without a new system
+//! event. The judgement is also gated by `desktop_io_enabled` and by tiling
+//! being effectively on: a paused engine owns no panel to draw on.
 
 use super::*;
 use spool_domain::FocusRingPresentationSpec;
 
 /// The daemon's focus-ring state: the resolved spec and the last focus event.
-pub(in crate::engine_host) struct FocusRingPlayer {
+pub(in crate::engine_host) struct FocusRingEdge {
     spec: Option<FocusRingPresentationSpec>,
     /// The last focus event the system reported. `None` means no event has
     /// arrived yet; `Some(None)` is the "no window owns focus" event.
@@ -35,7 +37,7 @@ pub(in crate::engine_host) struct FocusRingPlayer {
     last_space: Option<Option<SpaceId>>,
 }
 
-impl FocusRingPlayer {
+impl FocusRingEdge {
     pub(in crate::engine_host) fn new(spec: Option<FocusRingPresentationSpec>) -> Self {
         Self {
             spec,
@@ -93,12 +95,21 @@ where
 
     /// A Space switch landing: replay the ring judgement once against what
     /// the live focus fact names now.
+    ///
+    /// Spec D asks for the *live* focus here, not the engine's adopted copy
+    /// (ticket 04 owns the truth of the latter). The read is the same cheap
+    /// event-time fact the activation path uses; an unreadable read falls back
+    /// to the engine's own owner rather than inventing one.
     pub(in crate::engine_host) fn replay_focus_ring_after_space_change(&mut self) {
         let space = self.spaces.current_space();
         if !self.focus_ring.observe_space(space) {
             return;
         }
-        let focused = self.focused_window_id();
+        let focused = match self.desktop.focused_window() {
+            Ok(Some(live)) => Some(live.id()),
+            Ok(None) => None,
+            Err(_) => self.focused_window_id(),
+        };
         self.on_focus_changed(focused);
     }
 
@@ -111,10 +122,14 @@ where
         let Some(spec) = self.focus_ring.spec().copied() else {
             return;
         };
-        let Some(space) = self.spaces.current_space() else {
+        // The ring belongs to the Space that owns the window, not to whichever
+        // Space the engine happens to consider current: on a multi-display
+        // desktop the focused window can sit in another visible Space that
+        // still has its resident Overlay panel.
+        let Some(space) = self.spaces.window_space(window) else {
             return;
         };
-        let managed = self.spaces.current_view().is_some_and(|view| {
+        let managed = self.spaces.view(space).is_some_and(|view| {
             view.window_chain().contains(window) || view.floating_layer().contains(window)
         });
         if !managed {
@@ -136,17 +151,17 @@ where
 mod tests {
     use super::*;
 
-    fn player(enabled: bool) -> FocusRingPlayer {
+    fn edge(enabled: bool) -> FocusRingEdge {
         let config = spool_domain::FocusRingConfig {
             enabled,
             ..spool_domain::FocusRingConfig::default()
         };
-        FocusRingPlayer::new(FocusRingPresentationSpec::from_config(&config))
+        FocusRingEdge::new(FocusRingPresentationSpec::from_config(&config))
     }
 
     #[test]
     fn the_same_window_does_not_play_twice() {
-        let mut player = player(true);
+        let mut player = edge(true);
         assert_eq!(player.observe_event(Some(WindowId(1))), Some(WindowId(1)));
         assert_eq!(
             player.observe_event(Some(WindowId(1))),
@@ -157,7 +172,7 @@ mod tests {
 
     #[test]
     fn leaving_and_returning_plays_again() {
-        let mut player = player(true);
+        let mut player = edge(true);
         player.observe_event(Some(WindowId(1)));
         assert_eq!(player.observe_event(Some(WindowId(2))), Some(WindowId(2)));
         assert_eq!(
@@ -169,7 +184,7 @@ mod tests {
 
     #[test]
     fn no_focused_window_plays_nothing_but_becomes_the_last_event() {
-        let mut player = player(true);
+        let mut player = edge(true);
         assert_eq!(player.observe_event(None), None);
         assert_eq!(
             player.observe_event(Some(WindowId(4))),
@@ -181,14 +196,14 @@ mod tests {
 
     #[test]
     fn a_disabled_ring_plays_nothing() {
-        let mut player = player(false);
+        let mut player = edge(false);
         assert_eq!(player.observe_event(Some(WindowId(1))), None);
         assert_eq!(player.observe_event(Some(WindowId(2))), None);
     }
 
     #[test]
     fn the_first_landing_after_startup_is_not_a_space_replay() {
-        let mut player = player(true);
+        let mut player = edge(true);
         assert!(!player.observe_space(Some(SpaceId(1))));
         assert!(player.observe_space(Some(SpaceId(2))));
         assert!(!player.observe_space(Some(SpaceId(2))));

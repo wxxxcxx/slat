@@ -203,6 +203,7 @@ fn a_space_switch_landing_replays_the_judgement_against_live_focus() {
     host.replay_focus_ring_after_space_change();
     host.spaces.switch_space(home);
     host.spaces.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
     host.replay_focus_ring_after_space_change();
 
     assert_eq!(

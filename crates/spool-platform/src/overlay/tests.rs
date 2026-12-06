@@ -61,7 +61,7 @@ fn no_surfaces_means_no_overlay_layers() {
 }
 
 /// Focus rings are transient, pure-drawing members (ticket 03 of the
-/// focus-truth-monocle spec): the the idle facts must count them separately
+/// focus-truth-monocle spec): the idle facts must count them separately
 /// and never count them as visible layers or as an input shape.
 #[test]
 fn focus_rings_are_counted_separately_from_visible_layers_and_the_shape() {

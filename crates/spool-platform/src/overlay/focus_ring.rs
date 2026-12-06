@@ -30,9 +30,9 @@ use objc2_core_graphics::CGMutablePath;
 use objc2_foundation::{NSNumber, NSRect, NSString};
 use objc2_quartz_core::{
     CAAnimation, CAAnimationDelegate, CABasicAnimation, CAMediaTiming, CAMediaTimingFunction,
-    CAShapeLayer, kCAMediaTimingFunctionEaseOut,
+    CAShapeLayer, kCAMediaTimingFunctionEaseOut, kCAMediaTimingFunctionLinear,
 };
-use spool_domain::{BackdropPaint, FocusRingPresentationSpec, WindowId};
+use spool_domain::{BackdropPaint, FocusRingEasing, FocusRingPresentationSpec, WindowId};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -233,9 +233,13 @@ fn fade_animation(spec: &FocusRingPresentationSpec) -> Retained<CABasicAnimation
     }
     // SAFETY: the constant is a framework-provided timing-function name and is
     // valid for the lifetime of the process.
-    animation.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(unsafe {
-        kCAMediaTimingFunctionEaseOut
-    })));
+    // SAFETY: the constants are framework-provided timing-function names and
+    // are valid for the lifetime of the process.
+    let timing = match spec.easing {
+        FocusRingEasing::Linear => unsafe { kCAMediaTimingFunctionLinear },
+        FocusRingEasing::EaseOut => unsafe { kCAMediaTimingFunctionEaseOut },
+    };
+    animation.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(timing)));
     animation.setRemovedOnCompletion(true);
     animation
 }
@@ -347,8 +351,10 @@ mod tests {
 
     #[test]
     fn a_new_registry_plays_no_ring() {
-        let registry = FocusRingRegistry::new();
-        assert_eq!(registry.active_count(), 0);
-        assert_eq!(registry.active_count(), 0, "idle: no focus ring in flight");
+        assert_eq!(
+            FocusRingRegistry::new().active_count(),
+            0,
+            "idle: no focus ring in flight"
+        );
     }
 }

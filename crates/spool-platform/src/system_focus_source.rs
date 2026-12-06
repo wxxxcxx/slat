@@ -14,22 +14,12 @@
 //! thread, which is why the drain itself is a plain function keyed by an id
 //! (the same shape the window observer's frontend registry uses).
 
-use spool_domain::SystemEvent;
+use spool_domain::{FOCUS_CHANGE_DEBOUNCE, SystemEvent};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
-
-/// How long a focus notification waits before the system focus fact is read.
-///
-/// A single `Cmd+Tab` or an App-internal window switch fires several AX
-/// callbacks (the application's `AXFocusedWindowChanged`, the workspace
-/// activation, sometimes a sheet's focus bounce). Reading once, after this
-/// window, names the last window and delivers exactly one `FocusChanged`; the
-/// value is short enough that the ring still feels immediate.
-pub const FOCUS_CHANGE_DEBOUNCE: Duration = Duration::from_millis(50);
 
 type FocusEventCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemEvent)>>>>;
 
@@ -67,18 +57,18 @@ impl FocusChangeSignal {
     /// Ask for one coalesced focus read. Callable from any thread; the work
     /// runs on the AppKit main queue.
     pub fn notify(&self) {
-        // A drain already queued will read the *latest* focus, so a second
-        // request inside the debounce window is already satisfied.
-        if self.scheduled.swap(true, Ordering::SeqCst) {
+        if !should_schedule(&self.scheduled) {
             return;
         }
         let source_id = self.source_id;
         crate::dispatch_after_to_main(FOCUS_CHANGE_DEBOUNCE, move || drain_focus_source(source_id));
     }
+}
 
-    pub const fn source_id(&self) -> u64 {
-        self.source_id
-    }
+/// Claim the one pending drain slot. `true` means this caller must schedule the
+/// drain; every concurrent caller is already covered by the one in flight.
+fn should_schedule(scheduled: &AtomicBool) -> bool {
+    !scheduled.swap(true, Ordering::SeqCst)
 }
 
 /// The owning half: register a focus drain for one event callback.
@@ -137,13 +127,19 @@ fn drain_focus_source(source_id: u64) {
     let Some(source) = source else {
         return;
     };
+    // Release the slot before reading: a focus notification that arrives
+    // while the Accessibility read is in flight must schedule its own drain
+    // instead of being swallowed by the one that is already running. That
+    // extra read is bounded (one queued drain) and is what makes "the last
+    // callback wins" true even for a burst that straddles the read.
+    source.scheduled.store(false, Ordering::SeqCst);
     // The same cheap event-time read the engine uses after an application
-    // activation: identity only, no snapshot generation.
+    // activation: identity only, no snapshot generation. An unreadable or
+    // empty fact is reported as `None`, per the port's contract.
     let focused = crate::accessibility::focused_live_window()
         .ok()
         .flatten()
         .map(|live| live.window.id);
-    source.scheduled.store(false, Ordering::SeqCst);
     let mut callback = source.on_event.borrow_mut();
     if let Some(callback) = callback.as_mut() {
         callback(SystemEvent::FocusChanged(focused));
@@ -154,6 +150,24 @@ fn drain_focus_source(source_id: u64) {
 mod tests {
     use super::*;
     use spool_domain::WindowId;
+
+    #[test]
+    fn one_pending_drain_covers_a_burst_of_notifications() {
+        let scheduled = AtomicBool::new(false);
+        assert!(
+            should_schedule(&scheduled),
+            "the first notification schedules"
+        );
+        assert!(
+            !should_schedule(&scheduled),
+            "every notification inside the debounce window reuses that drain"
+        );
+        scheduled.store(false, Ordering::SeqCst);
+        assert!(
+            should_schedule(&scheduled),
+            "a drain never swallows the notification that follows it"
+        );
+    }
 
     #[test]
     fn a_signal_is_send_and_clonable() {

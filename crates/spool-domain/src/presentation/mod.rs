@@ -17,7 +17,7 @@ pub use backdrop::{
 };
 pub use focus_ring::{
     FOCUS_RING_ALPHA, FOCUS_RING_GLOW_OPACITY, FOCUS_RING_GLOW_RADIUS, FOCUS_RING_MAX_CONCURRENT,
-    FOCUS_RING_OUTSET, FOCUS_RING_STROKE_WIDTH, FocusRingPresentationSpec,
+    FOCUS_RING_OUTSET, FOCUS_RING_STROKE_WIDTH, FocusRingEasing, FocusRingPresentationSpec,
 };
 pub use interaction::{
     InteractionPresentationSpec, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,

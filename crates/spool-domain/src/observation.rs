@@ -1,6 +1,18 @@
 //! Push-style system observation ports and value-only event payloads.
 
 use crate::{DirtyReason, PointerEvent, ProcessId, WindowId};
+use std::time::Duration;
+
+/// How long a focus notification waits before the system focus fact is read.
+///
+/// A single `Cmd+Tab` or an App-internal window switch fires several
+/// notifications (`AXFocusedWindowChanged`, the workspace activation, sometimes
+/// a sheet's focus bounce). Reading once, after this window, names the last
+/// window and delivers exactly one `FocusChanged`; it is short enough that the
+/// focus ring still feels immediate. The value belongs to the domain for the
+/// same reason every other product timing does: the platform maps it to a
+/// dispatch deadline and never invents its own rhythm.
+pub const FOCUS_CHANGE_DEBOUNCE: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowFactChange {

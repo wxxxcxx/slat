@@ -31,7 +31,7 @@ where
         // `focusRing.enabled == false` resolves to no spec, so the ring is
         // never drawn and the focus events still drive the reconcile.
         let focus_ring =
-            focus::FocusRingPlayer::new(FocusRingPresentationSpec::from_config(&config.focus_ring));
+            focus::FocusRingEdge::new(FocusRingPresentationSpec::from_config(&config.focus_ring));
         let EngineHostDependencies {
             desktop,
             writer,

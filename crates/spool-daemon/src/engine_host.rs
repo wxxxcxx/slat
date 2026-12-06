@@ -282,7 +282,7 @@ where
     window_frame_animation: bool,
     /// The focus ring's edge bookkeeping and resolved presentation spec
     /// (ticket 03 of the focus-truth-monocle spec).
-    focus_ring: focus::FocusRingPlayer,
+    focus_ring: focus::FocusRingEdge,
     /// Session-level rule state: decisions, the startup adoption baseline,
     /// the pid first-window map, and bounded move-retry bookkeeping.
     /// [`rules::ledgers::RuleLedgers`] owns every entry; adding a rule-state

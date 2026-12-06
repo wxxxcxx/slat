@@ -27,6 +27,17 @@ pub const FOCUS_RING_GLOW_OPACITY: f64 = 0.55;
 /// The ring's own opacity. Anything higher flickers on the first frame of the
 /// fade.
 pub const FOCUS_RING_ALPHA: f64 = 0.9;
+/// The fade's easing curve. An enumeration, not a Core Animation timing
+/// function: the platform maps it to AppKit, the domain owns the look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusRingEasing {
+    /// Constant rate: a mechanical fade.
+    Linear,
+    /// Fast at the start, slow at the end: the ring lingers faintly, which
+    /// reads as a glow rather than a switch-off.
+    EaseOut,
+}
+
 /// How many rings one Space may have in flight at once (per panel). Rapid
 /// focus changes are capped instead of stacking up: the oldest ring is evicted
 /// so the newest focus is always the one that stays visible.
@@ -58,6 +69,8 @@ pub struct FocusRingPresentationSpec {
     pub glow_opacity: f64,
     /// The per-Space in-flight cap. The oldest ring is evicted past this.
     pub max_concurrent: usize,
+    /// The fade's easing curve.
+    pub easing: FocusRingEasing,
 }
 
 impl Default for FocusRingPresentationSpec {
@@ -71,6 +84,7 @@ impl Default for FocusRingPresentationSpec {
             glow_radius: FOCUS_RING_GLOW_RADIUS,
             glow_opacity: FOCUS_RING_GLOW_OPACITY,
             max_concurrent: FOCUS_RING_MAX_CONCURRENT,
+            easing: FocusRingEasing::EaseOut,
         }
     }
 }
