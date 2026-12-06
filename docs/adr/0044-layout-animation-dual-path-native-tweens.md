@@ -212,3 +212,19 @@ item #145 真机探针（60–250Hz WindowServer 采样 + 2ms `AXEnhancedUserInt
 5. **观感口径（`待人工验收`）**：连续两次交换应看到两段连续动画且第二段从第一段落点开始，没有瞬时跳变；单次交换、只移动、只缩放三种既有场景的观感不变。
 
 一致性：本节取代 §1 背景段「中途 retarget 平滑重启」的表述；实现票见 `.scratch/swap-ax-move-staged-animated/issues/03-direct-retarget.md`，真机项在该票登记为 `待人工验收`。
+
+## Amendment（2026-12-06：直写路径的插值从应用改由引擎逐帧驱动）
+
+Item #152（`.scratch/anim-per-frame/spec.md`，owner 2026-12-06 拍板）把本 ADR 双路径中「直写路径由应用插值」这半边交给引擎：过渡不再让应用自播 tween，而是由引擎自持时间线逐帧写真实窗口。裁决落在新 ADR-0046，本节只声明本 ADR 哪些条文被取代、哪些保留。
+
+裁决：
+
+1. **直写路径的插值归属改变**：§1 的直写分支（「放得下 → 对真实窗口做一次普通写入，系统 enhanced UI 自己补间」）与 §1 背景段「系统自己补间」的表述被 ADR-0046 取代——`Animated` 语义改为引擎逐帧插值写到目标，布局趟仍只产出目标帧 + 过渡意图。**双路径判据与四支谓词（§1）、替身 AppKit 原生动画（§2）、park 编排次序、ADR-0021 进入/撤离次序全部保留**，本 ADR 的分层没有被推翻，只是直写这半边的帧归属变了。
+2. **两条 2026-12-06 Amendment 不再成立、由 ADR-0046 取代**：
+   - 「直写路径的双轴 Animated 写入拆为两段串行」——逐帧写协议改由引擎每帧按 `size → position → size` 三步发送，不再跨 tick 分两段、不再有待发的尺寸段；该 Amendment 的轴分类与 7 类打断语义并入 ADR-0046 的「打断即停止」。
+   - 「直写路径的在飞 retarget 改为等这一段落地，再从落点起动画」——ADR-0046 改为**以当前视觉帧续飞**（单窗 WindowServer 读数作新起点，不先落位、不回弹），读不到视觉帧才退回「完成当前段再从终帧起新段」并出诊断。
+3. **「tween 豁免到期后的落位核对」保留、改义**：该 Amendment 的 `Tween Settle Check` 不再挂在「豁免到期」上，而是挂在**动画结束**上——末帧写目标帧后回读核对，偏离则按只偏的轴有界补写，仍偏离出一次诊断并停止（ADR-0046 §4）。§4 的「对账豁免覆盖应用 tween 上界」随之改由「引擎动画时长 + 结束核对」覆盖；§4 与 §5 中依赖 `AXEnhancedUserInterface` 开关的口径作废（EUI 在本机恒 `-25208`，不再作为开关依赖）。
+4. **§5 退役 / 改义条目更新**：`layoutTransitionDurationMs` 从「替身 AppKit 动画时长」扩为「引擎自持动画时长」（同键新义）；`windowFrameAnimation` 的「直写路径系统补间许可」改义为「直写路径逐帧动画许可」（false → 直写也 `Instant`），`layoutTransitionAnimation` 总开关语义不变（false → 两路径全部 `Instant`）；`TransitionKind::Animated` 写入 seam 保留、语义改由引擎驱动。§5 的替身常驻 proxy、park/restore、两段式落位、`LayoutPresentation` 策略点与 `PassOrigin` 入口判定均保留。
+5. **相邻 ADR**：ADR-0032（latest-wins、不回滚）保留并被 ADR-0046 收紧为「在飞 retarget 以视觉帧续飞、打断按最新目标落位」；ADR-0041 / 0042 / 0040 的机制补记以 ADR-0044 为准，本次不再二次修订。
+
+一致性：GLOSSARY「Transition Kind」与「Staged Animated Write」（退役）「Tween Settle Check」（改义为动画结束后核对）同步，并新增「Frame Animation（逐帧动画）」；本 ADR §1/§4/§5 中被取代的段落以本条与 ADR-0046 为准。真机观感项（统一时长与缓动、两窗交换同步性、retarget 续飞、打断不回弹、`Instant` 三步落位）在 ADR-0046 登记为 `待人工验收`，本 ADR 不声称真机通过。
