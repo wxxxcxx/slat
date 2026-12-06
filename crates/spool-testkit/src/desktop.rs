@@ -40,6 +40,18 @@ pub struct ScriptedDesktopState {
     /// reports. A window with no entry answers `None`: the compositor is
     /// unreadable, the same default the production fake falls back to.
     pub window_server_frames: BTreeMap<WindowId, Rect>,
+    /// Windows the batch WindowServer read omits even though the scripted
+    /// application still lists them: the compositor forgot the window, which
+    /// is the liveness poll's only evidence of death (Item #137 ticket 137b).
+    /// Empty by default.
+    pub window_server_dead: std::collections::BTreeSet<WindowId>,
+    /// Whether the batch WindowServer read answers at all. `false` (the
+    /// default) makes it fail, the same missing-fact answer the production
+    /// adapter gives when the compositor is unreadable; a test that exercises
+    /// liveness turns it on. Every existing scripted test keeps its previous
+    /// behaviour this way: the liveness poll evicts nothing it was not told
+    /// about.
+    pub window_server_liveness_readable: bool,
     /// One outcome per `switch_space` call, consumed in order; the call after
     /// the script runs out answers `Switched`.
     pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,
@@ -78,6 +90,8 @@ impl Default for ScriptedDesktopState {
             unreadable_window_spaces: std::collections::BTreeSet::new(),
             unreadable_live_windows: std::collections::BTreeSet::new(),
             window_server_frames: BTreeMap::new(),
+            window_server_dead: std::collections::BTreeSet::new(),
+            window_server_liveness_readable: false,
             space_switch_outcomes: std::collections::VecDeque::new(),
             space_switch_modes: Vec::new(),
             space_switch_origins: Vec::new(),
@@ -207,6 +221,40 @@ impl WindowReading for ScriptedDesktop {
             .window_server_frames
             .get(&window_id)
             .copied()
+    }
+
+    /// The batch read the liveness poll uses: alive means the scripted
+    /// application still lists the window and no test marked it dead.
+    fn window_server_windows(&self, window_ids: &[WindowId]) -> Result<Vec<Window>, ReadError> {
+        let state = self.0.borrow();
+        if !state.window_server_liveness_readable {
+            return Err(ReadError::Unavailable(
+                "scripted window liveness read".into(),
+            ));
+        }
+        let mut windows = Vec::new();
+        for window_id in window_ids {
+            if state.window_server_dead.contains(window_id) {
+                continue;
+            }
+            let Some(window) = state
+                .windows
+                .iter()
+                .find(|window| window.id() == *window_id)
+                .map(|window| window.window.clone())
+            else {
+                continue;
+            };
+            windows.push(Window {
+                cg_bounds: state
+                    .window_server_frames
+                    .get(window_id)
+                    .copied()
+                    .or(window.cg_bounds),
+                ..window
+            });
+        }
+        Ok(windows)
     }
 }
 

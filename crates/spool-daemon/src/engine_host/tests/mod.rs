@@ -51,6 +51,7 @@ mod fullscreen;
 mod handle;
 mod hover;
 mod hover_follow;
+mod liveness;
 mod maximize;
 mod membership;
 mod misc;

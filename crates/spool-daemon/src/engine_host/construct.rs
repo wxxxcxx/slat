@@ -92,6 +92,8 @@ where
             layout_deferred: false,
             floating_geometry_settling: false,
             session_poll: SessionPoll::default(),
+            last_liveness_poll: None,
+            snapshot_gate_deferrals: 0,
             echo_ledger: EchoLedger::new(),
             appeared_write_confirmations: BTreeMap::new(),
             #[cfg(debug_assertions)]

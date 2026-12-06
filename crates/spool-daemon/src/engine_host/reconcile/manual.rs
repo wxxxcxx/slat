@@ -55,6 +55,10 @@ where
             }
             // Count only a pass that actually finished the facts it needed.
             self.completed_reconciles += 1;
+            // A completed manual pass read a published snapshot, so the engine
+            // loop's run of gate deferrals is over: the next one starts its
+            // first-deferral report again instead of resuming at 60.
+            self.snapshot_gate_deferrals = 0;
         }
         outcome
     }

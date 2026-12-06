@@ -15,8 +15,14 @@ use std::collections::{BTreeMap, BTreeSet};
 const MANUAL_RECONCILE_SYNC_ATTEMPTS: usize = 2;
 
 mod events;
+mod liveness;
 mod manual;
 mod tick;
+
+// The cadence is the only part of this module the engine-loop tests need;
+// they assert against the same constant the poll uses rather than a copy.
+#[cfg(test)]
+pub(super) use liveness::LIVENESS_POLL_INTERVAL;
 
 impl<D, W, G> EngineHost<D, W, G>
 where

@@ -3,7 +3,8 @@ use super::{
     ScriptedWriteKind,
 };
 use spool_domain::{
-    Rect, StageManagerObservation, StageManagerObserving, WindowId, WindowWriting, WriteIntent,
+    LiveWindow, ProcessId, Rect, StageManagerObservation, StageManagerObserving, Window, WindowId,
+    WindowLayer, WindowReading, WindowWriting, WriteIntent,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -57,4 +58,61 @@ fn fake_stage_manager_pushes_read_and_failed_facts_through_the_same_port() {
             StageManagerObservation::Failed("defaults unavailable".into()),
         ]
     );
+}
+
+/// The batch WindowServer read the daemon's liveness poll uses (Item #137
+/// ticket 137b): unreadable unless the test asks, and then only the windows
+/// the scripted application still lists minus the ones it was told are gone.
+#[test]
+fn scripted_desktop_answers_window_liveness_only_when_asked() {
+    let desktop = ScriptedDesktop::new(ScriptedDesktopState::default());
+    let state = desktop.state();
+    let ids = [WindowId(1), WindowId(2)];
+    let unreadable = desktop.window_server_windows(&ids);
+    assert!(
+        matches!(unreadable, Err(spool_domain::ReadError::Unavailable(_))),
+        "the default scripted compositor cannot answer: {unreadable:?}"
+    );
+
+    state.borrow_mut().windows = ids.iter().map(|id| scripted_live_window(*id)).collect();
+    state.borrow_mut().window_server_liveness_readable = true;
+    state.borrow_mut().window_server_dead.insert(WindowId(2));
+    let alive = desktop
+        .window_server_windows(&ids)
+        .expect("the read is enabled");
+    assert_eq!(
+        alive.iter().map(|window| window.id).collect::<Vec<_>>(),
+        vec![WindowId(1)],
+        "the window the compositor forgot is omitted, not reported dead by name"
+    );
+    assert_eq!(
+        alive[0].cg_bounds,
+        Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
+        "the batch record carries the window's frame"
+    );
+}
+
+fn scripted_live_window(id: WindowId) -> LiveWindow {
+    let frame = Rect::new(0.0, 0.0, 100.0, 100.0);
+    LiveWindow {
+        window: Window {
+            id,
+            pid: ProcessId(9),
+            app_name: Some("Scripted".into()),
+            layer: WindowLayer::Normal,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds: Some(frame),
+        },
+        frame: Some(frame),
+        title: Some("Scripted".into()),
+        subrole: Some(["AX", "StandardWindow"].concat()),
+        identifier: None,
+        has_titlebar: true,
+        is_movable: true,
+        is_resizable: true,
+        is_minimized: false,
+        is_full_screen: false,
+        is_hidden: false,
+    }
 }
