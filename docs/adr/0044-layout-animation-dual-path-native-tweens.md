@@ -194,3 +194,21 @@ item #145 票 2（代码提交 `96f43f67`）修订 §1 直写路径「对真实�
 6. **范围**：只改 `SettledDiffAction::Write` 这一条写入路径。`reconcile/mod.rs` 的 appeared-window 写入、`Animated` 分支、park 写入与 `ParkedLandingWriter` 的 axes 一律不变；`WriteAxes` 不新增组合构造。
 
 一致性：GLOSSARY「Tween Settle Check（到期落位核对）」词条与本节同步。实现票落成确定性测试（到期清空 + `Background` 起源、一致不写、三轴各一写、CG 读不到不写、4 次后 `Clamped`）；真机项登记为 `待人工验收`（`.scratch/swap-ax-move-staged-animated/issues/02-tween-settle-check.md`），本 ADR 不声称真机通过。
+
+## Amendment（2026-12-06：直写路径的在飞 retarget 改为「等这一段落地，再从落点起动画」）
+
+item #145 真机探针（60–250Hz WindowServer 采样 + 2ms `AXEnhancedUserInterface` 轮询，报告 `/tmp/facts-145-probe.md`）修正了 §1 背景段「中途 retarget 平滑重启」这条未经分轴验证的说法：
+
+- 交换动画在飞时再触发一次交换，**应用侧不会重启 tween**：在飞补间继续走向旧目标，等旧补间自己结束后把新目标**一次性跳上去**（实测 Ghostty：第一段 13 个中间帧 / 0.26s；第二段 0 个中间帧，落点 1108,553 → 1578,855 一帧跳变）。
+- **跨进程侧没有可用的「取消在飞 tween」手段**：同 pid 的 `Instant` 写只会短暂翻转 `AXEnhancedUserInterface`（实测 7ms 的 true→false→true），并不打断已开始的补间；落位瞬间也没有任何开关翻转。因此「显式取消 + 重起」在本平台不成立。
+- 另有一条与 retarget 无关的既有事实被再次确认：`AXEnhancedUserInterface` 恒为 false 的应用（实测 Obsidian）本来就不补间，它的任何写入都是 instant。
+
+裁决：
+
+1. **在飞时的新目标不立即写**：直写路径遇到「该窗口仍有在飞补间」（`LayoutMemory` 的 tween 豁免未到期）且新目标与上一次写入目标不同时，把该写登记为**待发目标**，等 WindowServer 报告窗口原点已落到上一目标（连续 2 tick 在 `ORIGIN_TOLERANCE` 内）或豁免到期（400ms）后，再以 `Animated` 意图发出。语义是「先让这一段走完，再从落点动画到最新目标」——不跳变、不回弹。
+2. **latest wins**：待发期间到来的新目标覆盖旧的待发目标，不排队多次、不累加延迟。
+3. **打断与既有 7 类同源**：窗口消失 / 最小化 / 隐藏 / 终止 / 遗忘、tiling 关闭、离开可见 Space、stand-in 控制动作、拖拽手势开始——一律取消待发，交给既有路径按最新目标落位。
+4. **只管 `Animated` 意图**：`Instant` 写、park 写、`ParkedLandingWriter` 与到期 `TweenSettleCheck` 的补轴写入不受影响；分轴拆两段（先 AXPosition 后 AXSize）的规则不变。
+5. **观感口径（`待人工验收`）**：连续两次交换应看到两段连续动画且第二段从第一段落点开始，没有瞬时跳变；单次交换、只移动、只缩放三种既有场景的观感不变。
+
+一致性：本节取代 §1 背景段「中途 retarget 平滑重启」的表述；实现票见 `.scratch/swap-ax-move-staged-animated/issues/03-direct-retarget.md`，真机项在该票登记为 `待人工验收`。
