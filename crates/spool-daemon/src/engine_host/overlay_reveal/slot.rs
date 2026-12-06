@@ -6,9 +6,9 @@
 //! cached difference and the shared timing primitive; the stack is read by
 //! [`super::stack::OccluderSnapshot`] once for both members.
 
-use super::RevealChange;
 use super::stack::OccluderSnapshot;
 use super::timing::RevealTiming;
+use super::{RevealChange, verdict_change};
 use crate::engine_host::hover::reveal_contains;
 use spool_domain::{
     Point, Rect, SLOT_DRAG_HANDLE_EXIT_DELAY, SlotDragHandlePlacement, visible_rect_difference,
@@ -68,19 +68,13 @@ impl SlotMember {
         now: Instant,
     ) -> RevealChange {
         let was_presenting = self.presents();
-        let occluders = stack
-            .normal()
-            .iter()
-            .copied()
-            .filter(|bounds| bounds.intersects(placement.handle_rect))
-            .collect::<Vec<_>>();
-        let rects = visible_rect_difference(placement.handle_rect, &occluders);
+        let rects = visible_rect_difference(placement.handle_rect, stack.normal());
         let rects_changed = self.visible_rects != rects;
         self.slot_rect = Some(placement.slot_rect);
         self.visible_rects = rects;
         self.feed(point, pointer_blocked, now);
         self.stamp(placement);
-        self.change(was_presenting, rects_changed)
+        verdict_change(was_presenting, self.presents(), rects_changed)
     }
 
     /// The pointer fact arrived with no new placement: judge membership
@@ -94,7 +88,7 @@ impl SlotMember {
     ) -> RevealChange {
         let was_presenting = self.presents();
         self.feed(point, pointer_blocked, now);
-        self.flip(was_presenting)
+        verdict_change(was_presenting, self.presents(), false)
     }
 
     /// Feed pointer membership. A fully covered handle (`visible_rects` empty)
@@ -116,7 +110,7 @@ impl SlotMember {
     pub(super) fn advance(&mut self, now: Instant) -> RevealChange {
         let was_presenting = self.presents();
         self.timing.advance(now);
-        self.flip(was_presenting)
+        verdict_change(was_presenting, self.presents(), false)
     }
 
     /// Stamped verdict for a re-delivery with no new geometry: the handle's
@@ -124,24 +118,5 @@ impl SlotMember {
     pub(super) fn stamp(&self, placement: &mut SlotDragHandlePlacement) {
         placement.visible_rects = self.visible_rects.clone();
         placement.revealed = self.presents();
-    }
-
-    fn change(&self, was_presenting: bool, rects_changed: bool) -> RevealChange {
-        let presenting = self.presents();
-        if presenting && (!was_presenting || rects_changed) {
-            RevealChange::Present
-        } else if was_presenting && !presenting {
-            RevealChange::Hide
-        } else {
-            RevealChange::Unchanged
-        }
-    }
-
-    fn flip(&self, was_presenting: bool) -> RevealChange {
-        match (was_presenting, self.presents()) {
-            (true, false) => RevealChange::Hide,
-            (false, true) => RevealChange::Present,
-            _ => RevealChange::Unchanged,
-        }
     }
 }

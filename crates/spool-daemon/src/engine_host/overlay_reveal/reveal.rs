@@ -125,10 +125,15 @@ impl OverlayReveal {
         update
     }
 
-    /// The engine-loop boundary: re-read the stack when a trigger fired,
-    /// re-judge the last point when a window moved under a still pointer, then
+    /// The engine-loop boundary: re-read the stack and the pointer through the
+    /// read seam, re-judge the pointer when a window moved under it, then
     /// advance both members' exit deadlines. A flip to hidden is reported even
     /// when no new placement is available.
+    ///
+    /// The pointer is read from [`HandleFrameReading::handle_pointer_location`]
+    /// rather than trusted from the last event: a hover verdict that never
+    /// hears the matching `MouseMoved` (coalesced, or landed on another
+    /// application) would otherwise stay painted forever.
     pub(crate) fn advance<R: HandleFrameReading>(
         &mut self,
         ctx: RevealContext<'_>,
@@ -142,10 +147,11 @@ impl OverlayReveal {
             return update;
         }
         let gesture = ctx.gesture;
-        let point = self.last_point;
+        let point = self.fresh_point(reader);
         let slot = ctx.slot;
         let dividers = ctx.dividers;
         if let Some(point) = point {
+            self.last_point = Some(point);
             update.slot = update
                 .slot
                 .strongest(self.judge_slot(slot, Some(point), gesture, now));
@@ -154,13 +160,22 @@ impl OverlayReveal {
                     .divider
                     .strongest(self.judge_dividers(dividers, Some(point), gesture, now));
         }
-        if !gesture.freezes_slot() {
+        if !gesture.is_active() {
             update.slot = update.slot.strongest(self.slot.advance(now));
         }
         update.divider = update
             .divider
             .strongest(self.dividers.advance(now, gesture.is_active()));
         update
+    }
+
+    /// The pointer location read on this tick. A read failure says nothing
+    /// about the pointer, so the last judged point stands.
+    fn fresh_point<R: HandleFrameReading>(&self, reader: &R) -> Option<Point> {
+        match reader.handle_pointer_location() {
+            Ok(point) => Some(point),
+            Err(_) => self.last_point,
+        }
     }
 
     fn judge_slot(
@@ -170,7 +185,7 @@ impl OverlayReveal {
         gesture: Gesture,
         now: Instant,
     ) -> RevealChange {
-        if gesture.freezes_slot() {
+        if gesture.is_active() {
             let Some(placement) = placement else {
                 return RevealChange::Unchanged;
             };
@@ -201,21 +216,11 @@ impl OverlayReveal {
         };
         let Some(placements) = placements else {
             // No new placement: cached hot zones still take the pointer fact.
-            return self.dividers.pointer_moved(
-                point,
-                gesture.dragging_divider(),
-                gesture.freezes_divider(),
-                now,
-            );
+            return self.dividers.pointer_moved(point, gesture, now);
         };
-        let change = self.dividers.judge(
-            placements,
-            &self.snapshot,
-            point,
-            gesture.dragging_divider(),
-            gesture.freezes_divider(),
-            now,
-        );
+        let change = self
+            .dividers
+            .judge(placements, &self.snapshot, point, gesture, now);
         if gesture.is_active() {
             // A gesture holds the placed dividers; pruning under it would drop
             // the dragged entry mid-gesture.
@@ -248,7 +253,7 @@ impl OverlayReveal {
     /// Refresh the snapshot if a trigger fired; returns the one-per-episode
     /// unreadable signal.
     fn snapshot_read<R: HandleFrameReading>(&mut self, reader: &R) -> bool {
-        self.snapshot.refresh(reader).unreadable_episode_started
+        self.snapshot.refresh(reader)
     }
 
     /// An unreadable stack fails closed: both members drop every verdict now

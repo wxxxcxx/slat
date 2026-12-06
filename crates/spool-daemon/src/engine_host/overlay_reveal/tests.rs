@@ -83,6 +83,9 @@ fn window(rect: Rect, layer: WindowLayer, pid: ProcessId) -> Window {
 /// unreadable, standing in for the desktop port.
 struct Stack {
     windows: RefCell<Vec<Window>>,
+    /// What the port reports for the pointer right now. A coalesced
+    /// `MouseMoved` shows up here and nowhere else.
+    pointer: Cell<Point>,
     unreadable: Cell<bool>,
     reads: Cell<usize>,
 }
@@ -91,6 +94,7 @@ impl Stack {
     fn readable(windows: Vec<Window>) -> Self {
         Self {
             windows: RefCell::new(windows),
+            pointer: Cell::new(far_point()),
             unreadable: Cell::new(false),
             reads: Cell::new(0),
         }
@@ -102,6 +106,10 @@ impl Stack {
 
     fn set_unreadable(&self, unreadable: bool) {
         self.unreadable.set(unreadable);
+    }
+
+    fn set_pointer(&self, point: Point) {
+        self.pointer.set(point);
     }
 
     fn reads(&self) -> usize {
@@ -119,7 +127,7 @@ impl HandleFrameReading for Stack {
     }
 
     fn handle_pointer_location(&self) -> Result<Point, ReadError> {
-        Ok(Point::new(0.0, 0.0))
+        Ok(self.pointer.get())
     }
 }
 
@@ -132,6 +140,9 @@ fn pointer(
     point: Point,
     now: Instant,
 ) -> RevealUpdate {
+    // A real event and the port's pointer read agree; the helper keeps them in
+    // step so a later `advance` re-judges the same location.
+    stack.set_pointer(point);
     reveal.pointer_moved(
         RevealContext {
             space: SPACE,
@@ -692,6 +703,10 @@ fn an_unreadable_stack_fails_closed_and_reports_one_episode() {
         Some(dividers.as_mut_slice()),
         t0 + Duration::from_millis(1),
     );
+    assert_eq!(
+        super::stack::UNREADABLE_MESSAGE,
+        "overlay reveal visibility unreadable"
+    );
     assert!(first.unreadable_episode_started, "the outage reports once");
     assert_eq!(first.slot, RevealChange::Hide);
     assert_eq!(first.divider, RevealChange::Hide);
@@ -836,6 +851,48 @@ fn the_occlusion_layers_reach_both_members_through_the_shared_snapshot() {
         vec![divider_placement().handle_rect],
         "drag occluders exclude the Normal windows the release will move"
     );
+}
+
+#[test]
+fn advance_re_judges_the_pointer_read_from_the_seam() {
+    let stack = Stack::readable(Vec::new());
+    let mut reveal = OverlayReveal::default();
+    let mut dividers = vec![divider_placement()];
+    let t0 = Instant::now();
+    pointer(
+        &mut reveal,
+        &stack,
+        Gesture::None,
+        None,
+        Some(dividers.as_mut_slice()),
+        seam_point(),
+        t0,
+    );
+    assert_eq!(reveal.divider_state(&dividers[0]), SplitDividerState::Hover);
+
+    // The leave event was coalesced: only the port knows the pointer moved.
+    stack.set_pointer(handle_point());
+    let leaving = advance(
+        &mut reveal,
+        &stack,
+        Gesture::None,
+        None,
+        Some(dividers.as_mut_slice()),
+        t0 + Duration::from_millis(1),
+    );
+    assert_eq!(leaving.divider, RevealChange::Unchanged);
+    assert_eq!(reveal.divider_state(&dividers[0]), SplitDividerState::Hover);
+
+    let expired = advance(
+        &mut reveal,
+        &stack,
+        Gesture::None,
+        None,
+        Some(dividers.as_mut_slice()),
+        t0 + SPLIT_DIVIDER_EXIT_DELAY + Duration::from_millis(1),
+    );
+    assert_eq!(expired.divider, RevealChange::Hide);
+    assert_eq!(reveal.divider_state(&dividers[0]), SplitDividerState::Idle);
 }
 
 #[test]

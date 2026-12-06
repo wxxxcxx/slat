@@ -6,9 +6,9 @@
 //! (the tiled windows do not move until the release, ADR-0044 §6), so its line
 //! is not blanked by the very windows the release is about to move.
 
-use super::RevealChange;
 use super::stack::OccluderSnapshot;
 use super::timing::RevealTiming;
+use super::{Gesture, RevealChange, verdict_change};
 use spool_domain::{
     NodeId, Point, Rect, SPLIT_DIVIDER_EXIT_DELAY, SplitDividerState, SplitHandlePlacement,
 };
@@ -73,11 +73,6 @@ pub(super) struct DividerMember {
 }
 
 impl DividerMember {
-    /// Whether any divider holds a verdict.
-    pub(super) fn has_state(&self) -> bool {
-        !self.entries.is_empty()
-    }
-
     /// The painted state of `placement`: `Idle` when the divider has no
     /// machine yet, which is also the geometry producer's default.
     pub(super) fn state_for(&self, placement: &SplitHandlePlacement) -> SplitDividerState {
@@ -97,19 +92,20 @@ impl DividerMember {
     /// Judge every divider against the shared snapshot and stamp the verdict
     /// onto its placement.
     ///
-    /// `dragging` is the divider the Split Handle drag owns: it paints
-    /// `Dragging` over the drag occluders and holds that state until the
-    /// gesture ends. `frozen` means another member's gesture owns the pointer:
-    /// the entry keeps its verdict and only re-stamps cached geometry.
+    /// The divider the Split Handle drag owns paints `Dragging` over the drag
+    /// occluders and holds that state until the gesture ends. Any other gesture
+    /// freezes the remaining entries: they keep their verdict and only
+    /// re-stamp cached geometry.
     pub(super) fn judge(
         &mut self,
         placements: &mut [SplitHandlePlacement],
         stack: &OccluderSnapshot,
         point: Point,
-        dragging: Option<DividerKey>,
-        frozen: bool,
+        gesture: Gesture,
         now: Instant,
     ) -> RevealChange {
+        let dragging = gesture.dragging_divider();
+        let frozen = gesture.is_active();
         let was_presenting = self.any_presenting();
         let mut rects_changed = false;
         for placement in placements.iter_mut() {
@@ -140,7 +136,7 @@ impl DividerMember {
             }
             entry.stamp(placement);
         }
-        self.change(was_presenting, rects_changed)
+        verdict_change(was_presenting, self.any_presenting(), rects_changed)
     }
 
     /// The pointer fact arrived with no new placement: judge membership
@@ -149,12 +145,12 @@ impl DividerMember {
     pub(super) fn pointer_moved(
         &mut self,
         point: Point,
-        dragging: Option<DividerKey>,
-        frozen: bool,
+        gesture: Gesture,
         now: Instant,
     ) -> RevealChange {
+        let dragging = gesture.dragging_divider();
         let was_presenting = self.any_presenting();
-        if !frozen {
+        if !gesture.is_active() {
             for (key, entry) in self.entries.iter_mut() {
                 if dragging == Some(*key) || entry.visible_rects.is_empty() {
                     continue;
@@ -166,7 +162,7 @@ impl DividerMember {
                 }
             }
         }
-        self.change(was_presenting, false)
+        verdict_change(was_presenting, self.any_presenting(), false)
     }
 
     /// Advance every exit deadline. Split Handle drags hold their state
@@ -178,7 +174,7 @@ impl DividerMember {
                 entry.timing.advance(now);
             }
         }
-        self.change(was_presenting, false)
+        verdict_change(was_presenting, self.any_presenting(), false)
     }
 
     /// Drop dividers that no longer exist. Returns a hide when a presenting
@@ -187,28 +183,11 @@ impl DividerMember {
         let was_presenting = self.any_presenting();
         self.entries
             .retain(|key, _| placements.iter().any(|placement| key_of(placement) == *key));
-        self.change(was_presenting, false)
-    }
-
-    /// Test access: whether a divider entry exists for `placement`.
-    #[cfg(test)]
-    pub(super) fn contains(&self, placement: &SplitHandlePlacement) -> bool {
-        self.entries.contains_key(&key_of(placement))
+        verdict_change(was_presenting, self.any_presenting(), false)
     }
 
     fn any_presenting(&self) -> bool {
         self.entries.values().any(DividerEntry::presents)
-    }
-
-    fn change(&self, was_presenting: bool, rects_changed: bool) -> RevealChange {
-        let presenting = self.any_presenting();
-        if was_presenting && !presenting {
-            RevealChange::Hide
-        } else if presenting && (!was_presenting || rects_changed) {
-            RevealChange::Present
-        } else {
-            RevealChange::Unchanged
-        }
     }
 }
 

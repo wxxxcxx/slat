@@ -33,15 +33,6 @@ pub(super) struct OccluderSnapshot {
     reported_unreadable: bool,
 }
 
-/// The outcome of one snapshot refresh.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct StackRefresh {
-    /// The stack was re-read and is readable; the members must be re-judged.
-    pub(super) readable: bool,
-    /// This read started a new unreadable episode: report one diagnostic.
-    pub(super) unreadable_episode_started: bool,
-}
-
 impl OccluderSnapshot {
     /// The first judgement must read the stack, never trust an empty default
     /// that would read as "nothing occludes anything".
@@ -74,11 +65,11 @@ impl OccluderSnapshot {
     }
 
     /// Re-read the stack once when a trigger fired. An unreadable stack clears
-    /// both cached lists and reports one diagnostic per episode; a readable
-    /// read ends the episode.
-    pub(super) fn refresh<R: HandleFrameReading>(&mut self, reader: &R) -> StackRefresh {
+    /// both cached lists and returns the episode's one diagnostic signal; a
+    /// readable read ends the episode and returns `false`.
+    pub(super) fn refresh<R: HandleFrameReading>(&mut self, reader: &R) -> bool {
         if !self.dirty {
-            return StackRefresh::default();
+            return false;
         }
         self.dirty = false;
         match reader.handle_hit_test_order() {
@@ -96,20 +87,13 @@ impl OccluderSnapshot {
                     .collect();
                 self.unreadable = false;
                 self.reported_unreadable = false;
-                StackRefresh {
-                    readable: true,
-                    unreadable_episode_started: false,
-                }
+                false
             }
             Err(_) => {
                 self.normal.clear();
                 self.drag.clear();
                 self.unreadable = true;
-                let first = !std::mem::replace(&mut self.reported_unreadable, true);
-                StackRefresh {
-                    readable: false,
-                    unreadable_episode_started: first,
-                }
+                !std::mem::replace(&mut self.reported_unreadable, true)
             }
         }
     }

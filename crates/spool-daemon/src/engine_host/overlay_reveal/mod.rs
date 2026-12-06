@@ -56,20 +56,10 @@ pub(crate) enum Gesture {
 }
 
 impl Gesture {
+    /// Whether a gesture owns the pointer. While it does, every member's hover
+    /// is frozen: either the member itself is dragged, or the other member is.
     pub(crate) const fn is_active(self) -> bool {
         !matches!(self, Self::None)
-    }
-
-    /// The Slot member's hover is frozen whenever a gesture owns the pointer:
-    /// either the Slot itself is dragged, or the Split Divider is.
-    pub(crate) const fn freezes_slot(self) -> bool {
-        self.is_active()
-    }
-
-    /// The divider member's hover is frozen whenever a gesture owns the
-    /// pointer. The dragged divider is handled as `Dragging`, not as hover.
-    pub(crate) const fn freezes_divider(self) -> bool {
-        self.is_active()
     }
 
     pub(crate) const fn dragging_divider(self) -> Option<DividerKey> {
@@ -85,8 +75,9 @@ impl Gesture {
 pub(crate) struct RevealContext<'a> {
     pub(crate) space: SpaceId,
     pub(crate) gesture: Gesture,
-    /// The focused Slot's handle placement. `None` means this pass has no new
-    /// placement; the cached verdict still advances and can flip to hidden.
+    /// The hovered tiled Slot's handle placement. `None` means this pass has
+    /// no new placement; the cached verdict still advances and can flip to
+    /// hidden.
     pub(crate) slot: Option<&'a mut SlotDragHandlePlacement>,
     /// This Space's dividers. `None` skips judging and pruning; an empty slice
     /// means every divider vanished.
@@ -110,13 +101,6 @@ impl RevealUpdate {
         self.divider = self.divider.strongest(other.divider);
         self.unreadable_episode_started |= other.unreadable_episode_started;
     }
-
-    /// Whether the pass asks the caller to deliver anything at all.
-    pub(crate) fn is_quiet(&self) -> bool {
-        self.slot == RevealChange::Unchanged
-            && self.divider == RevealChange::Unchanged
-            && !self.unreadable_episode_started
-    }
 }
 
 /// What the caller must do with one member after a verdict pass.
@@ -130,6 +114,23 @@ pub(crate) enum RevealChange {
     /// The member must be hidden explicitly, even when the caller holds no new
     /// placement: a flip to hidden is never silently dropped.
     Hide,
+}
+
+/// The one verdict transition both members report: a presenting member that
+/// changed geometry must be re-delivered, a presenting-to-hidden member must
+/// be hidden explicitly, and everything else is quiet.
+pub(crate) fn verdict_change(
+    was_presenting: bool,
+    presenting: bool,
+    rects_changed: bool,
+) -> RevealChange {
+    if was_presenting && !presenting {
+        RevealChange::Hide
+    } else if presenting && (!was_presenting || rects_changed) {
+        RevealChange::Present
+    } else {
+        RevealChange::Unchanged
+    }
 }
 
 impl RevealChange {
