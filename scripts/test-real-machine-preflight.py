@@ -16,6 +16,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "scripts" / "real-machine-regression"
 
+# The runner is loaded dynamically, so the module has no static
+# `probe_space_event` attribute for a type checker. Name it once and go through
+# getattr/setattr so the swap stays statically visible and lint-clean.
+PROBE_SPACE_EVENT = "probe_space_event"
+
 USER_STATE = {
     "active_space": 3987,
     "active_kind": "user",
@@ -211,12 +216,12 @@ def test_run_space_preflight_records_but_never_switches() -> None:
         calls.append(list(arguments))
         return {"event": event_name, "status": "PASS", "state": FULLSCREEN_STATE}
 
-    original = MODULE.probe_space_event
-    MODULE.probe_space_event = fake_probe
+    original = getattr(MODULE, PROBE_SPACE_EVENT)
+    setattr(MODULE, PROBE_SPACE_EVENT, fake_probe)
     try:
         record = MODULE.run_space_preflight()
     finally:
-        MODULE.probe_space_event = original
+        setattr(MODULE, PROBE_SPACE_EVENT, original)
     assert calls == [["--space-state"]], calls
     assert record["status"] == "PASS"
     assert record["switched"] is False
@@ -239,12 +244,12 @@ def test_run_space_preflight_blocks_an_unreadable_topology() -> None:
             "reason": "display enumeration: unavailable",
         }
 
-    original = MODULE.probe_space_event
-    MODULE.probe_space_event = fake_probe
+    original = getattr(MODULE, PROBE_SPACE_EVENT)
+    setattr(MODULE, PROBE_SPACE_EVENT, fake_probe)
     try:
         record = MODULE.run_space_preflight()
     finally:
-        MODULE.probe_space_event = original
+        setattr(MODULE, PROBE_SPACE_EVENT, original)
     assert record["status"] == "BLOCKED"
     assert "display enumeration" in record["reason"]
     assert record["startSpace"] is None
@@ -256,7 +261,7 @@ def test_daemon_conflict_message_names_pid_socket_and_command() -> None:
     )
     assert "pid 1234" in message
     assert "/tmp/spool.sock" in message
-    assert "spool quit" in message
+    assert "spool daemon quit" in message
     unknown = MODULE.daemon_conflict_message(
         {"socket": "/tmp/spool.sock", "pid": None}
     )

@@ -156,7 +156,7 @@ def quit_daemons(daemons: list[tuple[int, str, str, str]]) -> None:
         env = os.environ.copy()
         env["SPOOL_SOCKET_PATH"] = socket_path
         subprocess.run(
-            [daemon, "rpc", "quit"],
+            [daemon, "action", "rpc", "quit"],
             env=env,
             text=True,
             capture_output=True,

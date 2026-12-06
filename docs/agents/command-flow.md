@@ -2,6 +2,44 @@
 
 Use this as a navigation index before changing keybindings, RPC commands, swap/move semantics, pointer interaction, or interactive layout.
 
+## CLI layers and exit codes
+
+`spool-cli` parses every invocation with one clap v4 derive tree in `crates/spool-cli/src/cli.rs`; `pub fn run(args: &[String]) -> i32` is still the only public facade (`crates/spool/src/main.rs` truncates the code with `as u8`). The tree has three layers:
+
+- native commands work without a daemon by default: `run`, `status [--windows] [--json]`, `rescue [--standalone]`, `config <path|check|effective|reset|show>`, `rules list`, `help`/`--help`/`-h`, `version`/`--version`/`-v`;
+- `spool action <command>` is every daemon interaction: `focus`, `swap`, `tree`, `space`, `display`, `floating`, `move`, `resize`, `layout`, `reconcile`, `toggleFloating`, `rules explain|undo`, `rpc`;
+- `spool daemon <quit|toggle>` is daemon lifecycle and control.
+
+Old top-level spellings (`spool focus`, `spool quit`, `spool rpc`, ...) are unknown commands and exit `1`; there are no aliases.
+
+| outcome | exit code |
+| --- | --- |
+| help or version at any depth (`spool action space move next --follow --help`) | `0` |
+| successful command | `0` |
+| usage error: missing argument, extra argument, invalid value, unknown or old-style command | `1` |
+| `action`/`daemon` command with no daemon listening | `1` |
+
+clap would exit `2` on a usage error. `run()` maps `ErrorKind::DisplayHelp` and `ErrorKind::DisplayVersion` to stdout + `0`, and every other clap error to stderr + `1`, so the process never exits `2`.
+
+Every `action` and `daemon` command goes through the one shell `rpc_helpers::call_daemon`. On a transport failure it prints exactly one diagnostic on stderr and returns `1`:
+
+```text
+❌ Could not reach the Spool daemon at <socket>. Start it with `spool run`.
+```
+
+Help and version never open the socket:
+
+```text
+spool --help | -h | help
+  -> clap DisplayHelp: the top-level help on stdout, exit 0
+spool action space move next --follow --help
+  -> the deepest parsed layer prints its own help on stdout, exit 0
+spool --version | -v | version
+  -> the single version line on stdout, exit 0
+```
+
+The socket is `SPOOL_SOCKET_PATH` when set and `/tmp/spool.sock` otherwise. `rescue` is the one dual-mode exception: it treats only an unreachable daemon as a reason to fall back to a local standalone rescue (see [Rescue command](#rescue-command)); `Timeout`, `Protocol` and `PermissionDenied` still exit `1` without falling back.
+
 ## Engine Loop input path
 
 ```text
@@ -65,9 +103,9 @@ crates/spool-config/resources/default.toml
 - The default `alt+shift+h/j/k/l` bindings still use the `swap` action. Their internal `layout` request uses `operation=directionalHotkey`; daemon parsing classifies it, then `EngineHost` dispatch reads the current Focus Owner to swap tiling content or submit one configured-step Floating Move. Each repeated `KeyDown` is an independent command with no acceleration or accumulated step.
 - `alt+f` updates Focus Owner as part of the layer toggle, so the next directional chord immediately dispatches in the destination domain.
 - `alt+0` / `alt+equal` / `alt+minus` are `layoutRatioCycle` / `layoutRatioGrow` / `layoutRatioShrink`. They resolve the focused tiled window's innermost Split (`min(chain_index, len - 2)`), treat the configured values as the focused window's own share, invert them for a second-child (last) focus, and write through `EngineCommand::AdjustLayoutRatio` → the same Slot Profile apply/persist path as `layout profile set`. Floating focus, no focus, and a one-window chain are diagnosed no-ops. The `Layout` RPC operations are `ratioCycle`, `ratioGrow`, and `ratioShrink`.
-- `spool layout insert <window-id> <slot>` and `alt+shift+Home/End` move an existing chain entry via the same `EngineCommand::Insert` path; unknown windows and out-of-range slots are rejected before mutation.
-- Legacy `spool swap ...` and RPC `swap` retain explicit ContainerID compatibility. `spool layout swap` and `operation=swap` remain the explicit Window Chain command and do not inherit hotkey Focus Domain dispatch; a floating focus therefore keeps the existing swap no-op.
-- `config show` prints the bundled default; `config effective` prints the active user configuration after parsing and defaulting.
+- `spool action layout insert <window-id> <slot>` and `alt+shift+Home/End` move an existing chain entry via the same `EngineCommand::Insert` path; unknown windows and out-of-range slots are rejected before mutation.
+- Legacy `spool action swap ...` and RPC `swap` retain explicit ContainerID compatibility. `spool action layout swap` and `operation=swap` remain the explicit Window Chain command and do not inherit hotkey Focus Domain dispatch; a floating focus therefore keeps the existing swap no-op.
+- `spool config show` prints the bundled default; `spool config effective` prints the active user configuration after parsing and defaulting.
 
 ### Floating Move command path
 
@@ -77,7 +115,7 @@ alt+shift+h/j/k/l while Focus Owner is floating
   -> EngineHost::execute_directional_hotkey
   -> configured floatingMoveStep -> signed dx/dy
 
-spool floating move --dx N --dy M
+spool action floating move --dx N --dy M
   -> RPCMethod::FloatingMove with params { dx, dy }
   -> EngineHost::move_floating_by
   -> current Floating Focus + live frame + owning display visibleFrame
@@ -98,7 +136,7 @@ ctrl+alt+shift+h/j/k/l
   -> hotkey_router operation=moveContainerToDisplay
   -> EngineHost::move_focused_container_to_display
 
-spool display move <direction|display-id> [--follow]
+spool action display move <direction|display-id> [--follow]
   -> RPCMethod::MoveContainerToDisplay
   -> EngineHost reads the current Focus Domain before any target or frame facts
   -> Tiling: resolve adjacent/current target display Space and move the focused tiled container
@@ -158,12 +196,12 @@ spool rules list
   -> spool-config discover + load_startup_document (no daemon)
   -> canonical match/action order and windowRules.enabled
 
-spool rules explain <window-id>
+spool action rules explain <window-id>
   -> RPCMethod::RulesExplain { windowId }
   -> EngineHost::explain_rule_window: current RuleFacts + session Decision
   -> read-only; the daemon never records a first-window observation here
 
-spool rules undo <window-id>
+spool action rules undo <window-id>
   -> RPCMethod::RulesUndo { windowId }
   -> EngineHost::undo_rule_window
      -> visible Space of the window's Owner Display
@@ -173,13 +211,12 @@ spool rules undo <window-id>
      -> replace the Decision with terminal `undone`, clear the class override
 ```
 
-`rules undo` is the recovery path for a window a rule moved to another Space.
+`spool action rules undo` is the recovery path for a window a rule moved to another Space.
 `spool rescue [--standalone]` recalls off-screen standard windows back to their
 display without changing Space membership: when the daemon is running (including
 while paused) it asks the daemon so Spool-parked windows stay skipped; when no
 daemon is listening (or with `--standalone`) it runs a local standalone rescue
-across all Spaces. It still must not be described as returning a window a rule
-moved to another Space — use `rules undo` for that. Undo depends on live
+across all Spaces. Undo depends on live
 window/Space facts, not on the session Decision ledger, so it still works after
 a daemon restart. The terminal `undone` Decision keeps a still-matching rule
 from moving the window straight back for the rest of the session (ADR-0032:
@@ -187,7 +224,65 @@ the user's action wins). `status --windows` and `rules explain` read that same
 Decision, so baseline (`notAdopted`) and undone windows are not misreported as
 an evaluated `noMatch`.
 
+`rules list` is the only offline part of this group. `spool action rules explain` and `spool action rules undo` both go through `call_daemon`, so a missing daemon exits `1` with the shared diagnostic.
 
+## Rescue command
+
+```text
+spool rescue [--standalone]
+  -> spool-cli/src/commands/rescue.rs::execute_rescue
+  -> default: RPCMethod::Rescue
+     -> EngineHost rescue: visible Space of each standard window's Owner Display,
+        Spool-parked windows skipped
+  -> Err(is_daemon_unreachable) or --standalone: local standalone rescue
+     -> cross every Space, never changes Space membership, output prefixed [standalone]
+  -> any other error (Timeout / Protocol / PermissionDenied): exit 1, no fallback
+```
+
+`--standalone` skips the daemon probe entirely. The daemon-backed branch is the default path, not a fallback: `rescue` asks the running daemon first, including while tiling is paused. The command is the orphan-recall path for off-screen windows and must not be described as returning a window a rule moved to another Space.
+
+## Config commands
+
+```text
+spool config path        -> spool-config discovery: selected file + format (no daemon)
+spool config check       -> parse + validate; prints `ok`, or the file:line:col diagnostic (no daemon)
+spool config effective   -> parse + default; prints the resolved keybindings and windowRules summary (no daemon)
+spool config reset       -> back up the current file, then write the bundled default (no daemon)
+spool config show [--format json|toml|yaml]
+                         -> render the bundled default (no daemon)
+```
+
+None of these open the socket, so they stay available while the daemon is down. `config check` and `config effective` never write a file; only `config reset` does, and it backs the original up first. Missing or unknown subcommands are clap usage errors: stderr + exit `1`.
+
+## Daemon control commands
+
+```text
+spool daemon quit
+  -> RPCMethod::Quit (30 s timeout)
+  -> daemon restore-before-exit: parked windows are moved back, then the socket is removed
+  -> stdout `✅ Spool daemon terminated.` and exit 0
+  -> an incomplete restore prints the unrestored count and exits 1
+
+spool daemon toggle
+  -> RPCMethod::Toggle (3 s timeout)
+  -> user tiling on/off: `✅ Tiling state toggled: Enabled|Paused`
+```
+
+`toggle` only flips the user switch. Stage Manager keeps its own pause reason and is reported separately by `status`, so toggling never clears a system pause.
+
+## Custom RPC escape hatch
+
+```text
+spool action rpc <method> [key:value ...]
+  -> pairs are split on the first `:` and sent as the RPC params map
+  -> one RPCRequest on the local socket, response envelope printed as JSON
+  -> an unreachable daemon exits 1 with the shared diagnostic
+  -> a refused call (success: false) still prints the envelope and exits 0; read `success` in the JSON
+```
+
+This is the documented escape hatch for a method that has no typed CLI command yet. It uses the same `call_daemon` shell, so its unreachable-daemon behaviour and diagnostic match every other `action` command.
+
+## Pointer interaction flow
 
 ```text
 SystemPointerInput

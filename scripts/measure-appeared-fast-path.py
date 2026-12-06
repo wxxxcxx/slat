@@ -178,7 +178,11 @@ def quit_daemon(binary: Path, socket: Path, root: Path) -> None:
     env["CFFIXED_USER_HOME"] = str(root / "home")
     env["HOME"] = str(root / "home")
     subprocess.run(
-        [str(binary), "quit"], env=env, capture_output=True, timeout=30, check=False
+        [str(binary), "daemon", "quit"],
+        env=env,
+        capture_output=True,
+        timeout=30,
+        check=False,
     )
 
 
