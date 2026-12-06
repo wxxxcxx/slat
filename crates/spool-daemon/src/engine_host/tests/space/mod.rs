@@ -6,5 +6,6 @@ mod space_index_rules;
 mod standin_and_rebuild;
 mod switch_errors;
 mod switch_targets;
+mod toast;
 mod tree_payload;
 mod visible_sync;

@@ -213,6 +213,43 @@ impl Default for FocusRingConfig {
 
 pub const FOCUS_RING_DEFAULT_DURATION_MS: u32 = 380;
 
+/// Where the Toast sits on the display. `top` is the only legal value this
+/// build supports; `center`/`bottom` are reserved for a later ticket, so the
+/// config refuses them instead of silently accepting an unimplemented value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastPosition {
+    Top,
+}
+
+impl ToastPosition {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+        }
+    }
+}
+
+/// The transient Toast hint drawn on the Interaction Overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToastConfig {
+    pub enabled: bool,
+    /// How long the text stays fully opaque, in milliseconds.
+    pub duration_ms: u32,
+    pub position: ToastPosition,
+}
+
+impl Default for ToastConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            duration_ms: TOAST_DEFAULT_DURATION_MS,
+            position: ToastPosition::Top,
+        }
+    }
+}
+
+pub const TOAST_DEFAULT_DURATION_MS: u32 = 800;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutConfig {
     /// Inset from the display's visible frame to the Space's inner area.
@@ -253,6 +290,8 @@ pub struct LayoutConfig {
     pub space_stretch_duration_ms: u32,
     /// Parsed from `focusRing`; no presentation reads it yet.
     pub focus_ring: FocusRingConfig,
+    /// The transient Toast hint (`.scratch/toast/spec.md`).
+    pub toast: ToastConfig,
     pub key_bindings: Vec<KeyBinding>,
 }
 
@@ -278,6 +317,7 @@ impl Default for LayoutConfig {
             space_switch_animation: SPACE_SWITCH_ANIMATION_DEFAULT,
             space_stretch_duration_ms: SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
             focus_ring: FocusRingConfig::default(),
+            toast: ToastConfig::default(),
             key_bindings: Vec::new(),
         }
     }

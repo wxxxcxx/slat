@@ -101,6 +101,10 @@ pub(crate) fn validate_document(
         Some(value) => validator.focus_ring(value, "focusRing", built_in.focus_ring)?,
         None => built_in.focus_ring,
     };
+    let toast = match Validator::field(entries, "toast") {
+        Some(value) => validator.toast(value, "toast", built_in.toast)?,
+        None => built_in.toast,
+    };
     let key_bindings = validator.key_bindings(entries)?;
     let rule_set = validator.window_rules(entries)?;
 
@@ -128,6 +132,7 @@ pub(crate) fn validate_document(
             space_switch_animation,
             space_stretch_duration_ms,
             focus_ring,
+            toast,
             key_bindings,
         },
         rule_set,
@@ -136,7 +141,7 @@ pub(crate) fn validate_document(
 }
 
 /// Every top-level key this build reads; anything else only warns.
-const TOP_LEVEL_FIELDS: [&str; 22] = [
+const TOP_LEVEL_FIELDS: [&str; 23] = [
     "schemaVersion",
     "spacePadding",
     "containerPadding",
@@ -149,6 +154,7 @@ const TOP_LEVEL_FIELDS: [&str; 22] = [
     "focusWrapping",
     "backdrop",
     "focusRing",
+    "toast",
     "standinControls",
     "ratioPresets",
     "ratioStep",

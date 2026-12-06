@@ -29,6 +29,7 @@ mod startup;
 mod status;
 #[cfg(test)]
 mod tests;
+mod toast;
 mod transition;
 mod tween_settle;
 mod writers;
@@ -283,6 +284,9 @@ where
     /// The focus ring's edge bookkeeping and resolved presentation spec
     /// (ticket 03 of the focus-truth-monocle spec).
     focus_ring: focus::FocusRingEdge,
+    /// The Space-switch Toast's landing edge (`.scratch/toast/spec.md`): the
+    /// last Space the engine presented, so only a real adoption is announced.
+    space_toast: toast::SpaceToastEdge,
     /// Session-level rule state: decisions, the startup adoption baseline,
     /// the pid first-window map, and bounded move-retry bookkeeping.
     /// [`rules::ledgers::RuleLedgers`] owns every entry; adding a rule-state

@@ -62,8 +62,8 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
   "std", "CAAnimation", "CALayer", "CAMediaTiming",
-  "CAMediaTimingFunction", "CAShapeLayer", "CATransaction", "objc2-core-foundation",
-  "objc2-core-graphics", "block2",
+  "CAMediaTimingFunction", "CAShapeLayer", "CATextLayer", "CATransaction",
+  "objc2-core-foundation", "objc2-core-graphics", "block2",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std", "block2", "NSArray", "NSData", "NSDate", "NSError",

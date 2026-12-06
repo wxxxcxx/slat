@@ -140,3 +140,34 @@ fn focus_ring_defaults_and_parses_its_three_fields() {
     assert_eq!(partial.duration_ms, 380);
     assert!(parse("focusRing.color = \"none\"").is_err());
 }
+
+#[test]
+fn toast_defaults_and_parses_its_three_fields() {
+    let default = LayoutConfig::default();
+    assert!(default.toast.enabled);
+    assert_eq!(default.toast.duration_ms, 800);
+    assert_eq!(default.toast.position, spool_domain::ToastPosition::Top);
+    assert_eq!(parse("").unwrap().toast, default.toast);
+
+    let explicit = parse("toast = { enabled = false, durationMs = 0, position = \"top\" }")
+        .unwrap()
+        .toast;
+    assert!(!explicit.enabled);
+    assert_eq!(explicit.duration_ms, 0);
+
+    let partial = parse("toast = { durationMs = 1200 }").unwrap().toast;
+    assert!(partial.enabled);
+    assert_eq!(partial.position, spool_domain::ToastPosition::Top);
+
+    for source in [
+        "toast = { position = \"center\" }",
+        "toast = { position = \"bottom\" }",
+        "toast = { durationMs = -1 }",
+        "toast = { enabled = \"yes\" }",
+    ] {
+        assert!(
+            parse(source).is_err(),
+            "accepted an illegal Toast setting: {source}"
+        );
+    }
+}

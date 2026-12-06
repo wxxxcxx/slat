@@ -171,6 +171,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-domain/src/presentation/mod.rs"),
     Path("crates/spool-domain/src/presentation/primitives.rs"),
     Path("crates/spool-domain/src/presentation/standin.rs"),
+    Path("crates/spool-domain/src/presentation/toast.rs"),
     Path("crates/spool-domain/src/pointer.rs"),
     Path("crates/spool-domain/src/reconcile.rs"),
     Path("crates/spool-domain/src/restore/core/inventory.rs"),

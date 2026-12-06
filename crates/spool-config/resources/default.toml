@@ -36,6 +36,11 @@ focusWrapping = "off"
 # ring stays after focus lands (0..; 0 hides it immediately).
 focusRing = { enabled = true, color = "accent", durationMs = 380 }
 
+# Transient Toast hint drawn on the Interaction Overlay (e.g. "3 / 4" after a
+# Space switch). `durationMs` is how long the text stays fully opaque before
+# its 300ms fade; `position` accepts only "top" in this build.
+toast = { enabled = true, durationMs = 800, position = "top" }
+
 # Preset focused-window shares visited by the ratio cycle shortcut. Values must
 # be strictly ascending and stay within 0.1 through 0.9.
 ratioPresets = [0.2, 0.3333333333333333, 0.382, 0.5, 0.618, 0.6666666666666666, 0.8]

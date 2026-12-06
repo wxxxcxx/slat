@@ -5,7 +5,7 @@ use spool_domain::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FocusRingConfig, FocusWrapping,
     LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutPadding, OffscreenCorner, PresentationColor,
     RATIO_SHARE_MAX, RATIO_SHARE_MIN, SPACE_STRETCH_DURATION_MAX_MS, Size, SpaceSwitchAnimation,
-    StandInControlsConfig,
+    StandInControlsConfig, ToastConfig, ToastPosition,
 };
 
 impl Validator<'_> {
@@ -227,6 +227,57 @@ impl Validator<'_> {
             },
             color,
             duration_ms,
+        })
+    }
+
+    /// `toast = { enabled, durationMs, position }`. `position` has exactly one
+    /// legal value this build: `"top"`. A future ticket may add `center` and
+    /// `bottom`; accepting them now would silently draw at the wrong edge.
+    pub(super) fn toast(
+        &self,
+        value: &ConfigValue,
+        path: &str,
+        built_in: ToastConfig,
+    ) -> Result<ToastConfig, ConfigError> {
+        let entries = self.object(value, path)?;
+        self.warn_unknown_keys(entries, path, &["enabled", "durationMs", "position"]);
+        let position = match Self::field(entries, "position") {
+            Some(value) => {
+                let position_path = field_path(path, "position");
+                let text = self.string(value, &position_path)?;
+                if text == ToastPosition::Top.as_str() {
+                    ToastPosition::Top
+                } else {
+                    return Err(self.value_error(
+                        value,
+                        &position_path,
+                        format!("expected \"top\", found \"{text}\""),
+                    ));
+                }
+            }
+            None => built_in.position,
+        };
+        let duration_ms = match Self::field(entries, "durationMs") {
+            Some(value) => {
+                let duration_path = field_path(path, "durationMs");
+                let number = self.whole_number(value, &duration_path)?;
+                u32::try_from(number).map_err(|_| {
+                    self.value_error(
+                        value,
+                        &duration_path,
+                        format!("expected a non-negative whole number, found {number}"),
+                    )
+                })?
+            }
+            None => built_in.duration_ms,
+        };
+        Ok(ToastConfig {
+            enabled: match Self::field(entries, "enabled") {
+                Some(value) => self.bool(value, &field_path(path, "enabled"))?,
+                None => built_in.enabled,
+            },
+            duration_ms,
+            position,
         })
     }
 

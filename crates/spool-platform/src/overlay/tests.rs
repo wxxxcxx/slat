@@ -28,7 +28,7 @@ fn surface(key: BackdropSurfaceKey, state: BackdropState) -> BackdropSurface {
 /// splitting once would truncate at the first file that has tests, silently
 /// dropping every later file from the guard.
 fn module_production() -> String {
-    const FILES: [(&str, &str); 10] = [
+    const FILES: [(&str, &str); 11] = [
         ("affinity", include_str!("affinity.rs")),
         ("divider", include_str!("divider.rs")),
         ("facts", include_str!("facts.rs")),
@@ -38,6 +38,7 @@ fn module_production() -> String {
         ("panel", include_str!("panel.rs")),
         ("split", include_str!("split.rs")),
         ("surface", include_str!("surface.rs")),
+        ("toast", include_str!("toast.rs")),
         ("window", include_str!("window.rs")),
     ];
     FILES
@@ -84,6 +85,7 @@ fn focus_rings_are_counted_separately_from_visible_layers_and_the_shape() {
             None,
             Vec::new(),
             rings,
+            0,
         );
         assert_eq!(
             facts.visible_layer_count, 0,
@@ -96,6 +98,49 @@ fn focus_rings_are_counted_separately_from_visible_layers_and_the_shape() {
         assert!(
             facts.input_shape_rects.is_empty(),
             "a ring must never install an input shape"
+        );
+    }
+}
+
+/// A Toast is a transient, pure-drawing member like the focus ring
+/// (`.scratch/toast/spec.md`): the idle facts count it separately and never
+/// count it as a visible layer or as part of the input shape.
+#[test]
+fn toasts_are_counted_separately_from_visible_layers_and_the_shape() {
+    use super::facts::{OverlayPanelFacts, OverlayPanelWindowFacts};
+
+    for toasts in [0_usize, 1] {
+        let facts = OverlayPanelFacts::from_parts(
+            OverlayPanelWindowFacts {
+                space: SpaceId(1),
+                number: 0,
+                frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+                level: 3,
+                is_visible: true,
+                ignores_mouse_events: true,
+            },
+            Vec::new(),
+            None,
+            None,
+            Vec::new(),
+            0,
+            toasts,
+        );
+        assert_eq!(
+            facts.visible_layer_count, 0,
+            "a Toast must never count as a visible layer"
+        );
+        assert_eq!(
+            facts.active_toast_count, toasts,
+            "the panel must report every in-flight Toast"
+        );
+        assert_eq!(
+            facts.active_focus_ring_count, 0,
+            "a Toast is not a focus ring"
+        );
+        assert!(
+            facts.input_shape_rects.is_empty(),
+            "a Toast must never install an input shape"
         );
     }
 }

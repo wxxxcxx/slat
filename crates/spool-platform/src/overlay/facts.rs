@@ -99,6 +99,11 @@ pub struct OverlayPanelFacts {
     /// deliberately *not* counted by `visible_layer_count`, and they never
     /// contribute an input shape.
     pub active_focus_ring_count: usize,
+    /// How many Toasts are in flight right now: zero or one
+    /// (`.scratch/toast/spec.md`). Transient, pure-drawing members, counted
+    /// separately from `visible_layer_count` for the same reasons as the
+    /// focus rings.
+    pub active_toast_count: usize,
     pub windowserver_is_onscreen: Option<bool>,
 }
 
@@ -112,6 +117,7 @@ impl OverlayPanelFacts {
         split_dividers: Option<OverlaySplitDividerFacts>,
         input_shape_rects: Vec<Rect>,
         active_focus_ring_count: usize,
+        active_toast_count: usize,
     ) -> Self {
         Self {
             space: window.space,
@@ -126,6 +132,7 @@ impl OverlayPanelFacts {
             slot_handle,
             split_dividers,
             active_focus_ring_count,
+            active_toast_count,
             windowserver_is_onscreen: (window.number > 0)
                 .then(|| {
                     cg::window_by_id(WindowId(window.number as u32))

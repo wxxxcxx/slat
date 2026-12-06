@@ -112,6 +112,11 @@ where
             // without a new system focus event, so the ring judgement is
             // applied once more to the live focus fact (ticket 03).
             self.replay_focus_ring_after_space_change();
+            // The pass above is the moment the engine adopted the new Space
+            // (`adopt_space_if_needed` / the post-traversal restore), so the
+            // Space-switch Toast describes a state that really changed
+            // (`.scratch/toast/spec.md`).
+            self.present_space_toast_after_space_change();
             if outcome.is_complete() {
                 self.completed_reconciles += 1;
             }
