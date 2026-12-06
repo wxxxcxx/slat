@@ -14,12 +14,12 @@
 //! one member while leaving the other behind.
 
 use super::divider::DividerMember;
+use super::read::HandleFrameReading;
 use super::slot::SlotMember;
 use super::stack::OccluderSnapshot;
 use super::{Gesture, RevealChange, RevealContext, RevealUpdate};
-use crate::engine_host::hover::HandleFrameReading;
 use spool_domain::{
-    Point, SlotDragHandlePlacement, SpaceId, SplitDividerState, SplitHandlePlacement,
+    Point, Rect, SlotDragHandlePlacement, SpaceId, SplitDividerState, SplitHandlePlacement,
 };
 use std::time::Instant;
 
@@ -86,15 +86,111 @@ impl OverlayReveal {
         self.pointer_blocked
     }
 
-    /// Whether the Slot Drag Handle currently presents.
+    /// Whether the Slot Drag Handle currently presents (the interface tests'
+    /// hook: production asks [`OverlayReveal::slot_accepts_drag_at`] instead).
+    #[cfg(test)]
     pub(crate) fn slot_presents(&self) -> bool {
         self.slot.presents()
+    }
+
+    /// Whether a gesture acting at `point` lands on the revealed Slot Drag
+    /// Handle: the handle presents and the point is in its reachable pixels.
+    pub(crate) fn slot_accepts_drag_at(&self, point: Point) -> bool {
+        self.slot.accepts_drag_at(point)
+    }
+
+    /// Drop only the Slot member's verdict and geometry. This is not a context
+    /// reset: the caller retracts one handle delivery while the Space and the
+    /// Divider verdicts stay where they are.
+    pub(crate) fn reset_slot(&mut self) {
+        self.slot.reset();
+    }
+
+    /// Whether a tick has a judged point whose reusable Divider hot zones may
+    /// be re-judged. Without one the tick only refreshes the shared snapshot
+    /// and advances deadlines, so the caller does not enumerate displays for
+    /// placements nobody judges.
+    pub(crate) fn needs_divider_placements(&self) -> bool {
+        self.last_point.is_some()
+    }
+
+    /// Whether any Divider holds a verdict. A cancelled gesture that held none
+    /// has nothing to retract, so the caller skips the re-delivery.
+    pub(crate) fn dividers_have_state(&self) -> bool {
+        self.dividers.has_state()
+    }
+
+    /// Test seeding: feed the Slot member's machine against its cached reveal
+    /// region, as the production pointer path judges it.
+    #[cfg(test)]
+    pub(crate) fn slot_pointer_moved(&mut self, point: Point, now: Instant) {
+        self.last_point = Some(point);
+        self.slot
+            .pointer_moved(Some(point), self.pointer_blocked, now);
+    }
+
+    /// Test stepping: advance the Slot member's exit deadline only.
+    #[cfg(test)]
+    pub(crate) fn slot_advance(&mut self, now: Instant) {
+        self.slot.advance(now);
+    }
+
+    /// Test seeding: adopt a Slot visible difference directly.
+    #[cfg(test)]
+    pub(crate) fn slot_adopt_region(&mut self, rects: Vec<Rect>, inside: bool, now: Instant) {
+        self.slot.adopt_region(rects, inside, now);
     }
 
     /// The painted state of `placement`, for callers that stamp a divider
     /// without a fresh verdict pass.
     pub(crate) fn divider_state(&self, placement: &SplitHandlePlacement) -> SplitDividerState {
         self.dividers.state_for(placement)
+    }
+
+    /// The hot-zone pixels the current stack leaves reachable for `placement`,
+    /// stamped onto a divider delivery (ADR-0045 §3).
+    pub(crate) fn divider_visible_rects(&self, placement: &SplitHandlePlacement) -> Vec<Rect> {
+        self.dividers.visible_rects_for(placement, &self.snapshot)
+    }
+
+    /// Whether `placement` may take the resize cursor or accept a press at
+    /// `point`: the point is on a reachable hot-zone pixel.
+    pub(crate) fn divider_reveals_at(
+        &self,
+        placement: &SplitHandlePlacement,
+        point: Point,
+    ) -> bool {
+        self.dividers.reveals_at(placement, point, &self.snapshot)
+    }
+
+    /// Stamp the Slot member's verdict onto `placement` without a pointer
+    /// event: a presentation pass re-delivers the resident handle with the
+    /// geometry and reveal the current stack leaves it.
+    ///
+    /// The snapshot is re-read here only when a trigger marked it stale, so a
+    /// presentation pass never adds a second read to the tick's own. `point` is
+    /// the caller's fresh pointer read; `None` reads as outside and fails
+    /// closed to hidden.
+    pub(crate) fn present_slot<R: HandleFrameReading>(
+        &mut self,
+        placement: &mut SlotDragHandlePlacement,
+        point: Option<Point>,
+        reader: &R,
+        now: Instant,
+    ) -> RevealUpdate {
+        // A presentation stamps the stack as it is now: the resident handle
+        // must never paint a difference the current WindowServer stack
+        // contradicts. This is the same single re-read the handle's own
+        // recompute always did; it replaces two presenters each reading it.
+        self.snapshot.mark_dirty();
+        let mut update = RevealUpdate {
+            unreadable_episode_started: self.snapshot_read(reader),
+            ..RevealUpdate::default()
+        };
+        update.slot = self
+            .slot
+            .judge(placement, &self.snapshot, point, self.pointer_blocked, now);
+        update
     }
 
     /// A pointer fact arrived: judge both members against one stack read.

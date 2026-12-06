@@ -11,7 +11,7 @@ where
         if !self.facts.effective_tiling_enabled() {
             // A global clear is a hover-context reset too: nothing may stay
             // revealed across a pause or tiling-off (ADR-0043 §5).
-            self.slot_handle_presenter.clear_context();
+            self.overlay_reveal.reset_context();
             self.interaction.clear_interaction_presentation();
             self.backdrop.present(None, &[]);
             return;
@@ -134,8 +134,7 @@ where
             // visible difference is derived from the WindowServer stack, so
             // the change re-computes it at the next tick (ADR-0043 §2). The
             // Split Divider's occluder list reads the same stack.
-            self.slot_handle_presenter.mark_diff_dirty();
-            self.split_divider_presenter.mark_diff_dirty();
+            self.overlay_reveal.mark_stack_dirty();
             self.scheduler
                 .mark_dirty(spool_domain::DirtyReason::SessionWindowSetChanged);
         }

@@ -6,10 +6,10 @@
 //! cached difference and the shared timing primitive; the stack is read by
 //! [`super::stack::OccluderSnapshot`] once for both members.
 
+use super::geometry::reveal_contains;
 use super::stack::OccluderSnapshot;
 use super::timing::RevealTiming;
 use super::{RevealChange, verdict_change};
-use crate::engine_host::hover::reveal_contains;
 use spool_domain::{
     Point, Rect, SLOT_DRAG_HANDLE_EXIT_DELAY, SlotDragHandlePlacement, visible_rect_difference,
 };
@@ -43,6 +43,25 @@ impl SlotMember {
         self.timing.presents() && !self.visible_rects.is_empty()
     }
 
+    /// Test seeding: adopt a visible difference directly and feed the
+    /// membership the caller already judged.
+    #[cfg(test)]
+    pub(super) fn adopt_region(&mut self, rects: Vec<Rect>, inside: bool, now: Instant) {
+        self.visible_rects = rects;
+        let inside = inside && !self.visible_rects.is_empty();
+        self.timing.pointer_moved(inside, now);
+        if self.visible_rects.is_empty() {
+            self.timing.reset();
+        }
+    }
+
+    /// Whether a gesture acting at `point` lands on the handle: the member
+    /// presents and the point lies in the reachable visible difference, never
+    /// in the Slot's content (that half only reveals).
+    pub(super) fn accepts_drag_at(&self, point: Point) -> bool {
+        self.presents() && self.visible_rects.iter().any(|rect| rect.contains(point))
+    }
+
     /// Drop the member to hidden and forget its geometry, returning whether it
     /// was presenting before.
     pub(super) fn reset(&mut self) -> bool {
@@ -68,7 +87,13 @@ impl SlotMember {
         now: Instant,
     ) -> RevealChange {
         let was_presenting = self.presents();
-        let rects = visible_rect_difference(placement.handle_rect, stack.normal());
+        // An unreadable stack fails closed to an empty difference: a handle
+        // nobody could measure reveals nothing and shapes nothing.
+        let rects = if stack.unreadable() {
+            Vec::new()
+        } else {
+            visible_rect_difference(placement.handle_rect, stack.normal())
+        };
         let rects_changed = self.visible_rects != rects;
         self.slot_rect = Some(placement.slot_rect);
         self.visible_rects = rects;

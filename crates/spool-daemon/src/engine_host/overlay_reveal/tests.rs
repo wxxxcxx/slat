@@ -4,9 +4,9 @@
 //! explicit gesture, and the declarative result.
 
 use super::divider::key_of;
+use super::read::HandleFrameReading;
 use super::reveal::OverlayReveal;
 use super::{Gesture, RevealChange, RevealContext, RevealUpdate};
-use crate::engine_host::hover::HandleFrameReading;
 use spool_domain::{
     NodeId, Point, ProcessId, ReadError, Rect, SLOT_DRAG_HANDLE_EXIT_DELAY,
     SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePlacement, SpaceId, SplitDividerState,

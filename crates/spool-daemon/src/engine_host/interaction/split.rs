@@ -7,10 +7,11 @@
 //! lifecycle is visible:
 //!
 //! - [`EngineHost::end_split_handle_drag`]: the release — ends the drag,
-//!   re-judges the pointer (a release on the seam returns to `Hover`), lands
-//!   the ADR-0044 §6 layout commit and persists a changed ratio profile.
+//!   re-judges the pointer through the one `OverlayReveal` seam (a release on
+//!   the seam returns to `Hover`), lands the ADR-0044 §6 layout commit and
+//!   persists a changed ratio profile.
 //! - [`EngineHost::cancel_split_handle_drag`]: every cancellation path —
-//!   resets the hover verdict so the platform paints `Idle`, and re-delivers
+//!   resets the reveal context so the platform paints `Idle`, and re-delivers
 //!   only when a verdict actually existed (a gesture that held none must not
 //!   repaint handles a Maximize retracted).
 //! - [`EngineHost::apply_split_handle_release_layout`]: the release commit
@@ -40,18 +41,12 @@ where
             self.refresh_pointer_cursor_at(point);
             return;
         }
-        let released = self
-            .split_handle_drag
-            .current_placement(&placements)
-            .cloned();
         let profile_changed = self.split_handle_profile_changed;
         self.split_handle_profile_changed = false;
         self.split_handle_drag.end();
-        // The release ends the highlight before the release pass, so the
-        // painted line drops back to Hover (pointer on the seam) or Idle.
-        if let Some(released) = released {
-            self.end_split_divider_drag(&released, point);
-        }
+        // The release ends the highlight before the release pass: the next
+        // judgement drops the line back to Hover (pointer on the seam) or Idle.
+        self.overlay_pointer_moved(point, Instant::now());
         self.present_backdrop();
         self.set_drag_producer(DragGateProducer::SplitHandle, false);
         self.refresh_pointer_cursor_at(point);
@@ -69,33 +64,21 @@ where
     pub(in crate::engine_host) fn cancel_split_handle_drag(&mut self) {
         let profile_changed = self.split_handle_profile_changed;
         self.split_handle_profile_changed = false;
-        let had_verdict = self.split_divider_presenter.has_state();
-        let placements = self.current_split_handle_placements();
+        let had_verdict = self.overlay_reveal.dividers_have_state();
         self.split_handle_drag.end();
-        self.split_divider_presenter.reset();
-        // A cancel must never leave a `Dragging`/`Hover` layer behind, but it
-        // also must not strand an `Idle` line under a pointer that still rests
-        // on the seam: re-judge the pointer that actually is where it is.
-        let space = self.spaces.current_space();
-        let mut present = had_verdict;
-        if let Some(space) = space
-            && let Ok(point) = spool_domain::PointerReading::pointer_location(&self.desktop)
-            && placements
-                .iter()
-                .any(|placement| self.split_divider_presenter.reveals_at(placement, point))
-        {
-            let update = self.split_divider_presenter.pointer_moved(
-                space,
-                point,
-                &placements,
-                &self.desktop,
-                Instant::now(),
-            );
-            self.report_divider_unreadable(update.unreadable_episode_started);
-            present |= update.changed;
-        }
-        if present && let Some(space) = space {
-            self.present_split_handles_with_divider_state(space, &placements);
+        // One reset for both members and the Space binding (Q8): a cancel must
+        // never leave a `Dragging`/`Hover` layer behind on either side.
+        self.overlay_reveal.reset_context();
+        // A cancel must not strand an `Idle` line under a pointer that still
+        // rests on the seam: re-judge the pointer that actually is where it is.
+        if let Some(space) = self.spaces.current_space() {
+            if let Ok(point) = spool_domain::PointerReading::pointer_location(&self.desktop) {
+                self.overlay_pointer_moved(point, Instant::now());
+            }
+            if had_verdict {
+                let placements = self.current_split_handle_placements();
+                self.present_split_handles_with_divider_state(space, &placements);
+            }
         }
         self.present_backdrop();
         self.set_drag_producer(DragGateProducer::SplitHandle, false);

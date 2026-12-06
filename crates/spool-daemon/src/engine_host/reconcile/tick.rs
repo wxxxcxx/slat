@@ -15,13 +15,10 @@ where
         // work exists for them anymore (ticket 04 retired the per-tick
         // presentation; ADR-0044 §2/§3).
         self.drain_transition_completions();
-        // The reveal machine rides the same boundary: its debounce deadlines
-        // are loop-boundary work, and the recompute triggers the window-stack
-        // events marked are consumed here (ADR-0043 §2/§5).
-        self.advance_slot_handle_hover(now);
-        // The Split Divider's exit deadline and occluder recompute ride the
-        // same boundary (`.scratch/split-divider/spec.md`).
-        self.advance_split_divider_hover(now);
+        // Both Overlay members' debounce deadlines and the one shared
+        // window-stack recompute ride this boundary (ADR-0043 §2/§5,
+        // `.scratch/split-divider/spec.md`); one `now` serves both.
+        self.advance_overlay_reveal(now);
         self.confirm_appeared_writes(now);
         self.poll_session_window_set_if_due();
         // A Maximize layout pass keeps the target's stand-in for one frame.

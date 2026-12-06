@@ -50,7 +50,7 @@ where
         // fact is re-resolved here so a press never arms the wrong Slot
         // (ADR-0043 §5, ticket 142).
         self.refresh_slot_handle_hovered(point);
-        if self.slot_handle_presenter.pointer_blocked() {
+        if self.overlay_reveal.pointer_blocked() {
             // The pointer rests on a floating or foreign window: ADR-0043 §2
             // gives that window the judgement, so no bar behind it is
             // pressable either.
@@ -324,7 +324,7 @@ where
         let resize = self
             .current_split_handle_placements()
             .iter()
-            .find(|placement| self.split_divider_presenter.reveals_at(placement, point))
+            .find(|placement| self.overlay_reveal.divider_reveals_at(placement, point))
             .map(PointerCursor::for_handle);
         resize
             .or_else(|| {
@@ -334,7 +334,7 @@ where
                 // region restores the arrow instead of sticking to the open
                 // hand.
                 self.current_slot_drag_handle_placement()
-                    .filter(|_| self.slot_handle_presenter.accepts_drag_at(point))
+                    .filter(|_| self.overlay_reveal.slot_accepts_drag_at(point))
                     .map(|_| PointerCursor::OpenHand)
             })
             .unwrap_or(PointerCursor::Arrow)
@@ -390,8 +390,19 @@ where
 
     pub(in crate::engine_host) fn cancel_slot_drag(&mut self) {
         let canceled_space = self.slot_drag.as_ref().map(SlotDragState::space_id);
+        let had_divider_verdict = self.overlay_reveal.dividers_have_state();
         self.slot_drag = None;
         self.slot_drag_hover = None;
+        // A canceled gesture owns no reveal context any more: one reset for
+        // both members (Q8), so the Slot cannot keep a frozen verdict the
+        // gesture left behind. `present_backdrop` re-judges the pointer below.
+        self.overlay_reveal.reset_context();
+        // The dropped Divider verdicts must not stay painted: repaint the
+        // current Space's lines as `Idle` when any verdict was on screen.
+        if had_divider_verdict && let Some(space) = self.spaces.current_space() {
+            let placements = self.current_split_handle_placements();
+            self.present_split_handles_with_divider_state(space, &placements);
+        }
         // A Space switch hides the canceled Space's overlay before the next
         // presentation pass. Clear its surfaces now so a stale drag outline is
         // never revealed when the user returns.

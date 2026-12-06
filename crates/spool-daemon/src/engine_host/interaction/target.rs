@@ -50,7 +50,7 @@ where
         // carry a bar holds the pointer; a read failure says nothing about the
         // pointer, so the previous verdict stands.
         if !matches!(target, HoverTarget::Unreadable) {
-            self.slot_handle_presenter
+            self.overlay_reveal
                 .set_pointer_blocked(matches!(target, HoverTarget::ForeignWindow));
         }
         match target {
@@ -75,6 +75,10 @@ where
         // next placement the focused Slot's, and the caller's re-delivery with
         // a reset reveal context is what makes the bar disappear now instead
         // of after the exit delay.
+        // The bar retracts on the spot, not after the exit lag: the window
+        // under the pointer owns the judgement (ADR-0043 §2), so the Slot
+        // member's verdict and geometry drop now.
+        self.overlay_reveal.reset_slot();
         self.slot_handle_hovered.take().is_some()
     }
 
@@ -98,7 +102,7 @@ where
             // A failed enumeration is not evidence that the pointer left, so
             // the previous target survives. The read failure itself is already
             // reported once per episode by the visible-difference refresh
-            // (`slot drag handle visibility unreadable`), which reads the same
+            // (`overlay reveal visibility unreadable`), which reads the same
             // port on every recompute trigger; reporting it again here would
             // double the diagnostic for one outage.
             Err(_) => return HoverTarget::Unreadable,

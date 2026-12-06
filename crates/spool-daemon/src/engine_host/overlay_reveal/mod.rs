@@ -31,6 +31,8 @@
 //! the caller.
 
 mod divider;
+mod geometry;
+mod read;
 mod reveal;
 mod slot;
 mod stack;
@@ -40,6 +42,9 @@ mod timing;
 
 use divider::DividerKey;
 use spool_domain::{SlotDragHandlePlacement, SpaceId, SplitHandlePlacement};
+
+pub(crate) use reveal::OverlayReveal;
+pub(crate) use stack::UNREADABLE_MESSAGE;
 
 /// The explicit gesture the pointer is committed to. A gesture on either
 /// member freezes the other member's hover: the pointer belongs to the drag,
@@ -67,6 +72,11 @@ impl Gesture {
             Self::SplitHandleDrag(key) => Some(key),
             Self::None | Self::SlotDrag => None,
         }
+    }
+
+    /// The gesture a Split Handle drag on `placement` owns the pointer with.
+    pub(crate) fn split_handle_drag(placement: &SplitHandlePlacement) -> Self {
+        Self::SplitHandleDrag(divider::key_of(placement))
     }
 }
 

@@ -15,14 +15,9 @@ mod execute;
 mod floating;
 mod focus;
 mod frame_animator;
-mod hover;
 mod interaction;
 mod layout;
 mod maximize;
-// Ticket 147/02 wires this into `EngineHost` and retires the two shallow
-// presenters under `hover/`; until then it has no production caller, so the
-// dead-code lint would flag every item it owns.
-#[allow(dead_code)]
 mod overlay_reveal;
 mod presentation;
 mod reconcile;
@@ -69,7 +64,7 @@ use crate::debug_seam::e2e_empty_desktop;
 use crate::profile_store::SlotProfileStore;
 use crate::standin_host::EngineStandIns;
 use focus::{FocusGuard, PointerSpaceRefusal};
-use hover::{SlotHandlePresenter, SplitDividerPresenter};
+use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
 use space::SpaceSwitchSequencer;
 use spool_domain::{
     BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, ContainerId,
@@ -214,20 +209,17 @@ where
     /// The first deferral and every sixtieth report one line, so a generation
     /// that never settles leaves a trace without flooding the log.
     snapshot_gate_deferrals: u32,
-    /// Hover reveal state for the current Space's Slot Drag Handle
-    /// (ADR-0043 §5): the visible difference, the debounced reveal machine
-    /// and the recompute triggers' dirty flag.
-    slot_handle_presenter: SlotHandlePresenter,
+    /// The one Overlay Reveal state for the current Space (ADR-0043 §5,
+    /// ADR-0045 §3, `.scratch/overlay-reveal/spec.md`): the Slot Drag Handle
+    /// and Split Divider verdicts, the one shared window-stack snapshot and
+    /// the recompute triggers' single dirty flag.
+    overlay_reveal: OverlayReveal,
     /// The tiled Slot the pointer hovers (ADR-0043 §5, ticket 142): the
     /// handle hangs on the window under the pointer, not on the focused one.
     /// Resolved from the WindowServer hit-test order when the pointer crosses
     /// into another Slot, and kept across a leave so the exit debounce runs
     /// where the handle already is.
     slot_handle_hovered: Option<WindowId>,
-    /// Hover reveal and occlusion state for every Split Divider of the current
-    /// Space (`.scratch/split-divider/spec.md`): one machine per divider, the
-    /// cached hot-zone occluder list, and the fail-closed read policy.
-    split_divider_presenter: SplitDividerPresenter,
     /// Which producer holds the drag gate closed. Every gesture closes the
     /// gate through [`Self::set_drag_producer`], so the scheduler's gate opens
     /// only once every producer has released its half.

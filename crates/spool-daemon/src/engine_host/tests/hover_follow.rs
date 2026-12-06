@@ -98,13 +98,13 @@ fn the_handle_follows_the_pointer_into_a_non_focused_slot() {
     );
     assert!(
         !host
-            .slot_handle_presenter
-            .accepts_drag_at(slot_content_center(&target)),
+            .overlay_reveal
+            .slot_accepts_drag_at(slot_content_center(&target)),
         "a revealed bar still refuses to arm over window content"
     );
     assert!(
-        host.slot_handle_presenter
-            .accepts_drag_at(bar_center(&presented)),
+        host.overlay_reveal
+            .slot_accepts_drag_at(bar_center(&presented)),
         "the hovered Slot's own bar arms the gesture"
     );
 }

@@ -629,11 +629,10 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     let hover_at = Instant::now();
-    host.slot_handle_presenter
-        .adopt_region(vec![handle.handle_rect], true, hover_at);
-    host.slot_handle_presenter
-        .advance(hover_at + spool_domain::SLOT_DRAG_HANDLE_ENTER_DELAY);
-    host.slot_handle_presenter.take_verdict_flip();
+    host.overlay_reveal
+        .slot_adopt_region(vec![handle.handle_rect], true, hover_at);
+    host.overlay_reveal
+        .slot_advance(hover_at + spool_domain::SLOT_DRAG_HANDLE_ENTER_DELAY);
 
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),

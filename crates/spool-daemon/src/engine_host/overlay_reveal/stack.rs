@@ -7,9 +7,8 @@
 //! Between triggers the snapshot is served from cache; a trigger is the
 //! caller's single `mark_stack_dirty`, never a poll.
 
-use super::super::hover::{
-    HandleFrameReading, occludes_below_normal_carrier, occludes_dragging_carrier,
-};
+use super::geometry::{occludes_below_normal_carrier, occludes_dragging_carrier};
+use super::read::HandleFrameReading;
 use spool_domain::{ProcessId, Rect};
 
 /// The one diagnostic message an unreadable window stack reports
