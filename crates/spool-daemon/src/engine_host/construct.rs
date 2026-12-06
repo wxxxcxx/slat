@@ -32,6 +32,10 @@ where
         // never drawn and the focus events still drive the reconcile.
         let focus_ring =
             focus::FocusRingEdge::new(FocusRingPresentationSpec::from_config(&config.focus_ring));
+        // The Space Toast is resolved per landing, not once at startup: a
+        // `toast.enabled`/`durationMs` change applies without a restart. The
+        // edge starts empty, so the startup Space is not announced.
+        let space_toast = toast::SpaceToastEdge::new();
         let EngineHostDependencies {
             desktop,
             writer,
@@ -117,6 +121,7 @@ where
             ),
             window_frame_animation,
             focus_ring,
+            space_toast,
             rule_ledgers: RuleLedgers::new(),
         };
         // Share the Control Action Grace fact with the stand-in presentation

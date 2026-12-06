@@ -114,6 +114,21 @@ impl InteractionPresenting for SharedInteraction {
             .play_focus_ring(space, window, frame, corner_radius, spec);
     }
 
+    fn present_toast(
+        &mut self,
+        space: SpaceId,
+        text: &spool_domain::ToastText,
+        visible_frame: spool_domain::Rect,
+        spec: &spool_domain::ToastPresentationSpec,
+    ) {
+        // A Toast is the same kind of member: transient pure drawing on the
+        // Floating Overlay, never an input shape and never a visible
+        // decoration of the idle panel (`.scratch/toast/spec.md`).
+        self.overlay
+            .borrow_mut()
+            .present_toast(space, text, visible_frame, spec);
+    }
+
     fn set_cursor(&mut self, cursor: PointerCursor) {
         // The daemon cancels gestures by setting the arrow cursor. That is the
         // one signal that a frozen drag shape must be released even if the

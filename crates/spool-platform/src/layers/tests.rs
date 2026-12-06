@@ -46,6 +46,7 @@ fn overlay(space: SpaceId, layers: Vec<OverlayLayerFacts>) -> OverlayPanelFacts 
         slot_handle: None,
         split_dividers: None,
         active_focus_ring_count: 0,
+        active_toast_count: 0,
         windowserver_is_onscreen: Some(true),
     }
 }

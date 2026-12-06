@@ -71,6 +71,18 @@ impl KnownSpaces {
         self.spaces.keys().copied().collect()
     }
 
+    /// The Space's 1-based position in the Known Spaces order, plus the total
+    /// number of Known Spaces.
+    ///
+    /// The Toast's `3 / 4` hint reads this pair (`.scratch/toast/spec.md`):
+    /// the order is the engine's own Known Space list, never a display-local
+    /// index, so a multi-display switch still names one consistent sequence.
+    /// `None` for a Space this engine does not know.
+    pub fn known_space_ordinal(&self, space: SpaceId) -> Option<(usize, usize)> {
+        let index = self.spaces.keys().position(|known| *known == space)?;
+        Some((index + 1, self.spaces.len()))
+    }
+
     pub fn ensure_space(&mut self, space: SpaceId) -> SpaceCreationOutcome {
         if self.spaces.contains_key(&space) {
             return SpaceCreationOutcome::AlreadyKnown;

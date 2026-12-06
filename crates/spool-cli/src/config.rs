@@ -43,6 +43,7 @@ pub(crate) fn run(command: ConfigCommand) -> i32 {
                     report_warnings(&document.warnings);
                     let format = discovery.selected_format();
                     let focus_ring = document.layout.focus_ring;
+                    let toast = document.layout.toast;
                     println!("config: {}", path.display());
                     println!("format: {}", format.as_str());
                     println!(
@@ -70,6 +71,12 @@ pub(crate) fn run(command: ConfigCommand) -> i32 {
                         focus_ring.enabled,
                         color_name(focus_ring.color),
                         focus_ring.duration_ms
+                    );
+                    println!(
+                        "toast: enabled={} durationMs={} position={}",
+                        toast.enabled,
+                        toast.duration_ms,
+                        toast.position.as_str()
                     );
                     println!("keys: {}", document.layout.key_bindings.len());
                     for binding in document.layout.key_bindings {

@@ -237,6 +237,44 @@ impl SystemInteraction {
             // A pause is not a focus change: every in-flight ring is retired
             // with the rest of the transient presentation.
             overlay.clear_focus_rings();
+            // A Toast is the same kind of transient: a pause retires it too.
+            overlay.clear_toasts();
+        }
+    }
+
+    /// Play one Toast on `space`'s resident Overlay (`.scratch/toast/spec.md`).
+    ///
+    /// The daemon has already decided that a Toast is owed and what it says;
+    /// this only forwards the declarative request. A drawing failure is
+    /// reported once and never turns the panel click-through: a Toast is pure
+    /// decoration, so the fail-closed shape rules of the Slot Drag Handle do
+    /// not apply.
+    pub fn present_toast(
+        &mut self,
+        space: SpaceId,
+        text: &spool_domain::ToastText,
+        visible_frame: Rect,
+        spec: &spool_domain::ToastPresentationSpec,
+    ) {
+        let Some(overlay) = self.ensure_overlay(space) else {
+            return;
+        };
+        if let Err(error) = overlay.play_toast(visible_frame, text, spec) {
+            self.last_error = Some(error.clone());
+            if let Some(diagnostics) = &self.diagnostics {
+                let mut fields = BTreeMap::new();
+                fields.insert("space".into(), space.0.to_string());
+                fields.insert("reason".into(), error);
+                diagnostics.report(DiagnosticEvent::new(
+                    DiagnosticLevel::Error,
+                    "toast draw failed",
+                    fields,
+                    BTreeMap::new(),
+                ));
+            }
+            if let Some(overlay) = self.overlays.get_mut(&space) {
+                overlay.clear_toasts();
+            }
         }
     }
 

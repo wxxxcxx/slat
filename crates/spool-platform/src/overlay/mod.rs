@@ -32,6 +32,7 @@ mod split;
 mod surface;
 #[cfg(test)]
 mod tests;
+mod toast;
 mod window;
 
 #[allow(unused_imports)]

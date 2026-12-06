@@ -1,0 +1,116 @@
+//! The Space-switch Toast's daemon-side judgement (`.scratch/toast/spec.md`).
+//!
+//! The platform draws; these tests lock when a Toast is owed: only after the
+//! engine really adopted a new Space, with the Known Spaces ordinal, and
+//! never while the Toast switch is off.
+
+use super::super::*;
+
+fn toast_host(
+    displays: Vec<DisplayInfo>,
+    space: SpaceId,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    RecordingInteraction,
+) {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    // The startup Space is not a landing: pin the world before `start` so the
+    // first observation is the Space the test begins on.
+    {
+        let mut world = world.borrow_mut();
+        world.displays = displays;
+        world.space = space;
+    }
+    host.start();
+    (host, world, interaction)
+}
+
+fn toasts(interaction: &RecordingInteraction) -> Vec<(SpaceId, spool_domain::ToastText, Rect)> {
+    interaction.toasts.borrow().clone()
+}
+
+/// One reconcile pass, as the engine loop runs it: the sync adopt the Space
+/// and the Toast judgement follows the adoption.
+fn land_space(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>) {
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    host.present_space_toast_after_space_change();
+}
+
+#[test]
+fn a_space_switch_landing_announces_the_ordinal_and_the_total() {
+    let (mut host, world, interaction) =
+        toast_host(vec![single_display_with_spaces(1, 4)], SpaceId(1));
+    // Four Known Spaces: the Space switch lands on the second.
+    for id in [2_u64, 3, 4] {
+        host.spaces.ensure_space(SpaceId(id));
+    }
+    land_space(&mut host);
+    assert!(
+        toasts(&interaction).is_empty(),
+        "the startup Space is not a landing and owes no Toast"
+    );
+
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(2, 4)];
+        world.space = SpaceId(2);
+    }
+    land_space(&mut host);
+
+    let shown = toasts(&interaction);
+    assert_eq!(shown.len(), 1, "exactly one Toast per landing: {shown:?}");
+    assert_eq!(shown[0].0, SpaceId(2), "the Toast belongs to the new Space");
+    assert_eq!(
+        shown[0].1,
+        spool_domain::ToastText::new("2 / 4"),
+        "the text is the ordinal over the Known Spaces total"
+    );
+    assert_eq!(
+        shown[0].2,
+        Rect::new(0.0, 25.0, 1000.0, 750.0),
+        "the Toast is placed against the owner display's visible frame"
+    );
+}
+
+#[test]
+fn a_disabled_toast_switch_draws_nothing() {
+    let (mut host, world, interaction) =
+        toast_host(vec![single_display_with_spaces(1, 2)], SpaceId(1));
+    host.spaces.update_layout_config(|config| {
+        config.toast.enabled = false;
+    });
+    host.spaces.ensure_space(SpaceId(2));
+    land_space(&mut host);
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(2, 2)];
+        world.space = SpaceId(2);
+    }
+    land_space(&mut host);
+    assert!(
+        toasts(&interaction).is_empty(),
+        "`toast.enabled = false` produces no Toast at all"
+    );
+}
+
+#[test]
+fn an_unadopted_space_switch_draws_nothing() {
+    let (mut host, world, interaction) =
+        toast_host(vec![single_display_with_spaces(1, 2)], SpaceId(1));
+    host.spaces.ensure_space(SpaceId(2));
+    land_space(&mut host);
+
+    // The display inventory cannot be read, so the pass adopts nothing: the
+    // switch never landed and must not be announced.
+    world.borrow_mut().fail_displays = true;
+    land_space(&mut host);
+    assert!(
+        toasts(&interaction).is_empty(),
+        "a failed switch landing owes no Toast"
+    );
+}

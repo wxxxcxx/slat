@@ -50,6 +50,7 @@ pub use config::{
     LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
     SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
     SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, SpaceSwitchAnimation, StandInControlsConfig,
+    TOAST_DEFAULT_DURATION_MS, ToastConfig, ToastPosition,
 };
 pub use display::{
     DisplayInfo, OwnedDisplay, OwnerRule, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
@@ -136,7 +137,9 @@ pub use presentation::{
     PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
     REFRESH_RATE_SANITY_MAX_HZ, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
     SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec, SplitDividerPresentationSpec,
-    StandInControlsPresentationSpec, StandInPresentationSpec, frame_rate_ceiling_hz,
+    StandInControlsPresentationSpec, StandInPresentationSpec, TOAST_FADE_DURATION_MS,
+    TOAST_FONT_SIZE_RATIO, TOAST_LINE_HEIGHT_RATIO, TOAST_MIN_FONT_SIZE, TOAST_TOP_INSET,
+    TOAST_WIDTH_RATIO, ToastPresentationSpec, ToastText, frame_rate_ceiling_hz,
     sane_refresh_rate_hz,
 };
 pub use reconcile::{
