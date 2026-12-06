@@ -1,5 +1,6 @@
 //! The current Known Space and every Known Space's complete engine state.
 
+mod monocle;
 mod spaces;
 mod state;
 #[cfg(test)]
@@ -7,7 +8,8 @@ mod tests;
 mod types;
 mod view;
 
-pub use spaces::KnownSpaces;
+pub use monocle::{MonocleDecision, MonocleFocusFact, monocle_decision};
+pub use spaces::{KnownSpaces, MonocleHandoff};
 pub use state::KnownSpaceState;
 pub use types::{
     ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,

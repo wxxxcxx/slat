@@ -83,17 +83,19 @@ pub use keybinding::{
 pub use known_spaces::{
     ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
     KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LayoutRatioAction,
-    LiveWindowReconcileOutcome, MaximizeExit, MaximizeLayer, MaximizeState, SlotProfileEditOutcome,
-    SpaceCreationOutcome, WindowInsertError,
+    MonocleHandoff,
+    LiveWindowReconcileOutcome, MaximizeExit, MaximizeLayer, MaximizeState, MonocleDecision,
+    MonocleFocusFact, SlotProfileEditOutcome, SpaceCreationOutcome, WindowInsertError,
+    monocle_decision,
 };
 pub use layout::{
     FrameTransition, InteractivePreview, InteractivePreviewEntry, InterruptibleLayoutPresentation,
     LAYOUT_TRANSITION_ECHO_EXEMPTION, LayoutEffect, LayoutMemory, LayoutPassReport,
     LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeExitPlacement,
-    MaximizeLayoutContext, ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE,
+    MaximizeHandoffContext, MaximizeLayoutContext, ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE,
     TransitionInterruption, TransitionKind, WindowTileState, accommodates,
     apply_interactive_layout_with_presentation, apply_maximize_exit_placements,
-    apply_maximize_layout, apply_settled_layout_with_transitions,
+    apply_maximize_handoff, apply_maximize_layout, apply_settled_layout_with_transitions,
     apply_settled_preview_with_transitions, calculate_offscreen_rect, classify_settle_write_axes,
     evaluate_window_state, evaluate_window_state_with_frame, land_transition_window,
     land_transition_window_off_space, maximize_target_rect, planned_window_write,

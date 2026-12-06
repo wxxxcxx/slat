@@ -76,6 +76,11 @@ impl<'a> KnownSpaceView<'a> {
         self.state.maximize.is_some()
     }
 
+    /// Whether this Space is in Monocle (the Maximize press's display mode).
+    pub fn is_monocle(&self) -> bool {
+        self.state.is_monocle()
+    }
+
     pub fn user_floating(&self) -> &'a BTreeSet<WindowId> {
         &self.state.user_floating
     }

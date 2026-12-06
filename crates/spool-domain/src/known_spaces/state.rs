@@ -20,6 +20,10 @@ pub struct KnownSpaceState {
     pub(in crate::known_spaces) user_floating: BTreeSet<WindowId>,
     pub(in crate::known_spaces) layout_memory: LayoutMemory,
     pub(in crate::known_spaces) maximize: Option<MaximizeState>,
+    /// Monocle, the Space-level display mode a Maximize press toggles
+    /// (ADR-0023 2026-12-06 Amendment). Session-only fact: never persisted,
+    /// dropped with the Known Space itself.
+    pub(in crate::known_spaces) monocle: bool,
 }
 
 impl KnownSpaceState {
@@ -32,6 +36,7 @@ impl KnownSpaceState {
             user_floating: BTreeSet::new(),
             layout_memory: LayoutMemory::default(),
             maximize: None,
+            monocle: false,
         }
     }
 
@@ -251,6 +256,65 @@ impl KnownSpaceState {
             parked_return_frames: state.parked_return_frames,
             parked_return_states: state.parked_return_states,
         })
+    }
+
+    /// Retarget an active Maximize from one tiling window to another without
+    /// leaving the mode (Monocle's direct handoff, ADR-0023 Amendment §3).
+    ///
+    /// The parked set is edited, never rebuilt: the outgoing target joins it
+    /// with the container frame it returns to, and the incoming target leaves
+    /// it. Every other parked neighbour keeps its recorded frame, which is what
+    /// keeps the handoff to two visible writes.
+    pub(in crate::known_spaces) fn retarget_maximize(
+        &mut self,
+        target: WindowId,
+        target_return_frame: Rect,
+        departed_return_frame: Option<(WindowId, Rect)>,
+    ) -> Option<MaximizeState> {
+        let previous = self.maximize.as_ref()?;
+        if previous.target == target || !self.window_chain.contains(target) {
+            return None;
+        }
+        let mut parked_return_frames = previous.parked_return_frames.clone();
+        parked_return_frames.remove(&target);
+        if let Some((departed, frame)) = departed_return_frame {
+            parked_return_frames.insert(departed, frame);
+        }
+        let target_was_parked = self.layout_memory.parks_real_window(target);
+        let target_was_proxy = self.layout_memory.has_standin_proxy(target);
+        let target_return_state = target_was_proxy
+            .then(|| self.layout_memory.state_for_window(target))
+            .flatten();
+        let parked_return_states = parked_return_frames
+            .keys()
+            .filter_map(|window_id| {
+                self.layout_memory
+                    .state_for_window(*window_id)
+                    .map(|state| (*window_id, state))
+            })
+            .collect();
+        let state = MaximizeState {
+            target,
+            target_return_frame,
+            // Only a tiling target can carry Monocle, so the handoff never
+            // changes the layer the mode was entered with.
+            layer: MaximizeLayer::Tiling,
+            target_was_parked,
+            target_was_proxy,
+            target_return_state,
+            parked_return_frames,
+            parked_return_states,
+        };
+        self.maximize = Some(state.clone());
+        Some(state)
+    }
+
+    pub(in crate::known_spaces) fn is_monocle(&self) -> bool {
+        self.monocle
+    }
+
+    pub(in crate::known_spaces) fn set_monocle(&mut self, enabled: bool) {
+        self.monocle = enabled;
     }
 
     pub(in crate::known_spaces) fn spine_tree(&self, config: &LayoutConfig) -> ContainerTree {
