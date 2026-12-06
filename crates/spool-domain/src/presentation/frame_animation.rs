@@ -39,6 +39,14 @@ pub const FRAME_ANIMATION_MAX_WRITES_PER_FRAME: usize = 2;
 /// before it reports one diagnostic and stops (bounded, never a loop).
 pub const FRAME_ANIMATION_VERIFY_ATTEMPTS: u8 = 2;
 
+/// Margin on the animation guard beyond the timeline: the end check's
+/// bounded rewrite ticks fit inside it, so a guard never expires under a
+/// timeline that is still verifying.
+pub const FRAME_ANIMATION_GUARD_MARGIN: Duration = Duration::from_millis(400);
+
+/// The rate a fresh timeline starts at, before any measured frame.
+pub const FRAME_ANIMATION_DEFAULT_HZ: u32 = 60;
+
 /// Consecutive over-budget frames before the rate drops one rung.
 pub const FRAME_ANIMATION_DOWNSHIFT_AFTER: u32 = 2;
 
@@ -121,16 +129,31 @@ pub fn interpolate_frame(from: Rect, to: Rect, t: f64) -> Rect {
 /// is `size → position → size`, which is what keeps a large position jump from
 /// being swallowed by the relayout a size write triggers.
 pub fn frame_write_axes(from: Rect, to: Rect) -> Option<WriteAxes> {
-    let origin_off = (from.origin.x - to.origin.x).abs() > ORIGIN_TOLERANCE
-        || (from.origin.y - to.origin.y).abs() > ORIGIN_TOLERANCE;
-    let size_off = (from.size.width - to.size.width).abs() > SIZE_TOLERANCE
-        || (from.size.height - to.size.height).abs() > SIZE_TOLERANCE;
-    match (origin_off, size_off) {
+    match axes_within_tolerance(from, to) {
         (true, true) => Some(WriteAxes::Full),
         (true, false) => Some(WriteAxes::PositionOnly),
         (false, true) => Some(WriteAxes::SizeOnly),
         (false, false) => None,
     }
+}
+
+/// Which axes of the frame changed, at either the mid-flight tolerance or an
+/// exact comparison. Every axis classifier in this module reads this one
+/// judgment.
+fn axes_within_tolerance(from: Rect, to: Rect) -> (bool, bool) {
+    let origin_off = (from.origin.x - to.origin.x).abs() > ORIGIN_TOLERANCE
+        || (from.origin.y - to.origin.y).abs() > ORIGIN_TOLERANCE;
+    let size_off = (from.size.width - to.size.width).abs() > SIZE_TOLERANCE
+        || (from.size.height - to.size.height).abs() > SIZE_TOLERANCE;
+    (origin_off, size_off)
+}
+
+/// Which axes of the frame differ exactly (no tolerance).
+fn axes_exact(from: Rect, to: Rect) -> (bool, bool) {
+    (
+        from.origin.x != to.origin.x || from.origin.y != to.origin.y,
+        from.size.width != to.size.width || from.size.height != to.size.height,
+    )
 }
 
 /// The axes the final landing write has to send so the window ends on the
@@ -140,13 +163,20 @@ pub fn frame_write_axes(from: Rect, to: Rect) -> Option<WriteAxes> {
 /// the end check writes the target the user will actually see, so a frame
 /// that is "close enough" mid-flight still lands pixel-exact.
 pub fn landing_write_axes(from: Rect, to: Rect) -> Option<WriteAxes> {
-    let position_off = from.origin.x != to.origin.x || from.origin.y != to.origin.y;
-    let size_off = from.size.width != to.size.width || from.size.height != to.size.height;
-    match (position_off, size_off) {
+    match axes_exact(from, to) {
         (true, true) => Some(WriteAxes::Full),
         (true, false) => Some(WriteAxes::PositionOnly),
         (false, true) => Some(WriteAxes::SizeOnly),
         (false, false) => None,
+    }
+}
+
+/// How many platform writes one frame write costs. A narrowed axis is one
+/// write; a whole frame is the `size → position → size` protocol, three.
+pub fn frame_write_operations(axes: WriteAxes) -> usize {
+    match axes {
+        WriteAxes::PositionOnly | WriteAxes::SizeOnly => 1,
+        WriteAxes::Full => 3,
     }
 }
 
@@ -197,19 +227,21 @@ fn raise_rung(current: u32, ceiling: u32) -> u32 {
         .max(current)
 }
 
-/// How many windows this frame may write.
+/// How many platform writes this frame may spend.
 ///
-/// Two windows by default is the whole exchange budget. A frame that already
-/// cost more than the interval it had leaves room for one window only: the
-/// next frame staggers the pair instead of stacking both on the next tick,
-/// and a frame that ran cheap writes both again.
-pub fn frame_window_budget(
+/// Two writes by default (`2` windows × one narrowed axis, or one whole-frame
+/// `size → position → size` plus its follow-up); see
+/// [`frame_write_operations`]. A frame that already overran its interval
+/// leaves room for one write only: the next frame staggers the windows
+/// instead of stacking them on one tick, and a cheap frame spends the full
+/// budget again.
+pub fn frame_write_budget(
     spec: &FrameAnimationSpec,
     measured_cost: Option<Duration>,
     hz: u32,
 ) -> usize {
     match measured_cost {
         Some(cost) if cost > spec.interval(hz) => 1,
-        _ => spec.max_windows_per_frame.max(1),
+        _ => spec.max_writes_per_frame.max(1),
     }
 }

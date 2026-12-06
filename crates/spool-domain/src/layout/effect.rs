@@ -216,9 +216,10 @@ pub(super) fn write_effect(
     match effect {
         LayoutEffect::PlaceRealWindow(frame) => {
             // A tiled or Maximize write carries the transition its policy
-            // selected (ADR-0044 §5); every park and proxy below still writes
-            // an instant park. The Animated branch is the one seam that leaves
-            // the enhanced-UI guard off so the application can interpolate.
+            // selected (ADR-0044 §5, ADR-0046 §1); every park and proxy below
+            // still writes an instant park. The Animated branch is the request
+            // seam: the daemon's writer stack hands the window to the engine's
+            // frame timeline instead of writing a target.
             let result = match intent.kind {
                 TransitionKind::Instant => {
                     // A whole-frame write, narrowed only by a tween settle

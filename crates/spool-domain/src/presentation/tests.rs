@@ -245,8 +245,8 @@ fn slot_drag_handle_grip_constants_match_the_top_center_table() {
 // ---- Frame Animation (ADR-0046) -------------------------------------------
 
 use super::{
-    FRAME_ANIMATION_DURATION, FrameAnimationSpec, ease_out_cubic, frame_hz_after,
-    frame_window_budget, frame_write_axes, interpolate_frame, landing_write_axes,
+    FRAME_ANIMATION_DURATION, FrameAnimationSpec, ease_out_cubic, frame_hz_after, frame_write_axes,
+    frame_write_budget, frame_write_operations, interpolate_frame, landing_write_axes,
 };
 use crate::{Rect, WriteAxes};
 use std::time::Duration;
@@ -365,9 +365,9 @@ fn frame_rate_drops_on_slow_frames_and_climbs_on_fast_ones() {
 fn frame_budget_staggers_when_the_previous_frame_overran() {
     let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
     let interval = spec.interval(60);
-    assert_eq!(frame_window_budget(&spec, None, 60), 2);
-    assert_eq!(frame_window_budget(&spec, Some(interval / 2), 60), 2);
-    assert_eq!(frame_window_budget(&spec, Some(interval * 2), 60), 1);
+    assert_eq!(frame_write_budget(&spec, None, 60), 2);
+    assert_eq!(frame_write_budget(&spec, Some(interval / 2), 60), 2);
+    assert_eq!(frame_write_budget(&spec, Some(interval * 2), 60), 1);
 }
 
 /// The landing write is strict, not tolerance-based: the frame the user sees
@@ -384,4 +384,16 @@ fn the_landing_write_is_pixel_exact() {
     );
     assert_eq!(landing_write_axes(from, target), Some(WriteAxes::Full));
     assert_eq!(landing_write_axes(target, target), None);
+}
+
+/// The budget counts platform writes, not windows: a whole-frame write is the
+/// `size → position → size` protocol, so one window can spend three of the
+/// two-write budget and the second window waits.
+#[test]
+fn the_budget_counts_platform_writes() {
+    assert_eq!(frame_write_operations(WriteAxes::PositionOnly), 1);
+    assert_eq!(frame_write_operations(WriteAxes::SizeOnly), 1);
+    assert_eq!(frame_write_operations(WriteAxes::Full), 3);
+    let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+    assert_eq!(spec.max_writes_per_frame, 2);
 }

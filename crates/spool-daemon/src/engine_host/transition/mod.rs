@@ -1,8 +1,8 @@
 //! The layout presentation strategy (ADR-0044): layout animation is dual-
 //! path. Yielding windows (park path) fly their stand-ins with one AppKit
 //! animation through [`NativeAnim`]; fitting windows (direct-write path)
-//! take one ordinary write with animation intent and the system tweens the
-//! frame (ADR-0044 §1/§4). Every entry routes through the same predicate —
+//! take one ordinary write with animation intent, which hands the window to
+//! the engine's frame timeline (ADR-0046). Every entry routes through the same predicate —
 //! the target holds the window's own size limits → direct write, otherwise
 //! → stand-in flight (the 2026-12-03 Amendment, item #138; accommodation,
 //! not occupancy) — and `layoutTransitionAnimation = false` selects

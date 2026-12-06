@@ -4,7 +4,8 @@
 //! implementation in the parent module owns the loop that drives this state.
 
 use spool_domain::{
-    FrameAnimationSpec, ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE, SpaceId, WindowId, frame_hz_after,
+    FRAME_ANIMATION_DEFAULT_HZ, FrameAnimationSpec, ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE,
+    SpaceId, WindowId, frame_hz_after,
 };
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -29,7 +30,7 @@ pub(in crate::engine_host) struct FrameClock {
 impl Default for FrameClock {
     fn default() -> Self {
         Self {
-            hz: 60,
+            hz: FRAME_ANIMATION_DEFAULT_HZ,
             last_emit: None,
             last_cost: None,
             over_budget_streak: 0,

@@ -126,7 +126,9 @@ fn a_layout_transition_writes_frames_and_lands_on_the_target() {
     );
 
     let mut previous = from;
-    for step in 0..=22 {
+    // The landing write gets one extra frame before the end check reads it
+    // back, so the timeline ends on the tick after the duration.
+    for step in 0..=26 {
         host.advance_frame_animations(now + Duration::from_millis(step * 10));
         if let Some(frame) = world.borrow().frames.get(&id).copied() {
             if step > 0 {
@@ -257,17 +259,18 @@ fn the_end_check_rewrites_a_miss_within_the_bound_then_stops() {
     }
     assert!(
         host.frame_animator.owns(id),
-        "one repair attempt stays pending"
+        "the landing write waits one frame before the end check reads it"
     );
-    host.advance_frame_animations(now + Duration::from_millis(400));
-    assert!(
-        host.frame_animator.owns(id),
-        "the second repair attempt stays pending"
-    );
-    host.advance_frame_animations(now + Duration::from_millis(420));
+    // Each end check that misses spends one bounded repair attempt. The
+    // timeline must end inside a handful of frames, never loop.
+    let mut ticks = 0;
+    while host.frame_animator.owns(id) && ticks < 12 {
+        host.advance_frame_animations(now + Duration::from_millis(400 + ticks * 20));
+        ticks += 1;
+    }
     assert!(
         !host.frame_animator.owns(id),
-        "the bound ends the timeline instead of looping"
+        "the bound ends the timeline instead of looping after {ticks} ticks"
     );
     let diagnostics = host.desktop_diagnostics.0.borrow().clone();
     assert!(
@@ -440,5 +443,94 @@ fn the_engine_runs_the_domain_frame_spec() {
         host.spaces.config().loop_hz,
         60,
         "the loop rate caps the frame rate"
+    );
+}
+
+/// A window that leaves management (vanish / minimize / hide / terminate /
+/// forget) drops its timeline and releases its write guard.
+#[test]
+fn a_window_leaving_management_drops_its_timeline_and_guard() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    host.register_frame_animations(
+        &animated_report(id, from, rect(400.0, 0.0, 100.0, 100.0)),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    assert!(host.frame_animator.owns(id));
+
+    host.retain_frame_animations_for_kept_windows(&BTreeSet::new());
+    assert!(
+        !host.frame_animator.owns(id),
+        "a window that left management owns no timeline"
+    );
+    let guard = host
+        .spaces
+        .layout_memory_mut_for_space(space)
+        .and_then(|memory| memory.animation_guard_until(id));
+    assert!(
+        guard.is_none(),
+        "the dropped timeline releases the window's write guard"
+    );
+}
+
+/// Leaving the visible Spaces (a Space switch, an unreadable inventory) drops
+/// every timeline whose Space is no longer visible.
+#[test]
+fn a_timeline_outside_the_visible_spaces_is_dropped() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    host.register_frame_animations(
+        &animated_report(id, from, rect(400.0, 0.0, 100.0, 100.0)),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    assert!(host.frame_animator.owns(id));
+
+    host.retain_frame_animations_in_visible_spaces(&BTreeSet::new());
+    assert!(
+        !host.frame_animator.owns(id),
+        "a window on a Space that is no longer visible owns no timeline"
+    );
+}
+
+/// Neither the slot drag nor the Split Handle drag may keep a timeline
+/// running: the gesture owns the frames from its first press.
+#[test]
+fn a_gesture_that_owns_the_frames_stops_the_timeline() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    host.register_frame_animations(
+        &animated_report(id, from, rect(400.0, 0.0, 100.0, 100.0)),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    world.borrow_mut().write_axes.clear();
+
+    // The two gesture entries call this same body before their first pass.
+    host.cancel_frame_animations("slot drag started");
+    assert!(host.frame_animator.is_empty());
+    assert_eq!(
+        world.borrow().write_axes.len(),
+        0,
+        "a stopped gesture timeline writes no frame"
     );
 }

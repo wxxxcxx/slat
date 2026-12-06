@@ -10,16 +10,17 @@
 //! - **Only the changed axes per frame.** [`frame_write_axes`] narrows each
 //!   frame write to the axes that actually moved; a both-axes frame is one
 //!   `Full` write, which the platform sends as `size → position → size`.
-//! - **Per-frame budget.** [`frame_window_budget`] caps the windows written in
-//!   one frame (2 by default, 1 after an over-budget frame). Windows left
-//!   over wait for the next frame — no dropped frame, no stacked writes.
+//! - **Per-frame budget.** [`frame_write_budget`] caps the platform writes one
+//!   frame may spend (2 by default, 1 after an over-budget frame; a whole-frame
+//!   write counts three). Windows left over wait for the next frame — no dropped
+//!   frame, no stacked writes.
 //! - **Adaptive rate.** [`frame_hz_after`] drops a ladder rung after a run of
 //!   over-budget frames and climbs one after a run with headroom; the loop's
 //!   own rate caps it. A late frame is simply the next frame — the total
 //!   duration never extends.
 //! - **End check.** The final frame writes the target and reads the window's
 //!   WindowServer frame; a disagreement is rewritten within
-//!   [`FRAME_ANIMATION_VERIFY_ATTEMPTS`] and then reported once and stopped.
+//!   `spec.verify_attempts` and then reported once and stopped.
 //!   A refused write lands instantly, reports once, and stops.
 //! - **Interruption stops the timeline.** Every layout-write gate and every
 //!   interruption class named by ADR-0046 §3 drops the animations it owns and
@@ -35,13 +36,13 @@ pub(in crate::engine_host) use state::FrameAnimator;
 
 use super::*;
 use spool_domain::{
-    DiagnosticEvent, DiagnosticLevel, FrameAnimationSpec, FrameTransition, LayoutWindowReason,
-    Reach, SpaceId, TransitionKind, WriteIntent, WriteKind, frame_window_budget, frame_write_axes,
-    landing_write_axes,
+    DiagnosticEvent, DiagnosticLevel, FRAME_ANIMATION_GUARD_MARGIN, FrameAnimationSpec,
+    FrameTransition, LayoutWindowReason, Reach, SpaceId, TransitionKind, WriteIntent, WriteKind,
+    frame_write_axes, frame_write_budget, frame_write_operations, landing_write_axes,
 };
 use state::{FrameAnimation, frames_agree};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -90,15 +91,10 @@ where
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(space_id) {
             memory.arm_animation_guard(
                 window_id,
-                now + spec.duration + Self::FRAME_ANIMATION_GUARD_MARGIN,
+                now + spec.duration + FRAME_ANIMATION_GUARD_MARGIN,
             );
         }
     }
-
-    /// The guard deadline's margin beyond the timeline: the end check's
-    /// bounded rewrite ticks fit inside it, so a guard never expires under a
-    /// timeline that is still verifying.
-    const FRAME_ANIMATION_GUARD_MARGIN: Duration = Duration::from_millis(400);
 
     /// Record the animations a layout pass's animated writes asked for.
     ///
@@ -198,43 +194,56 @@ where
         }
         // The ceiling is the engine loop's own rate: the animator cannot emit
         // faster than the loop calls it, and no refresh-rate port exists yet.
+        // (ADR-0046 §2 asks for the display refresh rate; that read has no
+        // port in this tree — recorded as a follow-up, not silently capped.)
         let ceiling = self.spaces.config().loop_hz.max(spec.min_hz);
-        let budget = frame_window_budget(
+        let budget = frame_write_budget(
             &spec,
             self.frame_animator.clock.last_cost,
             self.frame_animator.clock.hz,
         );
         let started = Instant::now();
-        let mut written = 0usize;
+        let mut operations = 0usize;
+        let mut windows_written = 0usize;
         let window_ids: Vec<WindowId> = self.frame_animator.animations.keys().copied().collect();
         let count = window_ids.len();
         let start = self.frame_animator.clock.cursor % count.max(1);
         for offset in 0..count {
-            if written >= budget {
+            let window_id = window_ids[(start + offset) % count];
+            let Some((frame, axes)) = self.next_frame_plan(window_id, &spec, now) else {
+                // Nothing to write this frame. A finished window at its
+                // target hands its landing to the end check.
+                self.check_finished_frame(window_id, &spec, now);
+                continue;
+            };
+            let ops = frame_write_operations(axes);
+            if operations > 0 && operations + ops > budget {
+                // Deferred to the next frame: the budget staggers windows,
+                // it never stacks writes on one tick.
                 break;
             }
-            let window_id = window_ids[(start + offset) % count];
-            if self.write_frame_animation(window_id, &spec, now) {
-                written += 1;
+            if self.write_frame_plan(window_id, frame, axes, now) {
+                operations += ops;
+                windows_written += 1;
             }
         }
         if count > 0 {
-            self.frame_animator.clock.cursor = (start + written) % count;
+            self.frame_animator.clock.cursor = (start + windows_written) % count;
         }
         let cost = started.elapsed();
         self.frame_animator.record_frame(&spec, now, cost, ceiling);
     }
 
-    /// Advance one window's timeline; `true` when a write was issued.
-    fn write_frame_animation(
-        &mut self,
+    /// The frame and axes one window owes at `now`, `None` when it owes no
+    /// write this frame (nothing moved, or the window already sits exactly on
+    /// its target).
+    fn next_frame_plan(
+        &self,
         window_id: WindowId,
         spec: &FrameAnimationSpec,
         now: Instant,
-    ) -> bool {
-        let Some(mut animation) = self.frame_animator.animations.get(&window_id).copied() else {
-            return false;
-        };
+    ) -> Option<(Rect, WriteAxes)> {
+        let animation = self.frame_animator.animations.get(&window_id)?;
         let elapsed = animation.elapsed(now);
         let finishing = spec.finished(elapsed);
         let frame = if finishing {
@@ -250,12 +259,20 @@ where
         } else {
             frame_write_axes(animation.last_written, frame)
         };
-        let Some(axes) = axes else {
-            // Nothing moved this frame. A finishing frame already exactly at
-            // its target hands the landing to the end check.
-            if finishing {
-                self.finish_frame_animation(window_id, now);
-            }
+        axes.map(|axes| (frame, axes))
+    }
+
+    /// Issue one planned frame write; `true` when it was accepted. It never
+    /// runs the end check itself: the target write gets one frame for the
+    /// compositor to settle before the readback judges it.
+    fn write_frame_plan(
+        &mut self,
+        window_id: WindowId,
+        frame: Rect,
+        axes: WriteAxes,
+        now: Instant,
+    ) -> bool {
+        let Some(mut animation) = self.frame_animator.animations.get(&window_id).copied() else {
             return false;
         };
         if let Err(error) = self.writer.write(
@@ -293,10 +310,22 @@ where
         );
         animation.last_written = frame;
         self.frame_animator.animations.insert(window_id, animation);
-        if finishing {
+        true
+    }
+
+    /// A finished timeline that owed no write this frame: run its end check.
+    fn check_finished_frame(
+        &mut self,
+        window_id: WindowId,
+        spec: &FrameAnimationSpec,
+        now: Instant,
+    ) {
+        let Some(animation) = self.frame_animator.animations.get(&window_id) else {
+            return;
+        };
+        if spec.finished(animation.elapsed(now)) {
             self.finish_frame_animation(window_id, now);
         }
-        true
     }
 
     /// The end of one timeline: verify the landing, land it instantly when it
@@ -328,7 +357,21 @@ where
                     BTreeMap::new(),
                 ));
             }
-            _ => {}
+            Some(_) => {}
+            None => {
+                // An unreadable frame is a missing fact (ADR-0032), not a
+                // landing: the end check cannot verify, so it says so once and
+                // stops instead of silently reporting success.
+                let mut fields = BTreeMap::new();
+                fields.insert("window".into(), window_id.0.to_string());
+                fields.insert("reason".into(), "WindowServer frame unreadable".into());
+                self.desktop_diagnostics.report(DiagnosticEvent::new(
+                    DiagnosticLevel::Notice,
+                    "frame animation end check unverified",
+                    fields,
+                    BTreeMap::new(),
+                ));
+            }
         }
         self.complete_frame_animation(window_id, now);
     }
