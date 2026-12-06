@@ -173,10 +173,8 @@ pub use standin::{
 };
 pub use standin_controls::{
     ControlAvailability, StandInControl, StandInControlAction, StandInControlCapabilities,
-    StandInControlClusterLayout, StandInControlMenuAction, StandInControlMenuItem,
-    StandInControlMenuLayout, StandInControlMenuPresentation, StandInControlMenuPresentationItem,
-    StandInControlState, StandInControlsPresentation, standin_control_band,
-    standin_control_cluster, standin_control_menu_layout, standin_control_plateau_size,
+    StandInControlClusterLayout, StandInControlState, StandInControlsPresentation,
+    standin_control_band, standin_control_cluster, standin_control_plateau_size,
 };
 pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{

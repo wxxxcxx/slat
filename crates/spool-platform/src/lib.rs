@@ -21,7 +21,6 @@ mod skylight;
 mod slot_grip;
 mod snapshot_blur;
 mod standin_controls;
-mod standin_menu;
 mod system_capture;
 mod system_desktop;
 mod system_event_sources;

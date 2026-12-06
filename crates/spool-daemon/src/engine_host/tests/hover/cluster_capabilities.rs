@@ -34,7 +34,7 @@ fn hover_reaches_the_platform_presenter_through_the_production_standin_wrapper()
     prepare_control_world(&world);
 
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
     assert_eq!(
         visibility.borrow().last().copied(),
@@ -62,7 +62,7 @@ fn hovering_a_standin_reveals_the_cluster_and_leaving_hides_it() {
     let (mut host, _world, standins, _diagnostics) = control_host();
     host.refresh_standin_control_capabilities();
 
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
@@ -114,7 +114,7 @@ fn a_space_return_reuses_the_known_capabilities_instead_of_drawing_a_dead_cluste
 
     // The pointer reaches the re-presented stand-in before the next reconcile
     // boundary can read Accessibility again.
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
     let presentation = standins
         .control_presentations
@@ -134,13 +134,13 @@ fn a_space_return_reuses_the_known_capabilities_instead_of_drawing_a_dead_cluste
 fn a_window_fact_keeps_the_last_known_cluster_until_the_next_read() {
     let (mut host, _world, standins, _diagnostics) = control_host();
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
     // The window moved, so what was read for it is stale. The cluster keeps
     // drawing the last known state until the next boundary confirms it.
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
     host.update_standin_control_hover(Point::new(700.0, 700.0));
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
     let presentation = standins
         .control_presentations
@@ -160,7 +160,7 @@ fn a_cluster_with_no_capability_read_yet_is_never_drawn_dead() {
     let (mut host, _world, standins, _diagnostics) = control_host();
 
     // No capability read has landed for this window yet.
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
     assert!(
         standins
@@ -208,7 +208,7 @@ fn hover_reveals_the_cluster_without_waiting_for_a_window_snapshot_generation() 
     // cluster the user is already pointing at.
     world.borrow_mut().snapshot_pending = true;
 
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
         Some((WindowId(1), false)),
@@ -239,7 +239,7 @@ fn hovering_outside_the_pointer_space_keeps_the_cluster_hidden() {
         .insert(WindowId(1), vec![SpaceId(8)]);
     host.refresh_standin_control_capabilities();
 
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
     assert!(
         standins.control_visibility.borrow().is_empty()
@@ -256,10 +256,10 @@ fn hovering_outside_the_pointer_space_keeps_the_cluster_hidden() {
 fn clicking_the_red_light_dispatches_close_once_after_revealing_the_window() {
     let (mut host, world, standins, _diagnostics) = control_host();
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert_eq!(world.borrow().closed, vec![WindowId(1)]);
     assert_eq!(
@@ -283,7 +283,7 @@ fn a_click_on_a_hidden_cluster_focuses_the_real_window() {
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::default(),
         origin: PointerOrigin::Local,
-        point: Point::new(10.0, 10.0),
+        point: close_control_center(),
     });
 
     assert!(

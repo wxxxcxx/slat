@@ -1,6 +1,6 @@
-use super::types::{StandInControl, StandInControlClusterLayout, StandInControlMenuLayout};
+use super::types::{StandInControl, StandInControlClusterLayout};
 use crate::presentation::StandInControlsPresentationSpec;
-use crate::{Point, Rect, Size};
+use crate::{Rect, Size};
 
 /// The blur band that permanently covers the snapshot's own traffic lights.
 ///
@@ -30,13 +30,28 @@ pub fn standin_control_band(standin: Rect, spec: &StandInControlsPresentationSpe
 /// sized for the full [`StandInControl::ALL`] cluster.
 pub fn standin_control_plateau_size(spec: &StandInControlsPresentationSpec) -> Size {
     let count = StandInControl::ALL.len() as f64;
+    // The row is centred in the design band, so the hit envelope runs from the
+    // band's top edge to the row's bottom plus its hit padding.
+    let vertical_extent = (spec.band_height + spec.button_diameter) / 2.0;
     Size::new(
         spec.leading_inset
             + count * spec.button_diameter
             + (count - 1.0) * spec.button_gap
             + spec.button_hit_padding,
-        spec.top_inset + spec.button_diameter + spec.button_hit_padding,
+        vertical_extent + spec.button_hit_padding,
     )
+}
+
+/// The vertical offset that centres a button in the band.
+///
+/// The band hugs the stand-in's top-left corner and its height is clamped to
+/// the stand-in bounds, exactly like [`standin_control_band`]. Centring in the
+/// design band therefore only uses the configured band height; a stand-in
+/// shorter than the design band clamps the row a little lower, but the cluster
+/// only exists on stand-ins tall enough for the buttons to fit.
+fn button_vertical_inset(spec: &StandInControlsPresentationSpec, standin: Rect) -> f64 {
+    let band_height = spec.band_height.min(standin.size.height).max(0.0);
+    ((band_height - spec.button_diameter) / 2.0).max(0.0)
 }
 
 /// The control cluster inside one stand-in, or `None` when the stand-in is
@@ -57,7 +72,7 @@ pub fn standin_control_cluster(
     let mut buttons = Vec::with_capacity(controls.len());
     let mut hit_rects = Vec::with_capacity(controls.len());
     let mut x = standin.origin.x + spec.leading_inset;
-    let y = standin.origin.y + spec.top_inset;
+    let y = standin.origin.y + button_vertical_inset(spec, standin);
     for control in controls {
         let frame = Rect::new(x, y, spec.button_diameter, spec.button_diameter);
         buttons.push((*control, frame));
@@ -72,64 +87,5 @@ pub fn standin_control_cluster(
         ));
         x += spec.button_diameter + spec.button_gap;
     }
-    let menu_origin = buttons
-        .iter()
-        .find(|(control, _)| *control == StandInControl::Fullscreen)
-        .map(|(_, button)| {
-            Point::new(
-                button.origin.x,
-                button.origin.y + button.size.height + spec.menu_offset,
-            )
-        });
-    Some(StandInControlClusterLayout {
-        buttons,
-        hit_rects,
-        menu_origin,
-    })
-}
-
-/// Place the Control Menu in screen coordinates.
-///
-/// The preferred origin is the green button's lower-left corner plus
-/// `menu_offset`. A menu that would run past the screen's bottom edge flips
-/// above the green button, and the result is clamped into `screen` on both
-/// axes. The engine hit-tests this same rect, so the platform must draw it
-/// rather than repeat the clamping itself.
-pub fn standin_control_menu_layout(
-    cluster: &StandInControlClusterLayout,
-    item_count: usize,
-    screen: Rect,
-    spec: &StandInControlsPresentationSpec,
-) -> Option<StandInControlMenuLayout> {
-    if !spec.enabled || item_count == 0 || screen.size.width <= 0.0 || screen.size.height <= 0.0 {
-        return None;
-    }
-    let origin = cluster.menu_origin?;
-    let green = cluster.button(StandInControl::Fullscreen)?;
-    let width = spec.menu_width.min(screen.size.width).max(0.0);
-    let height = (spec.menu_item_height * item_count as f64).min(screen.size.height);
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    // The cluster already carries the stand-in's screen origin.
-    let preferred_x = origin.x;
-    let preferred_y = origin.y;
-    let above_y = green.origin.y - spec.menu_offset - height;
-    let lowest_y = screen.origin.y + screen.size.height - height;
-    let y = if preferred_y + height <= screen.origin.y + screen.size.height {
-        preferred_y
-    } else {
-        above_y
-    };
-    let x = preferred_x.clamp(
-        screen.origin.x,
-        (screen.origin.x + screen.size.width - width).max(screen.origin.x),
-    );
-    let y = y.clamp(screen.origin.y, lowest_y.max(screen.origin.y));
-    let rect = Rect::new(x, y, width, height);
-    let row_height = height / item_count as f64;
-    let item_rects = (0..item_count)
-        .map(|index| Rect::new(x, y + index as f64 * row_height, width, row_height))
-        .collect();
-    Some(StandInControlMenuLayout { rect, item_rects })
+    Some(StandInControlClusterLayout { buttons, hit_rects })
 }

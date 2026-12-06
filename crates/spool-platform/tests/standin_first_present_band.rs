@@ -139,19 +139,28 @@ fn main() {
     let after = attributes(&presenter, stand_in, "first snapshot");
     assert!(after.band.enabled, "the band stays enabled: {after:?}");
     assert!(
-        !after.band.hidden,
-        "the first snapshot must unhide the blurred band: {after:?}"
+        after.band.hidden,
+        "the resting stand-in shows its own snapshot lights, not the band: {after:?}"
     );
     assert!(
         after.band.has_contents,
         "the first snapshot must build the band contents: {after:?}"
     );
+
+    // Hovering (or focusing) the stand-in is what reveals the cluster and its
+    // title band; the resting state above is fully hidden.
+    presenter.set_controls_visible(stand_in, true);
+    let revealed = attributes(&presenter, stand_in, "revealed band");
     assert!(
-        after.band.above_snapshot,
-        "the band must be hosted by the overlay above the picture, not by the \
-         snapshot view's own layer: {after:?}"
+        !revealed.band.hidden,
+        "revealing the controls unhides the band: {revealed:?}"
     );
-    assert_rect_close(after.band.frame, Rect::new(0.0, 0.0, 120.0, 44.0));
+    assert!(
+        revealed.band.above_snapshot,
+        "the band must be hosted by the overlay above the picture, not by the \
+         snapshot view's own layer: {revealed:?}"
+    );
+    assert_rect_close(revealed.band.frame, Rect::new(0.0, 0.0, 120.0, 44.0));
     // Item #159: the picture in the layer is the blurred one. The capture is
     // 800px wide for a 400pt stand-in, so the default 6pt radius lands on 12
     // pixels.

@@ -285,16 +285,16 @@ fn a_hidden_standin_click_never_starts_a_control_press() {
     host.refresh_standin_control_capabilities();
 
     // No hover yet: the cluster is not visible, so this is an ordinary click.
-    assert!(!host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(!host.begin_standin_control_press(close_control_center()));
 }
 
 #[test]
 fn dragging_off_the_button_cancels_the_press() {
     let (mut host, world, _standins, _diagnostics) = control_host();
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
     assert!(host.update_standin_control_drag(Point::new(300.0, 200.0)));
     assert!(
         !host.finish_standin_control_press(Point::new(300.0, 200.0)),

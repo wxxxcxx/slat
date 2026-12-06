@@ -1,4 +1,4 @@
-use crate::{Point, Rect};
+use crate::Rect;
 
 /// One of the three stand-in controls Spool can mirror on a Snapshot Proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -113,78 +113,15 @@ pub struct StandInControlsPresentation {
     pub hovered: Option<StandInControl>,
     /// The control currently held down.
     pub pressed: Option<StandInControl>,
+    /// Whether the stand-in represents the focused window. Only a focused
+    /// stand-in draws the three traffic-light colours; a stand-in shown merely
+    /// because the pointer is over it draws the inactive grey.
+    pub focused: bool,
 }
 
 impl StandInControlsPresentation {
     pub fn is_empty(&self) -> bool {
         self.controls.is_empty()
-    }
-}
-
-/// A menu-only action. Pressing the green control and choosing its single v1
-/// entry mean the same thing; menu entries that are not controls of their own
-/// (Spool Maximize, move to next display) add variants here instead of growing
-/// the button cluster.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum StandInControlMenuAction {
-    Fullscreen,
-}
-
-impl StandInControlMenuAction {
-    pub const ALL: [Self; 1] = [Self::Fullscreen];
-
-    /// The product label of this entry.
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Fullscreen => "进入全屏",
-        }
-    }
-
-    /// The control whose action this entry dispatches.
-    pub const fn control(self) -> StandInControl {
-        match self {
-            Self::Fullscreen => StandInControl::Fullscreen,
-        }
-    }
-}
-
-/// One row of the green control's menu, as the engine holds it: the action it
-/// dispatches, the label to draw, and whether it may be chosen right now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StandInControlMenuItem {
-    pub action: StandInControlMenuAction,
-    pub title: &'static str,
-    pub enabled: bool,
-}
-
-/// What the platform draws for one menu row. The engine owns hit testing, so
-/// the platform never derives hover or press state itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StandInControlMenuPresentationItem {
-    pub title: &'static str,
-    pub enabled: bool,
-    pub hovered: bool,
-    pub pressed: bool,
-}
-
-/// The open Control Menu: a screen-coordinate rect and the rows inside it.
-/// The platform only draws this; the engine hit-tests the same rect.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StandInControlMenuPresentation {
-    pub rect: Rect,
-    pub items: Vec<StandInControlMenuPresentationItem>,
-}
-
-/// The screen rects one open menu occupies, in points with a top-left origin.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StandInControlMenuLayout {
-    pub rect: Rect,
-    pub item_rects: Vec<Rect>,
-}
-
-impl StandInControlMenuLayout {
-    pub fn item_at(&self, point: Point) -> Option<usize> {
-        self.item_rects.iter().position(|rect| rect.contains(point))
     }
 }
 
@@ -194,7 +131,6 @@ impl StandInControlMenuLayout {
 pub struct StandInControlClusterLayout {
     pub buttons: Vec<(StandInControl, Rect)>,
     pub hit_rects: Vec<(StandInControl, Rect)>,
-    pub menu_origin: Option<Point>,
 }
 
 impl StandInControlClusterLayout {

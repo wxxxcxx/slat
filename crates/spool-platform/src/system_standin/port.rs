@@ -2,14 +2,12 @@ use super::helpers::{child_visibility, configure_effect_layer, resized_child_fra
 use super::presenter::SystemStandInPresenter;
 use super::types::StandInWindow;
 use crate::snapshot_blur;
-use crate::standin_menu::StandInMenuPanel;
 use objc2::AnyThread;
 use objc2_app_kit::NSImage;
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use spool_domain::{
-    ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent, StandInControlMenuPresentation,
-    StandInControlsPresentation, StandInControlsPresentationSpec, StandInLanding, StandInPresenter,
-    WindowId, WindowScreenshot,
+    ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation,
+    StandInControlsPresentationSpec, StandInLanding, StandInPresenter, WindowId, WindowScreenshot,
 };
 use std::ffi::c_void;
 
@@ -84,11 +82,6 @@ impl StandInPresenter for SystemStandInPresenter {
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
-        // The menu is a child of the stand-in window; hiding the parent while
-        // leaving the panel ordered in would strand it on screen.
-        if self.menu_standin == Some(stand_in) {
-            self.hide_control_menu();
-        }
         // A timeline of a dismissed stand-in can never land: drop its
         // bookkeeping with the window.
         self.frame_timeline_targets.end(stand_in);
@@ -111,9 +104,6 @@ impl StandInPresenter for SystemStandInPresenter {
     fn settle(&mut self, stand_in: StandIn, landing: StandInLanding) {
         match landing {
             StandInLanding::Hide => {
-                if self.menu_standin == Some(stand_in) {
-                    self.hide_control_menu();
-                }
                 self.frame_timeline_targets.end(stand_in);
                 self.windows.remove(&stand_in);
                 self.proxies.hide(stand_in);
@@ -175,40 +165,6 @@ impl StandInPresenter for SystemStandInPresenter {
         {
             layers.present(&controls);
         }
-    }
-
-    fn present_control_menu(
-        &mut self,
-        stand_in: StandIn,
-        menu: Option<StandInControlMenuPresentation>,
-    ) {
-        let Some(menu) = menu else {
-            self.hide_control_menu();
-            return;
-        };
-        // A dismissed stand-in keeps its resident proxy but has no content on
-        // screen; anchoring a menu to it would strand the panel (same outcome
-        // as the old removed-window path).
-        if !self.windows.contains_key(&stand_in) {
-            return;
-        }
-        let Some(parent) = self
-            .proxies
-            .get(stand_in)
-            .map(|proxy| proxy.retained_window())
-        else {
-            return;
-        };
-        let Ok(frame) = self.app_kit_rect(menu.rect) else {
-            return;
-        };
-        if self.menu.is_none() {
-            self.menu = Some(StandInMenuPanel::new(self.marker, &self.controls));
-        }
-        if let Some(panel) = self.menu.as_mut() {
-            panel.show(self.marker, &menu, frame, &parent, &self.controls);
-        }
-        self.menu_standin = Some(stand_in);
     }
 
     fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}

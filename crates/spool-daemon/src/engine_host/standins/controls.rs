@@ -6,12 +6,10 @@
 //! capabilities are probed at engine-loop boundaries and cached per window.
 
 use spool_domain::{
-    StandInControl, StandInControlCapabilities, StandInControlMenuAction, StandInControlMenuItem,
-    StandInControlMenuLayout, StandInControlsPresentationSpec, WindowId, WindowWriteError,
-    WindowWriting, WriteIntent, WriteKind,
+    StandInControl, StandInControlCapabilities, StandInControlsPresentationSpec, WindowId,
+    WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
 
 use super::control_grace::ControlGrace;
 
@@ -33,17 +31,6 @@ pub(in crate::engine_host) struct PressedControl {
 /// [`EngineHost::refresh_hovered_standin_control_capabilities`]).
 pub(super) const MAX_CAPABILITY_READS_PER_RECONCILE: usize = 2;
 
-/// The one open Control Menu. Its screen rect is the same rect the engine
-/// hit-tests, so the platform can only draw it verbatim.
-pub(in crate::engine_host) struct OpenControlMenu {
-    pub(super) window: WindowId,
-    pub(super) items: Vec<StandInControlMenuItem>,
-    pub(super) layout: StandInControlMenuLayout,
-    /// The row under the pointer. Rows are identified by their action, not
-    /// their position, so a future second entry cannot confuse the two.
-    pub(super) hovered: Option<StandInControlMenuAction>,
-}
-
 /// Everything the engine remembers about stand-in controls.
 pub(in crate::engine_host) struct StandInControlsState {
     pub(super) spec: StandInControlsPresentationSpec,
@@ -63,13 +50,6 @@ pub(in crate::engine_host) struct StandInControlsState {
     /// its control action. Shared by handle with the stand-in host and the
     /// writers; this state is the sole owner.
     pub(super) pending: ControlGrace,
-    pub(super) menu: Option<OpenControlMenu>,
-    /// The green control the pointer has been resting on, and since when. The
-    /// engine loop's boundary check turns this into an open menu; there is no
-    /// extra timer.
-    pub(super) menu_hover_since: Option<(WindowId, Instant)>,
-    pub(super) menu_open_delay: Duration,
-    pub(super) pressed_menu_item: Option<StandInControlMenuAction>,
     /// Capability reads that failed, so each window is diagnosed once rather
     /// than on every reconcile.
     pub(super) reported_read_failures: BTreeSet<WindowId>,
@@ -97,25 +77,12 @@ impl StandInControlsState {
             capabilities: BTreeMap::new(),
             stale_capabilities: BTreeSet::new(),
             pending: ControlGrace::empty(),
-            menu: None,
-            menu_hover_since: None,
-            menu_open_delay: Duration::from_secs_f64(spec.menu_open_delay_seconds.max(0.0)),
-            pressed_menu_item: None,
             reported_read_failures: BTreeSet::new(),
             reported_z_order_failures: BTreeSet::new(),
             reported_z_order_space_failures: BTreeSet::new(),
             reported_accessibility_denied: false,
             accessibility_denied: false,
         }
-    }
-
-    #[cfg(test)]
-    pub(in crate::engine_host) fn set_menu_open_delay(&mut self, delay: Duration) {
-        self.menu_open_delay = delay;
-    }
-
-    pub(in crate::engine_host) fn menu_is_open_for(&self, window: WindowId) -> bool {
-        self.menu.as_ref().is_some_and(|menu| menu.window == window)
     }
 
     pub(in crate::engine_host) fn enabled(&self) -> bool {
@@ -166,38 +133,6 @@ pub(super) fn is_wired(control: StandInControl) -> bool {
         control,
         StandInControl::Close | StandInControl::Minimize | StandInControl::Fullscreen
     )
-}
-
-/// The rows of one window's menu. A control that is absent from the window is
-/// absent from the menu too; one that exists but is disabled keeps its row and
-/// draws it greyed out, exactly like the button cluster.
-pub(super) fn menu_items(capabilities: StandInControlCapabilities) -> Vec<StandInControlMenuItem> {
-    StandInControlMenuAction::ALL
-        .into_iter()
-        .filter(|action| {
-            let control = action.control();
-            is_wired(control) && capabilities.availability(control).available
-        })
-        .map(|action| StandInControlMenuItem {
-            action,
-            title: action.title(),
-            enabled: capabilities.availability(action.control()).is_actionable(),
-        })
-        .collect()
-}
-
-/// Whether a drawn row may be chosen right now. Capabilities are re-read at
-/// reconcile boundaries, so an already-open menu can lose an action.
-pub(super) fn menu_item_is_enabled(
-    capabilities: Option<StandInControlCapabilities>,
-    item: StandInControlMenuItem,
-) -> bool {
-    item.enabled
-        && capabilities.is_some_and(|capabilities| {
-            capabilities
-                .availability(item.action.control())
-                .is_actionable()
-        })
 }
 
 /// Writer wrapper that drops layout writes for windows under a control action

@@ -17,9 +17,9 @@ fn a_disabled_or_missing_close_button_never_dispatches_close() {
             },
         );
         host.refresh_standin_control_capabilities();
-        host.update_standin_control_hover(Point::new(10.0, 10.0));
+        host.update_standin_control_hover(close_control_center());
 
-        let started = host.begin_standin_control_press(Point::new(10.0, 10.0));
+        let started = host.begin_standin_control_press(close_control_center());
         if availability.available {
             assert!(!started, "a disabled close button must not intercept");
         } else {
@@ -29,7 +29,7 @@ fn a_disabled_or_missing_close_button_never_dispatches_close() {
                 started,
                 "the missing close slot belongs to the next control"
             );
-            assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+            assert!(host.finish_standin_control_press(close_control_center()));
         }
         assert!(
             world.borrow().closed.is_empty(),
@@ -61,10 +61,10 @@ fn capability_probing_is_bounded_and_never_runs_on_the_pointer_path() {
     );
 
     let reads_before = world.borrow().control_capability_reads;
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
-    let _ = host.begin_standin_control_press(Point::new(10.0, 10.0));
-    let _ = host.update_standin_control_drag(Point::new(11.0, 10.0));
-    let _ = host.finish_standin_control_press(Point::new(11.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
+    let _ = host.begin_standin_control_press(close_control_center());
+    let _ = host.update_standin_control_drag(Point::new(27.0, 22.0));
+    let _ = host.finish_standin_control_press(Point::new(27.0, 22.0));
     assert_eq!(
         world.borrow().control_capability_reads,
         reads_before,

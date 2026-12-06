@@ -65,6 +65,10 @@ impl StandInControlLayers {
             veil.setMagnificationFilter(unsafe { objc2_quartz_core::kCAFilterLinear });
             veil.setCornerRadius(spec.band_corner_radius);
             veil.setMasksToBounds(true);
+            // The whole title band is hidden in the resting state; it fades
+            // in with the cluster on hover or focus (set_visible).
+            band.setOpacity(0.0);
+            veil.setOpacity(0.0);
             let band_mask = CALayer::new();
             unsafe { band.setMask(Some(&band_mask)) };
             band_layer.addSublayer(&band);
@@ -128,11 +132,15 @@ impl StandInControlLayers {
         self.band.is_some()
     }
 
-    /// The blurred band layer is hidden until a captured frame supplies its
+    /// The blurred band layer is hidden while no captured frame supplies its
     /// contents. The veil layer is created with the band and stays visible, so
     /// a stand-in without a snapshot still shows the band's shape.
     pub(crate) fn band_hidden(&self) -> bool {
-        self.band.as_ref().is_some_and(|layer| layer.isHidden())
+        // The band is transparent in the resting state (neither hovered nor
+        // focused), so it counts as hidden even when it holds contents.
+        self.band
+            .as_ref()
+            .is_none_or(|layer| layer.isHidden() || layer.opacity() <= f32::EPSILON)
     }
 
     pub(crate) fn band_has_contents(&self) -> bool {
@@ -232,29 +240,12 @@ impl StandInControlLayers {
             let hovered = presentation.hovered == Some(button.control);
             let pressed = presentation.pressed == Some(button.control);
             button.circle.setOpacity(1.0);
-            if enabled {
-                let color = if pressed {
-                    let (red, green, blue, alpha) = self.spec.color(button.control).rgba8();
-                    let factor = self.spec.button_pressed_darken_factor;
-                    spool_domain::PresentationColor::Rgba(
-                        (f64::from(red) * factor) as u8,
-                        (f64::from(green) * factor) as u8,
-                        (f64::from(blue) * factor) as u8,
-                        alpha,
-                    )
-                } else {
-                    self.spec.color(button.control)
-                };
-                button
-                    .circle
-                    .setBackgroundColor(Some(&presentation::color(color).CGColor()));
-            } else {
-                // A disabled control is still an affordance, but greyed out and
-                // never clickable.
-                button.circle.setBackgroundColor(Some(
-                    &presentation::color(self.spec.disabled_color).CGColor(),
-                ));
-            }
+            let color =
+                self.spec
+                    .button_color(button.control, presentation.focused, enabled, pressed);
+            button
+                .circle
+                .setBackgroundColor(Some(&presentation::color(color).CGColor()));
             let inset = self.spec.button_diameter * self.spec.glyph_inset_fraction;
             let glyph_side = self.spec.button_diameter - inset * 2.0;
             let glyph_frame = CGRect::new(
@@ -278,7 +269,17 @@ impl StandInControlLayers {
         };
         CATransaction::begin();
         CATransaction::setAnimationDuration(duration);
-        self.container.setOpacity(if visible { 1.0 } else { 0.0 });
+        // The title band hides with the cluster: in the resting state the
+        // stand-in shows the snapshot's own traffic lights, not a covering
+        // band. Blurring still owns the band's contents; this only fades it.
+        let opacity = if visible { 1.0 } else { 0.0 };
+        self.container.setOpacity(opacity);
+        if let Some(layer) = &self.band {
+            layer.setOpacity(opacity);
+        }
+        if let Some(layer) = &self.veil {
+            layer.setOpacity(opacity);
+        }
         CATransaction::commit();
     }
 

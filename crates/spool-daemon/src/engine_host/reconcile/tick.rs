@@ -33,10 +33,6 @@ where
         // the window.
         self.confirm_pending_control_actions();
         self.expire_standin_control_actions();
-        // The menu dwell rides this boundary instead of adding a timer. It
-        // reads displays only, never Accessibility, so it is safe off the
-        // pointer path.
-        self.update_standin_control_menu();
         self.standins.drain_events();
         if !self.facts.effective_tiling_enabled() {
             self.appeared_write_confirmations.clear();

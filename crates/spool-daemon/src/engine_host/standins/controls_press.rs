@@ -1,4 +1,4 @@
-use super::controls::{PressedControl, is_wired, menu_item_is_enabled};
+use super::controls::{PressedControl, is_wired};
 use super::*;
 use spool_domain::{
     Point, StandInControl, StandInControlCapabilities, StandInControlState,
@@ -15,21 +15,9 @@ where
     /// Record a MouseDown that landed on a visible, enabled control. Returns
     /// true when the press belongs to the cluster, in which case the caller
     /// must not fall through to the ordinary stand-in focus path.
-    ///
-    /// Menu rows are checked first; a click elsewhere while the menu is open
-    /// closes it and continues down the ordinary path, exactly as a native
-    /// menu dismisses and lets the click through.
     pub(in crate::engine_host) fn begin_standin_control_press(&mut self, point: Point) -> bool {
         if !self.controls.enabled() {
             return false;
-        }
-        if self.begin_standin_menu_press(point) {
-            return true;
-        }
-        // Any click outside the menu dismisses it, even when it also lands on
-        // a button; the click itself is not swallowed by the dismissal.
-        if self.controls.menu.is_some() {
-            self.close_standin_control_menu();
         }
         self.begin_standin_button_press(point)
     }
@@ -53,30 +41,10 @@ where
         true
     }
 
-    pub(super) fn begin_standin_menu_press(&mut self, point: Point) -> bool {
-        let Some((window, action)) = self.menu_item_at(point) else {
-            return false;
-        };
-        self.controls.pressed_menu_item = Some(action);
-        self.present_standin_control_menu(window);
-        true
-    }
-
     /// Mouse motion while a control is held. Leaving the hit rect cancels the
     /// press, exactly like a native button. Returns whether a press was active
     /// so the caller can skip other pointer work.
     pub(in crate::engine_host) fn update_standin_control_drag(&mut self, point: Point) -> bool {
-        if let Some(pressed_action) = self.controls.pressed_menu_item {
-            let still_inside =
-                self.menu_item_at(point).map(|(_, action)| action) == Some(pressed_action);
-            if !still_inside {
-                self.controls.pressed_menu_item = None;
-                if let Some(window) = self.controls.menu.as_ref().map(|menu| menu.window) {
-                    self.present_standin_control_menu(window);
-                }
-            }
-            return true;
-        }
         let Some(pressed) = self.controls.pressed else {
             return false;
         };
@@ -88,43 +56,6 @@ where
             self.controls.pressed = None;
             self.present_standin_controls(pressed.window);
         }
-        true
-    }
-
-    /// MouseUp on a menu row. The action dispatches only when the release is
-    /// still on the same enabled row.
-    pub(super) fn finish_standin_menu_press(&mut self, point: Point) -> bool {
-        let Some(menu_window) = self.controls.menu.as_ref().map(|menu| menu.window) else {
-            self.controls.pressed_menu_item = None;
-            return false;
-        };
-        let Some(pressed_action) = self.controls.pressed_menu_item.take() else {
-            return false;
-        };
-        self.present_standin_control_menu(menu_window);
-        if self.menu_item_at(point) != Some((menu_window, pressed_action)) {
-            return true;
-        }
-        let Some(item) = self
-            .controls
-            .menu
-            .as_ref()
-            .and_then(|menu| menu.items.iter().find(|item| item.action == pressed_action))
-            .copied()
-        else {
-            return true;
-        };
-        if !menu_item_is_enabled(self.controls.capabilities(menu_window), item) {
-            return true;
-        }
-        // Same Visible Space rule as a button press: a stand-in the pointer is
-        // not really looking at cannot steal the action. The refusal path is
-        // the existing activation refusal, so the diagnostic category and
-        // wording stay shared.
-        if !self.standin_control_space_allows(menu_window, point) {
-            return true;
-        }
-        self.dispatch_standin_control(menu_window, item.action.control());
         true
     }
 
@@ -142,9 +73,6 @@ where
     /// same hit rect and the stand-in is really the topmost WindowServer
     /// window under the pointer.
     pub(in crate::engine_host) fn finish_standin_control_press(&mut self, point: Point) -> bool {
-        if self.finish_standin_menu_press(point) {
-            return true;
-        }
         let Some(pressed) = self.controls.pressed.take() else {
             return false;
         };
@@ -237,6 +165,7 @@ where
                 .pressed
                 .filter(|pressed| pressed.window == window)
                 .map(|pressed| pressed.control),
+            focused: self.focus_event() == Some(window),
         }
     }
 
@@ -244,8 +173,10 @@ where
         if !self.controls.enabled() {
             return;
         }
-        let visible =
-            self.controls.hovered == Some(window) || self.controls.menu_is_open_for(window);
+        // A stand-in shows its cluster and title band while the pointer is
+        // over it, or while it represents the focused window. Every other
+        // state is fully hidden: the resting stand-in just shows its snapshot.
+        let visible = self.controls.hovered == Some(window) || self.focus_event() == Some(window);
         if visible
             && !self.controls.knows_capabilities(window)
             && !self.controls.accessibility_denied

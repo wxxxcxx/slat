@@ -247,10 +247,10 @@ fn an_unreadable_candidate_space_fails_open_and_is_diagnosed_once() {
         ];
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
     assert_eq!(
         world.borrow().closed,
         vec![WindowId(1)],
@@ -268,9 +268,9 @@ fn an_unreadable_candidate_space_fails_open_and_is_diagnosed_once() {
     assert_eq!(count(&diagnostics), 1, "the fail-open is diagnosed");
 
     host.expire_standin_control_actions();
-    host.update_standin_control_hover(Point::new(10.0, 11.0));
-    assert!(host.begin_standin_control_press(Point::new(10.0, 11.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 11.0)));
+    host.update_standin_control_hover(close_control_center());
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
     assert_eq!(
         count(&diagnostics),
         1,

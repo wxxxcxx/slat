@@ -103,7 +103,7 @@ pub(crate) fn minimize_control_center() -> Point {
 }
 
 // ---------------------------------------------------------------------------
-// Stand-in controls (ticket 03: the green control and its menu)
+// Stand-in controls (ticket 03: the green control)
 // ---------------------------------------------------------------------------
 
 /// Centre of one control, derived from the same layout the engine hit-tests.
@@ -127,51 +127,6 @@ pub(crate) fn fullscreen_control_center() -> Point {
     control_center(StandInControl::Fullscreen)
 }
 
-/// The single v1 menu, laid out against the fixture display.
-pub(crate) fn fixture_menu_layout() -> spool_domain::StandInControlMenuLayout {
-    let spec = spool_domain::StandInControlsPresentationSpec::default();
-    let standin = DomainRect::new(0.0, 0.0, 400.0, 300.0);
-    let cluster = spool_domain::standin_control_cluster(standin, &StandInControl::ALL, &spec)
-        .expect("cluster");
-    spool_domain::standin_control_menu_layout(
-        &cluster,
-        1,
-        DomainRect::new(0.0, 0.0, 1000.0, 800.0),
-        &spec,
-    )
-    .expect("the green control anchors a menu")
-}
-
-pub(crate) fn menu_item_center() -> Point {
-    let item = fixture_menu_layout().item_rects[0];
-    Point::new(
-        item.origin.x + item.size.width / 2.0,
-        item.origin.y + item.size.height / 2.0,
-    )
-}
-
-pub(crate) fn last_presented_menu(
-    standins: &RecordingEngineStandIns,
-) -> Option<Option<StandInControlMenuPresentation>> {
-    standins
-        .control_menus
-        .borrow()
-        .last()
-        .cloned()
-        .map(|(_, menu)| menu)
-}
-
-/// Hover the green control and run the loop boundary that opens the menu.
-pub(crate) fn open_control_menu(
-    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
-    standins: &RecordingEngineStandIns,
-) {
-    host.controls.set_menu_open_delay(std::time::Duration::ZERO);
-    host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(fullscreen_control_center());
-    host.update_standin_control_menu();
-    assert!(
-        last_presented_menu(standins).is_some_and(|menu| menu.is_some()),
-        "the green control's dwell opens the menu at the loop boundary"
-    );
+pub(crate) fn close_control_center() -> Point {
+    control_center(StandInControl::Close)
 }

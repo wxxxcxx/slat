@@ -77,6 +77,7 @@ fn control_visibility_and_presentation_reach_the_platform_presenter() {
         ],
         hovered: Some(StandInControl::Close),
         pressed: Some(StandInControl::Close),
+        focused: true,
     };
     managed.set_controls_visible(window_id, true);
     managed.present_controls(window_id, presentation.clone());
