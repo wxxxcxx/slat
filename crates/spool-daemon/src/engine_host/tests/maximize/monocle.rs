@@ -174,7 +174,14 @@ fn monocle_freezes_while_the_focus_names_another_space() {
     let (mut host, world, _) = host_with_state();
     host.start();
     // Space 8 owns window 5 without ever becoming the engine's current Space,
-    // which is the case the target rule freezes on.
+    // which is the case the target rule freezes on. The fake desktop must list
+    // it: otherwise the live read answers "no such window" and the test would
+    // only exercise the unreadable-fact arm.
+    world.borrow_mut().windows.push(live_window(WindowId(5)));
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(5), Rect::new(600.0, 0.0, 300.0, 200.0));
     host.spaces.ensure_space(SpaceId(8));
     assert_eq!(
         host.spaces.reconcile_live_window_in_space(
@@ -456,5 +463,71 @@ fn monocle_maximizes_an_unmanaged_standard_window_with_a_readable_frame() {
         world.borrow().frames.get(&WindowId(77)),
         Some(&unmanaged_frame),
         "exit returns the unmanaged target to its own frame"
+    );
+}
+
+#[test]
+fn monocle_freezes_on_a_readable_window_with_no_standard_subrole() {
+    let (mut host, world, _) = host_with_state();
+    // A readable AX window without the standard subrole is non-standard even
+    // though it is not a sheet and carries no Open/Save panel identifier.
+    let mut auxiliary = live_window(WindowId(32));
+    auxiliary.subrole = None;
+    world.borrow_mut().windows.push(auxiliary);
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(32), Rect::new(300.0, 150.0, 240.0, 160.0));
+    host.start();
+    press_monocle_on(&mut host, &world, WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+    world.borrow_mut().events.borrow_mut().clear();
+
+    focus_event(&mut host, &world, WindowId(32));
+
+    assert_eq!(host.spaces.maximize_target(), Some(WindowId(1)));
+    assert!(host.spaces.is_monocle_in_space(SpaceId(7)));
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+    assert!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("write:")),
+        "a standard-less window produces no layout write: {:?}",
+        world.borrow().events.borrow()
+    );
+}
+
+#[test]
+fn monocle_restores_for_a_standard_window_that_cannot_take_a_write() {
+    let (mut host, world, _) = host_with_state();
+    // A minimized standard window has a readable frame but refuses a layout
+    // write, so it is not a target even though the frame half of the check
+    // passes.
+    let mut minimized = live_window(WindowId(78));
+    minimized.is_minimized = true;
+    world.borrow_mut().windows.push(minimized);
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(78), Rect::new(20.0, 20.0, 180.0, 120.0));
+    host.start();
+    press_monocle_on(&mut host, &world, WindowId(1));
+    let activated_before = world.borrow().activated.len();
+
+    focus_event(&mut host, &world, WindowId(78));
+
+    assert_eq!(
+        host.spaces.maximize_target(),
+        None,
+        "a standard window that cannot take the write restores the active maximize"
+    );
+    assert!(host.spaces.is_monocle_in_space(SpaceId(7)));
+    assert_eq!(
+        world.borrow().activated.len(),
+        activated_before,
+        "the focus-driven restore does not steal focus"
     );
 }

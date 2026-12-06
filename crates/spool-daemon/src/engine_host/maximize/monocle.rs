@@ -221,17 +221,19 @@ where
         // window (ADR-0023 Amendment §3). A Window Chain target reads it from
         // the tree, which keeps the entry from depending on the AX snapshot the
         // user's click just invalidated. A Floating Layer or unmanaged standard
-        // target has no container: its return frame is the floating frame it
-        // had when Maximize began, read from the live window exactly once.
+        // target has no container: its return frame is the live floating frame
+        // it had when Maximize began. The Layout Memory rect is only the
+        // fallback for an unreadable live frame, because for a floating window
+        // the only rect it can hold is one the engine itself wrote earlier.
         let container_frame = self.container_frame_in_space(space, target, &display);
-        let remembered_frame = memory.and_then(|memory| memory.interaction_rect(target));
         let live_frame = self
             .desktop
             .live_window(target)
             .ok()
             .flatten()
             .and_then(|live| live.frame);
-        let Some(target_return_frame) = container_frame.or(remembered_frame).or(live_frame) else {
+        let remembered_frame = memory.and_then(|memory| memory.interaction_rect(target));
+        let Some(target_return_frame) = container_frame.or(live_frame).or(remembered_frame) else {
             self.report_window_error(
                 "maximize target frame unreadable",
                 target,
