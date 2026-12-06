@@ -1,8 +1,8 @@
 //! AX implementation of the task-oriented WindowWriting port.
 
 use spool_domain::{
-    Reach, Rect, TransitionKind, WindowId, WindowLimits, WindowReading, WindowWriteError,
-    WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    Reach, Rect, WindowId, WindowLimits, WindowReading, WindowWriteError, WindowWriting, WriteAxes,
+    WriteIntent, WriteKind,
 };
 
 use super::SystemDesktop;
@@ -33,18 +33,6 @@ impl SystemWindowWriter {
         )
     }
 
-    /// Run a frame protocol under the animation intent the caller selected.
-    /// `guard` is the enhanced-UI suppression scope: park/restore and every
-    /// off-screen leg enter it; an on-screen animated write does not. The
-    /// `size → position → size` protocol itself is unchanged either way.
-    fn apply_animation_intent<T>(
-        animated: bool,
-        guard: impl FnOnce() -> Result<T, WindowWriteError>,
-        write: impl FnOnce() -> Result<T, WindowWriteError>,
-    ) -> Result<T, WindowWriteError> {
-        if animated { write() } else { guard() }
-    }
-
     fn invalidate_snapshot(scope: super::window_snapshot::InvalidationScope) {
         super::window_snapshot::WindowSnapshotCache::shared().invalidate(scope);
     }
@@ -60,19 +48,10 @@ impl SystemWindowWriter {
         frame: Rect,
         clamping: bool,
         allow_off_space: bool,
-        animated: bool,
         axes: WriteAxes,
     ) -> Result<(), WindowWriteError> {
         let pid = window_pid(window_id)?;
-        Self::place_frame_for_pid(
-            pid,
-            window_id,
-            frame,
-            clamping,
-            allow_off_space,
-            animated,
-            axes,
-        )
+        Self::place_frame_for_pid(pid, window_id, frame, clamping, allow_off_space, axes)
     }
 
     /// [`Self::place_frame`] with the owning process already known.
@@ -87,10 +66,14 @@ impl SystemWindowWriter {
         frame: Rect,
         clamping: bool,
         allow_off_space: bool,
-        animated: bool,
         axes: WriteAxes,
     ) -> Result<(), WindowWriteError> {
         let element = element_for_pid_anywhere(pid, window_id, allow_off_space)?;
+        // Learn once per application whether its `AXEnhancedUserInterface`
+        // can be turned off. The write never waits on the answer: the probe
+        // runs before the protocol only so the capability fact is recorded
+        // beside the first write, and the protocol is the same either way.
+        super::accessibility::probe_enhanced_ui_writable(pid);
         let target = if needs_size_limits(clamping, axes) {
             let limits = SystemDesktop::new()
                 .size_limits(window_id)
@@ -100,46 +83,22 @@ impl SystemWindowWriter {
             frame
         };
 
-        // `AXEnhancedUserInterface` drives the target application's own frame
-        // animation. Park/restore and every off-screen leg must suppress it;
-        // an on-screen real→real `Animated` write leaves it alone so the
-        // application may interpolate the move/resize. The size→position→size
-        // protocol itself is unchanged.
-        let result = Self::apply_animation_intent(
-            animated,
-            || {
-                super::accessibility::with_enhanced_ui_disabled(pid, || {
-                    Self::run_protocol(&element, target, axes)
-                })
-            },
-            || Self::run_protocol(&element, target, axes),
-        );
+        let result = Self::run_protocol(&element, target, axes);
         Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
 
-    /// The pointer path skips readback for latency. `animated` decides whether
-    /// the enhanced-UI suppression scope is entered: a proxy reveal or a park
-    /// write must pass `false`, while continuous real→real interaction may pass
-    /// `true` to let the application interpolate the frame.
+    /// The pointer path skips readback and clamping for latency.
     fn place_interactive_frame(
         &self,
         window_id: WindowId,
         frame: Rect,
-        animated: bool,
         axes: WriteAxes,
     ) -> Result<(), WindowWriteError> {
         let pid = window_pid(window_id)?;
         let element = element_for_pid(pid, window_id)?;
-        let result = Self::apply_animation_intent(
-            animated,
-            || {
-                super::accessibility::with_enhanced_ui_disabled(pid, || {
-                    Self::run_protocol(&element, frame, axes)
-                })
-            },
-            || Self::run_protocol(&element, frame, axes),
-        );
+        super::accessibility::probe_enhanced_ui_writable(pid);
+        let result = Self::run_protocol(&element, frame, axes);
         Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
@@ -152,34 +111,32 @@ impl WindowWriting for SystemWindowWriter {
     /// compares the live frame against the recorded effect (ADR-0014 §4).
     ///
     /// The intent's fields route the write: on this platform a park is the
-    /// same system call as a non-animated place (both suppress the
-    /// application's frame animation, ADR-0021) — they differ in what the
-    /// caller records afterwards. The interactive flag selects the pointer
+    /// same system call as a place — they differ in what the caller records
+    /// afterwards. Every transition kind, `Instant` and `Animated` alike,
+    /// writes the same `size → position → size` protocol with no dependence
+    /// on `AXEnhancedUserInterface` (ADR-0046 §5): that attribute cannot be
+    /// turned off on macOS 27, and the protocol's size-before-and-after
+    /// order is what keeps a large position jump from being swallowed by the
+    /// application's relayout. The interactive flag selects the pointer
     /// path, which skips clamping and never pays the off-Space fallback scan;
     /// `Reach::OffSpace` is the bounded locator for background-Space windows.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         match intent.kind {
             // A park's geometry is always one whole frame: parking never
             // narrows to a single axis.
-            WriteKind::Park { .. } => self.place_frame(
-                window_id,
-                intent.frame,
-                false,
-                false,
-                false,
-                WriteAxes::Full,
-            ),
+            WriteKind::Park { .. } => {
+                self.place_frame(window_id, intent.frame, false, false, WriteAxes::Full)
+            }
             WriteKind::Place {
-                transition,
                 reach,
                 clamping,
                 pid,
                 interactive,
                 axes,
+                ..
             } => {
-                let animated = matches!(transition, TransitionKind::Animated);
                 if interactive {
-                    return self.place_interactive_frame(window_id, intent.frame, animated, axes);
+                    return self.place_interactive_frame(window_id, intent.frame, axes);
                 }
                 let allow_off_space = matches!(reach, Reach::OffSpace);
                 match pid {
@@ -189,17 +146,11 @@ impl WindowWriting for SystemWindowWriter {
                         intent.frame,
                         clamping,
                         allow_off_space,
-                        animated,
                         axes,
                     ),
-                    None => self.place_frame(
-                        window_id,
-                        intent.frame,
-                        clamping,
-                        allow_off_space,
-                        animated,
-                        axes,
-                    ),
+                    None => {
+                        self.place_frame(window_id, intent.frame, clamping, allow_off_space, axes)
+                    }
                 }
             }
         }
@@ -313,58 +264,37 @@ fn clamp_axis(value: f64, minimum: Option<f64>, maximum: Option<f64>) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::frame_protocol::run_frame_protocol;
     use super::frame_protocol::test_support::{FrameWrite, record};
     use spool_domain::{Rect, WindowWriteError, WriteAxes};
-    use std::cell::RefCell;
 
-    /// macOS clamps a size write to what fits on the display the window is
-    /// currently on. The protocol therefore writes size, moves the window, and
-    /// writes the same size again so the window reaches its full size on the
-    /// display it now occupies (see `run_frame_protocol`).
+    /// Every transition kind issues the same protocol: `Instant` lands on the
+    /// `size → position → size` order, not on turning `AXEnhancedUserInterface`
+    /// off, which macOS 27 refuses (ADR-0046 §5). A single-axis intent keeps
+    /// its one write; the three-step shape is for a whole frame.
     #[test]
-    fn animation_intent_controls_the_guard_without_changing_the_protocol() {
-        let guard = RefCell::new(0);
-        let writes = RefCell::new(0);
-        let run = |animated: bool| {
-            guard.borrow_mut();
-            super::SystemWindowWriter::apply_animation_intent(
-                animated,
-                || {
-                    *guard.borrow_mut() += 1;
-                    run_frame_protocol(
-                        Rect::new(0.0, 0.0, 10.0, 10.0),
-                        WriteAxes::Full,
-                        |_| {
-                            *writes.borrow_mut() += 1;
-                            Ok(())
-                        },
-                        |_| Ok(()),
-                    )
-                },
-                || {
-                    run_frame_protocol(
-                        Rect::new(0.0, 0.0, 10.0, 10.0),
-                        WriteAxes::Full,
-                        |_| {
-                            *writes.borrow_mut() += 1;
-                            Ok(())
-                        },
-                        |_| Ok(()),
-                    )
-                },
-            )
-            .unwrap()
-        };
-        run(false);
-        assert_eq!(*guard.borrow(), 1, "park/restore enters the guard");
-        run(true);
-        assert_eq!(
-            *guard.borrow(),
-            1,
-            "on-screen animated write skips the guard"
-        );
-        assert_eq!(*writes.borrow(), 4, "both paths write size twice");
+    fn an_instant_write_lands_on_the_three_step_protocol() {
+        let frame = Rect::new(120.0, 80.0, 900.0, 600.0);
+        for axes in [
+            WriteAxes::Full,
+            WriteAxes::PositionOnly,
+            WriteAxes::SizeOnly,
+        ] {
+            let (writes, result) = record(frame, axes, None);
+            assert!(result.is_ok());
+            let expected = match axes {
+                WriteAxes::Full => vec![
+                    FrameWrite::Size(frame.size),
+                    FrameWrite::Position(frame.origin),
+                    FrameWrite::Size(frame.size),
+                ],
+                WriteAxes::PositionOnly => vec![FrameWrite::Position(frame.origin)],
+                WriteAxes::SizeOnly => vec![FrameWrite::Size(frame.size)],
+            };
+            assert_eq!(
+                writes, expected,
+                "only the requested axes are written, in order"
+            );
+        }
     }
 
     /// A position-only write never issues `AXSize`, so its size limits cannot
