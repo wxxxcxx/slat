@@ -205,9 +205,10 @@ fn monocle_freezes_while_the_focus_names_another_space() {
 }
 
 #[test]
-fn monocle_clears_the_target_for_an_unmanaged_standard_window_without_stealing_focus() {
+fn monocle_restores_an_unmaximizable_standard_window_without_stealing_focus() {
     let (mut host, world, _) = host_with_state();
-    // An ordinary AX standard window that no Known Space manages.
+    // An ordinary AX standard window that no Known Space manages and whose
+    // live frame is unreadable: it cannot carry the maximize write.
     world.borrow_mut().windows.push(live_window(WindowId(77)));
     host.start();
     press_monocle_on(&mut host, &world, WindowId(1));
@@ -219,11 +220,11 @@ fn monocle_clears_the_target_for_an_unmanaged_standard_window_without_stealing_f
     assert_eq!(
         host.spaces.maximize_target(),
         None,
-        "an unmanaged standard window clears the target; it is never maximized"
+        "a standard window without a readable frame has no target to maximize, so the active maximize is restored"
     );
     assert!(
         host.spaces.is_monocle_in_space(SpaceId(7)),
-        "the mode stays on for the next tiling focus"
+        "the mode stays on for the next standard focus"
     );
     let tree = current_view(&host.spaces).spine_tree();
     let layouts = tree.compute_layout(display);
@@ -262,4 +263,198 @@ fn an_unreadable_focus_fact_freezes_the_target() {
         "a focus event that names no window is not evidence of a change"
     );
     assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+}
+
+#[test]
+fn monocle_freezes_on_an_open_panel_that_sits_in_the_floating_layer() {
+    let (mut host, world, _) = host_with_state();
+    // An Open panel reports the standard-window subrole but is non-standard by
+    // identifier, and reconcile puts it in the Floating Layer. Classifying
+    // before the layer branch is what keeps this from restoring the target.
+    let mut panel = live_window(WindowId(31));
+    panel.identifier = Some("open-panel".into());
+    world.borrow_mut().windows.push(panel);
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(31), Rect::new(200.0, 200.0, 400.0, 300.0));
+    host.start();
+    host.spaces.add_floating_window(WindowId(31));
+    press_monocle_on(&mut host, &world, WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+    world.borrow_mut().events.borrow_mut().clear();
+
+    focus_event(&mut host, &world, WindowId(31));
+
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(WindowId(1)),
+        "an Open panel never replaces or clears the target"
+    );
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)),
+        Some(&display),
+        "the maximized window is not re-laid out"
+    );
+    assert!(host.spaces.is_monocle_in_space(SpaceId(7)));
+    assert!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("write:")),
+        "an Open panel produces no layout write: {:?}",
+        world.borrow().events.borrow()
+    );
+}
+
+#[test]
+fn monocle_maximizes_a_floating_standard_window_and_restores_its_frame_on_exit() {
+    let (mut host, world, _) = host_with_state();
+    let floating_frame = Rect::new(80.0, 60.0, 320.0, 240.0);
+    world.borrow_mut().windows.push(live_window(WindowId(9)));
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(9), floating_frame);
+    host.start();
+    host.spaces.add_floating_window(WindowId(9));
+    press_monocle_on(&mut host, &world, WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+
+    focus_event(&mut host, &world, WindowId(9));
+
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(WindowId(9)),
+        "a Floating Layer standard window becomes the target"
+    );
+    assert_eq!(
+        host.spaces
+            .maximize_for_space(SpaceId(7))
+            .map(|state| state.layer),
+        Some(spool_domain::MaximizeLayer::Floating),
+        "the record keeps the Floating Layer it was entered with"
+    );
+    assert_eq!(world.borrow().frames.get(&WindowId(9)), Some(&display));
+
+    // Leaving the mode restores the floating frame, not a Window Chain slot.
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(9)),
+        Some(&floating_frame),
+        "the floating target returns to its own frame"
+    );
+    assert!(
+        current_view(&host.spaces)
+            .floating_layer()
+            .contains(WindowId(9)),
+        "the durable Floating Layer membership survives the Maximize"
+    );
+}
+
+#[test]
+fn monocle_handoff_between_tiling_and_floating_targets_writes_only_those_two() {
+    let (mut host, world, _) = host_with_state();
+    let floating_frame = Rect::new(80.0, 60.0, 320.0, 240.0);
+    world.borrow_mut().windows.push(live_window(WindowId(9)));
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(9), floating_frame);
+    host.start();
+    host.spaces.add_floating_window(WindowId(9));
+    press_monocle_on(&mut host, &world, WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+
+    // Tiling -> floating.
+    world.borrow_mut().events.borrow_mut().clear();
+    focus_event(&mut host, &world, WindowId(9));
+    let writes = world
+        .borrow()
+        .events
+        .borrow()
+        .iter()
+        .filter(|event| event.starts_with("write:"))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        writes,
+        ["write:1", "write:9"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>(),
+        "the handoff touches only the outgoing and incoming windows: {writes:?}"
+    );
+    assert_eq!(host.spaces.maximize_target(), Some(WindowId(9)));
+    assert_eq!(world.borrow().frames.get(&WindowId(9)), Some(&display));
+
+    // Floating -> tiling hands the record back to the chain layer.
+    world.borrow_mut().events.borrow_mut().clear();
+    focus_event(&mut host, &world, WindowId(2));
+    let writes = world
+        .borrow()
+        .events
+        .borrow()
+        .iter()
+        .filter(|event| event.starts_with("write:"))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        writes,
+        ["write:2", "write:9"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>(),
+        "handing back writes only the two targets: {writes:?}"
+    );
+    assert_eq!(
+        host.spaces
+            .maximize_for_space(SpaceId(7))
+            .map(|state| state.layer),
+        Some(spool_domain::MaximizeLayer::Tiling)
+    );
+
+    // Exit restores both targets into their durable layers.
+    host.execute(EngineCommand::Maximize);
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(9)),
+        Some(&floating_frame)
+    );
+}
+
+#[test]
+fn monocle_maximizes_an_unmanaged_standard_window_with_a_readable_frame() {
+    let (mut host, world, _) = host_with_state();
+    let unmanaged_frame = Rect::new(40.0, 40.0, 200.0, 150.0);
+    world.borrow_mut().windows.push(live_window(WindowId(77)));
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(77), unmanaged_frame);
+    host.start();
+    press_monocle_on(&mut host, &world, WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+
+    focus_event(&mut host, &world, WindowId(77));
+
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(WindowId(77)),
+        "a standard window no Space manages yet is still a target when it can be written"
+    );
+    assert_eq!(world.borrow().frames.get(&WindowId(77)), Some(&display));
+
+    host.execute(EngineCommand::Maximize);
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(77)),
+        Some(&unmanaged_frame),
+        "exit returns the unmanaged target to its own frame"
+    );
 }

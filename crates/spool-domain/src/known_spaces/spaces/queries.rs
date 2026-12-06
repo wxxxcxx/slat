@@ -182,14 +182,6 @@ impl KnownSpaces {
         )
     }
 
-    /// Whether `window_id` is a tiling (Window Chain) window of `space`. Only a
-    /// tiling window can carry Monocle.
-    pub fn is_tiling_window_in_space(&self, space: SpaceId, window_id: WindowId) -> bool {
-        self.spaces
-            .get(&space)
-            .is_some_and(|state| state.window_chain.contains(window_id))
-    }
-
     /// Ends Maximize in a named Known Space without switching the active
     /// Space. Lifecycle exits can target a display or Space that is no longer
     /// current when the event arrives.

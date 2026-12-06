@@ -233,7 +233,10 @@ where
             }
             let recorded = exit.parked_return_states.get(window_id).cloned();
             let state = if self.spaces.is_floating_container(*window_id) {
-                recorded.unwrap_or(WindowTileState::Normal { frame: *frame })
+                // A Floating Layer window never runs the tiled pass, so the
+                // only state Layout Memory can hold for it is the Maximize
+                // write itself. Its restore frame is the one the record kept.
+                WindowTileState::Normal { frame: *frame }
             } else {
                 resolve_tiled(*window_id, recorded, *frame)
             };

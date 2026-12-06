@@ -34,14 +34,32 @@ fn monocle_target_rule_covers_every_branch() {
         monocle_decision(true, Some(tiled), MonocleFocusFact::Tiled(tiled)),
         MonocleDecision::Keep
     );
-    // A floating or unmanaged standard window is never maximized: the active
-    // maximize is restored instead.
+    // A standard window outside the Window Chain (Floating Layer or unmanaged
+    // standard) is a target too: it is maximized instead of restoring.
     assert_eq!(
-        monocle_decision(true, Some(tiled), MonocleFocusFact::Displaced),
+        monocle_decision(
+            true,
+            Some(tiled),
+            MonocleFocusFact::FloatingStandard(target_other)
+        ),
+        MonocleDecision::Maximize(target_other)
+    );
+    assert_eq!(
+        monocle_decision(
+            true,
+            Some(target_other),
+            MonocleFocusFact::FloatingStandard(target_other)
+        ),
+        MonocleDecision::Keep
+    );
+    // A standard window with no usable frame has no target: the active
+    // maximize is restored and the mode stays on.
+    assert_eq!(
+        monocle_decision(true, Some(tiled), MonocleFocusFact::Unmaximizable),
         MonocleDecision::Restore
     );
     assert_eq!(
-        monocle_decision(true, None, MonocleFocusFact::Displaced),
+        monocle_decision(true, None, MonocleFocusFact::Unmaximizable),
         MonocleDecision::Keep
     );
     // Sheets, dialogs, panels, menus and tooltips leave the layout alone, and
@@ -130,8 +148,8 @@ fn retargeting_a_maximize_moves_the_target_and_only_edits_the_parked_set() {
     );
     assert_eq!(maximized_target(&spaces, SpaceId(1)), Some(WindowId(2)));
 
-    // Only a tiling window can take over, and only an active maximize can hand
-    // over at all.
+    // Only a standard window can take over, and only an active maximize can
+    // hand over at all.
     assert!(
         spaces
             .retarget_maximize_in_space(SpaceId(1), WindowId(2), second_return, None)
@@ -144,5 +162,78 @@ fn retargeting_a_maximize_moves_the_target_and_only_edits_the_parked_set() {
             .retarget_maximize_in_space(SpaceId(1), WindowId(1), first_return, None)
             .is_none(),
         "there is no maximize to hand over"
+    );
+}
+
+#[test]
+fn a_handoff_to_a_floating_standard_window_switches_the_layer_and_back() {
+    let mut spaces = two_window_spaces(SpaceId(1));
+    spaces.add_floating_window(WindowId(3));
+    let tiled_return = Rect::new(0.0, 0.0, 500.0, 800.0);
+    spaces
+        .start_maximize(WindowId(1), tiled_return, Default::default())
+        .expect("a tiling window starts the mode");
+    let floating_return = Rect::new(120.0, 80.0, 320.0, 240.0);
+
+    let handed = spaces
+        .retarget_maximize_in_space(
+            SpaceId(1),
+            WindowId(3),
+            floating_return,
+            Some((WindowId(1), tiled_return)),
+        )
+        .expect("a Floating Layer standard window can take over");
+
+    assert_eq!(handed.target, WindowId(3));
+    assert_eq!(
+        handed.layer,
+        MaximizeLayer::Floating,
+        "the target's durable layer decides how exit restores it"
+    );
+    assert_eq!(handed.target_return_frame, floating_return);
+    assert_eq!(
+        handed.parked_return_frames.get(&WindowId(1)),
+        Some(&tiled_return),
+        "the outgoing tiling target joins the parked set"
+    );
+
+    // Handing back to the Window Chain target returns the record to Tiling.
+    let handed_back = spaces
+        .retarget_maximize_in_space(
+            SpaceId(1),
+            WindowId(1),
+            tiled_return,
+            Some((WindowId(3), floating_return)),
+        )
+        .expect("the chain target can take over again");
+    assert_eq!(handed_back.layer, MaximizeLayer::Tiling);
+    assert_eq!(
+        handed_back.parked_return_frames.get(&WindowId(3)),
+        Some(&floating_return)
+    );
+
+    let exit = spaces.stop_maximize_in_space(SpaceId(1)).unwrap();
+    assert_eq!(exit.layer, MaximizeLayer::Tiling);
+}
+
+#[test]
+fn a_floating_target_keeps_its_layer_on_entry_and_exit() {
+    let mut spaces = two_window_spaces(SpaceId(1));
+    spaces.add_floating_window(WindowId(3));
+    let floating_return = Rect::new(120.0, 80.0, 320.0, 240.0);
+    let state = spaces
+        .start_maximize(WindowId(3), floating_return, Default::default())
+        .expect("a floating standard window starts the mode");
+    assert_eq!(state.layer, MaximizeLayer::Floating);
+
+    let exit = spaces.stop_maximize_in_space(SpaceId(1)).unwrap();
+    assert_eq!(exit.target, WindowId(3));
+    assert_eq!(exit.layer, MaximizeLayer::Floating);
+    assert_eq!(exit.target_return_frame, floating_return);
+    assert!(
+        spaces
+            .floating_layer_for_space(SpaceId(1))
+            .is_some_and(|layer| layer.contains(WindowId(3))),
+        "the durable Floating Layer membership never moves to the chain"
     );
 }

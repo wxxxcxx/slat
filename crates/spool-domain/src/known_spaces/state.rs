@@ -206,9 +206,12 @@ impl KnownSpaceState {
         target_return_frame: Rect,
         parked_return_frames: BTreeMap<WindowId, Rect>,
     ) -> Option<MaximizeState> {
-        if self.maximize.is_some() || !self.contains_window(target) {
+        if self.maximize.is_some() {
             return None;
         }
+        // A target outside both durable layers is a standard window no Space
+        // manages (yet): Monocle may still maximize it, and its layer is the
+        // Floating one because it never joins the Window Chain.
         let layer = if self.window_chain.contains(target) {
             MaximizeLayer::Tiling
         } else {
@@ -271,13 +274,15 @@ impl KnownSpaceState {
         })
     }
 
-    /// Retarget an active Maximize from one tiling window to another without
-    /// leaving the mode (Monocle's direct handoff, ADR-0023 Amendment §3).
+    /// Retarget an active Maximize from one window to another without leaving
+    /// the mode (Monocle's direct handoff, ADR-0023 Amendment §3).
     ///
     /// The parked set is edited, never rebuilt: the outgoing target joins it
     /// with the container frame it returns to, and the incoming target leaves
     /// it. Every other parked neighbour keeps its recorded frame, which is what
-    /// keeps the handoff to two visible writes.
+    /// keeps the handoff to two visible writes. The incoming target's layer
+    /// follows its durable membership, so a Floating Layer target keeps its
+    /// Floating Layer return on exit and a Window Chain target keeps Tiling.
     pub(in crate::known_spaces) fn retarget_maximize(
         &mut self,
         target: WindowId,
@@ -285,7 +290,7 @@ impl KnownSpaceState {
         departed_return_frame: Option<(WindowId, Rect)>,
     ) -> Option<MaximizeState> {
         let previous = self.maximize.as_ref()?;
-        if previous.target == target || !self.window_chain.contains(target) {
+        if previous.target == target {
             return None;
         }
         let mut parked_return_frames = previous.parked_return_frames.clone();
@@ -293,14 +298,12 @@ impl KnownSpaceState {
         if let Some((departed, frame)) = departed_return_frame {
             parked_return_frames.insert(departed, frame);
         }
-        // Only a tiling target can carry Monocle, so the handoff never changes
-        // the layer the mode was entered with.
-        let state = self.maximize_state(
-            target,
-            target_return_frame,
-            MaximizeLayer::Tiling,
-            parked_return_frames,
-        );
+        let layer = if self.window_chain.contains(target) {
+            MaximizeLayer::Tiling
+        } else {
+            MaximizeLayer::Floating
+        };
+        let state = self.maximize_state(target, target_return_frame, layer, parked_return_frames);
         self.maximize = Some(state.clone());
         Some(state)
     }
