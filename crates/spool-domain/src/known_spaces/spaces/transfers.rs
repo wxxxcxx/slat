@@ -63,6 +63,7 @@ impl KnownSpaces {
         space: SpaceId,
         window_id: WindowId,
         _screen_bounds: Rect,
+        focus: FocusOwner,
     ) -> bool {
         let is_current = self.current_space == Some(space);
         let seq = self.assign_first_seen(window_id);
@@ -72,10 +73,8 @@ impl KnownSpaces {
         if is_current && state.floating_layer.contains(window_id) {
             return true;
         }
-        // A window arriving from another Space has no focus relation to this
-        // Space's chain, so it joins at the end rather than after a focus.
         if !state.window_chain.contains(window_id) {
-            state.insert_tiling_window(window_id, seq, FocusOwner::None);
+            state.insert_tiling_window(window_id, seq, focus);
             state.layout_memory.forget(window_id);
         }
         true
@@ -96,6 +95,7 @@ impl KnownSpaces {
         container_id: ContainerId,
         _target_bounds: Rect,
         follow: bool,
+        focus: FocusOwner,
     ) -> ContainerSpaceMoveOutcome {
         if source_space == target_space {
             return ContainerSpaceMoveOutcome::Rejected(ContainerSpaceMoveRejection::SameSpace);
@@ -145,7 +145,7 @@ impl KnownSpaces {
             ContainerId::Tiling(_) => {
                 for window_id in &windows {
                     let seq = self.assign_first_seen(*window_id);
-                    staged_target.insert_tiling_window(*window_id, seq, FocusOwner::None);
+                    staged_target.insert_tiling_window(*window_id, seq, focus);
                     staged_target.layout_memory.forget(*window_id);
                 }
             }

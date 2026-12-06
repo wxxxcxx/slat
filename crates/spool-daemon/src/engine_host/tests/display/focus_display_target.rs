@@ -16,6 +16,7 @@ fn focus_display_uses_the_owner_rule_when_two_displays_show_the_same_space() {
     host.start();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
 
     assert_eq!(
@@ -299,6 +300,7 @@ fn focus_display_all_vanished_candidates_fall_back_to_pointer_only() {
     ];
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().vanish_all_activations = true;
     world.borrow_mut().activated.clear();
 

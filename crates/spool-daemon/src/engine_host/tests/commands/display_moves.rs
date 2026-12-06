@@ -167,6 +167,7 @@ fn a_display_move_lays_the_container_out_with_the_target_display_visible_frame()
             SpaceId(8),
             id,
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            FocusOwner::None,
         ));
     }
 
@@ -233,6 +234,7 @@ fn a_display_move_inserts_after_the_target_space_focus() {
             SpaceId(8),
             id,
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            FocusOwner::None,
         ));
     }
     // Focus 3 in the target Space by switching to it and then back, so the
@@ -279,6 +281,7 @@ fn a_display_move_appends_to_the_target_chain_tail_when_it_has_no_focus() {
             SpaceId(8),
             id,
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            FocusOwner::None,
         ));
     }
     // Clear the target Space's focus while leaving it a non-empty chain.

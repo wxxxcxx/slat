@@ -5,7 +5,7 @@ use super::super::*;
 #[test]
 fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop = scenario.desktop.clone();
     let mut host =
@@ -28,8 +28,9 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
         }
     ));
     assert_eq!(
-        current_view(&host.spaces).focus_owner(host.focus_event()),
-        FocusOwner::Floating(WindowId(2))
+        host.focused_window_id(),
+        Some(WindowId(2)),
+        "the command activated the window, so the system focus names it"
     );
     let floating_chain = payload_window_ids(&host, "1");
     writer.writes().borrow_mut().clear();
@@ -86,7 +87,7 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
 #[test]
 fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     let scenario = scripted_scenario(&[1, 2, 3, 99, 100]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     {
         let desktop = scenario.desktop.state();
         let mut state = desktop.borrow_mut();
@@ -102,18 +103,21 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     assert_eq!(host.tiled_window_count(), 3);
 
     assert!(host.spaces.focus_floating_window(WindowId(99)));
+    scripted_focus(&desktop, Some(WindowId(99)));
     writer.writes().borrow_mut().clear();
+    // 99 is a dialog: the system may focus it, but this engine does not manage
+    // it, so a focus command refuses instead of acting on another window.
     assert!(matches!(
         host.execute(EngineCommand::Focus {
             command: FocusCommand::Right,
             floating_entry: None,
         }),
         EngineCommandResult::Focused {
-            focused_window: Some(WindowId(99)),
+            owner: FocusOwner::None,
+            changed: false,
             ..
         }
     ));
-    scripted_focus(&desktop, Some(WindowId(99)));
     assert_eq!(host.focused_window_id(), Some(WindowId(99)));
     assert!(
         writer.writes().borrow().is_empty(),
@@ -195,7 +199,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
 #[test]
 fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     let scenario = scripted_scenario(&[1, 2, 3]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop = scenario.desktop.clone();
     let mut host =
@@ -241,6 +245,8 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
 
     host.spaces.add_floating_window(WindowId(99));
     assert!(host.spaces.focus_floating_window(WindowId(99)));
+    scripted_focus(&desktop, Some(WindowId(99)));
+    host.note_focus_event(Some(WindowId(99)));
     let chain = payload_window_ids(&host, "1");
     writer.writes().borrow_mut().clear();
     assert_eq!(
@@ -258,9 +264,9 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
 #[test]
 fn directional_hotkey_surfaces_pause_without_panicking_or_writing() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();

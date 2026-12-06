@@ -68,6 +68,7 @@ fn focus_display_direction_on_single_display_returns_no_neighbour() {
     let (mut host, world, _) = host_with_state();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let current_space = host.spaces.current_space();
     let focus_owner = host.focus_owner();
     let tree = current_view(&host.spaces).spine_tree().clone();

@@ -100,8 +100,10 @@ fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(2));
     world.borrow_mut().backdrop.clear();
 
@@ -131,8 +133,10 @@ fn a_live_focus_adoption_is_not_undone_by_a_stale_background_fact() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().latest_focused = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(2));
     world.borrow_mut().snapshot_pending = true;
@@ -161,6 +165,7 @@ fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().fail_focused_now = true;
     world.borrow_mut().focused_window = Some(WindowId(2));
@@ -188,6 +193,7 @@ fn system_activation_without_a_background_focus_fact_keeps_the_previous_owner() 
     host.start();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;

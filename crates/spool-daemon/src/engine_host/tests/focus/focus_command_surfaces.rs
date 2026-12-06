@@ -11,6 +11,7 @@ fn focus_command_activates_the_winner_and_presents_no_band() {
     host.start();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
 
     let result = host.execute(EngineCommand::Focus {
@@ -60,6 +61,7 @@ fn disabled_backdrop_config_still_presents_no_band() {
     host.start();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
 
     host.execute(EngineCommand::Focus {
@@ -81,6 +83,7 @@ fn focus_command_in_the_visible_space_activates_without_switching() {
     host.start();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().activated.clear();
 
@@ -109,6 +112,7 @@ fn focus_command_refuses_activation_when_the_live_space_is_unreadable() {
     host.start();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().fail_spaces_for = Some(WindowId(2));
     world.borrow_mut().activated.clear();

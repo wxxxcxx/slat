@@ -66,6 +66,7 @@ fn moving_a_window_into_a_nonempty_target_chain_appends_after_its_focus_without_
         SpaceId(8),
         WindowId(3),
         Rect::new(0.0, 25.0, 1000.0, 750.0),
+        FocusOwner::None,
     ));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));

@@ -7,16 +7,20 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
     let (mut host, world, _) = host_with_state();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     assert!(host.hotkey_should_consume(spool_domain::HotkeyAction::Maximize));
     assert!(host.focused_window_is_managed());
 
     world.borrow_mut().focused_window = Some(WindowId(99));
+
+    host.note_focus_event(Some(WindowId(99)));
     assert!(!host.hotkey_should_consume(spool_domain::HotkeyAction::Maximize));
     assert!(!host.focused_window_is_managed());
 
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -25,6 +29,7 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
         }
     );
     world.borrow_mut().focused_window = Some(WindowId(99));
+    host.note_focus_event(Some(WindowId(99)));
     assert!(
         !host.hotkey_should_consume(spool_domain::HotkeyAction::Maximize),
         "an unmanaged front application keeps Alt+Enter while Maximize is active"
@@ -44,6 +49,7 @@ fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() 
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
 
     assert_eq!(
@@ -58,6 +64,7 @@ fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() 
     // The user activates a different managed window without leaving Maximize.
     // The press must act on that window, not on the recorded target.
     world.borrow_mut().focused_window = Some(WindowId(2));
+    host.note_focus_event(Some(WindowId(2)));
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -105,6 +112,7 @@ fn maximize_press_with_an_auxiliary_window_focused_still_exits() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -147,6 +155,7 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
     let chain_before = layout_truth_snapshot(&host);
@@ -257,6 +266,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
     let target = spool_domain::maximize_target_rect(display, 6.0);
@@ -332,6 +342,7 @@ fn maximize_clears_tiled_split_and_slot_controls_and_exit_restores_them() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     host.present_current_interaction();
 
@@ -481,6 +492,7 @@ fn maximize_floating_target_returns_to_its_frame_without_touching_layer_order_or
         .frame = Some(Rect::new(300.0, 200.0, 400.0, 300.0));
     let layer_before = current_view(&host.spaces).floating_layer().clone();
     world.borrow_mut().focused_window = Some(WindowId(3));
+    host.note_focus_event(Some(WindowId(3)));
     let display = host.target_display().unwrap().visible_frame;
 
     assert_eq!(
@@ -644,8 +656,10 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     let baseline = events.borrow().len();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
 
     assert_eq!(
@@ -734,8 +748,10 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
 
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -902,8 +918,10 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
     let baseline = events.borrow().len();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),

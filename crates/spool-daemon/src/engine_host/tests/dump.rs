@@ -324,6 +324,7 @@ fn dump_snapshot_marks_parked_windows_with_offscreen_coordinates() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
     assert_eq!(
@@ -361,8 +362,10 @@ fn dump_reports_the_maximized_frame_from_windowserver_bounds_before_ax_refreshes
     let _ = host.scheduler.take_for_tick();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
     assert_eq!(
         host.execute(EngineCommand::Maximize),

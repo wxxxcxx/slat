@@ -227,6 +227,7 @@ fn every_tiled_entry_writes_through_the_instant_port() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().events.borrow_mut().clear();
 
@@ -270,6 +271,7 @@ fn every_tiled_entry_writes_through_the_instant_port() {
     // and prove it still writes through the instant port.
     host.note_focus_event(Some(WindowId(2)));
     world.borrow_mut().focused_window = Some(WindowId(2));
+    host.note_focus_event(Some(WindowId(2)));
     world.borrow_mut().focused_now = Some(WindowId(2));
     assert!(matches!(
         host.execute(EngineCommand::InsertFocused(spool_domain::ChainEdge::First)),
@@ -312,6 +314,7 @@ fn a_tiled_write_arms_only_the_instant_echo_burst() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
 
     assert!(matches!(

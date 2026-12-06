@@ -8,7 +8,7 @@ use super::super::*;
 #[test]
 fn a_floating_removal_in_a_background_pass_defers_nothing() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
@@ -70,7 +70,7 @@ pub(crate) fn assert_chain_geometry_matches_slots(
 #[test]
 fn toggling_a_tiled_window_to_floating_reflows_the_chain() {
     let scenario = scripted_scenario(&[1, 2, 3, 4]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop = scenario.desktop.clone();
     let mut host =

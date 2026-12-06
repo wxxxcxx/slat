@@ -53,12 +53,15 @@ pub(crate) fn scripted_state_focus(
     focused: Option<WindowId>,
 ) {
     let mut state = state.borrow_mut();
-    let window = focused.and_then(|window_id| {
+    let window = focused.map(|window_id| {
         state
             .windows
             .iter()
             .find(|live| live.id() == window_id)
             .cloned()
+            // A scenario may name a window it never pushed into the world; the
+            // fake only needs its identity.
+            .unwrap_or_else(|| scripted_window(window_id.0))
     });
     state.focused = window;
 }

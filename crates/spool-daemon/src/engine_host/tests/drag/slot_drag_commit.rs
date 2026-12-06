@@ -11,7 +11,7 @@ use super::super::*;
 #[test]
 fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() {
     let scenario = scripted_scenario(&[1, 2, 3]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
@@ -128,7 +128,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
 #[test]
 fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     let scenario = scripted_scenario(&[1, 2, 3]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();

@@ -412,6 +412,7 @@ fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_swit
     ];
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let activated_before_focus = world.borrow().activated.clone();
 
     assert_eq!(

@@ -10,7 +10,7 @@ use super::flight_and_landing::seed_two_flights;
 #[test]
 fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let writer = scenario.writer.clone();
@@ -488,7 +488,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
 #[test]
 fn a_refused_restore_keeps_the_preexisting_proxy_cover() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let state = scenario.desktop.state();
     state.borrow_mut().limits.insert(
         WindowId(1),

@@ -156,6 +156,7 @@ fn focus_display_remembered_display_wins_over_the_active_one() {
     host.start();
     host.note_focus_event(None);
     world.borrow_mut().focused_window = None;
+    host.note_focus_event(None);
     world.borrow_mut().focused_now = None;
     host.focus_guard.focus_display_id = Some(DisplayId("right".into()));
 

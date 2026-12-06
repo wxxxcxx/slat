@@ -9,6 +9,7 @@ fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -67,6 +68,7 @@ fn graceful_restore_moves_a_window_parked_by_maximize_back_on_screen() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -214,6 +216,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
     }
 
     world.borrow_mut().focused_window = None;
+
     let mut after = make_host();
     after.start();
     assert!(after.spaces.maximize_target().is_none());
@@ -243,6 +246,7 @@ fn refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -305,6 +309,7 @@ fn returning_to_maximized_space_still_restores_its_layout_and_parked_windows() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -351,6 +356,7 @@ fn hiding_the_maximized_target_restores_parked_neighbours() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -403,6 +409,7 @@ fn focus_moves_from_a_parked_standin_to_a_visible_window_and_maximize_follows() 
     // Window 1 is too large for its slot, so the layout holds a stand-in for
     // it; the system still reports it as the focused window.
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
     assert_eq!(
@@ -413,6 +420,7 @@ fn focus_moves_from_a_parked_standin_to_a_visible_window_and_maximize_follows() 
 
     // The user clicks the normal, visible window.
     world.borrow_mut().focused_window = Some(WindowId(2));
+    host.note_focus_event(Some(WindowId(2)));
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 

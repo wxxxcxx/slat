@@ -132,7 +132,7 @@ fn scripted_desktop_inserts_new_windows_after_focus_and_moves_focus_to_each_new_
 #[test]
 fn scripted_insert_moves_content_to_an_exact_slot_without_changing_geometry() {
     let scenario = scripted_scenario(&[1, 2, 3]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());

@@ -243,7 +243,12 @@ fn a_slot_leaf_id_repeats_across_spaces_so_the_container_window_names_its_space(
     let focus = FocusOwner::None;
     spaces.reconcile_live_windows(&[live(1, true)], Rect::default(), focus);
     spaces.ensure_space(SpaceId(3987));
-    assert!(spaces.insert_into_space(SpaceId(3987), WindowId(2), Rect::default()));
+    assert!(spaces.insert_into_space(
+        SpaceId(3987),
+        WindowId(2),
+        Rect::default(),
+        FocusOwner::None
+    ));
 
     let low = spaces
         .tree_for_space(SpaceId(1))
@@ -273,12 +278,24 @@ fn a_container_moves_between_space_one_and_a_high_space_in_both_directions() {
     let focus = FocusOwner::None;
     spaces.reconcile_live_windows(&[live(1, true)], Rect::default(), focus);
     spaces.ensure_space(SpaceId(3987));
-    assert!(spaces.insert_into_space(SpaceId(3987), WindowId(2), Rect::default()));
+    assert!(spaces.insert_into_space(
+        SpaceId(3987),
+        WindowId(2),
+        Rect::default(),
+        FocusOwner::None
+    ));
     let frame = Rect::default();
 
     let (source, container) = spaces.window_container_id(WindowId(2)).unwrap();
     assert_eq!(
-        spaces.move_container_to_space(source, SpaceId(1), container, frame, false),
+        spaces.move_container_to_space(
+            source,
+            SpaceId(1),
+            container,
+            frame,
+            false,
+            FocusOwner::None
+        ),
         ContainerSpaceMoveOutcome::Moved,
         "high to low"
     );
@@ -287,7 +304,14 @@ fn a_container_moves_between_space_one_and_a_high_space_in_both_directions() {
     let (source, container) = spaces.window_container_id(WindowId(2)).unwrap();
     assert_eq!(source, SpaceId(1));
     assert_eq!(
-        spaces.move_container_to_space(source, SpaceId(3987), container, frame, false),
+        spaces.move_container_to_space(
+            source,
+            SpaceId(3987),
+            container,
+            frame,
+            false,
+            FocusOwner::None,
+        ),
         ContainerSpaceMoveOutcome::Moved,
         "low to high"
     );

@@ -9,6 +9,7 @@ fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -74,6 +75,7 @@ fn display_change_ends_maximize_in_every_space_not_only_the_current_one() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -131,6 +133,7 @@ fn display_change_without_a_maximize_does_not_cancel_one_entered_later() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -163,6 +166,7 @@ fn display_change_exit_does_not_touch_a_maximize_entered_after_it() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -184,6 +188,7 @@ fn display_change_exit_does_not_touch_a_maximize_entered_after_it() {
     // part of the trigger snapshot, so later ticks must leave it alone.
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -212,6 +217,7 @@ fn toggling_tiling_off_restores_maximize_neighbours_before_dropping_layout_memor
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -243,6 +249,7 @@ fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -276,6 +283,7 @@ fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
     world.borrow_mut().focused_window = Some(WindowId(3));
     host.note_focus_event(Some(WindowId(3)));
     world.borrow_mut().focused_window = Some(WindowId(3));
+    host.note_focus_event(Some(WindowId(3)));
     world.borrow_mut().focused_now = Some(WindowId(3));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -329,6 +337,7 @@ fn stage_manager_pause_after_maximize_restores_parked_neighbours_on_resume() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -359,6 +368,7 @@ fn stage_manager_pause_exits_maximize_in_background_spaces_too() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -392,6 +402,7 @@ fn stage_manager_pause_exits_maximize_in_background_spaces_too() {
     world.borrow_mut().focused_window = Some(WindowId(3));
     host.note_focus_event(Some(WindowId(3)));
     world.borrow_mut().focused_window = Some(WindowId(3));
+    host.note_focus_event(Some(WindowId(3)));
     world.borrow_mut().focused_now = Some(WindowId(3));
     assert_eq!(
         host.execute(EngineCommand::Maximize),

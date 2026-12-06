@@ -17,6 +17,7 @@ fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().fail_focused_now = true;
 

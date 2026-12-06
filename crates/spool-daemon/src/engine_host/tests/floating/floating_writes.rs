@@ -72,6 +72,7 @@ fn floating_move_reports_no_focus_refusal_and_unreadable_geometry_without_writes
     );
     host.note_focus_event(None);
     world.borrow_mut().focused_window = None;
+    host.note_focus_event(None);
     world.borrow_mut().focused_now = None;
     assert_eq!(
         host.move_floating_by(10.0, 10.0),

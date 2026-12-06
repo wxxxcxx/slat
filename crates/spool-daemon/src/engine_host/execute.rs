@@ -44,7 +44,7 @@ where
         // or a focused window this Space does not manage refuses the command
         // and leaves one bounded diagnostic instead of acting on an old value.
         let command_focus = if command_needs_focus(&command) {
-            match self.resolve_command_focus() {
+            match self.resolve_command_focus(&command) {
                 Some(focus) => Some(focus),
                 None => return self.refused_command_result(&command),
             }
@@ -253,7 +253,10 @@ where
     /// names no window, or names a window this Space does not manage. There is
     /// deliberately no fallback: acting on a remembered window after the user
     /// switched Apps is the bug this whole ticket removes.
-    fn resolve_command_focus(&mut self) -> Option<FocusOwner> {
+    pub(in crate::engine_host) fn resolve_command_focus(
+        &mut self,
+        command: &EngineCommand,
+    ) -> Option<FocusOwner> {
         let focused = match self.desktop.focused_window_now() {
             Ok(Some(focused)) => focused,
             Ok(None) => return self.refuse_command_focus("the system reported no focused window"),
@@ -274,6 +277,16 @@ where
             })
             .unwrap_or(FocusOwner::None);
         if owner == FocusOwner::None {
+            // The toggle chord is how a user adopts a window a rule marked
+            // `ignore`; that window is unmanaged exactly until this command
+            // runs, so it is the one unmanaged focus a command may act on.
+            let adopts_ignored = matches!(command, EngineCommand::ToggleFloating)
+                && self.spaces.rule_class_override(window_id)
+                    == Some(spool_domain::WindowClass::Ignored);
+            if adopts_ignored {
+                self.focus_guard.note_command_focus_read();
+                return Some(FocusOwner::None);
+            }
             return self.refuse_command_focus(
                 "the focused window is not managed in the current Known Space",
             );
@@ -334,7 +347,7 @@ where
         // entry point must clear the deferral itself instead of inheriting the
         // previous command's flag through `layout_deferred()`.
         self.layout_deferred = false;
-        let Some(focus) = self.resolve_command_focus() else {
+        let Some(focus) = self.resolve_command_focus(&EngineCommand::Swap(direction)) else {
             return DirectionalHotkeyOutcome::NoFocus;
         };
         match focus {

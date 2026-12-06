@@ -10,8 +10,10 @@ fn maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visibl
     let _ = host.scheduler.take_for_tick();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -170,8 +172,10 @@ fn maximize_does_not_park_a_new_window_that_belongs_to_an_invisible_known_space(
     host.spaces.ensure_space(SpaceId(8));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -239,8 +243,10 @@ fn maximize_retries_a_refused_new_window_park_without_reading_back() {
     let _ = host.scheduler.take_for_tick();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
     let settled_writes_before = world.borrow().writes;
     assert_eq!(
@@ -329,8 +335,10 @@ fn maximize_uses_the_live_focus_fact_instead_of_the_last_snapshot() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(2));
 
     assert_eq!(
@@ -357,8 +365,10 @@ fn maximize_falls_back_to_the_cached_focus_when_the_live_read_fails() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(2));
+    host.note_focus_event(Some(WindowId(2)));
     world.borrow_mut().fail_focused_now = true;
 
     assert_eq!(
@@ -377,8 +387,10 @@ fn background_focus_adoption_respects_maximize_target() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {

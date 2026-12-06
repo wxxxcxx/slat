@@ -139,7 +139,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
 #[test]
 fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -231,7 +231,7 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
 #[test]
 fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -324,7 +324,7 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
 #[test]
 fn a_display_change_resolves_transitions_on_the_display_that_left() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -413,7 +413,7 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
 #[test]
 fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -531,7 +531,7 @@ pub(crate) fn seed_two_flights(
 #[test]
 fn an_unobtainable_target_restores_the_pre_animation_frame() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -615,7 +615,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
 #[test]
 fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -719,7 +719,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
 #[test]
 fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -789,7 +789,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
 #[test]
 fn an_application_termination_mid_animation_drops_the_timelines_with_the_window() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();

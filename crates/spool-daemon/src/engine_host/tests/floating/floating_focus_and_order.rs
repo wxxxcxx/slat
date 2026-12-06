@@ -93,6 +93,7 @@ fn hidden_space_floating_containers_are_removed_when_their_window_closes() {
             spool_domain::ContainerId::floating(WindowId(9)),
             Rect::new(1000.0, 25.0, 1000.0, 800.0),
             false,
+            FocusOwner::None,
         ),
         spool_domain::ContainerSpaceMoveOutcome::Moved
     );

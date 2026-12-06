@@ -431,12 +431,16 @@ where
         target_display: &DisplayInfo,
     ) -> Result<(), spool_domain::ContainerSpaceMoveRejection> {
         self.spaces.ensure_space(target_space);
+        let target_focus = self
+            .spaces
+            .focus_owner_for_space(target_space, self.focus_event());
         match self.spaces.move_container_to_space(
             source_space,
             target_space,
             container,
             target_display.visible_frame,
             false,
+            target_focus,
         ) {
             spool_domain::ContainerSpaceMoveOutcome::Moved => Ok(()),
             spool_domain::ContainerSpaceMoveOutcome::Rejected(rejection) => Err(rejection),

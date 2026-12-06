@@ -57,6 +57,7 @@ fn membership_change_after_a_window_vanishes_adopts_the_system_focus() {
         .spaces
         .insert(WindowId(3), vec![SpaceId(7)]);
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     host.start();
     assert_eq!(host.focus_owner(), FocusOwner::Tiling(WindowId(1)));
     let _ = host.scheduler.take_for_tick();

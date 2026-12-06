@@ -67,7 +67,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
     let store = crate::profile_store::SlotProfileStore::at(&path);
     let scenario = scripted_scenario(&[1, 2, 3]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut host = host_with_scripted_store(scenario, store.clone());
     host.start();
@@ -195,7 +195,7 @@ fn scripted_desktop_keeps_slot_profiles_isolated_per_known_space() {
         .unwrap();
 
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let state = scenario.desktop.state();
     state.borrow_mut().window_spaces = std::collections::BTreeMap::from([
         (WindowId(1), vec![SpaceId(1)]),
@@ -360,6 +360,7 @@ fn scripted_desktop_hidden_window_leaves_a_background_known_space() {
         SpaceId(2),
         WindowId(2),
         Rect::new(0.0, 25.0, 1440.0, 850.0),
+        FocusOwner::None,
     ));
     desktop.state().borrow_mut().windows[1].is_hidden = true;
     desktop.state().borrow_mut().windows[1].window.is_on_screen = false;
@@ -541,11 +542,13 @@ fn scripted_desktop_preserves_multiple_background_slots_during_cross_space_resto
         SpaceId(2),
         WindowId(2),
         Rect::new(0.0, 25.0, 1440.0, 850.0),
+        FocusOwner::None,
     ));
     assert!(host.spaces.insert_into_space(
         SpaceId(2),
         WindowId(3),
         Rect::new(0.0, 25.0, 1440.0, 850.0),
+        FocusOwner::None,
     ));
 
     {

@@ -38,6 +38,7 @@ fn background_focus_in_an_invisible_space_cannot_move_the_current_space() {
     // Window 2 tiles in Space 7, then moves to the known but hidden Space 8.
     host.note_focus_event(Some(WindowId(2)));
     world.borrow_mut().focused_window = Some(WindowId(2));
+    host.note_focus_event(Some(WindowId(2)));
     world.borrow_mut().focused_now = Some(WindowId(2));
     let moved =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
@@ -46,6 +47,7 @@ fn background_focus_in_an_invisible_space_cannot_move_the_current_space() {
     // drag the current Space to 8.
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().latest_focused = Some(WindowId(2));
     world.borrow_mut().snapshot_pending = true;
@@ -86,6 +88,7 @@ fn ax_focus_in_a_visible_space_still_updates_focus_and_its_display() {
     host.start();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(2));
 

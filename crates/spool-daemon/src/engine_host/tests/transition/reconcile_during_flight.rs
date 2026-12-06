@@ -11,9 +11,9 @@ use super::super::*;
 #[test]
 fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
     let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
@@ -126,9 +126,9 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
 #[test]
 fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
     let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
@@ -269,9 +269,9 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
 #[test]
 fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let diagnostics = scenario.diagnostics.clone();
     let recording = RecordingEngineStandIns::default();

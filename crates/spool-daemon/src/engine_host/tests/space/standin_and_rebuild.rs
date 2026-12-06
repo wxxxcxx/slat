@@ -16,6 +16,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     host.start();
     host.spaces.ensure_space(SpaceId(8));
     for id in [WindowId(3), WindowId(4), WindowId(5)] {
@@ -25,6 +26,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
             SpaceId(8),
             id,
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            FocusOwner::None,
         ));
     }
     host.spaces.switch_space(SpaceId(8));
@@ -34,6 +36,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     host.spaces.switch_space(SpaceId(7));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
 
     // First entry: after the target focus (3), i.e. index 1.
@@ -66,6 +69,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     );
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.move_focused_container_to_display(
@@ -93,6 +97,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     host.spaces.switch_space(SpaceId(7));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.focused_window_id(),

@@ -12,7 +12,7 @@ fn corrupt_profile_store_uses_defaults_reports_diagnostics_and_still_starts() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, br#"{"spaces":{"1":[2.0]}}"#).unwrap();
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let diagnostics = scenario.diagnostics.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::at(&path));

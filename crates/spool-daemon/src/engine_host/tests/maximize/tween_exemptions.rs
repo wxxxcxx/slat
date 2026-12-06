@@ -13,6 +13,7 @@ fn maximize_entry_arms_the_tween_exemption_for_the_target_only() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.request_reconcile(),
@@ -61,6 +62,7 @@ fn maximize_exit_arms_the_tween_exemption_for_the_restored_target() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.request_reconcile(),
@@ -106,6 +108,7 @@ fn maximize_arms_the_burst_not_the_tween_exemption_when_animation_is_disabled() 
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.request_reconcile(),

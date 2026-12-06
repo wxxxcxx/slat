@@ -11,6 +11,7 @@ fn background_focus_adoption_follows_a_changed_focused_window() {
     }
     host.note_focus_event(Some(WindowId(2)));
     world.borrow_mut().focused_window = Some(WindowId(2));
+    host.note_focus_event(Some(WindowId(2)));
     world.borrow_mut().focused_now = Some(WindowId(2));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
@@ -39,8 +40,10 @@ fn background_focus_adoption_raises_the_floating_layer_like_the_slow_path() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().raised.clear();
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
@@ -70,6 +73,7 @@ fn a_background_focus_fact_never_rewrites_the_focus_event_trace() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
@@ -94,6 +98,7 @@ fn a_new_focus_event_replaces_the_trace_without_a_pointer_check() {
     }
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;

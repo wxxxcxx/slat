@@ -10,7 +10,7 @@ use super::super::*;
 #[test]
 fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout() {
     let scenario = scripted_scenario(&[1, 2]);
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();

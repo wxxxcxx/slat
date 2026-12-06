@@ -750,6 +750,7 @@ fn a_follow_verification_failure_restores_the_source_space() {
         container,
         Rect::default(),
         false,
+        FocusOwner::None,
     );
     desktop
         .state()

@@ -88,6 +88,7 @@ impl KnownSpaces {
             return ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer);
         };
         let Some(source_window) = focus.tiling_window_id() else {
+            // A Floating Focus Owner has no tiled container to swap.
             return ContainerSwapOutcome::Rejected(ContainerSwapRejection::UnsupportedContainer);
         };
         let Some(target_window) =

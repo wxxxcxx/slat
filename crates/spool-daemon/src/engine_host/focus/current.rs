@@ -20,7 +20,18 @@ where
     }
 
     pub(in crate::engine_host) fn focused_container_id(&self) -> Option<ContainerId> {
-        match self.focus_owner() {
+        self.focused_container_id_for(self.focus_owner())
+    }
+
+    /// The Container a command's resolved Focus Owner names.
+    ///
+    /// Commands resolve their own Focus Owner from a live read, so they must
+    /// not borrow the trace-derived one.
+    pub(in crate::engine_host) fn focused_container_id_for(
+        &self,
+        focus: FocusOwner,
+    ) -> Option<ContainerId> {
+        match focus {
             FocusOwner::Tiling(window_id) => self
                 .spaces
                 .current_view()?

@@ -31,7 +31,7 @@ fn proxy_scenario() -> (
 /// real windows' offscreen parks write instantly.
 #[test]
 fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
-    let (scenario, state, recording) = proxy_scenario();
+    let (scenario, _state, recording) = proxy_scenario();
     let writer = scenario.writer.clone();
     let desktop = scenario.desktop.clone();
     let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
@@ -451,7 +451,7 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
 fn a_swap_flight_cancels_before_it_animates_and_flies_the_whole_target() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let desktop = scenario.desktop.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
     let mut standins =
