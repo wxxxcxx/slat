@@ -3,47 +3,34 @@
 //! ADR-0038 §2 calls the Overlay transient by construction: the ring draws for
 //! [`FocusRingPresentationSpec::duration_ms`] and then removes itself, so the
 //! panel is back to zero visible layers once the last ring has faded. The look
-//! is engine-owned like every other presentation value — the platform maps
-//! [`BackdropColor`] to an AppKit colour and draws the numbers below; it never
-//! invents a radius, an alpha or a duration of its own.
+//! is engine-owned: the platform maps [`BackdropColor`] to an AppKit colour and
+//! draws the numbers below; it never invents a radius, an alpha or a duration.
 
 use super::backdrop::BackdropColor;
 use super::primitives::PresentationColor;
-use crate::{FOCUS_RING_DEFAULT_DURATION_MS, FocusRingConfig};
+use crate::{
+    FOCUS_RING_DEFAULT_DURATION_MS, FOCUS_RING_DEFAULT_GLOW_OPACITY,
+    FOCUS_RING_DEFAULT_GLOW_RADIUS, FOCUS_RING_DEFAULT_OUTSET, FOCUS_RING_DEFAULT_PULSE_COUNT,
+    FOCUS_RING_DEFAULT_STROKE_WIDTH, FocusRingConfig,
+};
 
-/// How far the ring's *outer* edge sits outside the window's frame, in points.
-///
-/// The line itself is drawn inside that rectangle (see
-/// [`FocusRingPresentationSpec::outline_rect`]), so the painted line's inner
-/// edge is `outset - stroke width` points outside the window: at 3pt the glow
-/// hugs the window's real edge with a 1pt air gap instead of floating 8pt away
-/// from it as a detached frame (ticket 06 of the focus-truth-monocle spec).
-/// The window is inset from its container by `container_padding`; the ring
-/// hugs the window, not the Slot.
-pub const FOCUS_RING_OUTSET: f64 = 3.0;
-/// The stroked outline's width.
-pub const FOCUS_RING_STROKE_WIDTH: f64 = 2.0;
-/// The soft glow's blur radius.
-///
-/// The halo is cast by the stroke itself, so this radius spreads *around* a 2pt
-/// line rather than blurring a rectangle: the light reaches roughly 6pt further
-/// out and fades on both sides of the line.
-pub const FOCUS_RING_GLOW_RADIUS: f64 = 6.0;
-/// The halo's peak opacity, on top of the stroke colour's alpha. The line is
-/// what identifies the focus; the glow only softens its edge, so it stays well
-/// under half strength.
-pub const FOCUS_RING_GLOW_OPACITY: f64 = 0.35;
 /// The stroke's colour alpha (the halo multiplies its own opacity onto this).
-/// `0.9` keeps a 2pt line readable over a light window without reading as a
+/// `0.9` keeps the line readable over a light window without reading as a
 /// solid shape.
 pub const FOCUS_RING_ALPHA: f64 = 0.9;
-/// The opacity the ring enters at, and the layer opacities the fade plays
-/// between. The ring never fades *in*: it appears at full strength and is lived
-/// down, which is what makes a per-focus-change flash read as a glow instead of
-/// a switch-on (ticket 06).
+/// The opacity the ring enters at. The ring never fades *in*: it appears at
+/// full strength and is lived down, which is what makes a per-focus-change
+/// flash read as a glow instead of a switch-on (ticket 06).
 pub const FOCUS_RING_PEAK_OPACITY: f64 = 1.0;
-/// The fade's easing curve. An enumeration, not a Core Animation timing
-/// function: the platform maps it to AppKit, the domain owns the look.
+/// How far each pulse dips below [`FOCUS_RING_PEAK_OPACITY`] before returning
+/// to full strength: low enough to read as a blink, high enough that the ring
+/// never disappears between beats (ticket 01 of the focus-ring-config spec).
+pub const FOCUS_RING_PULSE_TROUGH_OPACITY: f64 = 0.35;
+/// The share of the ring's lifetime the pulses may use; the remainder is the
+/// final fade. At `durationMs = 900` two pulses take 540ms and the fade 360ms.
+pub const FOCUS_RING_PULSE_BAND_FRACTION: f64 = 0.6;
+
+/// The fade's easing curve; the platform maps it to AppKit, the domain owns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusRingEasing {
     /// Constant rate: a mechanical fade.
@@ -53,19 +40,41 @@ pub enum FocusRingEasing {
     EaseOut,
 }
 
-/// One focus ring's fade: the layer opacities at its two ends, how long it
-/// lasts and how it is eased. Produced by the spec, applied verbatim by the
-/// platform, so no opacity value is invented platform-side.
+/// One opacity keyframe of the ring's lifetime animation.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FocusRingFade {
-    /// The layer opacity at the first frame.
-    pub from_opacity: f64,
-    /// The layer opacity at the end of the fade.
-    pub to_opacity: f64,
-    /// The fade's duration in Core Animation's seconds unit.
+pub struct FocusRingKeyframe {
+    /// Normalised position in the animation, `0.0..=1.0` of the total
+    /// duration; the first frame is `0.0`, the last `1.0`.
+    pub time: f64,
+    /// The layer opacity at that position.
+    pub opacity: f64,
+}
+
+/// One focus ring's whole lifetime: full strength, `pulse_count` dips and
+/// returns, then the fade to transparent. Produced by the spec and applied
+/// verbatim by the platform, so no opacity or timing value is invented there.
+/// `easings` has one entry per segment (always `keyframes.len() - 1`): the pulse
+/// ramps are constant-rate, the closing fade uses the spec's easing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FocusRingAnimation {
+    /// The opacity keyframes, in order of increasing `time`.
+    pub keyframes: Vec<FocusRingKeyframe>,
+    /// The easing curve of each segment between consecutive keyframes.
+    pub easings: Vec<FocusRingEasing>,
+    /// The animation's total duration in Core Animation's seconds unit.
     pub duration_seconds: f64,
-    /// The fade's easing curve.
-    pub easing: FocusRingEasing,
+}
+
+impl FocusRingAnimation {
+    /// The opacity the layer rests at once the animation is over: the last
+    /// keyframe's. The delegate removes the layer at the same moment, so this
+    /// is only the model value that keeps a detached layer invisible.
+    pub fn end_opacity(&self) -> f64 {
+        self.keyframes
+            .last()
+            .map(|keyframe| keyframe.opacity)
+            .unwrap_or(0.0)
+    }
 }
 
 /// How many rings one Space may have in flight at once (per panel). Rapid
@@ -85,12 +94,13 @@ pub struct FocusRingPresentationSpec {
     /// through AppKit's dynamic colour, so the ring tracks the user's setting.
     pub color: BackdropColor,
     /// The outline colour's alpha. The halo multiplies its own opacity onto
-    /// this; the layer opacity the fade plays is [`FocusRingFade`]'s, not this.
+    /// this; the layer opacity the animation plays is
+    /// [`FocusRingAnimation`]'s, not this.
     pub alpha: f64,
     /// How long the ring stays after focus lands, in milliseconds. Zero means
     /// "draw and remove in the same pass".
     pub duration_ms: u32,
-    /// The outward offset from the window's frame.
+    /// The outward offset from the window's frame to the ring's outer edge.
     pub outset: f64,
     /// The stroked outline's width.
     pub stroke_width: f64,
@@ -98,9 +108,11 @@ pub struct FocusRingPresentationSpec {
     pub glow_radius: f64,
     /// The halo's peak opacity, on top of [`Self::alpha`].
     pub glow_opacity: f64,
+    /// How many pulses precede the fade. `0` draws a plain fade.
+    pub pulse_count: u32,
     /// The per-Space in-flight cap. The oldest ring is evicted past this.
     pub max_concurrent: usize,
-    /// The fade's easing curve.
+    /// The closing fade's easing curve.
     pub easing: FocusRingEasing,
 }
 
@@ -110,10 +122,11 @@ impl Default for FocusRingPresentationSpec {
             color: BackdropColor::Semantic(PresentationColor::Accent),
             alpha: FOCUS_RING_ALPHA,
             duration_ms: FOCUS_RING_DEFAULT_DURATION_MS,
-            outset: FOCUS_RING_OUTSET,
-            stroke_width: FOCUS_RING_STROKE_WIDTH,
-            glow_radius: FOCUS_RING_GLOW_RADIUS,
-            glow_opacity: FOCUS_RING_GLOW_OPACITY,
+            outset: FOCUS_RING_DEFAULT_OUTSET,
+            stroke_width: FOCUS_RING_DEFAULT_STROKE_WIDTH,
+            glow_radius: FOCUS_RING_DEFAULT_GLOW_RADIUS,
+            glow_opacity: FOCUS_RING_DEFAULT_GLOW_OPACITY,
+            pulse_count: FOCUS_RING_DEFAULT_PULSE_COUNT,
             max_concurrent: FOCUS_RING_MAX_CONCURRENT,
             easing: FocusRingEasing::EaseOut,
         }
@@ -123,19 +136,23 @@ impl Default for FocusRingPresentationSpec {
 impl FocusRingPresentationSpec {
     /// Resolve the configured ring into a presentation spec.
     ///
-    /// `None` means "draw nothing": `focusRing.enabled` is off. The config
-    /// owns only `color` and `durationMs` (ticket 01); every geometric value
-    /// stays a built-in default so a user cannot turn the ring into a
-    /// full-screen flash.
+    /// `None` means "draw nothing": `focusRing.enabled` is off. Every number a
+    /// user can configure travels here; `alpha`, the in-flight cap and the
+    /// easing curve stay built-in so the ring cannot become a full-screen flash.
     pub fn from_config(config: &FocusRingConfig) -> Option<Self> {
         config.enabled.then(|| Self {
             color: config.color,
             duration_ms: config.duration_ms,
+            outset: config.outset,
+            stroke_width: config.stroke_width,
+            glow_radius: config.glow_radius,
+            glow_opacity: config.glow_opacity,
+            pulse_count: config.pulse_count,
             ..Self::default()
         })
     }
 
-    /// The fade-out duration in Core Animation's seconds unit.
+    /// The lifetime animation's duration in Core Animation's seconds unit.
     pub fn duration_seconds(&self) -> f64 {
         f64::from(self.duration_ms) / 1000.0
     }
@@ -145,8 +162,8 @@ impl FocusRingPresentationSpec {
     ///
     /// The rectangle is inset by half the stroke width, so Core Animation's
     /// centred stroke puts the line's *outer* edge exactly on the ring
-    /// rectangle: the stroke can never widen the ring or push the glow onto the
-    /// window. Pure, like `ring_rect`, so the domain owns the whole geometry.
+    /// rectangle: the stroke never widens the ring. Pure, so the domain owns
+    /// the whole geometry.
     pub fn outline_rect(&self, ring_size: crate::Size) -> crate::Rect {
         let inset = self.stroke_width / 2.0;
         crate::Rect::new(
@@ -157,15 +174,44 @@ impl FocusRingPresentationSpec {
         )
     }
 
-    /// The fade the platform plays: full strength at the first frame, zero at
-    /// the end. Pure, so "the ring enters at full strength" is a deterministic
-    /// fact rather than a Core Animation behaviour.
-    pub fn fade(&self) -> FocusRingFade {
-        FocusRingFade {
-            from_opacity: FOCUS_RING_PEAK_OPACITY,
-            to_opacity: 0.0,
+    /// The animation the platform plays: full strength at the first frame,
+    /// `pulse_count` dips to [`FOCUS_RING_PULSE_TROUGH_OPACITY`] and back, then
+    /// transparent. `pulse_count = 0` degenerates to a single fade.
+    ///
+    /// Pure, so "the ring enters at full strength" and the pulse rhythm are
+    /// deterministic facts rather than Core Animation behaviour.
+    pub fn animation(&self) -> FocusRingAnimation {
+        let pulse_count = self.pulse_count as usize;
+        let mut keyframes = Vec::with_capacity(2 * pulse_count + 2);
+        let mut easings = Vec::with_capacity(2 * pulse_count + 1);
+        keyframes.push(FocusRingKeyframe {
+            time: 0.0,
+            opacity: FOCUS_RING_PEAK_OPACITY,
+        });
+        for pulse in 0..pulse_count {
+            let band = FOCUS_RING_PULSE_BAND_FRACTION / pulse_count as f64;
+            keyframes.push(FocusRingKeyframe {
+                time: band * (pulse as f64 + 0.5),
+                opacity: FOCUS_RING_PULSE_TROUGH_OPACITY,
+            });
+            // Peak -> trough is a ramp, not a fade: constant rate.
+            easings.push(FocusRingEasing::Linear);
+            keyframes.push(FocusRingKeyframe {
+                time: band * (pulse as f64 + 1.0),
+                opacity: FOCUS_RING_PEAK_OPACITY,
+            });
+            easings.push(FocusRingEasing::Linear);
+        }
+        keyframes.push(FocusRingKeyframe {
+            time: 1.0,
+            opacity: 0.0,
+        });
+        // The closing peak -> transparent segment is the fade itself.
+        easings.push(self.easing);
+        FocusRingAnimation {
+            keyframes,
+            easings,
             duration_seconds: self.duration_seconds(),
-            easing: self.easing,
         }
     }
 
@@ -182,10 +228,10 @@ impl FocusRingPresentationSpec {
     }
 
     /// The painted path's corner radius: the window's own radius pushed out by
-    /// the outset, so the ring stays concentric with the window's rounded
-    /// corners instead of cutting them off.
+    /// the outset and pulled back by half the stroke, so the painted line's
+    /// *outer* edge stays concentric with the window's rounded corners.
     pub fn ring_corner_radius(&self, window_corner_radius: f64) -> f64 {
-        window_corner_radius + self.outset
+        (window_corner_radius + self.outset - self.stroke_width / 2.0).max(0.0)
     }
 }
 
@@ -202,8 +248,18 @@ mod tests {
             BackdropColor::Semantic(PresentationColor::Accent),
             "the ring must follow the system accent colour by default"
         );
-        assert_eq!(spec.duration_ms, FOCUS_RING_DEFAULT_DURATION_MS);
+        assert_eq!(spec.duration_ms, 900);
         assert_eq!(spec.max_concurrent, FOCUS_RING_MAX_CONCURRENT);
+    }
+
+    #[test]
+    fn the_default_look_is_a_thick_ring_with_two_pulses() {
+        let spec = FocusRingPresentationSpec::default();
+        assert_eq!(spec.stroke_width, 3.0);
+        assert_eq!(spec.outset, 3.0);
+        assert_eq!(spec.glow_radius, 6.0);
+        assert_eq!(spec.glow_opacity, 0.35);
+        assert_eq!(spec.pulse_count, 2);
     }
 
     #[test]
@@ -225,8 +281,33 @@ mod tests {
         let spec = FocusRingPresentationSpec::from_config(&config).expect("enabled draws");
         assert_eq!(spec.color, BackdropColor::Rgba(1, 2, 3, 4));
         assert_eq!(spec.duration_ms, 120);
-        assert_eq!(spec.outset, FOCUS_RING_OUTSET);
-        assert_eq!(spec.glow_radius, FOCUS_RING_GLOW_RADIUS);
+        assert_eq!(spec.stroke_width, FOCUS_RING_DEFAULT_STROKE_WIDTH);
+        assert_eq!(spec.outset, FOCUS_RING_DEFAULT_OUTSET);
+        assert_eq!(spec.glow_radius, FOCUS_RING_DEFAULT_GLOW_RADIUS);
+        assert_eq!(spec.glow_opacity, FOCUS_RING_DEFAULT_GLOW_OPACITY);
+        assert_eq!(spec.pulse_count, FOCUS_RING_DEFAULT_PULSE_COUNT);
+    }
+
+    #[test]
+    fn enabled_config_carries_the_configured_appearance_and_rhythm() {
+        let config = FocusRingConfig {
+            color: BackdropColor::Rgba(1, 2, 3, 4),
+            duration_ms: 120,
+            stroke_width: 5.5,
+            outset: 2.5,
+            glow_radius: 1.5,
+            glow_opacity: 0.2,
+            pulse_count: 4,
+            ..FocusRingConfig::default()
+        };
+        let spec = FocusRingPresentationSpec::from_config(&config).expect("enabled draws");
+        assert_eq!(spec.color, BackdropColor::Rgba(1, 2, 3, 4));
+        assert_eq!(spec.duration_ms, 120);
+        assert_eq!(spec.stroke_width, 5.5);
+        assert_eq!(spec.outset, 2.5);
+        assert_eq!(spec.glow_radius, 1.5);
+        assert_eq!(spec.glow_opacity, 0.2);
+        assert_eq!(spec.pulse_count, 4);
     }
 
     #[test]
@@ -238,7 +319,12 @@ mod tests {
             crate::Rect::new(97.0, 47.0, 406.0, 306.0),
             "the ring is outset by 3pt on every side"
         );
-        assert_eq!(spec.ring_corner_radius(10.0), 13.0);
+        assert_eq!(
+            spec.ring_corner_radius(10.0),
+            11.5,
+            "the painted outer arc is the window radius + 3pt outset, so the \
+             inset path carries the radius minus half the 3pt stroke"
+        );
     }
 
     #[test]
@@ -249,7 +335,7 @@ mod tests {
         let outline = spec.outline_rect(ring.size);
         assert_eq!(
             outline,
-            crate::Rect::new(1.0, 1.0, 404.0, 304.0),
+            crate::Rect::new(1.5, 1.5, 403.0, 303.0),
             "the line's outer edge lands on the ring rectangle"
         );
         // The stroke is centred on the outline: its outer edge is the ring
@@ -269,16 +355,146 @@ mod tests {
     }
 
     #[test]
+    fn a_thicker_stroke_tightens_the_outline_inside_the_ring_rectangle() {
+        let window = crate::Rect::new(100.0, 50.0, 400.0, 300.0);
+        let ring = FocusRingPresentationSpec::default().ring_rect(window).size;
+        let mut previous_inset = f64::NEG_INFINITY;
+        for stroke_width in [1.0, 2.0, 3.0, 6.0] {
+            let spec = FocusRingPresentationSpec {
+                stroke_width,
+                ..FocusRingPresentationSpec::default()
+            };
+            let outline = spec.outline_rect(ring);
+            assert_eq!(outline.origin.x, stroke_width / 2.0);
+            assert_eq!(outline.size.width, ring.width - stroke_width);
+            assert!(
+                outline.origin.x > previous_inset,
+                "a wider stroke insets the path further: {stroke_width}pt"
+            );
+            previous_inset = outline.origin.x;
+        }
+    }
+
+    #[test]
+    fn the_pulse_rhythm_is_peak_trough_peak_per_pulse_then_transparent() {
+        let pulse_two = FocusRingPresentationSpec::default().animation();
+        let times = pulse_two
+            .keyframes
+            .iter()
+            .map(|keyframe| keyframe.time)
+            .collect::<Vec<_>>();
+        let expected_times = [0.0, 0.15, 0.3, 0.45, 0.6, 1.0];
+        assert_eq!(times.len(), expected_times.len());
+        for (time, expected) in times.iter().zip(expected_times) {
+            assert!(
+                (time - expected).abs() < 1.0e-12,
+                "two pulses fill 60% of the lifetime, then the fade takes the rest: \
+                     {time} != {expected}"
+            );
+        }
+        assert_eq!(
+            pulse_two
+                .keyframes
+                .iter()
+                .map(|keyframe| keyframe.opacity)
+                .collect::<Vec<_>>(),
+            vec![1.0, 0.35, 1.0, 0.35, 1.0, 0.0],
+            "1 -> trough -> 1 -> trough -> 1 -> 0"
+        );
+        assert_eq!(pulse_two.easings.len(), pulse_two.keyframes.len() - 1);
+        assert_eq!(pulse_two.end_opacity(), 0.0);
+        assert_eq!(pulse_two.duration_seconds, 0.9);
+    }
+
+    #[test]
+    fn one_pulse_dips_once_and_zero_pulses_is_a_plain_fade() {
+        let one = FocusRingPresentationSpec {
+            pulse_count: 1,
+            ..FocusRingPresentationSpec::default()
+        }
+        .animation();
+        let one_pairs = one
+            .keyframes
+            .iter()
+            .map(|keyframe| (keyframe.time, keyframe.opacity))
+            .collect::<Vec<_>>();
+        assert_eq!(one_pairs.len(), 4);
+        for (pair, expected) in
+            one_pairs
+                .iter()
+                .zip([(0.0, 1.0), (0.3, 0.35), (0.6, 1.0), (1.0, 0.0)])
+        {
+            assert!(
+                (pair.0 - expected.0).abs() < 1.0e-12,
+                "{pair:?} != {expected:?}"
+            );
+            assert_eq!(pair.1, expected.1, "{pair:?} != {expected:?}");
+        }
+        let none = FocusRingPresentationSpec {
+            pulse_count: 0,
+            ..FocusRingPresentationSpec::default()
+        }
+        .animation();
+        assert_eq!(
+            none.keyframes
+                .iter()
+                .map(|keyframe| (keyframe.time, keyframe.opacity))
+                .collect::<Vec<_>>(),
+            vec![(0.0, 1.0), (1.0, 0.0)],
+            "zero pulses is the pre-ticket single fade"
+        );
+        assert_eq!(none.easings, vec![FocusRingEasing::EaseOut]);
+        assert_eq!(none.duration_seconds, 0.9);
+    }
+
+    #[test]
     fn the_fade_enters_at_full_strength_and_ends_transparent() {
         let config = FocusRingConfig {
             duration_ms: 380,
+            pulse_count: 0,
             ..FocusRingConfig::default()
         };
         let spec = FocusRingPresentationSpec::from_config(&config).expect("enabled draws");
-        let fade = spec.fade();
-        assert_eq!(fade.from_opacity, 1.0, "the first frame is full strength");
-        assert_eq!(fade.to_opacity, 0.0, "the last frame is fully transparent");
-        assert_eq!(fade.duration_seconds, 0.38);
-        assert_eq!(fade.easing, spec.easing);
+        let animation = spec.animation();
+        assert_eq!(
+            animation.keyframes.first().map(|keyframe| keyframe.opacity),
+            Some(1.0),
+            "the first frame is full strength"
+        );
+        assert_eq!(
+            animation.end_opacity(),
+            0.0,
+            "the last frame is fully transparent"
+        );
+        assert_eq!(animation.duration_seconds, 0.38);
+        assert_eq!(animation.easings, vec![spec.easing]);
+    }
+
+    #[test]
+    fn the_fade_only_segments_carry_the_configured_easing() {
+        let spec = FocusRingPresentationSpec {
+            pulse_count: 2,
+            easing: FocusRingEasing::Linear,
+            ..FocusRingPresentationSpec::default()
+        };
+        let animation = spec.animation();
+        assert_eq!(
+            animation.easings,
+            vec![
+                FocusRingEasing::Linear,
+                FocusRingEasing::Linear,
+                FocusRingEasing::Linear,
+                FocusRingEasing::Linear,
+                FocusRingEasing::Linear,
+            ],
+            "pulse ramps are constant rate and the closing fade follows the spec"
+        );
+        let spec = FocusRingPresentationSpec {
+            pulse_count: 2,
+            ..FocusRingPresentationSpec::default()
+        };
+        let animation = spec.animation();
+        let last = animation.easings.last().copied();
+        assert_eq!(last, Some(FocusRingEasing::EaseOut));
     }
 }

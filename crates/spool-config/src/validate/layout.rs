@@ -2,9 +2,10 @@ use super::document::Validator;
 use crate::ConfigError;
 use crate::value::{ConfigValue, ObjectEntry, ValueKind, field_path, index_path};
 use spool_domain::{
-    BackdropColor, BackdropConfig, BackdropStateConfig, FocusRingConfig, FocusWrapping,
-    LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutPadding, OffscreenCorner, PresentationColor,
-    RATIO_SHARE_MAX, RATIO_SHARE_MIN, SPACE_STRETCH_DURATION_MAX_MS, Size, SpaceSwitchAnimation,
+    BackdropColor, BackdropConfig, BackdropStateConfig, FOCUS_RING_PULSE_COUNT_MAX,
+    FocusRingConfig, FocusWrapping, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutPadding,
+    OffscreenCorner, PresentationColor, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
+    SPACE_STRETCH_DURATION_MAX_MS, Size, SpaceSwitchAnimation,
 };
 
 impl Validator<'_> {
@@ -176,9 +177,41 @@ impl Validator<'_> {
         })
     }
 
-    /// `focusRing = { enabled, color, durationMs }`. Parsed here, drawn by
-    /// a later ticket; `color` takes the semantic names and hex forms the
-    /// backdrop accepts, minus `"none"` (use `enabled = false` to hide it).
+    /// An optional non-negative number field, falling back to the built-in
+    /// value when the document omits it.
+    fn number_field(
+        &self,
+        entries: &[ObjectEntry],
+        path: &str,
+        name: &str,
+        built_in: f64,
+    ) -> Result<f64, ConfigError> {
+        match Self::field(entries, name) {
+            Some(value) => self.non_negative_number(value, &field_path(path, name)),
+            None => Ok(built_in),
+        }
+    }
+
+    /// An optional whole-number count, falling back to the built-in value when
+    /// the document omits it.
+    fn count_field(
+        &self,
+        entries: &[ObjectEntry],
+        path: &str,
+        name: &str,
+        built_in: u32,
+    ) -> Result<u32, ConfigError> {
+        match Self::field(entries, name) {
+            Some(value) => self.non_negative_whole_number(value, &field_path(path, name)),
+            None => Ok(built_in),
+        }
+    }
+
+    /// `focusRing = { enabled, color, durationMs, strokeWidth, outset,
+    /// glowRadius, glowOpacity, pulseCount }`. `color` takes the backdrop's
+    /// semantic names and hex forms, minus `"none"` (use `enabled = false` to
+    /// hide the ring). The five new values keep their built-in defaults, so a
+    /// document that only writes the three old fields still parses.
     pub(super) fn focus_ring(
         &self,
         value: &ConfigValue,
@@ -186,8 +219,22 @@ impl Validator<'_> {
         built_in: FocusRingConfig,
     ) -> Result<FocusRingConfig, ConfigError> {
         let entries = self.object(value, path)?;
-        self.warn_unknown_keys(entries, path, &["enabled", "color", "durationMs"]);
+        self.warn_unknown_keys(
+            entries,
+            path,
+            &[
+                "enabled",
+                "color",
+                "durationMs",
+                "strokeWidth",
+                "outset",
+                "glowRadius",
+                "glowOpacity",
+                "pulseCount",
+            ],
+        );
         let color_path = field_path(path, "color");
+        let glow_path = field_path(path, "glowOpacity");
         let color = match Self::field(entries, "color") {
             Some(value) => {
                 let text = self.string(value, &color_path)?;
@@ -205,28 +252,49 @@ impl Validator<'_> {
             }
             None => built_in.color,
         };
-        let duration_ms = match Self::field(entries, "durationMs") {
-            Some(value) => {
-                let duration_path = field_path(path, "durationMs");
-                let number = self.whole_number(value, &duration_path)?;
-                u32::try_from(number).map_err(|_| {
-                    self.value_error(
-                        value,
-                        &duration_path,
-                        format!("expected a non-negative whole number, found {number}"),
-                    )
-                })?
-            }
-            None => built_in.duration_ms,
-        };
         Ok(FocusRingConfig {
             enabled: match Self::field(entries, "enabled") {
                 Some(value) => self.bool(value, &field_path(path, "enabled"))?,
                 None => built_in.enabled,
             },
             color,
-            duration_ms,
+            duration_ms: self.count_field(entries, path, "durationMs", built_in.duration_ms)?,
+            stroke_width: self.number_field(entries, path, "strokeWidth", built_in.stroke_width)?,
+            outset: self.number_field(entries, path, "outset", built_in.outset)?,
+            glow_radius: self.number_field(entries, path, "glowRadius", built_in.glow_radius)?,
+            // Not `number_field`: the halo's opacity is a ratio, not a
+            // length, so it is refused outside 0..=1 instead of clamped.
+            glow_opacity: match Self::field(entries, "glowOpacity") {
+                Some(value) => self.unit_interval_number(value, &glow_path)?,
+                None => built_in.glow_opacity,
+            },
+            pulse_count: self.pulse_count(entries, path, built_in.pulse_count)?,
         })
+    }
+
+    /// `pulseCount`, bounded to `0..=FOCUS_RING_PULSE_COUNT_MAX`: each pulse is
+    /// two keyframes the platform builds per focus change, so a typo must be
+    /// refused, not clamped.
+    fn pulse_count(
+        &self,
+        entries: &[ObjectEntry],
+        path: &str,
+        built_in: u32,
+    ) -> Result<u32, ConfigError> {
+        let Some(value) = Self::field(entries, "pulseCount") else {
+            return Ok(built_in);
+        };
+        let count = self.non_negative_whole_number(value, &field_path(path, "pulseCount"))?;
+        if count > FOCUS_RING_PULSE_COUNT_MAX {
+            return Err(self.value_error(
+                value,
+                &field_path(path, "pulseCount"),
+                format!(
+                    "expected a whole number between 0 and {FOCUS_RING_PULSE_COUNT_MAX}, found {count}"
+                ),
+            ));
+        }
+        Ok(count)
     }
 
     pub(super) fn ratio_presets(&self, value: &ConfigValue) -> Result<Vec<f64>, ConfigError> {

@@ -207,12 +207,29 @@ impl Default for StandInControlsConfig {
 }
 
 /// The focus ring drawn around the focused window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Every visual value is here so a user can make the ring harder or easier to
+/// notice without touching the engine: the appearance numbers that used to be
+/// built-in constants (`strokeWidth`, `outset`, `glowRadius`, `glowOpacity`) and
+/// the rhythm (`pulseCount`, `durationMs`).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusRingConfig {
     pub enabled: bool,
     pub color: BackdropColor,
-    /// How long the ring stays after focus lands, in milliseconds.
+    /// How long the ring stays after focus lands, in milliseconds. The pulse
+    /// and the fade together fill this budget.
     pub duration_ms: u32,
+    /// The stroked outline's width in points.
+    pub stroke_width: f64,
+    /// How far the ring's outer edge sits outside the window, in points.
+    pub outset: f64,
+    /// The halo's blur radius in points.
+    pub glow_radius: f64,
+    /// The halo's peak opacity on top of the stroke's alpha, `0..=1`.
+    pub glow_opacity: f64,
+    /// How many times the ring dips and returns to full strength before it
+    /// fades. `0` means a plain fade with no pulse.
+    pub pulse_count: u32,
 }
 
 impl Default for FocusRingConfig {
@@ -221,11 +238,36 @@ impl Default for FocusRingConfig {
             enabled: true,
             color: BackdropColor::Semantic(PresentationColor::Accent),
             duration_ms: FOCUS_RING_DEFAULT_DURATION_MS,
+            stroke_width: FOCUS_RING_DEFAULT_STROKE_WIDTH,
+            outset: FOCUS_RING_DEFAULT_OUTSET,
+            glow_radius: FOCUS_RING_DEFAULT_GLOW_RADIUS,
+            glow_opacity: FOCUS_RING_DEFAULT_GLOW_OPACITY,
+            pulse_count: FOCUS_RING_DEFAULT_PULSE_COUNT,
         }
     }
 }
 
-pub const FOCUS_RING_DEFAULT_DURATION_MS: u32 = 380;
+/// Default ring lifetime: long enough to be noticed after a focus change, not
+/// long enough to linger over the next one.
+pub const FOCUS_RING_DEFAULT_DURATION_MS: u32 = 900;
+/// Default outline width: 3pt reads as a deliberate marker rather than a
+/// hairline.
+pub const FOCUS_RING_DEFAULT_STROKE_WIDTH: f64 = 3.0;
+/// Default distance from the window's frame to the ring's outer edge. Item
+/// #156's "贴窗短柔光" look: a 3pt line whose inner edge sits exactly on the
+/// window's real edge, not a detached frame floating 5pt away.
+pub const FOCUS_RING_DEFAULT_OUTSET: f64 = 3.0;
+/// Default halo blur radius: a soft edge on the stroke, not a wide aura.
+pub const FOCUS_RING_DEFAULT_GLOW_RADIUS: f64 = 6.0;
+/// Default halo opacity on top of the stroke's alpha: the line identifies the
+/// focus, the halo only softens it.
+pub const FOCUS_RING_DEFAULT_GLOW_OPACITY: f64 = 0.35;
+/// Default number of pulses before the fade.
+pub const FOCUS_RING_DEFAULT_PULSE_COUNT: u32 = 2;
+/// The most pulses a document may ask for. Each pulse adds two opacity
+/// keyframes, and the platform materialises them on the AppKit main thread at
+/// every focus change, so the count is bounded rather than left to a typo.
+pub const FOCUS_RING_PULSE_COUNT_MAX: u32 = 8;
 
 /// Where the Toast sits on the display. `top` is the only legal value this
 /// build supports; `center`/`bottom` are reserved for a later ticket, so the
@@ -326,7 +368,8 @@ pub struct LayoutConfig {
     pub space_switch_animation: SpaceSwitchAnimation,
     /// Milliseconds of Stretched Swipe; only used by `Stretch`.
     pub space_stretch_duration_ms: u32,
-    /// Parsed from `focusRing`; no presentation reads it yet.
+    /// Resolved into [`crate::FocusRingPresentationSpec`] by the engine's
+    /// `FocusRingEdge`, so it does reach the presentation layer.
     pub focus_ring: FocusRingConfig,
     /// The transient Toast hint (`.scratch/toast/spec.md`).
     pub toast: ToastConfig,

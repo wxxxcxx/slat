@@ -79,7 +79,8 @@ keys = [
                 "config: {}\nformat: toml\nwindowFrameAnimation: true\n",
                 "layoutTransitionAnimation: true\nlayoutTransitionDurationMs: 500\n",
                 "spaceSwitchAnimation: system\nspaceStretchDurationMs: 250\n",
-                "focusRing: enabled=true color=accent durationMs=380\n",
+                "focusRing: enabled=true color=accent durationMs=900 strokeWidth=3 outset=3 \
+                 glowRadius=6 glowOpacity=0.35 pulseCount=2\n",
                 "toast: enabled=true durationMs=800 position=top shadow=true strokeWidth=0 strokeColor=white\n",
                 "keys: 1\n  alt+shift+h -> swap direction=left\n{}",
             ),

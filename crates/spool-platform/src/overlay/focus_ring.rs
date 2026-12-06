@@ -2,10 +2,11 @@
 //!
 //! [`FocusRingRegistry`] owns every in-flight ring of one Overlay panel. A ring
 //! is one `CAShapeLayer` (a stroked rounded rectangle plus a matching shadow
-//! halo) that fades out through a `CABasicAnimation`; the animation's delegate
-//! removes the entry and the layer the moment the fade ends, so the panel is
-//! back to zero ring layers without any timer of its own (ADR-0038 §2, ticket
-//! 03 of the focus-truth-monocle spec).
+//! halo) that plays the domain's keyframe plan — full strength, `pulseCount`
+//! dips and returns, then transparent — through a `CAKeyframeAnimation`; the
+//! animation's delegate removes the entry and the layer the moment the
+//! animation ends, so the panel is back to zero ring layers without any timer
+//! of its own (ADR-0038 §2, ticket 03 of the focus-truth-monocle spec).
 //!
 //! Two invariants live here and are enforced by the panel that owns this
 //! registry:
@@ -27,14 +28,15 @@ use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGMutablePath;
-use objc2_foundation::{NSNumber, NSRect, NSString};
+use objc2_foundation::{NSArray, NSNumber, NSRect, NSString};
 use objc2_quartz_core::{
-    CAAnimation, CAAnimationDelegate, CABasicAnimation, CAMediaTiming, CAMediaTimingFunction,
+    CAAnimation, CAAnimationDelegate, CAKeyframeAnimation, CAMediaTiming, CAMediaTimingFunction,
     CAShapeLayer, kCAFillModeBackwards, kCAMediaTimingFunctionEaseOut,
     kCAMediaTimingFunctionLinear,
 };
 use spool_domain::{
-    BackdropPaint, FocusRingEasing, FocusRingFade, FocusRingPresentationSpec, Rect, Size, WindowId,
+    BackdropPaint, FocusRingAnimation, FocusRingEasing, FocusRingPresentationSpec, Rect, Size,
+    WindowId,
 };
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -153,7 +155,7 @@ impl FocusRingRegistry {
             alpha: spec.alpha,
         });
         let brush = color.CGColor();
-        let plan = spec.fade();
+        let plan = spec.animation();
         let outline = spec.outline_rect(Size::new(frame.size.width, frame.size.height));
         let path = rounded_path(outline, corner_radius);
         let layer = CAShapeLayer::new();
@@ -168,15 +170,17 @@ impl FocusRingRegistry {
             // the size of the ring and paint exactly the blue mask over the
             // window this ticket removes. With the path left nil, Core
             // Animation derives the shadow from the layer's own alpha channel —
-            // the 2pt stroke — so the glow is a halo around the line.
+            // the stroked outline — so the glow is a halo around the line. The
+            // halo rides the layer's opacity, so the pulse moves the stroke and
+            // the glow together instead of desynchronising them.
             layer.setShadowColor(Some(&brush));
             layer.setShadowOpacity(spec.glow_opacity as f32);
             layer.setShadowRadius(spec.glow_radius);
             layer.setShadowOffset(CGSize::new(0.0, 0.0));
-            // The model value is the fade's end state: when the animation is
+            // The model value is the plan's end state: when the animation is
             // gone the layer is fully transparent, and the delegate has
             // already removed it from the panel.
-            layer.setOpacity(plan.to_opacity as f32);
+            layer.setOpacity(plan.end_opacity() as f32);
         });
 
         let sequence = {
@@ -184,7 +188,7 @@ impl FocusRingRegistry {
             registry.next_sequence
         };
         let delegate = FocusRingDelegate::new(marker, Rc::downgrade(shared), sequence);
-        let fade = fade_animation(plan);
+        let fade = lifetime_animation(&plan);
         fade.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         // The layer joins the panel *before* its fade starts, in this same
         // commit: attached to a detached layer the animation's begin time is
@@ -229,37 +233,65 @@ fn rounded_path(
     path
 }
 
-/// The fade-out every ring plays: the plan's start opacity, then transparent,
-/// then removed (the delegate fires when the animation stops).
+/// The lifetime animation every ring plays: the plan's keyframes in order, so
+/// the ring enters at full strength, pulses `pulseCount` times and ends
+/// transparent. The delegate fires when the animation stops and removes the
+/// layer.
 ///
-/// `fillMode = backwards` is what makes the plan's start opacity cover the
+/// `fillMode = backwards` is what makes the plan's first keyframe cover the
 /// frame(s) before the animation's begin time. The layer's model opacity is 0
 /// (its end state), and with the default `removed` fill mode every frame
 /// outside the animation's active interval would present that 0 — a visible
 /// 0 → full step right at the ring's onset.
-fn fade_animation(plan: FocusRingFade) -> Retained<CABasicAnimation> {
-    let animation = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("opacity")));
+fn lifetime_animation(plan: &FocusRingAnimation) -> Retained<CAKeyframeAnimation> {
+    let animation = CAKeyframeAnimation::animationWithKeyPath(Some(&NSString::from_str("opacity")));
     animation.setDuration(plan.duration_seconds.max(0.0));
-    let from = any_number(plan.from_opacity);
-    let to = any_number(plan.to_opacity);
-    // SAFETY: the values are `NSNumber`s, which is what Key-Value Coding
-    // expects for a scalar layer property such as `opacity`.
+    let values = plan
+        .keyframes
+        .iter()
+        .map(|keyframe| any_number(keyframe.opacity))
+        .collect::<Vec<_>>();
+    let values = NSArray::from_retained_slice(&values);
+    let key_times = plan
+        .keyframes
+        .iter()
+        .map(|keyframe| NSNumber::numberWithDouble(keyframe.time))
+        .collect::<Vec<_>>();
+    let key_times = NSArray::from_retained_slice(&key_times);
+    // SAFETY: the values are `NSNumber`s and the key times are `NSNumber`s,
+    // which is what Key-Value Coding and `keyTimes` expect for a scalar layer
+    // property such as `opacity`.
     unsafe {
-        animation.setFromValue(Some(&from));
-        animation.setToValue(Some(&to));
+        animation.setValues(Some(&values));
     }
-    let timing = match plan.easing {
-        // SAFETY: the constants are framework-provided timing-function names
-        // and are valid for the lifetime of the process.
-        FocusRingEasing::Linear => unsafe { kCAMediaTimingFunctionLinear },
-        FocusRingEasing::EaseOut => unsafe { kCAMediaTimingFunctionEaseOut },
-    };
-    animation.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(timing)));
+    animation.setKeyTimes(Some(&key_times));
+    // One timing function per segment: the pulse ramps are constant rate and
+    // the closing fade follows the spec's easing (the domain decided both).
+    let timings = plan
+        .easings
+        .iter()
+        .map(|easing| CAMediaTimingFunction::functionWithName(timing_function_name(*easing)))
+        .collect::<Vec<_>>();
+    let timings = NSArray::from_retained_slice(&timings);
+    animation.setTimingFunctions(Some(&timings));
     // SAFETY: the constant is a framework-provided fill-mode name and is valid
     // for the lifetime of the process.
     animation.setFillMode(unsafe { kCAFillModeBackwards });
     animation.setRemovedOnCompletion(true);
     animation
+}
+
+/// The Core Animation name for one domain easing. The domain owns the look;
+/// this only maps the enumeration.
+fn timing_function_name(easing: FocusRingEasing) -> &'static NSString {
+    // SAFETY: the constants are framework-provided timing-function names and
+    // are valid for the lifetime of the process.
+    unsafe {
+        match easing {
+            FocusRingEasing::Linear => kCAMediaTimingFunctionLinear,
+            FocusRingEasing::EaseOut => kCAMediaTimingFunctionEaseOut,
+        }
+    }
 }
 
 fn any_number(value: f64) -> Retained<AnyObject> {
