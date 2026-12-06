@@ -183,7 +183,8 @@ fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
     assert_eq!(
         host.focus_event_for_test(),
         Some(WindowId(1)),
-        "the readable background fact points the engine at a Space, not at a          new Focus Owner: only FocusChanged writes the trace"
+        "a readable background fact points the engine at a Space and never at a \
+         new Focus Owner: only FocusChanged writes the trace"
     );
 }
 

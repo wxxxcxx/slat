@@ -152,6 +152,7 @@ pub(crate) fn host_with_state_and_config_and_observer(
     TestObserver,
 ) {
     let world = TestWorld {
+        live_focus_reads: 0,
         windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
         limits: HashMap::from([
             (WindowId(1), WindowLimits::unconstrained()),

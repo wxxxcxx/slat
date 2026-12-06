@@ -293,7 +293,7 @@ fn a_vanished_container_destroys_only_its_split_handle() {
 
 #[test]
 fn daemon_shutdown_retires_every_resident_handle() {
-    let (mut host, world, interaction) = resident_handle_host();
+    let (mut host, _world, interaction) = resident_handle_host();
     assert!(interaction.slot_handle_window(SpaceId(7)).is_some());
     assert!(interaction.has_split_handles_for(SpaceId(7)));
     interaction.events.borrow_mut().clear();

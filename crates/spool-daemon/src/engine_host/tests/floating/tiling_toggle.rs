@@ -217,6 +217,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
     let (mut host, world, standins) = {
         let first = WindowId(1);
         let world = TestWorld {
+            live_focus_reads: 0,
             windows: vec![live_window(first)],
             window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(

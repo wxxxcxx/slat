@@ -90,6 +90,7 @@ fn graceful_restore_moves_a_window_parked_by_maximize_back_on_screen() {
 #[test]
 fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows() {
     let world = Rc::new(RefCell::new(TestWorld {
+        live_focus_reads: 0,
         windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
         window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
         limits: HashMap::from([

@@ -534,6 +534,7 @@ fn maximize_floating_target_returns_to_its_frame_without_touching_layer_order_or
 fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     let (mut host, world, events) = {
         let world = TestWorld {
+            live_focus_reads: 0,
             windows: vec![live_window(WindowId(1))],
             window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
@@ -795,6 +796,7 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
 fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
     let (mut host, world, events) = {
         let world = TestWorld {
+            live_focus_reads: 0,
             windows: vec![live_window(WindowId(1))],
             window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
