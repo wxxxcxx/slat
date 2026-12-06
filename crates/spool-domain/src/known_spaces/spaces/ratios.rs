@@ -1,8 +1,8 @@
 use super::super::types::{LayoutRatioAction, SlotProfileEditOutcome};
 use super::KnownSpaces;
 use crate::{
-    NodeId, RATIO_SHARE_MAX, RATIO_SHARE_MIN, Rect, Size, SlotProfile, SplitOrientation,
-    WindowChain, WindowId, spine_slot_for_split_id, spine_split_orientation,
+    FocusOwner, NodeId, RATIO_SHARE_MAX, RATIO_SHARE_MIN, Rect, Size, SlotProfile,
+    SplitOrientation, WindowChain, WindowId, spine_slot_for_split_id, spine_split_orientation,
 };
 
 impl KnownSpaces {
@@ -40,6 +40,7 @@ impl KnownSpaces {
     pub fn adjust_focused_layout_ratio(
         &mut self,
         action: LayoutRatioAction,
+        focus: FocusOwner,
     ) -> SlotProfileEditOutcome {
         let Some(space) = self.current_space else {
             return SlotProfileEditOutcome::NoActiveSpace;
@@ -47,7 +48,7 @@ impl KnownSpaces {
         let Some(state) = self.spaces.get_mut(&space) else {
             return SlotProfileEditOutcome::NoActiveSpace;
         };
-        let Some(window_id) = state.focus_owner.tiling_window_id() else {
+        let Some(window_id) = focus.tiling_window_id() else {
             return SlotProfileEditOutcome::NoFocusedTilingWindow;
         };
         let Some((slot, focus_is_second)) = focused_ratio_slot(&state.window_chain, window_id)

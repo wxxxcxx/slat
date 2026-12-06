@@ -1,7 +1,7 @@
 use super::super::types::{ActiveSpaceOutcome, LiveWindowReconcileOutcome};
 use super::KnownSpaces;
 use crate::{
-    ContainerNode, FocusOwner, LiveWindow, NodeId, Rect, SlotProfile, SpaceId, WindowChain,
+    ContainerNode, FocusOwner, LiveWindow, Rect, SlotProfile, SpaceId, WindowChain,
     WindowChainEntry, WindowClass, WindowFacts, WindowId, WindowLimits,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,34 +34,15 @@ impl KnownSpaces {
         state.window_chain = WindowChain::from_entries(entries);
         state.slot_profile = imported_profile;
         state.ensure_profile_for_chain();
-        state.focus_first_tiling_or_clear();
         ActiveSpaceOutcome::Applied
     }
 
-    pub fn set_focused_node(&mut self, node_id: Option<NodeId>) -> ActiveSpaceOutcome {
-        let config = self.config.clone();
-        let Some(state) = self.current_state_mut() else {
-            return ActiveSpaceOutcome::NoActiveSpace;
-        };
-        let window_id = node_id.and_then(|node_id| state.window_for_node(node_id, &config));
-        state.focus_owner = window_id
-            .map(FocusOwner::Tiling)
-            .unwrap_or(FocusOwner::None);
-        ActiveSpaceOutcome::Applied
-    }
-
-    pub fn set_focused_window(&mut self, window_id: Option<WindowId>) -> ActiveSpaceOutcome {
-        let Some(state) = self.current_state_mut() else {
-            return ActiveSpaceOutcome::NoActiveSpace;
-        };
-        state.focus_owner = window_id
-            .filter(|window_id| state.window_chain.contains(*window_id))
-            .map(FocusOwner::Tiling)
-            .unwrap_or(FocusOwner::None);
-        ActiveSpaceOutcome::Applied
-    }
-
-    pub fn retile(&mut self, window_ids: &[WindowId], _screen_bounds: Rect) -> ActiveSpaceOutcome {
+    pub fn retile(
+        &mut self,
+        window_ids: &[WindowId],
+        _screen_bounds: Rect,
+        _focus: FocusOwner,
+    ) -> ActiveSpaceOutcome {
         let floating = self
             .current_state()
             .map(|state| {
@@ -88,7 +69,6 @@ impl KnownSpaces {
         state.window_chain = WindowChain::from_entries(entries);
         state.ensure_profile_for_chain();
         state.layout_memory.clear();
-        state.focus_first_tiling_or_clear();
         ActiveSpaceOutcome::Applied
     }
 
@@ -96,6 +76,7 @@ impl KnownSpaces {
         &mut self,
         window_ids: &[WindowId],
         _screen_bounds: Rect,
+        _focus: FocusOwner,
     ) -> ActiveSpaceOutcome {
         let existing = self
             .current_state()
@@ -121,11 +102,6 @@ impl KnownSpaces {
         };
         state.window_chain.append_discovered(discovered);
         state.ensure_profile_for_chain();
-        if let Some(last) = window_ids.last().copied()
-            && state.window_chain.contains(last)
-        {
-            state.focus_tiling_window(last);
-        }
         ActiveSpaceOutcome::Applied
     }
 
@@ -146,6 +122,7 @@ impl KnownSpaces {
         &mut self,
         live_windows: &[LiveWindow],
         _screen_bounds: Rect,
+        focus: FocusOwner,
     ) -> Vec<LiveWindowReconcileOutcome> {
         let Some(space) = self.current_space else {
             return Vec::new();
@@ -198,11 +175,15 @@ impl KnownSpaces {
         ordered.sort_by_key(|live| arrival_order.get(&live.id()).copied().unwrap_or(usize::MAX));
         ordered
             .into_iter()
-            .map(|live| self.reconcile_live_window_outcome(live))
+            .map(|live| self.reconcile_live_window_outcome(live, focus))
             .collect()
     }
 
-    fn reconcile_live_window_outcome(&mut self, live: &LiveWindow) -> LiveWindowReconcileOutcome {
+    fn reconcile_live_window_outcome(
+        &mut self,
+        live: &LiveWindow,
+        focus: FocusOwner,
+    ) -> LiveWindowReconcileOutcome {
         let Some(space) = self.current_space else {
             return LiveWindowReconcileOutcome {
                 window_id: live.id(),
@@ -210,7 +191,7 @@ impl KnownSpaces {
                 restored_slot: None,
             };
         };
-        self.reconcile_live_window_in_space_outcome(space, live)
+        self.reconcile_live_window_in_space_outcome(space, live, focus)
     }
 
     /// Classify and insert one window into `space`, whether or not that Space
@@ -227,8 +208,9 @@ impl KnownSpaces {
         space: SpaceId,
         live: &LiveWindow,
         _screen_bounds: Rect,
+        focus: FocusOwner,
     ) -> Option<WindowClass> {
-        self.reconcile_live_window_in_space_outcome(space, live)
+        self.reconcile_live_window_in_space_outcome(space, live, focus)
             .class
     }
 
@@ -236,6 +218,7 @@ impl KnownSpaces {
         &mut self,
         space: SpaceId,
         live: &LiveWindow,
+        focus: FocusOwner,
     ) -> LiveWindowReconcileOutcome {
         let window_id = live.id();
         let tiling_eligible = live.is_tiling_eligible();
@@ -290,8 +273,11 @@ impl KnownSpaces {
                 state.user_floating.remove(&window_id);
                 state.floating_layer.remove(window_id);
                 if !state.window_chain.contains(window_id) {
-                    let restored_slot =
-                        state.insert_tiling_window_with_restore(window_id, sequence.unwrap_or(0));
+                    let restored_slot = state.insert_tiling_window_with_restore(
+                        window_id,
+                        sequence.unwrap_or(0),
+                        focus,
+                    );
                     state.layout_memory.forget(window_id);
                     restored_slot
                 } else {
@@ -299,22 +285,9 @@ impl KnownSpaces {
                 }
             }
             WindowClass::Floating => {
-                let focus_before = state.focus_owner;
                 state.remove_tiling_window(window_id);
                 if !state.floating_layer.contains(window_id) {
                     state.floating_layer.add(window_id);
-                }
-                let maximizes_this_window = state
-                    .maximize
-                    .as_ref()
-                    .is_some_and(|maximize| maximize.target == window_id);
-                if maximizes_this_window {
-                    state.focus_owner = FocusOwner::Floating(window_id);
-                } else if state.maximize.is_some() {
-                    state.focus_owner = focus_before;
-                    state.restore_focus_owner();
-                } else if state.focus_owner == FocusOwner::None {
-                    state.focus_owner = FocusOwner::Floating(window_id);
                 }
                 None
             }

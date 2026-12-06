@@ -1,4 +1,4 @@
-use super::support::{assert_ratio, live, replace_profile, state};
+use super::support::{assert_ratio, focus_command, live, replace_profile, state};
 use crate::{
     FocusOwner, KnownSpaces, LayoutConfig, LayoutRatioAction, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
     Rect, SlotProfileEditOutcome, SpaceId, WindowId,
@@ -7,9 +7,11 @@ use crate::{
 #[test]
 fn profile_ratio_edits_reject_invalid_values_without_mutating_profile() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     let original = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
     spaces.set_slot_profile(SpaceId(1), original.clone());
@@ -44,15 +46,17 @@ fn profile_ratio_edits_reject_invalid_values_without_mutating_profile() {
 #[test]
 fn ratio_cycle_uses_the_focused_windows_own_share_on_either_side() {
     let mut spaces = state(SpaceId(1));
+    let mut focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
-    let _ = spaces.focus_command(crate::FocusCommand::First, None);
+    let _ = focus_command(&mut spaces, crate::FocusCommand::First, &mut focus);
     replace_profile(&mut spaces, vec![0.5, 0.4]);
 
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, focus),
         SlotProfileEditOutcome::Applied
     );
     assert_ratio(
@@ -60,10 +64,10 @@ fn ratio_cycle_uses_the_focused_windows_own_share_on_either_side() {
         crate::DEFAULT_RATIO_PRESETS[4],
     );
 
-    let _ = spaces.focus_command(crate::FocusCommand::Last, None);
-    assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(3)));
+    let _ = focus_command(&mut spaces, crate::FocusCommand::Last, &mut focus);
+    assert_eq!(focus, FocusOwner::Tiling(WindowId(3)));
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, focus),
         SlotProfileEditOutcome::Applied
     );
     // Slot 1 ratio 0.4 -> focused share 0.6 -> next preset 0.618.
@@ -73,7 +77,7 @@ fn ratio_cycle_uses_the_focused_windows_own_share_on_either_side() {
     );
 
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, focus),
         SlotProfileEditOutcome::Applied
     );
     assert_ratio(
@@ -85,17 +89,19 @@ fn ratio_cycle_uses_the_focused_windows_own_share_on_either_side() {
 #[test]
 fn a_middle_window_targets_its_own_split_not_the_outer_one() {
     let mut spaces = state(SpaceId(1));
+    let mut focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
-    let _ = spaces.focus_command(crate::FocusCommand::First, None);
-    let _ = spaces.focus_command(crate::FocusCommand::Next, None);
-    assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    let _ = focus_command(&mut spaces, crate::FocusCommand::First, &mut focus);
+    let _ = focus_command(&mut spaces, crate::FocusCommand::Next, &mut focus);
+    assert_eq!(focus, FocusOwner::Tiling(WindowId(2)));
     replace_profile(&mut spaces, vec![0.5, 0.5]);
 
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, focus),
         SlotProfileEditOutcome::Applied
     );
     let profile = spaces.current_view().unwrap().slot_profile().clone();
@@ -106,19 +112,20 @@ fn a_middle_window_targets_its_own_split_not_the_outer_one() {
 #[test]
 fn ratio_cycle_skips_to_the_next_strictly_larger_preset_and_wraps() {
     let mut spaces = state(SpaceId(1));
-    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
-    let _ = spaces.focus_command(crate::FocusCommand::First, None);
+    let mut focus = FocusOwner::None;
+    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
+    let _ = focus_command(&mut spaces, crate::FocusCommand::First, &mut focus);
 
     replace_profile(&mut spaces, vec![0.382]);
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, focus),
         SlotProfileEditOutcome::Applied
     );
     assert_ratio(spaces.current_view().unwrap().slot_profile().ratio(0), 0.5);
 
     replace_profile(&mut spaces, vec![0.05]);
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, focus),
         SlotProfileEditOutcome::Applied
     );
     assert_ratio(
@@ -128,7 +135,7 @@ fn ratio_cycle_skips_to_the_next_strictly_larger_preset_and_wraps() {
 
     replace_profile(&mut spaces, vec![0.9]);
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, focus),
         SlotProfileEditOutcome::Applied
     );
     assert_ratio(
@@ -140,29 +147,30 @@ fn ratio_cycle_skips_to_the_next_strictly_larger_preset_and_wraps() {
 #[test]
 fn ratio_grow_and_shrink_step_the_focused_share_and_clamp() {
     let mut spaces = state(SpaceId(1));
-    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
-    let _ = spaces.focus_command(crate::FocusCommand::First, None);
+    let mut focus = FocusOwner::None;
+    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
+    let _ = focus_command(&mut spaces, crate::FocusCommand::First, &mut focus);
     replace_profile(&mut spaces, vec![0.5]);
 
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow, focus),
         SlotProfileEditOutcome::Applied
     );
     assert_ratio(spaces.current_view().unwrap().slot_profile().ratio(0), 0.55);
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink, focus),
         SlotProfileEditOutcome::Applied
     );
     assert_ratio(spaces.current_view().unwrap().slot_profile().ratio(0), 0.5);
 
     replace_profile(&mut spaces, vec![0.88]);
-    spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow);
+    spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow, focus);
     assert_ratio(
         spaces.current_view().unwrap().slot_profile().ratio(0),
         RATIO_SHARE_MAX,
     );
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow, focus),
         SlotProfileEditOutcome::Applied
     );
     assert_ratio(
@@ -171,13 +179,13 @@ fn ratio_grow_and_shrink_step_the_focused_share_and_clamp() {
     );
 
     replace_profile(&mut spaces, vec![0.12]);
-    spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink);
+    spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink, focus);
     assert_ratio(
         spaces.current_view().unwrap().slot_profile().ratio(0),
         RATIO_SHARE_MIN,
     );
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink, focus),
         SlotProfileEditOutcome::Applied
     );
     assert_ratio(
@@ -189,18 +197,20 @@ fn ratio_grow_and_shrink_step_the_focused_share_and_clamp() {
 #[test]
 fn ratio_steps_invert_for_the_last_window_in_the_chain() {
     let mut spaces = state(SpaceId(1));
+    let mut focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
-    let _ = spaces.focus_command(crate::FocusCommand::Last, None);
+    let _ = focus_command(&mut spaces, crate::FocusCommand::Last, &mut focus);
     replace_profile(&mut spaces, vec![0.5, 0.7]);
 
-    spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow);
+    spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow, focus);
     // Slot 1 ratio 0.7 -> focused share 0.3 -> 0.35 -> stored 0.65.
     assert_ratio(spaces.current_view().unwrap().slot_profile().ratio(1), 0.65);
 
-    spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink);
+    spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink, focus);
     // Shrinking the same share returns it to the original stored ratio.
     assert_ratio(spaces.current_view().unwrap().slot_profile().ratio(1), 0.7);
 }
@@ -208,34 +218,39 @@ fn ratio_steps_invert_for_the_last_window_in_the_chain() {
 #[test]
 fn ratio_shortcuts_are_no_ops_without_a_tiled_neighbour() {
     let mut empty = state(SpaceId(1));
+    let _focus = FocusOwner::None;
     assert_eq!(
-        empty.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+        empty.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, FocusOwner::None),
         SlotProfileEditOutcome::NoFocusedTilingWindow
     );
 
     let mut single = state(SpaceId(1));
-    single.reconcile_live_windows(&[live(1, true)], Rect::default());
+    let mut focus = FocusOwner::None;
+    single.reconcile_live_windows(&[live(1, true)], Rect::default(), focus);
+    focus = FocusOwner::Tiling(WindowId(1));
     let before = single.current_view().unwrap().slot_profile().clone();
     assert_eq!(
-        single.adjust_focused_layout_ratio(LayoutRatioAction::Grow),
+        single.adjust_focused_layout_ratio(LayoutRatioAction::Grow, focus),
         SlotProfileEditOutcome::NoRatioNeighbour
     );
     assert_eq!(single.current_view().unwrap().slot_profile(), &before);
 
     let mut floating = state(SpaceId(1));
-    floating.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
-    let _ = floating.toggle_floating(Rect::default());
-    assert!(floating.focus_owner().is_floating());
+    let mut focus = FocusOwner::None;
+    floating.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
+    focus = FocusOwner::Floating(WindowId(1));
+    assert!(focus.is_floating());
+
     let before = floating.current_view().unwrap().slot_profile().clone();
     assert_eq!(
-        floating.adjust_focused_layout_ratio(LayoutRatioAction::Shrink),
+        floating.adjust_focused_layout_ratio(LayoutRatioAction::Shrink, FocusOwner::None),
         SlotProfileEditOutcome::NoFocusedTilingWindow
     );
     assert_eq!(floating.current_view().unwrap().slot_profile(), &before);
 
     let mut no_space = KnownSpaces::new(LayoutConfig::default());
     assert_eq!(
-        no_space.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+        no_space.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, FocusOwner::None),
         SlotProfileEditOutcome::NoActiveSpace
     );
 }
@@ -243,13 +258,15 @@ fn ratio_shortcuts_are_no_ops_without_a_tiled_neighbour() {
 #[test]
 fn a_ratio_shortcut_invalidates_the_reset_undo_snapshot() {
     let mut spaces = state(SpaceId(1));
-    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+    let mut focus = FocusOwner::None;
+    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
+    focus = FocusOwner::Tiling(WindowId(1));
     assert_eq!(
         spaces.reset_current_slot_profile(),
         SlotProfileEditOutcome::Applied
     );
     assert_eq!(
-        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow),
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow, focus),
         SlotProfileEditOutcome::Applied
     );
     assert_eq!(

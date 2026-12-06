@@ -4,16 +4,18 @@ use crate::{FocusOwner, MaximizeLayer, Rect, SlotProfileEditOutcome, SpaceId, Wi
 #[test]
 fn reset_snapshots_the_complete_current_profile_and_undo_is_one_shot() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     let one = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
     spaces.set_slot_profile(SpaceId(1), one.clone());
 
     spaces.ensure_space(SpaceId(2));
     spaces.switch_space(SpaceId(2));
-    spaces.reconcile_live_windows(&[live(4, true), live(5, true)], Rect::default());
+    spaces.reconcile_live_windows(&[live(4, true), live(5, true)], Rect::default(), focus);
     let two = crate::SlotProfile::from_ratios(vec![0.7]).unwrap();
     spaces.set_slot_profile(SpaceId(2), two.clone());
     spaces.switch_space(SpaceId(1));
@@ -45,9 +47,11 @@ fn reset_snapshots_the_complete_current_profile_and_undo_is_one_shot() {
 #[test]
 fn reset_defaults_every_stored_slot_without_shrinking_the_profile() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     spaces.set_slot_profile(
         SpaceId(1),
@@ -72,9 +76,11 @@ fn reset_defaults_every_stored_slot_without_shrinking_the_profile() {
 #[test]
 fn successful_profile_edits_clear_undo_but_chain_edits_do_not() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     let original = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
     spaces.set_slot_profile(SpaceId(1), original.clone());
@@ -165,9 +171,11 @@ fn successful_profile_edits_clear_undo_but_chain_edits_do_not() {
 #[test]
 fn handle_edits_preserve_profile_entries_beyond_the_current_chain() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     spaces.set_slot_profile(
         SpaceId(1),
@@ -192,9 +200,11 @@ fn handle_edits_preserve_profile_entries_beyond_the_current_chain() {
 #[test]
 fn window_minimums_never_become_the_next_handle_drag_baseline() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     spaces.set_slot_profile(
         SpaceId(1),
@@ -223,9 +233,11 @@ fn window_minimums_never_become_the_next_handle_drag_baseline() {
 #[test]
 fn maximize_preserves_durable_layout_truth_and_records_proxy_targets() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     spaces.add_floating_window(WindowId(4));
     spaces.focus_floating_window(WindowId(4));
@@ -246,7 +258,10 @@ fn maximize_preserves_durable_layout_truth_and_records_proxy_targets() {
     assert_eq!(state.parked_return_frames, parked);
     assert!(spaces.is_maximizing());
     assert_eq!(spaces.maximize_target(), Some(WindowId(4)));
-    assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(4)));
+    assert_eq!(
+        spaces.focus_owner(Some(WindowId(4))),
+        FocusOwner::Floating(WindowId(4))
+    );
     let view = spaces.current_view().unwrap();
     assert_eq!(view.window_chain(), &chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
@@ -264,7 +279,8 @@ fn maximize_preserves_durable_layout_truth_and_records_proxy_targets() {
 #[test]
 fn maximize_can_be_stopped_in_a_named_space_without_switching_the_current_space() {
     let mut spaces = state(SpaceId(1));
-    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+    let focus = FocusOwner::None;
+    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
     let parked =
         std::collections::BTreeMap::from([(WindowId(2), Rect::new(40.0, 50.0, 400.0, 300.0))]);
     spaces
@@ -293,7 +309,8 @@ fn maximize_can_be_stopped_in_a_named_space_without_switching_the_current_space(
 #[test]
 fn maximize_spaces_reports_exactly_the_spaces_holding_transient_state() {
     let mut spaces = state(SpaceId(1));
-    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+    let focus = FocusOwner::None;
+    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
     spaces
         .start_maximize(
             WindowId(1),

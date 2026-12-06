@@ -88,9 +88,6 @@ impl KnownSpaces {
             return KnownSpaceSwitchOutcome::UnknownSpace;
         }
         self.current_space = Some(space);
-        if let Some(state) = self.current_state_mut() {
-            state.restore_focus_owner();
-        }
         KnownSpaceSwitchOutcome::Switched
     }
 

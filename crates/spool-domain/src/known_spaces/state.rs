@@ -1,22 +1,22 @@
 use super::types::{MaximizeExit, MaximizeLayer, MaximizeState};
 use crate::{
-    ContainerId, ContainerTree, FloatingLayer, FocusOwner, LayoutConfig, LayoutMemory, NodeId,
-    Rect, SlotProfile, WindowChain, WindowChainEntry, WindowId, spine_tree,
+    ContainerId, ContainerTree, FloatingLayer, FocusOwner, LayoutConfig, LayoutMemory, Rect,
+    SlotProfile, WindowChain, WindowChainEntry, WindowId, spine_tree,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One Known Space's complete engine state.
 ///
 /// The Window Chain and Slot Profile are the tiling truth. `FloatingLayer`,
-/// `FocusOwner`, `user_floating`, and `LayoutMemory` are the other durable
-/// per-Space facts. A Spine Tree is never stored here.
+/// `user_floating`, and `LayoutMemory` are the other durable per-Space facts.
+/// A Spine Tree is never stored here, and the Focus Owner is never stored at
+/// all: it is resolved on demand from the last `FocusChanged` event.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KnownSpaceState {
     pub(in crate::known_spaces) window_chain: WindowChain,
     pub(in crate::known_spaces) slot_profile: SlotProfile,
     pub(in crate::known_spaces) departure_slots: BTreeMap<WindowId, usize>,
     pub(in crate::known_spaces) floating_layer: FloatingLayer,
-    pub(in crate::known_spaces) focus_owner: FocusOwner,
     pub(in crate::known_spaces) user_floating: BTreeSet<WindowId>,
     pub(in crate::known_spaces) layout_memory: LayoutMemory,
     pub(in crate::known_spaces) maximize: Option<MaximizeState>,
@@ -29,25 +29,39 @@ impl KnownSpaceState {
             slot_profile,
             departure_slots: BTreeMap::new(),
             floating_layer: FloatingLayer::new(),
-            focus_owner: FocusOwner::None,
             user_floating: BTreeSet::new(),
             layout_memory: LayoutMemory::default(),
             maximize: None,
         }
     }
 
-    pub(in crate::known_spaces) fn is_focus_owner_valid(&self) -> bool {
-        match self.focus_owner {
-            FocusOwner::Tiling(window_id) => self.window_chain.contains(window_id),
-            FocusOwner::Floating(window_id) => self.floating_layer.contains(window_id),
-            FocusOwner::None => false,
+    /// Resolves one focus event against this Space.
+    ///
+    /// A window in the Window Chain is a Tiling Focus Owner, a window on the
+    /// Floating Layer is a Floating one, and anything else (an unmanaged
+    /// window, a window of another Space, or no event yet) falls back to the
+    /// Space's own entry point so continuous consumers always have a container
+    /// to draw. Commands never reach this: they resolve their source with a
+    /// live read and fail closed instead.
+    pub(in crate::known_spaces) fn focus_owner_for(
+        &self,
+        focus_event: Option<WindowId>,
+    ) -> FocusOwner {
+        match focus_event {
+            Some(window_id) if self.window_chain.contains(window_id) => {
+                FocusOwner::Tiling(window_id)
+            }
+            Some(window_id) if self.floating_layer.contains(window_id) => {
+                FocusOwner::Floating(window_id)
+            }
+            _ => self.entry_focus_owner(),
         }
     }
 
-    pub(in crate::known_spaces) fn resolved_focus_owner(&self) -> FocusOwner {
-        if self.is_focus_owner_valid() {
-            return self.focus_owner;
-        }
+    /// The Focus Owner a Space falls back to when the focus event names no
+    /// window of this Space: the first chain window, else the Floating Layer
+    /// entry point.
+    pub(in crate::known_spaces) fn entry_focus_owner(&self) -> FocusOwner {
         self.window_chain
             .window_ids()
             .first()
@@ -55,53 +69,6 @@ impl KnownSpaceState {
             .map(FocusOwner::Tiling)
             .or_else(|| self.floating_layer.entry_point().map(FocusOwner::Floating))
             .unwrap_or(FocusOwner::None)
-    }
-
-    pub(in crate::known_spaces) fn restore_focus_owner(&mut self) {
-        self.focus_owner = self.resolved_focus_owner();
-    }
-
-    pub(in crate::known_spaces) fn focus_tiling_window(&mut self, window_id: WindowId) {
-        if self.window_chain.contains(window_id) {
-            self.focus_owner = FocusOwner::Tiling(window_id);
-        }
-    }
-
-    pub(in crate::known_spaces) fn focus_first_tiling_or_clear(&mut self) {
-        self.focus_owner = self
-            .window_chain
-            .window_ids()
-            .first()
-            .copied()
-            .map(FocusOwner::Tiling)
-            .unwrap_or(FocusOwner::None);
-    }
-
-    pub(in crate::known_spaces) fn focus_first_tiling(&mut self) {
-        if let Some(window_id) = self.window_chain.window_ids().first().copied() {
-            self.focus_owner = FocusOwner::Tiling(window_id);
-        }
-    }
-
-    pub(in crate::known_spaces) fn focus_last_tiling(&mut self) {
-        if let Some(window_id) = self.window_chain.window_ids().last().copied() {
-            self.focus_owner = FocusOwner::Tiling(window_id);
-        }
-    }
-
-    pub(in crate::known_spaces) fn recover_floating_focus(&mut self) {
-        self.focus_owner = self
-            .floating_layer
-            .entry_point()
-            .map(FocusOwner::Floating)
-            .or_else(|| {
-                self.window_chain
-                    .window_ids()
-                    .first()
-                    .copied()
-                    .map(FocusOwner::Tiling)
-            })
-            .unwrap_or(FocusOwner::None);
     }
 
     pub(in crate::known_spaces) fn ensure_profile_for_chain(&mut self) {
@@ -113,16 +80,17 @@ impl KnownSpaceState {
         &mut self,
         window_id: WindowId,
         first_seen_seq: u64,
+        focus: FocusOwner,
     ) {
-        let _ = self.insert_tiling_window_with_restore(window_id, first_seen_seq);
+        let _ = self.insert_tiling_window_with_restore(window_id, first_seen_seq, focus);
     }
 
     pub(in crate::known_spaces) fn insert_tiling_window_with_restore(
         &mut self,
         window_id: WindowId,
         first_seen_seq: u64,
+        focus: FocusOwner,
     ) -> Option<usize> {
-        let focus_before_insert = self.focus_owner;
         let entry = WindowChainEntry {
             window_id,
             first_seen_seq,
@@ -130,21 +98,11 @@ impl KnownSpaceState {
         let restored_slot = if let Some(slot) = self.departure_slots.remove(&window_id) {
             Some(self.window_chain.insert_at(entry, slot))
         } else {
-            let focused = self.focus_owner.tiling_window_id();
-            self.window_chain.insert_after_focus(entry, focused);
+            self.window_chain
+                .insert_after_focus(entry, focus.tiling_window_id());
             None
         };
         self.ensure_profile_for_chain();
-        let maximizes_this_window = self
-            .maximize
-            .as_ref()
-            .is_some_and(|maximize| maximize.target == window_id);
-        if self.maximize.is_some() && !maximizes_this_window {
-            self.focus_owner = focus_before_insert;
-            self.restore_focus_owner();
-        } else {
-            self.focus_owner = FocusOwner::Tiling(window_id);
-        }
         restored_slot
     }
 
@@ -164,22 +122,6 @@ impl KnownSpaceState {
         self.departure_slots
             .insert(window_id, departure_slot.unwrap_or(index));
         self.layout_memory.forget(window_id);
-        if self.focus_owner == FocusOwner::Tiling(window_id) {
-            let replacement = self
-                .window_chain
-                .window_ids()
-                .get(index)
-                .copied()
-                .or_else(|| {
-                    index
-                        .checked_sub(1)
-                        .and_then(|previous| self.window_chain.window_ids().get(previous).copied())
-                });
-            self.focus_owner = replacement
-                .map(FocusOwner::Tiling)
-                .or_else(|| self.floating_layer.entry_point().map(FocusOwner::Floating))
-                .unwrap_or(FocusOwner::None);
-        }
     }
 
     /// Drops a window from all per-Space facts. Slot Profile ratios stay put.
@@ -217,9 +159,6 @@ impl KnownSpaceState {
             } else {
                 maximize.parked_return_frames.remove(&window_id);
             }
-        }
-        if self.focus_owner == FocusOwner::Floating(window_id) || !self.is_focus_owner_valid() {
-            self.restore_focus_owner();
         }
     }
 
@@ -275,10 +214,6 @@ impl KnownSpaceState {
             parked_return_frames,
             parked_return_states,
         };
-        self.focus_owner = match layer {
-            MaximizeLayer::Tiling => FocusOwner::Tiling(target),
-            MaximizeLayer::Floating => FocusOwner::Floating(target),
-        };
         self.maximize = Some(state.clone());
         Some(state)
     }
@@ -301,16 +236,25 @@ impl KnownSpaceState {
         spine_tree(&self.window_chain, &self.slot_profile, config.clone())
     }
 
-    pub(in crate::known_spaces) fn window_for_node(
+    /// The Spine Tree one pass over this Space sees: the same chain projection,
+    /// with the pass's Focus Owner carried as the Focused Container input.
+    ///
+    /// The tree is rebuilt per call and never stored, so the focus input lives
+    /// exactly as long as one pass instead of becoming a second focus record.
+    pub(in crate::known_spaces) fn spine_tree_with_focus(
         &self,
-        node_id: NodeId,
         config: &LayoutConfig,
-    ) -> Option<WindowId> {
-        let tree = self.spine_tree(config);
-        tree.find_node(node_id)?
-            .all_leaves()
-            .first()
-            .map(|(_, window_id)| *window_id)
+        focus: FocusOwner,
+    ) -> ContainerTree {
+        let mut tree = self.spine_tree(config);
+        let focused = focus
+            .tiling_window_id()
+            .and_then(|window_id| tree.find_leaf(window_id))
+            .map(|(node_id, _)| node_id);
+        if focused.is_some() {
+            tree.set_focused_node(focused);
+        }
+        tree
     }
 
     pub(in crate::known_spaces) fn container_window_ids(

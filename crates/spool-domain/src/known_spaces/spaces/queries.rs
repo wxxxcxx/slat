@@ -45,10 +45,14 @@ impl KnownSpaces {
             .any(|state| state.layout_memory.reanchor_parked_window(window_id, frame))
     }
 
-    pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
+    pub fn focus_owner_for_space(
+        &self,
+        space: SpaceId,
+        focus_event: Option<WindowId>,
+    ) -> FocusOwner {
         self.spaces
             .get(&space)
-            .map(KnownSpaceState::resolved_focus_owner)
+            .map(|state| state.focus_owner_for(focus_event))
             .unwrap_or(FocusOwner::None)
     }
 
@@ -109,15 +113,15 @@ impl KnownSpaces {
             .find_map(|(space, state)| state.contains_window(window_id).then_some(*space))
     }
 
-    pub fn focus_owner(&self) -> FocusOwner {
+    pub fn focus_owner(&self, focus_event: Option<WindowId>) -> FocusOwner {
         self.current_state()
-            .map(|state| state.focus_owner)
+            .map(|state| state.focus_owner_for(focus_event))
             .unwrap_or(FocusOwner::None)
     }
 
-    pub fn focused_window_id(&self) -> Option<WindowId> {
+    pub fn focused_window_id(&self, focus_event: Option<WindowId>) -> Option<WindowId> {
         self.current_view()
-            .and_then(|view| view.focused_window_id())
+            .and_then(|view| view.focused_window_id(focus_event))
     }
 
     pub fn maximize_for_space(&self, space: SpaceId) -> Option<&MaximizeState> {

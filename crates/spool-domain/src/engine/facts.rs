@@ -1,5 +1,5 @@
 use super::types::{EngineCommand, EngineCommandResult, MaximizeOutcome, PauseReason};
-use crate::{KnownSpaces, LiveWindow, LiveWindowReconcileOutcome, Rect, WindowId};
+use crate::{FocusOwner, KnownSpaces, LiveWindow, LiveWindowReconcileOutcome, Rect, WindowId};
 
 /// The engine's facts: the global tiling switch, the Stage Manager pause and
 /// the screen bounds commands use when they carry no geometry.
@@ -56,14 +56,17 @@ impl EngineFacts {
 
     /// Runs one user command against `spaces`.
     ///
-    /// Every per-Space read and write goes through a [`KnownSpaces`]
-    /// behavior operation. The only facts this method keeps for itself are the
-    /// engine-level ones: the global tiling switch and the screen bounds a
-    /// command carries no geometry for.
+    /// `focus` is the Focus Owner the caller resolved from a live system read
+    /// when the command started; commands never read a stored focus, because
+    /// the engine does not keep one. Every per-Space read and write goes
+    /// through a [`KnownSpaces`] behavior operation. The only facts this method
+    /// keeps for itself are the engine-level ones: the global tiling switch and
+    /// the screen bounds a command carries no geometry for.
     pub fn execute(
         &mut self,
         spaces: &mut KnownSpaces,
         command: EngineCommand,
+        focus: FocusOwner,
     ) -> EngineCommandResult {
         if let Some(reason) = self.pause_reason
             && !matches!(command, EngineCommand::Toggle | EngineCommand::Maximize)
@@ -84,24 +87,29 @@ impl EngineFacts {
                 }
             }
             EngineCommand::ToggleFloating => EngineCommandResult::ToggledFloating {
-                layer: spaces.toggle_floating(self.screen_bounds),
+                layer: spaces.toggle_floating(self.screen_bounds, focus),
             },
             EngineCommand::Focus {
                 command,
                 floating_entry,
             } => {
-                let changed = spaces
-                    .focus_command(command, floating_entry)
-                    .unwrap_or(false);
+                let outcome = spaces.focus_command(command, floating_entry, focus);
+                let owner = outcome.map(|outcome| outcome.owner).unwrap_or(focus);
+                let changed = outcome.is_some_and(|outcome| outcome.changed);
                 EngineCommandResult::Focused {
                     command,
-                    owner: spaces.focus_owner(),
-                    focused_window: spaces.focused_window_id(),
+                    owner,
+                    focused_window: match owner {
+                        FocusOwner::Tiling(window_id) | FocusOwner::Floating(window_id) => {
+                            Some(window_id)
+                        }
+                        FocusOwner::None => None,
+                    },
                     changed,
                 }
             }
             EngineCommand::Swap(direction) => EngineCommandResult::Swapped {
-                outcome: spaces.swap_focused(direction),
+                outcome: spaces.swap_focused(direction, focus),
             },
             EngineCommand::SwapContainers {
                 container_a,
@@ -113,7 +121,7 @@ impl EngineFacts {
                 outcome: spaces.insert_window(window_id, slot),
             },
             EngineCommand::InsertFocused(edge) => EngineCommandResult::Inserted {
-                outcome: spaces.insert_focused_at_edge(edge),
+                outcome: spaces.insert_focused_at_edge(edge, focus),
             },
             EngineCommand::SetSlotProfileRatio { slot, ratio } => {
                 EngineCommandResult::SlotProfileEdited {
@@ -121,7 +129,7 @@ impl EngineFacts {
                 }
             }
             EngineCommand::AdjustLayoutRatio(action) => EngineCommandResult::SlotProfileEdited {
-                outcome: spaces.adjust_focused_layout_ratio(action),
+                outcome: spaces.adjust_focused_layout_ratio(action, focus),
             },
             EngineCommand::ResetSlotProfile => EngineCommandResult::SlotProfileEdited {
                 outcome: spaces.reset_current_slot_profile(),
@@ -137,9 +145,10 @@ impl EngineFacts {
         spaces: &mut KnownSpaces,
         window_ids: &[WindowId],
         screen_bounds: Rect,
+        focus: FocusOwner,
     ) {
         self.screen_bounds = screen_bounds;
-        spaces.retile(window_ids, screen_bounds);
+        spaces.retile(window_ids, screen_bounds, focus);
     }
 
     pub fn insert_dwindle(
@@ -147,9 +156,10 @@ impl EngineFacts {
         spaces: &mut KnownSpaces,
         window_ids: &[WindowId],
         screen_bounds: Rect,
+        focus: FocusOwner,
     ) {
         self.screen_bounds = screen_bounds;
-        spaces.insert_dwindle(window_ids, screen_bounds);
+        spaces.insert_dwindle(window_ids, screen_bounds, focus);
     }
 
     pub fn reconcile_live_windows(
@@ -157,8 +167,9 @@ impl EngineFacts {
         spaces: &mut KnownSpaces,
         live_windows: &[LiveWindow],
         screen_bounds: Rect,
+        focus: FocusOwner,
     ) -> Vec<LiveWindowReconcileOutcome> {
         self.screen_bounds = screen_bounds;
-        spaces.reconcile_live_windows(live_windows, screen_bounds)
+        spaces.reconcile_live_windows(live_windows, screen_bounds, focus)
     }
 }

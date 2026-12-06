@@ -1,6 +1,27 @@
 use crate::{
-    KnownSpaces, LayoutConfig, LiveWindow, ProcessId, Rect, SpaceId, Window, WindowId, WindowLayer,
+    FocusCommand, FocusOwner, KnownSpaces, LayoutConfig, LiveWindow, ProcessId, Rect, SpaceId,
+    Window, WindowId, WindowLayer,
 };
+
+/// The window id the daemon's `FocusChanged` trace would name for this Focus
+/// Owner. Continuous consumers take the event and re-resolve it per Space.
+pub(super) fn event(focus: FocusOwner) -> Option<WindowId> {
+    focus
+        .tiling_window_id()
+        .or_else(|| focus.floating_window_id())
+}
+
+/// Runs one focus command against `focus` and updates it, standing in for the
+/// daemon that activates the window the command resolved.
+pub(super) fn focus_command(
+    spaces: &mut KnownSpaces,
+    command: FocusCommand,
+    focus: &mut FocusOwner,
+) -> Option<bool> {
+    let outcome = spaces.focus_command(command, None, *focus)?;
+    *focus = outcome.owner;
+    Some(outcome.changed)
+}
 
 pub(super) fn slot(value: usize) -> std::num::NonZeroUsize {
     std::num::NonZeroUsize::new(value).expect("test slots are 1-based")

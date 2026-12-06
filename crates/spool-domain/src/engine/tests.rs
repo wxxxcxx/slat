@@ -11,6 +11,7 @@ fn spaces() -> KnownSpaces {
     spaces.retile(
         &[WindowId(1), WindowId(2), WindowId(3)],
         Rect::new(0.0, 0.0, 1000.0, 800.0),
+        FocusOwner::None,
     );
     spaces
 }
@@ -21,13 +22,13 @@ fn toggle_is_one_unified_command_and_starts_enabled() {
     let mut spaces = spaces();
     assert!(facts.tiling_enabled());
     assert_eq!(
-        facts.execute(&mut spaces, EngineCommand::Toggle),
+        facts.execute(&mut spaces, EngineCommand::Toggle, FocusOwner::None),
         EngineCommandResult::Toggled {
             tiling_enabled: false
         }
     );
     assert_eq!(
-        facts.execute(&mut spaces, EngineCommand::Toggle),
+        facts.execute(&mut spaces, EngineCommand::Toggle, FocusOwner::None),
         EngineCommandResult::Toggled {
             tiling_enabled: true
         }
@@ -40,7 +41,7 @@ fn stage_manager_pauses_effective_tiling_without_changing_user_layout_facts() {
     let spaces = spaces();
     let window_ids = spaces.current_view().unwrap().window_ids();
     let profile = spaces.current_view().unwrap().slot_profile().clone();
-    let focus = spaces.focus_owner();
+    let focus = FocusOwner::Tiling(WindowId(3));
 
     assert!(facts.set_stage_manager_enabled(true));
     assert!(facts.tiling_enabled());
@@ -50,7 +51,7 @@ fn stage_manager_pauses_effective_tiling_without_changing_user_layout_facts() {
     let view = spaces.current_view().unwrap();
     assert_eq!(view.window_ids(), window_ids);
     assert_eq!(view.slot_profile(), &profile);
-    assert_eq!(spaces.focus_owner(), focus);
+    assert_eq!(spaces.focus_owner(focus.tiling_window_id()), focus);
 
     assert!(!facts.set_stage_manager_enabled(true));
     assert!(!facts.effective_tiling_enabled());
@@ -66,13 +67,17 @@ fn paused_engine_rejects_layout_commands_but_still_accepts_user_toggle() {
     facts.set_stage_manager_enabled(true);
 
     assert_eq!(
-        facts.execute(&mut spaces, EngineCommand::Swap(FocusDirection::Right)),
+        facts.execute(
+            &mut spaces,
+            EngineCommand::Swap(FocusDirection::Right),
+            FocusOwner::None
+        ),
         EngineCommandResult::Paused {
             reason: PauseReason::StageManager
         }
     );
     assert_eq!(
-        facts.execute(&mut spaces, EngineCommand::ToggleFloating),
+        facts.execute(&mut spaces, EngineCommand::ToggleFloating, FocusOwner::None),
         EngineCommandResult::Paused {
             reason: PauseReason::StageManager
         }
@@ -83,14 +88,15 @@ fn paused_engine_rejects_layout_commands_but_still_accepts_user_toggle() {
             EngineCommand::Focus {
                 command: FocusCommand::Right,
                 floating_entry: None,
-            }
+            },
+            FocusOwner::None,
         ),
         EngineCommandResult::Paused {
             reason: PauseReason::StageManager
         }
     );
     assert_eq!(
-        facts.execute(&mut spaces, EngineCommand::Toggle),
+        facts.execute(&mut spaces, EngineCommand::Toggle, FocusOwner::None),
         EngineCommandResult::Toggled {
             tiling_enabled: false
         }
@@ -111,17 +117,19 @@ fn window_chain_has_a_fixed_orientation_and_slot_profile() {
 }
 
 #[test]
-fn focus_is_stored_by_window_identity_and_directional_focus_stays_in_the_chain() {
+fn a_command_that_runs_without_focus_still_works_and_a_focus_command_returns_its_target() {
     let mut facts = crate::EngineFacts::new();
     let mut spaces = spaces();
-    spaces.set_focused_window(Some(WindowId(1)));
+    // Directional focus resolves from the Focus Owner the caller read
+    // live; the engine stores none, so the outcome names the target.
     assert!(matches!(
         facts.execute(
             &mut spaces,
             EngineCommand::Focus {
                 command: FocusCommand::Right,
                 floating_entry: None,
-            }
+            },
+            FocusOwner::Tiling(WindowId(1)),
         ),
         EngineCommandResult::Focused {
             owner: FocusOwner::Tiling(WindowId(2)),
@@ -135,7 +143,8 @@ fn focus_is_stored_by_window_identity_and_directional_focus_stays_in_the_chain()
             EngineCommand::Focus {
                 command: FocusCommand::Down,
                 floating_entry: None,
-            }
+            },
+            FocusOwner::Tiling(WindowId(2)),
         ),
         EngineCommandResult::Focused {
             owner: FocusOwner::Tiling(WindowId(3)),
@@ -143,16 +152,22 @@ fn focus_is_stored_by_window_identity_and_directional_focus_stays_in_the_chain()
             ..
         }
     ));
-    assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(3)));
+    assert_eq!(
+        spaces.focus_owner(Some(WindowId(1))),
+        FocusOwner::Tiling(WindowId(1))
+    );
 }
 
 #[test]
 fn toggling_floating_removes_the_window_from_the_chain_and_keeps_its_slot_profile() {
     let mut facts = crate::EngineFacts::new();
     let mut spaces = spaces();
-    spaces.set_focused_window(Some(WindowId(2)));
     assert!(matches!(
-        facts.execute(&mut spaces, EngineCommand::ToggleFloating),
+        facts.execute(
+            &mut spaces,
+            EngineCommand::ToggleFloating,
+            FocusOwner::Tiling(WindowId(2)),
+        ),
         EngineCommandResult::ToggledFloating {
             layer: Some(WindowClass::Floating)
         }
@@ -167,7 +182,6 @@ fn toggling_floating_removes_the_window_from_the_chain_and_keeps_its_slot_profil
         view.slot_profile().ratios(),
         &[crate::DEFAULT_SLOT_RATIO, crate::DEFAULT_SLOT_RATIO]
     );
-    assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(2)));
 }
 
 #[test]
@@ -177,7 +191,11 @@ fn switching_spaces_preserves_each_chain_and_profile() {
     spaces.set_slot_profile(SpaceId(1), profile.clone());
     spaces.ensure_space(SpaceId(2));
     spaces.switch_space(SpaceId(2));
-    spaces.retile(&[WindowId(8)], Rect::new(0.0, 0.0, 1000.0, 800.0));
+    spaces.retile(
+        &[WindowId(8)],
+        Rect::new(0.0, 0.0, 1000.0, 800.0),
+        FocusOwner::None,
+    );
     spaces.switch_space(SpaceId(1));
     let view = spaces.current_view().unwrap();
     assert_eq!(

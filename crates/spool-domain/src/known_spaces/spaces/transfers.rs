@@ -63,6 +63,7 @@ impl KnownSpaces {
         space: SpaceId,
         window_id: WindowId,
         _screen_bounds: Rect,
+        focus: FocusOwner,
     ) -> bool {
         let is_current = self.current_space == Some(space);
         let seq = self.assign_first_seen(window_id);
@@ -73,7 +74,7 @@ impl KnownSpaces {
             return true;
         }
         if !state.window_chain.contains(window_id) {
-            state.insert_tiling_window(window_id, seq);
+            state.insert_tiling_window(window_id, seq, focus);
             state.layout_memory.forget(window_id);
         }
         true
@@ -143,13 +144,12 @@ impl KnownSpaces {
             ContainerId::Tiling(_) => {
                 for window_id in &windows {
                     let seq = self.assign_first_seen(*window_id);
-                    staged_target.insert_tiling_window(*window_id, seq);
+                    staged_target.insert_tiling_window(*window_id, seq, FocusOwner::None);
                     staged_target.layout_memory.forget(*window_id);
                 }
             }
             ContainerId::Floating(window_id) => {
                 staged_target.floating_layer.add(window_id);
-                staged_target.focus_owner = FocusOwner::Floating(window_id);
             }
         }
         self.spaces.insert(source_space, staged_source);
