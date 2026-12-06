@@ -31,8 +31,9 @@ fn proxy_scenario() -> (
 /// real windows' offscreen parks write instantly.
 #[test]
 fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
-    let (scenario, _state, recording) = proxy_scenario();
+    let (scenario, state, recording) = proxy_scenario();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
     let mut host = host_with_scripted_config(
         scenario,
@@ -41,6 +42,7 @@ fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     // The startup pass evaluated both leaves into SnapshotProxy state: two
     // resident covers, two parked real windows, no flight yet.
     assert_eq!(
@@ -140,7 +142,7 @@ fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
 /// superseded target (ADR-0032 latest-wins, no rebound).
 #[test]
 fn resident_proxy_second_swap_mid_flight_retargets_to_the_new_proxy_rects() {
-    let (scenario, _state, recording) = proxy_scenario();
+    let (scenario, state, recording) = proxy_scenario();
     let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
     let mut host = host_with_scripted_config(
         scenario,
@@ -149,6 +151,7 @@ fn resident_proxy_second_swap_mid_flight_retargets_to_the_new_proxy_rects() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_state_focus(&state, Some(WindowId(1)));
     let swap = EngineCommand::Swap(FocusDirection::Right);
     assert!(matches!(
         host.execute(swap),
@@ -211,6 +214,7 @@ fn resident_proxy_second_swap_mid_flight_retargets_to_the_new_proxy_rects() {
 fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
     let (scenario, state, recording) = proxy_scenario();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
     let mut host = host_with_scripted_config(
         scenario,
@@ -219,6 +223,7 @@ fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     assert_eq!(
         recording.presented_windows().len(),
         2,
@@ -304,6 +309,7 @@ fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
 fn a_space_interrupt_leaves_resident_real_windows_parked() {
     let (scenario, state, recording) = proxy_scenario();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
     let mut host = host_with_scripted_config(
         scenario,
@@ -312,6 +318,7 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -390,7 +397,7 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
 /// window until an unrelated layout pass (review finding 4).
 #[test]
 fn resident_cover_completion_lifts_the_resize_parking_suppression() {
-    let (scenario, _state, recording) = proxy_scenario();
+    let (scenario, state, recording) = proxy_scenario();
     let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
     let mut host = host_with_scripted_config(
         scenario,
@@ -399,6 +406,7 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_state_focus(&state, Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -443,6 +451,7 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
 fn a_swap_flight_cancels_before_it_animates_and_flies_the_whole_target() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
     let mut standins =
@@ -454,6 +463,7 @@ fn a_swap_flight_cancels_before_it_animates_and_flies_the_whole_target() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_state_focus(&desktop_state, Some(WindowId(1)));
 
     let display = host.target_display().unwrap().visible_frame;
     let layouts = current_view(&host.spaces)

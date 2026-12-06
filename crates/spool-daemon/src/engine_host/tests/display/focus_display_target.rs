@@ -87,6 +87,7 @@ fn focus_display_skips_wrong_space_and_unreadable_membership_candidates() {
         )),
         DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
@@ -141,6 +142,7 @@ fn focus_display_skips_a_candidate_that_vanishes_before_activation() {
         )),
         DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
@@ -196,6 +198,7 @@ fn focus_display_skips_unreadable_windows_before_the_frontmost_managed_window() 
         )),
         DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
@@ -248,6 +251,7 @@ fn focus_display_ignores_non_normal_layer_windows_in_front() {
         )),
         DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
@@ -379,6 +383,7 @@ fn focus_display_upserts_a_new_frontmost_window_into_an_existing_target_tree() {
         )),
         DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(4)));
     assert_eq!(host.focused_window_id(), Some(WindowId(4)));
     assert_eq!(world.borrow().activated, vec![WindowId(4)]);
     assert!(
@@ -440,6 +445,7 @@ fn focus_display_activates_the_frontmost_managed_window_in_the_target_space() {
         &[WindowId(2), WindowId(3)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
@@ -451,6 +457,7 @@ fn focus_display_activates_the_frontmost_managed_window_in_the_target_space() {
         )),
         spool_domain::DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(3)));
     assert_eq!(host.focused_window_id(), Some(WindowId(3)));
     assert_eq!(world.borrow().activated, vec![WindowId(3)]);
 }

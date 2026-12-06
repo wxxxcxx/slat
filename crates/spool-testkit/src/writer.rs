@@ -164,7 +164,20 @@ impl WindowWriting for ScriptedWindowWriter {
     }
 
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        self.record(window_id, None, ScriptedWriteKind::Activate)
+        self.record(window_id, None, ScriptedWriteKind::Activate)?;
+        // Activation moves the system's focus on a real desktop, so the fake
+        // does the same: the live focus read names this window from now on.
+        if let Some(desktop) = &self.desktop {
+            let window = desktop
+                .state()
+                .borrow()
+                .windows
+                .iter()
+                .find(|live| live.id() == window_id)
+                .cloned();
+            desktop.state().borrow_mut().focused = window;
+        }
+        Ok(())
     }
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {

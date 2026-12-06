@@ -122,6 +122,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_state_focus(&desktop_state, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
 
@@ -318,6 +319,7 @@ pub(crate) fn release_world() -> ReleaseWorld {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
 

@@ -43,8 +43,24 @@ pub(crate) fn scripted_scenario(window_ids: &[u32]) -> ScriptedScenario {
 /// The engine stores no focus, so a scenario states what the system says: the
 /// `FocusChanged` event the daemon keeps, and the live read every command
 /// makes.
-pub(crate) fn scripted_focus(scenario: &ScriptedScenario, focused: Option<WindowId>) {
-    scenario.desktop.state().borrow_mut().focused = focused.map(|window| scripted_window(window.0));
+pub(crate) fn scripted_focus(desktop: &spool_testkit::ScriptedDesktop, focused: Option<WindowId>) {
+    scripted_state_focus(&desktop.state(), focused);
+}
+
+/// The same model for a scenario that already holds the state handle.
+pub(crate) fn scripted_state_focus(
+    state: &std::rc::Rc<std::cell::RefCell<spool_testkit::ScriptedDesktopState>>,
+    focused: Option<WindowId>,
+) {
+    let mut state = state.borrow_mut();
+    let window = focused.and_then(|window_id| {
+        state
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .cloned()
+    });
+    state.focused = window;
 }
 
 pub(crate) fn payload_window_ids(

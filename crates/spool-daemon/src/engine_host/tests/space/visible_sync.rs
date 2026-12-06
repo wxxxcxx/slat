@@ -12,6 +12,7 @@ use super::super::*;
 #[test]
 fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -23,6 +24,7 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let mut targets = BTreeMap::new();
     for index in 0..2 {
         let window_id = WindowId(index + 1);
@@ -230,6 +232,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
 #[test]
 fn a_space_change_reregisters_the_observed_applications() {
     let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
     let observer = scenario.observer.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());

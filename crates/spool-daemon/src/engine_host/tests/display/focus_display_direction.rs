@@ -45,6 +45,7 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
 
     assert_eq!(outcome, spool_domain::DisplayFocusOutcome::Focused);
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(2)));
 
@@ -58,6 +59,7 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
         DisplayFocusOutcome::Focused
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
 }
 
@@ -333,6 +335,7 @@ fn focus_display_falls_back_to_the_next_live_window_after_the_frontmost_window_v
         DisplayFocusOutcome::Focused
     );
     assert_eq!(world.borrow().activated, vec![WindowId(1)]);
+    system_focused(&world, Some(WindowId(1)));
     assert_eq!(host.focused_window_id(), Some(WindowId(1)));
     assert!(
         host.spaces

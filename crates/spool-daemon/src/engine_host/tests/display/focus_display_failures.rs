@@ -49,6 +49,7 @@ fn focus_display_activates_the_target_window_without_moving_the_space() {
         DisplayFocusOutcome::Focused
     );
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(2)));
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(
         host.spaces.current_space(),

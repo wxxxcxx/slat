@@ -67,6 +67,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
     let store = crate::profile_store::SlotProfileStore::at(&path);
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut host = host_with_scripted_store(scenario, store.clone());
     host.start();
@@ -194,6 +195,7 @@ fn scripted_desktop_keeps_slot_profiles_isolated_per_known_space() {
         .unwrap();
 
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let state = scenario.desktop.state();
     state.borrow_mut().window_spaces = std::collections::BTreeMap::from([
         (WindowId(1), vec![SpaceId(1)]),
@@ -276,6 +278,7 @@ fn scripted_desktop_restores_hidden_window_to_its_original_slot_and_activates_it
         payload_window_ids(&host, "1"),
         vec![WindowId(1), WindowId(2), WindowId(3)]
     );
+    scripted_focus(&desktop, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert!(
         writer.writes().borrow()[writes_before_restore..]
@@ -389,6 +392,7 @@ fn scripted_desktop_closing_middle_window_reshapes_successor_with_the_slot_profi
     let profile = spool_domain::SlotProfile::from_ratios(vec![0.3, 0.4]).unwrap();
     host.spaces.set_slot_profile(SpaceId(1), profile.clone());
     host.note_focus_event(Some(WindowId(2)));
+    scripted_focus(&desktop, Some(WindowId(2)));
 
     desktop
         .state()
@@ -402,6 +406,7 @@ fn scripted_desktop_closing_middle_window_reshapes_successor_with_the_slot_profi
         payload_window_ids(&host, "1"),
         vec![WindowId(1), WindowId(3)]
     );
+    scripted_focus(&desktop, Some(WindowId(3)));
     assert_eq!(host.focused_window_id(), Some(WindowId(3)));
     assert_eq!(
         host.spaces.current_view().unwrap().slot_profile(),
@@ -463,6 +468,7 @@ fn scripted_desktop_restores_a_window_to_its_original_slot_across_known_spaces()
         payload_window_ids(&host, "1"),
         vec![WindowId(1), WindowId(2), WindowId(3)]
     );
+    scripted_focus(&desktop, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert!(
         !host
@@ -504,6 +510,7 @@ fn scripted_desktop_appends_restored_window_when_its_old_slot_is_out_of_bounds()
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
     assert_eq!(payload_window_ids(&host, "1"), vec![WindowId(3)]);
+    scripted_focus(&desktop, Some(WindowId(3)));
     assert_eq!(host.focused_window_id(), Some(WindowId(3)));
     assert!(
         writer.writes().borrow()[writes_before_restore..]

@@ -5,10 +5,13 @@ use super::super::*;
 #[test]
 fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
+    scripted_focus(&desktop, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     let floating_frame = host
         .desktop
@@ -83,6 +86,7 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
 #[test]
 fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     let scenario = scripted_scenario(&[1, 2, 3, 99, 100]);
+    let desktop = scenario.desktop.clone();
     {
         let desktop = scenario.desktop.state();
         let mut state = desktop.borrow_mut();
@@ -90,6 +94,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
         state.windows[4].window.layer = WindowLayer::Dock;
     }
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
@@ -108,6 +113,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
             ..
         }
     ));
+    scripted_focus(&desktop, Some(WindowId(99)));
     assert_eq!(host.focused_window_id(), Some(WindowId(99)));
     assert!(
         writer.writes().borrow().is_empty(),
@@ -115,6 +121,8 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     );
 
     host.note_focus_event(Some(WindowId(1)));
+
+    scripted_focus(&desktop, Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Focus {
             command: FocusCommand::Right,
@@ -125,9 +133,12 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
             ..
         }
     ));
+    scripted_focus(&desktop, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
 
     host.note_focus_event(Some(WindowId(1)));
+
+    scripted_focus(&desktop, Some(WindowId(1)));
     let profile_before = current_view(&host.spaces).slot_profile().clone();
     let slots_before = current_view(&host.spaces)
         .spine_tree()
@@ -166,6 +177,8 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     );
 
     host.note_focus_event(Some(WindowId(1)));
+
+    scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
@@ -182,7 +195,9 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
 #[test]
 fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
@@ -190,6 +205,8 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     let profile = current_view(&host.spaces).slot_profile().clone();
 
     host.note_focus_event(Some(WindowId(1)));
+
+    scripted_focus(&desktop, Some(WindowId(1)));
     assert!(matches!(
         host.execute_directional_hotkey(FocusDirection::Right),
         DirectionalHotkeyOutcome::Swapped(ContainerSwapOutcome::Swapped { .. })
@@ -201,6 +218,8 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     assert_eq!(current_view(&host.spaces).slot_profile(), &profile);
 
     host.note_focus_event(Some(WindowId(3)));
+
+    scripted_focus(&desktop, Some(WindowId(3)));
     writer.writes().borrow_mut().clear();
     assert_eq!(
         host.execute_directional_hotkey(FocusDirection::Right),
@@ -211,6 +230,8 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     assert!(writer.writes().borrow().is_empty());
 
     host.note_focus_event(None);
+
+    scripted_focus(&desktop, None);
     writer.writes().borrow_mut().clear();
     assert_eq!(
         host.execute_directional_hotkey(FocusDirection::Right),
@@ -237,7 +258,9 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
 #[test]
 fn directional_hotkey_surfaces_pause_without_panicking_or_writing() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();

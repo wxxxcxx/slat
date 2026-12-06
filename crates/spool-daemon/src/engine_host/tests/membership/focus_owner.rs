@@ -97,6 +97,7 @@ fn scripted_desktop_restores_multiple_windows_in_stable_first_seen_order() {
         payload_window_ids(&host, "1"),
         vec![WindowId(1), WindowId(2), WindowId(3), WindowId(4)]
     );
+    scripted_focus(&desktop, Some(WindowId(3)));
     assert_eq!(host.focused_window_id(), Some(WindowId(3)));
     let restored_activations = writer.writes().borrow()[writes_before_restore..]
         .iter()

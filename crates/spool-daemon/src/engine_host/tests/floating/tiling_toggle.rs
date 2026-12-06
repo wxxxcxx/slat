@@ -8,6 +8,7 @@ use super::super::*;
 #[test]
 fn a_floating_removal_in_a_background_pass_defers_nothing() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
@@ -69,11 +70,14 @@ pub(crate) fn assert_chain_geometry_matches_slots(
 #[test]
 fn toggling_a_tiled_window_to_floating_reflows_the_chain() {
     let scenario = scripted_scenario(&[1, 2, 3, 4]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
     host.note_focus_event(Some(WindowId(2)));
+    scripted_focus(&desktop, Some(WindowId(2)));
     let floating_frame = host
         .desktop
         .live_window(WindowId(2))
@@ -112,10 +116,12 @@ fn toggling_a_tiled_window_to_floating_reflows_the_chain() {
 #[test]
 fn toggling_a_floating_window_back_to_tiling_restores_its_slot_or_appends() {
     let scenario = scripted_scenario(&[1, 2, 3, 4]);
+    let desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
     host.note_focus_event(Some(WindowId(3)));
+    scripted_focus(&desktop, Some(WindowId(3)));
 
     assert!(matches!(
         host.execute(EngineCommand::ToggleFloating),

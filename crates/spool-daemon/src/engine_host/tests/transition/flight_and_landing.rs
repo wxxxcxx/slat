@@ -33,6 +33,7 @@ pub(crate) fn seeded_flight_frames(desktop: &ScriptedDesktop) -> Vec<(Rect, Rect
 #[test]
 fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
@@ -44,6 +45,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     let from = desktop_state.borrow().windows[0].frame.unwrap();
@@ -137,6 +139,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
 #[test]
 fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -148,6 +151,7 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let from = desktop.state().borrow().windows[0].frame.unwrap();
     let to = Rect::new(
         from.origin.x.max(60.0) - 60.0,
@@ -227,6 +231,7 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
 #[test]
 fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -238,6 +243,7 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let from = desktop.state().borrow().windows[0].frame.unwrap();
     let to = Rect::new(
         from.origin.x.max(60.0) - 60.0,
@@ -318,6 +324,7 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
 #[test]
 fn a_display_change_resolves_transitions_on_the_display_that_left() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -329,6 +336,7 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let frames = seeded_flight_frames(&desktop);
     let mut targets = BTreeMap::new();
     for (index, (from, to)) in frames.iter().enumerate() {
@@ -405,6 +413,7 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
 #[test]
 fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -416,6 +425,7 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let frames = seeded_flight_frames(&desktop);
     for (index, (from, to)) in frames.iter().enumerate() {
         let window_id = WindowId(index as u32 + 1);
@@ -521,6 +531,7 @@ pub(crate) fn seed_two_flights(
 #[test]
 fn an_unobtainable_target_restores_the_pre_animation_frame() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -532,6 +543,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external
@@ -603,6 +615,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
 #[test]
 fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -614,6 +627,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external
@@ -705,6 +719,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
 #[test]
 fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -716,6 +731,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external
@@ -773,6 +789,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
 #[test]
 fn an_application_termination_mid_animation_drops_the_timelines_with_the_window() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
@@ -784,6 +801,7 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external

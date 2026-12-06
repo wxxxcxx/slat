@@ -10,6 +10,7 @@ use super::flight_and_landing::seed_two_flights;
 #[test]
 fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let mut standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let writer = scenario.writer.clone();
@@ -21,6 +22,7 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external
@@ -75,6 +77,7 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
 #[test]
 fn a_closed_transition_switch_writes_the_swap_instantly() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
@@ -87,6 +90,7 @@ fn a_closed_transition_switch_writes_the_swap_instantly() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     assert!(matches!(
@@ -120,6 +124,7 @@ fn a_closed_transition_switch_writes_the_swap_instantly() {
 #[test]
 fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
@@ -130,6 +135,7 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     // Settle the startup layout so only the insert's writes are observed.
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
@@ -195,6 +201,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
     let store = crate::profile_store::SlotProfileStore::at(&path);
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
@@ -206,6 +213,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
     let pre_ratio_frames: BTreeMap<_, _> = desktop_state
@@ -289,6 +297,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
 #[test]
 fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
@@ -299,6 +308,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     while !host.presentation.is_idle() {
         host.drain_transition_completions();
@@ -387,6 +397,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
 #[test]
 fn a_closed_transition_switch_writes_the_command_entries_instantly() {
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
@@ -400,6 +411,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
 
@@ -476,6 +488,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
 #[test]
 fn a_refused_restore_keeps_the_preexisting_proxy_cover() {
     let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
     let state = scenario.desktop.state();
     state.borrow_mut().limits.insert(
         WindowId(1),

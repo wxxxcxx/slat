@@ -11,7 +11,9 @@ use super::super::*;
 #[test]
 fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() {
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
@@ -21,6 +23,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     // Settle the startup layout before observing the drop.
     host.drain_transition_completions();
@@ -125,7 +128,9 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
 #[test]
 fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
     let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
@@ -136,6 +141,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
     writer.writes().borrow_mut().clear();
