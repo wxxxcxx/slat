@@ -144,8 +144,7 @@ fn legacy_top_level_spellings_are_rejected() {
 /// command, so a user can tell what needs a daemon before running it.
 #[test]
 fn top_level_help_groups_the_three_layers() {
-    use clap::CommandFactory as _;
-    let help = super::cli::Cli::command().render_long_help().to_string();
+    let help = super::commands::help_text();
     for expected in [
         "Usage: spool",
         "run",
@@ -158,8 +157,14 @@ fn top_level_help_groups_the_three_layers() {
     ] {
         assert!(help.contains(expected), "missing {expected} in:\n{help}");
     }
-    assert!(help.contains("Interact with the running daemon"), "{help}");
-    assert!(help.contains("Control the running daemon"), "{help}");
+    assert!(
+        help.contains("Daemon actions (need the running daemon)"),
+        "{help}"
+    );
+    assert!(
+        help.contains("Daemon control (need the running daemon)"),
+        "{help}"
+    );
 }
 
 /// `spool` with no arguments reaches `status` from the library; the parse tree

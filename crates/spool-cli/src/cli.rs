@@ -13,7 +13,7 @@ use clap::{Args, Parser, Subcommand};
 #[command(
     name = "spool",
     about = "Modern macOS Tiling Window Manager (Rust + i3wm)",
-    long_about = None,
+    long_about = TOP_LONG_ABOUT,
     disable_help_subcommand = true,
     disable_version_flag = true,
     arg_required_else_help = false,
@@ -27,6 +27,25 @@ pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<TopCommand>,
 }
+
+const TOP_LONG_ABOUT: &str = concat!(
+    "Modern macOS Tiling Window Manager (Rust + i3wm)\n\n",
+    "Native commands (work without a daemon by default):\n",
+    "  run, status, rescue, config, rules\n\n",
+    "Daemon actions (need the running daemon):\n",
+    "  spool action <command>\n\n",
+    "Daemon control (need the running daemon):\n",
+    "  spool daemon <quit|toggle>",
+);
+
+const ACTION_LONG_ABOUT: &str = concat!(
+    "Window, layout and rule actions against the running daemon.\n",
+    "Focus, swap, tree, space, display, floating, move, resize, layout,\n",
+    "reconcile, toggleFloating, rules explain|undo, rpc.",
+);
+
+const DAEMON_LONG_ABOUT: &str =
+    "Daemon lifecycle and control: `quit` terminates it, `toggle` pauses or resumes tiling.";
 
 /// What `spool version` and `spool -v` print, kept identical to the pre-clap output.
 pub(crate) const VERSION_LINE: &str = concat!(
@@ -59,11 +78,13 @@ pub(crate) enum TopCommand {
         command: RulesCommand,
     },
     /// Interact with the running daemon: window, layout and rule actions
+    #[command(long_about = ACTION_LONG_ABOUT)]
     Action {
         #[command(subcommand)]
         command: ActionCommand,
     },
     /// Control the running daemon: lifecycle and toggles
+    #[command(long_about = DAEMON_LONG_ABOUT)]
     Daemon {
         #[command(subcommand)]
         command: DaemonCommand,

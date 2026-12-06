@@ -1,5 +1,5 @@
 use crate::cli::StatusArgs;
-use crate::rpc_helpers::{daemon_unreachable, request, socket_path};
+use crate::rpc_helpers::{request, socket_path};
 use crate::status::{self, DaemonStatus, collect_local, daemon_from_response, render_status};
 use spool_ipc::{RPCMethod, RpcClient};
 use spool_platform::SystemDesktop;
@@ -13,13 +13,13 @@ pub(crate) fn status(StatusArgs { windows, json }: StatusArgs) -> i32 {
     // standalone command's output, and it must stay a read-only view of cached
     // facts, so it never asks the daemon for the status payload or reads AX.
     if windows && !json {
-        return match fetch_dump_snapshot(&client, &socket) {
+        return match fetch_dump_snapshot(&client) {
             Ok(snapshot) => {
                 print!("{}", status::render_windows(&snapshot));
                 0
             }
             Err(error) => {
-                println!("{error}");
+                println!("❌ {error}");
                 1
             }
         };
@@ -42,13 +42,13 @@ pub(crate) fn status(StatusArgs { windows, json }: StatusArgs) -> i32 {
     };
 
     let windows = if windows {
-        match fetch_dump_snapshot(&client, &socket) {
+        match fetch_dump_snapshot(&client) {
             Ok(snapshot) => Some(snapshot),
             Err(error) => {
                 if json {
                     print_status_error_json(daemon_payload, &daemon, &error);
                 } else {
-                    println!("{error}");
+                    println!("❌ {error}");
                 }
                 return 1;
             }
@@ -60,8 +60,8 @@ pub(crate) fn status(StatusArgs { windows, json }: StatusArgs) -> i32 {
     if json {
         return match status::render_status_json(daemon_payload, &daemon, windows.as_ref()) {
             Ok(payload) => match serde_json::to_string_pretty(&payload) {
-                Ok(json) => {
-                    println!("{json}");
+                Ok(rendered) => {
+                    println!("{rendered}");
                     0
                 }
                 Err(error) => {
@@ -85,16 +85,14 @@ pub(crate) fn status(StatusArgs { windows, json }: StatusArgs) -> i32 {
     0
 }
 
-/// The `dump` RPC stays for probes and real-machine regression even though the
-/// CLI no longer exposes a `dump` subcommand. It reads only cached daemon
-/// facts: this helper must never fall back to a live AX read or a reconcile.
-fn fetch_dump_snapshot(
-    client: &RpcClient,
-    socket: &std::path::Path,
-) -> Result<spool_ipc::DumpSnapshot, String> {
+/// `status` is a native command, so its offline wording is part of its stable
+/// output and does not use the `action`/`daemon` shared diagnostic.
+fn fetch_dump_snapshot(client: &RpcClient) -> Result<spool_ipc::DumpSnapshot, String> {
+    const UNREACHABLE: &str =
+        "Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?";
     let response = client
         .call(request(RPCMethod::Dump), Duration::from_secs(3))
-        .map_err(|_| daemon_unreachable(socket))?;
+        .map_err(|_| UNREACHABLE.to_string())?;
     if !response.success {
         return Err(format!(
             "Failed: {}",

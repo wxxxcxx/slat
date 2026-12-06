@@ -13,6 +13,8 @@ pub(crate) use dispatch::dispatch;
 #[cfg(test)]
 pub(crate) use daemon::{quit_exit_code, quit_message};
 #[cfg(test)]
+pub(crate) use help::help_text;
+#[cfg(test)]
 pub(crate) use layout::parse_profile_ratio;
 #[cfg(test)]
 pub(crate) use rescue::{RescueCommand, RescueOutput, execute_rescue};

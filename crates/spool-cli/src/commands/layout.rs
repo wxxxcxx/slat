@@ -1,6 +1,6 @@
 use crate::cli::{LayoutCommand, LayoutDirectionArgs, ProfileCommand, ProfileSetArgs};
-use crate::rpc_helpers::{daemon_unreachable, request, socket_path};
-use spool_ipc::{RPCMethod, RpcClient};
+use crate::rpc_helpers::{call_daemon, failed_line, request};
+use spool_ipc::RPCMethod;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ pub(crate) fn layout(command: LayoutCommand) -> i32 {
             let Some(direction) = spool_domain::FocusCommand::parse(&direction)
                 .and_then(spool_domain::FocusCommand::direction)
             else {
-                println!("{LAYOUT_USAGE}");
+                eprintln!("{LAYOUT_USAGE}");
                 return 1;
             };
             request.params = Some(HashMap::from([
@@ -69,20 +69,11 @@ pub(crate) fn layout(command: LayoutCommand) -> i32 {
             "undoReset"
         }
     };
-    let socket = socket_path();
-    let client = RpcClient::new(&socket);
-    let response = match client.call(request, Duration::from_secs(3)) {
-        Ok(response) => response,
-        Err(_) => {
-            println!("{}", daemon_unreachable(&socket));
-            return 1;
-        }
+    let Ok(response) = call_daemon(request, Duration::from_secs(3)) else {
+        return 1;
     };
     if !response.success {
-        println!(
-            "❌ Failed: {}",
-            response.error.unwrap_or_else(|| "Unknown error".into())
-        );
+        failed_line(&response);
         return 1;
     }
 

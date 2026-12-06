@@ -1,54 +1,41 @@
 use crate::cli::RpcArgs;
-use crate::rpc_helpers::{daemon_unreachable, request, socket_path, swift_style_io_error};
-use spool_ipc::{RPCMethod, RPCRequest, RpcClient};
+use crate::rpc_helpers::{call_daemon, failed_line, request};
+use spool_ipc::{RPCMethod, RPCRequest};
 use std::collections::HashMap;
 use std::time::Duration;
 
 pub(super) fn toggle() -> i32 {
-    let socket = socket_path();
-    let client = RpcClient::new(&socket);
-    let response = match client.call(request(RPCMethod::Toggle), Duration::from_secs(3)) {
-        Ok(response) => response,
-        Err(_) => {
-            println!("{}", daemon_unreachable(&socket));
-            return 1;
-        }
+    let Ok(response) = call_daemon(request(RPCMethod::Toggle), Duration::from_secs(3)) else {
+        return 1;
     };
-    if response.success {
-        let enabled = response
-            .data
-            .as_ref()
-            .and_then(|data| data.get("tiling"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        println!(
-            "✅ Tiling state toggled: {}",
-            if enabled { "Enabled" } else { "Paused" }
-        );
-        0
-    } else {
-        println!(
-            "❌ Failed: {}",
-            response.error.unwrap_or_else(|| "Unknown error".into())
-        );
-        1
+    if !response.success {
+        failed_line(&response);
+        return 1;
     }
+    let enabled = response
+        .data
+        .as_ref()
+        .and_then(|data| data.get("tiling"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    println!(
+        "✅ Tiling state toggled: {}",
+        if enabled { "Enabled" } else { "Paused" }
+    );
+    0
 }
 
 pub(super) fn reconcile() -> i32 {
-    let socket = socket_path();
-    let client = RpcClient::new(&socket);
-    let response = match client.call(request(RPCMethod::Reconcile), Duration::from_secs(3)) {
-        Ok(response) => response,
-        Err(_) => {
-            println!("{}", daemon_unreachable(&socket));
-            return 1;
-        }
+    let Ok(response) = call_daemon(request(RPCMethod::Reconcile), Duration::from_secs(3)) else {
+        return 1;
     };
     if !response.success {
         println!(
             "❌ {}",
-            response.error.unwrap_or_else(|| "Unknown error".into())
+            response
+                .error
+                .clone()
+                .unwrap_or_else(|| "Unknown error".into())
         );
         return 1;
     }
@@ -87,41 +74,27 @@ pub(super) fn rpc(RpcArgs { method, params }: RpcArgs) -> i32 {
         params: None,
     };
     request.params = (!values.is_empty()).then_some(values);
-    let socket = socket_path();
-    match RpcClient::new(&socket).call(request, Duration::from_secs(3)) {
-        Ok(response) => match serde_json::to_string(&response) {
-            Ok(json) => {
-                println!("{json}");
-                0
-            }
-            Err(error) => {
-                println!("❌ RPC call failed: {error}");
-                1
-            }
-        },
+    let Ok(response) = call_daemon(request, Duration::from_secs(3)) else {
+        return 1;
+    };
+    match serde_json::to_string(&response) {
+        Ok(json) => {
+            println!("{json}");
+            0
+        }
         Err(error) => {
-            println!("{}", daemon_unreachable(&socket));
-            println!("❌ RPC call failed: {}", swift_style_io_error(&error));
+            println!("❌ RPC call failed: {error}");
             1
         }
     }
 }
 
 pub(super) fn quit() -> i32 {
-    let socket = socket_path();
-    let client = RpcClient::new(&socket);
-    let response = match client.call(request(RPCMethod::Quit), Duration::from_secs(30)) {
-        Ok(response) => response,
-        Err(_) => {
-            println!("{}", daemon_unreachable(&socket));
-            return 1;
-        }
+    let Ok(response) = call_daemon(request(RPCMethod::Quit), Duration::from_secs(30)) else {
+        return 1;
     };
     if !response.success {
-        println!(
-            "❌ Failed: {}",
-            response.error.unwrap_or_else(|| "Unknown error".into())
-        );
+        failed_line(&response);
         return 1;
     }
     let unrestored = response

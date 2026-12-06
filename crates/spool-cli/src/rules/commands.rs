@@ -2,9 +2,9 @@
 //! queries. `spool rules list` lives in this module too but needs no daemon.
 
 use super::render::{render_explain, render_rules, render_undo};
-use crate::rpc_helpers::daemon_unreachable;
+use crate::rpc_helpers::{call_daemon_at, failed_line};
 use spool_config::{discover_user, load_startup_document, report_discovery};
-use spool_ipc::{RPCMethod, RpcClient, RuleExplainReport, RuleUndoReport};
+use spool_ipc::{RPCMethod, RuleExplainReport, RuleUndoReport};
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
@@ -49,18 +49,11 @@ pub(crate) fn explain_with_socket(raw_window: &str, socket: &Path) -> i32 {
         "windowId".to_owned(),
         window_id.to_string(),
     )]));
-    let response = match RpcClient::new(socket).call(request, Duration::from_secs(3)) {
-        Ok(response) => response,
-        Err(_) => {
-            println!("{}", daemon_unreachable(socket));
-            return 1;
-        }
+    let Ok(response) = call_daemon_at(socket, request, Duration::from_secs(3)) else {
+        return 1;
     };
     if !response.success {
-        println!(
-            "❌ Failed: {}",
-            response.error.unwrap_or_else(|| "Unknown error".into())
-        );
+        failed_line(&response);
         return 1;
     }
     let report: RuleExplainReport = match serde_json::from_value(response.data.unwrap_or_default())
@@ -89,18 +82,11 @@ pub(crate) fn undo_with_socket(raw_window: &str, socket: &Path) -> i32 {
         "windowId".to_owned(),
         window_id.to_string(),
     )]));
-    let response = match RpcClient::new(socket).call(request, Duration::from_secs(30)) {
-        Ok(response) => response,
-        Err(_) => {
-            println!("{}", daemon_unreachable(socket));
-            return 1;
-        }
+    let Ok(response) = call_daemon_at(socket, request, Duration::from_secs(30)) else {
+        return 1;
     };
     if !response.success {
-        println!(
-            "❌ Failed: {}",
-            response.error.unwrap_or_else(|| "Unknown error".into())
-        );
+        failed_line(&response);
         return 1;
     }
     let report: RuleUndoReport = match serde_json::from_value(response.data.unwrap_or_default()) {

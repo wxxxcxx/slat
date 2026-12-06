@@ -11,6 +11,41 @@ pub(crate) fn daemon_unreachable(socket: &Path) -> String {
     )
 }
 
+/// The one invocation shell for every `action`/`daemon` command: it calls the
+/// daemon and, when the call fails, prints the shared diagnostic on stderr and
+/// yields exit 1. The diagnostic goes to stderr because it is a failure, while
+/// clap routes usage errors there too.
+pub(crate) fn call_daemon(
+    request: RPCRequest,
+    timeout: Duration,
+) -> Result<spool_ipc::RPCResponse, i32> {
+    call_daemon_at(&socket_path(), request, timeout)
+}
+
+/// The same shell for a caller that resolved its own socket path (rule actions
+/// take the socket as a parameter so their unit tests can bind one).
+pub(crate) fn call_daemon_at(
+    socket: &Path,
+    request: RPCRequest,
+    timeout: Duration,
+) -> Result<spool_ipc::RPCResponse, i32> {
+    RpcClient::new(socket).call(request, timeout).map_err(|_| {
+        eprintln!("{}", daemon_unreachable(socket));
+        1
+    })
+}
+
+/// What every command prints when the daemon answered but refused the work.
+pub(crate) fn failed_line(response: &spool_ipc::RPCResponse) {
+    println!(
+        "❌ Failed: {}",
+        response
+            .error
+            .clone()
+            .unwrap_or_else(|| "Unknown error".into())
+    );
+}
+
 pub(crate) fn call_outcome(
     method: RPCMethod,
     params: std::collections::HashMap<String, String>,
@@ -19,19 +54,11 @@ pub(crate) fn call_outcome(
 ) -> i32 {
     let mut request = request(method);
     request.params = Some(params);
-    let socket = socket_path();
-    let response = match RpcClient::new(&socket).call(request, Duration::from_secs(5)) {
-        Ok(response) => response,
-        Err(_) => {
-            println!("{}", daemon_unreachable(&socket));
-            return 1;
-        }
+    let Ok(response) = call_daemon(request, Duration::from_secs(5)) else {
+        return 1;
     };
     if !response.success {
-        println!(
-            "❌ Failed: {}",
-            response.error.unwrap_or_else(|| "Unknown error".into())
-        );
+        failed_line(&response);
         return 1;
     }
     let outcome = response
@@ -58,18 +85,6 @@ pub(crate) fn call_outcome(
             1
         }
     }
-}
-
-pub(crate) fn swift_style_io_error(error: &std::io::Error) -> String {
-    let Some(code) = error.raw_os_error() else {
-        return error.to_string();
-    };
-    let rendered = error.to_string();
-    let message = rendered
-        .split(" (os error ")
-        .next()
-        .unwrap_or("Unknown error");
-    format!("Error Domain=NSPOSIXErrorDomain Code={code} \"{message}\"")
 }
 
 pub(crate) fn request(method: RPCMethod) -> RPCRequest {
