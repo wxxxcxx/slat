@@ -18,10 +18,10 @@
 
 1. **配置面**：`focusRing` 新增
    - `strokeWidth`（pt，默认 **3.0**，替代写死的 2）
-   - `outset`（pt，默认 8.0）
-   - `glowRadius`（pt，默认 12.0）
-   - `glowOpacity`（0..=1，默认 0.55）
-   - `pulseCount`（整数，默认 **2**；`0` = 不闪，只淡出）
+   - `outset`（pt，默认 **3.0**——遵循 Item #156 验收过的「贴窗短柔光」观感）
+   - `glowRadius`（pt，默认 **6.0**）
+   - `glowOpacity`（0..=1，默认 **0.35**）
+   - `pulseCount`（整数，默认 **2**，范围 **0..=8**；`0` = 不闪，只淡出）
    - `durationMs` 默认由 380 改为 **900**（更久）
    既有的 `enabled` / `color` 不变；旧配置（只写这三项）行为按上面的默认值生效。
 2. **动画**：一条组合动画，序列是「满强度 → 脉冲 N 次（每次降到 `pulse_trough` 约 0.35 再回满）→ 淡出到 0」；总时长 = `durationMs`；脉冲与淡出按比例分配（例如脉冲占总时长 60%、淡出占 40%，常量进 domain）。`pulseCount = 0` 时退化为今天的单段淡出。
@@ -30,8 +30,8 @@
 
 ## 验收标准
 
-- [ ] 配置新增五项并出现在 `default.toml` 注释与 `config effective`；类型/值错误仍报错（`strokeWidth >= 0`、`glowOpacity` 0..=1、`pulseCount >= 0`）
-- [ ] 默认值：`strokeWidth 3.0`、`outset 8.0`、`glowRadius 12.0`、`glowOpacity 0.55`、`pulseCount 2`、`durationMs 900`
+- [ ] 配置新增五项并出现在 `default.toml` 注释与 `config effective`；类型/值错误仍报错（`strokeWidth >= 0`、`glowOpacity` 0..=1、`pulseCount` 0..=8）
+- [ ] 默认值：`strokeWidth 3.0`、`outset 3.0`、`glowRadius 6.0`、`glowOpacity 0.35`、`pulseCount 2`、`durationMs 900`（`outset`/`glow` 三值沿用 Item #156 验收过的观感，只把粗细与时长按要求调；全部可配）
 - [ ] 旧配置（只写 `enabled/color/durationMs`）解析与行为正确
 - [ ] 动画：`pulseCount = 2` 时 opacity 关键帧序列为「1 → 谷 → 1 → 谷 → 1 → 0」，`pulseCount = 0` 时为「1 → 0」；总时长等于 `durationMs`；首帧仍不跳（沿用票 06 的 `fillMode` 写法）
 - [ ] 测试：配置映射（五参数 × 默认/显式）、脉冲关键帧生成（count 0/1/2）、描边宽度影响路径几何（`rounded_path` 的内缩量随 `strokeWidth` 变化）
