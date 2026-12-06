@@ -1,0 +1,55 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/focus-truth-monocle/issues/09-e2e-focus-fixture.md",
+  "outcome": "PASS",
+  "runtime_commit": "e4b78ca75829083c0e1dd13cc52929008d2ebc8c",
+  "note": "Item #150 ticket 09: ./scripts/test-e2e was exit 1 because the e2e fixtures had no focus fact of their own. Two holes, both inside debug + SPOOL_E2E_FOCUS_TREE / SPOOL_E2E_FLOATING_TREE: (1) status asked the real desktop, so focusedWindowID named a real window; the engine now holds a debug-only Option<Option<WindowId>> fixture answer, the seeds install the focus they put in the tree (chain head / floating recency head), every focus command and toggle_rule_ignored_window report the target they activated, and live_focused_window_id() answers from the fixture when it exists and reads desktop.focused_window_now() otherwise. status semantics are untouched: still one live read, still null on failure, no remembered fallback. (2) the window-liveness poll asked the real WindowServer about the fixture's fake windows and evicted the whole tree ~100 ms after startup, so focus refused with 'the focused window is not managed'; an installed fixture answer now marks the desktop as fixture-owned and the poll is skipped. Release builds carry none of it: every added item is #[cfg(debug_assertions)] or #[cfg(all(test, debug_assertions))], and `cargo build --release -p spool-daemon --lib` fails with the same 7 pre-existing errors (e2e_drag_gate_debug_producer, seed_* not found) before and after this commit, none naming a symbol added here.",
+  "commands": [
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "795 passed, 2 suites; +3 new: tests/focus/e2e_live_focus.rs (fixture answer replaces the real live read, zero real reads, fixture may report no focus, a focus command updates the answer it resolved from) and tests/liveness.rs a_fixture_desktop_is_never_judged_by_the_window_server (control evicts without the fixture, fixture keeps the window)"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "1888 passed across 23 suites"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "exit 0"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "exit 0 (was exit 1 at scripts/test-e2e.py:1623, then at 1644 focus-0 'focusedWindow: none', then at 1877 floating focusedWindowID != 102); rust_focus_uds_round_trip and rust_floating_uds_round_trip both green, no test-e2e.py assertion changed"
+    },
+    {
+      "command": "cargo fmt --all",
+      "status": "PASS",
+      "detail": "no diff after formatting"
+    },
+    {
+      "command": "cargo clippy -p spool-daemon --all-targets",
+      "status": "PASS",
+      "detail": "no deny-level findings; advisory shadow_unrelated / too_many_lines only, none in the added lines"
+    }
+  ],
+  "test_counts": {
+    "spool-daemon_tests": 795,
+    "workspace_tests": 1888,
+    "workspace_suites": 23
+  },
+  "real_machine_items": {
+    "status": "not-required",
+    "items": [
+      "The commit is debug-build + SPOOL_E2E_* only; the production focus path is unchanged, so no real-machine case is owed. RM-FOCUS-002 asserts the production daemon focusedWindowID against real AX focus, which this commit does not touch."
+    ]
+  },
+  "review": {
+    "report": "/tmp/handoff-150-t9.md",
+    "hard_violations_open": 0,
+    "spec_p1_open": 0
+  }
+}
