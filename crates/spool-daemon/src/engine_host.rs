@@ -30,6 +30,7 @@ mod status;
 #[cfg(test)]
 mod tests;
 mod transition;
+mod tween_settle;
 mod writers;
 
 use appeared::{

@@ -1,10 +1,11 @@
 use super::super::containment::evaluate_window_state_with_frame;
-use super::super::effect::{LayoutEffect, diff_fields};
+use super::super::effect::{LayoutEffect, classify_settle_write_axes, diff_fields};
 use super::super::reconcile::{LayoutMemory, MismatchProgress, emit_window_error, in_place};
 use super::super::report::LayoutWindowReason;
 use super::super::transitions::FrameTransition;
 use crate::{
     ContainerTree, DiagnosticsReporting, LayoutConfig, Rect, WindowId, WindowLimits, WindowReading,
+    WriteAxes,
 };
 use std::collections::HashMap;
 use std::time::Instant;
@@ -25,6 +26,11 @@ pub enum SettledDiffAction {
         /// Present when the write retries a frame mismatch the memory has
         /// already counted: the landing reports the retry context first.
         mismatch_retry: Option<MismatchRetryContext>,
+        /// The axes the write sends. Only a tween settle check narrows it
+        /// (ADR-0044 Amendment 6): the compositor frame disagreed with the
+        /// target on some axes, so only those are rewritten. Every other
+        /// write is whole-frame.
+        axes: WriteAxes,
     },
     /// The live frame already matches the target: no write this pass. The
     /// stand-in settle (prepare + finish) still runs while Layout Memory has
@@ -229,10 +235,19 @@ pub fn preview_settled_layout(
         // itself in `prepare_effect`. An unchanged effect settles exactly as
         // before.
         let changed_park = effect.parks_real_window() && !already_applied;
-        let (in_place_now, readback) = match compositor_frame {
-            Some(frame) if !in_place(effect, Some(frame)) => (false, Some(frame)),
-            _ if changed_park => (false, live.frame),
-            _ => (in_place(effect, live.frame), live.frame),
+        // A compositor frame that disagreed with the target is the settle
+        // check's evidence (ADR-0044 Amendment 6): the write that follows may
+        // narrow to the axes it found off. Every other write — an unreadable
+        // compositor frame (ADR-0032), or the snapshot's own disagreement —
+        // stays whole-frame.
+        let (in_place_now, readback, settle_axes) = match compositor_frame {
+            Some(frame) if !in_place(effect, Some(frame)) => (
+                false,
+                Some(frame),
+                classify_settle_write_axes(effect.frame(), frame),
+            ),
+            _ if changed_park => (false, live.frame, None),
+            _ => (in_place(effect, live.frame), live.frame, None),
         };
 
         if in_place_now {
@@ -301,6 +316,7 @@ pub fn preview_settled_layout(
                 title: live.title.clone(),
                 reason,
                 mismatch_retry,
+                axes: settle_axes.unwrap_or(WriteAxes::Full),
             },
         ));
     }

@@ -53,6 +53,12 @@ where
         // WindowServer read, never on the AX snapshot generation the
         // reconcile below is gated on.
         self.advance_pending_animated_size_stages(now);
+        // A tween exemption that outlived its deadline asks this tick for one
+        // settle check (Item #145 ticket 3, ADR-0044 Amendment 6): the mark
+        // below runs the settled pass, which judges the WindowServer frame and
+        // rewrites only the axes that missed. Marking after the scan and
+        // before `take_for_tick` is what makes the check land in this tick.
+        self.expire_tween_exemptions(now);
         // A hover reveal waits only on its window's capability read, never on
         // the AX snapshot generation the reconcile pass is gated on. Take that
         // read here, before the gate, so pointing at a stand-in reveals its

@@ -136,6 +136,7 @@ fn the_animated_write_effect_sends_the_classified_axes() {
         title: None,
         kind,
         from,
+        axes: crate::WriteAxes::Full,
     };
 
     crate::layout::effect::write_effect(

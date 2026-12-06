@@ -75,6 +75,7 @@ fn settled_landing_entry(
             title,
             reason,
             mismatch_retry,
+            axes,
         } => {
             let mismatch = mismatch_retry.map(
                 |MismatchRetryContext {
@@ -109,7 +110,11 @@ fn settled_landing_entry(
                     running,
                     skipped_report: false,
                 },
-                PresentationDecision::Write => Landing::Write(Commit { reason, mismatch }),
+                PresentationDecision::Write => Landing::Write(Commit {
+                    reason,
+                    mismatch,
+                    axes,
+                }),
                 PresentationDecision::WriteAnimated => {
                     // ADR-0044 §1: the same ordinary write with animation
                     // intent — the platform leaves the enhanced-UI guard off
@@ -117,7 +122,11 @@ fn settled_landing_entry(
                     // kind arms the bounded reconciliation exemption
                     // (ADR-0044 §4) in the engine host.
                     transition.kind = TransitionKind::Animated;
-                    Landing::Write(Commit { reason, mismatch })
+                    Landing::Write(Commit {
+                        reason,
+                        mismatch,
+                        axes,
+                    })
                 }
             };
             (title, landing)

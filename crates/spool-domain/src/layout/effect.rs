@@ -168,6 +168,17 @@ pub struct AnimatedWritePlan {
     pub needs_size_stage: bool,
 }
 
+/// Whether two frames disagree beyond their per-axis tolerances
+/// ([`crate::ORIGIN_TOLERANCE`], [`crate::SIZE_TOLERANCE`]). Both axis
+/// classifiers below share this one judgment so they cannot drift.
+fn axes_off(from: Rect, to: Rect) -> (bool, bool) {
+    let origin_off = (from.origin.x - to.origin.x).abs() > crate::ORIGIN_TOLERANCE
+        || (from.origin.y - to.origin.y).abs() > crate::ORIGIN_TOLERANCE;
+    let size_off = (from.size.width - to.size.width).abs() > crate::SIZE_TOLERANCE
+        || (from.size.height - to.size.height).abs() > crate::SIZE_TOLERANCE;
+    (origin_off, size_off)
+}
+
 /// Classify an animated frame write `from` → `to` into its axes plan.
 ///
 /// Each axis counts as changed when it differs by more than its tolerance
@@ -181,10 +192,7 @@ pub fn classify_animated_write_axes(from: Option<Rect>, to: Rect) -> AnimatedWri
             needs_size_stage: false,
         };
     };
-    let pos_changed = (from.origin.x - to.origin.x).abs() > crate::ORIGIN_TOLERANCE
-        || (from.origin.y - to.origin.y).abs() > crate::ORIGIN_TOLERANCE;
-    let size_changed = (from.size.width - to.size.width).abs() > crate::SIZE_TOLERANCE
-        || (from.size.height - to.size.height).abs() > crate::SIZE_TOLERANCE;
+    let (pos_changed, size_changed) = axes_off(from, to);
     let (initial_axes, needs_size_stage) = match (pos_changed, size_changed) {
         (true, false) => (WriteAxes::PositionOnly, false),
         (false, true) => (WriteAxes::SizeOnly, false),
@@ -194,6 +202,20 @@ pub fn classify_animated_write_axes(from: Option<Rect>, to: Rect) -> AnimatedWri
     AnimatedWritePlan {
         initial_axes,
         needs_size_stage,
+    }
+}
+
+/// Classify the axes a tween settle check must rewrite (ADR-0044 Amendment
+/// 6): the target the last write asked for against the frame the
+/// WindowServer settled at. Each axis is rewritten only when it missed by
+/// more than its tolerance; a frame that landed gets `None`, so the caller
+/// keeps its default whole-frame write.
+pub fn classify_settle_write_axes(expected: Rect, observed: Rect) -> Option<WriteAxes> {
+    match axes_off(expected, observed) {
+        (true, false) => Some(WriteAxes::PositionOnly),
+        (false, true) => Some(WriteAxes::SizeOnly),
+        (true, true) => Some(WriteAxes::Full),
+        (false, false) => None,
     }
 }
 
@@ -207,6 +229,32 @@ pub(super) struct WriteNote<'a> {
     /// The frame the write starts from, when the pass knew one. It decides
     /// the axes of an animated write (see [`classify_animated_write_axes`]).
     pub(super) from: Option<Rect>,
+    /// The axes an `Instant` write sends. Only a tween settle check narrows
+    /// it (ADR-0044 Amendment 6); every other constructor leaves the default
+    /// [`WriteAxes::Full`]. The Animated branch ignores it and classifies its
+    /// own axes from `from`.
+    pub(super) axes: WriteAxes,
+}
+
+impl<'a> WriteNote<'a> {
+    pub(super) fn whole_frame(
+        title: Option<&'a str>,
+        kind: TransitionKind,
+        from: Option<Rect>,
+    ) -> Self {
+        Self {
+            title,
+            kind,
+            from,
+            axes: WriteAxes::Full,
+        }
+    }
+
+    /// Narrow this note to `axes` (a tween settle check, ADR-0044 Amendment 6).
+    pub(super) fn with_axes(mut self, axes: WriteAxes) -> Self {
+        self.axes = axes;
+        self
+    }
 }
 
 pub(super) fn write_effect(
@@ -225,7 +273,12 @@ pub(super) fn write_effect(
             // the enhanced-UI guard off so the application can interpolate.
             let result = match intent.kind {
                 TransitionKind::Instant => {
-                    writer.write(window_id, WriteIntent::place(frame, false))
+                    // A whole-frame write, narrowed only by a tween settle
+                    // check (ADR-0044 Amendment 6).
+                    writer.write(
+                        window_id,
+                        WriteIntent::place(frame, false).with_axes(intent.axes),
+                    )
                 }
                 TransitionKind::Animated => {
                     // Item #145 ticket 2: an animated write sends only the

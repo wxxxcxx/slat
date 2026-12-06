@@ -257,6 +257,30 @@ impl LayoutMemory {
         self.tween_exemptions.get(&window_id).copied()
     }
 
+    /// Take every tween exemption whose deadline has passed (`until <= now`),
+    /// in `WindowId` order (ADR-0044 Amendment 6). Removing them here lets
+    /// [`Self::compositor_check_due`] judge the settled frame on the next
+    /// pass; the caller marks that pass dirty and nothing else happens while
+    /// the list is empty, so an idle engine pays one `BTreeMap` scan per tick.
+    pub fn expired_tween_exemptions(&mut self, now: Instant) -> Vec<WindowId> {
+        let expired: Vec<WindowId> = self
+            .tween_exemptions
+            .iter()
+            .filter(|(_, until)| **until <= now)
+            .map(|(window_id, _)| *window_id)
+            .collect();
+        for window_id in &expired {
+            self.tween_exemptions.remove(window_id);
+        }
+        expired
+    }
+
+    /// The effect last applied to (or found presented by) `window_id`: the
+    /// target a settle check judges the compositor frame against.
+    pub fn applied_effect(&self, window_id: WindowId) -> Option<LayoutEffect> {
+        self.last_applied.get(&window_id).copied()
+    }
+
     /// Record that the WindowServer's frame agreed with `effect`'s write: the
     /// settled pass stops cross-checking this window until it writes again.
     pub(in crate::layout) fn confirm_compositor(

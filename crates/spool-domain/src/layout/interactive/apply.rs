@@ -13,7 +13,7 @@ use super::super::transitions::route_input_limits;
 use super::preview::{InteractivePreview, InteractivePreviewEntry};
 use crate::{
     DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, PresentationDecision,
-    StandInPresenter, WindowId, WindowWriting,
+    StandInPresenter, WindowId, WindowWriting, WriteAxes,
 };
 use std::collections::BTreeSet;
 
@@ -83,6 +83,7 @@ fn interactive_landing_entry(
         Landing::Write(Commit {
             reason: commit_reason(had_previous),
             mismatch: None,
+            axes: WriteAxes::Full,
         })
     } else {
         // The accommodation predicate (ADR-0044 §1, 2026-12-03 Amendment)
@@ -104,6 +105,7 @@ fn interactive_landing_entry(
             PresentationDecision::Write => Landing::Write(Commit {
                 reason: commit_reason(had_previous),
                 mismatch: None,
+                axes: WriteAxes::Full,
             }),
             PresentationDecision::WriteAnimated => {
                 // ADR-0044 §1: the direct-write path's animation intent. The
@@ -120,6 +122,7 @@ fn interactive_landing_entry(
                 Landing::Write(Commit {
                     reason: commit_reason(had_previous),
                     mismatch: None,
+                    axes: WriteAxes::Full,
                 })
             }
             PresentationDecision::Hold => Landing::Hold,
