@@ -24,6 +24,7 @@ fn encode_png(image: &objc2_core_graphics::CGImage) -> WindowScreenshot {
         data: data.to_vec(),
         pixel_width: objc2_core_graphics::CGImage::width(Some(image)) as u32,
         pixel_height: objc2_core_graphics::CGImage::height(Some(image)) as u32,
+        blur_radius: 0,
     }
 }
 

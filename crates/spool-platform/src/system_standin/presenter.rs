@@ -1,6 +1,7 @@
 use super::helpers::{
     badge_owner_pid, band_is_above_snapshot, configure_effect_layer, icon_is_above_snapshot,
 };
+use super::picture::SnapshotPictureCache;
 use super::types::{
     FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING, StandInBadgeAttributes, StandInBandAttributes,
     StandInWindow, StandInWindowAttributes,
@@ -272,6 +273,18 @@ impl SystemStandInPresenter {
     /// rebuilt whenever a dismissed stand-in is presented again. Creation order
     /// matches the old create-and-destroy path: window configuration, then
     /// views, then the content view is installed.
+    /// How many snapshot pictures this presenter decoded for one stand-in
+    /// (Item #162).
+    ///
+    /// A repeated present of the same capture leaves it unchanged: the decoded
+    /// picture cache answered instead of decoding again. `None` means the
+    /// stand-in has no window here.
+    pub fn snapshot_picture_installed(&self, stand_in: StandIn) -> Option<u64> {
+        self.windows
+            .get(&stand_in)
+            .map(|window| window.snapshot_picture.installed())
+    }
+
     pub(super) fn ensure_standin(&mut self, stand_in: StandIn) {
         if !self.proxies.contains(stand_in) {
             let marker = self.marker;
@@ -383,6 +396,7 @@ impl SystemStandInPresenter {
                 controls_view,
                 owner_pid,
                 snapshot_blur_radius: 0,
+                snapshot_picture: SnapshotPictureCache::default(),
                 controls,
             },
         );

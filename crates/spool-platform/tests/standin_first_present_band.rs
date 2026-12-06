@@ -37,8 +37,9 @@ use spool_domain::{
     StandInPresenter, WindowId, WindowScreenshot,
 };
 use spool_platform::{StandInWindowAttributes, SystemDesktop, SystemStandInPresenter};
+use std::time::Instant;
 
-fn screenshot(width: usize, height: usize) -> WindowScreenshot {
+fn screenshot(width: usize, height: usize, blur_radius: u32) -> WindowScreenshot {
     let space = CGColorSpace::new_device_rgb().expect("device RGB");
     let context = unsafe {
         CGBitmapContextCreate(
@@ -76,6 +77,7 @@ fn screenshot(width: usize, height: usize) -> WindowScreenshot {
         data: png.to_vec(),
         pixel_width: width as u32,
         pixel_height: height as u32,
+        blur_radius,
     }
 }
 
@@ -134,7 +136,7 @@ fn main() {
     presenter.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(800, 600))),
+        StandInContent::Snapshot(Some(screenshot(800, 600, 12))),
     );
     let after = attributes(&presenter, stand_in, "first snapshot");
     assert!(after.band.enabled, "the band stays enabled: {after:?}");
@@ -169,6 +171,39 @@ fn main() {
         "the default radius must reach the picture: {after:?}"
     );
 
+    // Item #162: the same capture applied again is answered from the decoded
+    // picture cache. The engine loop must not decode a 2286x2050 PNG per
+    // present, and must never blur one: the blur happened once, on the capture
+    // thread, before the pair of assertions above.
+    let installed = presenter
+        .snapshot_picture_installed(stand_in)
+        .expect("a presented stand-in");
+    let repeated_started = Instant::now();
+    presenter.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(800, 600, 12))),
+    );
+    let repeated = repeated_started.elapsed();
+    assert_eq!(
+        presenter.snapshot_picture_installed(stand_in),
+        Some(installed),
+        "a repeated present of one capture must reuse the decoded picture"
+    );
+    println!("item162 repeated present (same 800x600 capture, debug): {repeated:?}");
+    // Another capture is another picture: it decodes once, and the cache
+    // count says so.
+    presenter.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(801, 600, 12))),
+    );
+    assert_eq!(
+        presenter.snapshot_picture_installed(stand_in),
+        Some(installed + 1),
+        "a new capture must decode once"
+    );
+
     // Blur off puts the decoded capture into the layer instead: the fact reads
     // 0, which is how a first-present regression in the off path shows up.
     let mut plain = SystemStandInPresenter::new(
@@ -183,7 +218,7 @@ fn main() {
     plain.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(800, 600))),
+        StandInContent::Snapshot(Some(screenshot(800, 600, 0))),
     );
     let unblurred = attributes(&plain, stand_in, "blur radius 0");
     assert_eq!(
@@ -191,6 +226,46 @@ fn main() {
         "a zero radius must leave the capture unblurred: {unblurred:?}"
     );
     plain.retire_all();
+
+    // Item #162, the size that actually stalled the daemon: the owner's
+    // 1143x1025pt window at 2x is 2286x2050 pixels. A new capture costs one
+    // decode here; the repeat costs nothing. Both numbers are the engine
+    // loop's occupancy for a present, which the incident measured at 2s of
+    // blur.
+    let large_started = Instant::now();
+    presenter.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(2286, 2050, 12))),
+    );
+    let large_first = large_started.elapsed();
+    let large_installed = presenter
+        .snapshot_picture_installed(stand_in)
+        .expect("a presented stand-in");
+    let large_repeat_started = Instant::now();
+    presenter.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(2286, 2050, 12))),
+    );
+    let large_repeat = large_repeat_started.elapsed();
+    assert_eq!(
+        presenter.snapshot_picture_installed(stand_in),
+        Some(large_installed),
+        "the repeat of a 2286x2050 capture must reuse the decoded picture"
+    );
+    println!(
+        "item162 present 2286x2050 (debug): first {large_first:?} (one decode), \
+         repeat {large_repeat:?} (no decode, no blur)"
+    );
+    // The repeat still writes the frame and lets AppKit draw the scaled picture
+    // (a 2286x2050 image into a 400x300 view cost ~66ms in a debug AppKit build
+    // on this machine, measured 2026-12-07). What it must not do is toggle
+    // being part of the 2s stall: no blur, no decode.
+    assert!(
+        large_repeat < std::time::Duration::from_millis(150),
+        "a repeated present of one capture must not redo engine-loop picture work: {large_repeat:?}"
+    );
 
     presenter.dismiss(stand_in);
     assert!(
@@ -208,7 +283,7 @@ fn main() {
     presenter.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(800, 600))),
+        StandInContent::Snapshot(Some(screenshot(800, 600, 12))),
     );
     assert_eq!(presenter.presented_count(), 1);
     assert_eq!(presenter.resident_count(), 1);

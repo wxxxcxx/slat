@@ -3,6 +3,8 @@ use objc2_app_kit::{NSImageScaling, NSImageView, NSView, NSVisualEffectView};
 use spool_domain::{ProcessId, Rect, StandIn, StandInControl, WindowId};
 use std::collections::BTreeMap;
 
+use super::picture::SnapshotPictureCache;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StandInWindowAttributes {
     pub window_id: WindowId,
@@ -88,7 +90,14 @@ pub(super) struct StandInWindow {
     pub(super) controls_view: Retained<NSView>,
     pub(super) owner_pid: Option<ProcessId>,
     /// Pixel radius the picture currently in `snapshot_view` was blurred with.
+    ///
+    /// It comes from the capture itself (Item #162): the picture arrives
+    /// already blurred, and the radius it was blurred with travels with it. `0`
+    /// means the bytes are the decoded capture, pixel for pixel.
     pub(super) snapshot_blur_radius: usize,
+    /// The decoded picture the view shows, so a repeated present of one capture
+    /// decodes no further (Item #162).
+    pub(super) snapshot_picture: SnapshotPictureCache,
     pub(super) controls: Option<crate::standin_controls::StandInControlLayers>,
 }
 

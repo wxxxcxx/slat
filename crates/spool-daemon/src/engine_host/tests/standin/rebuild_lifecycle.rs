@@ -12,6 +12,7 @@ fn three_failed_rebuilds_abandon_the_window_with_a_snapshotless_placeholder() {
         data: vec![3],
         pixel_width: 4,
         pixel_height: 2,
+        blur_radius: 0,
     };
     standins.content.borrow_mut().insert(
         WindowId(1),
@@ -297,6 +298,7 @@ fn a_second_rect_mismatch_dismisses_and_rebuilds_from_the_cached_rect() {
         data: vec![7],
         pixel_width: 10,
         pixel_height: 5,
+        blur_radius: 0,
     };
     standins.content.borrow_mut().insert(
         WindowId(1),

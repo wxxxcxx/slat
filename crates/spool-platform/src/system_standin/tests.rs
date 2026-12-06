@@ -126,6 +126,7 @@ fn standin_badge_stays_visible_before_and_after_a_snapshot_arrives() {
         data: vec![0],
         pixel_width: 1,
         pixel_height: 1,
+        blur_radius: 0,
     })));
 
     assert!(!without_snapshot.icon_hidden);
