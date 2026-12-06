@@ -203,7 +203,7 @@ fn a_revealed_slot_handle_requires_a_shape_and_click_capture() {
 
 #[test]
 fn the_underlay_band_set_must_match_the_engine_members() {
-    let panel = underlay(SpaceId(3), vec![band(BackdropState::Focus)]);
+    let panel = underlay(SpaceId(3), vec![band(BackdropState::Maximized)]);
     let proxies = ProxyInventory::default();
     let presented = BTreeSet::new();
     let mut expected = ExpectedMembers::default();
@@ -219,7 +219,7 @@ fn the_underlay_band_set_must_match_the_engine_members() {
     // The matching member set is accepted.
     expected.bands.insert(
         BackdropSurfaceKey::Window(WindowId(1)),
-        BackdropState::Focus,
+        BackdropState::Maximized,
     );
     let violations = layer_violations(&facts(Some(&panel), None, expected, &proxies, &presented));
     assert!(violations.is_empty(), "{violations:?}");
@@ -241,7 +241,7 @@ fn missing_members_with_no_panel_are_a_violation_and_idle_is_not() {
     let expected = ExpectedMembers {
         bands: BTreeMap::from([(
             BackdropSurfaceKey::Window(WindowId(1)),
-            BackdropState::Focus,
+            BackdropState::Maximized,
         )]),
     };
     let missing = layer_violations(&facts(None, None, expected, &proxies, &presented));
@@ -367,12 +367,12 @@ fn a_revealed_split_divider_requires_a_shape_and_click_capture() {
 fn an_underlay_handle_layer_or_shape_is_a_violation() {
     let proxies = ProxyInventory::default();
     let presented = BTreeSet::new();
-    let mut panel = underlay(SpaceId(3), vec![band(BackdropState::Focus)]);
+    let mut panel = underlay(SpaceId(3), vec![band(BackdropState::Maximized)]);
     panel.handle_layer_count = 1;
     let expected = ExpectedMembers {
         bands: BTreeMap::from([(
             BackdropSurfaceKey::Window(WindowId(1)),
-            BackdropState::Focus,
+            BackdropState::Maximized,
         )]),
     };
     let violations = layer_violations(&facts(
@@ -384,7 +384,7 @@ fn an_underlay_handle_layer_or_shape_is_a_violation() {
     ));
     assert_eq!(violations[0].rule, LayerRule::UnderlayHandleMembers);
 
-    let mut shaped = underlay(SpaceId(3), vec![band(BackdropState::Focus)]);
+    let mut shaped = underlay(SpaceId(3), vec![band(BackdropState::Maximized)]);
     shaped.input_shape_rects = vec![Rect::new(0.0, 0.0, 8.0, 64.0)];
     let violations = layer_violations(&facts(Some(&shaped), None, expected, &proxies, &presented));
     assert!(

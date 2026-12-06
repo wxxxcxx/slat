@@ -89,7 +89,6 @@ where
         };
         let maximized = self.spaces.maximize_target();
         let candidates = BackdropCandidates {
-            focus: focus_owner.tiling_window_id(),
             maximized,
             drag_source,
             drag_targets,

@@ -28,7 +28,7 @@ snapshotRefreshIntervalMs = 250
 minContainerSize = { width = 100, height = 120 }
 windowCornerRadius = 8
 focusWrapping = "workspace"
-backdrop = { enabled = false, focus = { background = "#11223344", border = "accent" } }
+backdrop = { enabled = false, dragTarget = { background = "#11223344", border = "accent" } }
 standinControls = { enabled = false, blur = true }
 ratioPresets = [0.2, 0.3333333333333333, 0.5, 0.8]
 ratioStep = 0.1
@@ -65,7 +65,7 @@ windowCornerRadius: 8
 focusWrapping: workspace
 backdrop:
   enabled: false
-  focus: { background: "#11223344", border: accent }
+  dragTarget: { background: "#11223344", border: accent }
 standinControls: { enabled: false, blur: true }
 ratioPresets: [0.2, 0.3333333333333333, 0.5, 0.8]
 ratioStep: 0.1

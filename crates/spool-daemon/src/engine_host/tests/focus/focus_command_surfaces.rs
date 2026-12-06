@@ -1,9 +1,12 @@
-//! What the focus command presents: backdrop surfaces and coverage facts.
+//! What the focus command presents: nothing. Since the Focus Backdrop was
+//! retired (focus-truth-monocle ticket 02) a focus change draws no band; these
+//! tests keep driving the presentation pass through every coverage branch so a
+//! regrown focus band is caught at each one.
 
 use super::super::*;
 
 #[test]
-fn focus_command_activates_the_winner_and_presents_the_same_owner() {
+fn focus_command_activates_the_winner_and_presents_no_band() {
     let (mut host, world, _) = host_with_state();
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
@@ -21,12 +24,10 @@ fn focus_command_activates_the_winner_and_presents_the_same_owner() {
         }
     ));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
-    let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref()
-            .and_then(|surfaces| surfaces.first())
-            .map(|surface| surface.key),
-        Some(BackdropSurfaceKey::Window(WindowId(2)))
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "a focus move paints no backdrop surface"
     );
 
     host.execute(EngineCommand::Toggle);
@@ -34,7 +35,7 @@ fn focus_command_activates_the_winner_and_presents_the_same_owner() {
 }
 
 #[test]
-fn disabled_backdrop_config_presents_no_focus_surface() {
+fn disabled_backdrop_config_still_presents_no_band() {
     let zero_padding = spool_domain::LayoutPadding {
         top: 0.0,
         bottom: 0.0,
@@ -65,12 +66,12 @@ fn disabled_backdrop_config_presents_no_focus_surface() {
     assert_eq!(
         world.borrow().backdrop.last(),
         Some(&None),
-        "backdrop.enabled = false must stop presenting even a focused tiling window"
+        "backdrop.enabled = false presents nothing, focused tiling window or not"
     );
 }
 
 #[test]
-fn focus_command_presents_tree_geometry_before_known_full_screen_coverage() {
+fn a_focus_move_to_a_full_screen_winner_presents_no_band() {
     let (mut host, world, _) = host_with_state();
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
@@ -94,18 +95,15 @@ fn focus_command_presents_tree_geometry_before_known_full_screen_coverage() {
             ..
         }
     ));
-    let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref()
-            .and_then(|surfaces| surfaces.first())
-            .map(|surface| surface.key),
-        Some(BackdropSurfaceKey::Window(WindowId(2))),
-        "focus adoption must publish the new Focus Owner's tree geometry before coverage is known"
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "a full-screen winner still paints no backdrop band"
     );
 }
 
 #[test]
-fn focus_command_presents_tree_geometry_while_snapshot_is_pending_and_live_read_fails() {
+fn a_focus_move_presents_no_band_while_the_snapshot_is_pending() {
     let (mut host, world, _) = host_with_state();
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
@@ -124,18 +122,15 @@ fn focus_command_presents_tree_geometry_while_snapshot_is_pending_and_live_read_
             ..
         }
     ));
-    let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref()
-            .and_then(|surfaces| surfaces.first())
-            .map(|surface| surface.key),
-        Some(BackdropSurfaceKey::Window(WindowId(2))),
-        "an invalidated snapshot and refused live read must not block tree placement"
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "an invalidated snapshot and a refused live read paint no band either"
     );
 }
 
 #[test]
-fn focus_command_keeps_tree_geometry_when_coverage_fact_is_unknown() {
+fn a_focus_move_presents_no_band_when_the_coverage_fact_is_unknown() {
     let (mut host, world, _) = host_with_state();
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
@@ -145,13 +140,10 @@ fn focus_command_keeps_tree_geometry_when_coverage_fact_is_unknown() {
         command: FocusCommand::Right,
         floating_entry: None,
     });
-    let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref()
-            .and_then(|surfaces| surfaces.first())
-            .map(|surface| surface.key),
-        Some(BackdropSurfaceKey::Window(WindowId(2))),
-        "an unknown coverage fact must not hide the new Focus Owner's bubble"
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "an unknown coverage fact paints no band"
     );
 }
 
@@ -180,7 +172,7 @@ fn focus_command_hides_for_a_known_full_screen_fact() {
 }
 
 #[test]
-fn focus_command_hides_for_a_known_screen_covering_frame() {
+fn a_focus_move_to_a_screen_covering_frame_presents_no_band() {
     let (mut host, world, _) = host_with_state();
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
@@ -205,7 +197,7 @@ fn focus_command_hides_for_a_known_screen_covering_frame() {
 }
 
 #[test]
-fn focus_command_uses_the_latest_remembered_coverage_fact() {
+fn a_newer_coverage_fact_still_presents_no_band() {
     let (mut host, world, _) = host_with_state();
     host.start();
     host.spaces.set_focused_window(Some(WindowId(1)));
@@ -237,13 +229,10 @@ fn focus_command_uses_the_latest_remembered_coverage_fact() {
         command: FocusCommand::Right,
         floating_entry: None,
     });
-    let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref()
-            .and_then(|surfaces| surfaces.first())
-            .map(|surface| surface.key),
-        Some(BackdropSurfaceKey::Window(WindowId(2))),
-        "a newer non-covering fact must replace the earlier full-screen fact"
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "a newer non-covering fact paints no band either"
     );
 }
 

@@ -11,7 +11,7 @@ pub(crate) use objc2_app_kit::NSRunningApplication;
 pub(crate) use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
     NSBackingStoreType, NSEventMask, NSNormalWindowLevel, NSWindow, NSWindowAnimationBehavior,
-    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSWindowStyleMask, NSWorkspace,
 };
 pub(crate) use objc2_core_foundation::{
     CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, CFRunLoopTimer, CFRunLoopTimerContext,
@@ -25,15 +25,15 @@ pub(crate) use objc2_foundation::{
     NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString,
 };
 pub(crate) use spool_domain::{
-    BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, BackdropState,
-    BackdropSurface, Capture, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
-    DisplayId, EngineCommand, EngineCommandResult, EngineFacts, FloatingGeometry, FocusDirection,
-    FocusOwner, GeometryOutcome, HotkeyAction, KeyBinding, KeyChord, KnownSpaces, LayoutConfig,
-    LayoutPadding, PermissionReading, Point, PointerEvent, PointerEventObserving, PointerOrigin,
-    PointerReading, ProcessId, ReadError, Rect, RestoreService, SpaceId, SpaceSwitchOutcome,
-    SpaceSwitching, SpaceType, StandInContent, StandInPresentationSpec, StandInPresenter,
-    SystemEvent, SystemEventObserving, Window, WindowFactChange, WindowFilterOptions, WindowId,
-    WindowObserving, WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, WriteIntent,
+    BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, BackdropState, Capture,
+    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, EngineCommand,
+    EngineCommandResult, EngineFacts, FloatingGeometry, FocusDirection, FocusOwner,
+    GeometryOutcome, HotkeyAction, KeyBinding, KeyChord, KnownSpaces, LayoutConfig, LayoutPadding,
+    PermissionReading, Point, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading,
+    ProcessId, ReadError, Rect, RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching,
+    SpaceType, StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent,
+    SystemEventObserving, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowObserving,
+    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, WriteIntent,
     evaluate_window_state, frame_is_visible, is_offscreen,
 };
 pub(crate) use spool_platform::{

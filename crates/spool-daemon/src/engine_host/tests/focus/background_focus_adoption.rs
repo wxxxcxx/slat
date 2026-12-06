@@ -22,12 +22,10 @@ fn background_focus_adoption_follows_a_changed_focused_window() {
         Some(WindowId(1)),
         "the early path must adopt the latest background focused fact"
     );
-    let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref()
-            .and_then(|surfaces| surfaces.first())
-            .map(|surface| surface.key),
-        Some(BackdropSurfaceKey::Window(WindowId(1)))
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "adopting the background focus paints no backdrop band"
     );
 }
 

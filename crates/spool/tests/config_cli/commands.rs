@@ -115,7 +115,7 @@ keys = [
     assert_eq!(String::from_utf8(warned.stdout).unwrap(), "ok\n");
     let stderr = String::from_utf8(warned.stderr).unwrap();
     for key in [
-        "backdrop.focus.glow",
+        "backdrop.focus",
         "keys[1].extra",
         "windowRules.rules[1].typo",
     ] {

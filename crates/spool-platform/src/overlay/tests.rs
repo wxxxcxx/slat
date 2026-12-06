@@ -59,18 +59,14 @@ fn no_surfaces_means_no_overlay_layers() {
     assert!(overlay_decorations(&presentation, &[]).is_empty());
 }
 
-/// The focus band, the split resize highlight and the maximized border are
-/// resident members of the Underlay (ADR-0038 §2/§6). Presenting them to the
-/// Overlay must not produce a single decoration, or the "zero visible
-/// layers at rest" invariant could not hold while a focus band is on screen.
+/// The split resize highlight and the maximized border are resident members
+/// of the Underlay (ADR-0038 §2/§6). Presenting them to the Overlay must not
+/// produce a single decoration, or the "zero visible layers at rest"
+/// invariant could not hold while one of them is on screen.
 #[test]
 fn resident_band_states_never_reach_the_overlay() {
     let presentation = BackdropPresentationSpec::default();
     let surfaces = [
-        surface(
-            BackdropSurfaceKey::Window(WindowId(1)),
-            BackdropState::Focus,
-        ),
         surface(BackdropSurfaceKey::SplitResize, BackdropState::SplitResize),
         surface(
             BackdropSurfaceKey::Window(WindowId(2)),

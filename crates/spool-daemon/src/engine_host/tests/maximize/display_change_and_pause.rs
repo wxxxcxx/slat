@@ -39,10 +39,8 @@ fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
         "a display change clears the maximized surface"
     );
     assert!(
-        surfaces
-            .iter()
-            .any(|surface| surface.state == BackdropState::Focus),
-        "the focused window returns to its focus surface"
+        surfaces.is_empty(),
+        "with no gesture and no maximize the Underlay paints nothing: {surfaces:?}"
     );
     let layouts = current_view(&host.spaces)
         .spine_tree()

@@ -42,7 +42,7 @@ impl SystemUnderlay {
                 // panel absent instead of creating windows that must not draw.
                 return;
             }
-            let level = presentation::window_level(self.presentation.focus.window_level);
+            let level = presentation::window_level(spool_domain::BACKDROP_BAND_WINDOW_LEVEL);
             let behavior = presentation::behavior(self.presentation.collection_behavior);
             match UnderlayPanel::new(self.marker, frame, level, behavior) {
                 Ok(panel) => {

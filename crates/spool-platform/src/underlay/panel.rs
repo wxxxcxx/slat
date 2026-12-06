@@ -11,9 +11,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
-use spool_domain::{
-    BackdropState, BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId,
-};
+use spool_domain::{BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -217,12 +215,6 @@ impl UnderlayPanel {
     /// fires the moment a member regrows a shape here.
     fn installed_shape_rects(&self) -> Vec<Rect> {
         self.shape.applied()
-    }
-
-    pub(super) fn focus_layer(&self) -> Option<&PanelLayer> {
-        self.layers
-            .values()
-            .find(|layer| layer.surface.state == BackdropState::Focus)
     }
 
     fn create_layer(

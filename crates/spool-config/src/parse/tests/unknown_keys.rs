@@ -12,9 +12,11 @@ fn unknown_keys_at_every_level_only_warn() {
     for (source, path) in [
         ("containerPadding = 9\nfutureField = 1", "futureField"),
         ("backdrop = { typo = 1 }", "backdrop.typo"),
+        // The Focus Backdrop is gone: the retired key only warns, whatever it
+        // contains, and never reaches value validation.
         (
-            "backdrop = { focus = { glow = \"white\" } }",
-            "backdrop.focus.glow",
+            "backdrop = { focus = { border = \"red\" } }",
+            "backdrop.focus",
         ),
         (
             "standinControls = { unknown = true }",
@@ -62,34 +64,30 @@ fn unknown_keys_at_every_level_only_warn() {
     assert_eq!(document.layout.container_padding, 9.0);
 }
 
-/// `backdrop.focus` is still a known key on this ticket (ticket 02 deletes
-/// its fields and validation, which then routes the key through the generic
-/// unknown-key warning). Until then an unknown key nested inside it warns and
-/// a bad value inside it still rejects the document.
+/// The Focus Backdrop is retired. A user config that still carries
+/// `backdrop.focus` loads with every other value intact and reports the key
+/// once through the generic unknown-key warning; its contents are never
+/// validated, so a value that used to reject the document now only warns.
 #[test]
-fn a_key_nested_inside_backdrop_focus_warns_while_its_values_stay_strict() {
-    let document = load_document(
-        "containerPadding = 7\nbackdrop = { focus = { glow = \"white\" } }",
-        ConfigFormat::Toml,
-        "config.toml",
-    )
-    .unwrap();
-    assert_eq!(document.layout.container_padding, 7.0);
-    let paths: Vec<&str> = document
-        .warnings
-        .iter()
-        .map(crate::ConfigWarning::path)
-        .collect();
-    assert_eq!(paths, ["backdrop.focus.glow"]);
-
+fn a_legacy_backdrop_focus_key_only_warns_and_keeps_its_siblings() {
     for source in [
-        "backdrop = { focus = { border = \"red\" } }",
         "backdrop = { focus = true }",
+        "backdrop = { focus = { glow = \"white\" } }",
+        "backdrop = { focus = { border = \"red\" } }",
     ] {
-        assert!(
-            load_document(source, ConfigFormat::Toml, "config.toml").is_err(),
-            "accepted {source}"
-        );
+        let document = load_document(
+            &format!("containerPadding = 7\n{source}"),
+            ConfigFormat::Toml,
+            "config.toml",
+        )
+        .unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert_eq!(document.layout.container_padding, 7.0, "{source}");
+        let paths: Vec<&str> = document
+            .warnings
+            .iter()
+            .map(crate::ConfigWarning::path)
+            .collect();
+        assert_eq!(paths, ["backdrop.focus"], "{source}");
     }
 }
 
@@ -99,7 +97,7 @@ fn a_key_nested_inside_backdrop_focus_warns_while_its_values_stay_strict() {
 fn known_key_value_errors_still_reject_the_document() {
     for source in [
         "containerPadding = \"wide\"",
-        "backdrop = { focus = { border = 1 } }",
+        "backdrop = { dragTarget = { border = 1 } }",
         "backdrop = { typo = 1, enabled = \"yes\" }",
         "keys = [ { chord = \"alt+1\", action = \"retile\", typo = 1 } ]",
         "focusRing = { durationMs = -1 }",

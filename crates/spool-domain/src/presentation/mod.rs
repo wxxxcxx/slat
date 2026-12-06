@@ -11,8 +11,8 @@ mod standin;
 mod tests;
 
 pub use backdrop::{
-    BACKDROP_BACKGROUND_ALPHA, BackdropColor, BackdropOverlayPaint, BackdropPaint,
-    BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
+    BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BackdropColor, BackdropOverlayPaint,
+    BackdropPaint, BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
 };
 pub use interaction::{
     InteractionPresentationSpec, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,

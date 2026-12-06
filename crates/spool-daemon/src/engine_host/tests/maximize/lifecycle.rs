@@ -412,12 +412,9 @@ fn focus_moves_from_a_parked_standin_to_a_visible_window_and_maximize_follows() 
         Some(WindowId(2)),
         "Maximize must read the same focus fact as the backdrop"
     );
-    let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref()
-            .and_then(|surfaces| surfaces.first())
-            .map(|surface| surface.key),
-        Some(BackdropSurfaceKey::Window(WindowId(2))),
-        "the backdrop follows the adopted focus"
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "the backdrop pass runs after the adopted focus and paints no band"
     );
 }

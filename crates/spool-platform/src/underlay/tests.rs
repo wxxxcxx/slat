@@ -13,10 +13,11 @@ fn surface(key: BackdropSurfaceKey, state: BackdropState, rect: Rect) -> Backdro
     }
 }
 
-fn focus(window: u32, rect: Rect) -> BackdropSurface {
+/// A band that always paints: the maximized ring, on a per-window key.
+fn band(window: u32, rect: Rect) -> BackdropSurface {
     surface(
         BackdropSurfaceKey::Window(WindowId(window)),
-        BackdropState::Focus,
+        BackdropState::Maximized,
         rect,
     )
 }
@@ -36,12 +37,18 @@ fn a_key_owns_exactly_one_layer_and_the_last_surface_wins() {
                 BackdropState::DragTarget,
                 Rect::new(0.0, 0.0, 10.0, 10.0)
             ),
-            surface(key, BackdropState::Focus, Rect::new(0.0, 0.0, 20.0, 20.0)),
+            surface(
+                key,
+                BackdropState::Maximized,
+                Rect::new(0.0, 0.0, 20.0, 20.0),
+            ),
         ],
     ));
     assert_eq!(plan.len(), 1);
     assert_eq!(
-        plan.focus().map(|layer| layer.surface.rect.size.width),
+        plan.iter()
+            .next()
+            .map(|(_, layer)| layer.surface.rect.size.width),
         Some(20.0)
     );
 }
@@ -53,7 +60,7 @@ fn distinct_keys_become_distinct_layers() {
     plan.replace(
         &presentation,
         &[
-            focus(1, Rect::new(0.0, 0.0, 100.0, 100.0)),
+            band(1, Rect::new(0.0, 0.0, 100.0, 100.0)),
             surface(
                 BackdropSurfaceKey::SplitResize,
                 BackdropState::SplitResize,
@@ -98,7 +105,7 @@ fn a_surface_with_no_band_paint_produces_no_layer() {
 #[test]
 fn an_unchanged_plan_reports_reuse_and_an_empty_plan_clears_it() {
     let presentation = BackdropPresentationSpec::default();
-    let surfaces = [focus(1, Rect::new(0.0, 0.0, 100.0, 100.0))];
+    let surfaces = [band(1, Rect::new(0.0, 0.0, 100.0, 100.0))];
     let mut plan = UnderlayPlan::default();
     assert!(plan.replace(&presentation, &surfaces));
     assert!(
@@ -117,7 +124,7 @@ fn the_panel_frame_is_the_union_of_its_bands() {
     plan.replace(
         &presentation,
         &[
-            focus(1, Rect::new(20.0, 30.0, 100.0, 50.0)),
+            band(1, Rect::new(20.0, 30.0, 100.0, 50.0)),
             surface(
                 BackdropSurfaceKey::SplitResize,
                 BackdropState::SplitResize,
@@ -167,13 +174,13 @@ fn an_idle_space_draws_no_layer_and_installs_no_shape() {
 #[test]
 fn the_band_layer_set_is_exactly_the_surface_set() {
     let presentation = BackdropPresentationSpec::default();
-    let focus_key = BackdropSurfaceKey::Window(WindowId(1));
+    let window_key = BackdropSurfaceKey::Window(WindowId(1));
     let resize_key = BackdropSurfaceKey::SplitResize;
     let mut plan = UnderlayPlan::default();
     plan.replace(
         &presentation,
         &[
-            focus(1, Rect::new(0.0, 0.0, 100.0, 100.0)),
+            band(1, Rect::new(0.0, 0.0, 100.0, 100.0)),
             surface(
                 resize_key,
                 BackdropState::SplitResize,
@@ -188,7 +195,7 @@ fn the_band_layer_set_is_exactly_the_surface_set() {
     assert_eq!(
         drawn,
         vec![
-            (focus_key, BackdropState::Focus),
+            (window_key, BackdropState::Maximized),
             (resize_key, BackdropState::SplitResize),
         ],
         "one layer per resident member, with no extra or missing key"
@@ -214,16 +221,9 @@ fn the_maximized_border_disappears_when_the_mode_ends() {
         "maximize draws its border layer"
     );
 
-    // The first layout pass after maximize ends presents the same key in a
-    // band state: the border layer must be gone from that pass's set.
-    assert!(plan.replace(
-        &presentation,
-        &[surface(
-            window_key,
-            BackdropState::Focus,
-            Rect::new(0.0, 25.0, 500.0, 400.0),
-        )],
-    ));
+    // The first layout pass after maximize ends presents no surface: the
+    // border layer must be gone from that pass's set.
+    assert!(plan.replace(&presentation, &[]));
     assert!(
         plan.iter()
             .all(|(_, layer)| layer.surface.state != BackdropState::Maximized),
@@ -231,7 +231,6 @@ fn the_maximized_border_disappears_when_the_mode_ends() {
     );
 
     // A fully empty pass leaves no layer at all.
-    assert!(plan.replace(&presentation, &[]));
     assert!(plan.is_empty());
 }
 
@@ -279,16 +278,17 @@ fn the_maximized_border_is_a_band_layer_above_the_panel_frame() {
 #[test]
 fn every_band_state_shares_one_panel_level_and_behavior() {
     // A merged panel has one window level and one collection behaviour, so
-    // every Band state must agree on both. The focus state is the panel's
-    // declared level; a differing band state would be a visual change this
-    // ticket may not make silently.
+    // every band state must agree on both. The shared level is the panel's
+    // declared level; a differing band state would be a visual change no
+    // ticket may make silently.
     let presentation = BackdropPresentationSpec::default();
     for state in BackdropState::ALL {
         let Some(style) = presentation.band_style(state) else {
             continue;
         };
         assert_eq!(
-            style.window_level, presentation.focus.window_level,
+            style.window_level,
+            spool_domain::BACKDROP_BAND_WINDOW_LEVEL,
             "{state:?}"
         );
         assert_eq!(
@@ -309,7 +309,7 @@ fn a_handle_rectangle_never_enlarges_the_panel_frame() {
     let mut plan = UnderlayPlan::default();
     plan.replace(
         &presentation,
-        &[focus(1, Rect::new(100.0, 100.0, 200.0, 100.0))],
+        &[band(1, Rect::new(100.0, 100.0, 200.0, 100.0))],
     );
     assert_eq!(
         panel_frame(&plan),

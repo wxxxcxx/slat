@@ -65,13 +65,6 @@ impl UnderlayPlan {
     }
 
     #[cfg(test)]
-    pub(crate) fn focus(&self) -> Option<&UnderlayLayer> {
-        self.layers
-            .values()
-            .find(|layer| layer.surface.state == spool_domain::BackdropState::Focus)
-    }
-
-    #[cfg(test)]
     pub(crate) fn keys(&self) -> Vec<BackdropSurfaceKey> {
         self.layers.keys().copied().collect()
     }

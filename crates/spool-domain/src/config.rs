@@ -137,7 +137,6 @@ impl BackdropStateConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackdropConfig {
     pub enabled: bool,
-    pub focus: BackdropStateConfig,
     pub drag_source: BackdropStateConfig,
     pub drag_target: BackdropStateConfig,
     pub drag_target_active: BackdropStateConfig,
@@ -149,10 +148,6 @@ impl Default for BackdropConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            focus: BackdropStateConfig::new(
-                BackdropColor::None,
-                BackdropColor::Semantic(PresentationColor::White),
-            ),
             drag_source: BackdropStateConfig::new(
                 BackdropColor::None,
                 BackdropColor::Semantic(PresentationColor::White),

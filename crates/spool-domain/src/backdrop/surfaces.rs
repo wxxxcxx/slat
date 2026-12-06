@@ -25,8 +25,6 @@ pub struct BackdropSurface {
 /// Everything one Space knows about backdrop states at one instant.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BackdropCandidates {
-    /// The focused tiled window. Floating focus never produces a band.
-    pub focus: Option<WindowId>,
     pub drag_source: Option<WindowId>,
     /// Every candidate target; the active one is also listed here.
     pub drag_targets: Vec<WindowId>,
@@ -36,14 +34,19 @@ pub struct BackdropCandidates {
     pub maximized: Option<WindowId>,
 }
 
-/// Highest first. A window takes the first state that is both applicable and
-/// configured; `focus` is the ambient fallback.
-const WINDOW_STATE_PRIORITY: [BackdropState; 5] = [
+/// Highest first, for the states a *window* can carry. A window takes the
+/// first state that is both applicable and configured; a window in no gesture
+/// produces no surface at all.
+///
+/// `SplitResize` and `Maximized` are singleton modes rather than per-window
+/// states: the resize region and the maximized ring own their rectangles, so
+/// the function resolves them before consulting this table. The overall
+/// ordering is `dragTargetActive > dragTarget > dragSource > splitResize >
+/// maximized`, and a window that is only focused draws nothing.
+const WINDOW_STATE_PRIORITY: [BackdropState; 3] = [
     BackdropState::DragTargetActive,
     BackdropState::DragTarget,
     BackdropState::DragSource,
-    BackdropState::Maximized,
-    BackdropState::Focus,
 ];
 
 pub fn backdrop_surfaces(
@@ -85,12 +88,6 @@ pub fn backdrop_surfaces(
     }
 
     let mut states_by_window: BTreeMap<WindowId, Vec<BackdropState>> = BTreeMap::new();
-    if let Some(window) = candidates.focus {
-        states_by_window
-            .entry(window)
-            .or_default()
-            .push(BackdropState::Focus);
-    }
     if let Some(window) = candidates.drag_source {
         states_by_window
             .entry(window)

@@ -148,7 +148,7 @@ impl SystemUnderlay {
 
     pub fn level(&self) -> NSWindowLevel {
         self.active_panel().map_or_else(
-            || crate::presentation::window_level(self.presentation.focus.window_level),
+            || crate::presentation::window_level(spool_domain::BACKDROP_BAND_WINDOW_LEVEL),
             |panel| panel.window.level(),
         )
     }
@@ -163,28 +163,6 @@ impl SystemUnderlay {
             || crate::presentation::behavior(self.presentation.collection_behavior),
             |panel| panel.window.collectionBehavior(),
         )
-    }
-
-    /// The focus band's corner radius, taken from its layer rather than the
-    /// window (the panel itself is square).
-    pub fn corner_radius(&self) -> f64 {
-        self.active_panel().map_or(0.0, |panel| {
-            panel.focus_layer().map_or(0.0, |layer| layer.corner_radius)
-        })
-    }
-
-    /// The focus band's border width, taken from its layer.
-    pub fn border_width(&self) -> f64 {
-        self.active_panel().map_or(0.0, |panel| {
-            panel.focus_layer().map_or(0.0, |layer| layer.border_width)
-        })
-    }
-
-    /// The focus band's geometry, for the system probe's ADR-0029 check.
-    pub fn focus_rect(&self) -> Option<Rect> {
-        self.active_panel()
-            .and_then(UnderlayPanel::focus_layer)
-            .map(|layer| layer.surface.rect)
     }
 
     /// Retire panels whose Space is no longer Known. An empty set retires all.
