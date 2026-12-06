@@ -8,8 +8,8 @@ use objc2_core_graphics::{
 };
 use objc2_image_io::CGImageSource;
 use spool_domain::{
-    BAND_VEIL_PLATEAU_TRANSITION, Rect, Size, StandInControl, StandInControlsPresentationSpec,
-    standin_control_plateau_size,
+    BAND_VEIL_PLATEAU_TRANSITION, PresentationColor, Rect, Size, StandInControl,
+    StandInControlsPresentationSpec, standin_control_plateau_size,
 };
 
 /// The band's crop of the stretched snapshot. The stand-in stretches the
@@ -255,7 +255,7 @@ pub(super) fn blurred_band_image(
     CGBitmapContextCreateImage(Some(&context))
 }
 
-pub(super) fn glyph_image(control: StandInControl) -> Option<CFRetained<CGImage>> {
+fn glyph_image(control: StandInControl) -> Option<CFRetained<CGImage>> {
     let symbol = match control {
         StandInControl::Close => "xmark",
         StandInControl::Minimize => "minus",
@@ -269,6 +269,69 @@ pub(super) fn glyph_image(control: StandInControl) -> Option<CFRetained<CGImage>
     let data = unsafe { &*(Retained::as_ptr(&tiff) as *const CFData) };
     let source = unsafe { CGImageSource::with_data(data, None) }?;
     unsafe { source.image_at_index(0, None) }
+}
+
+/// The system's template symbol recoloured to `tint`.
+///
+/// The symbol is rasterised first, then its coverage (the alpha channel) is
+/// rewritten as a premultiplied `tint` pixel. That keeps the template
+/// semantics the old fixed-black raster lost: the same `×`/`−`/`+` can be
+/// tinted towards the focused button's hue or drawn mid grey on the inactive
+/// light without re-baking a different image per state.
+///
+/// The glyph's shape and tint are both unverified against a live hover raster
+/// (see the ticket's 未核实 note); this only follows the system convention of a
+/// template symbol drawn in the button's own darker colour.
+pub(super) fn tinted_glyph_image(
+    control: StandInControl,
+    tint: PresentationColor,
+) -> Option<CFRetained<CGImage>> {
+    let source = glyph_image(control)?;
+    let width = CGImage::width(Some(&source));
+    let height = CGImage::height(Some(&source));
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let space = CGColorSpace::new_device_rgb()?;
+    let context = unsafe {
+        CGBitmapContextCreate(
+            std::ptr::null_mut(),
+            width,
+            height,
+            8,
+            width * 4,
+            Some(&space),
+            CGImageAlphaInfo::PremultipliedLast.0,
+        )
+    }?;
+    // Drawing the source into the context keeps its visual orientation and
+    // leaves its coverage in the alpha channel; only the colour channels are
+    // replaced below.
+    CGContext::draw_image(
+        Some(&context),
+        CGRect::new(
+            CGPoint::new(0.0, 0.0),
+            CGSize::new(width as CGFloat, height as CGFloat),
+        ),
+        Some(&source),
+    );
+    let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
+    if data.is_null() {
+        return None;
+    }
+    let (red, green, blue, alpha) = tint.rgba8();
+    let tint_alpha = f64::from(alpha) / 255.0;
+    for pixel in 0..width * height {
+        let offset = pixel * 4;
+        let coverage = unsafe { f64::from(*data.add(offset + 3)) } / 255.0 * tint_alpha;
+        unsafe {
+            *data.add(offset) = (f64::from(red) * coverage) as u8;
+            *data.add(offset + 1) = (f64::from(green) * coverage) as u8;
+            *data.add(offset + 2) = (f64::from(blue) * coverage) as u8;
+            *data.add(offset + 3) = (255.0 * coverage) as u8;
+        }
+    }
+    CGBitmapContextCreateImage(Some(&context))
 }
 
 /// Convert a stand-in-local rect (top-left origin, points) into an AppKit

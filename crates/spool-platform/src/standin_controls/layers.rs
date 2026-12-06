@@ -1,21 +1,53 @@
 use super::band::{
-    blurred_band_image, flipped_frame, glyph_image, image_contents, ramp_image, unflipped_frame,
+    blurred_band_image, flipped_frame, image_contents, ramp_image, tinted_glyph_image,
+    unflipped_frame,
 };
 use crate::presentation;
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
-use objc2_core_graphics::CGImage;
-use objc2_quartz_core::{CALayer, CATransaction};
+use objc2_core_graphics::{CGColor, CGImage};
+use objc2_foundation::{NSArray, NSNumber};
+use objc2_quartz_core::{CAGradientLayer, CALayer, CATransaction};
 use spool_domain::{
-    Rect, Size, StandInControl, StandInControlsPresentation, StandInControlsPresentationSpec,
-    standin_control_band, standin_control_cluster,
+    PresentationColor, Rect, Size, StandInControl, StandInControlsPresentation,
+    StandInControlsPresentationSpec, StandInSheenStop, standin_control_band,
+    standin_control_cluster,
 };
 
-/// One control's layers: the coloured circle and its glyph.
+/// One control's layers: the sheen gradient and its glyph.
 struct ButtonLayers {
     control: StandInControl,
-    circle: Retained<CALayer>,
+    circle: Retained<CAGradientLayer>,
     glyph: Retained<CALayer>,
+    /// The tint currently baked into the glyph raster; regenerating the image
+    /// only when it changes keeps a hover sweep from re-rendering every frame.
+    glyph_tint: Option<PresentationColor>,
+}
+
+/// Write a domain sheen profile onto a gradient layer.
+///
+/// Every colour and location comes from `StandInSheenStop`; the adapter only
+/// converts them to `CGColor`/`NSNumber` objects. Colours carry their own
+/// alpha, so the inactive light stays the measured translucent near-white
+/// rather than an opaque approximation.
+fn set_sheen(layer: &CAGradientLayer, stops: &[StandInSheenStop]) {
+    let colors: Vec<Retained<CGColor>> = stops
+        .iter()
+        .map(|stop| presentation::color(stop.color).CGColor())
+        .collect();
+    let objects: Vec<&AnyObject> = colors
+        .iter()
+        .map(|color| unsafe { &*(color.as_ref() as *const CGColor).cast::<AnyObject>() })
+        .collect();
+    let color_array = NSArray::from_slice(&objects);
+    unsafe { layer.setColors(Some(&color_array)) };
+    let locations: Vec<Retained<NSNumber>> = stops
+        .iter()
+        .map(|stop| NSNumber::numberWithDouble(stop.location))
+        .collect();
+    let location_array = NSArray::from_retained_slice(&locations);
+    layer.setLocations(Some(&location_array));
 }
 
 pub(crate) struct StandInControlLayers {
@@ -90,15 +122,19 @@ impl StandInControlLayers {
         let buttons = controls
             .into_iter()
             .map(|control| {
-                let circle = CALayer::new();
+                let circle = CAGradientLayer::layer();
                 circle.setCornerRadius(spec.button_diameter / 2.0);
-                circle
-                    .setBackgroundColor(Some(&presentation::color(spec.color(control)).CGColor()));
+                // The gradient is vertical: stop 0 at the top of the circle,
+                // stop 1 at its bottom, exactly the orientation the measured
+                // profiles in `StandInSheenStop` are written in.
+                circle.setStartPoint(CGPoint::new(0.5, 1.0));
+                circle.setEndPoint(CGPoint::new(0.5, 0.0));
+                // Without this the gradient would paint outside the rounded
+                // corners instead of being clipped to the circle.
+                circle.setMasksToBounds(true);
                 circle.setHidden(true);
                 let glyph = CALayer::new();
-                if let Some(image) = glyph_image(control) {
-                    unsafe { glyph.setContents(Some(image_contents(&image))) };
-                }
+                glyph.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspect });
                 glyph.setHidden(true);
                 circle.addSublayer(&glyph);
                 container.addSublayer(&circle);
@@ -106,6 +142,7 @@ impl StandInControlLayers {
                     control,
                     circle,
                     glyph,
+                    glyph_tint: None,
                 }
             })
             .collect();
@@ -187,6 +224,29 @@ impl StandInControlLayers {
             .collect()
     }
 
+    /// Test hook: which glyphs are hidden, one entry per control.
+    #[cfg(test)]
+    pub(super) fn glyph_hidden_states(&self) -> Vec<(StandInControl, bool)> {
+        self.buttons
+            .iter()
+            .map(|button| (button.control, button.glyph.isHidden()))
+            .collect()
+    }
+
+    /// Test hook: a presented button's gradient stop count and the axis its
+    /// gradient runs along, read back from the layer.
+    #[cfg(test)]
+    pub(super) fn sheen(&self, control: StandInControl) -> Option<(usize, (f64, f64), (f64, f64))> {
+        let button = self
+            .buttons
+            .iter()
+            .find(|button| button.control == control)?;
+        let colors = button.circle.colors()?;
+        let start = button.circle.startPoint();
+        let end = button.circle.endPoint();
+        Some((colors.count(), (start.x, start.y), (end.x, end.y)))
+    }
+
     /// Install the decoded snapshot the band crops from. The presenter decodes
     /// the capture once and blurs it before this call, so the band's crop and
     /// the picture are the same already-blurred source (Item #159).
@@ -216,7 +276,12 @@ impl StandInControlLayers {
             .map(|state| state.control)
             .collect::<Vec<_>>();
         let layout = standin_control_cluster(standin, &controls, &self.spec);
-        for button in &self.buttons {
+        let spec = self.spec;
+        let container_height = self.standin_size.height;
+        // One hover judgement for the whole cluster: the pointer on any one
+        // button reveals all three glyphs (the system's group rule).
+        let glyphs_visible = presentation.glyphs_visible();
+        for button in &mut self.buttons {
             let state = presentation
                 .controls
                 .iter()
@@ -235,25 +300,29 @@ impl StandInControlLayers {
             button.circle.setHidden(false);
             button
                 .circle
-                .setFrame(flipped_frame(frame, self.standin_size.height));
+                .setFrame(flipped_frame(frame, container_height));
             let enabled = state.enabled;
-            let hovered = presentation.hovered == Some(button.control);
             let pressed = presentation.pressed == Some(button.control);
             button.circle.setOpacity(1.0);
-            let color =
-                self.spec
-                    .button_color(button.control, presentation.focused, enabled, pressed);
-            button
-                .circle
-                .setBackgroundColor(Some(&presentation::color(color).CGColor()));
-            let inset = self.spec.button_diameter * self.spec.glyph_inset_fraction;
-            let glyph_side = self.spec.button_diameter - inset * 2.0;
+            let sheen = spec.button_sheen(button.control, presentation.focused, enabled, pressed);
+            set_sheen(&button.circle, &sheen);
+            let origin = (spec.button_diameter - spec.glyph_side) / 2.0;
             let glyph_frame = CGRect::new(
-                CGPoint::new(inset, inset),
-                CGSize::new(glyph_side, glyph_side),
+                CGPoint::new(origin, origin),
+                CGSize::new(spec.glyph_side, spec.glyph_side),
             );
             button.glyph.setFrame(glyph_frame);
-            button.glyph.setHidden(!(enabled && hovered));
+            let glyph_visible = enabled && glyphs_visible;
+            if glyph_visible {
+                let tint = spec.glyph_color(button.control, enabled, presentation.focused);
+                if button.glyph_tint != Some(tint) {
+                    if let Some(image) = tinted_glyph_image(button.control, tint) {
+                        unsafe { button.glyph.setContents(Some(image_contents(&image))) };
+                    }
+                    button.glyph_tint = Some(tint);
+                }
+            }
+            button.glyph.setHidden(!glyph_visible);
         }
     }
 

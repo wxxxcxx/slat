@@ -48,6 +48,27 @@ impl Default for StandInPresentationSpec {
 /// drawn control cluster (`standin_control_plateau_size`).
 pub const BAND_VEIL_PLATEAU_TRANSITION: f64 = 0.12;
 
+/// Number of stops every traffic-light sheen gradient carries.
+///
+/// The nine locations are the ones measured off the system's own rendering
+/// (`/tmp/facts-158-traffic-lights.md` §2.4 and §3.3); the array length is
+/// fixed so the Apple adapter can write the gradient layer without
+/// allocating a variable-length stop list.
+pub const STANDIN_SHEEN_STOP_COUNT: usize = 9;
+
+/// One stop of a traffic-light's vertical sheen gradient.
+///
+/// `location` is a fraction of the button diameter measured from the top of
+/// the circle (`0.0`) to its bottom (`1.0`), matching the measured profile in
+/// `/tmp/facts-158-traffic-lights.md`. The colour carries its own alpha, so an
+/// inactive light can be the measured near-white translucent layer rather
+/// than an opaque grey approximating it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandInSheenStop {
+    pub location: f64,
+    pub color: PresentationColor,
+}
+
 /// Product visual values for the stand-in controls drawn inside a Snapshot
 /// Proxy stand-in and for the blur band that covers the lights baked into the
 /// snapshot. Every geometry and colour token lives here; the Apple adapter maps
@@ -65,10 +86,16 @@ pub struct StandInControlsPresentationSpec {
     pub button_gap: f64,
     pub leading_inset: f64,
     pub button_hit_padding: f64,
-    /// How far a glyph is inset from its button edge, as a fraction of the
-    /// button diameter.
-    pub glyph_inset_fraction: f64,
-    /// Darkening applied to a held button, as a multiplier on its colour.
+    /// Side of the square a glyph is drawn in, centred on its button, in points.
+    ///
+    /// Estimated, not measured: the system would not render a hover glyph for a
+    /// read-only probe, so this is the "about 6pt tall, about 1pt stroke"
+    /// convention the ticket records as unverified. The symbol weight supplies
+    /// the 1pt stroke; the adapter stretches the rasterised symbol into this
+    /// square with its aspect ratio preserved.
+    pub glyph_side: f64,
+    /// Darkening applied to a held button, as a multiplier on every stop of its
+    /// sheen gradient.
     pub button_pressed_darken_factor: f64,
     pub band_width: f64,
     pub band_height: f64,
@@ -90,13 +117,30 @@ pub struct StandInControlsPresentationSpec {
     pub minimum_standin_height: f64,
     pub hover_fade_in_seconds: f64,
     pub hover_fade_out_seconds: f64,
-    pub close_color: PresentationColor,
-    pub minimize_color: PresentationColor,
-    pub fullscreen_color: PresentationColor,
-    /// The neutral grey a hovered, non-focused stand-in draws in place of all
-    /// three colours (the system's inactive-window lights).
-    pub inactive_color: PresentationColor,
+    /// Thickness of the bright rim at the top and bottom of an inactive light,
+    /// in points. The measured 0.5pt rim is already baked into the first,
+    /// second, eighth, and ninth inactive stops below; this value records the
+    /// measurement the stop locations were derived from.
+    pub sheen_rim_width: f64,
+    /// The system's inactive-window light: a near-white translucent layer whose
+    /// alpha falls from 20% to 16% down the circle, with a roughly 0.5pt bright
+    /// rim at both poles. Measured profile, sRGB plus alpha.
+    pub inactive_sheen: [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT],
+    /// The focused close button's measured sheen: `#F55044` core with the
+    /// system's brighter poles.
+    pub close_sheen: [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT],
+    pub minimize_sheen: [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT],
+    pub fullscreen_sheen: [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT],
+    /// The flat grey a disabled control draws in every state.
     pub disabled_color: PresentationColor,
+    /// Glyph tints. The system tints its template symbols per state; those
+    /// values are unverified (no hover raster was reachable), so the focused
+    /// buttons use dark variants of their own colour and the inactive light
+    /// uses a mid grey, as the ticket directs.
+    pub close_glyph_color: PresentationColor,
+    pub minimize_glyph_color: PresentationColor,
+    pub fullscreen_glyph_color: PresentationColor,
+    pub inactive_glyph_color: PresentationColor,
 }
 
 impl Default for StandInControlsPresentationSpec {
@@ -109,7 +153,7 @@ impl Default for StandInControlsPresentationSpec {
             button_gap: 9.0,
             leading_inset: 9.0,
             button_hit_padding: 4.0,
-            glyph_inset_fraction: 0.25,
+            glyph_side: 6.0,
             button_pressed_darken_factor: 0.85,
             band_width: 120.0,
             band_height: 44.0,
@@ -125,16 +169,16 @@ impl Default for StandInControlsPresentationSpec {
             minimum_standin_height: 36.0,
             hover_fade_in_seconds: 0.12,
             hover_fade_out_seconds: 0.18,
-            close_color: PresentationColor::Rgba(0xF5, 0x50, 0x44, 0xFF),
-            minimize_color: PresentationColor::Rgba(0xFC, 0xB2, 0x00, 0xFF),
-            fullscreen_color: PresentationColor::Rgba(0x00, 0xBC, 0x00, 0xFF),
-            // The measured inactive light is a near-white translucent layer that
-            // varies from 20% to 16% alpha; this ticket approximates it with
-            // one 18% value (the vertical gradient and the 0.5pt top/bottom
-            // highlight are ticket 02). Over the opaque dark band it composites
-            // to roughly #4B4C54, between the measured #505259 and #474850.
-            inactive_color: PresentationColor::Rgba(240, 240, 240, 0x2E),
+            sheen_rim_width: 0.5,
+            inactive_sheen: inactive_sheen_stops(),
+            close_sheen: close_sheen_stops(),
+            minimize_sheen: minimize_sheen_stops(),
+            fullscreen_sheen: fullscreen_sheen_stops(),
             disabled_color: PresentationColor::Rgba(140, 140, 143, 255),
+            close_glyph_color: PresentationColor::Rgba(0x6E, 0x24, 0x1E, 0xFF),
+            minimize_glyph_color: PresentationColor::Rgba(0x7A, 0x55, 0x00, 0xFF),
+            fullscreen_glyph_color: PresentationColor::Rgba(0x00, 0x54, 0x00, 0xFF),
+            inactive_glyph_color: PresentationColor::Rgba(0x4A, 0x4A, 0x4A, 0xFF),
         }
     }
 }
@@ -149,46 +193,152 @@ impl StandInControlsPresentationSpec {
         }
     }
 
-    pub const fn color(&self, control: StandInControl) -> PresentationColor {
+    /// The measured sheen of one focused button.
+    pub const fn focused_sheen(
+        &self,
+        control: StandInControl,
+    ) -> [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT] {
         match control {
-            StandInControl::Close => self.close_color,
-            StandInControl::Minimize => self.minimize_color,
-            StandInControl::Fullscreen => self.fullscreen_color,
+            StandInControl::Close => self.close_sheen,
+            StandInControl::Minimize => self.minimize_sheen,
+            StandInControl::Fullscreen => self.fullscreen_sheen,
         }
     }
 
-    /// The colour one button draws in the given state.
+    /// The sheen one button draws in the given state.
     ///
-    /// Only a focused stand-in draws the system traffic-light colours; a
-    /// stand-in shown just because the pointer is over it draws the inactive
-    /// grey on all three buttons. A held button darkens whichever base it
-    /// would otherwise have, and a disabled control always draws the disabled
-    /// grey.
-    pub fn button_color(
+    /// Only a focused stand-in draws the system traffic-light gradients; a
+    /// stand-in shown just because the pointer is over it draws the measured
+    /// inactive near-white sheen on all three buttons. A held button darkens
+    /// every stop of whichever gradient it would otherwise have, and a
+    /// disabled control always draws the disabled grey flat.
+    pub fn button_sheen(
         &self,
         control: StandInControl,
         focused: bool,
         enabled: bool,
         pressed: bool,
-    ) -> PresentationColor {
-        if !enabled {
-            return self.disabled_color;
-        }
-        let base = if focused {
-            self.color(control)
+    ) -> [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT] {
+        let base = if !enabled {
+            self.disabled_sheen()
+        } else if focused {
+            self.focused_sheen(control)
         } else {
-            self.inactive_color
+            self.inactive_sheen
         };
         if !pressed {
             return base;
         }
-        let (red, green, blue, alpha) = base.rgba8();
         let factor = self.button_pressed_darken_factor;
-        PresentationColor::Rgba(
-            (f64::from(red) * factor) as u8,
-            (f64::from(green) * factor) as u8,
-            (f64::from(blue) * factor) as u8,
-            alpha,
-        )
+        base.map(|stop| StandInSheenStop {
+            location: stop.location,
+            color: darken(stop.color, factor),
+        })
     }
+
+    /// The tint the adapter gives a button's template symbol.
+    ///
+    /// An inactive light draws a mid grey glyph; a focused one darkens the
+    /// symbol towards its own hue so the `×`/`−`/`+` read against the bright
+    /// coloured circle. The exact system tints are unverified.
+    pub const fn glyph_color(
+        &self,
+        control: StandInControl,
+        enabled: bool,
+        focused: bool,
+    ) -> PresentationColor {
+        if !enabled || !focused {
+            return self.inactive_glyph_color;
+        }
+        match control {
+            StandInControl::Close => self.close_glyph_color,
+            StandInControl::Minimize => self.minimize_glyph_color,
+            StandInControl::Fullscreen => self.fullscreen_glyph_color,
+        }
+    }
+
+    /// The disabled grey stretched over the same locations as the measured
+    /// profile, so a disabled button is a flat circle rather than a special
+    /// case the adapter has to recognise.
+    fn disabled_sheen(&self) -> [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT] {
+        self.inactive_sheen.map(|stop| StandInSheenStop {
+            location: stop.location,
+            color: self.disabled_color,
+        })
+    }
+}
+
+fn darken(color: PresentationColor, factor: f64) -> PresentationColor {
+    let (red, green, blue, alpha) = color.rgba8();
+    PresentationColor::Rgba(
+        (f64::from(red) * factor) as u8,
+        (f64::from(green) * factor) as u8,
+        (f64::from(blue) * factor) as u8,
+        alpha,
+    )
+}
+
+const fn stop(location: f64, color: PresentationColor) -> StandInSheenStop {
+    StandInSheenStop { location, color }
+}
+
+/// Measured inactive (unfocused) light, `/tmp/facts-158-traffic-lights.md`
+/// §3.3: near-white translucent fill plus a 0.5pt bright rim at both poles.
+const fn inactive_sheen_stops() -> [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT] {
+    [
+        stop(0.000, PresentationColor::Rgba(187, 187, 187, 242)),
+        stop(0.035, PresentationColor::Rgba(202, 202, 202, 135)),
+        stop(0.071, PresentationColor::Rgba(245, 245, 245, 51)),
+        stop(0.286, PresentationColor::Rgba(240, 240, 240, 52)),
+        stop(0.500, PresentationColor::Rgba(235, 235, 235, 48)),
+        stop(0.750, PresentationColor::Rgba(236, 236, 236, 42)),
+        stop(0.929, PresentationColor::Rgba(237, 237, 237, 42)),
+        stop(0.964, PresentationColor::Rgba(190, 190, 190, 130)),
+        stop(1.000, PresentationColor::Rgba(179, 179, 179, 245)),
+    ]
+}
+
+/// Measured focused close-button sheen, §2.4.
+const fn close_sheen_stops() -> [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT] {
+    [
+        stop(0.000, PresentationColor::Rgba(0xFE, 0xC4, 0xB8, 0xFF)),
+        stop(0.035, PresentationColor::Rgba(0xFF, 0x9B, 0x91, 0xFF)),
+        stop(0.070, PresentationColor::Rgba(0xF8, 0x66, 0x5C, 0xFF)),
+        stop(0.290, PresentationColor::Rgba(0xF5, 0x50, 0x44, 0xFF)),
+        stop(0.500, PresentationColor::Rgba(0xF1, 0x65, 0x60, 0xFF)),
+        stop(0.750, PresentationColor::Rgba(0xF0, 0x68, 0x61, 0xFF)),
+        stop(0.930, PresentationColor::Rgba(0xEF, 0x65, 0x5F, 0xFF)),
+        stop(0.965, PresentationColor::Rgba(0xFF, 0x97, 0x91, 0xFF)),
+        stop(1.000, PresentationColor::Rgba(0xFE, 0xC2, 0xB9, 0xFF)),
+    ]
+}
+
+/// Measured focused minimize-button sheen, §2.4.
+const fn minimize_sheen_stops() -> [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT] {
+    [
+        stop(0.000, PresentationColor::Rgba(0xF7, 0xF5, 0x6B, 0xFF)),
+        stop(0.035, PresentationColor::Rgba(0xFF, 0xDB, 0x45, 0xFF)),
+        stop(0.070, PresentationColor::Rgba(0xFA, 0xB5, 0x00, 0xFF)),
+        stop(0.290, PresentationColor::Rgba(0xFC, 0xB2, 0x00, 0xFF)),
+        stop(0.500, PresentationColor::Rgba(0xFC, 0xC7, 0x00, 0xFF)),
+        stop(0.750, PresentationColor::Rgba(0xFE, 0xCF, 0x30, 0xFF)),
+        stop(0.930, PresentationColor::Rgba(0xFE, 0xCE, 0x29, 0xFF)),
+        stop(0.965, PresentationColor::Rgba(0xFF, 0xF2, 0x56, 0xFF)),
+        stop(1.000, PresentationColor::Rgba(0xF6, 0xF6, 0x7D, 0xFF)),
+    ]
+}
+
+/// Measured focused fullscreen-button sheen, §2.4.
+const fn fullscreen_sheen_stops() -> [StandInSheenStop; STANDIN_SHEEN_STOP_COUNT] {
+    [
+        stop(0.000, PresentationColor::Rgba(0xAF, 0xF8, 0x8E, 0xFF)),
+        stop(0.035, PresentationColor::Rgba(0x7E, 0xF0, 0x63, 0xFF)),
+        stop(0.070, PresentationColor::Rgba(0x4B, 0xC4, 0x25, 0xFF)),
+        stop(0.290, PresentationColor::Rgba(0x00, 0xBC, 0x00, 0xFF)),
+        stop(0.500, PresentationColor::Rgba(0x43, 0xC1, 0x1E, 0xFF)),
+        stop(0.750, PresentationColor::Rgba(0x53, 0xC4, 0x3A, 0xFF)),
+        stop(0.930, PresentationColor::Rgba(0x4E, 0xC2, 0x35, 0xFF)),
+        stop(0.965, PresentationColor::Rgba(0x78, 0xEB, 0x66, 0xFF)),
+        stop(1.000, PresentationColor::Rgba(0xA6, 0xF7, 0x8B, 0xFF)),
+    ]
 }
