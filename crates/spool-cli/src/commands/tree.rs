@@ -1,27 +1,17 @@
-use crate::rpc_helpers::{request, requests_help, socket_path};
+use crate::rpc_helpers::{daemon_unreachable, request, socket_path};
 use spool_ipc::{RPCMethod, RpcClient};
 use std::time::Duration;
 
-pub(crate) fn tree(args: &[String]) -> i32 {
-    if requests_help(args) {
-        println!("Usage: spool tree [--json]");
-        return 0;
-    }
-    if args.len() > 1 || args.first().is_some_and(|arg| arg != "--json") {
-        println!("Usage: spool tree [--json]");
-        return 1;
-    }
-    let response = match RpcClient::new(socket_path())
-        .call(request(RPCMethod::Tree), Duration::from_secs(3))
-    {
-        Ok(response) => response,
-        Err(_) => {
-            println!(
-                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
-            );
-            return 1;
-        }
-    };
+pub(crate) fn tree(json: bool) -> i32 {
+    let socket = socket_path();
+    let response =
+        match RpcClient::new(&socket).call(request(RPCMethod::Tree), Duration::from_secs(3)) {
+            Ok(response) => response,
+            Err(_) => {
+                println!("{}", daemon_unreachable(&socket));
+                return 1;
+            }
+        };
     if !response.success {
         println!(
             "❌ Failed: {}",
@@ -30,9 +20,9 @@ pub(crate) fn tree(args: &[String]) -> i32 {
         return 1;
     }
     let data = response.data.unwrap_or_default();
-    if args.first().is_some_and(|arg| arg == "--json") {
+    if json {
         match serde_json::to_string_pretty(&data) {
-            Ok(json) => println!("{json}"),
+            Ok(rendered) => println!("{rendered}"),
             Err(error) => {
                 println!("❌ Failed to render tree JSON: {error}");
                 return 1;

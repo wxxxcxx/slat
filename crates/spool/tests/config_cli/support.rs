@@ -12,19 +12,6 @@ pub(crate) const NO_RULES_SUMMARY: &str = concat!(
     "  (no rules; every window follows the built-in classifier)\n",
 );
 
-pub(crate) const CONFIG_USAGE: &str = concat!(
-    "Usage:\n",
-    "  spool config path      Print the selected config file and its format\n",
-    "  spool config check     Validate the config without touching any file\n",
-    "  spool config effective Print the active config file, its format and resolved keybindings\n",
-    "  spool config reset     Back up the current config and replace it with the bundled default\n",
-    "  spool config show      Print the bundled default config\n",
-    "  spool config show --format json|toml|yaml\n",
-    "                         Render the bundled default in that format\n\n",
-    "Top-level keys that are misspelled are ignored (their defaults stay in\n",
-    "effect). Check `spool config effective` after editing a key name.\n",
-);
-
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct TempHome(pub(crate) PathBuf);

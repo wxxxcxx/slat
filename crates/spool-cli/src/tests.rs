@@ -1,11 +1,15 @@
 use super::commands::{
-    HELP, RescueCommand, RescueOutput, StatusOptions, display, execute_rescue, floating, layout,
-    parse_floating_move_args, parse_profile_ratio, parse_rescue_options, parse_status_options,
-    quit_exit_code, quit_message, rescue as run_rescue_command, space, status, tree,
+    RescueCommand, RescueOutput, execute_rescue, parse_profile_ratio, quit_exit_code, quit_message,
 };
+use super::rpc_helpers::daemon_unreachable;
+use super::run;
 use spool_domain::{ReadError, RescueOutcome};
 use spool_ipc::{RPCResponse, RpcCallError};
 use std::io;
+
+fn args(raw: &[&str]) -> Vec<String> {
+    raw.iter().map(|arg| arg.to_string()).collect()
+}
 
 /// The sample output from a run where the inventory read failed: the CLI
 /// reports the failed pass as a warning and a non-zero exit, never the
@@ -33,125 +37,164 @@ fn quit_output_names_the_unrestored_count_and_not_a_clean_exit() {
     assert_eq!(quit_message(0), "✅ Spool daemon terminated.");
 }
 
+/// Help at every layer prints to stdout with exit 0 through the clap
+/// `DisplayHelp` path, including deep `--help` after a full argument list.
 #[test]
-fn status_options_accept_each_flag_once_in_any_order() {
-    let args = |raw: &[&str]| raw.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        parse_status_options(&args(&[])),
-        Some(StatusOptions::default())
-    );
-    assert_eq!(
-        parse_status_options(&args(&["--json"])),
-        Some(StatusOptions {
-            json: true,
-            windows: false,
-        })
-    );
-    assert_eq!(
-        parse_status_options(&args(&["--windows"])),
-        Some(StatusOptions {
-            json: false,
-            windows: true,
-        })
-    );
-    let combined = Some(StatusOptions {
-        json: true,
-        windows: true,
-    });
-    assert_eq!(
-        parse_status_options(&args(&["--json", "--windows"])),
-        combined
-    );
-    assert_eq!(
-        parse_status_options(&args(&["--windows", "--json"])),
-        combined
-    );
-}
-
-#[test]
-fn status_options_reject_unknown_and_repeated_flags() {
-    let args = |raw: &[&str]| raw.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-    for invalid in [
-        vec!["--json", "--json"],
-        vec!["--windows", "--windows"],
-        vec!["--json", "extra"],
-        vec!["--windows", "--json", "--json"],
-        vec!["--dump"],
+fn help_at_every_depth_exits_zero() {
+    for raw in [
+        vec!["--help"],
+        vec!["-h"],
+        vec!["help"],
+        vec!["--version"],
+        vec!["-v"],
+        vec!["version"],
+        vec!["status", "--help"],
+        vec!["config", "--help"],
+        vec!["config", "show", "--help"],
+        vec!["rules", "--help"],
+        vec!["rescue", "--help"],
+        vec!["action", "--help"],
+        vec!["action", "focus", "left", "--help"],
+        vec!["action", "swap", "left", "--help"],
+        vec!["action", "tree", "--help"],
+        vec!["action", "space", "--help"],
+        vec!["action", "space", "move", "next", "--follow", "--help"],
+        vec!["action", "display", "move", "left", "--follow", "--help"],
+        vec![
+            "action", "floating", "move", "--dx", "10", "--dy", "0", "--help",
+        ],
+        vec!["action", "layout", "profile", "set", "0", "0.5", "--help"],
+        vec!["action", "reconcile", "--help"],
+        vec!["action", "toggleFloating", "--help"],
+        vec!["action", "rules", "explain", "7", "--help"],
+        vec!["action", "rules", "undo", "7", "--help"],
+        vec!["action", "rpc", "status", "--help"],
+        vec!["daemon", "--help"],
+        vec!["daemon", "quit", "--help"],
+        vec!["daemon", "toggle", "--help"],
     ] {
-        assert_eq!(parse_status_options(&args(&invalid)), None, "{invalid:?}");
+        assert_eq!(run(&args(&raw)), 0, "{raw:?}");
     }
 }
 
+/// Every usage error is exit 1, never clap's default 2.
 #[test]
-fn status_help_and_argument_errors_do_not_need_a_daemon() {
-    assert_eq!(status(&["--help".into()]), 0);
-    for invalid in [vec!["--json", "--json"], vec!["unexpected"]] {
-        let args = invalid
-            .iter()
-            .map(|arg| arg.to_string())
-            .collect::<Vec<_>>();
-        assert_eq!(status(&args), 1, "{invalid:?}");
+fn usage_errors_exit_one() {
+    for raw in [
+        vec!["status", "--json", "--json"],
+        vec!["status", "bogus"],
+        // A bare group is a usage error even though it prints the group help.
+        vec!["action"],
+        vec!["daemon"],
+        vec!["config"],
+        vec!["rules"],
+        vec!["action", "space"],
+        vec!["action", "display"],
+        vec!["action", "layout"],
+        vec!["action", "floating"],
+        vec!["action", "rules"],
+        vec!["action", "layout", "profile"],
+        vec!["config", "show", "--format", "lua"],
+        vec!["action", "focus"],
+        vec!["action", "focus", "left", "extra"],
+        vec!["action", "layout", "insert", "not-a-window", "0"],
+        vec!["action", "layout", "profile", "set", "0", "1.5"],
+        vec!["action", "layout", "profile", "set", "not-a-slot", "0.5"],
+        vec!["action", "space", "switch", "not-a-space"],
+        vec!["action", "display", "focus", ""],
+        vec!["action", "swap", "sideways"],
+        vec!["action", "swap", "t:1", "not-a-container"],
+        vec!["action", "floating", "move", "--dx", "NaN", "--dy", "1"],
+        vec!["action", "floating", "move", "--dx", "1", "--dy", "inf"],
+        vec!["action", "floating", "move", "--dx", "1"],
+        vec!["action", "rpc"],
+        vec!["bogus"],
+    ] {
+        assert_eq!(run(&args(&raw)), 1, "{raw:?}");
     }
 }
 
-/// The standalone `dump` subcommand is gone; its layout output is reached
-/// through `status --windows`, and the help text must not offer `dump`.
+/// The old top-level spellings are gone, not aliased: each is an unknown
+/// command with exit 1.
 #[test]
-fn help_no_longer_lists_a_dump_subcommand() {
-    assert!(
-        !HELP
-            .lines()
-            .any(|line| line.trim_start().starts_with("dump")),
-        "{HELP}"
-    );
-    assert!(HELP.contains("status [--windows] [--json]"), "{HELP}");
-}
-
-#[test]
-fn help_lists_the_rule_recovery_commands_and_distinguishes_rescue() {
-    assert!(HELP.contains("rules explain <window-id>"), "{HELP}");
-    assert!(HELP.contains("rules undo <window-id>"), "{HELP}");
-    assert!(
-        HELP.contains("Does not\n                    return a window a rule moved"),
-        "rescue must not claim rules-undo coverage: {HELP}"
-    );
-    assert!(HELP.contains("rescue [--standalone]"), "{HELP}");
-    assert!(HELP.contains("[standalone]"), "{HELP}");
-}
-
-fn rescue_args(raw: &[&str]) -> Vec<String> {
-    raw.iter().map(|arg| arg.to_string()).collect()
-}
-
-#[test]
-fn rescue_options_parse_flags_and_reject_unknown_or_repeated_ones() {
-    let run = |standalone| RescueCommand::Run { standalone };
-    assert_eq!(parse_rescue_options(&rescue_args(&[])), Ok(run(false)));
-    assert_eq!(
-        parse_rescue_options(&rescue_args(&["--standalone"])),
-        Ok(run(true))
-    );
-    for help in ["--help", "-h"] {
-        assert_eq!(
-            parse_rescue_options(&rescue_args(&[help])),
-            Ok(RescueCommand::Help)
-        );
-        assert_eq!(
-            parse_rescue_options(&rescue_args(&["--standalone", help])),
-            Ok(RescueCommand::Help)
-        );
+fn legacy_top_level_spellings_are_rejected() {
+    for raw in [
+        vec!["focus", "left"],
+        vec!["swap", "left"],
+        vec!["tree"],
+        vec!["space", "switch", "next"],
+        vec!["display", "focus", "left"],
+        vec!["floating", "move", "--dx", "1", "--dy", "1"],
+        vec!["move", "left"],
+        vec!["resize", "left"],
+        vec!["layout", "reset"],
+        vec!["reconcile"],
+        vec!["toggleFloating"],
+        vec!["toggle"],
+        vec!["quit"],
+        vec!["rpc", "status"],
+        vec!["rules", "explain", "7"],
+        vec!["rules", "undo", "7"],
+    ] {
+        assert_eq!(run(&args(&raw)), 1, "{raw:?}");
     }
+}
+
+/// `spool --help` groups the three layers and lists every top-level native
+/// command, so a user can tell what needs a daemon before running it.
+#[test]
+fn top_level_help_groups_the_three_layers() {
+    use clap::CommandFactory as _;
+    let help = super::cli::Cli::command().render_long_help().to_string();
+    for expected in [
+        "Usage: spool",
+        "run",
+        "status",
+        "rescue",
+        "config",
+        "rules",
+        "action",
+        "daemon",
+    ] {
+        assert!(help.contains(expected), "missing {expected} in:\n{help}");
+    }
+    assert!(help.contains("Interact with the running daemon"), "{help}");
+    assert!(help.contains("Control the running daemon"), "{help}");
+}
+
+/// `spool` with no arguments reaches `status` from the library; the parse tree
+/// reports "no subcommand" so dispatch can default it.
+#[test]
+fn no_arguments_parses_as_no_subcommand_and_prints_status() {
+    use clap::Parser as _;
+    let parsed = super::cli::Cli::try_parse_from(["spool"]).unwrap();
+    assert!(parsed.command.is_none());
+}
+
+/// Offline commands keep working with no daemon listening.
+#[test]
+fn offline_commands_do_not_need_a_daemon() {
+    assert_eq!(run(&args(&["config", "show"])), 0);
+    assert_eq!(run(&args(&["config", "show", "--format", "json"])), 0);
+    assert_eq!(run(&args(&["rules", "list"])), 0);
+    // Reaching the daemon is not required to *parse* a status query.
+    assert_eq!(run(&args(&["status", "--help"])), 0);
+}
+
+/// One diagnostic for every daemon-backed command, naming the socket the CLI
+/// tried and how to start a daemon.
+#[test]
+fn daemon_unreachable_diagnostic_names_the_socket_and_the_run_hint() {
     assert_eq!(
-        parse_rescue_options(&rescue_args(&["--standalone", "--standalone"])),
-        Err(
-            "Duplicate option for rescue: '--standalone'\n\nUsage: spool rescue [--standalone]"
-                .into()
-        )
+        daemon_unreachable(std::path::Path::new("/tmp/spool.sock")),
+        "❌ Could not reach the Spool daemon at /tmp/spool.sock. Start it with `spool run`."
     );
-    assert_eq!(
-        parse_rescue_options(&rescue_args(&["--unknown"])),
-        Err("Unknown option for rescue: '--unknown'\n\nUsage: spool rescue [--standalone]".into())
-    );
+}
+
+#[derive(Default)]
+struct Calls {
+    daemon: usize,
+    standalone: usize,
 }
 
 fn rpc_error(kind: io::ErrorKind) -> RpcCallError {
@@ -187,19 +230,13 @@ fn counts(scanned: u64, offscreen: u64, moved: u64, unreadable: u64) -> Option<s
 
 /// Nothing in these tests may reach a daemon or the desktop: the closures
 /// record whether they were called.
-#[derive(Default)]
-struct Calls {
-    daemon: usize,
-    standalone: usize,
-}
-
 fn run_rescue(
-    args: &[&str],
+    standalone: bool,
     calls: &mut Calls,
     daemon: Result<RPCResponse, RpcCallError>,
 ) -> RescueOutput {
     execute_rescue(
-        &rescue_args(args),
+        RescueCommand::Run { standalone },
         || {
             calls.daemon += 1;
             daemon
@@ -215,7 +252,7 @@ fn run_rescue(
 fn rescue_daemon_mode_reports_the_summary_and_real_exit_codes() {
     let mut calls = Calls::default();
     let complete = run_rescue(
-        &[],
+        false,
         &mut calls,
         Ok(outcome_response(true, counts(4, 4, 4, 0), None)),
     );
@@ -226,7 +263,7 @@ fn rescue_daemon_mode_reports_the_summary_and_real_exit_codes() {
     );
 
     let partial = run_rescue(
-        &[],
+        false,
         &mut calls,
         Ok(outcome_response(true, counts(4, 4, 3, 0), None)),
     );
@@ -238,7 +275,7 @@ fn rescue_daemon_mode_reports_the_summary_and_real_exit_codes() {
     );
 
     let unreadable = run_rescue(
-        &[],
+        false,
         &mut calls,
         Ok(outcome_response(true, counts(3, 0, 0, 3), None)),
     );
@@ -250,7 +287,7 @@ fn rescue_daemon_mode_reports_the_summary_and_real_exit_codes() {
     );
 
     let empty = run_rescue(
-        &[],
+        false,
         &mut calls,
         Ok(outcome_response(true, counts(2, 0, 0, 0), None)),
     );
@@ -266,13 +303,13 @@ fn rescue_daemon_mode_reports_the_summary_and_real_exit_codes() {
 fn rescue_daemon_failures_exit_one_without_a_standalone_fallback() {
     let mut calls = Calls::default();
     let denied = outcome_response(false, None, Some("Accessibility permission is not granted"));
-    let denied = run_rescue(&[], &mut calls, Ok(denied));
+    let denied = run_rescue(false, &mut calls, Ok(denied));
     assert_eq!(denied.exit_code, 1);
     assert_eq!(
         denied.lines,
         ["❌ Failed: Accessibility permission is not granted"]
     );
-    let no_error = run_rescue(&[], &mut calls, Ok(outcome_response(false, None, None)));
+    let no_error = run_rescue(false, &mut calls, Ok(outcome_response(false, None, None)));
     assert_eq!(no_error.lines, ["❌ Failed: Unknown error"]);
     assert_eq!(no_error.exit_code, 1);
     for payload in [
@@ -282,7 +319,7 @@ fn rescue_daemon_failures_exit_one_without_a_standalone_fallback() {
             value
         }),
     ] {
-        let missing = run_rescue(&[], &mut calls, Ok(outcome_response(true, payload, None)));
+        let missing = run_rescue(false, &mut calls, Ok(outcome_response(true, payload, None)));
         assert_eq!(missing.exit_code, 1);
         assert!(
             missing.lines[0].contains("returned no outcome counts"),
@@ -298,7 +335,7 @@ fn rescue_falls_back_to_standalone_only_when_no_daemon_listens() {
     for kind in [io::ErrorKind::NotFound, io::ErrorKind::ConnectionRefused] {
         let mut calls = Calls::default();
         let output = execute_rescue(
-            &rescue_args(&[]),
+            RescueCommand::Run { standalone: false },
             || {
                 calls.daemon += 1;
                 Err(rpc_error(kind))
@@ -324,7 +361,7 @@ fn rescue_falls_back_to_standalone_only_when_no_daemon_listens() {
     }
     let mut calls = Calls::default();
     let denied = execute_rescue(
-        &rescue_args(&[]),
+        RescueCommand::Run { standalone: false },
         || {
             calls.daemon += 1;
             Err(rpc_error(io::ErrorKind::NotFound))
@@ -353,7 +390,7 @@ fn rescue_timeout_protocol_and_permission_errors_never_fall_back() {
     ];
     for error in errors {
         let mut calls = Calls::default();
-        let output = run_rescue(&[], &mut calls, Err(error));
+        let output = run_rescue(false, &mut calls, Err(error));
         assert_eq!((calls.daemon, calls.standalone), (1, 0));
         assert_eq!(output.exit_code, 1);
         assert!(output.lines[0].starts_with("❌ "), "{:?}", output.lines);
@@ -369,7 +406,7 @@ fn rescue_timeout_protocol_and_permission_errors_never_fall_back() {
 fn rescue_standalone_flag_skips_the_daemon_and_reports_read_errors() {
     let mut calls = Calls::default();
     let empty = run_rescue(
-        &["--standalone"],
+        true,
         &mut calls,
         Ok(outcome_response(true, counts(1, 1, 1, 0), None)),
     );
@@ -382,7 +419,7 @@ fn rescue_standalone_flag_skips_the_daemon_and_reports_read_errors() {
 
     let mut calls = Calls::default();
     let failed = execute_rescue(
-        &rescue_args(&["--standalone"]),
+        RescueCommand::Run { standalone: true },
         || {
             calls.daemon += 1;
             Ok(outcome_response(true, counts(1, 1, 1, 0), None))
@@ -398,113 +435,10 @@ fn rescue_standalone_flag_skips_the_daemon_and_reports_read_errors() {
 }
 
 #[test]
-fn rescue_help_and_argument_errors_do_not_need_a_daemon() {
-    for help in ["--help", "-h", "--standalone --help"] {
-        let mut calls = Calls::default();
-        let output = run_rescue(
-            &help.split(' ').collect::<Vec<_>>(),
-            &mut calls,
-            Ok(outcome_response(true, None, None)),
-        );
-        assert_eq!(output.exit_code, 0, "{help}");
-        assert_eq!(output.lines.len(), 1, "{help}");
-        let help_text = &output.lines[0];
-        assert!(
-            help_text.starts_with("Usage: spool rescue [--standalone]"),
-            "{help}"
-        );
-        assert!(help_text.contains("--standalone"), "{help}");
-        assert!(help_text.contains("[standalone]"), "{help}");
-        assert!(help_text.contains("rules undo <window-id>"), "{help}");
-        assert_eq!((calls.daemon, calls.standalone), (0, 0), "{help}");
-    }
-    for invalid in ["--standalone --standalone", "--unknown"] {
-        let mut calls = Calls::default();
-        let output = run_rescue(
-            &invalid.split(' ').collect::<Vec<_>>(),
-            &mut calls,
-            Ok(outcome_response(true, None, None)),
-        );
-        assert_eq!(output.exit_code, 1, "{invalid}");
-        assert!(output.lines[0].starts_with("❌ "), "{invalid}");
-        assert_eq!((calls.daemon, calls.standalone), (0, 0), "{invalid}");
-    }
-    for help in ["--help", "-h"] {
-        assert_eq!(run_rescue_command(&[help.to_string()]), 0, "{help}");
-    }
-    assert_eq!(run_rescue_command(&["--unknown".into()]), 1);
-}
-
-#[test]
-fn nested_space_and_display_help_do_not_require_a_daemon() {
-    for help in ["--help", "-h", "help"] {
-        assert_eq!(space(&[help.to_string()]), 0, "space {help}");
-        assert_eq!(display(&[help.to_string()]), 0, "display {help}");
-        assert_eq!(
-            space(&["move".to_string(), help.to_string()]),
-            0,
-            "space move {help}"
-        );
-        assert_eq!(
-            display(&["move".to_string(), help.to_string()]),
-            0,
-            "display move {help}"
-        );
-        assert_eq!(tree(&[help.to_string()]), 0, "tree {help}");
-        assert_eq!(layout(&[help.to_string()]), 0, "layout {help}");
-        assert_eq!(
-            layout(&["swap".to_string(), help.to_string()]),
-            0,
-            "layout swap {help}"
-        );
-        assert_eq!(
-            layout(&["profile".to_string(), "set".to_string(), help.to_string()]),
-            0,
-            "layout profile set {help}"
-        );
-        assert_eq!(floating(&[help.to_string()]), 0, "floating {help}");
-        assert_eq!(
-            floating(&["move".to_string(), help.to_string()]),
-            0,
-            "floating move {help}"
-        );
-    }
-}
-
-#[test]
-fn floating_move_arguments_require_one_finite_dx_and_dy_pair() {
-    assert_eq!(
-        parse_floating_move_args(&[
-            "move".into(),
-            "--dx".into(),
-            "-24.5".into(),
-            "--dy".into(),
-            "13".into(),
-        ]),
-        Some((-24.5, 13.0))
-    );
-    assert_eq!(
-        parse_floating_move_args(&[
-            "move".into(),
-            "--dy".into(),
-            "13".into(),
-            "--dx".into(),
-            "-24.5".into(),
-        ]),
-        Some((-24.5, 13.0))
-    );
-    for args in [
-        vec!["move", "--dx", "1"],
-        vec!["move", "--dy", "1"],
-        vec!["move", "--dx", "NaN", "--dy", "1"],
-        vec!["move", "--dx", "1", "--dy", "inf"],
-        vec!["move", "--dx", "1", "--dx", "2"],
-        vec!["move", "--dx", "1", "--dy", "2", "extra"],
-        vec!["not-move", "--dx", "1", "--dy", "2"],
-    ] {
-        let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
-        assert_eq!(parse_floating_move_args(&args), None, "{args:?}");
-    }
+fn rescue_argument_errors_are_usage_errors_and_help_exits_zero() {
+    assert_eq!(run(&args(&["rescue", "--standalone", "--help"])), 0);
+    assert_eq!(run(&args(&["rescue", "--standalone", "--standalone"])), 1);
+    assert_eq!(run(&args(&["rescue", "--unknown"])), 1);
 }
 
 #[test]

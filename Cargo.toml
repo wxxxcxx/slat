@@ -31,6 +31,7 @@ license = "MIT"
 
 [workspace.dependencies]
 block2 = "0.6.2"
+clap = { version = "4.6", features = ["derive"] }
 dispatch2 = "0.3.1"
 libc = "0.2"
 libloading = "0.9.1"

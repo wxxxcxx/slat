@@ -1,69 +1,25 @@
-use crate::rpc_helpers::{request, requests_help, socket_path};
+use crate::cli::StatusArgs;
+use crate::rpc_helpers::{daemon_unreachable, request, socket_path};
 use crate::status::{self, DaemonStatus, collect_local, daemon_from_response, render_status};
 use spool_ipc::{RPCMethod, RpcClient};
 use spool_platform::SystemDesktop;
 use std::time::Duration;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StatusOptions {
-    pub(crate) json: bool,
-    pub(crate) windows: bool,
-}
-
-pub(crate) fn parse_status_options(args: &[String]) -> Option<StatusOptions> {
-    let mut options = StatusOptions::default();
-    for arg in args {
-        match arg.as_str() {
-            "--json" if !options.json => options.json = true,
-            "--windows" if !options.windows => options.windows = true,
-            _ => return None,
-        }
-    }
-    Some(options)
-}
-
-fn print_status_usage() {
-    println!("Usage: spool status [--json] [--windows]");
-    println!();
-    println!("  (no flags)  Summarize the daemon, permissions, displays/Spaces, and");
-    println!("              visible system windows.");
-    println!("  --windows   Print the full cached display/Space/window layout (the");
-    println!("              former standalone layout command); read-only, no AX refresh.");
-    println!("  --json      Print a machine-readable status payload. With --windows it");
-    println!("              also carries the layout snapshot under the 'windows' key.");
-    println!();
-    println!("Window detail separates two visibility facts:");
-    println!("  onscreen=  WindowServer's on-screen fact; it is not Space-scoped, so a");
-    println!("             window on another Space can still print onscreen=yes.");
-    println!("  visible=   Space-scoped: yes only when the window belongs to a Visible");
-    println!("             Space and is on screen; unknown when the Space facts could");
-    println!("             not be read.");
-}
-
-pub(crate) fn status(args: &[String]) -> i32 {
-    if requests_help(args) {
-        print_status_usage();
-        return 0;
-    }
-    let Some(options) = parse_status_options(args) else {
-        print_status_usage();
-        return 1;
-    };
-
+pub(crate) fn status(StatusArgs { windows, json }: StatusArgs) -> i32 {
     let socket = socket_path();
     let client = RpcClient::new(&socket);
 
     // `--windows` text output is the layout snapshot alone: it is the removed
     // standalone command's output, and it must stay a read-only view of cached
     // facts, so it never asks the daemon for the status payload or reads AX.
-    if options.windows && !options.json {
-        return match fetch_dump_snapshot(&client) {
+    if windows && !json {
+        return match fetch_dump_snapshot(&client, &socket) {
             Ok(snapshot) => {
                 print!("{}", status::render_windows(&snapshot));
                 0
             }
             Err(error) => {
-                println!("❌ {error}");
+                println!("{error}");
                 1
             }
         };
@@ -85,14 +41,14 @@ pub(crate) fn status(args: &[String]) -> i32 {
         DaemonStatus::NotRunning
     };
 
-    let windows = if options.windows {
-        match fetch_dump_snapshot(&client) {
+    let windows = if windows {
+        match fetch_dump_snapshot(&client, &socket) {
             Ok(snapshot) => Some(snapshot),
             Err(error) => {
-                if options.json {
+                if json {
                     print_status_error_json(daemon_payload, &daemon, &error);
                 } else {
-                    println!("❌ {error}");
+                    println!("{error}");
                 }
                 return 1;
             }
@@ -101,7 +57,7 @@ pub(crate) fn status(args: &[String]) -> i32 {
         None
     };
 
-    if options.json {
+    if json {
         return match status::render_status_json(daemon_payload, &daemon, windows.as_ref()) {
             Ok(payload) => match serde_json::to_string_pretty(&payload) {
                 Ok(json) => {
@@ -132,13 +88,13 @@ pub(crate) fn status(args: &[String]) -> i32 {
 /// The `dump` RPC stays for probes and real-machine regression even though the
 /// CLI no longer exposes a `dump` subcommand. It reads only cached daemon
 /// facts: this helper must never fall back to a live AX read or a reconcile.
-fn fetch_dump_snapshot(client: &RpcClient) -> Result<spool_ipc::DumpSnapshot, String> {
+fn fetch_dump_snapshot(
+    client: &RpcClient,
+    socket: &std::path::Path,
+) -> Result<spool_ipc::DumpSnapshot, String> {
     let response = client
         .call(request(RPCMethod::Dump), Duration::from_secs(3))
-        .map_err(|_| {
-            "Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
-                .to_string()
-        })?;
+        .map_err(|_| daemon_unreachable(socket))?;
     if !response.success {
         return Err(format!(
             "Failed: {}",

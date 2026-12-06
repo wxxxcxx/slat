@@ -52,6 +52,7 @@ EXPECTED_DEPS = {
         ("spool-testkit", "dev"),
     },
     "spool-cli": {
+        ("clap", "normal"),
         ("serde_json", "normal"),
         ("spool-config", "normal"),
         ("spool-domain", "normal"),

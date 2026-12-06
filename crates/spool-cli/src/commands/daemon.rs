@@ -1,16 +1,17 @@
-use crate::rpc_helpers::{request, socket_path, swift_style_io_error};
+use crate::cli::RpcArgs;
+use crate::rpc_helpers::{daemon_unreachable, request, socket_path, swift_style_io_error};
 use spool_ipc::{RPCMethod, RPCRequest, RpcClient};
+use std::collections::HashMap;
 use std::time::Duration;
 
 pub(super) fn toggle() -> i32 {
-    let client = RpcClient::new(socket_path());
+    let socket = socket_path();
+    let client = RpcClient::new(&socket);
     let response = match client.call(request(RPCMethod::Toggle), Duration::from_secs(3)) {
         Ok(response) => response,
         Err(_) => {
-            println!(
-                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
-            );
-            return 0;
+            println!("{}", daemon_unreachable(&socket));
+            return 1;
         }
     };
     if response.success {
@@ -24,23 +25,23 @@ pub(super) fn toggle() -> i32 {
             "✅ Tiling state toggled: {}",
             if enabled { "Enabled" } else { "Paused" }
         );
+        0
     } else {
         println!(
             "❌ Failed: {}",
             response.error.unwrap_or_else(|| "Unknown error".into())
         );
+        1
     }
-    0
 }
 
 pub(super) fn reconcile() -> i32 {
-    let client = RpcClient::new(socket_path());
+    let socket = socket_path();
+    let client = RpcClient::new(&socket);
     let response = match client.call(request(RPCMethod::Reconcile), Duration::from_secs(3)) {
         Ok(response) => response,
         Err(_) => {
-            println!(
-                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
-            );
+            println!("{}", daemon_unreachable(&socket));
             return 1;
         }
     };
@@ -72,42 +73,48 @@ pub(super) fn reconcile() -> i32 {
     0
 }
 
-pub(super) fn rpc(args: &[String]) -> i32 {
-    let Some(method) = args.first() else {
-        println!("Usage: spool rpc <method> [key:value ...]");
-        return 1;
-    };
-
-    let mut params = std::collections::HashMap::new();
-    for parameter in &args[1..] {
+pub(super) fn rpc(RpcArgs { method, params }: RpcArgs) -> i32 {
+    let mut values = HashMap::new();
+    for parameter in params {
         if let Some((key, value)) = parameter.split_once(':') {
-            params.insert(key.to_owned(), value.to_owned());
+            values.insert(key.to_owned(), value.to_owned());
         }
     }
 
     let mut request = RPCRequest {
         id: format!("cli-{}", std::process::id()),
-        method: method.clone(),
+        method,
         params: None,
     };
-    request.params = (!params.is_empty()).then_some(params);
-    match RpcClient::new(socket_path()).call(request, Duration::from_secs(3)) {
+    request.params = (!values.is_empty()).then_some(values);
+    let socket = socket_path();
+    match RpcClient::new(&socket).call(request, Duration::from_secs(3)) {
         Ok(response) => match serde_json::to_string(&response) {
-            Ok(json) => println!("{json}"),
-            Err(error) => println!("❌ RPC call failed: {error}"),
+            Ok(json) => {
+                println!("{json}");
+                0
+            }
+            Err(error) => {
+                println!("❌ RPC call failed: {error}");
+                1
+            }
         },
-        Err(error) => println!("❌ RPC call failed: {}", swift_style_io_error(&error)),
+        Err(error) => {
+            println!("{}", daemon_unreachable(&socket));
+            println!("❌ RPC call failed: {}", swift_style_io_error(&error));
+            1
+        }
     }
-    0
 }
 
 pub(super) fn quit() -> i32 {
-    let client = RpcClient::new(socket_path());
+    let socket = socket_path();
+    let client = RpcClient::new(&socket);
     let response = match client.call(request(RPCMethod::Quit), Duration::from_secs(30)) {
         Ok(response) => response,
         Err(_) => {
-            println!("❌ Spool daemon is not running.");
-            return 0;
+            println!("{}", daemon_unreachable(&socket));
+            return 1;
         }
     };
     if !response.success {
@@ -115,7 +122,7 @@ pub(super) fn quit() -> i32 {
             "❌ Failed: {}",
             response.error.unwrap_or_else(|| "Unknown error".into())
         );
-        return 0;
+        return 1;
     }
     let unrestored = response
         .data
@@ -127,9 +134,9 @@ pub(super) fn quit() -> i32 {
     quit_exit_code(unrestored)
 }
 
-/// What `spool quit` prints for one shutdown result. The `unrestored` count
-/// also includes a restore pass whose window inventory was unreadable, so a
-/// failed enumeration shows up here instead of only in the daemon log.
+/// What `spool daemon quit` prints for one shutdown result. The `unrestored`
+/// count also includes a restore pass whose window inventory was unreadable, so
+/// a failed enumeration shows up here instead of only in the daemon log.
 pub(crate) fn quit_message(unrestored: u64) -> String {
     if unrestored > 0 {
         format!(

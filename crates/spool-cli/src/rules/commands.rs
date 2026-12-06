@@ -1,50 +1,15 @@
+//! `spool action rules explain|undo <window-id>`: the daemon-backed rule
+//! queries. `spool rules list` lives in this module too but needs no daemon.
+
 use super::render::{render_explain, render_rules, render_undo};
+use crate::rpc_helpers::daemon_unreachable;
 use spool_config::{discover_user, load_startup_document, report_discovery};
 use spool_ipc::{RPCMethod, RpcClient, RuleExplainReport, RuleUndoReport};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
-const RULES_USAGE: &str = "Usage:
-  spool rules list                  Print the window rules in effect, in matching order
-                                    (reads the config file; no daemon needed)
-  spool rules explain <window-id>   Show one window's live facts, matched rule,
-                                    application state and last error
-  spool rules undo <window-id>      Move a window a rule sent to another Space back to
-                                    its visible Space and clear its rule state
-
-`spool rescue` only recalls off-screen windows within their own Space; it does not return a
-window a rule moved to another Space. Use `rules undo` for that.";
-
-const DAEMON_UNAVAILABLE: &str =
-    "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?";
-
-pub(crate) fn run(args: &[String]) -> i32 {
-    run_with_socket(args, crate::socket_path())
-}
-
-pub(super) fn run_with_socket(args: &[String], socket: PathBuf) -> i32 {
-    match args {
-        [] => list(),
-        [command] if command == "list" => list(),
-        [command] if is_help(command) => {
-            println!("{RULES_USAGE}");
-            0
-        }
-        [command, window] if command == "explain" => explain(window, &socket),
-        [command, window] if command == "undo" => undo(window, &socket),
-        _ => {
-            println!("{RULES_USAGE}");
-            1
-        }
-    }
-}
-
-fn is_help(argument: &str) -> bool {
-    matches!(argument, "--help" | "-h" | "help")
-}
-
-fn list() -> i32 {
+pub(crate) fn list() -> i32 {
     let discovery = discover_user();
     let path = discovery.selected_path().to_path_buf();
     report_discovery(&discovery);
@@ -64,7 +29,15 @@ fn parse_window_id(raw: &str) -> Option<u32> {
     raw.strip_prefix('#').unwrap_or(raw).parse::<u32>().ok()
 }
 
-fn explain(raw_window: &str, socket: &Path) -> i32 {
+pub(crate) fn explain(raw_window: &str) -> i32 {
+    explain_with_socket(raw_window, &crate::socket_path())
+}
+
+pub(crate) fn undo(raw_window: &str) -> i32 {
+    undo_with_socket(raw_window, &crate::socket_path())
+}
+
+pub(crate) fn explain_with_socket(raw_window: &str, socket: &Path) -> i32 {
     let Some(window_id) = parse_window_id(raw_window) else {
         println!(
             "❌ Invalid window id '{raw_window}'; expected a numeric window id (for example 1234)."
@@ -79,7 +52,7 @@ fn explain(raw_window: &str, socket: &Path) -> i32 {
     let response = match RpcClient::new(socket).call(request, Duration::from_secs(3)) {
         Ok(response) => response,
         Err(_) => {
-            println!("{DAEMON_UNAVAILABLE}");
+            println!("{}", daemon_unreachable(socket));
             return 1;
         }
     };
@@ -104,7 +77,7 @@ fn explain(raw_window: &str, socket: &Path) -> i32 {
     if report.exists == Some(true) { 0 } else { 1 }
 }
 
-fn undo(raw_window: &str, socket: &Path) -> i32 {
+pub(crate) fn undo_with_socket(raw_window: &str, socket: &Path) -> i32 {
     let Some(window_id) = parse_window_id(raw_window) else {
         println!(
             "❌ Invalid window id '{raw_window}'; expected a numeric window id (for example 1234)."
@@ -119,7 +92,7 @@ fn undo(raw_window: &str, socket: &Path) -> i32 {
     let response = match RpcClient::new(socket).call(request, Duration::from_secs(30)) {
         Ok(response) => response,
         Err(_) => {
-            println!("{DAEMON_UNAVAILABLE}");
+            println!("{}", daemon_unreachable(socket));
             return 1;
         }
     };

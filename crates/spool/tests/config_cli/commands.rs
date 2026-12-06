@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use super::support::{CONFIG_USAGE, NO_RULES_SUMMARY, TempHome, bundled_default, run};
+use super::support::{NO_RULES_SUMMARY, TempHome, bundled_default, run};
 
 #[test]
 fn path_check_show_and_help_never_require_a_running_daemon() {
@@ -34,11 +34,20 @@ fn path_check_show_and_help_never_require_a_running_daemon() {
     assert!(show_output.stderr.is_empty());
     assert!(!path.exists());
 
-    for args in [vec!["config"], vec!["config", "unknown"]] {
+    // clap owns the usage text now: a missing or unknown subcommand is exit 1
+    // with the group's usage on stderr, never clap's default exit 2.
+    for (args, expected) in [
+        (vec!["config"], "Usage: spool config"),
+        (
+            vec!["config", "unknown"],
+            "unrecognized subcommand 'unknown'",
+        ),
+    ] {
         let output = run(&home, &args);
-        assert_eq!(output.status.code(), Some(1));
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), CONFIG_USAGE);
-        assert!(output.stderr.is_empty());
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
     }
 }
 

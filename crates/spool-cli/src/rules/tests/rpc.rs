@@ -1,22 +1,14 @@
-use super::super::commands::run_with_socket;
+use super::super::commands::{explain_with_socket, undo_with_socket};
 use super::support::{report, temp_socket, undo};
 use spool_ipc::{AfterResponse, DumpRule, RPCResponse, RpcServer, RuleDecisionReport};
 
 #[test]
-fn rules_commands_reject_bad_arguments_without_a_daemon() {
+fn rules_actions_reject_bad_arguments_without_a_daemon() {
     let socket = temp_socket("args");
-    for args in [
-        vec!["explain"],
-        vec!["undo"],
-        vec!["explain", "not-a-number"],
-        vec!["undo", "0x10"],
-        vec!["explain", "7", "extra"],
-        vec!["unknown", "7"],
-    ] {
-        let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
-        assert_eq!(run_with_socket(&args, socket.clone()), 1, "{args:?}");
+    for raw in ["not-a-number", "0x10"] {
+        assert_eq!(explain_with_socket(raw, &socket), 1, "explain {raw}");
+        assert_eq!(undo_with_socket(raw, &socket), 1, "undo {raw}");
     }
-    assert_eq!(run_with_socket(&["--help".to_owned()], socket), 0);
 }
 
 #[test]
@@ -25,14 +17,8 @@ fn explain_and_undo_report_daemon_unavailable() {
     // panic or claim the work happened.
     let socket = temp_socket("missing");
     let _ = std::fs::remove_file(&socket);
-    assert_eq!(
-        run_with_socket(&["explain".to_owned(), "7".to_owned()], socket.clone()),
-        1
-    );
-    assert_eq!(
-        run_with_socket(&["undo".to_owned(), "7".to_owned()], socket),
-        1
-    );
+    assert_eq!(explain_with_socket("7", &socket), 1);
+    assert_eq!(undo_with_socket("7", &socket), 1);
 }
 
 #[test]
@@ -67,7 +53,7 @@ fn explain_reads_the_reports_the_daemon_sends() {
             })
             .unwrap();
     });
-    let code = run_with_socket(&["explain".to_owned(), "2".to_owned()], socket.clone());
+    let code = explain_with_socket("2", &socket);
     handle.join().unwrap();
     let _ = std::fs::remove_file(&socket);
     assert_eq!(code, 0);
@@ -89,7 +75,7 @@ fn undo_returns_nonzero_when_the_daemon_could_not_move_the_window() {
             })
             .unwrap();
     });
-    let code = run_with_socket(&["undo".to_owned(), "7".to_owned()], socket.clone());
+    let code = undo_with_socket("7", &socket);
     handle.join().unwrap();
     let _ = std::fs::remove_file(&socket);
     assert_eq!(code, 1);
@@ -113,7 +99,7 @@ fn explain_returns_nonzero_when_the_window_facts_are_unreadable() {
             })
             .unwrap();
     });
-    let code = run_with_socket(&["explain".to_owned(), "7".to_owned()], socket.clone());
+    let code = explain_with_socket("7", &socket);
     handle.join().unwrap();
     let _ = std::fs::remove_file(&socket);
     assert_eq!(code, 1);
@@ -138,7 +124,7 @@ fn undo_partial_returns_nonzero_and_prints_the_detail() {
             })
             .unwrap();
     });
-    let code = run_with_socket(&["undo".to_owned(), "7".to_owned()], socket.clone());
+    let code = undo_with_socket("7", &socket);
     handle.join().unwrap();
     let _ = std::fs::remove_file(&socket);
     assert_eq!(code, 1);

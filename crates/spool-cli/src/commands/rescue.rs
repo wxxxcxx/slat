@@ -17,12 +17,10 @@ use std::time::Duration;
 
 pub(crate) const RESCUE_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
-const USAGE: &str = "Usage: spool rescue [--standalone]";
 const UNREACHABLE_HINT: &str = "spool rescue --standalone";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RescueCommand {
-    Help,
     Run { standalone: bool },
 }
 
@@ -48,43 +46,14 @@ impl RescueOutput {
     }
 }
 
-pub(crate) fn parse_rescue_options(args: &[String]) -> Result<RescueCommand, String> {
-    let mut standalone = false;
-    let mut help = false;
-    for arg in args {
-        match arg.as_str() {
-            "--standalone" if standalone => {
-                return Err(format!(
-                    "Duplicate option for rescue: '--standalone'\n\n{USAGE}"
-                ));
-            }
-            "--standalone" => standalone = true,
-            "--help" | "-h" => help = true,
-            unknown => {
-                return Err(format!("Unknown option for rescue: '{unknown}'\n\n{USAGE}"));
-            }
-        }
-    }
-    Ok(if help {
-        RescueCommand::Help
-    } else {
-        RescueCommand::Run { standalone }
-    })
-}
-
 /// Pure orchestration of both modes; the transport and the desktop are
 /// injected so every branch is unit-testable without a daemon.
 pub(crate) fn execute_rescue(
-    args: &[String],
+    command: RescueCommand,
     call_daemon: impl FnOnce() -> Result<RPCResponse, RpcCallError>,
     run_standalone: impl FnOnce() -> Result<RescueOutcome, ReadError>,
 ) -> RescueOutput {
-    let command = match parse_rescue_options(args) {
-        Ok(command) => command,
-        Err(message) => return RescueOutput::failure(vec![format!("❌ {message}")]),
-    };
     match command {
-        RescueCommand::Help => RescueOutput::success(HELP.to_owned()),
         RescueCommand::Run { standalone: true } => standalone_output(run_standalone),
         RescueCommand::Run { standalone: false } => match call_daemon() {
             Ok(response) => daemon_response_output(response),
@@ -186,9 +155,9 @@ fn run_local_standalone_rescue() -> Result<RescueOutcome, ReadError> {
         .standalone_rescue()
 }
 
-pub(crate) fn rescue(args: &[String]) -> i32 {
+pub(crate) fn rescue(standalone: bool) -> i32 {
     let output = execute_rescue(
-        args,
+        RescueCommand::Run { standalone },
         || {
             RpcClient::new(socket_path())
                 .call_classified(request(RPCMethod::Rescue), RESCUE_RPC_TIMEOUT)
@@ -200,13 +169,3 @@ pub(crate) fn rescue(args: &[String]) -> i32 {
     }
     output.exit_code
 }
-
-const HELP: &str = "Usage: spool rescue [--standalone]
-
-Recall every offscreen standard window back to its display.
-  (default)     Ask the running daemon. If no daemon is listening, rescue
-                locally across all Spaces instead (marked [standalone]).
-  --standalone  Rescue locally without asking the daemon, even when a daemon
-                is running or hung.
-Frame writes do not change Space membership: a window a rule moved to
-another Space is returned by `rules undo <window-id>`, not by rescue.";

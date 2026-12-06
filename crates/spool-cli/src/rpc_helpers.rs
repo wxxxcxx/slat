@@ -1,10 +1,14 @@
 use spool_ipc::{RPCMethod, RPCRequest, RpcClient};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub(crate) fn requests_help(args: &[String]) -> bool {
-    args.iter()
-        .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "help"))
+/// The one diagnostic every daemon-backed command prints when the daemon is
+/// not reachable: it names the socket the CLI tried and how to start a daemon.
+pub(crate) fn daemon_unreachable(socket: &Path) -> String {
+    format!(
+        "❌ Could not reach the Spool daemon at {}. Start it with `spool run`.",
+        socket.display()
+    )
 }
 
 pub(crate) fn call_outcome(
@@ -15,12 +19,11 @@ pub(crate) fn call_outcome(
 ) -> i32 {
     let mut request = request(method);
     request.params = Some(params);
-    let response = match RpcClient::new(socket_path()).call(request, Duration::from_secs(5)) {
+    let socket = socket_path();
+    let response = match RpcClient::new(&socket).call(request, Duration::from_secs(5)) {
         Ok(response) => response,
         Err(_) => {
-            println!(
-                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
-            );
+            println!("{}", daemon_unreachable(&socket));
             return 1;
         }
     };
