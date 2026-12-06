@@ -242,8 +242,14 @@ fn rules_undo_reports_partial_when_the_engine_commit_fails() {
     assert_eq!(engine_space, SpaceId(2));
     let frame = desktop.state().borrow().displays[0].visible_frame;
     assert!(matches!(
-        host.spaces
-            .move_container_to_space(SpaceId(2), SpaceId(1), container, frame, false),
+        host.spaces.move_container_to_space(
+            SpaceId(2),
+            SpaceId(1),
+            container,
+            frame,
+            false,
+            FocusOwner::None,
+        ),
         spool_domain::ContainerSpaceMoveOutcome::Moved
     ));
     desktop.state().borrow_mut().move_applies_membership = true;

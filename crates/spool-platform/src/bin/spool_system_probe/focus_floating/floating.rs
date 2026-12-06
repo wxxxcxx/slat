@@ -54,12 +54,13 @@ pub(crate) fn probe_floating(
     }
     probe.spaces.remove_window(fixed_window);
     // Removing the focused float falls back to the tiling layer when the Tree
-    // still has windows: `KnownSpaceState::resolved_focus_owner` prefers the
-    // Window Chain and only then the Floating Layer's entry point, which is the
-    // order `focus_after_removal_prefers_successor_then_predecessor_then_floating`
-    // pins. The surviving float must still be in the layer, and nothing may
+    // still has windows: the resolver prefers the Window Chain and only then the
+    // Floating Layer's entry point. The surviving float must still be in the
+    // layer, and nothing may
     // report the removed window.
-    let fallback = probe.spaces.focus_owner();
+    // The probe states the focus event it means: the window it just removed
+    // was focused, so the resolver falls back to the Window Chain.
+    let fallback = probe.spaces.focus_owner(Some(fixed_window));
     if !matches!(fallback, FocusOwner::Tiling(id) if id == window_a || id == window_b) {
         return Err(ProbeFailure::Failed(format!(
             "focus fallback after losing the top float was {fallback:?}; a remaining \
@@ -98,9 +99,11 @@ pub(crate) fn probe_floating(
         .facts
         .retile(&mut conversion.spaces, &[window_a, window_b], screen);
     if !matches!(
-        conversion
-            .facts
-            .execute(&mut conversion.spaces, EngineCommand::ToggleFloating),
+        conversion.facts.execute(
+            &mut conversion.spaces,
+            EngineCommand::ToggleFloating,
+            FocusOwner::Tiling(window_a),
+        ),
         EngineCommandResult::ToggledFloating {
             layer: Some(spool_domain::WindowClass::Floating)
         }
@@ -122,9 +125,11 @@ pub(crate) fn probe_floating(
             "tree-to-floating probe left the window in both layers or neither".into(),
         ));
     }
-    let back_to_tree = conversion
-        .facts
-        .execute(&mut conversion.spaces, EngineCommand::ToggleFloating);
+    let back_to_tree = conversion.facts.execute(
+        &mut conversion.spaces,
+        EngineCommand::ToggleFloating,
+        FocusOwner::Floating(window_a),
+    );
     let restored = conversion.spaces.current_view().ok_or_else(|| {
         ProbeFailure::Failed("floating-to-tree probe has no current Known Space".into())
     })?;

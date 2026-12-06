@@ -205,6 +205,7 @@ fn hidden_space_floating_containers_stay_out_of_the_tiling_tree_during_reconcile
             spool_domain::ContainerId::floating(WindowId(9)),
             Rect::new(1000.0, 25.0, 1000.0, 800.0),
             false,
+            FocusOwner::None,
         ),
         spool_domain::ContainerSpaceMoveOutcome::Moved
     );

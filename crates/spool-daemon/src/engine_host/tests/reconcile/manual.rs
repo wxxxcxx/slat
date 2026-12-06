@@ -9,6 +9,7 @@ use super::super::*;
 fn a_converged_manual_reconcile_presents_nothing() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
@@ -48,6 +49,7 @@ fn a_converged_manual_reconcile_presents_nothing() {
 fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     {
@@ -93,6 +95,7 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
     // system-tween Place, no cover, no park (ADR-0044 §1).
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     desktop_state.borrow_mut().ignore_display_space_filter = true;
@@ -174,6 +177,7 @@ fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves
  {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
@@ -188,7 +192,7 @@ fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves
     );
     let chain_before = current_view(&host.spaces).window_chain().clone();
     let profile_before = current_view(&host.spaces).slot_profile().clone();
-    let focus_before = host.spaces.focus_owner();
+    let focus_before = host.focus_owner();
     writer.writes().borrow_mut().clear();
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
@@ -196,13 +200,14 @@ fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves
     assert!(writer.writes().borrow().is_empty());
     assert_eq!(current_view(&host.spaces).window_chain(), &chain_before);
     assert_eq!(current_view(&host.spaces).slot_profile(), &profile_before);
-    assert_eq!(host.spaces.focus_owner(), focus_before);
+    assert_eq!(host.focus_owner(), focus_before);
 }
 
 #[test]
 fn repeated_scripted_reconcile_has_zero_window_writes() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();

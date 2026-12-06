@@ -10,10 +10,12 @@ pub(super) const INVISIBLE_AX_FOCUS_MESSAGE: &str = "AX focus in an invisible Sp
 pub(super) const WINDOW_LIMITS_UNAVAILABLE_MESSAGE: &str =
     "AX window size limits unavailable; WindowServer constraints are the only source";
 
-/// Diagnosed once per failure episode when the system focused window cannot be
-/// read. The previous Focus Owner is kept, so this is the only trace that focus
-/// adoption was skipped.
+/// Diagnosed once per episode when a system focus fact cannot be read.
 pub(super) const FOCUS_UNREADABLE_MESSAGE: &str = "focused window unreadable";
+
+/// Diagnosed once per refusal episode when a command that needs a Focus Owner
+/// could not resolve one from the live system read. The command does nothing.
+pub(super) const COMMAND_FOCUS_REFUSED_MESSAGE: &str = "focus command refused";
 
 impl<D, W, G> EngineHost<D, W, G>
 where

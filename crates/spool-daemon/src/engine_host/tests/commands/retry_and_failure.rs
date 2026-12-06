@@ -133,6 +133,8 @@ fn follow_failure_after_full_move_keeps_engine_on_source_and_reports_moved_follo
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Failed;
     host.start();
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), true);
@@ -165,6 +167,8 @@ fn follow_activation_failure_restores_source_space_and_reports_follow_failed() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let focused = host.focused_window_id().unwrap();
     world.borrow_mut().reject_activation_for = Some(focused);
 
@@ -750,6 +754,7 @@ fn a_follow_verification_failure_restores_the_source_space() {
         container,
         Rect::default(),
         false,
+        FocusOwner::None,
     );
     desktop
         .state()

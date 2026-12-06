@@ -132,6 +132,11 @@ impl WindowWriting for TestWriter {
             ));
         }
         world.activated.push(window_id);
+        // Activation moves the system focus on a real desktop, so the fake
+        // models the live fact every command reads and the snapshot fact the
+        // reconcile sees.
+        world.focused_window = Some(window_id);
+        world.focused_now = Some(window_id);
         world
             .activation_order
             .push(format!("activate:{}", window_id.0));

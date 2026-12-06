@@ -12,8 +12,12 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
     let store = crate::profile_store::SlotProfileStore::at(&path);
     let scenario = scripted_scenario(&[1, 2, 3]);
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_store(scenario, store.clone());
     host.start();
+    // The system focus starts on the last window; `First` then moves it.
+    scripted_focus(&desktop, Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
     assert_eq!(
         host.execute(EngineCommand::Focus {
             command: FocusCommand::First,
@@ -94,6 +98,7 @@ fn a_ratio_shortcut_without_a_neighbour_is_a_diagnosed_no_op() {
     let store = crate::profile_store::SlotProfileStore::at(&path);
     let scenario = scripted_scenario(&[1]);
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let diagnostics = scenario.diagnostics.clone();
     let mut host = host_with_scripted_store(scenario, store);
     host.start();
@@ -132,6 +137,7 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
         spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(350.0, 100.0)), None),
     );
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_store(scenario, store.clone());
     host.start();
 

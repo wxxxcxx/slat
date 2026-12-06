@@ -103,7 +103,10 @@ fn a_pending_different_target_skips_the_switch_tail() {
             command: FocusCommand::Right,
             floating_entry: None,
         },
+        FocusOwner::Tiling(WindowId(3)),
     );
+    // The system reports the window the command activated.
+    host.note_focus_event(Some(WindowId(4)));
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
     host.set_pending_switch_slot(std::rc::Rc::new(std::cell::RefCell::new(Some(
@@ -157,7 +160,10 @@ fn a_pending_same_target_keeps_the_switch_tail() {
             command: FocusCommand::Right,
             floating_entry: None,
         },
+        FocusOwner::Tiling(WindowId(3)),
     );
+    // The system reports the window the command activated.
+    host.note_focus_event(Some(WindowId(4)));
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
     host.set_pending_switch_slot(std::rc::Rc::new(std::cell::RefCell::new(Some(

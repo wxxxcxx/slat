@@ -21,7 +21,10 @@ fn divider_host() -> (
     host.start();
     install_drag_tree(&mut host);
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     host.present_current_interaction();
     (host, world, interaction, diagnostics)
 }

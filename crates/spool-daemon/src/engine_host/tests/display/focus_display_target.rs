@@ -14,7 +14,10 @@ fn focus_display_uses_the_owner_rule_when_two_displays_show_the_same_space() {
     displays[1].is_active = true;
     world.borrow_mut().displays = displays.clone();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     assert_eq!(
         host.focus_display(&displays).map(|display| display.id),
@@ -85,6 +88,7 @@ fn focus_display_skips_wrong_space_and_unreadable_membership_candidates() {
         )),
         DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
@@ -139,6 +143,7 @@ fn focus_display_skips_a_candidate_that_vanishes_before_activation() {
         )),
         DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
@@ -194,6 +199,7 @@ fn focus_display_skips_unreadable_windows_before_the_frontmost_managed_window() 
         )),
         DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
@@ -246,6 +252,7 @@ fn focus_display_ignores_non_normal_layer_windows_in_front() {
         )),
         DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
@@ -293,6 +300,7 @@ fn focus_display_all_vanished_candidates_fall_back_to_pointer_only() {
     ];
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().vanish_all_activations = true;
     world.borrow_mut().activated.clear();
 
@@ -305,7 +313,7 @@ fn focus_display_all_vanished_candidates_fall_back_to_pointer_only() {
     assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));
     assert!(world.borrow().activated.is_empty());
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::None);
+    assert_eq!(host.focus_owner(), FocusOwner::None);
     assert!(
         host.spaces
             .tree_for_space(SpaceId(8))
@@ -377,6 +385,7 @@ fn focus_display_upserts_a_new_frontmost_window_into_an_existing_target_tree() {
         )),
         DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(4)));
     assert_eq!(host.focused_window_id(), Some(WindowId(4)));
     assert_eq!(world.borrow().activated, vec![WindowId(4)]);
     assert!(
@@ -438,6 +447,7 @@ fn focus_display_activates_the_frontmost_managed_window_in_the_target_space() {
         &[WindowId(2), WindowId(3)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
@@ -449,6 +459,7 @@ fn focus_display_activates_the_frontmost_managed_window_in_the_target_space() {
         )),
         spool_domain::DisplayFocusOutcome::Focused
     );
+    system_focused(&world, Some(WindowId(3)));
     assert_eq!(host.focused_window_id(), Some(WindowId(3)));
     assert_eq!(world.borrow().activated, vec![WindowId(3)]);
 }

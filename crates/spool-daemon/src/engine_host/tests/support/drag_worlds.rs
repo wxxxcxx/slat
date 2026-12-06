@@ -78,7 +78,10 @@ pub(crate) fn assert_click_was_not_a_spool_interaction(
         "a refused click must not activate"
     );
     assert!(world.borrow().backdrop.is_empty());
-    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    // A refused click leaves the system focus where it was; the daemon reports
+    // exactly that fact and records none of its own.
+    let expected_focus = world.borrow().focused_now.or(world.borrow().focused_window);
+    assert_eq!(host.focused_window_id(), expected_focus);
     assert!(
         host.slot_drag.is_none(),
         "a refused click must not drag a slot"

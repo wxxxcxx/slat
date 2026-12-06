@@ -11,7 +11,7 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
     host.spaces.focus_floating_window(WindowId(3));
     let chain = current_view(&host.spaces).spine_tree().all_window_ids();
     let profile = current_view(&host.spaces).slot_profile().clone();
-    let focus = host.spaces.focus_owner();
+    let focus = host.focus_owner();
     let floating = host.floating_order();
     let completed_before = host.completed_reconciles;
     let _ = host.scheduler.take_for_tick();
@@ -61,7 +61,7 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
         chain
     );
     assert_eq!(current_view(&host.spaces).slot_profile(), &profile);
-    assert_eq!(host.spaces.focus_owner(), focus);
+    assert_eq!(host.focus_owner(), focus);
     assert_eq!(host.floating_order(), floating);
     assert!(
         host.scheduler

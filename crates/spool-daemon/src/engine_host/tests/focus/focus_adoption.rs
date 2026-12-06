@@ -2,13 +2,14 @@
 
 use super::super::*;
 
-/// An unreadable focus fact during a membership change keeps the derived owner
-/// and reuses the existing bounded retry and one-diagnostic contract.
+/// An unreadable live focus fact leaves the focus event trace alone and reuses
+/// the existing bounded retry and one-diagnostic contract.
 #[test]
-fn membership_change_with_unreadable_focus_keeps_the_owner_and_schedules_one_retry() {
+fn an_unreadable_live_focus_read_schedules_one_bounded_retry_and_reports_once() {
     let (mut host, world, diagnostics) = host_with_state();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
+    host.note_focus_event(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     let unreadable_reports = || {
         diagnostics
@@ -25,14 +26,14 @@ fn membership_change_with_unreadable_focus_keeps_the_owner_and_schedules_one_ret
         .borrow_mut()
         .spaces
         .insert(WindowId(3), vec![SpaceId(7)]);
-    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().fail_focused_now = true;
 
-    host.sync_visible_spaces(true);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
 
     assert_eq!(
-        host.spaces.focus_owner(),
-        FocusOwner::Tiling(WindowId(3)),
-        "an unreadable fact is not evidence that focus moved, so the owner is retained"
+        host.focus_event_for_test(),
+        Some(WindowId(1)),
+        "an unreadable live read is not evidence that focus moved, and only          FocusChanged writes the trace"
     );
     assert_eq!(
         unreadable_reports(),
@@ -54,21 +55,30 @@ fn membership_change_with_unreadable_focus_keeps_the_owner_and_schedules_one_ret
 }
 
 #[test]
-fn system_activation_adopts_background_focus_while_snapshot_is_pending() {
+fn system_activation_points_the_engine_at_the_live_focused_space_without_recording_focus() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().windows.push(live_window(WindowId(3)));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+    world.borrow_mut().focused_now = Some(WindowId(3));
     world.borrow_mut().snapshot_pending = true;
-    world.borrow_mut().fail_focused_window = true;
-    world.borrow_mut().latest_focused = Some(WindowId(2));
 
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert_eq!(
-        host.focused_window_id(),
-        Some(WindowId(2)),
-        "background focus facts must be adopted without waiting for a full snapshot"
+        host.spaces.current_space(),
+        Some(SpaceId(7)),
+        "the engine follows the live focus to its Space without waiting for a snapshot"
+    );
+    assert_eq!(
+        host.focus_event_for_test(),
+        Some(WindowId(1)),
+        "adoption never writes the trace; only FocusChanged does"
     );
     assert_eq!(
         world.borrow().backdrop.last(),
@@ -88,8 +98,12 @@ fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(2));
     world.borrow_mut().backdrop.clear();
 
@@ -117,8 +131,12 @@ fn a_live_focus_adoption_is_not_undone_by_a_stale_background_fact() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().latest_focused = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(2));
     world.borrow_mut().snapshot_pending = true;
@@ -145,14 +163,17 @@ fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().fail_focused_now = true;
     world.borrow_mut().focused_window = Some(WindowId(2));
 
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
 
     assert_eq!(
-        host.focused_window_id(),
+        host.focus_event_for_test(),
         Some(WindowId(1)),
         "an unreadable live read is not evidence that focus moved"
     );
@@ -160,9 +181,10 @@ fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
     world.borrow_mut().fail_focused_now = false;
     host.on_tick();
     assert_eq!(
-        host.focused_window_id(),
-        Some(WindowId(2)),
-        "the reconcile that follows adopts the readable fact"
+        host.focus_event_for_test(),
+        Some(WindowId(1)),
+        "a readable background fact points the engine at a Space and never at a \
+         new Focus Owner: only FocusChanged writes the trace"
     );
 }
 
@@ -170,7 +192,10 @@ fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
 fn system_activation_without_a_background_focus_fact_keeps_the_previous_owner() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
 
@@ -197,7 +222,11 @@ fn system_activation_fast_path_still_requeues_the_full_reconcile() {
 
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
-    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(
+        host.focus_event_for_test(),
+        None,
+        "no FocusChanged event has arrived, so no window owns focus by trace"
+    );
     assert_eq!(
         host.scheduler
             .dirty_reason_counts()

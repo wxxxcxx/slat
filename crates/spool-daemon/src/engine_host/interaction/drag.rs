@@ -40,7 +40,7 @@ where
             (
                 view.spine_tree(),
                 view.layout_memory().clone(),
-                view.focus_owner(),
+                view.focus_owner(self.focus_event()),
                 view.slot_profile().clone(),
                 view.floating_layer().order().to_vec(),
             )
@@ -372,7 +372,7 @@ where
             space,
             &tree,
             self.slot_handle_hovered(),
-            view.focus_owner(),
+            view.focus_owner(self.focus_event()),
             display.visible_frame,
             InteractionPresentationSpec::default(),
         )

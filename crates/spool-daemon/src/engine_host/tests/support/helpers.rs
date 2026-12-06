@@ -119,7 +119,7 @@ impl KnownSpaceWorld {
 }
 
 /// Imports `world` in one call.
-pub(crate) fn import_world(spaces: &mut KnownSpaces, world: KnownSpaceWorld) {
+pub(crate) fn import_world(spaces: &mut KnownSpaces, world: KnownSpaceWorld) -> Option<WindowId> {
     if let Some(space) = world.space {
         spaces.ensure_space(space);
         spaces.switch_space(space);
@@ -127,26 +127,26 @@ pub(crate) fn import_world(spaces: &mut KnownSpaces, world: KnownSpaceWorld) {
     if let Some(tree) = world.tree {
         spaces.set_tree_root(Some(tree));
     }
+    // The engine stores no focus, so a world states the focus *event* its
+    // scenario models; callers that care write it with `note_focus_event`.
+    let mut focused = None;
     for focus in world.focus {
-        let container = match focus {
-            WorldFocus::Window(window) => {
-                current_view(spaces)
-                    .spine_tree()
-                    .find_leaf(window)
-                    .expect("the imported Tree holds the window to focus")
-                    .0
-            }
+        focused = Some(match focus {
+            WorldFocus::Window(window) => window,
             WorldFocus::TreeRoot => current_view(spaces)
                 .spine_tree()
                 .root()
                 .expect("a TreeRoot world imports a Tree")
-                .id(),
-        };
-        spaces.set_focused_node(Some(container));
+                .all_leaves()
+                .first()
+                .map(|(_, window_id)| *window_id)
+                .expect("a world rooted in a Tree holds at least one window"),
+        });
     }
     if world.forget_layout_facts {
         spaces.clear_all_layout_memory();
     }
+    focused
 }
 
 /// Read-only projection of the host's current Known Space.
@@ -255,7 +255,7 @@ pub(crate) fn layout_truth_snapshot(
     (
         view.window_chain().window_ids(),
         view.slot_profile().ratios().to_vec(),
-        view.focus_owner(),
+        view.focus_owner(host.focus_event()),
         view.floating_layer().order().to_vec(),
         view.floating_layer().recency().to_vec(),
     )
@@ -442,12 +442,39 @@ pub(crate) fn host_with_dialog() -> (
         .frames
         .insert(id, Rect::new(300.0, 200.0, 400.0, 300.0));
     host.start();
-    let _ = host.execute(EngineCommand::Focus {
-        command: FocusCommand::Floating,
-        floating_entry: None,
-    });
+    let focus = host.focus_owner();
+    let outcome = host.facts.execute(
+        &mut host.spaces,
+        EngineCommand::Focus {
+            command: FocusCommand::Floating,
+            floating_entry: None,
+        },
+        focus,
+    );
+    assert!(matches!(
+        outcome,
+        EngineCommandResult::Focused {
+            owner: FocusOwner::Floating(owner),
+            ..
+        } if owner == id
+    ));
+    // The command's activation makes the system report this window: model the
+    // live fact and the `FocusChanged` event it produces.
+    system_focused(&world, Some(id));
+    host.note_focus_event(Some(id));
     assert_eq!(host.focused_window_id(), Some(id));
     (host, world, diagnostics, id)
+}
+
+/// Model the system's own focus fact.
+///
+/// Activating a window makes macOS report it as focused: the live read every
+/// command makes, and the `FocusChanged` event the daemon keeps. The engine
+/// stores no focus, so a scenario states both when it needs them.
+pub(crate) fn system_focused(world: &Rc<RefCell<TestWorld>>, window: Option<WindowId>) {
+    let mut world = world.borrow_mut();
+    world.focused_window = window;
+    world.focused_now = window;
 }
 
 pub(crate) fn install_drag_tree(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>) {

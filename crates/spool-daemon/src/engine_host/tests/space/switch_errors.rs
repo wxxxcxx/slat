@@ -6,7 +6,9 @@ use super::super::*;
 fn unreadable_displays_hide_every_space_backdrop_without_writing() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().fail_displays = true;
     let writes_before = world.borrow().writes;
 
@@ -211,6 +213,9 @@ fn unsupported_window_space_bridge_does_not_mutate_the_container_tree() {
     host.start();
     let before = current_view(&host.spaces).spine_tree().all_window_ids();
     world.borrow_mut().window_move_outcome = WindowSpaceMoveOutcome::Unsupported;
+    // A move command resolves its source window from the system focus.
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);

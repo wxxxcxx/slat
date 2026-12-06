@@ -6,7 +6,20 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+/// The Focus Owner a focus command resolves to, and whether it moved.
+///
+/// Commands compute this and then activate the window themselves: the engine
+/// never records focus, so the next command re-reads the system and continuous
+/// consumers read the `FocusChanged` trace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusOutcome {
+    pub owner: FocusOwner,
+    pub changed: bool,
+}
+
 impl KnownSpaces {
+    /// Marks a floating window as the most recently used one. Recency is a
+    /// durable Floating Layer fact; focus itself is not.
     pub fn focus_floating_window(&mut self, window_id: WindowId) -> bool {
         let Some(state) = self.current_state_mut() else {
             return false;
@@ -14,13 +27,22 @@ impl KnownSpaces {
         if !state.floating_layer.contains(window_id) {
             return false;
         }
-        state.focus_owner = FocusOwner::Floating(window_id);
         state.floating_layer.touch_recency(window_id);
         true
     }
 
-    pub fn toggle_floating(&mut self, _screen_bounds: Rect) -> Option<WindowClass> {
-        let focused_float = self.current_state()?.focus_owner.floating_window_id();
+    /// Moves the focused layer across the tiling/floating boundary.
+    ///
+    /// `focus` is the Focus Owner the caller resolved before the command; the
+    /// returned class is the one the toggled window now has. The caller
+    /// activates that window and passes its id on explicitly, so no system
+    /// read is needed afterwards.
+    pub fn toggle_floating(
+        &mut self,
+        _screen_bounds: Rect,
+        focus: FocusOwner,
+    ) -> Option<WindowClass> {
+        let focused_float = focus.floating_window_id();
         if let Some(window_id) = focused_float {
             let seq = self
                 .first_seen
@@ -30,20 +52,18 @@ impl KnownSpaces {
             self.rule_class_overrides.remove(&window_id);
             let state = self.current_state_mut()?;
             if !state.floating_layer.contains(window_id) {
-                state.recover_floating_focus();
                 return None;
             }
             state.floating_layer.remove(window_id);
             state.user_floating.remove(&window_id);
-            state.insert_tiling_window(window_id, seq);
+            state.insert_tiling_window(window_id, seq, focus);
             state.layout_memory.forget(window_id);
             return Some(WindowClass::Tiled);
         }
 
         let window_id = {
             let state = self.current_state()?;
-            state
-                .focus_owner
+            focus
                 .tiling_window_id()
                 .or_else(|| state.window_chain.window_ids().first().copied())?
         };
@@ -52,7 +72,6 @@ impl KnownSpaces {
         state.remove_tiling_window(window_id);
         state.floating_layer.add(window_id);
         state.user_floating.insert(window_id);
-        state.focus_owner = FocusOwner::Floating(window_id);
         Some(WindowClass::Floating)
     }
 
@@ -92,33 +111,36 @@ impl KnownSpaces {
         state.remove_tiling_window(window_id);
         state.floating_layer.add(window_id);
         state.user_floating.insert(window_id);
-        state.focus_owner = FocusOwner::Floating(window_id);
         Some(WindowClass::Floating)
     }
 
+    /// Resolves one focus command against `focus`, the Focus Owner the caller
+    /// read from the system before the command started.
     pub fn focus_command(
         &mut self,
         command: FocusCommand,
         floating_entry: Option<WindowId>,
-    ) -> Option<bool> {
+        focus: FocusOwner,
+    ) -> Option<FocusOutcome> {
         let config = self.config.clone();
         let state = self.current_state_mut()?;
-        let previous = state.focus_owner;
+        let mut next = focus;
 
-        if state.focus_owner.floating_window_id().is_some() {
+        if focus.floating_window_id().is_some() {
             match command {
                 FocusCommand::Floating => {
                     if let Some(window_id) =
                         floating_entry.or_else(|| state.floating_layer.entry_point())
                     {
-                        state.focus_owner = FocusOwner::Floating(window_id);
                         state.floating_layer.touch_recency(window_id);
+                        next = FocusOwner::Floating(window_id);
                     }
                 }
-                FocusCommand::Tiling => state.focus_first_tiling_or_clear(),
-                FocusCommand::ToggleLayer => state.focus_first_tiling(),
-                FocusCommand::First => state.focus_first_tiling(),
-                FocusCommand::Last => state.focus_last_tiling(),
+                FocusCommand::Tiling => next = first_tiling_or_none(state),
+                FocusCommand::ToggleLayer | FocusCommand::First => {
+                    next = first_tiling(state, next);
+                }
+                FocusCommand::Last => next = last_tiling(state, next),
                 FocusCommand::Left
                 | FocusCommand::Right
                 | FocusCommand::Up
@@ -126,7 +148,10 @@ impl KnownSpaces {
                 | FocusCommand::Next
                 | FocusCommand::Prev => {}
             }
-            return Some(state.focus_owner != previous);
+            return Some(FocusOutcome {
+                owner: next,
+                changed: next != focus,
+            });
         }
 
         match command {
@@ -134,41 +159,40 @@ impl KnownSpaces {
                 if let Some(window_id) =
                     floating_entry.or_else(|| state.floating_layer.entry_point())
                 {
-                    state.focus_owner = FocusOwner::Floating(window_id);
                     state.floating_layer.touch_recency(window_id);
+                    next = FocusOwner::Floating(window_id);
                 }
             }
-            FocusCommand::Tiling => state.focus_first_tiling_or_clear(),
+            FocusCommand::Tiling => next = first_tiling_or_none(state),
             FocusCommand::ToggleLayer => {
                 if let Some(window_id) =
                     floating_entry.or_else(|| state.floating_layer.entry_point())
                 {
-                    state.focus_owner = FocusOwner::Floating(window_id);
                     state.floating_layer.touch_recency(window_id);
+                    next = FocusOwner::Floating(window_id);
                 }
             }
             FocusCommand::Left | FocusCommand::Right | FocusCommand::Up | FocusCommand::Down => {
-                if let Some(window_id) =
-                    directional_chain_neighbour(state, &config, command.direction()?, true)
+                if let Some(direction) = command.direction()
+                    && let Some(window_id) =
+                        directional_chain_neighbour(state, &config, direction, true, focus)
                 {
-                    state.focus_owner = FocusOwner::Tiling(window_id);
+                    next = FocusOwner::Tiling(window_id);
                 }
             }
             FocusCommand::Next => {
-                if let Some(index) = state
-                    .focus_owner
+                if let Some(index) = focus
                     .tiling_window_id()
                     .and_then(|window_id| state.window_chain.position(window_id))
                 {
                     let ids = state.window_chain.window_ids();
                     if let Some(window_id) = ids.get(index + 1) {
-                        state.focus_owner = FocusOwner::Tiling(*window_id);
+                        next = FocusOwner::Tiling(*window_id);
                     }
                 }
             }
             FocusCommand::Prev => {
-                if let Some(index) = state
-                    .focus_owner
+                if let Some(index) = focus
                     .tiling_window_id()
                     .and_then(|window_id| state.window_chain.position(window_id))
                 {
@@ -176,15 +200,51 @@ impl KnownSpaces {
                     if let Some(window_id) =
                         index.checked_sub(1).and_then(|previous| ids.get(previous))
                     {
-                        state.focus_owner = FocusOwner::Tiling(*window_id);
+                        next = FocusOwner::Tiling(*window_id);
                     }
                 }
             }
-            FocusCommand::First => state.focus_first_tiling(),
-            FocusCommand::Last => state.focus_last_tiling(),
+            FocusCommand::First => next = first_tiling(state, next),
+            FocusCommand::Last => next = last_tiling(state, next),
         }
-        Some(state.focus_owner != previous)
+        Some(FocusOutcome {
+            owner: next,
+            changed: next != focus,
+        })
     }
+}
+
+/// The first chain window, or no Focus Owner at all.
+fn first_tiling_or_none(state: &KnownSpaceState) -> FocusOwner {
+    state
+        .window_chain
+        .window_ids()
+        .first()
+        .copied()
+        .map(FocusOwner::Tiling)
+        .unwrap_or(FocusOwner::None)
+}
+
+/// The first chain window, keeping `current` when the chain is empty.
+fn first_tiling(state: &KnownSpaceState, current: FocusOwner) -> FocusOwner {
+    state
+        .window_chain
+        .window_ids()
+        .first()
+        .copied()
+        .map(FocusOwner::Tiling)
+        .unwrap_or(current)
+}
+
+/// The last chain window, keeping `current` when the chain is empty.
+fn last_tiling(state: &KnownSpaceState, current: FocusOwner) -> FocusOwner {
+    state
+        .window_chain
+        .window_ids()
+        .last()
+        .copied()
+        .map(FocusOwner::Tiling)
+        .unwrap_or(current)
 }
 
 pub(super) fn directional_chain_neighbour(
@@ -192,13 +252,14 @@ pub(super) fn directional_chain_neighbour(
     config: &LayoutConfig,
     direction: FocusDirection,
     allow_wrapping: bool,
+    focus: FocusOwner,
 ) -> Option<WindowId> {
-    let focused = state.focus_owner.tiling_window_id()?;
+    let focused = focus.tiling_window_id()?;
     let mut layout_config = config.clone();
     if !allow_wrapping {
         layout_config.focus_wrapping = FocusWrapping::Off;
     }
-    let tree = state.spine_tree(&layout_config);
+    let tree = state.spine_tree_with_focus(&layout_config, focus);
     let (node_id, _) = tree.find_leaf(focused)?;
     tree.get_tree_next(tree.find_node(node_id)?, direction)
         .and_then(|node| node.all_leaves().first().map(|(_, window_id)| *window_id))

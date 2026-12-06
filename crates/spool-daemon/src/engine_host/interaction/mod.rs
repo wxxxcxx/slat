@@ -267,7 +267,8 @@ where
             if !self.stand_in_is_in_pointer_space(window_id, point, &displays) {
                 return;
             }
-            self.focus_window_in_current_space(window_id);
+            // The click activates the window; when the system reports the new
+            // focus, `FocusChanged` carries it, so nothing is recorded here.
             self.activate_in_visible_space(window_id, ActivationSpaceOrigin::Pointer);
             self.present_backdrop();
             return;

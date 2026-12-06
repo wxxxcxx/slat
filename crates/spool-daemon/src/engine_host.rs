@@ -46,7 +46,9 @@ use appeared::{
 pub(crate) use diagnostics::FileDiagnostics;
 #[cfg(test)]
 use diagnostics_report::INVISIBLE_AX_FOCUS_MESSAGE;
-use diagnostics_report::{FOCUS_UNREADABLE_MESSAGE, WINDOW_LIMITS_UNAVAILABLE_MESSAGE};
+use diagnostics_report::{
+    COMMAND_FOCUS_REFUSED_MESSAGE, FOCUS_UNREADABLE_MESSAGE, WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
+};
 use drag_gate::{DragGateProducer, DragGateProducers, NativePress};
 #[cfg(test)]
 use echo::LAYOUT_GEOMETRY_ECHO_BURST;
@@ -154,8 +156,8 @@ where
 {
     facts: EngineFacts,
     spaces: KnownSpaces,
-    /// The Focus Owner's display, the suppressed system focus, and the
-    /// per-episode memos that keep focus diagnostics and retries bounded.
+    /// The last focus event, the Focus Owner's display, and the per-episode
+    /// memos that keep focus diagnostics and retries bounded.
     /// [`focus::guard::FocusGuard`] owns every entry; adding focus-episode
     /// state means extending that struct, not this one.
     focus_guard: FocusGuard,

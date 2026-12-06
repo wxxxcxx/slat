@@ -5,10 +5,13 @@ use super::super::*;
 #[test]
 fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
+    scripted_focus(&desktop, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     let floating_frame = host
         .desktop
@@ -25,8 +28,9 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
         }
     ));
     assert_eq!(
-        current_view(&host.spaces).focus_owner(),
-        FocusOwner::Floating(WindowId(2))
+        host.focused_window_id(),
+        Some(WindowId(2)),
+        "the command activated the window, so the system focus names it"
     );
     let floating_chain = payload_window_ids(&host, "1");
     writer.writes().borrow_mut().clear();
@@ -63,10 +67,9 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
             layer: Some(WindowClass::Tiled)
         }
     ));
-    assert_eq!(
-        current_view(&host.spaces).focus_owner(),
-        FocusOwner::Tiling(WindowId(2))
-    );
+    // The toggle activated the window it moved, so the system focus names it.
+    scripted_focus(&desktop, Some(WindowId(2)));
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     let profile = current_view(&host.spaces).slot_profile().clone();
     writer.writes().borrow_mut().clear();
     assert!(matches!(
@@ -83,6 +86,7 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
 #[test]
 fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     let scenario = scripted_scenario(&[1, 2, 3, 99, 100]);
+    let _desktop = scenario.desktop.clone();
     {
         let desktop = scenario.desktop.state();
         let mut state = desktop.borrow_mut();
@@ -90,6 +94,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
         state.windows[4].window.layer = WindowLayer::Dock;
     }
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
@@ -97,16 +102,21 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     assert_eq!(host.tiled_window_count(), 3);
 
     assert!(host.spaces.focus_floating_window(WindowId(99)));
+    scripted_focus(&desktop, Some(WindowId(99)));
     writer.writes().borrow_mut().clear();
+    // 99 is a Dialog, so it lives on the Floating Layer: a directional focus
+    // command from the floating domain stays there instead of entering the
+    // chain, and it writes nothing.
     assert!(matches!(
         host.execute(EngineCommand::Focus {
             command: FocusCommand::Right,
             floating_entry: None,
         }),
         EngineCommandResult::Focused {
-            focused_window: Some(WindowId(99)),
+            owner: FocusOwner::Floating(owner),
+            changed: false,
             ..
-        }
+        } if owner == WindowId(99)
     ));
     assert_eq!(host.focused_window_id(), Some(WindowId(99)));
     assert!(
@@ -114,7 +124,9 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
         "a directional no-op must not activate or raise an already-current floating window"
     );
 
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+
+    scripted_focus(&desktop, Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Focus {
             command: FocusCommand::Right,
@@ -125,9 +137,12 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
             ..
         }
     ));
+    scripted_focus(&desktop, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
 
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+
+    scripted_focus(&desktop, Some(WindowId(1)));
     let profile_before = current_view(&host.spaces).slot_profile().clone();
     let slots_before = current_view(&host.spaces)
         .spine_tree()
@@ -165,7 +180,9 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
             .any(|write| write.window_id == WindowId(2) && write.frame.is_some())
     );
 
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+
+    scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
@@ -182,14 +199,18 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
 #[test]
 fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
     writer.writes().borrow_mut().clear();
     let profile = current_view(&host.spaces).slot_profile().clone();
 
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+
+    scripted_focus(&desktop, Some(WindowId(1)));
     assert!(matches!(
         host.execute_directional_hotkey(FocusDirection::Right),
         DirectionalHotkeyOutcome::Swapped(ContainerSwapOutcome::Swapped { .. })
@@ -200,7 +221,9 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     );
     assert_eq!(current_view(&host.spaces).slot_profile(), &profile);
 
-    host.spaces.set_focused_window(Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
+
+    scripted_focus(&desktop, Some(WindowId(3)));
     writer.writes().borrow_mut().clear();
     assert_eq!(
         host.execute_directional_hotkey(FocusDirection::Right),
@@ -210,7 +233,9 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     );
     assert!(writer.writes().borrow().is_empty());
 
-    host.spaces.set_focused_window(None);
+    host.note_focus_event(None);
+
+    scripted_focus(&desktop, None);
     writer.writes().borrow_mut().clear();
     assert_eq!(
         host.execute_directional_hotkey(FocusDirection::Right),
@@ -220,6 +245,8 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
 
     host.spaces.add_floating_window(WindowId(99));
     assert!(host.spaces.focus_floating_window(WindowId(99)));
+    scripted_focus(&desktop, Some(WindowId(99)));
+    host.note_focus_event(Some(WindowId(99)));
     let chain = payload_window_ids(&host, "1");
     writer.writes().borrow_mut().clear();
     assert_eq!(
@@ -237,7 +264,9 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
 #[test]
 fn directional_hotkey_surfaces_pause_without_panicking_or_writing() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
@@ -260,7 +289,9 @@ fn directional_focus_never_switches_to_the_target_space() {
     let (mut host, world, diagnostics) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     // The engine still holds Window 2 in Space 7's chain; the live desktop is
     // the authority, and it reports Window 2 on Space 8.
     world

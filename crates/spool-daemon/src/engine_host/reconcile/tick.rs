@@ -108,10 +108,6 @@ where
             let origin = mark.pass_origin();
             let outcome = self.sync_windows(origin);
             self.desktop.commit_window_snapshot();
-            // A Space switch landing replay: focus usually follows the Space
-            // without a new system focus event, so the ring judgement is
-            // applied once more to the live focus fact (ticket 03).
-            self.replay_focus_ring_after_space_change();
             // The pass above is the moment the engine adopted the new Space
             // (`adopt_space_if_needed` / the post-traversal restore), so the
             // Space-switch Toast describes a state that really changed
@@ -142,84 +138,48 @@ where
         }
     }
 
-    /// Adopt the system focus at `ApplicationActivated` time.
-    ///
-    /// This is the same adoption policy as the reconcile path applied to a
-    /// directly-read fact. It is skipped while a gesture owns the screen or
-    /// while layout is off, because the deferred reconcile adopts focus when
-    /// those conditions clear.
-    pub(super) fn adopt_focus_from_live_system_fact(&mut self) {
-        if !self.desktop_io_enabled || !self.facts.effective_tiling_enabled() {
-            return;
-        }
-        if !self.scheduler.gates_open() {
-            return;
-        }
-        match self.desktop.focused_window_now() {
-            Ok(Some(focused)) => self.adopt_focus_fact(focused, "applicationActivated"),
-            Ok(None) => self.present_backdrop(),
-            // An unreadable live read keeps the previous Focus Owner; the
-            // reconcile the event still schedules retries the read.
-            Err(_) => {}
-        }
-    }
-
-    pub(super) fn adopt_focus_from_background_fact(&mut self) {
+    pub(in crate::engine_host) fn adopt_focus_from_background_fact(&mut self) {
         let Some(focused) = self.desktop.recent_focused_window() else {
             return;
         };
         self.adopt_focus_fact(focused, "backgroundFact");
     }
 
-    pub(super) fn adopt_focus_fact(
+    /// Point the engine at the Space a focus fact names.
+    ///
+    /// Adoption is Space/display selection only: the engine records no Focus
+    /// Owner, so nothing here has to be legalized later. Floating focus still
+    /// raises the Floating Layer, because that is a stacking fact rather than
+    /// a focus record.
+    pub(in crate::engine_host) fn adopt_focus_fact(
         &mut self,
         focused: spool_domain::LiveWindow,
         source: &'static str,
     ) {
-        if self.spaces.is_maximizing()
-            && self
-                .spaces
-                .maximize_target()
-                .is_some_and(|target| target != focused.id())
-        {
-            self.present_backdrop();
-            return;
-        }
-        if let Some((suppressed_window, suppressed_pointer)) =
-            self.focus_guard.suppressed_system_focus
-            && suppressed_window == focused.id()
-            && self
-                .desktop
-                .pointer_location()
-                .is_ok_and(|pointer| pointer == suppressed_pointer)
-        {
-            // The activation was refused and the pointer has not moved, so the
-            // stale system focus must not win back the Focus Owner.
-            self.present_backdrop();
-            return;
-        }
-        self.focus_guard.suppressed_system_focus = None;
+        // A focus fact naming a Floating Layer window raises the layer that
+        // window belongs to, whichever Space the engine currently models.
         let floating_focused = self
             .spaces
             .current_view()
-            .is_some_and(|view| view.floating_layer().contains(focused.id()));
+            .is_some_and(|view| view.floating_layer().contains(focused.id()))
+            || self
+                .spaces
+                .window_space(focused.id())
+                .and_then(|space| self.spaces.view(space))
+                .is_some_and(|view| view.floating_layer().contains(focused.id()));
         if floating_focused {
-            self.spaces.focus_floating_window(focused.id());
             self.raise_floating_windows();
-            self.present_backdrop();
-            return;
-        }
-        if self.spaces.focus_owner() == spool_domain::FocusOwner::Tiling(focused.id()) {
             self.present_backdrop();
             return;
         }
         let Some(space) = self.spaces.window_space(focused.id()) else {
             return;
         };
-        if !self
+        let in_current = self
             .spaces
             .current_view()
-            .is_some_and(|view| view.window_chain().contains(focused.id()))
+            .is_some_and(|view| view.window_chain().contains(focused.id()));
+        if !in_current
             && !self
                 .spaces
                 .view(space)
@@ -227,38 +187,17 @@ where
         {
             return;
         }
-        // A background focus fact may name a window in a Space the user is not
-        // looking at: macOS keeps a per-Space focus memory. Adopting it would
-        // point the current tree and the handles at an
-        // invisible Space, and the next `present` would bind that Space's
-        // windows to the visible one. `check_and_update_focus` guards the same
-        // way; this path runs while the snapshot gate is closed and must not
-        // bypass it.
+        // A focus fact may name a window in a Space the user is not looking at:
+        // macOS keeps a per-Space focus memory. Adopting it would point the
+        // current tree and the handles at an invisible Space.
         match self.space_is_visible(space) {
             Some(true) => {}
             Some(false) => {
                 self.report_invisible_ax_focus(space);
                 return;
             }
-            // An unreadable display inventory is not evidence of visibility:
-            // never switch Spaces on doubt.
             None => return,
         }
-        if let Ok(displays) = self.desktop.displays()
-            && let Some(display) = displays.iter().find(|display| {
-                display
-                    .current_space
-                    .is_some_and(|focused_space| focused_space == space)
-            })
-        {
-            self.focus_guard.focus_display_id = Some(display.id.clone());
-        }
-        if self.spaces.current_space() != Some(space) {
-            self.spaces.ensure_space(space);
-            self.spaces.switch_space(space);
-        }
-        self.report_focus_adopted(source, focused.id());
-        self.spaces.set_focused_window(Some(focused.id()));
-        self.present_backdrop();
+        self.point_engine_at_focused_space(space, focused.id(), source);
     }
 }

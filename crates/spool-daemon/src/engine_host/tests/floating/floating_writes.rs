@@ -63,12 +63,17 @@ fn a_partial_floating_write_is_reported_as_a_clamped_actual_frame() {
 fn floating_move_reports_no_focus_refusal_and_unreadable_geometry_without_writes() {
     let (mut host, world, _, _) = host_with_dialog();
     world.borrow_mut().writes = 0;
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.move_floating_by(10.0, 10.0),
         FloatingMoveOutcome::NoFloatingFocus
     );
-    host.spaces.set_focused_window(None);
+    host.note_focus_event(None);
+    world.borrow_mut().focused_window = None;
+    host.note_focus_event(None);
+    world.borrow_mut().focused_now = None;
     assert_eq!(
         host.move_floating_by(10.0, 10.0),
         FloatingMoveOutcome::NoFloatingFocus

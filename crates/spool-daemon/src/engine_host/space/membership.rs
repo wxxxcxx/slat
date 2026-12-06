@@ -65,10 +65,14 @@ where
                 .collect::<Vec<_>>(),
             current_space,
         );
+        let focus = self
+            .spaces
+            .focus_in_space(current_space, self.focus_event());
         let reconciled = self.facts.reconcile_live_windows(
             &mut self.spaces,
             &current_windows,
             display.visible_frame,
+            focus,
         );
         self.activate_restored_windows(reconciled);
 
@@ -217,8 +221,11 @@ where
                 let bounds = spool_domain::owner_display(inventory, target_space)
                     .map(|owner| owner.visible_frame)
                     .unwrap_or(display.visible_frame);
+                let target_focus = self
+                    .spaces
+                    .focus_owner_for_space(target_space, self.focus_event());
                 self.spaces
-                    .insert_into_space(target_space, window_id, bounds);
+                    .insert_into_space(target_space, window_id, bounds, target_focus);
             }
         }
 
@@ -354,8 +361,11 @@ where
                     let bounds = spool_domain::owner_display(inventory, target_space)
                         .map(|owner| owner.visible_frame)
                         .unwrap_or(display.visible_frame);
+                    let target_focus = self
+                        .spaces
+                        .focus_owner_for_space(target_space, self.focus_event());
                     self.spaces
-                        .insert_into_space(target_space, window.id, bounds);
+                        .insert_into_space(target_space, window.id, bounds, target_focus);
                 }
             }
         }

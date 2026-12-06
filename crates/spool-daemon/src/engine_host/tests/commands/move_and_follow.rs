@@ -7,7 +7,9 @@ fn moving_a_window_to_a_hidden_space_keeps_focus_on_the_source_space() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
@@ -25,7 +27,7 @@ fn moving_a_window_to_a_hidden_space_keeps_focus_on_the_source_space() {
             .all_window_ids(),
         vec![WindowId(1)]
     );
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(host.focus_owner(), FocusOwner::Tiling(WindowId(2)));
     assert_eq!(world.borrow().spaces[&WindowId(1)], vec![SpaceId(8)]);
     assert_eq!(world.borrow().spaces[&WindowId(2)], vec![SpaceId(7)]);
 }
@@ -35,7 +37,9 @@ fn moving_a_window_submits_exactly_that_window_once() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
@@ -62,8 +66,11 @@ fn moving_a_window_into_a_nonempty_target_chain_appends_after_its_focus_without_
         SpaceId(8),
         WindowId(3),
         Rect::new(0.0, 25.0, 1000.0, 750.0),
+        FocusOwner::None,
     ));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
@@ -87,7 +94,9 @@ fn moving_a_window_with_desktop_io_disabled_does_not_adopt_unrelated_windows() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     host.disable_desktop_io_for_e2e();
     world.borrow_mut().windows.push(live_window(WindowId(3)));
     world
@@ -116,6 +125,8 @@ fn moving_with_follow_switches_to_the_target_space_and_focuses_the_container() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let focused = host.focused_window_id().unwrap();
 
     let outcome =
@@ -142,6 +153,9 @@ fn following_a_moved_split_container_activates_a_descendant_window() {
         &mut host.spaces,
         KnownSpaceWorld::current().focused_on_root(),
     );
+    // The system, not the engine, names the window a command acts on.
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().activated.clear();
 
     let outcome =

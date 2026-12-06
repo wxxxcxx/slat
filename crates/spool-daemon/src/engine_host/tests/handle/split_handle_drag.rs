@@ -295,7 +295,9 @@ fn focus_change_within_a_visible_space_does_not_cancel_its_split_handle_drag() {
 fn split_handle_drag_presents_one_resize_surface_until_release() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     host.apply_current_layout();
     let visible = host.target_display().unwrap().visible_frame;
     let tree = current_view(&host.spaces).spine_tree();
