@@ -43,10 +43,11 @@ pub(crate) struct RecordingEngineStandIns {
     /// transition timeline arms it while windows animate and restores it when
     /// they finish (ticket 02).
     pub(crate) transition_resize_parking_suppressed: Rc<RefCell<Vec<BTreeSet<WindowId>>>>,
-    /// Stand-ins with a started AppKit flight (ticket 04). The fake AppKit
-    /// completes every flight between engine boundaries: `animate_stand_in_frame`
-    /// records the flight, and the next drain reports it completed.
-    pub(crate) flights: Rc<RefCell<BTreeSet<StandIn>>>,
+    /// The stand-ins whose frame timeline the engine currently owns, and every
+    /// per-tick frame it wrote to them (`set_stand_in_frame`). One timeline
+    /// serves both sides of a seam (Item #155).
+    pub(crate) stand_in_timelines: Rc<RefCell<BTreeSet<StandIn>>>,
+    pub(crate) stand_in_frames: Rc<RefCell<Vec<(StandIn, DomainRect)>>>,
 }
 
 pub(crate) type RecordedControlMenu = (WindowId, Option<StandInControlMenuPresentation>);
@@ -98,24 +99,17 @@ impl StandInPresenter for RecordingEngineStandIns {
         self.registered.borrow_mut().push((stand_in, target));
     }
 
-    fn animate_stand_in_frame(
-        &mut self,
-        stand_in: StandIn,
-        _rect: DomainRect,
-        _duration_ms: u64,
-    ) -> bool {
-        self.flights.borrow_mut().insert(stand_in);
+    fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, _target: DomainRect) {
+        self.stand_in_timelines.borrow_mut().insert(stand_in);
+    }
+
+    fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: DomainRect) -> bool {
+        self.stand_in_frames.borrow_mut().push((stand_in, rect));
         true
     }
 
-    fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {
-        self.flights.borrow_mut().remove(&stand_in);
-    }
-
-    fn drain_completed_stand_in_animations(&mut self) -> Vec<StandIn> {
-        std::mem::take(&mut *self.flights.borrow_mut())
-            .into_iter()
-            .collect()
+    fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
+        self.stand_in_timelines.borrow_mut().remove(&stand_in);
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {

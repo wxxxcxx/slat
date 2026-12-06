@@ -36,10 +36,11 @@
 //! reported once per segment.
 
 mod advance;
+mod stand_in;
 mod state;
 #[cfg(test)]
 pub(in crate::engine_host) use state::DEGRADATION_REPEAT_REPORT_EVERY;
-pub(in crate::engine_host) use state::{FrameAnimator, FrameDegradation};
+pub(in crate::engine_host) use state::{FrameAnimator, FrameDegradation, StandInFrameAnimation};
 
 use super::*;
 use spool_domain::{
@@ -406,6 +407,10 @@ where
         if self.frame_animator.is_empty() {
             return;
         }
+        // Both sides of a seam stop together: a cover left flying after the
+        // real windows dropped their timelines would be the very drift this
+        // ticket removes.
+        self.cancel_stand_in_frame_animations(reason);
         let windows: Vec<WindowId> = self.frame_animator.animations.keys().copied().collect();
         for window_id in &windows {
             let mut fields = BTreeMap::new();
@@ -440,6 +445,7 @@ where
         &mut self,
         visible_space_ids: &BTreeSet<SpaceId>,
     ) {
+        self.retain_stand_in_animations_in_visible_spaces(visible_space_ids);
         let dropped: Vec<WindowId> = self
             .frame_animator
             .animations
@@ -462,6 +468,7 @@ where
         &mut self,
         keep: &BTreeSet<WindowId>,
     ) {
+        self.retain_stand_in_animations_for_kept_windows(keep);
         let dropped: Vec<WindowId> = self
             .frame_animator
             .animations

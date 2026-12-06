@@ -14,8 +14,10 @@ where
         // `layoutTransitionAnimation` selects, evaluated exactly once —
         // runtime never re-reads the config. ADR-0044: the composite runs the
         // dual path — fitting targets write directly with animation intent
-        // (the `windowFrameAnimation` grant), parked windows fly as AppKit
-        // stand-in animations paced by `layoutTransitionDurationMs`.
+        // (the `windowFrameAnimation` grant), parked windows fly their covers
+        // on the same engine timeline (ADR-0046, Item #155).
+        // `layoutTransitionDurationMs` still decides whether the transition
+        // mechanism exists at all; the motion duration is the timeline spec's.
         let presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation> =
             if config.layout_transition_animation && config.layout_transition_duration_ms > 0 {
                 Box::new(crate::engine_host::transition::CompositePresentation::new(
@@ -24,7 +26,6 @@ where
             } else {
                 Box::new(spool_domain::InstantPresentation)
             };
-        let layout_transition_duration_ms = u64::from(config.layout_transition_duration_ms);
         let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
         let controls_presentation =
             spool_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
@@ -85,7 +86,6 @@ where
             split_handle_drag: SplitHandleDrag::default(),
             split_handle_profile_changed: false,
             presentation,
-            layout_transition_duration_ms,
             slot_drag: None,
             slot_drag_hover: None,
             overlay_reveal: OverlayReveal::default(),

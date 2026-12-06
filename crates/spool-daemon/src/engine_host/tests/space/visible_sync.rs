@@ -787,15 +787,20 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
 
     // 2) Restore real window 1 -> the pass flies its resident proxy toward
     // the now-fitting container (ADR-0044 §1, 2026-12-04 Amendment: the
-    // stand-in start lands the real window at the endpoint) and the fake
-    // AppKit completes the flight at the next drain, which lands the real
-    // window and dismisses the cover.
+    // stand-in start lands the real window at the endpoint) and the engine
+    // timeline ends the flight, which lands the real window and dismisses
+    // the cover (ADR-0046, Item #155).
     state
         .borrow_mut()
         .limits
         .insert(first, WindowLimits::unconstrained());
     host.on_system_event(SystemEvent::DisplaysChanged);
     host.on_tick();
+    host.on_tick();
+    // The cover's frame timeline needs its 220 ms of ticks; the drain below
+    // emits the landing it completed and withdraws the cover.
+    settle_frame_animations(&mut host);
+    host.drain_transition_completions();
     host.on_tick();
     assert_eq!(
         events.borrow().as_slice(),

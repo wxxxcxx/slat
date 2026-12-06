@@ -68,37 +68,25 @@ pub trait StandInPresenter {
         }
     }
 
-    /// Start one AppKit-native flight of the stand-in window toward `rect`
-    /// (ADR-0044 §3): a single animation interpolating origin and size
-    /// together, `duration_ms` long. The caller cancels any running flight
-    /// first; the completion callback only registers the fact — the engine
-    /// loop boundary drains it (`drain_completed_stand_in_animations`).
-    /// Presenters without platform windows do nothing.
-    ///
-    /// Returns whether the flight actually started. `false` means no
-    /// completion will ever fire — the caller must emit its failure
-    /// diagnostic and drop the flight state so a later pass re-routes from
-    /// live facts instead of waiting forever (failures must stay visible,
-    /// engineering rule 5).
-    fn animate_stand_in_frame(
-        &mut self,
-        _stand_in: StandIn,
-        _rect: Rect,
-        _duration_ms: u64,
-    ) -> bool {
+    /// Begin one engine-driven frame timeline for a stand-in (ADR-0046 as
+    /// amended by Item #155). The engine interpolates the stand-in's frame
+    /// itself — same tick, same spec, same budget as the real windows — so
+    /// the platform starts no animation of its own. `target` is the rect the
+    /// timeline heads for; it is recorded so a `present` at that rect is
+    /// recognized as the episode's own endpoint bookkeeping rather than a
+    /// competing frame command.
+    fn begin_stand_in_frame_timeline(&mut self, _stand_in: StandIn, _target: Rect) {}
+
+    /// Write one interpolated frame directly: the engine owns the stand-in's
+    /// geometry for the length of its timeline, and there is no AppKit
+    /// animation to start, cancel or complete. Returns whether a proxy window
+    /// was there to take the frame; `false` makes the caller stop the timeline
+    /// and report once (failures stay visible, engineering rule 5).
+    fn set_stand_in_frame(&mut self, _stand_in: StandIn, _rect: Rect) -> bool {
         true
     }
 
-    /// Cancel a stand-in's in-flight AppKit animation without moving it.
-    /// Every new flight and every endpoint commit calls this first: the
-    /// spike proved a plain frame write does not interrupt a running
-    /// animation, so cancel must be explicit (ADR-0044 §2).
-    fn cancel_stand_in_animation(&mut self, _stand_in: StandIn) {}
-
-    /// The stand-ins whose AppKit animation completed since the last drain.
-    /// Completions from canceled or superseded flights are filtered here;
-    /// presenters without real animations answer the empty list.
-    fn drain_completed_stand_in_animations(&mut self) -> Vec<StandIn> {
-        Vec::new()
-    }
+    /// End a stand-in's frame timeline bookkeeping (landed, cancelled or
+    /// interrupted). The frame the last tick wrote stays where it is.
+    fn end_stand_in_frame_timeline(&mut self, _stand_in: StandIn) {}
 }

@@ -51,6 +51,22 @@ where
         );
         let started = Instant::now();
         let mut operations = 0usize;
+        // The stand-in side of every seam first: it is Spool's own window,
+        // written with one direct `setFrame`, and it is what the user sees
+        // while the real window is behind it. It shares this tick's `now`,
+        // spec and budget with the real windows below (Item #155).
+        let stand_in_ids: Vec<WindowId> =
+            self.frame_animator.stand_ins.keys().copied().collect();
+        for window_id in stand_in_ids {
+            if operations > 0 && operations + 1 > budget {
+                // Same rule as the real windows: a deferred write waits for
+                // the next frame instead of stacking on this one.
+                break;
+            }
+            if self.write_stand_in_frame(window_id, &spec, now) {
+                operations += 1;
+            }
+        }
         let mut windows_written = 0usize;
         let window_ids: Vec<WindowId> = self.frame_animator.animations.keys().copied().collect();
         let count = window_ids.len();
@@ -107,6 +123,48 @@ where
             frame_write_axes(animation.last_written, frame)
         };
         axes.map(|axes| (frame, axes))
+    }
+
+    /// Write one stand-in frame at `now`; `true` when the platform took it.
+    ///
+    /// A stand-in is our own `NSWindow`: one direct frame write, no axis
+    /// narrowing and no end-check readback. The frame it lands on is the
+    /// exact target the real window lands on, so the seam ends together.
+    fn write_stand_in_frame(
+        &mut self,
+        window_id: WindowId,
+        spec: &FrameAnimationSpec,
+        now: Instant,
+    ) -> bool {
+        let Some(mut animation) = self.frame_animator.stand_ins.get(&window_id).copied() else {
+            return false;
+        };
+        let elapsed = animation.elapsed(now);
+        let finishing = spec.finished(elapsed);
+        let frame = if finishing {
+            animation.to
+        } else {
+            spec.frame(animation.from, animation.to, elapsed)
+        };
+        let moved = !frames_agree(animation.last_written, frame);
+        if !moved {
+            // Nothing to write this frame. A finished timeline is over
+            // regardless, so its landing is not delayed by a still frame.
+            if finishing {
+                self.finish_stand_in_frame_animation(window_id);
+            }
+            return false;
+        }
+        if !self.standins.set_stand_in_frame(window_id, frame) {
+            self.degrade_stand_in_frame_animation(window_id, animation.to);
+            return false;
+        }
+        animation.last_written = frame;
+        self.frame_animator.stand_ins.insert(window_id, animation);
+        if finishing {
+            self.finish_stand_in_frame_animation(window_id);
+        }
+        true
     }
 
     /// Issue one planned frame write; `true` when it was accepted. It never

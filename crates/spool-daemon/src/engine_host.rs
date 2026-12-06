@@ -188,9 +188,6 @@ where
     /// resolve a running flight; the stateless strategy keeps its no-op
     /// default.
     presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation>,
-    /// The AppKit animation duration for parked stand-in flights, from
-    /// `layoutTransitionDurationMs` at construction time (never re-read).
-    layout_transition_duration_ms: u64,
     slot_drag: Option<SlotDragState>,
     /// The target window currently under the pointer during a Slot Drag. It is
     /// presentation-only; resolution still comes from the frozen gesture.

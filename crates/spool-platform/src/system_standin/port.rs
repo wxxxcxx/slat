@@ -2,17 +2,14 @@ use super::helpers::{child_visibility, configure_effect_layer, resized_child_fra
 use super::presenter::SystemStandInPresenter;
 use super::types::StandInWindow;
 use crate::standin_menu::StandInMenuPanel;
-use block2::RcBlock;
 use objc2::AnyThread;
-use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSImage};
-use objc2_foundation::{NSData, NSDictionary, NSPoint, NSRect, NSSize};
-use objc2_quartz_core::{CAMediaTimingFunction, kCAMediaTimingFunctionEaseOut};
+use objc2_app_kit::NSImage;
+use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use spool_domain::{
     ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent, StandInControlMenuPresentation,
     StandInControlsPresentation, StandInLanding, StandInPresenter, WindowId,
 };
 use std::ffi::c_void;
-use std::ptr::NonNull;
 
 impl StandInPresenter for SystemStandInPresenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
@@ -21,25 +18,22 @@ impl StandInPresenter for SystemStandInPresenter {
             Ok(rect) => rect,
             Err(_) => return,
         };
-        // Flight-aware present (ADR-0044 §2, 2026-12-04 Amendment
-        // adjudication 4): a present whose rect is a flight's target is
-        // that flight's own endpoint bookkeeping — the same layout episode
-        // decided the flight and re-presented the cover. Cancel-then-frame
-        // here would teleport the stand-in and cancel the animation the
-        // flight just started, reproducing the instant jump the amendment
-        // removes; content updates alone must not touch the frame either
-        // way. Anything else (a rect no flight wants, a dismiss-side
-        // settle) is a genuine frame command and wins over any flight, the
-        // iron rule below.
-        if self.flight_generations.targets(stand_in, rect) {
+        // Timeline-aware present (ADR-0044 §2, 2026-12-04 Amendment
+        // adjudication 4, Item #155): a present whose rect is an active
+        // frame timeline's target is that episode's own endpoint
+        // bookkeeping — the same layout episode decided the flight and
+        // re-presented the cover. Re-framing here would teleport the stand-in
+        // away from the frame the engine's next tick writes; content updates
+        // alone must not touch the frame either way. Anything else (a rect no
+        // timeline wants, a dismiss-side settle) is a genuine frame command
+        // and ends the timeline's bookkeeping, the iron rule below.
+        if self.frame_timeline_targets.targets(stand_in, rect) {
             // Endpoint bookkeeping or a content refresh arriving while the
-            // flight runs (for example a snapshot worker `Ready`): apply the
-            // content, never the frame. AppKit owns the frame for the length
-            // of the animation — a `setFrame` here would cancel the tween and
-            // teleport the cover back, and dropping the content would lose
-            // the fresh capture (2026-12-04 Amendment adjudication 4; review
-            // finding 1). Geometry is owned by the frame path and by the
-            // animation's autoresizing views.
+            // timeline runs (for example a snapshot worker `Ready`): apply
+            // the content, never the frame. The engine owns geometry for the
+            // length of the timeline, and dropping the content would lose the
+            // fresh capture (2026-12-04 Amendment adjudication 4; review
+            // finding 1).
             self.ensure_standin(stand_in);
             if let Some(window) = self.windows.get_mut(&stand_in) {
                 apply_content(window, content);
@@ -47,10 +41,11 @@ impl StandInPresenter for SystemStandInPresenter {
             self.proxies.show(stand_in);
             return;
         }
-        // An instant present must win over a flight in progress: the frame
-        // write below does not stop a running AppKit animation (spike), so
-        // cancel it explicitly first (ADR-0044 §2).
-        self.cancel_stand_in_animation(stand_in);
+        // An instant present wins over a timeline in progress: drop the
+        // timeline's target bookkeeping first, so the frame write below is the
+        // standing command and no later tick re-frames this stand-in toward a
+        // stale target (ADR-0044 §2).
+        self.frame_timeline_targets.end(stand_in);
         self.ensure_standin(stand_in);
         let Some(proxy) = self.proxies.get(stand_in) else {
             return;
@@ -91,9 +86,9 @@ impl StandInPresenter for SystemStandInPresenter {
         if self.menu_standin == Some(stand_in) {
             self.hide_control_menu();
         }
-        // A flight of a dismissed stand-in can never land: drop its flight
+        // A timeline of a dismissed stand-in can never land: drop its
         // bookkeeping with the window.
-        self.cancel_stand_in_animation(stand_in);
+        self.frame_timeline_targets.end(stand_in);
         // Content goes away and the proxy is retired: the daemon's Space and
         // rect convergence rebuilds a stand-in from scratch so the new window
         // binds to the target Space (ADR-0024), and that destroy path stays
@@ -116,7 +111,7 @@ impl StandInPresenter for SystemStandInPresenter {
                 if self.menu_standin == Some(stand_in) {
                     self.hide_control_menu();
                 }
-                self.cancel_stand_in_animation(stand_in);
+                self.frame_timeline_targets.end(stand_in);
                 self.windows.remove(&stand_in);
                 self.proxies.hide(stand_in);
             }
@@ -126,73 +121,37 @@ impl StandInPresenter for SystemStandInPresenter {
         }
     }
 
-    fn animate_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect, duration_ms: u64) -> bool {
-        let window = self
+    fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, target: Rect) {
+        // The engine owns the stand-in's frame from here: record the rect its
+        // timeline heads for, so a present at that rect applies content only
+        // (2026-12-04 Amendment adjudication 4).
+        self.frame_timeline_targets.begin(stand_in, target);
+    }
+
+    /// One interpolated frame, written directly to Spool's own `NSWindow`
+    /// (ADR-0046 as amended by Item #155). No AppKit animation is started, no
+    /// `animationDuration` is set and no `animator()` proxy is used: the
+    /// engine's tick is the only thing moving this window, exactly like the
+    /// real windows it shares the timeline with. The effect view resizes with
+    /// the window and its children track it by autoresizing, so the frame
+    /// write is the whole cost of a tick.
+    fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {
+        let Some(window) = self
             .proxies
             .get(stand_in)
-            .map(|proxy| proxy.retained_window());
-        let Some(window) = window else {
+            .map(|proxy| proxy.retained_window())
+        else {
             return false;
         };
         let Ok(app_kit_rect) = self.app_kit_rect(rect) else {
             return false;
         };
-        // ADR-0044 §2 iron rule: cancel first. A plain frame write does not
-        // interrupt a running animation (spike), so the reset of the
-        // `animations` dictionary is the cancel, and it must precede the new
-        // animation unconditionally.
-        self.cancel_stand_in_animation(stand_in);
-        let generation = self.flight_generations.begin_flight(stand_in);
-        // Record the flight's target before any frame moves: a `present`
-        // re-issuing this exact rect (the same episode's endpoint
-        // bookkeeping) must recognize the flight instead of canceling it
-        // (2026-12-04 Amendment adjudication 4).
-        self.flight_generations.set_target(stand_in, rect);
-        let completions = self.completed_flights.clone();
-        // The completion callback only registers the fact (ADR-0014): no
-        // engine work here, the engine loop boundary drains the mailbox.
-        let completion = RcBlock::new(move || {
-            completions.borrow_mut().push((stand_in, generation));
-        });
-        let changes = RcBlock::new(move |context: NonNull<NSAnimationContext>| {
-            let context = unsafe { context.as_ref() };
-            context.setDuration(duration_ms as f64 / 1000.0);
-            context.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(unsafe {
-                kCAMediaTimingFunctionEaseOut
-            })));
-            // One animation interpolating origin and size together: the
-            // stand-in flies and scales in the same motion (ADR-0044 §3).
-            window.animator().setFrame_display(app_kit_rect, true);
-        });
-        NSAnimationContext::runAnimationGroup_completionHandler(&changes, Some(&completion));
+        window.setFrame_display(app_kit_rect, true);
         true
     }
 
-    fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {
-        if let Some(proxy) = self.proxies.get(stand_in) {
-            let window = proxy.window();
-            // The AppKit cancel idiom: reset the window's `animations`
-            // dictionary to empty. There is no removeAllAnimations on
-            // NSWindow (spike research).
-            unsafe { window.setAnimations(&NSDictionary::dictionary()) };
-        }
-        // The canceled flight's completion still fires; dropping the ACTIVE
-        // generation marks it stale so the drain filters it. The counter is
-        // deliberately never reset: review M1 — resetting re-seeded the
-        // next flight at generation 1 and the stale completion aliased it.
-        self.flight_generations.cancel_flight(stand_in);
-    }
-
-    fn drain_completed_stand_in_animations(&mut self) -> Vec<StandIn> {
-        let completions = std::mem::take(&mut *self.completed_flights.borrow_mut());
-        completions
-            .into_iter()
-            .filter(|(stand_in, generation)| {
-                self.flight_generations
-                    .settle_if_current(*stand_in, *generation)
-            })
-            .map(|(stand_in, _)| stand_in)
-            .collect()
+    fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
+        self.frame_timeline_targets.end(stand_in);
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {

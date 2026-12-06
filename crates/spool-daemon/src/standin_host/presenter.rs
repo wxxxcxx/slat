@@ -84,27 +84,27 @@ impl StandInPresenter for ManagedStandIns {
         self.presenter.stand_in_window_frame(stand_in)
     }
 
-    fn animate_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect, duration_ms: u64) -> bool {
-        let started = self
-            .presenter
-            .animate_stand_in_frame(stand_in, rect, duration_ms);
-        if started {
-            // The flight's visible endpoint is now this rect. Bookkeeping
-            // that presents on the cover's behalf — a snapshot worker `Ready`
-            // arriving mid-flight — must use it, not the pre-flight presented
-            // rect: the platform's endpoint branch would otherwise see a rect
-            // no flight wants and cancel the animation, teleporting the cover
-            // back (ADR-0044 §2, 2026-12-04 Amendment; review finding 1).
-            self.presented_rects.insert(stand_in, rect);
-        }
-        started
+    fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, target: Rect) {
+        self.presenter
+            .begin_stand_in_frame_timeline(stand_in, target);
+        // The flight's visible endpoint is now this rect. Bookkeeping that
+        // presents on the cover's behalf — a snapshot worker `Ready` arriving
+        // mid-flight — must use it, not the pre-flight presented rect: the
+        // platform's endpoint branch would otherwise see a rect the timeline
+        // does not want and re-frame the cover away from the frame the next
+        // tick writes (ADR-0044 §2, 2026-12-04 Amendment; review finding 1).
+        self.presented_rects.insert(stand_in, target);
     }
 
-    fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {
-        self.presenter.cancel_stand_in_animation(stand_in);
+    fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {
+        // `presented_rects` deliberately keeps the flight's endpoint here: an
+        // intermediate rect would send a mid-flight snapshot worker's
+        // `Ready` to the present path with a rect no timeline wants, re-framing
+        // the cover off its tween. The endpoint is where the timeline lands.
+        self.presenter.set_stand_in_frame(stand_in, rect)
     }
 
-    fn drain_completed_stand_in_animations(&mut self) -> Vec<StandIn> {
-        self.presenter.drain_completed_stand_in_animations()
+    fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
+        self.presenter.end_stand_in_frame_timeline(stand_in);
     }
 }

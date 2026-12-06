@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -6,30 +7,35 @@ where
     W: WindowWriting,
     G: spool_domain::DiagnosticsReporting,
 {
-    /// Hand queued park-path flights to the platform (ADR-0044 §2): cancel
-    /// any animation the stand-in still runs — the spike showed a direct
-    /// frame write does not stop one — then start the flight's single
-    /// AppKit animation toward the target. One write per flight, zero
-    /// per-frame work. A flight the platform cannot start (no proxy, or the
-    /// rect conversion failed) drops its flight state with a diagnostic:
-    /// no completion would ever fire, and waiting forever hides the
-    /// failure (engineering rule 5); the next pass re-routes from live
-    /// facts exactly like a refused landing.
-    pub(in crate::engine_host) fn fly_pending_stand_in_flights(&mut self) {
+    /// Hand queued park-path flights to the engine's frame timeline
+    /// (ADR-0046 as amended by Item #155): the stand-in's frame is written
+    /// per tick by the same animator, on the same `now` and
+    /// [`spool_domain::FrameAnimationSpec`] as the real windows, so both
+    /// sides of a seam move as one motion. No AppKit animation starts here.
+    /// A flight the engine cannot start (no cover window, or its frame
+    /// conversion failed) drops its flight state with a diagnostic: waiting
+    /// forever would hide the failure (engineering rule 5); the next pass
+    /// re-routes from live facts exactly like a refused landing.
+    pub(in crate::engine_host) fn fly_pending_stand_in_flights(&mut self, now: Instant) {
         for flight in self.presentation.pending_stand_in_flights() {
-            self.standins.cancel_stand_in_animation(flight.window_id);
-            let started = self.standins.animate_stand_in_frame(
-                flight.window_id,
-                flight.target,
-                self.layout_transition_duration_ms,
-            );
-            if !started {
+            if !self
+                .standins
+                .stand_in_rect(flight.window_id)
+                .is_some()
+            {
                 self.report_transition_diagnostic(
                     "stand-in flight failed to start; re-routing on the next pass",
                     vec![flight.window_id],
                 );
                 self.presentation.abandon(flight.window_id);
+                continue;
             }
+            self.start_stand_in_frame_animation(
+                flight.window_id,
+                flight.from,
+                flight.target,
+                now,
+            );
         }
     }
 
@@ -43,6 +49,7 @@ where
         &mut self,
         report: &LayoutPassReport,
         begins: &[PresentationBegin],
+        pass_now: Instant,
     ) {
         if !begins.is_empty() {
             self.presentation.began(begins);
@@ -51,7 +58,7 @@ where
                 begins.iter().map(|begin| begin.window_id).collect(),
             );
         }
-        self.fly_pending_stand_in_flights();
+        self.fly_pending_stand_in_flights(pass_now);
         self.standins
             .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         let writes = report
@@ -64,23 +71,17 @@ where
             .arm_pass_writes(std::time::Instant::now(), &writes);
     }
 
-    /// The loop-boundary drain (ADR-0044 §2/§3): tiling-off cancel, the
-    /// AppKit completion mailbox, one queued landing per boundary, and the
-    /// ResizeRequest suppression set kept in step. No per-tick frames
-    /// exist and no clock advances: AppKit drives the flight frames and
-    /// its completion callbacks mark them done (ticket 04).
+    /// The loop-boundary drain (ADR-0044 §2/§3): tiling-off cancel, one
+    /// queued landing per boundary, and the ResizeRequest suppression set
+    /// kept in step. No tick work also lands here: the engine's frame animator
+    /// reports a finished stand-in timeline at the tick that lands its frame
+    /// (ADR-0046, Item #155), and this boundary serializes the landings
+    /// (ADR-0014: no new thread, timer or run-loop source). A finished flight
+    /// may be the only pending work, so the drain runs before the idle gate.
     pub(crate) fn drain_transition_completions(&mut self) {
         if !self.facts.effective_tiling_enabled() {
             self.cancel_running_transitions("tiling disabled");
             return;
-        }
-        // AppKit completion callbacks land on the main run loop between
-        // engine iterations; reading their mailbox here is the engine-loop
-        // boundary serialization ADR-0044 §3 asks for (no new thread, timer,
-        // or run-loop source — ADR-0014). A finished flight may be the only
-        // pending work, so the drain runs before the idle gate.
-        for stand_in in self.standins.drain_completed_stand_in_animations() {
-            self.presentation.notify_animation_completed(stand_in);
         }
         if self.presentation.is_idle() {
             // A completion can retire the last flight without a landing (the
@@ -174,15 +175,16 @@ where
     /// Cancels every running transition without landing. The covers stay;
     /// the reconcile convergence path owns them from here.
     pub(crate) fn cancel_running_transitions(&mut self, reason: &str) {
-        // The frame timelines are layout writes, not stand-in animations:
-        // they are dropped whether or not an AppKit flight is in flight.
+        // The frame timelines are layout writes, not stand-in identity state:
+        // they are dropped whether or not a flight is in flight, and the
+        // cancel covers both sides of every seam.
         self.cancel_frame_animations(reason);
         if self.presentation.is_idle() {
             return;
         }
         let windows = self.presentation.animated_windows();
         for window in &windows {
-            self.standins.cancel_stand_in_animation(*window);
+            self.standins.end_stand_in_frame_timeline(*window);
         }
         self.presentation.abandon_all();
         self.standins
@@ -245,7 +247,8 @@ where
         let Some(interruption) = self.presentation.interrupt(window_id) else {
             return;
         };
-        self.standins.cancel_stand_in_animation(window_id);
+        self.forget_stand_in_frame_animation(window_id);
+        self.standins.end_stand_in_frame_timeline(window_id);
         // A resident cover-only flight has no real-window landing frame
         // (ADR-0044 §3 two-frame separation): its visible endpoint is the
         // proxy rect, while the real window already sits at the offscreen
@@ -354,7 +357,7 @@ where
         if self.presentation.interrupt(window_id).is_none() {
             return;
         }
-        self.standins.cancel_stand_in_animation(window_id);
+        self.forget_stand_in_frame_animation(window_id);
         self.standins
             .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         self.report_transition_diagnostic_reason(
@@ -389,7 +392,8 @@ where
             return;
         }
         for window in &cancelled {
-            self.standins.cancel_stand_in_animation(*window);
+            self.forget_stand_in_frame_animation(*window);
+            self.standins.end_stand_in_frame_timeline(*window);
         }
         self.standins
             .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());

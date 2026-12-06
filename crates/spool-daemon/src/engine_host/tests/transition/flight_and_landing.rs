@@ -60,7 +60,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     writer.reject_window(WindowId(1));
     // The completion callbacks fire between loop boundaries; the engine loop
     // emits the landings serially, one window per call (ADR-0044 §3).
-    standins.complete(&[WindowId(1)]);
+    settle_frame_animations(&mut host);
     host.drain_transition_completions();
     host.drain_transition_completions();
 
@@ -641,8 +641,10 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     writer.reject_window(WindowId(1));
     let writes_before = writer.writes().borrow().len();
 
-    // The completion callbacks fire between loop boundaries; the engine loop
-    // emits the landings serially, one window per call (ADR-0044 §3).
+    // The engine timeline reaches the end of its segments on the next ticks;
+    // the loop boundary below emits the landings serially, one window per
+    // call (ADR-0044 §3).
+    settle_frame_animations(&mut host);
     host.drain_transition_completions();
     host.drain_transition_completions();
 
