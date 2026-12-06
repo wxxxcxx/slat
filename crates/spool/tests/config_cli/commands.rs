@@ -80,7 +80,7 @@ keys = [
                 "layoutTransitionAnimation: true\nlayoutTransitionDurationMs: 500\n",
                 "spaceSwitchAnimation: system\nspaceStretchDurationMs: 250\n",
                 "focusRing: enabled=true color=accent durationMs=380\n",
-                "toast: enabled=true durationMs=800 position=top\n",
+                "toast: enabled=true durationMs=800 position=top shadow=true strokeWidth=0 strokeColor=white\n",
                 "keys: 1\n  alt+shift+h -> swap direction=left\n{}",
             ),
             path.display(),
