@@ -155,3 +155,26 @@ owner 2026-11-27 的最终选择是：**最大化窗口不再铺满整个 `visib
 ### 真机风险
 
 勾选任何「分层正确」的结论前，必须在真机确认：把手被窗口遮挡时的可见/可点行为；`maximized` ring 的观感与边框可见性；全屏 Space、菜单栏自动隐藏、cover-first 与焦点 band 在 ring 上的表现；Space 切换后 Underlay 与 Proxy 不重绑、不闪空白。确定性的窗口数/图层数断言不能替代这些观察。
+
+## Amendment（2026-12-06：焦点环是 Interaction Overlay 的瞬态过渡层）
+
+item #150（owner 三轮拍板，决策正文 `.scratch/focus-truth-monocle/spec.md`）修订本文两处：§1 三层表的 Underlay 成员，与 §2 的两条判据（静止态定义、Overlay 可见成员集合）。**Underlay 与 Backdrop 都不退役**——退役的只有 Backdrop 的 `focus` 状态（ADR-0029 同日 Amendment）。
+
+裁决：
+
+1. **Underlay 成员收窄为**「backdrop band（drag / splitResize）、Split Handle、Slot Drag Handle、`maximized` 边框」。§1 表里 `backdrop band（focus / drag / splitResize）` 的焦点项删除，其余成员、层级 `BelowNormal(1)`、每 Space 一块面板、输入形状规则全部不变。焦点不再在 Underlay 上建层。
+2. **焦点环是 Overlay 的瞬态过渡层**，不是常驻成员：
+   - **每次跨窗口焦点变化独立一层**：环在焦点窗口的真实外缘新建、淡出、动画完成后自删；多环并发互不打断。这与 §2「瞬态反馈放上面」同一条规则，不构成第四类对象，也不给 Overlay 增加常驻成员资格。
+   - **永不进入 `input_shape`**：环是纯绘制层，与拖拽轮廓、`maximized` 边框同类。它不吃点击、不挡输入；`SLSSetWindowEventShape` 不可用时的 fail-closed 行为对它无影响（它本就不进形状）。
+   - **不是新的事件源**：环由领域事件（焦点变化）驱动，不自建 AX 观察、不对自己的绘制取事实——ADR-0014「事件路径不自察」继续成立。Space 显隐随面板，daemon 不销毁重建。
+3. **Overlay 事实新增在途环计数**：`OverlayPanelFacts` 增加 `active_focus_ring_count`，用于观察「此刻有几个环还在淡出」。**`visible_layer_count` 不计入在途的环**——环是过渡，不是可见常驻图层；把两者混在一个计数里会让「静止态」断言失去意义。
+4. **「静止态」重定义为**：无手势 **且所有环已淡出完毕**。满足该定义时，本文 §2 的结论逐字成立——Overlay 零可见图层、零输入形状。这个新判据取代原「没有手势、没有动画时 Overlay 没有任何可见图层」的宽松说法，让确定性断言可以区分「正在淡出」与「已经静止」。
+5. **§2 核心规则不变**：「常驻 → 下面，瞬态 → 上面」。焦点环是本规则的新证据而不是例外：焦点环瞬态、归 Overlay；`maximized` 边框常驻、归 Underlay。
+
+后果：
+
+- Overlay 的可见成员集合扩大了一项（瞬时环），常驻成员集合不变；`maximized` 边框、把手、backdrop band 的位置一律不动。
+- 环的并发上限、时长、颜色、外扩与描边属于 `spool-domain::presentation` 的呈现常量与 `focusRing` 配置，不由本文裁决；本文只裁层级、输入形状与静止态判据。
+- 真机项随之增加：多环并发、浮动窗口的环、跨显示器环、环不拦截输入。全部登记为 `待人工验收`，确定性断言只能证明「在途环时 `visible_layer_count == 0` 且 `active_focus_ring_count == n`」，不能证明观感。
+
+一致性：GLOSSARY「Interaction Overlay」「Input Shape」已把焦点环列入 Overlay 成员与纯绘制层，新增「Focus Ring（焦点发光环）」词条；ADR-0029 同日 Amendment 记录 `focus` 状态退役。

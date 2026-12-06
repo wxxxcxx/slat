@@ -89,7 +89,7 @@ _避免_：浮动窗口（当强调可操作容器身份时）
 _避免_：焦点窗口、焦点节点（都没有区分平铺域与浮动域）
 
 **Focus Owner（焦点所有者）**：
-当前 Known Space 中唯一合法的焦点目标，指向一个平铺 WindowID、一个浮动 WindowID 或 `None`；`None` 时按已知规则回退。
+当前 Known Space 中唯一合法的焦点目标，指向一个平铺 WindowID、一个浮动 WindowID 或 `None`；`None` 时按 **Focus Owner（焦点归属）** 的口径处理——需要焦点的命令不操作，不回退旧值。
 _避免_：Focused Container、ContainerID（平铺链不依赖跨趟次稳定容器身份）
 
 **Leaf Container（叶容器）**：
@@ -108,7 +108,7 @@ Spine Tree 内部使用的派生比例权重。用户可编辑的源事实是 **
 屏幕 / Space 可用区（`visibleFrame`，已排除菜单栏与 Dock）四边向内收缩的距离，四边可分别配置。它是 Space 内区的来源，不是窗口间距；窗口到屏幕边缘的距离是 `Space Padding + Container Padding`。配置字段是 `spacePadding`（旧名 `padding`）。
 
 **Container Rect（容器矩形）**：
-布局树算出的矩形。root 容器矩形就是 Space 内区；split 把自己的容器矩形按 `ratios` 密铺给子容器，相邻容器矩形直接相接，不扣间隙。Focus Backdrop 与分割把手使用容器矩形。
+布局树算出的矩形。root 容器矩形就是 Space 内区；split 把自己的容器矩形按 `ratios` 密铺给子容器，相邻容器矩形直接相接，不扣间隙。**Backdrop** 与分割把手使用容器矩形。
 
 **Usable Rect / Window Rect（可用区域 / 窗口矩形）**：
 叶容器的容器矩形向内收 Container Padding 后得到的矩形。真实窗口的 frame、替身代理矩形、截图目标、Slot Drag 与 Stand-in 的 `interaction_rect` 都使用它。
@@ -117,8 +117,12 @@ Spine Tree 内部使用的派生比例权重。用户可编辑的源事实是 **
 旧模型里相邻窗口之间的完整距离，数值上等于 `2 × Container Padding`。新配置不再读取 `gap`；旧配置里的 `gap` 被忽略。**不得**再用 Gap 描述新几何或写进新配置；查旧文档时把它读作「2 × Container Padding」，换算为 `containerPadding = gap / 2`。
 
 **Maximize（放大）**：
-把当前 Focus Owner 指向的 Managed Window 铺满其当前显示器 `visibleFrame` 的瞬时布局模式；菜单栏与 Dock 保留。它不改 Window Chain、Slot Profile、Focus Owner 或 Floating Layer 顺序，其他 Managed Window 在该模式下被临时 park。
-_避免_：Native Fullscreen、zoom（两者会把“保留菜单栏与 Dock”和原生全屏混为一谈）
+现有快捷键与配置动作名（`maximize`）触发的 Space 级显示模式入口，模式本体见 **Monocle**。名字保留是为了不改键位与配置面；它不再表示「临时放大某一个窗口」这一次性动作。
+_避免_：zoom（旧称，指对当前窗口的一次性放大）、Native Fullscreen（原生全屏，不是本模式）
+
+**Monocle（单窗显示模式）**：
+按 Space 开关的显示模式：开启后该 Space 始终只显示**当前焦点窗口**，焦点在平铺窗口之间移动时旧窗口退回、新窗口放大，其余窗口保持停放不闪现。目标永远只可能是平铺窗口；焦点落到浮窗、非受管标准窗口或非标准窗口时按目标规则还原或不动作。会话内有效、不持久化，开关沿用现有 Maximize 快捷键。见 ADR-0023。
+_避免_：Maximize Mode（旧义是钉死一个窗口的一次性放大）、单窗布局（暗示第二套布局树）
 
 **Maximize Return Frame（放大返回 frame）**：
 进入 Maximize 时记录的窗口 frame，只用于退出时先覆盖再还原同一窗口；它不是布局真值，也不跨 daemon 会话持久化。
@@ -248,7 +252,12 @@ _避免_：teardown all windows（常驻窗口不销毁）、presentation reset�
 ### 焦点与视觉（Focus）
 
 **Focus Owner（焦点归属）**：
-当前焦点在哪一层，只有一个真值来源。取值 `tiling(WindowID)` / `floating(WindowID)` / `none`；平铺焦点不再使用跨布局趟次的临时 NodeID。
+一次焦点解析的纯结果：焦点在哪一层。取值 `tiling(WindowID)` / `floating(WindowID)` / `none`；平铺焦点不使用跨布局趟次的临时 NodeID。它**不被持久化**，系统里只有两个合法来源：**Focus Changed** 的事件轨迹（供连续消费者），以及一次**实时查询**（供命令开始时的来源解析、状态输出与规则解释）。实时查询出错、读不到或焦点不在受管窗口时，需要焦点的命令**不操作**并留一条有界诊断，绝不回退到任何旧值；状态输出里的焦点字段读失败即为空。
+_避免_：focus cache、focus state（两者都暗示内存里有第二份焦点真值）
+
+**Focus Changed（焦点变化事件）**：
+系统焦点切到另一个窗口时产生的一次领域事件，目标是某个窗口或「读不到」。**同一 App 内切窗也产生该事件**——这是它与窗口激活通知的关键差别，也是领域层不必等下一趟对账才发现焦点换了的原因。短窗口内的连续回调合并为最后一个；读不到焦点窗时目标是「读不到」。
+_避免_：Window Activation（那是一次显式写入动作，不是事实通知）、focus poll（轮询得到的是实时查询，不是事件轨迹）
 
 **Window Activation（窗口激活）**：
 把系统键盘焦点交给一个**真实窗口**的动作。它**不隐含切换 Space**：目标窗口不在 Visible Space 时，方向导航把它当作「找不到窗口」，不激活也不切换；只有显式指定目标的命令（`space switch`、`space move --follow`）才切换 Space。指针路径同样不激活不可见 Space 的替身。激活只抬升目标窗口，不把同一 App 的其他窗口一起带到前台。见 ADR-0026。
@@ -256,16 +265,18 @@ _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一�
 
 **Backdrop（状态底板）**：
 表达「Spool 现在认为哪个窗口处于什么状态」的一圈 padding 带与边框。只在状态成立时出现，
-不是每个窗口常驻的装饰。五个状态（焦点的常态、拖动源、拖动目标——含候选与悬停两种表现、
-调整比例、最大化）共用一套几何与一套颜色配置；视觉常量（材质、层级、边框宽度、圆角）
-仍由 `spool-domain::presentation` 拥有。见 ADR-0029。
+不是每个窗口常驻的装饰。四个状态（拖动源、拖动目标——含候选与悬停两种表现、调整比例、
+最大化）共用一套几何与一套颜色配置；视觉常量（材质、层级、边框宽度、圆角）
+仍由 `spool-domain::presentation` 拥有。焦点不占底板面：焦点视觉由 **Focus Ring** 表达，
+可过渡、对平铺与浮动窗口一视同仁。见 ADR-0029 与 ADR-0038。
 
 **Backdrop State（底板状态）**：
-`focus` / `dragSource` / `dragTarget` / `dragTargetActive` / `splitResize` / `maximized`。
+`dragSource` / `dragTarget` / `dragTargetActive` / `splitResize` / `maximized`。
 一个窗口同时满足多个状态时，按
-`dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`
-取最高者，因此一个窗口在任意时刻**至多一块底板面**。直接操纵压过模式与常态；
-`focus` 永远兜底。某个状态的两个颜色都被关掉时，优先级**下沉**到下一个适用状态。
+`dragTargetActive > dragTarget > dragSource > splitResize > maximized`
+取最高者，因此一个窗口在任意时刻**至多一块底板面**。直接操纵压过模式；
+焦点不参与这条链，四个状态都不成立时该窗口没有底板面。某个状态的两个颜色都被关掉时，
+优先级**下沉**到下一个适用状态。
 拖动三态（`dragSource` / `dragTarget` / `dragTargetActive`）的**轮廓**由 Floating overlay
 （窗口之上的 T 层）绘制，底板只画 padding 带里的背景色；`border` 字段留给 overlay。
 
@@ -277,11 +288,14 @@ Known Space 集合收缩或停止时退休窗口。矩形一律取 **Container R
 被拖动 Split 的父容器矩形），唯一例外是 `maximized`——最大化窗口铺满 `visibleFrame`，
 band 会被它完全遮住，因此该状态画在窗口之上、矩形取窗口实际 frame。
 
-**Focus Backdrop（聚焦气泡底板）**：
-**Backdrop** 的 `focus` 状态：垫在聚焦容器下方的亮色磨砂窗口，填满该叶容器的
-**Container Rect**，也就是窗口 **Usable Rect** 外扩 `Container Padding` 的那圈 padding 带；
-用一圈极细外框勾勒轮廓。不是贴在窗口上的边框，也不是发散阴影。只在平铺焦点上出现，
-浮动焦点不画。旧文档里的 `backdropSpread` 就是这个 `Container Padding`，配置已不再读取。
+**Focus Ring（焦点发光环）**：
+每次跨窗口焦点变化在目标窗口**真实外缘**画一圈柔和发光并淡出的一次性图层，属于所属 Space 的
+**Interaction Overlay**（ADR-0038）。每次变化各起一层、动画完成自删，多环并发互不打断；
+它**永不进入 Input Shape**，不吃点击、不挡输入，也不是新的事件源。平铺窗口与浮动窗口走同一条
+路径，因此浮动焦点也有焦点视觉。开关、颜色与时长由 `focusRing` 段配置。
+见 ADR-0038 与 ADR-0029。
+_避免_：Focus Backdrop（已退役的常驻焦点底板）、focus band（旧标签，指那块 padding 带）、
+光环特效（暗示装饰而非状态提示）
 
 **Split Divider（调比分割线）**：
 从某个 Known Space 的 Window Chain 与 Slot Profile 派生、铺满相邻两个容器**整条公共边**的拖拽控件，拖动它改变该 Space 中相邻容器的比例。
@@ -367,11 +381,11 @@ _避免_：Slot Handle Presenter / Split Divider Presenter（旧单边裁决器�
 
 **Interaction Overlay（交互 overlay）**：
 每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的拖动轮廓、
-Slot Drag Handle 与 Split Divider；背景带（focus band、最大化边框、`splitResize` 高亮）属于
-BelowNormal 的 **Underlay panel**（ADR-0038）。ADR-0043 把 Slot Drag Handle 因系统性遮挡迁回
-Overlay，ADR-0045 又因「旁窗 resize 边缘抢点击 + 线被两侧窗口盖住」把 Split Divider 一并迁上
-Overlay，并把豁免规则从单例点名改成三条判据；同一块 Overlay 上的可交互成员共用一个
-`input_shape`，装入的是各成员 `visible_rects` 的并集。
+Slot Drag Handle、Split Divider 与**焦点环**（瞬态过渡，见 **Focus Ring**）；背景带（drag band、
+`splitResize`、最大化边框）属于 BelowNormal 的 **Underlay panel**（ADR-0038）。ADR-0043 把 Slot
+Drag Handle 因系统性遮挡迁回 Overlay，ADR-0045 又因「旁窗 resize 边缘抢点击 + 线被两侧窗口盖住」
+把 Split Divider 一并迁上 Overlay，并把豁免规则从单例点名改成三条判据；同一块 Overlay 上的
+可交互成员共用一个 `input_shape`，装入的是各成员 `visible_rects` 的并集。
 窗口以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；布局变化只
 增删/移动 `CALayer`，拖动不创建窗口。全局暂停、tiling off 与 Stage Manager 暂停只清空 layer
 与输入形状，窗口保持 ordered-in；只有 Known Space 集合收缩或 daemon 停止才销毁。
@@ -383,8 +397,9 @@ panel 不装形状，永久穿透（ADR-0045）；Interaction Overlay 的形状�
 Slot Drag Handle 显形时的**可见差集**，加上 `Hover`/`Dragging` 的分割线可达像素——无成员显现时
 为空（整窗穿透）。
 并集/差集之外的像素对 WindowServer 透明，点击落到下面的真实窗口；纯绘制层（拖动轮廓、
-最大化边框）永不进入。私有 `SLSSetWindowEventShape` 不可用时所有成员 fail closed（不显现、
-不装形状、不绘制，因为一条不能接收点击的线仍然会盖住窗口）。拖动期间形状保持 mouse down 时的
+最大化边框、**Focus Ring**）永不进入。私有 `SLSSetWindowEventShape` 不可用时所有成员 fail
+closed（不显现、不装形状、不绘制，因为一条不能接收点击的线仍然会盖住窗口）。
+拖动期间形状保持 mouse down 时的
 冻结集（ADR-0029，ADR-0043 §4，ADR-0045 §2）。
 
 **Resident Handle Window（常驻把手窗口）**：
@@ -702,6 +717,10 @@ _避免_：config merge、config fallback chain（前者暗示合并，后者暗
 
 **All-or-Nothing Fallback（整份回退）**：
 配置里任何一处非法（语法、类型不符、非法 chord、重复 chord），都放弃整份配置改用内置默认，而不是只忽略出错的那个字段。
+
+**Unknown Config Key（未知配置键）**：
+配置文档里存在、但校验器不认识的键。任何层级的未知键都**只产生警告**（键路径 + 来源文件），配置照常加载并生效；已知键的**值与类型**错误仍然报错并整份回退。警告由 `spool config check` 打印（此时退出码仍为 0，只有值错误才非零），daemon 启动时打到 stderr。删除或改名一个配置键因此不需要迁移代码：旧键自然落到这条路径。
+_避免_：unknown key error（已经降级为警告）、schema violation（那是值或类型错误，不在本词条范围）
 
 **KeyChord（键位组合）**：
 `"cmd+alt+h"` 这样的字符串，解析成修饰键加虚拟键码。

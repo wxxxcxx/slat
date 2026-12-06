@@ -86,3 +86,23 @@ owner 逐条确认了 `.scratch/backdrop-states/spec.md` 的开放问题：
   backdrop 的拖动状态只有可选的 padding 带底色，轮廓由 Floating overlay 绘制；两者
   共用 `backdrop` 配置表，但只有 overlay 读取 `border`。
 - 新增真机视觉 case（建议 `RM-VISUAL-005`），必须随产生新证据的 runtime commit 登记。
+
+## Amendment（2026-12-06：`focus` 状态退役，焦点视觉改由 Overlay 焦点环承担）
+
+item #150（owner 三轮拍板，决策正文 `.scratch/focus-truth-monocle/spec.md`）修订本文的状态集合：**退役 `focus` 状态，backdrop 与 Underlay 都不退役**。本文开头「五个状态」「优先级链」「配置只暴露每状态两个颜色」三段中凡含 `focus` 的部分由本节取代，其余结论（一窗口至多一块底板面、稳定 key 去重、几何沿用 ADR-0027、配置只有 `background` / `border`）继续有效。
+
+裁决：
+
+1. **状态集合变为四态**：`dragSource`、`dragTarget`（含悬停态 `dragTargetActive`）、`splitResize`、`maximized`。这四态的几何、层级、颜色来源与边框宽度全部不变；三个拖动态的轮廓仍由 Floating overlay 绘制，backdrop 只画 padding 带底色。
+2. **优先级链缩短为** `dragTargetActive > dragTarget > dragSource > splitResize > maximized`。「两个颜色都关掉时下沉到下一个适用状态」的规则不变——现在链尾是 `maximized`，没有兜底状态，所有状态都不成立时该窗口没有底板面。
+3. **焦点不再拥有底板面**。Underlay 不再为焦点建层，焦点也不参与「哪个状态胜出」的判定。理由不是省一层，而是焦点视觉换了载体：它要能对**跨窗口的每一次焦点变化**做一次淡出过渡，而常驻底板做不到过渡（切窗只是把同一块面板搬过去）。
+4. **焦点视觉改由 Interaction Overlay 的焦点环承担**（ADR-0038 同日 Amendment）：平铺窗口与浮动窗口走同一条路径，因此**浮动焦点不再是没有焦点视觉的盲区**——这是本文 2026-11-24「浮动焦点不画底板，保持现状」那条结论的例外来源，该结论现在只表示「浮动窗口没有底板面」，不再表示「浮动焦点没有视觉」。
+5. **配置面**：`focus` 的 `background` / `border` 键（`backdrop.focus`）随状态退役删除；焦点环有独立的 `focusRing` 段（开关、颜色、时长）。旧配置里残留的 `backdrop.focus` 走「未知键只警告」路径（新词条 **Unknown Config Key**），不使配置失效。
+
+后果：
+
+- 底板子系统不再持有任何焦点状态或焦点样式，也不再需要与焦点同步；`maximized` 的 ring 几何（ADR-0038 §6）不受影响。
+- 「一个窗口在任意时刻至多一块底板面」仍然成立，只是可选状态少了一个；焦点窗口在无其他状态时没有底板面，靠焦点环表达。
+- 真机观感随即变化：浮动窗口第一次有焦点视觉，平铺窗口的常态焦点提示从常驻底板换成一次淡出过渡。这两项随实现票登记为 `待人工验收`，确定性图层断言不能替代。
+
+一致性：GLOSSARY「Backdrop」「Backdrop State」「Container Rect」已去掉 `focus` 与焦点兜底表述，「Focus Backdrop（聚焦气泡底板）」词条删除，「Focus Ring（焦点发光环）」新增；ADR-0038 同日 Amendment 记录焦点环的层级与静止态判据。
