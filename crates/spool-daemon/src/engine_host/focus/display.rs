@@ -179,15 +179,12 @@ where
         &self,
         displays: &[DisplayInfo],
     ) -> Option<DisplayInfo> {
-        let focused_spaces = match self.focus_owner() {
-            FocusOwner::Floating(window_id) => {
-                self.desktop.spaces_of_window(window_id).ok().flatten()
-            }
-            FocusOwner::Tiling(window_id) => {
-                self.desktop.spaces_of_window(window_id).ok().flatten()
-            }
-            FocusOwner::None => None,
-        };
+        // The last focus event names the window whose live Space answers
+        // first. Resolving it against the current Space would substitute an
+        // entry-point window the system never focused.
+        let focused_spaces = self
+            .focus_event()
+            .and_then(|window_id| self.desktop.spaces_of_window(window_id).ok().flatten());
         // One chain, in the spec §3.5 order: the focused window's live Space,
         // the last focus display, the system active display, the inventory
         // head. `spool_domain::focus_display` owns it so display focus, Space

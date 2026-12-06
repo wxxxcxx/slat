@@ -133,6 +133,8 @@ fn follow_failure_after_full_move_keeps_engine_on_source_and_reports_moved_follo
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Failed;
     host.start();
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), true);

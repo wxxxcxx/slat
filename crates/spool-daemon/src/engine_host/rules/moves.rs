@@ -431,9 +431,7 @@ where
         target_display: &DisplayInfo,
     ) -> Result<(), spool_domain::ContainerSpaceMoveRejection> {
         self.spaces.ensure_space(target_space);
-        let target_focus = self
-            .spaces
-            .focus_owner_for_space(target_space, self.focus_event());
+        let target_focus = self.spaces.focus_in_space(target_space, self.focus_event());
         match self.spaces.move_container_to_space(
             source_space,
             target_space,

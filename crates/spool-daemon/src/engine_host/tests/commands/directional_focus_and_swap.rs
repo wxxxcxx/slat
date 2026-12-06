@@ -67,10 +67,9 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
             layer: Some(WindowClass::Tiled)
         }
     ));
-    assert_eq!(
-        current_view(&host.spaces).focus_owner(host.focus_event()),
-        FocusOwner::Tiling(WindowId(2))
-    );
+    // The toggle activated the window it moved, so the system focus names it.
+    scripted_focus(&desktop, Some(WindowId(2)));
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     let profile = current_view(&host.spaces).slot_profile().clone();
     writer.writes().borrow_mut().clear();
     assert!(matches!(
@@ -105,18 +104,19 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     assert!(host.spaces.focus_floating_window(WindowId(99)));
     scripted_focus(&desktop, Some(WindowId(99)));
     writer.writes().borrow_mut().clear();
-    // 99 is a dialog: the system may focus it, but this engine does not manage
-    // it, so a focus command refuses instead of acting on another window.
+    // 99 is a Dialog, so it lives on the Floating Layer: a directional focus
+    // command from the floating domain stays there instead of entering the
+    // chain, and it writes nothing.
     assert!(matches!(
         host.execute(EngineCommand::Focus {
             command: FocusCommand::Right,
             floating_entry: None,
         }),
         EngineCommandResult::Focused {
-            owner: FocusOwner::None,
+            owner: FocusOwner::Floating(owner),
             changed: false,
             ..
-        }
+        } if owner == WindowId(99)
     ));
     assert_eq!(host.focused_window_id(), Some(WindowId(99)));
     assert!(

@@ -56,6 +56,15 @@ impl KnownSpaces {
             .unwrap_or(FocusOwner::None)
     }
 
+    /// The Focus Owner the focus event gives this Space, without the
+    /// entry-point fallback. `None` means the event names no window of it.
+    pub fn focus_in_space(&self, space: SpaceId, focus_event: Option<WindowId>) -> FocusOwner {
+        self.spaces
+            .get(&space)
+            .map(|state| state.focus_in_space(focus_event))
+            .unwrap_or(FocusOwner::None)
+    }
+
     pub fn window_ids_for_space(&self, space: SpaceId) -> Vec<WindowId> {
         self.spaces
             .get(&space)

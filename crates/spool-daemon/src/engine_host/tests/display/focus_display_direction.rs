@@ -423,7 +423,11 @@ fn focus_display_activates_the_focused_window_in_the_target_chain() {
         )),
         spool_domain::DisplayFocusOutcome::Focused
     );
-    assert_eq!(host.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(2)),
+        "the command activated window 2, so the system focus names it"
+    );
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
 

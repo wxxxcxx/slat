@@ -58,6 +58,27 @@ impl KnownSpaceState {
         }
     }
 
+    /// The Focus Owner this Space owns *because the event named one of its
+    /// windows*, and no fallback.
+    ///
+    /// Insertion position and per-Space reporting use this: a Space the focus
+    /// event does not name has no Focus Owner, which is different from the
+    /// entry-point fallback continuous consumers draw with.
+    pub(in crate::known_spaces) fn focus_in_space(
+        &self,
+        focus_event: Option<WindowId>,
+    ) -> FocusOwner {
+        match focus_event {
+            Some(window_id) if self.window_chain.contains(window_id) => {
+                FocusOwner::Tiling(window_id)
+            }
+            Some(window_id) if self.floating_layer.contains(window_id) => {
+                FocusOwner::Floating(window_id)
+            }
+            _ => FocusOwner::None,
+        }
+    }
+
     /// The Focus Owner a Space falls back to when the focus event names no
     /// window of this Space: the first chain window, else the Floating Layer
     /// entry point.

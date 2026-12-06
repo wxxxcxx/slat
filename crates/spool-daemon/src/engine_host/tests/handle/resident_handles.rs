@@ -86,12 +86,14 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
 #[test]
 fn slot_drag_handle_follows_tiling_focus_and_disappears_for_floating_focus() {
     let interaction = RecordingInteraction::default();
-    let (mut host, _, _) = host_with_state_components(
+    let (mut host, world, _) = host_with_state_components(
         Box::new(TestStandIns::default()),
         Box::new(interaction.clone()),
     );
     host.start();
     install_drag_tree(&mut host);
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     interaction.events.borrow_mut().clear();
 
     assert!(matches!(
@@ -104,6 +106,11 @@ fn slot_drag_handle_follows_tiling_focus_and_disappears_for_floating_focus() {
             ..
         }
     ));
+    // The activation makes the system report the new window; the handle
+    // follows the event, not a stored owner.
+    system_focused(&world, Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
+    host.present_current_interaction();
     assert!(
         interaction
             .events
@@ -138,6 +145,10 @@ pub(crate) fn resident_handle_host() -> (
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
     install_drag_tree(&mut host);
+    // The system, not the engine, owns focus: model both the live read and the
+    // `FocusChanged` event the drag tree's focused window would produce.
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     host.present_current_interaction();
     (host, world, interaction)
 }
@@ -209,7 +220,7 @@ fn a_space_switch_keeps_resident_handles_and_reuses_their_windows() {
 
 #[test]
 fn a_slot_handle_placement_change_moves_the_same_space_window() {
-    let (mut host, _, interaction) = resident_handle_host();
+    let (mut host, world, interaction) = resident_handle_host();
     let slot_window = interaction
         .slot_handle_window(SpaceId(7))
         .expect("Space 7 presents a resident Slot Drag Handle");
@@ -225,6 +236,9 @@ fn a_slot_handle_placement_change_moves_the_same_space_window() {
             ..
         }
     ));
+    system_focused(&world, Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
+    host.present_current_interaction();
 
     assert!(
         interaction
@@ -279,7 +293,7 @@ fn a_vanished_container_destroys_only_its_split_handle() {
 
 #[test]
 fn daemon_shutdown_retires_every_resident_handle() {
-    let (mut host, _, interaction) = resident_handle_host();
+    let (mut host, world, interaction) = resident_handle_host();
     assert!(interaction.slot_handle_window(SpaceId(7)).is_some());
     assert!(interaction.has_split_handles_for(SpaceId(7)));
     interaction.events.borrow_mut().clear();

@@ -49,7 +49,8 @@ fn moving_a_floating_container_to_another_space_keeps_it_floating() {
     host.start();
     host.spaces.add_floating_window(WindowId(9));
     host.spaces.focus_floating_window(WindowId(9));
-    host.spaces.focus_floating_window(WindowId(9));
+    system_focused(&world, Some(WindowId(9)));
+    host.note_focus_event(Some(WindowId(9)));
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
@@ -124,6 +125,9 @@ fn returning_to_a_space_restores_its_floating_focus() {
     host.start();
     host.spaces.add_floating_window(WindowId(77));
     host.spaces.focus_floating_window(WindowId(77));
+    // The system focuses the floating window; the engine keeps only the event.
+    system_focused(&world, Some(WindowId(77)));
+    host.note_focus_event(Some(WindowId(77)));
     assert_eq!(host.focus_owner(), FocusOwner::Floating(WindowId(77)));
 
     assert_eq!(

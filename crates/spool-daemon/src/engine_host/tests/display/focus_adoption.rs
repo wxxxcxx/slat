@@ -40,10 +40,16 @@ fn system_focus_can_adopt_a_window_on_another_visible_display() {
     host.start();
     world.borrow_mut().focused_window = Some(right);
 
+    // The 60 Hz tick reads no focus fact: a snapshot alone never moves the
+    // engine to another display's Space.
     host.on_tick();
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(1)));
 
+    // The `FocusChanged` event the system sends for that window does.
+    host.on_system_event(SystemEvent::FocusChanged(Some(right)));
+    host.on_tick();
     assert_eq!(host.spaces.current_space(), Some(SpaceId(2)));
-    assert_eq!(host.focused_window_id(), Some(right));
+    assert_eq!(host.focus_event_for_test(), Some(right));
 }
 
 /// First adoption does not correct the user's placement: a new window that

@@ -151,6 +151,9 @@ fn following_a_moved_split_container_activates_a_descendant_window() {
         &mut host.spaces,
         KnownSpaceWorld::current().focused_on_root(),
     );
+    // The system, not the engine, names the window a command acts on.
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().activated.clear();
 
     let outcome =
