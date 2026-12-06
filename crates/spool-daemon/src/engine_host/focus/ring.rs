@@ -84,6 +84,13 @@ where
     /// live geometry, play one ring for it.
     pub(in crate::engine_host) fn on_focus_changed(&mut self, focused: Option<WindowId>) {
         let previous = self.focus_guard.note_focus_event(focused);
+        // Monocle follows the same trace and runs on the event, before the
+        // reconcile: the handoff is the user's click landing, not a dirty-tick
+        // afterthought. A repeated event names no new target, so it evaluates
+        // nothing.
+        if previous.is_none_or(|previous| previous != focused) {
+            self.evaluate_monocle_for_current_space();
+        }
         let Some(window) = self.focus_ring.observe_event(previous, focused) else {
             return;
         };

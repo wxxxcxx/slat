@@ -80,23 +80,6 @@ where
             .mark_dirty(spool_domain::DirtyReason::LayoutFactsUnreadable);
     }
 
-    pub(in crate::engine_host) fn exit_maximize(&mut self) -> EngineCommandResult {
-        let Some(space) = self.spaces.current_space() else {
-            return EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Unsupported,
-            };
-        };
-        if self.exit_maximize_in_space(space).exited() {
-            EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Exited,
-            }
-        } else {
-            EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Unsupported,
-            }
-        }
-    }
-
     /// Global lifecycle exits apply to every Known Space that still holds
     /// transient Maximize state. Layout Memory is about to be dropped or
     /// paused as a whole, so leaving a background Space behind would strand
@@ -129,6 +112,21 @@ where
     pub(in crate::engine_host) fn exit_maximize_in_space(
         &mut self,
         space: spool_domain::SpaceId,
+    ) -> MaximizeExitAttempt {
+        self.exit_maximize_in_space_with_focus(space, true)
+    }
+
+    /// [`Self::exit_maximize_in_space`] with the focus decision spelled out.
+    ///
+    /// `restore_focus` is false for the exits the focus itself caused (Monocle
+    /// restoring the layout because the user selected a floating or unmanaged
+    /// window): re-activating the old target there would take the focus back
+    /// from the window the user just chose, and the next focus event would
+    /// maximize it again.
+    pub(in crate::engine_host) fn exit_maximize_in_space_with_focus(
+        &mut self,
+        space: spool_domain::SpaceId,
+        restore_focus: bool,
     ) -> MaximizeExitAttempt {
         let (display, space_visible) = match self.desktop.displays() {
             Ok(displays) => {
@@ -211,13 +209,15 @@ where
         // read depends on the snapshot the exit's own writes just invalidated,
         // so name the target directly instead of leaving the next Maximize
         // press to discover an empty Focus Owner.
-        let focus_target = self
-            .spaces
-            .contains_window_in_space(space, exit.target)
-            .then_some(exit.target)
-            .or_else(|| self.focused_window_id());
-        if let Some(window_id) = focus_target {
-            self.activate_window(window_id);
+        if restore_focus {
+            let focus_target = self
+                .spaces
+                .contains_window_in_space(space, exit.target)
+                .then_some(exit.target)
+                .or_else(|| self.focused_window_id());
+            if let Some(window_id) = focus_target {
+                self.activate_window(window_id);
+            }
         }
         if self.focus_owner().is_floating() {
             self.raise_floating_windows();

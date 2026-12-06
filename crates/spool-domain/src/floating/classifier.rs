@@ -80,6 +80,21 @@ pub enum MaximizeWindowDisposition {
     LeaveVisible,
 }
 
+/// Whether a window the Known Spaces do not manage is a sheet, dialog, file
+/// panel, menu or tooltip: the class Monocle's target rule freezes on, as
+/// opposed to an ordinary standard window it clears the target for. The panel
+/// identifiers are checked first for the same reason the parking disposition
+/// does: those panels can report either subrole.
+pub fn is_non_standard_window(live: &LiveWindow) -> bool {
+    if live.identifier.as_deref().is_some_and(|identifier| {
+        identifier.eq_ignore_ascii_case(OPEN_PANEL_IDENTIFIER)
+            || identifier.eq_ignore_ascii_case(SAVE_PANEL_IDENTIFIER)
+    }) {
+        return true;
+    }
+    !live.is_standard_window()
+}
+
 /// Classify a still-managed window for Maximize parking. This lives in the
 /// domain so the daemon never has to re-encode AX subrole or identifier strings.
 /// The Open/Save panel identifiers are checked first because those panels can

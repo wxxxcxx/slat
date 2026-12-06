@@ -32,40 +32,39 @@ fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
     );
 
     host.on_tick();
-    assert_eq!(host.spaces.maximize_target(), None);
-    assert!(!host.spaces.is_maximizing());
+    // The topology change cancels the active maximize; Monocle itself stays
+    // on, so the same tick's evaluation maximizes the tiled focus again at the
+    // new geometry (ADR-0023 Amendment §4).
+    assert!(
+        host.spaces.is_monocle_in_space(SpaceId(7)),
+        "the mode survives a display topology change"
+    );
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(WindowId(1)),
+        "the next evaluation maximizes the Space's tiled focus again"
+    );
     let surfaces = last_backdrop_surfaces(&world);
     assert!(
         surfaces
             .iter()
-            .all(|surface| surface.state != BackdropState::Maximized),
-        "a display change clears the maximized surface"
+            .all(|surface| surface.state == BackdropState::Maximized),
+        "the re-entered maximize paints its surface: {surfaces:?}"
     );
-    assert!(
-        surfaces.is_empty(),
-        "with no gesture and no maximize the Underlay paints nothing: {surfaces:?}"
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)),
+        Some(&changed.visible_frame),
+        "the target fills the new visible frame"
     );
-    let layouts = current_view(&host.spaces)
-        .spine_tree()
-        .compute_layout(changed.visible_frame);
-    let tree = current_view(&host.spaces).spine_tree();
-    for (node_id, frame) in layouts {
-        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
-            assert_eq!(
-                world.borrow().frames.get(&window),
-                Some(&frame),
-                "display change rebuilds window {window:?} from the current chain"
-            );
+    for (window, frame) in world.borrow().frames.iter() {
+        if *window == WindowId(1) {
+            continue;
         }
+        assert!(
+            !spool_domain::frame_is_visible(*frame, &[changed.visible_frame]),
+            "{window:?} is parked outside the new visible frame: {frame:?}"
+        );
     }
-    assert!(
-        !world
-            .borrow()
-            .frames
-            .values()
-            .any(|frame| { frame.origin.x >= 1_000.0 || frame.origin.y >= 900.0 }),
-        "no window remains at the old display's offscreen corner"
-    );
 }
 
 #[test]
@@ -176,16 +175,23 @@ fn display_change_exit_does_not_touch_a_maximize_entered_after_it() {
     );
 
     // The Space was maximizing at the change, so the first dirty tick owns an
-    // exit for it.
+    // exit for it. The mode stays on, and its own re-evaluation maximizes the
+    // tiled focus again, so the trigger leaves no stale intent behind.
     host.on_system_event(SystemEvent::DisplaysChanged);
     host.on_tick();
     assert!(
-        host.spaces.maximize_for_space(SpaceId(7)).is_none(),
-        "the topology exit ends the Maximize that existed at trigger time"
+        host.maximize_exits.pending_spaces.is_empty(),
+        "the topology exit consumed the Space it was created for"
+    );
+    assert_eq!(
+        host.spaces
+            .maximize_for_space(SpaceId(7))
+            .map(|state| state.target),
+        Some(WindowId(1)),
+        "the re-evaluated Monocle owns the state the trigger exited"
     );
 
-    // The user presses Maximize again after the change. This state was never
-    // part of the trigger snapshot, so later ticks must leave it alone.
+    // The user presses the chord again: the mode turns off for this Space.
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
@@ -193,20 +199,18 @@ fn display_change_exit_does_not_touch_a_maximize_entered_after_it() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: spool_domain::MaximizeOutcome::Entered,
+            outcome: spool_domain::MaximizeOutcome::Exited,
         }
     );
+    assert!(!host.spaces.is_monocle_in_space(SpaceId(7)));
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
     host.on_window_fact(WindowFactChange::Appeared(WindowId(2)));
     host.on_tick();
 
-    assert_eq!(
-        host.spaces
-            .maximize_for_space(SpaceId(7))
-            .map(|state| state.target),
-        Some(WindowId(1)),
-        "once the triggered exit ran, a later Maximize in the same Space stays"
+    assert!(
+        host.spaces.maximize_for_space(SpaceId(7)).is_none(),
+        "a Space whose Monocle was turned off never revives the maximize"
     );
 }
 
@@ -240,6 +244,10 @@ fn toggling_tiling_off_restores_maximize_neighbours_before_dropping_layout_memor
         world.borrow().frames[&WindowId(2)]
     );
     assert!(!host.spaces.is_maximizing());
+    assert!(
+        !host.spaces.is_monocle_in_space(SpaceId(7)),
+        "Clear Tiling Presentation retires the mode with the layout"
+    );
 }
 
 #[test]
@@ -309,6 +317,12 @@ fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
         host.spaces.maximizing_spaces().is_empty(),
         "tiling off ends Maximize in every Known Space before Layout Memory is cleared"
     );
+    for space in [SpaceId(7), SpaceId(8)] {
+        assert!(
+            !host.spaces.is_monocle_in_space(space),
+            "tiling off retires Space {space:?}'s Monocle flag too"
+        );
+    }
     let view = host.spaces.view(SpaceId(7)).unwrap();
     let tree = view.spine_tree();
     let node = tree

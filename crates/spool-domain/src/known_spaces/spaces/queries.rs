@@ -165,6 +165,31 @@ impl KnownSpaces {
             .start_maximize(target, target_return_frame, parked_return_frames)
     }
 
+    /// [`Self::start_maximize`] addressed to a named Known Space: Monocle's
+    /// evaluation may run for a Space the user is looking at while the engine
+    /// has not adopted it as current yet.
+    pub fn start_maximize_in_space(
+        &mut self,
+        space: SpaceId,
+        target: WindowId,
+        target_return_frame: Rect,
+        parked_return_frames: BTreeMap<WindowId, Rect>,
+    ) -> Option<MaximizeState> {
+        self.spaces.get_mut(&space)?.start_maximize(
+            target,
+            target_return_frame,
+            parked_return_frames,
+        )
+    }
+
+    /// Whether `window_id` is a tiling (Window Chain) window of `space`. Only a
+    /// tiling window can carry Monocle.
+    pub fn is_tiling_window_in_space(&self, space: SpaceId, window_id: WindowId) -> bool {
+        self.spaces
+            .get(&space)
+            .is_some_and(|state| state.window_chain.contains(window_id))
+    }
+
     /// Ends Maximize in a named Known Space without switching the active
     /// Space. Lifecycle exits can target a display or Space that is no longer
     /// current when the event arrives.
@@ -179,5 +204,44 @@ impl KnownSpaces {
             .iter()
             .filter_map(|(space, state)| state.maximize.is_some().then_some(*space))
             .collect()
+    }
+
+    /// Whether `space` is in Monocle (ADR-0023 Amendment).
+    pub fn is_monocle_in_space(&self, space: SpaceId) -> bool {
+        self.spaces
+            .get(&space)
+            .is_some_and(KnownSpaceState::is_monocle)
+    }
+
+    /// Sets one Space's Monocle flag. The flag is session state, so nothing is
+    /// persisted and an unknown Space is refused rather than created.
+    pub fn set_monocle_in_space(&mut self, space: SpaceId, enabled: bool) {
+        if let Some(state) = self.spaces.get_mut(&space) {
+            state.set_monocle(enabled);
+        }
+    }
+
+    /// Drops every Space's Monocle flag, with its active maximize left alone.
+    /// Tiling-off restores the windows itself; this only retires the mode.
+    pub fn clear_all_monocle(&mut self) {
+        for state in self.spaces.values_mut() {
+            state.set_monocle(false);
+        }
+    }
+
+    /// Retargets an active Maximize in `space` at another tiling window, the
+    /// direct handoff Monocle uses when the focus moves.
+    pub fn retarget_maximize_in_space(
+        &mut self,
+        space: SpaceId,
+        target: WindowId,
+        target_return_frame: Rect,
+        departed_return_frame: Option<(WindowId, Rect)>,
+    ) -> Option<MaximizeState> {
+        self.spaces.get_mut(&space)?.retarget_maximize(
+            target,
+            target_return_frame,
+            departed_return_frame,
+        )
     }
 }
