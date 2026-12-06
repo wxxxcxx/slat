@@ -135,6 +135,21 @@ pub fn space_at_index(display: &DisplayInfo, index: usize) -> Option<SpaceId> {
     spaces.get(index.checked_sub(1)?).map(|space| space.id)
 }
 
+/// The 1-based position plus the length of `space` inside this display's own
+/// Space strip.
+///
+/// The Toast's `3 / 4` hint reads this pair (`.scratch/toast/spec.md`). The
+/// strip is the display's raw order — the same list `adjacent_space` steps
+/// through and `space_at_index` (`alt+1..9`) resolves against — so the hint
+/// never splices several displays into one sequence (GLOSSARY.md "Space
+/// Strip"). `None` when the display has no readable Space list or does not
+/// list the Space.
+pub fn space_strip_ordinal(display: &DisplayInfo, space: SpaceId) -> Option<(usize, usize)> {
+    let spaces = display.spaces.as_ref()?;
+    let index = spaces.iter().position(|listed| listed.id == space)?;
+    Some((index + 1, spaces.len()))
+}
+
 pub fn adjacent_display<'a>(
     displays: &'a [DisplayInfo],
     current: &DisplayId,

@@ -263,6 +263,11 @@ where
                     .mark_dirty(spool_domain::DirtyReason::StageManagerChanged);
                 if enabled {
                     self.clear_tiling_presentation();
+                    // The pause cleared the transient presentation; the reason
+                    // line follows it so the user learns where the pause came
+                    // from. Resuming draws nothing: the spec names no copy for
+                    // it and tiling simply continues.
+                    self.announce_stage_manager_pause();
                 }
             }
             spool_domain::StageManagerObservation::Failed(reason) => {

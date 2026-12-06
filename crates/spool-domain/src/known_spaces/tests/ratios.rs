@@ -274,3 +274,41 @@ fn a_ratio_shortcut_invalidates_the_reset_undo_snapshot() {
         SlotProfileEditOutcome::NoResetSnapshot
     );
 }
+
+#[test]
+fn the_focused_share_reads_back_what_the_shortcut_just_wrote() {
+    let mut spaces = state(SpaceId(1));
+    let mut focus = FocusOwner::None;
+    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
+    let _ = focus_command(&mut spaces, crate::FocusCommand::First, &mut focus);
+    replace_profile(&mut spaces, vec![0.5]);
+
+    assert_eq!(
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, focus),
+        SlotProfileEditOutcome::Applied
+    );
+    assert_ratio(
+        spaces
+            .focused_layout_share(focus)
+            .expect("a tiled focus with a split neighbour has a share"),
+        crate::DEFAULT_RATIO_PRESETS[4],
+    );
+
+    // The second child owns the complement: the stored ratio is the first
+    // child's, the share a user reads is the focused window's own.
+    let _ = focus_command(&mut spaces, crate::FocusCommand::Last, &mut focus);
+    assert_eq!(focus, FocusOwner::Tiling(WindowId(2)));
+    let stored = spaces.current_view().unwrap().slot_profile().ratio(0);
+    assert_ratio(
+        spaces
+            .focused_layout_share(focus)
+            .expect("second child reads"),
+        1.0 - stored,
+    );
+
+    assert_eq!(
+        spaces.focused_layout_share(FocusOwner::None),
+        None,
+        "no tiled focus means no share to name"
+    );
+}

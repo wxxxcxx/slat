@@ -152,7 +152,10 @@ where
             EngineCommandResult::Maximized { .. } => {}
             EngineCommandResult::Toggled {
                 tiling_enabled: true,
-            } => self.retile_and_apply(),
+            } => {
+                self.retile_and_apply();
+                self.announce_tiling_toggle(true);
+            }
             EngineCommandResult::Toggled {
                 tiling_enabled: false,
             } => {
@@ -178,6 +181,10 @@ where
                     }
                 }
                 self.clear_tiling_presentation();
+                // After the clear: the pause presentation retires every
+                // transient layer, and the hint describes the state the user
+                // now has.
+                self.announce_tiling_toggle(false);
             }
             EngineCommandResult::ToggledFloating { layer: Some(layer) } => {
                 if layer == spool_domain::WindowClass::Floating
@@ -218,6 +225,9 @@ where
                     _ => FocusOwner::None,
                 };
                 self.present_adopted_focus(toggled, owner);
+                // The layer really changed: `Some(layer)` is the toggle's own
+                // outcome, never a guess.
+                self.announce_window_layer(Some(layer));
             }
             EngineCommandResult::ToggledFloating { layer: None } => {
                 self.present_backdrop();
@@ -249,6 +259,11 @@ where
             } => {
                 self.apply_current_layout();
                 self.persist_slot_profiles();
+                // Only the preset cycle announces its value; grow/shrink and
+                // the profile resets have their own direct consequences.
+                if ratio_shortcut == Some(spool_domain::LayoutRatioAction::Cycle) {
+                    self.announce_ratio_cycle(focus);
+                }
             }
             EngineCommandResult::SlotProfileEdited { outcome } => {
                 if let Some(action) = ratio_shortcut {

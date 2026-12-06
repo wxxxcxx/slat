@@ -1,6 +1,6 @@
 use super::super::{
     ContainerMoveOutcome, SpaceStep, SpaceTarget, adjacent_space, resolve_space_target,
-    space_at_index,
+    space_at_index, space_strip_ordinal,
 };
 use super::support::{display, space};
 use crate::display::owner_display;
@@ -229,7 +229,7 @@ fn space_index_takes_the_nth_entry_in_the_display_order() {
 fn space_index_uses_the_focused_displays_own_order() {
     // The displays interleave their Space ids, so the same index lands on a
     // different Space per display.
-    let displays = vec![
+    let displays = [
         display(
             "main",
             0.0,
@@ -303,5 +303,62 @@ fn space_index_has_no_target_without_a_readable_space_list() {
             &SpaceTarget::Index(1)
         ),
         None
+    );
+}
+
+#[test]
+fn the_strip_ordinal_counts_one_display_not_the_whole_desktop() {
+    // Two displays, each with its own strip. Space 3 sits second on `main`,
+    // so the Toast says `2 / 3` even though the desktop's displays list four
+    // Spaces between them: the hint never splices the strips together.
+    let displays = [
+        display(
+            "main",
+            0.0,
+            1000.0,
+            vec![
+                space(2, SpaceType::UserDesktop),
+                space(3, SpaceType::UserDesktop),
+                space(4, SpaceType::UserDesktop),
+            ],
+        ),
+        display(
+            "right",
+            1000.0,
+            800.0,
+            vec![space(7, SpaceType::UserDesktop)],
+        ),
+    ];
+    assert_eq!(
+        space_strip_ordinal(&displays[0], SpaceId(3)),
+        Some((2, 3)),
+        "position inside the owning display's strip, over its own length"
+    );
+    assert_eq!(space_strip_ordinal(&displays[0], SpaceId(2)), Some((1, 3)));
+    assert_eq!(
+        space_strip_ordinal(
+            &display(
+                "right",
+                1000.0,
+                800.0,
+                vec![space(7, SpaceType::UserDesktop)]
+            ),
+            SpaceId(7)
+        ),
+        Some((1, 1)),
+        "a one-Space strip still answers; the Toast suppresses `1 / 1` itself"
+    );
+}
+
+#[test]
+fn the_strip_ordinal_names_no_position_without_a_readable_list() {
+    let mut unreadable = display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]);
+    unreadable.spaces = None;
+    assert_eq!(space_strip_ordinal(&unreadable, SpaceId(1)), None);
+    let listed = display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]);
+    assert_eq!(
+        space_strip_ordinal(&listed, SpaceId(9)),
+        None,
+        "a Space the display does not list has no position there"
     );
 }

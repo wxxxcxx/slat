@@ -108,7 +108,7 @@ pub use native_anim::{FlightIntent, FlightPhase, FlightState, NativeAnim};
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
     SpaceTarget, active_display, adjacent_display, adjacent_space, focus_display,
-    resolve_display_target, resolve_space_target, space_at_index,
+    resolve_display_target, resolve_space_target, space_at_index, space_strip_ordinal,
 };
 pub use observation::{
     FOCUS_CHANGE_DEBOUNCE, PointerEventObserving, StageManagerObservation, StageManagerObserving,
@@ -138,9 +138,10 @@ pub use presentation::{
     REFRESH_RATE_SANITY_MAX_HZ, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
     SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec, SplitDividerPresentationSpec,
     StandInControlsPresentationSpec, StandInPresentationSpec, TOAST_FADE_DURATION_MS,
-    TOAST_FONT_SIZE_RATIO, TOAST_LINE_HEIGHT_RATIO, TOAST_MIN_FONT_SIZE, TOAST_TOP_INSET,
-    TOAST_WIDTH_RATIO, ToastPresentationSpec, ToastText, frame_rate_ceiling_hz,
-    sane_refresh_rate_hz,
+    TOAST_FLOATING, TOAST_FONT_SIZE_RATIO, TOAST_LINE_HEIGHT_RATIO, TOAST_MIN_FONT_SIZE,
+    TOAST_REASON_STAGE_MANAGER, TOAST_SHARE_DECIMALS, TOAST_TILING, TOAST_TILING_OFF,
+    TOAST_TILING_ON, TOAST_TILING_PAUSED, TOAST_TOP_INSET, TOAST_WIDTH_RATIO,
+    ToastPresentationSpec, ToastText, frame_rate_ceiling_hz, sane_refresh_rate_hz,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,

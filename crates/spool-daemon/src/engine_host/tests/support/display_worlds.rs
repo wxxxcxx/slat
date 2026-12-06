@@ -25,6 +25,25 @@ pub(crate) fn single_display_with_spaces(current: u64, other: u64) -> DisplayInf
     }
 }
 
+/// One display whose Space strip is `spaces`, showing `current`.
+///
+/// The Toast's `3 / 4` hint counts this strip, not the engine's Known Spaces,
+/// so a fixture can make the two numbers disagree on purpose.
+pub(crate) fn single_display_with_strip(spaces: &[u64], current: u64) -> DisplayInfo {
+    let mut display = single_display_with_spaces(current, current);
+    display.spaces = Some(
+        spaces
+            .iter()
+            .map(|id| SpaceInfo {
+                id: SpaceId(*id),
+                kind: SpaceType::UserDesktop,
+            })
+            .collect(),
+    );
+    display.current_space = Some(SpaceId(current));
+    display
+}
+
 pub(crate) fn side_by_side_displays(
     source_space: SpaceId,
     target_space: SpaceId,

@@ -78,6 +78,23 @@ impl KnownSpaces {
         SlotProfileEditOutcome::Applied
     }
 
+    /// The focused tiled window's current share of its innermost split.
+    ///
+    /// The ratio shortcut writes the Slot Profile and reports only that the
+    /// edit applied; the Toast scene needs the value itself, read back through
+    /// the same slot/complement rule the shortcut just wrote with. `None` for
+    /// no tiled focus and for a chain with no neighbour, exactly the cases the
+    /// shortcut refuses.
+    pub fn focused_layout_share(&self, focus: FocusOwner) -> Option<f64> {
+        let state = self.spaces.get(&self.current_space?)?;
+        let window_id = focus.tiling_window_id()?;
+        let (slot, focus_is_second) = focused_ratio_slot(&state.window_chain, window_id)?;
+        Some(focused_share(
+            state.slot_profile.ratio(slot),
+            focus_is_second,
+        ))
+    }
+
     pub fn reset_current_slot_profile(&mut self) -> SlotProfileEditOutcome {
         let Some(space) = self.current_space else {
             return SlotProfileEditOutcome::NoActiveSpace;
