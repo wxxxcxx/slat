@@ -105,7 +105,7 @@ fn each_front_end_warns_about_a_typo_in_its_own_positioning() {
         assert_eq!(document.warnings.len(), 1, "{name}");
         let warning = &document.warnings[0];
         assert_eq!(warning.path(), "typo", "{name}");
-        assert!(warning.line().is_some(), "{name}: {warning}");
+        assert!(warning.position().is_some(), "{name}: {warning}");
         assert!(
             warning.to_string().starts_with(position),
             "{name}: {warning}"

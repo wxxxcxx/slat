@@ -257,13 +257,9 @@ fn startup_keeps_a_file_with_unknown_keys_and_carries_its_warnings() {
         .map(crate::ConfigWarning::path)
         .collect();
     assert_eq!(paths, ["focusRing.glow", "futureField"]);
-    assert!(
-        document
-            .warnings
-            .iter()
-            .all(|warning| warning.file() == path.display().to_string()
-                && warning.line().is_some())
-    );
+    assert!(document.warnings.iter().all(
+        |warning| warning.file() == path.display().to_string() && warning.position().is_some()
+    ));
     fs::remove_dir_all(directory).unwrap();
 }
 

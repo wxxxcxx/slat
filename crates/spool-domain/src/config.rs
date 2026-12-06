@@ -197,7 +197,7 @@ impl Default for StandInControlsConfig {
     }
 }
 
-/// The focus ring drawn around the focused window's stand-in.
+/// The focus ring drawn around the focused window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FocusRingConfig {
     pub enabled: bool,

@@ -54,7 +54,7 @@ impl ConfigWarning {
     }
 
     /// The 1-based `(line, column)` of the key, when the front-end knows it.
-    pub fn line(&self) -> Option<(usize, usize)> {
+    pub fn position(&self) -> Option<(usize, usize)> {
         self.position
     }
 
