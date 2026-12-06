@@ -28,7 +28,7 @@ fn frame_config() -> LayoutConfig {
     }
 }
 
-fn animated_host() -> (Host, Rc<RefCell<TestWorld>>) {
+pub(super) fn animated_host() -> (Host, Rc<RefCell<TestWorld>>) {
     let (mut host, world, _) = host_with_state_and_config(
         frame_config(),
         Box::new(TestStandIns::default()),
@@ -40,12 +40,12 @@ fn animated_host() -> (Host, Rc<RefCell<TestWorld>>) {
     (host, world)
 }
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+pub(super) fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect::new(x, y, w, h)
 }
 
 /// A one-window report whose animated write covers `from → to`.
-fn animated_report(window_id: WindowId, from: Rect, to: Rect) -> LayoutPassReport {
+pub(super) fn animated_report(window_id: WindowId, from: Rect, to: Rect) -> LayoutPassReport {
     LayoutPassReport {
         window_results: vec![spool_domain::LayoutWindowReport {
             window_id,
@@ -85,7 +85,7 @@ fn writes_to(world: &Rc<RefCell<TestWorld>>, window_id: WindowId) -> usize {
         .count()
 }
 
-fn axes_to(world: &Rc<RefCell<TestWorld>>, window_id: WindowId) -> Vec<WriteAxes> {
+pub(super) fn axes_to(world: &Rc<RefCell<TestWorld>>, window_id: WindowId) -> Vec<WriteAxes> {
     world
         .borrow()
         .write_axes
@@ -273,11 +273,24 @@ fn the_end_check_rewrites_a_miss_within_the_bound_then_stops() {
         "the bound ends the timeline instead of looping after {ticks} ticks"
     );
     let diagnostics = host.desktop_diagnostics.0.borrow().clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|event| event.message == "frame animation end check failed"),
-        "the failed end check is visible"
+    let degraded = diagnostics
+        .iter()
+        .filter(|event| event.message == "frame animation degraded")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        degraded.len(),
+        1,
+        "a clamped window reports one degradation, not one per pass: {diagnostics:?}"
+    );
+    assert_eq!(
+        degraded[0].fields.get("reason").map(String::as_str),
+        Some("clamped"),
+        "the diagnostic names the size limits, not a generic failure"
+    );
+    assert_eq!(
+        degraded[0].fields.get("attempts").map(String::as_str),
+        Some("2"),
+        "the bounded repair is spent before the degradation"
     );
     let total = writes_to(&world, id);
     assert!(

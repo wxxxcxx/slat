@@ -265,7 +265,15 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - Method：向 helper 发出 Normal 和 Centered frame 的写入请求；每次请求后读取真实 frame，若与请求不符则再发一次（充当下一趟布局的重写），并在 2 秒内等待 frame 收敛；随后请求低于最小尺寸的 frame 并等待真实 frame 离开上一状态；再用真实 constraints 评估常规容器与低于旧阈值的小容器，二者都应选出 Snapshot Proxy。
 - Pass：两条写入请求都已发出，且在请求或其后一次重写后落入 domain tolerance；低于最小尺寸的请求被系统夹到不小于最小值；写入不改变 container geometry；常规容器与小容器都被选中为 Snapshot Proxy（三态模型下不再有 Icon-Only）。写入本身不等待确认，因此这里判定的是「请求已发出」加「下一趟能观察到不符并重写」，不是同趟内收敛。
-- Evidence boundary：frame timeline 的 retarget（动画中再按交换从当前视觉帧续飞、连按两次不跳回起点、三次连按不抖）属人工视觉验收，登记为 `待人工验收`；deterministic 覆盖在 `cargo test -p spool-daemon engine_host::tests::frame_animator`，不以测试冒充真机通过。
+- Evidence boundary：frame timeline 的 retarget（动画中再按交换从当前视觉帧续飞、连按两次不跳回起点、三次连按不抖）属人工视觉验收，登记为 `待人工验收`；deterministic 覆盖在 `cargo test -p spool-daemon engine_host::tests::frame_animator`，不以测试冒充真机通过。逐帧动画的六条观感项同样只作人工验收，登记为 `待人工验收`：
+  1. 交换/重排/最大化的时长与缓动统一（220ms、ease-out-cubic，不随 App 变）；
+  2. 大窗口与慢 App 自动降帧的观感可接受（不卡顿、时长不延长）；
+  3. 两窗交换的同步性（两窗同时起步、同时落位，不一个跟一个）；
+  4. retarget 从当前视觉位置续飞（见上一条）；
+  5. 打断（拖拽/切 Space/关窗）按最新目标落位、不回弹；
+  6. `Instant` 三步协议（`size → position → size`）的真实落位（park/restore/替身落位不出现「position 写成功但没动」）。
+  三类降级（写被拒、尺寸被 limits 钳制、视觉帧读不到）的停止与落位行为由 host 测试覆盖，
+  真机上只需确认诊断 JSONL 有一条 `frame animation degraded` 且动画不卡死。
 
 ### RM-CAPTURE-001 — ScreenCaptureKit and stand-in lifecycle
 

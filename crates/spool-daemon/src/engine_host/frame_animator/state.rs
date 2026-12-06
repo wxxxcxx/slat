@@ -4,10 +4,10 @@
 //! implementation in the parent module owns the loop that drives this state.
 
 use spool_domain::{
-    FRAME_ANIMATION_DEFAULT_HZ, FrameAnimationSpec, ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE,
-    SpaceId, WindowId, frame_hz_after,
+    DiagnosticLevel, FRAME_ANIMATION_DEFAULT_HZ, FrameAnimationSpec, ORIGIN_TOLERANCE, Rect,
+    SIZE_TOLERANCE, SpaceId, WindowId, frame_hz_after,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 /// The clock and the rate ladder one run of the animator carries. The measured
@@ -93,11 +93,66 @@ impl FrameAnimation {
     }
 }
 
+/// One class of failure that stops a window's timeline instead of letting it
+/// spin (ADR-0046 §4, ticket 04). The variants are the three reasons a window
+/// cannot animate; what they share is the degradation, not the cause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine_host) enum FrameDegradation {
+    /// The writer answered `WindowWriteError`: the window refuses the frame.
+    WriteRefused,
+    /// The write was accepted but the live frame stays short of the target
+    /// through every bounded repair — the application's own size limits own
+    /// the geometry.
+    Clamped,
+    /// The WindowServer frame cannot be read, so the end check cannot verify
+    /// the landing.
+    Unreadable,
+}
+
+/// A repeated degradation of the same class re-reports every this many
+/// failures, so a window stuck in one class stays visible in the log without
+/// a line per pass (AGENTS.md engineering rule 5: a suppressed failure still
+/// has to surface eventually).
+pub(in crate::engine_host) const DEGRADATION_REPEAT_REPORT_EVERY: u32 = 16;
+
+impl FrameDegradation {
+    /// The `reason` field value, stable for log readers and tests.
+    pub(super) const fn reason(self) -> &'static str {
+        match self {
+            Self::WriteRefused => "write-refused",
+            Self::Clamped => "clamped",
+            Self::Unreadable => "unreadable",
+        }
+    }
+
+    /// The severity of the one line this degradation reports.
+    pub(super) const fn level(self) -> DiagnosticLevel {
+        match self {
+            Self::WriteRefused => DiagnosticLevel::Error,
+            Self::Clamped | Self::Unreadable => DiagnosticLevel::Notice,
+        }
+    }
+}
+
+/// The last degradation of one window and how many times it has repeated
+/// since the window last animated to its target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine_host) struct DegradationEpisode {
+    pub(in crate::engine_host) kind: FrameDegradation,
+    pub(in crate::engine_host) repeats: u32,
+}
+
 /// The animator's whole state: the in-flight timelines and the pacing clock.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(in crate::engine_host) struct FrameAnimator {
     pub(super) animations: BTreeMap<WindowId, FrameAnimation>,
     pub(super) clock: FrameClock,
+    /// The last degradation per window. A window whose timeline keeps failing
+    /// reports its first failure of a class; the landing and the stop still
+    /// happen every time, only the log line is deduplicated. A repeated
+    /// failure of the same class re-reports on the
+    /// [`DEGRADATION_REPEAT_REPORT_EVERY`] gate.
+    pub(in crate::engine_host) degraded: BTreeMap<WindowId, DegradationEpisode>,
 }
 
 impl FrameAnimator {
@@ -113,6 +168,46 @@ impl FrameAnimator {
     #[cfg(test)]
     pub(in crate::engine_host) fn animated_windows(&self) -> std::collections::BTreeSet<WindowId> {
         self.animations.keys().copied().collect()
+    }
+
+    /// Record a window's degradation and answer how many repeats of the same
+    /// class the report should carry: `Some(0)` for the first failure of this
+    /// class, `Some(n)` for the gate every
+    /// [`DEGRADATION_REPEAT_REPORT_EVERY`] repeats, `None` when the line is
+    /// suppressed.
+    pub(in crate::engine_host) fn note_degradation(
+        &mut self,
+        window_id: WindowId,
+        degradation: FrameDegradation,
+    ) -> Option<u32> {
+        match self.degraded.get_mut(&window_id) {
+            Some(episode) if episode.kind == degradation => {
+                episode.repeats = episode.repeats.saturating_add(1);
+                (episode.repeats % DEGRADATION_REPEAT_REPORT_EVERY == 0).then_some(episode.repeats)
+            }
+            _ => {
+                self.degraded.insert(
+                    window_id,
+                    DegradationEpisode {
+                        kind: degradation,
+                        repeats: 0,
+                    },
+                );
+                Some(0)
+            }
+        }
+    }
+
+    /// Drop the degradation episodes of windows that left management.
+    pub(in crate::engine_host) fn retain_degradations(&mut self, keep: &BTreeSet<WindowId>) {
+        self.degraded
+            .retain(|window_id, _| keep.contains(window_id));
+    }
+
+    /// A window animated to its target again: the next failure of the same
+    /// class is a new episode and reports once more.
+    pub(in crate::engine_host) fn clear_degradation(&mut self, window_id: WindowId) {
+        self.degraded.remove(&window_id);
     }
 
     /// Whether a frame is due at `now` for the current rate.
