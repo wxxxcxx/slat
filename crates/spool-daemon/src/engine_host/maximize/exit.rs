@@ -164,8 +164,8 @@ where
         // on.
         self.pending_maximize_standin_settle.clear();
         // Leaving a Maximize re-evaluates every window it restores, so any
-        // size leg an earlier animated write still owes is superseded (Item
-        // #145 ticket 2). The exit pass registers its own legs below.
+        // frame timeline an earlier animated write started is superseded. The
+        // exit pass registers its own below.
         self.cancel_frame_animations("maximize exit re-judges every window");
 
         let placements = self.maximize_exit_placements(space, &exit, &display);
@@ -198,8 +198,8 @@ where
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space)) {
             arm_animation_guards(&report, memory, pass_now);
         }
-        // Item #145 ticket 2: the exit's animated both-axes writes owe their
-        // size legs to the engine loop, in the Space they were restored into.
+        // The exit's animated writes start frame timelines in the Space the
+        // windows were restored into.
         self.register_frame_animations(&report, Some(space), false, &BTreeSet::new(), pass_now);
         // No wait for a new AX generation: the plan already resolved every
         // frame, and WindowServer bounds prove the visible ones landed.

@@ -217,8 +217,8 @@ where
         // Space left, so nothing is interrupted on doubt.
         if !visible.is_empty() {
             self.interrupt_transitions_outside_visible_spaces(&visible_space_ids);
-            // The same Visible-set rule for the staged size legs of animated
-            // both-axes writes (Item #145 ticket 2).
+            // The same Visible-set rule for the frame timelines of animated
+            // writes.
             self.retain_frame_animations_in_visible_spaces(&visible_space_ids);
         }
         let mut complete = true;

@@ -12,9 +12,9 @@ where
                 self.observer.remove_application(pid);
                 self.cancel_all_pointer_interactions();
                 self.clear_standin_controls();
-                // Which windows survived is unknown until the next inventory:
-                // no window may receive a staged size leg in the meantime
-                // (Item #145 ticket 2).
+                // Which windows survived is unknown until the next
+                // inventory: no window may receive a per-frame write in the
+                // meantime.
                 self.cancel_frame_animations("application terminated");
             }
             SystemEvent::ApplicationHidden => {
@@ -82,8 +82,8 @@ where
                 self.observer.reregister_windows();
                 self.cancel_pointer_interactions_outside_visible_spaces();
                 self.clear_standin_controls();
-                // A size leg belongs to a Space the user can see; one whose
-                // Space was left is dropped (Item #145 ticket 2).
+                // A frame timeline belongs to a Space the user can see; one
+                // whose Space was left is dropped.
                 self.cancel_frame_animations_outside_visible_spaces();
                 self.confirm_fullscreen_grace_after_space_change();
                 // macOS may have hidden the returned Space's overlay with its

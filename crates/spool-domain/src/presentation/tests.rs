@@ -245,8 +245,9 @@ fn slot_drag_handle_grip_constants_match_the_top_center_table() {
 // ---- Frame Animation (ADR-0046) -------------------------------------------
 
 use super::{
-    FRAME_ANIMATION_DURATION, FrameAnimationSpec, ease_out_cubic, frame_hz_after, frame_write_axes,
-    frame_write_budget, frame_write_operations, interpolate_frame, landing_write_axes,
+    FRAME_ANIMATION_DURATION, FrameAnimationSpec, ease_out_cubic, frame_hz_after,
+    frame_rate_ceiling_hz, frame_write_axes, frame_write_budget, frame_write_operations,
+    interpolate_frame, landing_write_axes,
 };
 use crate::{Rect, WriteAxes};
 use std::time::Duration;
@@ -396,4 +397,16 @@ fn the_budget_counts_platform_writes() {
     assert_eq!(frame_write_operations(WriteAxes::Full), 3);
     let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
     assert_eq!(spec.max_writes_per_frame, 2);
+}
+
+/// The animation's frame-rate ceiling is the display's measured refresh rate
+/// (ADR-0046 §2): 60/90/120 Hz each cap at their own rate, and an unreadable
+/// rate falls back to the engine loop rate.
+#[test]
+fn the_frame_rate_ceiling_follows_the_display_or_the_loop_rate() {
+    const LOOP_HZ: u32 = 60;
+    assert_eq!(frame_rate_ceiling_hz(Some(60.0), LOOP_HZ), 60);
+    assert_eq!(frame_rate_ceiling_hz(Some(90.0), LOOP_HZ), 90);
+    assert_eq!(frame_rate_ceiling_hz(Some(120.0), LOOP_HZ), 120);
+    assert_eq!(frame_rate_ceiling_hz(None, LOOP_HZ), LOOP_HZ);
 }

@@ -43,15 +43,14 @@ where
         self.standins.drain_events();
         if !self.facts.effective_tiling_enabled() {
             self.appeared_write_confirmations.clear();
-            // Tiling is off: the layout writes that owed size legs no longer
-            // own the windows (Item #145 ticket 2).
+            // Tiling is off: no frame timeline owns a window any more.
             self.cancel_frame_animations("tiling disabled");
             return;
         }
-        // The staged size legs of animated both-axes writes advance on this
-        // boundary (Item #145 ticket 2). They wait only on a cheap
-        // WindowServer read, never on the AX snapshot generation the
-        // reconcile below is gated on.
+        // The frame timelines of animated writes advance on this boundary:
+        // the engine writes the interpolated frames itself. The animator waits
+        // only on its own clock and a cheap WindowServer read, never on the AX
+        // snapshot generation the reconcile below is gated on.
         self.advance_frame_animations(now);
         // A tween exemption that outlived its deadline asks this tick for one
         // settle check (Item #145 ticket 3, ADR-0044 Amendment 6): the mark

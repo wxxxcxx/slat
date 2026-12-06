@@ -224,6 +224,7 @@ pub(crate) fn host_with_state_and_config_and_observer(
         unlocatable_windows: BTreeSet::new(),
         off_space_writes: Vec::new(),
         window_server_frames: HashMap::new(),
+        display_refresh_rate_hz: None,
         window_server_unreadable: BTreeSet::new(),
         window_server_dead: BTreeSet::new(),
         write_axes: Vec::new(),

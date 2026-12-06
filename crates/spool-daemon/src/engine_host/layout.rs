@@ -148,9 +148,9 @@ where
             }
             None => (LayoutPassReport::default(), Vec::new()),
         };
-        // Item #145 ticket 2: an animated both-axes write sends the position
-        // leg in the pass and owes the size leg to the engine loop. A
-        // drag-follow window is written through instantly and never owes one.
+        // An animated write is a request for the engine's frame timeline, not
+        // a target write; the pass registers it here. A drag-follow window is
+        // written through instantly and never starts a timeline.
         let space_id = self.spaces.current_space();
         self.register_frame_animations(&report, space_id, true, write_through, pass_now);
         self.finish_layout_pass(&report, &begins);
@@ -265,8 +265,8 @@ where
             }
             None => (LayoutPassReport::default(), Vec::new()),
         };
-        // Item #145 ticket 2: register the size legs the pass's animated
-        // both-axes writes owe. No window of this pass is written through.
+        // Register the frame timelines the pass's animated writes asked for.
+        // No window of this pass is written through.
         let space_id = self.spaces.current_space();
         self.register_frame_animations(&report, space_id, false, &BTreeSet::new(), pass_now);
         self.finish_layout_pass(&report, &begins);

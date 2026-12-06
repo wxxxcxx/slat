@@ -17,9 +17,9 @@ where
             outcome,
             ManualReconcileOutcome::Ran | ManualReconcileOutcome::Queued
         ) {
-            // A Manual Reconcile re-judges every window from live facts, so a
-            // size leg an earlier animated write still owes is superseded
-            // (Item #145 ticket 2); the pass it runs registers its own.
+            // A Manual Reconcile re-judges every window from live facts, so
+            // any frame timeline an earlier animated write started is
+            // superseded; the pass it runs registers its own.
             self.cancel_frame_animations("manual reconcile");
             // A bounded retry stops rewriting an application-clamped window
             // until its target changes. An explicit user request must be able

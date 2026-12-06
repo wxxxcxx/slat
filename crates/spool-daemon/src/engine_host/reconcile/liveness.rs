@@ -66,8 +66,8 @@ where
         for window_id in &dead {
             self.evict_dead_window(*window_id);
         }
-        // Covers and staged legs for a window the tree no longer holds must go
-        // in the same tick: nothing else will visit them (ticket 06).
+        // Covers and frame timelines for a window the tree no longer holds
+        // must go in the same tick: nothing else will visit them (ticket 06).
         self.retain_managed_standins();
         // The survivors refill through a `WindowGone` pass, exactly as after a
         // removal the AX inventory reported.
@@ -77,8 +77,9 @@ where
     }
 
     /// Drop one window from the Known Space that holds it. Nothing else about
-    /// the window is touched here: the covers, staged legs and animations fall
-    /// to [`Self::retain_managed_standins`] once the whole batch is evicted.
+    /// the window is touched here: the covers, frame timelines and animations
+    /// fall to [`Self::retain_managed_standins`] once the whole batch is
+    /// evicted.
     fn evict_dead_window(&mut self, window_id: WindowId) {
         if let Some(space) = self.spaces.window_space(window_id) {
             self.spaces.remove_from_space(space, window_id);

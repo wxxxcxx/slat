@@ -534,3 +534,37 @@ fn a_gesture_that_owns_the_frames_stops_the_timeline() {
         "a stopped gesture timeline writes no frame"
     );
 }
+
+/// The rate ladder is capped by the display's measured refresh rate (ADR-0046
+/// §2): a 120 Hz panel lets it climb past the engine loop rate, an unreadable
+/// rate falls back to the loop rate and never leaves it.
+#[test]
+fn the_frame_rate_ceiling_comes_from_the_display_refresh_rate() {
+    for (refresh_rate_hz, expected_hz) in [(Some(120.0), 120u32), (None, 60u32)] {
+        let (mut host, world) = animated_host();
+        world.borrow_mut().display_refresh_rate_hz = refresh_rate_hz;
+        let id = WindowId(1);
+        let from = rect(0.0, 0.0, 100.0, 100.0);
+        let now = Instant::now();
+        let space = host.spaces.current_space();
+        world.borrow_mut().frames.insert(id, from);
+        host.register_frame_animations(
+            &animated_report(id, from, rect(600.0, 0.0, 100.0, 100.0)),
+            space,
+            false,
+            &BTreeSet::new(),
+            now,
+        );
+
+        // Position-only frames are cheap, so each one has headroom and the
+        // ladder climbs while the 220 ms timeline is alive.
+        for step in 0..=22 {
+            host.advance_frame_animations(now + Duration::from_millis(step * 10));
+        }
+        assert_eq!(
+            host.frame_animation_hz(),
+            expected_hz,
+            "the ceiling follows the display refresh rate {refresh_rate_hz:?}"
+        );
+    }
+}

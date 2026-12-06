@@ -165,7 +165,7 @@ where
         // re-present a dismissed cover (ticket 06).
         self.cancel_transitions_not_kept(&keep);
         // A window the reconcile no longer manages is not written again by
-        // spool, staged size leg included (Item #145 ticket 2).
+        // spool, frame timeline included.
         self.retain_frame_animations_for_kept_windows(&keep);
     }
 
@@ -204,8 +204,8 @@ where
                 .is_some_and(|space| space != keep)
             {
                 self.standins.dismiss(*window_id);
-                // Forgotten from its other Space: no staged size leg may
-                // write it there (Item #145 ticket 2).
+                // Forgotten from its other Space: no frame timeline may write
+                // it there.
                 self.forget_frame_animation(*window_id);
             }
         }

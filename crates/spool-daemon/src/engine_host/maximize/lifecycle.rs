@@ -216,8 +216,8 @@ where
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(None) {
             arm_animation_guards(&report, memory, pass_now);
         }
-        // Item #145 ticket 2: an animated both-axes Maximize write sends its
-        // position leg in this pass and owes the size leg to the engine loop.
+        // An animated Maximize write starts a frame timeline for the engine
+        // loop to drive.
         let space_id = self.spaces.current_space();
         self.register_frame_animations(&report, space_id, false, &BTreeSet::new(), pass_now);
         // The target's cover is retained for one frame so its real window can

@@ -228,9 +228,8 @@ where
         _before: Rect,
         requested: Rect,
     ) -> Result<(), WindowWriteError> {
-        // A Floating write supersedes any size leg an earlier layout write
-        // still owes this window (Item #145 ticket 2): the gesture owns its
-        // frame from here.
+        // A Floating write supersedes any frame timeline an earlier layout
+        // write started for this window: the gesture owns its frame from here.
         self.forget_frame_animation(window_id);
         self.floating_geometry_settling = true;
         self.scheduler.set_gate(ReconcileGate::Settling, false);
@@ -244,7 +243,7 @@ where
         // for clamp reporting); the engine-driven per-frame timeline covers
         // the layout passes (ticket 02). A both-axes Floating write therefore
         // sends the whole-frame `size → position → size` protocol, never a
-        // staged position-only leg.
+        // narrowed per-frame axis write.
         let result = if self.window_frame_animation {
             self.writer.write(
                 window_id,
