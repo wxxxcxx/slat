@@ -124,6 +124,16 @@ fn window_server_windows_default_keeps_framed_windows_and_drops_the_rest() {
 }
 
 #[test]
+fn refresh_rate_default_reports_unreadable() {
+    let desktop = FrameTableDesktop { frames: Vec::new() };
+    assert_eq!(
+        desktop.display_refresh_rate_hz(&crate::DisplayId("Main".into())),
+        None,
+        "the trait default must never invent a refresh rate"
+    );
+}
+
+#[test]
 fn window_server_windows_default_returns_empty_for_empty_input() {
     let desktop = FrameTableDesktop {
         frames: vec![(WindowId(7), Rect::new(10.0, 20.0, 300.0, 200.0))],

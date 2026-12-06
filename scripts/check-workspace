@@ -167,6 +167,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-domain/src/ports/write.rs"),
     Path("crates/spool-domain/src/presentation/backdrop.rs"),
     Path("crates/spool-domain/src/presentation/focus_ring.rs"),
+    Path("crates/spool-domain/src/presentation/frame_rate.rs"),
     Path("crates/spool-domain/src/presentation/interaction.rs"),
     Path("crates/spool-domain/src/presentation/mod.rs"),
     Path("crates/spool-domain/src/presentation/primitives.rs"),

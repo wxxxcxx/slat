@@ -149,6 +149,23 @@ pub trait WindowReading {
         None
     }
 
+    /// The display's current refresh rate in Hz: the frame-rate ceiling a
+    /// per-frame animation moving windows on that display must respect
+    /// (ADR-0046 §2).
+    ///
+    /// Reading the rate is a direct platform read of the display's active
+    /// mode, never a retained fact: a mode change (a user picking 60 Hz, a
+    /// display waking) must be visible on the next animation, not after the
+    /// next reconcile. `None` means the adapter cannot answer, either because
+    /// it has no such source or because the platform reported a value that
+    /// cannot be a measurement (zero, negative, or implausibly large); the
+    /// caller then falls back to the engine loop rate. This reads one
+    /// display, so callers pass the display the animated windows sit on, not
+    /// the main display.
+    fn display_refresh_rate_hz(&self, _display: &DisplayId) -> Option<f64> {
+        None
+    }
+
     /// Batch WindowServer metadata lookup for an explicit set of window IDs,
     /// including windows that are off screen or on another Space.
     ///

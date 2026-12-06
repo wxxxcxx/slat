@@ -131,11 +131,13 @@ pub use presentation::{
     BackdropColor, BackdropOverlayPaint, BackdropPaint, BackdropPresentationSpec, BackdropState,
     BackdropStateStyle, BackdropStyle, FOCUS_RING_ALPHA, FOCUS_RING_GLOW_OPACITY,
     FOCUS_RING_GLOW_RADIUS, FOCUS_RING_MAX_CONCURRENT, FOCUS_RING_OUTSET, FOCUS_RING_STROKE_WIDTH,
-    FocusRingEasing, FocusRingPresentationSpec, InteractionPresentationSpec, PresentationBlending,
-    PresentationCollectionBehavior, PresentationColor, PresentationMaterial, PresentationState,
-    PresentationWindowLevel, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
+    FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ, FocusRingEasing, FocusRingPresentationSpec,
+    InteractionPresentationSpec, PresentationBlending, PresentationCollectionBehavior,
+    PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
+    REFRESH_RATE_SANITY_MAX_HZ, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
     SPLIT_DIVIDER_ENTER_DELAY, SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec,
     SplitDividerPresentationSpec, StandInControlsPresentationSpec, StandInPresentationSpec,
+    frame_rate_ceiling_hz, sane_refresh_rate_hz,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,
