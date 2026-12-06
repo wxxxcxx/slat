@@ -160,3 +160,22 @@ item #138b（2026-12-04，owner 真机反馈：交换两个 park 成常驻 Snaps
 6. **unknown-min 口径不变**：常驻 proxy 的**存在**归因于 unknown-min live-frame 投影（unknown min 以 live frame 尺寸投影为下限，容器放不下时产出 Snapshot Proxy 三态），但常驻替身无动画的根因与该口径无关——min 已知的显式三态 proxy 交换同样瞬移。本 Amendment 不触碰 unknown-min 口径（owner 2026-12-04「后面再说」）。
 
 一致性：GLOSSARY「Accommodated」词条已同步替身身份范围（含常驻静态替身）；`.scratch/design-standin-animation/` 中「proxy/park effect 恒为 `Write`」「proxy reveal 恒 instant」的表述指 2026-12-01 初版机制，已由本 Amendment 取代（原位标注）。实现票落成确定性测试（proxy 参与的 swap/ratio 路由 + flight 感知 present），并把 proxy swap 飞行、端点切换无跳变登记为 `待人工验收` 真机项。
+
+## Amendment（2026-12-06：直写路径的双轴 Animated 写入拆为两段串行）
+
+item #145 票 2（代码提交 `96f43f67`）修订 §1 直写路径「对真实窗口做一次普通写入（位置+尺寸）」：当一次 `Animated` 写入的位置与尺寸**同时**变化时，应用的原生 tween 无法插值这种组合写——尺寸分量立即落地而位置仍在补间。于是 Animated 写入按轴拆分，本节只记录已实现的行为。
+
+裁决：
+
+1. **轴分类**由纯函数 `classify_animated_write_axes(from, to) -> AnimatedWritePlan`（`crates/spool-domain/src/layout/effect.rs`，自 `spool-domain` 重导出）单点判定，容差沿用 `ORIGIN_TOLERANCE` / `SIZE_TOLERANCE`：
+   - 只位置变 → `WriteAxes::PositionOnly`，直接写，不进队列；
+   - 只尺寸变 → `WriteAxes::SizeOnly`，直接写，不进队列；
+   - 两者都变 → `initial_axes = PositionOnly`、`needs_size_stage = true`（见下）；
+   - 都没变或 `from` 未知 → `WriteAxes::Full`，与原来一致。
+   `WriteNote` 携带 `from`，`LayoutEffect::PlaceRealWindow` + `TransitionKind::Animated` 分支据此决定写入轴；`Instant` 写入、`SnapshotProxy` / `ParkedRealWindow`（park 写入）与 `ParkedLandingWriter` 保持 `WriteAxes::Full` 不变。
+2. **双轴写入两段串行**（`crates/spool-daemon/src/engine_host/staged_animated.rs`）：第 1 段在布局趟内只写 AXPosition（`PositionOnly`，仍带 `Animated` 意图）；第 2 段（AXSize，`SizeOnly`，仍带 `Animated` 意图）由引擎 loop 的 60 Hz `on_tick` 推进：WindowServer 廉价帧读数报告原点连续 2 个 tick 落在 `ORIGIN_TOLERANCE` 内即发；到期仍无落位事实时由 320 ms 截止（`ANIMATED_SIZE_STAGE_DEADLINE`，实测最慢应用 tween 0.27 s 加调度余量）兜底直接写——截止有界，落位失败可见（工程规则 5）。第 2 段写成功后重挂 `echo_ledger` 与 `LayoutMemory` 的 400 ms tween 豁免（`rearm_tween_exemption`，清 `compositor_confirmed`）。
+3. **单轴写入不进队列**：只变一条轴的 Animated 写入在布局趟内直接发该轴，不经第 2 段状态机。Floating Move / Resize 同样只发变化的那条轴。
+4. **7 类打断取消待发的第 2 段**（整表经 `EngineHost::cancel_staged_animated(reason)` 清空并出诊断，或按窗口 `remove`）：新写入覆盖（新布局趟 / swap / maximize / floating 写入）、slot 拖拽或 Split Handle 拖拽开始、窗口消失 / 最小化 / 隐藏 / 终止 / 遗忘、分发给 stand-in 的控制动作、进入 `ControlGrace`、tiling 关闭或 `cancel_running_transitions`、离开可见 Space（`SpaceChanged` 后只保留可见 Space 内的条目；可见 Space 读失败则整表清空）。取消后按最新目标落位，不回滚（ADR-0032）。
+5. **登记点**：四支 Animated 写入口（interactive 布局、directed 布局、maximize 进入、exit-maximize）在 `arm_tween_exemptions` 之后调用 `register_staged_animated_writes`；同目标的 `Skipped(AlreadyAtTarget)` 不取消在途第 2 段，`Rejected` 取消。
+
+一致性：GLOSSARY「Staged Animated Write（分段动画写入）」词条与本节同步。实现票落成确定性测试（轴分类、到达 tick、抖动复位、截止兜底、7 类打断、Maximize / swap / 交互式释放）；真机观感项登记为 `待人工验收`（`.scratch/swap-ax-move-staged-animated/issues/01-stage-size-leg-of-animated-writes.md`），本 ADR 不声称真机通过。

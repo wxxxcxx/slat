@@ -231,6 +231,10 @@ _避免_：相交、目标位置未被占据（几何占据判定，owner 已修
 一次布局写入记录的过渡形态，只有两种（ADR-0044 双路径）：`Instant` 是无动画的即时变化；`Animated` 是直写路径携带动画意图的常规写（应用/系统自播 tween），park 路径的飞行由替身 AppKit 动画承载——引擎自身不逐 tick 绘帧。怎么过渡由呈现决策体（NativeAnim，经 `LayoutPresentation::decide` 契约）单点判定，不存在可插拔的策略 seam；未来动画仍必须扩展同一写入路径，而不是绕过布局写入。
 _避免_：窗口动画配置、平台动画开关（后者只作用于 Spool 自有 NSWindow）、Transition Policy（过渡策略——可插拔 seam 已删除，双路径由决策体与写入记录的形态承载）
 
+**Staged Animated Write（分段动画写入）**：
+直写路径上位置与尺寸同时变化的 `Animated` 写入的分段方式（ADR-0044 2026-12-06 Amendment）：轴分类由 `classify_animated_write_axes`（`spool-domain`，`layout/effect.rs`）单点判定；单轴变化直接写该轴（`PositionOnly` / `SizeOnly`），不进队列；双轴变化拆为两段串行——布局趟内先写位置，引擎 loop 的 60 Hz `on_tick` 观测到原点连续 2 tick 到位后（最迟 320 ms 截止）再写尺寸，并重挂 echo 账本与 400 ms tween 豁免。7 类打断（新写入覆盖、slot / Split Handle 拖拽开始、窗口消失 / 最小化 / 遗忘、控制动作、进入 `ControlGrace`、floating 切换、离开可见 Space）取消待发的尺寸段。实现在 `crates/spool-daemon/src/engine_host/staged_animated.rs`。
+_避免_：组合写（位置+尺寸一次写入，应用无法插值）、逐 tick 自绘时间线（ADR-0044 已退役）
+
 **Best Capture Size（最佳截图尺寸）**：
 按容器宽高比反算出的离屏窗口尺寸，同时满足窗口的 min 约束与容器比例。
 
