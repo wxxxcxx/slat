@@ -183,13 +183,15 @@ impl SystemDesktop {
         }
     }
 
-    /// A desktop that records each snapshot generation's enumeration gaps.
+    /// A desktop that records each snapshot generation's enumeration gaps and, once
+    /// per application, a refused `AXEnhancedUserInterface` write.
     ///
     /// `AXWindows` answers with the active Space's windows only, so an
     /// application whose windows are elsewhere is silently unenumerated. The
     /// engine's desktop owns the `desktop` diagnostic category and is the one
     /// that reads every generation, so it is the one that reports them.
     pub fn with_diagnostics(diagnostics: Arc<dyn DiagnosticsReporting + Send + Sync>) -> Self {
+        accessibility::install_enhanced_ui_diagnostics(Arc::clone(&diagnostics));
         Self {
             snapshots: WindowSnapshotCache::shared(),
             enumeration_gap_reporter: Some(Arc::new(EnumerationGapReporter::new(diagnostics))),

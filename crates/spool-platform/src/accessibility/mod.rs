@@ -1,6 +1,7 @@
 mod attributes;
 mod controls;
 mod element;
+mod enhanced_ui_report;
 mod limits;
 mod remote;
 #[cfg(test)]
@@ -15,9 +16,10 @@ pub(crate) use controls::{
 };
 pub(crate) use element::{
     AXWindowFacts, WindowElement, accessibility_granted, application_element,
-    application_is_hidden_within, default_messaging_timeout, set_application_hidden,
-    window_elements, window_elements_within, with_enhanced_ui_disabled,
+    application_is_hidden_within, default_messaging_timeout, probe_enhanced_ui_writable,
+    set_application_hidden, window_elements, window_elements_within,
 };
+pub(crate) use enhanced_ui_report::install as install_enhanced_ui_diagnostics;
 pub(crate) use limits::{apply_attribute_limits, window_limits_availability};
 pub(crate) use remote::locate_window_remotely;
 pub(crate) use window::{
