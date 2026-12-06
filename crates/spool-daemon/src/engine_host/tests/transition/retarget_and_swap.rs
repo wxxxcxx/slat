@@ -662,14 +662,13 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
     );
 }
 
-/// Ticket 02's retarget requirement (ADR-0044 §1): a second window closes
-/// while the survivor's first system tween is still running, and the fresh
-/// pass direct-writes the newest layout with animation intent — the
-/// application keeps tweening toward the newest target (retarget semantics
-/// are smooth, spike conclusion) and the tween exemption re-arms for the
-/// fresh write. Under the amended predicate both survivors' targets hold
-/// their limits, so the first refill direct-writes both (the owner's
-/// fitting-refill reading); no stand-in ever covers a survivor.
+/// Ticket 03's retarget requirement (ADR-0046 §3): a second window closes
+/// while the survivor's first frame timeline is still running, and the fresh
+/// pass restarts the survivor from its current visual frame toward the newest
+/// target — no rewind to the first target's landing. Under the amended
+/// predicate both survivors' targets hold their limits, so the first refill
+/// direct-writes both (the owner's fitting-refill reading); no stand-in ever
+/// covers a survivor.
 #[test]
 fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -712,9 +711,21 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         "no stand-in covers the direct-written survivors"
     );
     // The second closure mid-animation: window 3 also leaves, so the fresh
-    // pass would need a newer target for window 2. Ticket 02 finishes the
-    // running segment first and starts the queued one from its landing
-    // frame; ticket 03 replaces that with a visual-frame retarget.
+    // pass would need a newer target for window 2. Ticket 03 restarts the
+    // running timeline from the survivor's current visual frame. The scripted
+    // desktop has no WindowServer bounds by default, so this test injects the
+    // survivor's on-screen frame for the retarget read.
+    let visual = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .find(|live| live.id() == WindowId(2))
+        .and_then(|live| live.frame)
+        .expect("the survivor has a written frame");
+    desktop_state
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(2), visual);
     desktop_state
         .borrow_mut()
         .windows
@@ -722,6 +733,12 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     writer.writes().borrow_mut().clear();
     host.on_window_fact(WindowFactChange::Vanished(WindowId(3)));
     host.on_tick();
+    // The readback after the retarget must see the frames the writes produce,
+    // not this one-shot visual frame.
+    desktop_state
+        .borrow_mut()
+        .window_server_frames
+        .remove(&WindowId(2));
 
     // The newest target: window 2 alone, the full display slot.
     let display = host.target_display().unwrap().visible_frame;
@@ -745,14 +762,23 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
             .any(|write| write.kind.is_place() && write.frame == Some(newest_target)),
         "the guarded pass does not jump to the newest layout: {writes:?}"
     );
-    let queued = host
+    let animation = host
         .frame_animation(WindowId(2))
-        .expect("window 2 is still in flight")
-        .queued_target();
+        .expect("window 2 is still in flight");
     assert_eq!(
-        queued,
-        Some(newest_target),
-        "the newest layout is queued behind the running segment"
+        animation.origin_frame(),
+        visual,
+        "the newest layout retargets from the current visual frame"
+    );
+    assert_eq!(
+        animation.target_frame(),
+        newest_target,
+        "the newest layout wins the target"
+    );
+    assert_eq!(
+        animation.queued_target(),
+        None,
+        "a readable visual frame applies the retarget at once"
     );
     assert!(
         !standins
@@ -768,7 +794,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         .iter()
         .rev()
         .find(|write| write.window_id == WindowId(2) && write.kind.is_place())
-        .expect("the queued segment lands window 2");
+        .expect("the retargeted segment lands window 2");
     assert_eq!(
         last.frame,
         Some(newest_target),

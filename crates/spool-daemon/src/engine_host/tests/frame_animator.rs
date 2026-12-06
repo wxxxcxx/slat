@@ -568,3 +568,301 @@ fn the_frame_rate_ceiling_comes_from_the_display_refresh_rate() {
         );
     }
 }
+
+/// Ticket 03: a second target while the window is in flight restarts the
+/// timeline from the window's current visual frame. The new segment starts
+/// where the user sees the window, not at the original `from` and not at the
+/// old target.
+#[test]
+fn a_retarget_starts_from_the_current_visual_frame() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let first_to = rect(400.0, 0.0, 100.0, 100.0);
+    let newest = rect(900.0, 0.0, 100.0, 100.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    world.borrow_mut().write_axes.clear();
+    host.register_frame_animations(
+        &animated_report(id, from, first_to),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    for step in 1..=6 {
+        host.advance_frame_animations(now + Duration::from_millis(step * 10));
+    }
+    let visual = world
+        .borrow()
+        .frames
+        .get(&id)
+        .copied()
+        .expect("a mid-flight frame was written");
+    assert!(
+        visual.origin.x > from.origin.x && visual.origin.x < first_to.origin.x,
+        "the timeline is mid-flight: {visual:?}"
+    );
+
+    let retarget_at = now + Duration::from_millis(60);
+    host.register_frame_animations(
+        &animated_report(id, visual, newest),
+        space,
+        false,
+        &BTreeSet::new(),
+        retarget_at,
+    );
+    let animation = host.frame_animation(id).expect("one timeline");
+    assert_eq!(
+        animation.origin_frame(),
+        visual,
+        "the new segment starts on the current visual frame"
+    );
+    assert_eq!(animation.target_frame(), newest, "the newest target wins");
+    assert_eq!(
+        animation.queued_target(),
+        None,
+        "a readable visual frame applies the retarget at once"
+    );
+    assert_eq!(
+        host.frame_animator.animated_windows(),
+        BTreeSet::from([id]),
+        "one window keeps exactly one timeline"
+    );
+
+    let mut previous = visual;
+    for step in 1..=40 {
+        host.advance_frame_animations(retarget_at + Duration::from_millis(step * 10));
+        if let Some(frame) = world.borrow().frames.get(&id).copied() {
+            assert!(
+                frame.origin.x >= previous.origin.x,
+                "the retargeted frames never rewind: {previous:?} -> {frame:?}"
+            );
+            previous = frame;
+        }
+    }
+    assert!(!host.frame_animator.owns(id), "the timeline ends");
+    assert_eq!(
+        world.borrow().frames.get(&id).copied(),
+        Some(newest),
+        "the retarget lands the newest target exactly"
+    );
+}
+
+/// Ticket 03's degradation: an unreadable visual frame keeps the running
+/// segment, queues the newest target behind it, and reports the fallback once
+/// per segment. The continuation then starts from the landing frame.
+#[test]
+fn an_unreadable_visual_frame_finishes_the_segment_then_starts_from_its_landing() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let first_to = rect(400.0, 0.0, 100.0, 100.0);
+    let newer = rect(600.0, 0.0, 100.0, 100.0);
+    let newest = rect(900.0, 0.0, 100.0, 100.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    world.borrow_mut().window_server_unreadable.insert(id);
+    host.register_frame_animations(
+        &animated_report(id, from, first_to),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    for step in 1..=6 {
+        host.advance_frame_animations(now + Duration::from_millis(step * 10));
+    }
+    let retarget_at = now + Duration::from_millis(60);
+    host.register_frame_animations(
+        &animated_report(id, first_to, newer),
+        space,
+        false,
+        &BTreeSet::new(),
+        retarget_at,
+    );
+    let animation = host.frame_animation(id).expect("the segment keeps running");
+    assert_eq!(
+        animation.target_frame(),
+        first_to,
+        "the current segment keeps its own target"
+    );
+    assert_eq!(
+        animation.queued_target(),
+        Some(newer),
+        "the newest target waits behind the segment"
+    );
+    assert!(animation.fallback_reported(), "the fallback is visible");
+    // A second unreadable retarget inside the same segment must not repeat the
+    // line: the diagnostic is bounded per segment.
+    host.register_frame_animations(
+        &animated_report(id, first_to, newest),
+        space,
+        false,
+        &BTreeSet::new(),
+        retarget_at + Duration::from_millis(10),
+    );
+    let retarget_lines = host
+        .desktop_diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "frame animation retarget without a visual frame")
+        .count();
+    assert_eq!(
+        retarget_lines, 1,
+        "one bounded fallback diagnostic per segment"
+    );
+    let animation = host.frame_animation(id).expect("one timeline");
+    assert_eq!(
+        animation.queued_target(),
+        Some(newest),
+        "latest wins among the queued targets"
+    );
+
+    // Finish the first segment: the continuation starts from its landing frame.
+    for step in 30..=42 {
+        host.advance_frame_animations(now + Duration::from_millis(step * 10));
+    }
+    let continuation = host
+        .frame_animation(id)
+        .expect("the queued target starts its own segment");
+    assert_eq!(
+        continuation.origin_frame(),
+        first_to,
+        "the continuation starts from the landing frame"
+    );
+    assert_eq!(continuation.target_frame(), newest);
+    assert_eq!(continuation.queued_target(), None);
+    for step in 43..=72 {
+        host.advance_frame_animations(now + Duration::from_millis(step * 10));
+    }
+    assert!(!host.frame_animator.owns(id));
+    assert_eq!(world.borrow().frames.get(&id).copied(), Some(newest));
+}
+
+/// Ticket 03: repeated retargets never accumulate delay or a second record.
+/// Each one restarts the clock from the frame on screen, the writes stay
+/// monotonic, and exactly one timeline exists per window throughout.
+#[test]
+fn three_retargets_keep_one_timeline_and_never_rewind() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    world.borrow_mut().write_axes.clear();
+    host.register_frame_animations(
+        &animated_report(id, from, rect(300.0, 0.0, 100.0, 100.0)),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+
+    let mut previous = from;
+    for (index, target_x) in [600.0, 900.0, 1200.0].iter().enumerate() {
+        let retarget_at = now + Duration::from_millis(40 * (index as u64 + 1));
+        for step in 1..=4 {
+            let at = now + Duration::from_millis(40 * index as u64 + step * 10);
+            host.advance_frame_animations(at);
+            if let Some(frame) = world.borrow().frames.get(&id).copied() {
+                assert!(
+                    frame.origin.x >= previous.origin.x,
+                    "a frame rewound before retarget {index}: {previous:?} -> {frame:?}"
+                );
+                previous = frame;
+            }
+        }
+        let visual = world.borrow().frames.get(&id).copied().unwrap_or(previous);
+        let target = rect(*target_x, 0.0, 100.0, 100.0);
+        host.register_frame_animations(
+            &animated_report(id, visual, target),
+            space,
+            false,
+            &BTreeSet::new(),
+            retarget_at,
+        );
+        let animation = host.frame_animation(id).expect("still one timeline");
+        assert_eq!(
+            animation.origin_frame(),
+            visual,
+            "retarget {index} starts on the current visual frame"
+        );
+        assert_eq!(animation.target_frame(), target);
+        assert_eq!(
+            host.frame_animator.animated_windows(),
+            BTreeSet::from([id]),
+            "retarget {index} never stacks a second record"
+        );
+    }
+
+    let final_at = now + Duration::from_millis(160);
+    for step in 1..=40 {
+        host.advance_frame_animations(final_at + Duration::from_millis(step * 10));
+        if let Some(frame) = world.borrow().frames.get(&id).copied() {
+            assert!(
+                frame.origin.x >= previous.origin.x,
+                "the last segment never rewinds: {previous:?} -> {frame:?}"
+            );
+            previous = frame;
+        }
+    }
+    assert!(!host.frame_animator.owns(id));
+    assert_eq!(
+        world.borrow().frames.get(&id).copied(),
+        Some(rect(1200.0, 0.0, 100.0, 100.0)),
+        "the last target wins"
+    );
+}
+
+/// Ticket 03: an interruption outranks a retarget. A window leaving
+/// management drops the retargeted timeline before it writes another frame.
+#[test]
+fn an_interruption_outranks_a_retarget() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    host.register_frame_animations(
+        &animated_report(id, from, rect(300.0, 0.0, 100.0, 100.0)),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    for step in 1..=3 {
+        host.advance_frame_animations(now + Duration::from_millis(step * 10));
+    }
+    let visual = world.borrow().frames.get(&id).copied().expect("a frame");
+    let retarget_at = now + Duration::from_millis(30);
+    host.register_frame_animations(
+        &animated_report(id, visual, rect(900.0, 0.0, 100.0, 100.0)),
+        space,
+        false,
+        &BTreeSet::new(),
+        retarget_at,
+    );
+    assert!(
+        host.frame_animation(id).is_some(),
+        "the retarget applied before the interruption"
+    );
+
+    world.borrow_mut().write_axes.clear();
+    host.retain_frame_animations_for_kept_windows(&BTreeSet::new());
+    host.advance_frame_animations(retarget_at + Duration::from_millis(10));
+    assert!(
+        host.frame_animator.is_empty(),
+        "the interruption drops the retargeted timeline"
+    );
+    assert_eq!(
+        world.borrow().write_axes.len(),
+        0,
+        "a stopped retarget writes no frame"
+    );
+}
