@@ -804,6 +804,51 @@ def rust_stage_manager_pause(binary: Path, root: Path) -> None:
 
 
 
+def fake_rpc_error_round_trip(
+    binary: Path,
+    args: list[str],
+    env: dict[str, str],
+    error: str,
+) -> tuple[tuple[int, str, str], dict]:
+    """Like `fake_rpc_round_trip`, but the fake daemon answers `success: false`."""
+    socket_path = Path(env["SPOOL_SOCKET_PATH"])
+    try:
+        socket_path.unlink()
+    except FileNotFoundError:
+        pass
+    captured: dict = {}
+    ready = threading.Event()
+
+    def serve() -> None:
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            server.bind(str(socket_path))
+            server.listen(1)
+            ready.set()
+            client, _ = server.accept()
+            with client:
+                chunks = bytearray()
+                while True:
+                    chunk = client.recv(4096)
+                    if not chunk:
+                        break
+                    chunks.extend(chunk)
+                    try:
+                        captured.update(json.loads(chunks))
+                        break
+                    except json.JSONDecodeError:
+                        continue
+                payload = json.dumps({"id": captured["id"], "success": False, "error": error}).encode()
+                try:
+                    client.sendall(payload)
+                except BrokenPipeError:
+                    pass
+        finally:
+            server.close()
+
+    return _run_fake_server(binary, args, env, serve, ready, captured)
+
+
 def fake_rpc_round_trip(
     binary: Path,
     args: list[str],
@@ -847,6 +892,17 @@ def fake_rpc_round_trip(
         finally:
             server.close()
 
+    return _run_fake_server(binary, args, env, serve, ready, captured)
+
+
+def _run_fake_server(
+    binary: Path,
+    args: list[str],
+    env: dict[str, str],
+    serve,
+    ready: threading.Event,
+    captured: dict,
+) -> tuple[tuple[int, str, str], dict]:
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
     if not ready.wait(TIMEOUT):
@@ -855,7 +911,7 @@ def fake_rpc_round_trip(
     thread.join(timeout=TIMEOUT)
     if thread.is_alive():
         raise AssertionError("fake UDS server did not finish")
-    socket_path.unlink(missing_ok=True)
+    Path(env["SPOOL_SOCKET_PATH"]).unlink(missing_ok=True)
     return result, captured
 
 
@@ -1197,7 +1253,6 @@ def command_surface(binary: Path, root: Path) -> None:
         ["floating", "move", "--dx", "24", "--dy", "-13"],
         ["move", "right"],
         ["resize", "down"],
-        ["rescue"],
         ["quit"],
     ):
         code, output, error = capture([str(binary), *args], dead_env)
@@ -1209,6 +1264,23 @@ def command_surface(binary: Path, root: Path) -> None:
         expected_code = 1 if args[0] in {"reconcile", "tree", "space", "display"} else 0
         if code != expected_code:
             raise AssertionError(f"daemon-missing exit for {args}: {code}, expected {expected_code}")
+
+    # Ticket 146/02: `rescue` is dual-mode. No daemon listening means a local
+    # standalone rescue; the empty-desktop seam keeps it off the real desktop.
+    for args in (["rescue"], ["rescue", "--standalone"]):
+        code, output, error = capture([str(binary), *args], dead_env)
+        if code != 0 or error or "[standalone]" not in output or "Nothing to rescue" not in output:
+            raise AssertionError(f"standalone rescue failed for {args}: {(code, output, error)!r}")
+        if args == ["rescue"] and "Spool daemon is not running" not in output:
+            raise AssertionError(f"offline fallback notice missing for {args}: {output!r}")
+        if args == ["rescue", "--standalone"] and "Spool daemon is not running" in output:
+            raise AssertionError(f"--standalone must skip the daemon: {output!r}")
+    code, output, error = capture([str(binary), "rescue", "--unknown"], dead_env)
+    if code != 1 or error or "Unknown option for rescue" not in output:
+        raise AssertionError(f"rescue unknown flag did not fail: {(code, output, error)!r}")
+    denied, _ = fake_rpc_error_round_trip(binary, ["rescue"], env, "Accessibility permission is not granted")
+    if denied[0] != 1 or "Accessibility permission is not granted" not in denied[1] or "[standalone]" in denied[1]:
+        raise AssertionError(f"rescue permission error must fail without fallback: {denied!r}")
 
 
 def cli_surface(binary: Path, root: Path) -> None:

@@ -21,8 +21,12 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   reconcile         Reconcile system facts without rebuilding the existing layout (default: ⌥⌘R)
   toggle            Toggle tiling on/off (enable / pause)
   toggleFloating    Toggle the focused window between the Window Chain and Floating Layer
-  rescue            Recall all offscreen windows back to screen center (does not
-                    return a window a rule moved to another Space; use rules undo)
+  rescue [--standalone]
+                    Recall all offscreen standard windows back to their display. Asks
+                    the running daemon; when no daemon is listening it rescues locally
+                    across all Spaces instead and marks the output [standalone].
+                    --standalone rescues locally without the daemon. Does not
+                    return a window a rule moved to another Space; use rules undo
   swap <dir>        Swap the focused tiling container with its nearest directional neighbour
   swap <id1> <id2>  Swap two tiling container subtrees by ContainerID
   tree [--json]     Show initialized Spaces, ContainerIDs, focus, and trees

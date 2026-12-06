@@ -71,8 +71,11 @@ resize <dir>      浮动窗口向指定方向扩展/收缩 20px
 reconcile         请求一次 Manual Reconcile，修正系统事实并保留现有布局
 toggle            开启 / 暂停平铺管理
 toggleFloating    焦点窗口在 Window Chain 与 Floating Layer 之间切换
-rescue            把所有离屏窗口召回屏幕中央（不处理被规则移到另一个 Space 的窗口，
-                  那种情况用 rules undo）
+rescue [--standalone]
+                  把所有离屏标准窗口召回所属屏幕中央：daemon 运行时走 daemon 跳过已停放
+                  窗口；未运行时自动本地跨所有 Space 救援并标注 [standalone]；
+                  --standalone 跳过 daemon 直接本地救援（不改 Space 归属，处理被规则移
+                  到另一个 Space 的窗口用 rules undo）
 swap <dir>        兼容入口：与指定方向上最近的 Tiling Container 交换内容
 swap <id1> <id2>  按 ContainerID 交换两个 Tiling 槽位内容
 tree [--json]     查看 Space、Display、ContainerID、焦点与容器结构
