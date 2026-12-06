@@ -1,5 +1,10 @@
 //! The Frame Animation state: the in-flight timelines and the pacing clock.
 //!
+//! Two kinds of timeline share this state and its clock: the real windows'
+//! frame writes (AX, ADR-0046) and the stand-in windows' frame writes (Spool's
+//! own `NSWindow`, Item #155). One tick, one spec, one budget: the stand-in is
+//! never on a separate rhythm.
+//!
 //! Pure data plus the pacing arithmetic — no ports, no writes. The engine host
 //! implementation in the parent module owns the loop that drives this state.
 
@@ -93,6 +98,39 @@ impl FrameAnimation {
     }
 }
 
+/// One stand-in's engine-driven frame timeline (ADR-0046 as amended by
+/// Item #155). The stand-in is Spool's own window, so there is no AX write,
+/// no end-check readback and no per-axis narrowing: one direct `setFrame`
+/// per tick moves it, and the timeline ends exactly when the real windows'
+/// timeline does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::engine_host) struct StandInFrameAnimation {
+    pub(super) from: Rect,
+    pub(super) to: Rect,
+    pub(super) start: Instant,
+    /// The last frame this engine wrote. A later retarget restarts from the
+    /// cover's live frame instead, so this is bookkeeping for diagnostics.
+    pub(super) last_written: Rect,
+}
+
+impl StandInFrameAnimation {
+    pub(super) fn elapsed(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.start)
+    }
+
+    /// Test seam: the segment's start frame.
+    #[cfg(test)]
+    pub(in crate::engine_host) fn origin_frame(&self) -> Rect {
+        self.from
+    }
+
+    /// Test seam: the segment's target frame.
+    #[cfg(test)]
+    pub(in crate::engine_host) fn target_frame(&self) -> Rect {
+        self.to
+    }
+}
+
 /// One class of failure that stops a window's timeline instead of letting it
 /// spin (ADR-0046 §4, ticket 04). The variants are the three reasons a window
 /// cannot animate; what they share is the degradation, not the cause.
@@ -146,6 +184,10 @@ pub(in crate::engine_host) struct DegradationEpisode {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(in crate::engine_host) struct FrameAnimator {
     pub(super) animations: BTreeMap<WindowId, FrameAnimation>,
+    /// The stand-in frame timelines, keyed by the engine window each one
+    /// covers. They share `clock` with the real windows: one tick writes both
+    /// sides of a seam.
+    pub(super) stand_ins: BTreeMap<WindowId, StandInFrameAnimation>,
     pub(super) clock: FrameClock,
     /// The last degradation per window. A window whose timeline keeps failing
     /// reports its first failure of a class; the landing and the stop still
@@ -157,7 +199,7 @@ pub(in crate::engine_host) struct FrameAnimator {
 
 impl FrameAnimator {
     pub(in crate::engine_host) fn is_empty(&self) -> bool {
-        self.animations.is_empty()
+        self.animations.is_empty() && self.stand_ins.is_empty()
     }
 
     pub(in crate::engine_host) fn owns(&self, window_id: WindowId) -> bool {

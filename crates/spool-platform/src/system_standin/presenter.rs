@@ -2,7 +2,7 @@ use super::helpers::{
     badge_owner_pid, band_is_above_snapshot, configure_effect_layer, icon_is_above_snapshot,
 };
 use super::types::{
-    FlightGenerations, SNAPSHOT_IMAGE_SCALING, StandInBadgeAttributes, StandInBandAttributes,
+    FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING, StandInBadgeAttributes, StandInBandAttributes,
     StandInWindow, StandInWindowAttributes,
 };
 use crate::presentation;
@@ -20,9 +20,7 @@ use spool_domain::{
     DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandIn,
     StandInControlsPresentationSpec, StandInPresentationSpec, WindowId, WindowReading,
 };
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 pub struct SystemStandInPresenter {
     pub(super) marker: MainThreadMarker,
@@ -44,15 +42,11 @@ pub struct SystemStandInPresenter {
     /// stand-in whose green control opened it.
     pub(super) menu: Option<StandInMenuPanel>,
     pub(super) menu_standin: Option<StandIn>,
-    /// One generation counter per stand-in flight (ADR-0044 §3): every new
-    /// animation bumps its stand-in's counter, and a completion older than
-    /// the current generation is stale — it belongs to a canceled or
-    /// superseded flight and is filtered out at the drain.
-    pub(super) flight_generations: FlightGenerations,
-    /// The mailbox AppKit completion callbacks push into. The callback runs
-    /// on the main run loop and only registers the fact (ADR-0014); the
-    /// engine loop boundary drains it. Main-thread only, hence `Rc`.
-    pub(super) completed_flights: Rc<RefCell<Vec<(StandIn, u64)>>>,
+    /// Which stand-ins the engine's frame timelines currently own and the
+    /// rect each one is heading for (ADR-0046 as amended by Item #155). A
+    /// `present` at an active target is the episode's own endpoint
+    /// bookkeeping; anything else ends the bookkeeping.
+    pub(super) frame_timeline_targets: FrameTimelineTargets,
 }
 
 impl SystemStandInPresenter {
@@ -73,8 +67,7 @@ impl SystemStandInPresenter {
             windows: BTreeMap::new(),
             menu: None,
             menu_standin: None,
-            flight_generations: FlightGenerations::default(),
-            completed_flights: Rc::new(RefCell::new(Vec::new())),
+            frame_timeline_targets: FrameTimelineTargets::default(),
         })
     }
 

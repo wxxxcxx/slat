@@ -78,14 +78,18 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         }
     }
 
-    // The redirect is one new animation call per window toward the newest
-    // target, each preceded by its own explicit cancel (ADR-0044 §2).
+    // The redirect is one new timeline segment per window toward the newest
+    // target, restarted in place on the engine's own clock (Item #155).
     let flights = standins.flights().clone();
-    let cancels = standins.cancels().clone();
     assert_eq!(flights.len(), 4, "two seeded flights plus two retargets");
-    assert_eq!(cancels.len(), 4, "every flight cancels its predecessor");
+    // A segment whose origin already is the newest target needs no frame and
+    // ends at once; every other retarget restarts the timeline in place.
+    assert!(
+        standins.cancels().len() <= flights.len(),
+        "ends never outnumber started segments: {:?} vs {flights:?}",
+        standins.cancels()
+    );
     for (index, (window_id, rect, _)) in flights.iter().enumerate() {
-        assert_eq!(cancels.get(index), Some(window_id));
         if index >= 2 {
             assert_eq!(
                 rect, &targets[window_id],
@@ -96,12 +100,12 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
     assert_eq!(
         standins.inner.presentations.borrow().len(),
         presentations_at_retarget,
-        "the redirect presents nothing new: AppKit owns the motion"
+        "the redirect presents nothing new: the engine's tick owns the motion"
     );
 
-    // The completion callbacks fire between loop boundaries; the engine loop
-    // emits the landings serially, one window per call (ADR-0044 §3).
-    standins.complete(&[WindowId(1), WindowId(2)]);
+    // The engine timeline ends the flight; the loop boundary emits the
+    // landings serially, one window per call (ADR-0044 §3).
+    settle_frame_animations(&mut host);
     host.drain_transition_completions();
     host.drain_transition_completions();
     let writes = writer.writes().borrow().clone();

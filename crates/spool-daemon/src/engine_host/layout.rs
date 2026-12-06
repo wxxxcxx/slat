@@ -153,7 +153,7 @@ where
         // written through instantly and never starts a timeline.
         let space_id = self.spaces.current_space();
         self.register_frame_animations(&report, space_id, true, write_through, pass_now);
-        self.finish_layout_pass(&report, &begins);
+        self.finish_layout_pass(&report, &begins, pass_now);
         #[cfg(debug_assertions)]
         self.report_probe_interactive_layout(&report, begins.len());
         self.present_current_interaction();
@@ -269,7 +269,7 @@ where
         // No window of this pass is written through.
         let space_id = self.spaces.current_space();
         self.register_frame_animations(&report, space_id, false, &BTreeSet::new(), pass_now);
-        self.finish_layout_pass(&report, &begins);
+        self.finish_layout_pass(&report, &begins, pass_now);
         // The settled pass wrote (or confirmed) window geometry: both the
         // placement and the window stack the handle's visible difference is
         // derived from may have changed (ADR-0043 §2). The mark is consumed

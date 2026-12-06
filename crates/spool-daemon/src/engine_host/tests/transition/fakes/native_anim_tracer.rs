@@ -1,23 +1,24 @@
-//! Recording stand-ins with an AppKit-flight mailbox (native park path).
+//! Recording stand-ins for the engine's stand-in frame timelines (Item #155).
 
 use super::super::super::*;
 
-/// Recording stand-ins with an AppKit-flight mailbox.
+/// Recording stand-ins with the stand-in timeline recordings.
 ///
 /// [`RecordingEngineStandIns`] owns every presentation recording; this
-/// wrapper adds the three animation-primitive recordings the native park
-/// path exercises (ADR-0044 §2): one animation call per flight, the
-/// cancel that precedes it, and simulated `NSAnimationContext`
-/// completions draining through the same mailbox the platform's
-/// completion handler feeds between engine-loop iterations (ADR-0014).
+/// wrapper adds the timeline recordings a park-path test asserts against:
+/// every started cover timeline (window, target, the shared spec's duration),
+/// every per-tick frame the engine wrote, and every timeline end. There is no
+/// completion mailbox any more: the engine's frame animator ends the timeline
+/// itself, so a test finishes flights by advancing the animator
+/// (`settle_frame_animations`) rather than by faking a platform callback.
 #[derive(Clone, Default)]
 pub(crate) struct FlightRecordingStandIns {
     /// The shared recording fixture; tests assert against its public
     /// `Rc<RefCell<..>>` fields directly.
     pub inner: RecordingEngineStandIns,
     pub(crate) flights: Rc<RefCell<Vec<(WindowId, DomainRect, u64)>>>,
+    pub(crate) frames: Rc<RefCell<Vec<(WindowId, DomainRect)>>>,
     pub(crate) cancels: Rc<RefCell<Vec<WindowId>>>,
-    pub(crate) completions: Rc<RefCell<Vec<WindowId>>>,
 }
 
 impl FlightRecordingStandIns {
@@ -25,25 +26,22 @@ impl FlightRecordingStandIns {
         Self {
             inner,
             flights: Rc::new(RefCell::new(Vec::new())),
+            frames: Rc::new(RefCell::new(Vec::new())),
             cancels: Rc::new(RefCell::new(Vec::new())),
-            completions: Rc::new(RefCell::new(Vec::new())),
         }
     }
 
-    /// Every animation call so far: `(window, target rect, duration_ms)`.
+    /// Every started cover timeline so far: `(window, target rect,
+    /// duration_ms)`. The duration is the shared timeline spec's — there is no
+    /// per-flight duration any more (ADR-0046, Item #155).
     pub(crate) fn flights(&self) -> std::cell::Ref<'_, Vec<(WindowId, DomainRect, u64)>> {
         self.flights.borrow()
     }
 
-    /// Every cancel call so far, in order.
+    /// Every timeline end so far, in order (landed, cancelled or
+    /// interrupted).
     pub(crate) fn cancels(&self) -> std::cell::Ref<'_, Vec<WindowId>> {
         self.cancels.borrow()
-    }
-
-    /// Simulate the platform completion handler firing for these
-    /// stand-ins between engine-loop boundaries.
-    pub(crate) fn complete(&self, stand_ins: &[WindowId]) {
-        self.completions.borrow_mut().extend_from_slice(stand_ins);
     }
 }
 
@@ -80,24 +78,23 @@ impl StandInPresenter for FlightRecordingStandIns {
         self.inner.register_snapshot(stand_in, target);
     }
 
-    fn animate_stand_in_frame(
-        &mut self,
-        stand_in: StandIn,
-        rect: DomainRect,
-        duration_ms: u64,
-    ) -> bool {
-        self.flights
-            .borrow_mut()
-            .push((stand_in, rect, duration_ms));
-        true
+    fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, target: DomainRect) {
+        self.flights.borrow_mut().push((
+            stand_in,
+            target,
+            spool_domain::FRAME_ANIMATION_DURATION.as_millis() as u64,
+        ));
+        self.inner.begin_stand_in_frame_timeline(stand_in, target);
     }
 
-    fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {
+    fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: DomainRect) -> bool {
+        self.frames.borrow_mut().push((stand_in, rect));
+        self.inner.set_stand_in_frame(stand_in, rect)
+    }
+
+    fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
         self.cancels.borrow_mut().push(stand_in);
-    }
-
-    fn drain_completed_stand_in_animations(&mut self) -> Vec<StandIn> {
-        std::mem::take(&mut *self.completions.borrow_mut())
+        self.inner.end_stand_in_frame_timeline(stand_in);
     }
 }
 

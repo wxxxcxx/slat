@@ -1,8 +1,9 @@
 //! Review finding 1 (#138b): a snapshot worker `Ready` can arrive while a
 //! resident cover is mid-flight. Its presentation must use the flight's
 //! visible endpoint — the rect the flight was started toward — not the stale
-//! pre-flight presented rect: the platform's flight-aware present would
-//! otherwise cancel the animation and teleport the cover back.
+//! pre-flight presented rect: the platform's timeline-aware present would
+//! otherwise re-frame the cover off the frame the next tick writes (ADR-0046
+//! as amended by Item #155).
 
 use super::super::EngineStandIns;
 use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
@@ -37,7 +38,8 @@ fn snapshot_ready_during_a_flight_presents_at_the_flight_target() {
             best_capture_size: Size::new(400.0, 300.0),
         },
     );
-    assert!(managed.animate_stand_in_frame(window_id, flight_target, 160));
+    managed.begin_stand_in_frame_timeline(window_id, flight_target);
+    assert!(managed.set_stand_in_frame(window_id, flight_target));
     let generation = runtime
         .borrow()
         .registrations

@@ -182,7 +182,7 @@ pub(crate) fn seed_stand_in_flight(
         from: begin_from,
         to,
     }]);
-    host.fly_pending_stand_in_flights();
+    host.fly_pending_stand_in_flights(std::time::Instant::now());
 }
 
 pub(crate) fn host_with_scripted_config(

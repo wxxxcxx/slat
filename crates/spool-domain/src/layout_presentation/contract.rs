@@ -48,13 +48,15 @@ pub struct AnimationTick {
     pub finished: bool,
 }
 
-/// One AppKit-native stand-in flight the presentation wants issued: the
-/// stand-in flies from wherever it is to `target` in one animation
-/// (ADR-0044 §3). The engine host issues it between the pass and the next
-/// loop boundary — cancel first, then start the new animation.
+/// One stand-in frame timeline the presentation wants started: the stand-in's
+/// frame travels from `from` (the episode's pre-animation frame) to `target`
+/// on the engine's own timeline (ADR-0046 as amended by Item #155). The
+/// engine host starts it between the pass and the next loop boundary, and
+/// from then on writes one interpolated frame per tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandInFlight {
     pub window_id: WindowId,
+    pub from: Rect,
     pub target: Rect,
 }
 
@@ -114,9 +116,9 @@ pub trait LayoutPresentation {
     fn is_idle(&self) -> bool;
 
     /// Advance the animation state by one engine boundary: the finished
-    /// landings AppKit has marked done. There are no per-tick frames
-    /// (ticket 04, ADR-0044 §3); a finished animation is over exactly once
-    /// and no longer counts as animated afterwards.
+    /// landings the timelines marked done. The per-tick frames belong to the
+    /// engine's frame animator (ADR-0046, Item #155); a finished animation is
+    /// over exactly once and no longer counts as animated afterwards.
     fn advance(&mut self, delta_ms: u32) -> Vec<AnimationTick>;
 
     /// Drop one window's animation without landing: external facts won and
@@ -126,19 +128,19 @@ pub trait LayoutPresentation {
     /// Drop every animation without landing.
     fn abandon_all(&mut self);
 
-    /// The AppKit-native flights queued but not yet issued (ADR-0044 §3):
-    /// the engine host issues each between the pass and the next loop
-    /// boundary — cancel the running animation first, then start the new
-    /// one. Issued flights leave this queue; `notify_animation_completed`
-    /// reports their end. Default: no native flights (the instant
-    /// implementation never queues any).
+    /// The stand-in frame timelines queued but not yet started: the engine
+    /// host starts each between the pass and the next loop boundary, on the
+    /// same `now` and spec as the real windows' timelines. Started flights
+    /// leave this queue; `notify_animation_completed` reports their end.
+    /// Default: no stand-in flights (the instant implementation never queues
+    /// any).
     fn pending_stand_in_flights(&mut self) -> Vec<StandInFlight> {
         Vec::new()
     }
 
-    /// An AppKit animation for `window_id` reached its target: the
-    /// completion callback registered the fact (no engine work on the
-    /// callback thread, ADR-0014); the engine loop boundary drains it here.
+    /// A stand-in frame timeline for `window_id` reached its target: the
+    /// engine's frame animator reports it at the tick that lands the frame,
+    /// and the loop boundary converts it into the queued landing.
     /// Default: nothing is flying.
     fn notify_animation_completed(&mut self, _window_id: WindowId) -> CompletionDisposition {
         CompletionDisposition::Unknown

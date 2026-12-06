@@ -263,11 +263,11 @@ fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
     // The fake AppKit completes every flight between boundaries: the
     // completion mailbox fills, the drain queues the landings, the boundary
     // writes one real window per pass (ADR-0044 §3) and withdraws its cover.
-    standins.complete(&[WindowId(1), WindowId(2)]);
+    settle_frame_animations(&mut host);
     // One landing write burst per boundary (ADR-0044 §3): the two
     // completions serialize over two boundaries.
     host.on_tick();
-    standins.complete(&[WindowId(1), WindowId(2)]);
+    settle_frame_animations(&mut host);
     host.on_tick();
     let landing_events: Vec<String> = host
         .diagnostics
@@ -423,7 +423,7 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
         "both resident covers animate"
     );
 
-    standins.complete(&[WindowId(1), WindowId(2)]);
+    settle_frame_animations(&mut host);
     host.drain_transition_completions();
 
     assert!(
@@ -448,7 +448,7 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
 /// the real presentation decision (the amended predicate routes only
 /// limit-violating targets to the park path).
 #[test]
-fn a_swap_flight_cancels_before_it_animates_and_flies_the_whole_target() {
+fn a_swap_flight_moves_the_whole_target_on_the_shared_timeline() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
     let _desktop = scenario.desktop.clone();
@@ -498,27 +498,21 @@ fn a_swap_flight_cancels_before_it_animates_and_flies_the_whole_target() {
     }
 
     let flights = standins.flights().clone();
-    let cancels = standins.cancels().clone();
-    assert_eq!(flights.len(), 2, "one animation call per changed window");
-    assert_eq!(cancels.len(), 2, "one cancel per changed window");
-    for (index, (window_id, rect, duration_ms)) in flights.iter().enumerate() {
+    assert_eq!(flights.len(), 2, "one timeline per changed window");
+    for (window_id, rect, duration_ms) in flights.iter() {
         assert_eq!(
             rect, &targets[window_id],
-            "the flight carries the whole target rect"
+            "the timeline carries the whole target rect"
         );
         assert_eq!(
-            *duration_ms, 200,
-            "the flight runs at the configured transition duration"
-        );
-        assert_eq!(
-            cancels.get(index),
-            Some(window_id),
-            "each animation is immediately preceded by its own cancel"
+            *duration_ms,
+            spool_domain::FRAME_ANIMATION_DURATION.as_millis() as u64,
+            "the cover moves on the same timeline spec as the real windows"
         );
     }
     assert_eq!(
         recording.presentations.borrow().len(),
         2,
-        "the covers present once at begin; AppKit owns every frame after"
+        "the covers present once at begin; the engine's tick owns every frame after"
     );
 }

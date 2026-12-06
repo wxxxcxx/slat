@@ -88,74 +88,38 @@ pub(super) struct StandInWindow {
     pub(super) controls: Option<crate::standin_controls::StandInControlLayers>,
 }
 
-/// Flight generation bookkeeping (ADR-0044 §2): a per-stand-in monotonic
-/// counter that cancellation must never reset, plus the currently valid
-/// generation per stand-in. Review finding M1: `cancel` used to remove the
-/// counter's entry, so the next flight re-seeded at 1 and a canceled
-/// flight's stale completion aliased the new flight's generation — the
-/// drain delivered it and the engine landed a window whose stand-in was
-/// still mid-air. The counter survives cancellation; only the `active`
-/// entry is removed, so every stale completion misses the equality filter.
+/// Frame-timeline target bookkeeping (ADR-0046 as amended by Item #155).
+///
+/// The engine owns each stand-in's frame for the length of its timeline, so
+/// the platform only needs to remember *which rect that timeline is heading
+/// for*. A `present` whose rect is an active timeline's target is that
+/// episode's own endpoint bookkeeping (for example a snapshot worker `Ready`
+/// arriving mid-flight): re-framing the cover there would teleport it away
+/// from the frame the next tick writes. Any other `present` is a genuine
+/// frame command and ends the bookkeeping (ADR-0044 §2, 2026-12-04 Amendment
+/// adjudication 4 — the guarantee survives without AppKit animation).
 #[derive(Debug, Default)]
-pub(super) struct FlightGenerations {
-    counters: BTreeMap<StandIn, u64>,
-    active: BTreeMap<StandIn, u64>,
-    /// The domain rect each active flight tweens toward (ADR-0044 §2,
-    /// 2026-12-04 Amendment adjudication 4): a `present` whose rect is some
-    /// active flight's target is that flight's own endpoint bookkeeping —
-    /// re-framing it there would teleport the stand-in and cancel the
-    /// animation the flight just started. Cancel and retire stay
-    /// unconditional.
+pub(super) struct FrameTimelineTargets {
     targets: BTreeMap<StandIn, Rect>,
 }
 
-impl FlightGenerations {
-    /// Start one flight: bump the stand-in's counter (never reset) and
-    /// record it as the generation completions must match.
-    pub(super) fn begin_flight(&mut self, stand_in: StandIn) -> u64 {
-        let counter = self
-            .counters
-            .entry(stand_in)
-            .and_modify(|counter| *counter += 1)
-            .or_insert(1);
-        let generation = *counter;
-        self.active.insert(stand_in, generation);
-        generation
-    }
-
-    /// Record the rect a just-started flight animates toward, so a
-    /// `present` at that rect is recognized as the flight's own endpoint
-    /// and does not cancel it.
-    pub(super) fn set_target(&mut self, stand_in: StandIn, target: Rect) {
+impl FrameTimelineTargets {
+    /// The timeline a stand-in just started, heading for `target`.
+    pub(super) fn begin(&mut self, stand_in: StandIn, target: Rect) {
         self.targets.insert(stand_in, target);
     }
 
-    /// Whether `rect` is the target of a flight currently in the air: the
-    /// caller must not cancel or re-frame that flight.
+    /// Whether `rect` is the target of a timeline currently in flight: the
+    /// caller must not re-frame that stand-in, only apply its content.
     pub(super) fn targets(&self, stand_in: StandIn, rect: Rect) -> bool {
         self.targets
             .get(&stand_in)
             .is_some_and(|target| *target == rect)
     }
 
-    /// Cancel: invalidate the current generation without touching the
-    /// counter. The canceled flight's completion still fires and carries
-    /// its generation; it is stale because no active generation matches it.
-    pub(super) fn cancel_flight(&mut self, stand_in: StandIn) {
-        self.active.remove(&stand_in);
+    /// The timeline ended (landed, cancelled or interrupted): a later present
+    /// at the same rect is a genuine frame command again.
+    pub(super) fn end(&mut self, stand_in: StandIn) {
         self.targets.remove(&stand_in);
-    }
-
-    /// Whether a completion's generation is the stand-in's current flight.
-    /// A current completion also ends that flight: the target tracking goes
-    /// with the `active` entry, so a later present at the same rect is a
-    /// genuine frame command again, not the flight's own endpoint.
-    pub(super) fn settle_if_current(&mut self, stand_in: StandIn, generation: u64) -> bool {
-        if self.active.get(&stand_in) != Some(&generation) {
-            return false;
-        }
-        self.active.remove(&stand_in);
-        self.targets.remove(&stand_in);
-        true
     }
 }

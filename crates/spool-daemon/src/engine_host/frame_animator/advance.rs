@@ -21,12 +21,15 @@ where
         if self.frame_animator.is_empty() {
             return;
         }
-        if !self.facts.effective_tiling_enabled()
-            || !self.desktop_io_enabled
-            || self.split_handle_drag.is_active()
-            || self.slot_drag.is_some()
-        {
+        if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled {
             self.cancel_frame_animations("layout writes are gated");
+            return;
+        }
+        if self.split_handle_drag.is_active() || self.slot_drag.is_some() {
+            // A gesture owns the frames: the timelines stop, but their flights
+            // land at their own targets instead of waiting for a completion
+            // no stopped timeline can deliver (Item #155).
+            self.settle_frame_animations_for_gesture("a gesture owns the frames");
             return;
         }
         let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
@@ -51,6 +54,21 @@ where
         );
         let started = Instant::now();
         let mut operations = 0usize;
+        // The stand-in side of every seam first: it is Spool's own window,
+        // written with one direct `setFrame`, and it is what the user sees
+        // while the real window is behind it. It shares this tick's `now`,
+        // spec and budget with the real windows below (Item #155).
+        let stand_in_ids: Vec<WindowId> = self.frame_animator.stand_ins.keys().copied().collect();
+        for window_id in stand_in_ids {
+            if operations > 0 && operations + 1 > budget {
+                // Same rule as the real windows: a deferred write waits for
+                // the next frame instead of stacking on this one.
+                break;
+            }
+            if self.write_stand_in_frame(window_id, &spec, now) {
+                operations += 1;
+            }
+        }
         let mut windows_written = 0usize;
         let window_ids: Vec<WindowId> = self.frame_animator.animations.keys().copied().collect();
         let count = window_ids.len();
@@ -107,6 +125,58 @@ where
             frame_write_axes(animation.last_written, frame)
         };
         axes.map(|axes| (frame, axes))
+    }
+
+    /// Write one stand-in frame at `now`; `true` when the platform took it.
+    ///
+    /// A stand-in is our own `NSWindow`: one direct frame write, no axis
+    /// narrowing and no end-check readback. The frame it lands on is the
+    /// exact target the real window lands on, so the seam ends together.
+    fn write_stand_in_frame(
+        &mut self,
+        window_id: WindowId,
+        spec: &FrameAnimationSpec,
+        now: Instant,
+    ) -> bool {
+        let Some(mut animation) = self.frame_animator.stand_ins.get(&window_id).copied() else {
+            return false;
+        };
+        let elapsed = animation.elapsed(now);
+        let finishing = spec.finished(elapsed);
+        let frame = if finishing {
+            animation.to
+        } else {
+            spec.frame(animation.from, animation.to, elapsed)
+        };
+        // The end frame is written to the exact target, the way the real
+        // window's landing write is: a stand-in is our own `NSWindow`, so an
+        // eased frame that merely sits within the layout tolerance of the
+        // target is still a visible shortfall, and skipping it would end the
+        // seam one epsilon off the window it covers (ADR-0046's end check
+        // writes the exact target for the same reason).
+        let moved = if finishing {
+            animation.last_written != frame
+        } else {
+            !frames_agree(animation.last_written, frame)
+        };
+        if !moved {
+            // Nothing to write this frame. A finished timeline is over
+            // regardless, so its landing is not delayed by a still frame.
+            if finishing {
+                self.finish_stand_in_frame_animation(window_id);
+            }
+            return false;
+        }
+        if !self.standins.set_stand_in_frame(window_id, frame) {
+            self.degrade_stand_in_frame_animation(window_id, animation.to);
+            return false;
+        }
+        animation.last_written = frame;
+        self.frame_animator.stand_ins.insert(window_id, animation);
+        if finishing {
+            self.finish_stand_in_frame_animation(window_id);
+        }
+        true
     }
 
     /// Issue one planned frame write; `true` when it was accepted. It never

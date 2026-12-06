@@ -99,23 +99,25 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
         }
     }
 
-    // The retargets keep re-issuing the AppKit animation toward the newest
-    // target: every command cancels its predecessor and starts one new
-    // flight, and nothing lands until the completion callbacks arrive.
+    // The retargets keep restarting the engine timeline toward the newest
+    // target: every command starts one new segment, and nothing lands until
+    // a segment reaches the end of the spec's duration (Item #155).
     let flights = standins.flights().clone();
-    let cancels = standins.cancels().clone();
     assert_eq!(
         flights.len(),
         8,
         "two seeded flights plus six retargets (two per command): {flights:?}"
     );
-    assert_eq!(cancels.len(), 8, "every flight cancels its predecessor");
-    for (index, (window_id, _, _)) in flights.iter().enumerate() {
-        assert_eq!(cancels.get(index), Some(window_id));
-    }
-    // The completion callbacks fire between loop boundaries; the engine loop
-    // emits the landings serially, one window per call (ADR-0044 §3).
-    standins.complete(&[WindowId(1), WindowId(2)]);
+    // A segment whose origin already is the newest target needs no frame and
+    // ends at once; every other retarget restarts the timeline in place.
+    assert!(
+        standins.cancels().len() <= flights.len(),
+        "ends never outnumber started segments: {:?} vs {flights:?}",
+        standins.cancels()
+    );
+    // The engine timeline ends the flight; the loop boundary emits the
+    // landings serially, one window per call (ADR-0044 §3).
+    settle_frame_animations(&mut host);
     host.drain_transition_completions();
     host.drain_transition_completions();
     let writes = writer.writes().borrow().clone();

@@ -140,9 +140,10 @@ where
                 .is_some_and(|space| self.split_handle_drag.begin(space, point, &placements))
         {
             // The gesture owns the frames while it is live (ADR-0044 §6
-            // zero-write semantics): this timeline is dropped here, and the
-            // animator's own gate stops the rest for a drag begun elsewhere.
-            self.cancel_frame_animations("split handle drag started");
+            // zero-write semantics): this timeline is stopped here and its
+            // flight lands at its own target, and the animator's own gate
+            // stops the rest for a drag begun elsewhere (Item #155).
+            self.settle_frame_animations_for_gesture("split handle drag started");
             self.split_handle_profile_changed = false;
             self.set_drag_producer(super::DragGateProducer::SplitHandle, true);
             // The gesture owns the pointer now: judging paints the pressed

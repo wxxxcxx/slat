@@ -222,7 +222,7 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
     // The timeline writes the swapped frames; then the stand-in landings
     // fire between loop boundaries, one window per call (ADR-0044 §3).
     settle_frame_animations(&mut host);
-    standins.complete(&[WindowId(1), WindowId(2)]);
+    settle_frame_animations(&mut host);
     host.drain_transition_completions();
     host.drain_transition_completions();
     assert!(
@@ -381,7 +381,7 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
     // The completion callbacks end the flight; the engine loop emits the
     // landings serially, one window per boundary (ADR-0044 §3), and the
     // landing itself is no exemption: the per-window mark is dropped.
-    standins.complete(&[WindowId(1), WindowId(2)]);
+    settle_frame_animations(&mut host);
     host.drain_transition_completions();
     host.drain_transition_completions();
     assert!(host.presentation.is_idle());

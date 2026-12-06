@@ -1,13 +1,13 @@
 use super::helpers::{
     badge_owner_pid, child_visibility, configure_effect_layer, resized_child_frames,
 };
-use super::types::{FlightGenerations, SNAPSHOT_IMAGE_SCALING};
+use super::types::{FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING};
 use crate::proxy::PROXY_ANIMATION_BEHAVIOR;
 use objc2_app_kit::{NSImageScaling, NSWindowAnimationBehavior};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
-    ProcessId, ReadError, StandInContent, StandInPresentationSpec, WindowId, WindowScreenshot,
+    ProcessId, ReadError, Rect, StandInContent, StandInPresentationSpec, WindowId, WindowScreenshot,
 };
 
 fn assert_rect(actual: NSRect, expected: NSRect) {
@@ -221,41 +221,35 @@ fn standin_windows_select_the_explicit_no_animation_behavior() {
 }
 
 #[test]
-fn flight_generations_mark_a_canceled_flights_completion_stale() {
-    let mut generations = FlightGenerations::default();
-    assert_eq!(generations.begin_flight(WindowId(1)), 1);
-    // The first (current) completion settles; a repeat is stale.
-    assert!(generations.settle_if_current(WindowId(1), 1));
-    assert!(!generations.settle_if_current(WindowId(1), 1));
-    generations.cancel_flight(WindowId(1));
-    // The canceled flight's completion (generation 1) must not match.
-    assert!(!generations.settle_if_current(WindowId(1), 1));
+fn frame_timeline_targets_recognize_the_timelines_own_endpoint_only() {
+    let mut targets = FrameTimelineTargets::default();
+    let from = Rect::new(0.0, 0.0, 100.0, 100.0);
+    let to = Rect::new(60.0, 0.0, 100.0, 100.0);
+    targets.begin(WindowId(1), to);
+    // The episode's own endpoint bookkeeping: content only, no re-frame.
+    assert!(targets.targets(WindowId(1), to));
+    // A rect no timeline wants is a genuine frame command.
+    assert!(!targets.targets(WindowId(1), from));
+    // Another stand-in has no timeline at all.
+    assert!(!targets.targets(WindowId(2), to));
+    // Ending the timeline hands the frame back to the present path.
+    targets.end(WindowId(1));
+    assert!(!targets.targets(WindowId(1), to));
 }
 
 #[test]
-fn flight_generations_increment_across_cancel_reanimate_cycles() {
-    let mut generations = FlightGenerations::default();
-    assert_eq!(generations.begin_flight(WindowId(1)), 1);
-    generations.cancel_flight(WindowId(1));
-    // Review M1: the counter must NOT re-seed at 1 — resetting let a
-    // canceled flight's stale completion alias the next flight's
-    // generation and the drain delivered it mid-flight.
-    assert_eq!(generations.begin_flight(WindowId(1)), 2);
-    assert!(!generations.settle_if_current(WindowId(1), 1));
-    assert!(generations.settle_if_current(WindowId(1), 2));
-    assert!(
-        !generations.settle_if_current(WindowId(1), 2),
-        "one settle per flight"
-    );
-    // Repeat cancel→animate: generations keep growing, stale
-    // completions from every earlier flight stay filtered.
-    generations.cancel_flight(WindowId(1));
-    assert_eq!(generations.begin_flight(WindowId(1)), 3);
-    assert!(!generations.settle_if_current(WindowId(1), 1));
-    assert!(!generations.settle_if_current(WindowId(1), 2));
-    assert!(generations.settle_if_current(WindowId(1), 3));
-    // Cancellation of one stand-in leaves another's flight intact.
-    assert_eq!(generations.begin_flight(WindowId(2)), 1);
-    generations.cancel_flight(WindowId(1));
-    assert!(generations.settle_if_current(WindowId(2), 1));
+fn frame_timeline_targets_follow_one_stand_in_at_a_time() {
+    let mut targets = FrameTimelineTargets::default();
+    let first = Rect::new(0.0, 0.0, 100.0, 100.0);
+    let second = Rect::new(200.0, 40.0, 300.0, 120.0);
+    targets.begin(WindowId(1), first);
+    // A retarget replaces the recorded endpoint: only the newest timeline
+    // is recognized, the superseded one is a stray rect.
+    targets.begin(WindowId(1), second);
+    assert!(!targets.targets(WindowId(1), first));
+    assert!(targets.targets(WindowId(1), second));
+    // Ending one stand-in's timeline leaves another's intact.
+    targets.begin(WindowId(2), first);
+    targets.end(WindowId(1));
+    assert!(targets.targets(WindowId(2), first));
 }

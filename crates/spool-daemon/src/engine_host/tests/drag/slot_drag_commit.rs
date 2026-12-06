@@ -221,7 +221,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     // engine boundary (ticket 04), so drain until idle. The tracer's
     // completion mailbox is explicit: the platform callbacks fire for every
     // flying stand-in between boundaries.
-    standins.complete(&[WindowId(1), WindowId(2), WindowId(3)]);
+    settle_frame_animations(&mut host);
     let mut drains = 0;
     while !host.presentation.is_idle() {
         drains += 1;

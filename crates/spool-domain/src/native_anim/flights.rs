@@ -303,6 +303,7 @@ impl NativeAnim {
                 flight.phase = FlightPhase::Flying;
                 pending.push(StandInFlight {
                     window_id: *window_id,
+                    from: flight.origin,
                     target: flight.target,
                 });
             }
