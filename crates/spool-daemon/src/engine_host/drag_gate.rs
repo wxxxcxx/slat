@@ -77,8 +77,12 @@ where
     /// Applies the producer registry to the scheduler gate: closed while any
     /// producer holds a half, open once every half is released.
     fn sync_drag_gate(&mut self) {
-        let any_active = self.drag_gate_producers.any_active()
-            || cfg!(debug_assertions) && self.e2e_drag_gate_debug_producer;
+        // The e2e seam's half exists only in debug builds, so the release
+        // build reads the producer registry alone.
+        #[cfg(debug_assertions)]
+        let any_active = self.drag_gate_producers.any_active() || self.e2e_drag_gate_debug_producer;
+        #[cfg(not(debug_assertions))]
+        let any_active = self.drag_gate_producers.any_active();
         self.scheduler
             .set_gate(ReconcileGate::Dragging, !any_active);
     }
