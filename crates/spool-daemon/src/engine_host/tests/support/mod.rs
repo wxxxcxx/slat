@@ -27,7 +27,7 @@ pub(crate) use diagnostics::*;
 pub(crate) use display_worlds::{
     displays_where_only_one_space_is_visible_and_the_active_display_reports_none,
     displays_with_a_fullscreen_sibling, host_with_ax_focus_in_a_hidden_space,
-    side_by_side_displays, single_display_with_spaces,
+    side_by_side_displays, single_display_with_spaces, single_display_with_strip,
 };
 pub(crate) use drag_worlds::{
     assert_click_was_not_a_spool_interaction, click_pointer_at, host_with_stand_in_click_target,

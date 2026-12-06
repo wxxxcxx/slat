@@ -6,3 +6,4 @@ mod profiles_and_restore;
 mod ratio_shortcuts;
 mod retry_and_failure;
 mod startup_and_adoption;
+mod toast_scenes;

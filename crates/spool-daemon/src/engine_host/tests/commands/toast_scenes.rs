@@ -1,0 +1,443 @@
+//! The remaining Toast scenes (`.scratch/toast/spec.md` scenes 3–6).
+//!
+//! Every test drives one command through `EngineHost::execute` or its own
+//! effect entry and reads the recorded Toast: the hint describes the state the
+//! command actually reached, and a refused command sends nothing. The
+//! Space-switch scene lives in `space::toast`.
+
+use super::super::*;
+
+fn recording_host() -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    RecordingInteraction,
+) {
+    let interaction = RecordingInteraction::default();
+    let (host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    (host, world, interaction)
+}
+
+/// Forget the hints a setup command drew, so the assertion sees only the
+/// scene under test.
+fn reset_toasts(interaction: &RecordingInteraction) {
+    interaction.toasts.borrow_mut().clear();
+}
+
+fn toasts(interaction: &RecordingInteraction) -> Vec<(SpaceId, spool_domain::ToastText, Rect)> {
+    interaction.toasts.borrow().clone()
+}
+
+fn primaries(interaction: &RecordingInteraction) -> Vec<String> {
+    toasts(interaction)
+        .into_iter()
+        .map(|(_, text, _)| text.primary)
+        .collect()
+}
+
+/// Focus Window 1 the way the engine resolves a command's focus: a live read
+/// of the system, plus the focus event the daemon already observed.
+fn focus_window_one(
+    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    world: &Rc<RefCell<TestWorld>>,
+) {
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+}
+
+#[test]
+fn the_tiling_switch_announces_what_it_reached() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.start();
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.execute(EngineCommand::Toggle),
+        EngineCommandResult::Toggled {
+            tiling_enabled: false
+        }
+    );
+    assert_eq!(
+        primaries(&interaction),
+        vec![spool_domain::TOAST_TILING_OFF.to_string()],
+        "the switch really went off, so the hint says so"
+    );
+
+    reset_toasts(&interaction);
+    assert_eq!(
+        host.execute(EngineCommand::Toggle),
+        EngineCommandResult::Toggled {
+            tiling_enabled: true
+        }
+    );
+    assert_eq!(
+        primaries(&interaction),
+        vec![spool_domain::TOAST_TILING_ON.to_string()]
+    );
+    let shown = toasts(&interaction);
+    assert_eq!(
+        shown[0].0,
+        SpaceId(7),
+        "a global scene draws on the current Space's panel"
+    );
+}
+
+#[test]
+fn a_disabled_toast_switch_sends_no_scene() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.spaces.update_layout_config(|config| {
+        config.toast.enabled = false;
+    });
+    host.start();
+    reset_toasts(&interaction);
+
+    host.execute(EngineCommand::Toggle);
+    focus_window_one(&mut host, &world);
+    host.execute(EngineCommand::ToggleFloating);
+    host.execute(EngineCommand::AdjustLayoutRatio(
+        spool_domain::LayoutRatioAction::Cycle,
+    ));
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+    assert!(
+        toasts(&interaction).is_empty(),
+        "`toast.enabled = false` silences every scene: {:?}",
+        toasts(&interaction)
+    );
+    // The state changes themselves still happen.
+    assert!(!host.tiling_enabled());
+    assert_eq!(host.pause_reason(), Some(PauseReason::StageManager));
+}
+
+#[test]
+fn the_window_layer_toggle_announces_the_layer_it_reached() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.start();
+    focus_window_one(&mut host, &world);
+    host.note_focus_event(Some(WindowId(1)));
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Floating)
+        }
+    );
+    assert_eq!(
+        primaries(&interaction),
+        vec![spool_domain::TOAST_FLOATING.to_string()],
+        "the window really moved to the Floating layer"
+    );
+
+    reset_toasts(&interaction);
+    assert_eq!(
+        host.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Tiled)
+        }
+    );
+    assert_eq!(
+        primaries(&interaction),
+        vec![spool_domain::TOAST_TILING.to_string()]
+    );
+}
+
+#[test]
+fn a_rejected_window_layer_toggle_sends_nothing() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+        // The system reports no focused window, so the command is refused.
+        world.focused_now = None;
+    }
+    host.start();
+    reset_toasts(&interaction);
+
+    assert!(matches!(
+        host.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating { layer: None }
+    ));
+    assert!(
+        toasts(&interaction).is_empty(),
+        "a refused toggle changed no layer and owes no hint"
+    );
+}
+
+#[test]
+fn a_ratio_cycle_announces_the_share_it_just_stored() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.start();
+    focus_window_one(&mut host, &world);
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.2,
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    );
+    reset_toasts(&interaction);
+    assert_eq!(
+        host.execute(EngineCommand::AdjustLayoutRatio(
+            spool_domain::LayoutRatioAction::Cycle
+        )),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    );
+    assert_eq!(
+        primaries(&interaction),
+        vec!["0.333".to_string()],
+        "0.2 cycles to the next preset, 1/3, formatted without a tail"
+    );
+}
+
+#[test]
+fn a_refused_ratio_cycle_sends_nothing() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+        world.focused_now = None;
+    }
+    host.start();
+    reset_toasts(&interaction);
+
+    let result = host.execute(EngineCommand::AdjustLayoutRatio(
+        spool_domain::LayoutRatioAction::Cycle,
+    ));
+    assert!(matches!(
+        result,
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::NoFocusedTilingWindow
+        }
+    ));
+    assert!(
+        toasts(&interaction).is_empty(),
+        "a refused cycle changed no share and owes no hint"
+    );
+}
+
+#[test]
+fn a_stage_manager_pause_sends_its_reason_and_resume_stays_silent() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.start();
+    reset_toasts(&interaction);
+
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+    let shown = toasts(&interaction);
+    assert_eq!(shown.len(), 1, "one pause hint: {shown:?}");
+    assert_eq!(shown[0].1.primary, spool_domain::TOAST_TILING_PAUSED);
+    assert_eq!(
+        shown[0].1.secondary.as_deref(),
+        Some(spool_domain::TOAST_REASON_STAGE_MANAGER),
+        "the reason line says where the pause came from"
+    );
+
+    // The same fact again is not a transition and must not redraw.
+    reset_toasts(&interaction);
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+    assert!(
+        toasts(&interaction).is_empty(),
+        "an unchanged pause is not a state change"
+    );
+
+    // Resuming has no copy in the spec: it draws nothing.
+    reset_toasts(&interaction);
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(false));
+    assert!(toasts(&interaction).is_empty(), "resume stays silent");
+}
+
+#[test]
+fn a_display_focus_names_the_display_it_landed_on() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+        world.spaces = HashMap::from([
+            (WindowId(1), vec![SpaceId(7)]),
+            (WindowId(2), vec![SpaceId(7)]),
+        ]);
+    }
+    host.start();
+    focus_window_one(&mut host, &world);
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right
+        )),
+        spool_domain::DisplayFocusOutcome::Focused
+    );
+    let shown = toasts(&interaction);
+    assert_eq!(shown.len(), 1, "one display hint: {shown:?}");
+    assert_eq!(
+        shown[0].1,
+        spool_domain::ToastText::new("Right"),
+        "the hint is the target display's system name"
+    );
+    assert_eq!(
+        shown[0].0,
+        SpaceId(8),
+        "the hint draws on the target display's Space"
+    );
+    assert_eq!(
+        shown[0].2,
+        Rect::new(1000.0, 25.0, 1200.0, 850.0),
+        "and against the target display's visible frame"
+    );
+}
+
+#[test]
+fn a_single_display_focus_sends_no_display_hint() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.start();
+    reset_toasts(&interaction);
+
+    // The only display is already the focus display: the command that names
+    // it is a no-op, so nothing landed and nothing is announced.
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Id(DisplayId("main".into()))),
+        spool_domain::DisplayFocusOutcome::Noop
+    );
+    assert!(
+        toasts(&interaction).is_empty(),
+        "a single-display desktop is never told its own name"
+    );
+}
+
+#[test]
+fn a_cross_display_container_move_names_the_target_display() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+        world.spaces = HashMap::from([
+            (WindowId(1), vec![SpaceId(7)]),
+            (WindowId(2), vec![SpaceId(7)]),
+        ]);
+    }
+    host.start();
+    host.spaces.ensure_space(SpaceId(8));
+    focus_window_one(&mut host, &world);
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            true,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    let shown = toasts(&interaction);
+    assert_eq!(shown.len(), 1, "one display hint: {shown:?}");
+    assert_eq!(shown[0].1, spool_domain::ToastText::new("Right"));
+    assert_eq!(shown[0].0, SpaceId(8));
+}
+
+#[test]
+fn a_same_display_space_move_sends_no_display_hint() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.start();
+    host.spaces.ensure_space(SpaceId(8));
+    focus_window_one(&mut host, &world);
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false,),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    assert!(
+        toasts(&interaction).is_empty(),
+        "moving within one display's strip names no display"
+    );
+}
+
+#[test]
+fn a_failed_display_focus_sends_no_hint() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+        // The target display reports no current Space: the command refuses
+        // rather than guessing a Space, and a refusal owes no hint.
+        world.displays[1].current_space = None;
+    }
+    host.start();
+    focus_window_one(&mut host, &world);
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right
+        )),
+        spool_domain::DisplayFocusOutcome::Failed
+    );
+    assert!(
+        toasts(&interaction).is_empty(),
+        "a failed display focus changed nothing to announce"
+    );
+}
+
+#[test]
+fn a_failed_cross_display_container_move_sends_no_hint() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+        world.displays[1].current_space = None;
+        world.spaces = HashMap::from([
+            (WindowId(1), vec![SpaceId(7)]),
+            (WindowId(2), vec![SpaceId(7)]),
+        ]);
+    }
+    host.start();
+    focus_window_one(&mut host, &world);
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            true,
+        ),
+        spool_domain::ContainerMoveOutcome::Failed
+    );
+    assert!(
+        toasts(&interaction).is_empty(),
+        "a failed move never landed, so it names no display"
+    );
+}

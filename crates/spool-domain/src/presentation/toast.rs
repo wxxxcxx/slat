@@ -15,7 +15,7 @@
 use super::backdrop::BackdropColor;
 use super::focus_ring::FocusRingEasing;
 use super::primitives::PresentationColor;
-use crate::{Rect, TOAST_DEFAULT_DURATION_MS, ToastConfig};
+use crate::{PauseReason, Rect, TOAST_DEFAULT_DURATION_MS, ToastConfig, WindowClass};
 
 /// The fade's length. The dwell in [`ToastPresentationSpec::duration_ms`]
 /// ends first, then the text fades over this window.
@@ -34,6 +34,19 @@ pub const TOAST_LINE_HEIGHT_RATIO: f64 = 1.4;
 /// The text box's width as a fraction of the visible frame's width. The box is
 /// centred, so there is room for a long display name without clipping.
 pub const TOAST_WIDTH_RATIO: f64 = 0.4;
+
+/// Every literal the Toast can say (`.scratch/toast/spec.md` scenes 3–6). The
+/// copy lives here so the daemon never composes a sentence.
+pub const TOAST_TILING_ON: &str = "TILING ON";
+pub const TOAST_TILING_OFF: &str = "TILING OFF";
+pub const TOAST_TILING_PAUSED: &str = "TILING PAUSED";
+pub const TOAST_FLOATING: &str = "FLOATING";
+pub const TOAST_TILING: &str = "TILING";
+/// Decimal places for the ratio scene (`0.618`). Trailing zeros are trimmed
+/// afterwards, so `0.5` reads as `0.5` and not `0.500`.
+pub const TOAST_SHARE_DECIMALS: usize = 3;
+/// The reason line the pause scene puts under `TILING PAUSED`.
+pub const TOAST_REASON_STAGE_MANAGER: &str = "Stage Manager";
 
 /// One declarative Toast request: what it looks like and how long it stays.
 ///
@@ -171,9 +184,10 @@ impl ToastText {
         }
     }
 
-    /// The Space scene: `<ordinal> / <total>` in the Known Spaces order.
+    /// The Space scene: `<ordinal> / <total>` in the owner display's own
+    /// Space strip (GLOSSARY.md "Space Strip"), never a cross-display order.
     ///
-    /// `None` when there is only one known Space: a `1 / 1` hint is noise, and
+    /// `None` when the strip holds one Space: a `1 / 1` hint is noise, and
     /// the spec explicitly asks for no Toast in that case. An ordinal outside
     /// `1..=total` is not a fact the engine can state, so it draws nothing
     /// either.
@@ -182,12 +196,73 @@ impl ToastText {
             .then(|| Self::new(format!("{ordinal} / {total}")))
     }
 
+    /// The tiling switch scene: `TILING ON` / `TILING OFF`.
+    pub fn tiling(enabled: bool) -> Self {
+        Self::new(if enabled {
+            TOAST_TILING_ON
+        } else {
+            TOAST_TILING_OFF
+        })
+    }
+
+    /// The Stage Manager pause scene: `TILING PAUSED` with the reason below
+    /// it, so a user who never opened the setting still learns where the
+    /// pause comes from.
+    pub fn pause(reason: PauseReason) -> Self {
+        Self::with_secondary(TOAST_TILING_PAUSED, pause_reason_label(reason))
+    }
+
+    /// The window layer scene: `FLOATING` / `TILING`.
+    ///
+    /// `None` for [`WindowClass::Ignored`]: an ignored window never joined the
+    /// managed layers, so a layer name would describe a change that did not
+    /// happen.
+    pub fn window_layer(class: WindowClass) -> Option<Self> {
+        match class {
+            WindowClass::Floating => Some(Self::new(TOAST_FLOATING)),
+            WindowClass::Tiled => Some(Self::new(TOAST_TILING)),
+            WindowClass::Ignored => None,
+        }
+    }
+
+    /// The ratio scene: the focused window's current share of its split.
+    ///
+    /// Rounded to [`TOAST_SHARE_DECIMALS`] and stripped of trailing zeros, so
+    /// the preset cycle reads `0.5` → `0.618`. `None` for a value that is not
+    /// a real share: a hint cannot state a number the split does not have.
+    pub fn layout_share(share: f64) -> Option<Self> {
+        if !share.is_finite() || share <= 0.0 || share >= 1.0 {
+            return None;
+        }
+        let formatted = format!("{share:.TOAST_SHARE_DECIMALS$}");
+        let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
+        Some(Self::new(trimmed))
+    }
+
+    /// The display scene: the target display's name.
+    ///
+    /// `None` when the desktop has one display (the spec suppresses the hint
+    /// there: the name answers a question nobody asked) or when the display
+    /// reports no name to show.
+    pub fn display_name(name: &str, display_count: usize) -> Option<Self> {
+        let name = name.trim();
+        (display_count > 1 && !name.is_empty()).then(|| Self::new(name))
+    }
+
     /// The lines joined with a newline, the form one text layer renders.
     pub fn layer_string(&self) -> String {
         match &self.secondary {
             Some(secondary) => format!("{}\n{secondary}", self.primary),
             None => self.primary.clone(),
         }
+    }
+}
+
+/// The human label for a pause reason. The engine's `as_str` is the JSON
+/// identifier (`stageManager`); this is the copy a user reads.
+const fn pause_reason_label(reason: PauseReason) -> &'static str {
+    match reason {
+        PauseReason::StageManager => TOAST_REASON_STAGE_MANAGER,
     }
 }
 
@@ -252,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn the_space_scene_counts_the_known_spaces() {
+    fn the_space_scene_names_the_strip_position_and_length() {
         assert_eq!(
             ToastText::space(3, 4),
             Some(ToastText::new("3 / 4")),
@@ -272,5 +347,78 @@ mod tests {
         let text = ToastText::with_secondary("TILING PAUSED", "Stage Manager");
         assert_eq!(text.layer_string(), "TILING PAUSED\nStage Manager");
         assert_eq!(ToastText::new("FLOATING").layer_string(), "FLOATING");
+    }
+
+    #[test]
+    fn the_tiling_scene_reports_which_way_the_switch_went() {
+        assert_eq!(ToastText::tiling(true), ToastText::new(TOAST_TILING_ON));
+        assert_eq!(ToastText::tiling(false), ToastText::new(TOAST_TILING_OFF));
+    }
+
+    #[test]
+    fn the_pause_scene_pairs_the_headline_with_its_reason() {
+        let text = ToastText::pause(crate::PauseReason::StageManager);
+        assert_eq!(text.primary, TOAST_TILING_PAUSED);
+        assert_eq!(text.secondary.as_deref(), Some(TOAST_REASON_STAGE_MANAGER));
+    }
+
+    #[test]
+    fn the_layer_scene_names_the_layer_the_window_now_has() {
+        assert_eq!(
+            ToastText::window_layer(crate::WindowClass::Floating),
+            Some(ToastText::new(TOAST_FLOATING))
+        );
+        assert_eq!(
+            ToastText::window_layer(crate::WindowClass::Tiled),
+            Some(ToastText::new(TOAST_TILING))
+        );
+        assert_eq!(
+            ToastText::window_layer(crate::WindowClass::Ignored),
+            None,
+            "an ignored window never changed layer"
+        );
+    }
+
+    #[test]
+    fn the_ratio_scene_formats_the_share_without_trailing_zeros() {
+        assert_eq!(
+            ToastText::layout_share(0.618),
+            Some(ToastText::new("0.618")),
+            "the preset is the whole hint"
+        );
+        assert_eq!(ToastText::layout_share(0.5), Some(ToastText::new("0.5")));
+        assert_eq!(
+            ToastText::layout_share(1.0 / 3.0),
+            Some(ToastText::new("0.333")),
+            "a repeating preset rounds instead of printing its tail"
+        );
+        assert_eq!(ToastText::layout_share(0.2), Some(ToastText::new("0.2")));
+    }
+
+    #[test]
+    fn the_ratio_scene_refuses_a_value_no_split_can_have() {
+        assert_eq!(ToastText::layout_share(0.0), None);
+        assert_eq!(ToastText::layout_share(1.0), None);
+        assert_eq!(ToastText::layout_share(f64::NAN), None);
+        assert_eq!(ToastText::layout_share(-0.5), None);
+    }
+
+    #[test]
+    fn the_display_scene_is_silent_on_a_single_display_desktop() {
+        assert_eq!(
+            ToastText::display_name("Studio Display", 2),
+            Some(ToastText::new("Studio Display"))
+        );
+        assert_eq!(
+            ToastText::display_name("Studio Display", 1),
+            None,
+            "one display needs no name: there is nowhere else to land"
+        );
+        assert_eq!(ToastText::display_name("", 2), None, "no name, no hint");
+        assert_eq!(
+            ToastText::display_name("  Studio Display  ", 2),
+            Some(ToastText::new("Studio Display")),
+            "the system name is copied trimmed, never padded"
+        );
     }
 }

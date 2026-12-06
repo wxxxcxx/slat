@@ -1,8 +1,8 @@
 //! The Space-switch Toast's daemon-side judgement (`.scratch/toast/spec.md`).
 //!
 //! The platform draws; these tests lock when a Toast is owed: only after the
-//! engine really adopted a new Space, with the Known Spaces ordinal, and
-//! never while the Toast switch is off.
+//! engine really adopted a new Space, with the owner display's Space-strip
+//! position and length, and never while the Toast switch is off.
 
 use super::super::*;
 
@@ -42,13 +42,11 @@ fn land_space(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>) {
 }
 
 #[test]
-fn a_space_switch_landing_announces_the_ordinal_and_the_total() {
-    let (mut host, world, interaction) =
-        toast_host(vec![single_display_with_spaces(1, 4)], SpaceId(1));
-    // Four Known Spaces: the Space switch lands on the second.
-    for id in [2_u64, 3, 4] {
-        host.spaces.ensure_space(SpaceId(id));
-    }
+fn a_space_switch_landing_announces_the_strip_position_and_length() {
+    let (mut host, world, interaction) = toast_host(
+        vec![single_display_with_strip(&[1, 2, 4, 5], 1)],
+        SpaceId(1),
+    );
     land_space(&mut host);
     assert!(
         toasts(&interaction).is_empty(),
@@ -57,7 +55,7 @@ fn a_space_switch_landing_announces_the_ordinal_and_the_total() {
 
     {
         let mut world = world.borrow_mut();
-        world.displays = vec![single_display_with_spaces(2, 4)];
+        world.displays = vec![single_display_with_strip(&[1, 2, 4, 5], 2)];
         world.space = SpaceId(2);
     }
     land_space(&mut host);
@@ -68,7 +66,7 @@ fn a_space_switch_landing_announces_the_ordinal_and_the_total() {
     assert_eq!(
         shown[0].1,
         spool_domain::ToastText::new("2 / 4"),
-        "the text is the ordinal over the Known Spaces total"
+        "the text is the Space's position in its display's own strip"
     );
     assert_eq!(
         shown[0].2,
@@ -78,9 +76,96 @@ fn a_space_switch_landing_announces_the_ordinal_and_the_total() {
 }
 
 #[test]
+fn the_hint_counts_the_strip_not_the_engine_known_spaces() {
+    // Four Known Spaces but a two-Space strip: the second Space is `2 / 2`.
+    // The cross-display Known Spaces order is exactly what ticket 02 removed.
+    let (mut host, world, interaction) =
+        toast_host(vec![single_display_with_strip(&[1, 2], 1)], SpaceId(1));
+    for id in [3_u64, 4] {
+        host.spaces.ensure_space(SpaceId(id));
+    }
+    land_space(&mut host);
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_strip(&[1, 2], 2)];
+        world.space = SpaceId(2);
+    }
+    land_space(&mut host);
+
+    let shown = toasts(&interaction);
+    assert_eq!(shown.len(), 1, "one Toast per landing: {shown:?}");
+    assert_eq!(
+        shown[0].1,
+        spool_domain::ToastText::new("2 / 2"),
+        "the total is the strip's length, never the Known Spaces count"
+    );
+}
+
+#[test]
+fn a_one_space_strip_draws_nothing() {
+    // Four Known Spaces, but the owner display lists only the Space it shows:
+    // `1 / 1` is not a hint.
+    let (mut host, world, interaction) =
+        toast_host(vec![single_display_with_strip(&[1], 1)], SpaceId(1));
+    for id in [2_u64, 3, 4] {
+        host.spaces.ensure_space(SpaceId(id));
+    }
+    land_space(&mut host);
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_strip(&[2], 2)];
+        world.space = SpaceId(2);
+    }
+    land_space(&mut host);
+    assert!(
+        toasts(&interaction).is_empty(),
+        "a one-Space strip owes no Toast"
+    );
+}
+
+#[test]
+fn the_toast_lands_on_the_new_spaces_display_panel() {
+    let (mut host, world, interaction) =
+        toast_host(side_by_side_displays(SpaceId(7), SpaceId(8)), SpaceId(7));
+    land_space(&mut host);
+    // The reconcile pass adopts the Space the user is looking at; this test
+    // pins that adoption and asks the judgement where it draws.
+    {
+        let mut world = world.borrow_mut();
+        world.displays[1].spaces = Some(vec![
+            spool_domain::SpaceInfo {
+                id: SpaceId(8),
+                kind: spool_domain::SpaceType::UserDesktop,
+            },
+            spool_domain::SpaceInfo {
+                id: SpaceId(9),
+                kind: spool_domain::SpaceType::UserDesktop,
+            },
+        ]);
+        world.space = SpaceId(8);
+    }
+    host.spaces.switch_space(SpaceId(8));
+    host.present_space_toast_after_space_change();
+
+    let shown = toasts(&interaction);
+    assert_eq!(shown.len(), 1, "one Toast per landing: {shown:?}");
+    assert_eq!(shown[0].0, SpaceId(8));
+    assert_eq!(
+        shown[0].1,
+        spool_domain::ToastText::new("1 / 2"),
+        "the ordinal reads the right display's strip"
+    );
+    assert_eq!(
+        shown[0].2,
+        Rect::new(1000.0, 25.0, 1200.0, 850.0),
+        "the Toast is placed against the new Space's own display"
+    );
+}
+
+#[test]
 fn a_disabled_toast_switch_draws_nothing() {
     let (mut host, world, interaction) =
-        toast_host(vec![single_display_with_spaces(1, 2)], SpaceId(1));
+        toast_host(vec![single_display_with_strip(&[1, 2], 1)], SpaceId(1));
     host.spaces.update_layout_config(|config| {
         config.toast.enabled = false;
     });
@@ -88,7 +173,7 @@ fn a_disabled_toast_switch_draws_nothing() {
     land_space(&mut host);
     {
         let mut world = world.borrow_mut();
-        world.displays = vec![single_display_with_spaces(2, 2)];
+        world.displays = vec![single_display_with_strip(&[1, 2], 2)];
         world.space = SpaceId(2);
     }
     land_space(&mut host);
@@ -101,7 +186,7 @@ fn a_disabled_toast_switch_draws_nothing() {
 #[test]
 fn an_unadopted_space_switch_draws_nothing() {
     let (mut host, world, interaction) =
-        toast_host(vec![single_display_with_spaces(1, 2)], SpaceId(1));
+        toast_host(vec![single_display_with_strip(&[1, 2], 1)], SpaceId(1));
     host.spaces.ensure_space(SpaceId(2));
     land_space(&mut host);
 

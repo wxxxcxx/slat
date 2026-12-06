@@ -223,6 +223,13 @@ where
             }
         }
         self.sync_visible_spaces(true);
+        // A cross-display move names the display it landed on (spec scene 6).
+        // A same-display Space move answers a question the user did not ask,
+        // so it stays silent.
+        if target.display.id != source_display.id {
+            // The ids differ, so another display is present by definition.
+            self.announce_display_toast(&target.display, target.space, true);
+        }
         ContainerMoveOutcome::Moved
     }
 
