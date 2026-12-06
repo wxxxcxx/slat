@@ -45,7 +45,9 @@ pub use chain::{
 };
 pub use config::{
     BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP,
-    FOCUS_RING_DEFAULT_DURATION_MS, FocusRingConfig, FocusWrapping,
+    FOCUS_RING_DEFAULT_DURATION_MS, FOCUS_RING_DEFAULT_GLOW_OPACITY,
+    FOCUS_RING_DEFAULT_GLOW_RADIUS, FOCUS_RING_DEFAULT_OUTSET, FOCUS_RING_DEFAULT_PULSE_COUNT,
+    FOCUS_RING_DEFAULT_STROKE_WIDTH, FOCUS_RING_PULSE_COUNT_MAX, FocusRingConfig, FocusWrapping,
     LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig,
     LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
     SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
@@ -132,10 +134,10 @@ pub use ports::{
 pub use presentation::{
     BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BAND_VEIL_PLATEAU_TRANSITION,
     BackdropColor, BackdropOverlayPaint, BackdropPaint, BackdropPresentationSpec, BackdropState,
-    BackdropStateStyle, BackdropStyle, FOCUS_RING_ALPHA, FOCUS_RING_GLOW_OPACITY,
-    FOCUS_RING_GLOW_RADIUS, FOCUS_RING_MAX_CONCURRENT, FOCUS_RING_OUTSET, FOCUS_RING_STROKE_WIDTH,
+    BackdropStateStyle, BackdropStyle, FOCUS_RING_ALPHA, FOCUS_RING_MAX_CONCURRENT,
+    FOCUS_RING_PEAK_OPACITY, FOCUS_RING_PULSE_BAND_FRACTION, FOCUS_RING_PULSE_TROUGH_OPACITY,
     FRAME_ANIMATION_DEFAULT_HZ, FRAME_ANIMATION_DURATION, FRAME_ANIMATION_GUARD_MARGIN,
-    FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ, FocusRingEasing, FocusRingFade,
+    FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ, FocusRingAnimation, FocusRingEasing, FocusRingKeyframe,
     FocusRingPresentationSpec, FrameAnimationSpec, InteractionPresentationSpec,
     PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
     PresentationState, PresentationWindowLevel, REFRESH_RATE_SANITY_MAX_HZ,

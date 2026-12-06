@@ -19,9 +19,9 @@ pub use backdrop::{
     BackdropPaint, BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
 };
 pub use focus_ring::{
-    FOCUS_RING_ALPHA, FOCUS_RING_GLOW_OPACITY, FOCUS_RING_GLOW_RADIUS, FOCUS_RING_MAX_CONCURRENT,
-    FOCUS_RING_OUTSET, FOCUS_RING_STROKE_WIDTH, FocusRingEasing, FocusRingFade,
-    FocusRingPresentationSpec,
+    FOCUS_RING_ALPHA, FOCUS_RING_MAX_CONCURRENT, FOCUS_RING_PEAK_OPACITY,
+    FOCUS_RING_PULSE_BAND_FRACTION, FOCUS_RING_PULSE_TROUGH_OPACITY, FocusRingAnimation,
+    FocusRingEasing, FocusRingKeyframe, FocusRingPresentationSpec,
 };
 pub use frame_animation::{
     FRAME_ANIMATION_DEFAULT_HZ, FRAME_ANIMATION_DURATION, FRAME_ANIMATION_GUARD_MARGIN,

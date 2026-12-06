@@ -119,7 +119,7 @@ fn focus_ring_defaults_and_parses_its_three_fields() {
         default.focus_ring.color,
         BackdropColor::Semantic(PresentationColor::Accent)
     );
-    assert_eq!(default.focus_ring.duration_ms, 380);
+    assert_eq!(default.focus_ring.duration_ms, 900);
     assert_eq!(parse("").unwrap().focus_ring, default.focus_ring);
 
     let explicit = parse("focusRing = { enabled = false, color = \"#11223380\", durationMs = 0 }")
@@ -129,6 +129,8 @@ fn focus_ring_defaults_and_parses_its_three_fields() {
     assert_eq!(explicit.color, BackdropColor::Rgba(0x11, 0x22, 0x33, 0x80));
     assert_eq!(explicit.duration_ms, 0);
 
+    // A document from the previous build writes only these three fields; every
+    // appearance and rhythm value falls back to its default.
     let partial = parse("focusRing = { color = \"label\" }")
         .unwrap()
         .focus_ring;
@@ -137,8 +139,70 @@ fn focus_ring_defaults_and_parses_its_three_fields() {
         partial.color,
         BackdropColor::Semantic(PresentationColor::Label)
     );
-    assert_eq!(partial.duration_ms, 380);
+    assert_eq!(partial.duration_ms, 900);
     assert!(parse("focusRing.color = \"none\"").is_err());
+}
+
+#[test]
+fn focus_ring_parses_every_configurable_value() {
+    // The five appearance/rhythm values a document may omit.
+    let default = LayoutConfig::default().focus_ring;
+    assert_eq!(default.stroke_width, 3.0);
+    assert_eq!(default.outset, 3.0);
+    assert_eq!(default.glow_radius, 6.0);
+    assert_eq!(default.glow_opacity, 0.35);
+    assert_eq!(default.pulse_count, 2);
+    assert_eq!(
+        parse("focusRing = { pulseCount = 2 }").unwrap().focus_ring,
+        default
+    );
+
+    assert_eq!(
+        parse("focusRing = { durationMs = 380 }")
+            .unwrap()
+            .focus_ring
+            .duration_ms,
+        380
+    );
+    let explicit = parse(
+        "focusRing = { durationMs = 500, strokeWidth = 6.5, outset = 2.0, \
+         glowRadius = 4.0, glowOpacity = 1.0, pulseCount = 0 }",
+    )
+    .unwrap()
+    .focus_ring;
+    assert_eq!(explicit.duration_ms, 500);
+    assert_eq!(explicit.stroke_width, 6.5);
+    assert_eq!(explicit.outset, 2.0);
+    assert_eq!(explicit.glow_radius, 4.0);
+    assert_eq!(explicit.glow_opacity, 1.0);
+    assert_eq!(explicit.pulse_count, 0);
+    assert!(explicit.enabled);
+}
+
+#[test]
+fn focus_ring_refuses_out_of_range_numbers() {
+    for source in [
+        "focusRing = { strokeWidth = -1.0 }",
+        "focusRing = { outset = -1.0 }",
+        "focusRing = { glowRadius = -1.0 }",
+        "focusRing = { glowOpacity = 1.5 }",
+        "focusRing = { glowOpacity = -0.1 }",
+        "focusRing = { pulseCount = -1 }",
+        "focusRing = { pulseCount = 1.5 }",
+        "focusRing = { strokeWidth = \"thick\" }",
+        // 9 pulses would be 18 keyframes per ring, materialised on the AppKit
+        // main thread at every focus change; the cap is 8.
+        "focusRing = { pulseCount = 9 }",
+        "focusRing = { pulseCount = 1000000 }",
+    ] {
+        assert!(parse(source).is_err(), "accepted {source}");
+    }
+}
+
+#[test]
+fn focus_ring_accepts_a_pulse_count_at_the_cap() {
+    let config = parse("focusRing = { pulseCount = 8 }").unwrap().focus_ring;
+    assert_eq!(config.pulse_count, 8, "the cap itself is a legal value");
 }
 
 #[test]
