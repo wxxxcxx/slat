@@ -58,9 +58,9 @@ fn shutdown_reports_an_unreadable_restore_inventory_as_incomplete() {
 fn the_vanished_fact_clears_the_grace_period() {
     let (mut host, _world, _standins, _diagnostics) = control_host();
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    host.update_standin_control_hover(close_control_center());
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
     assert!(host.controls_are_pending_for(WindowId(1)));
 
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));

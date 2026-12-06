@@ -1,8 +1,6 @@
 use super::controls::MAX_CAPABILITY_READS_PER_RECONCILE;
 use super::*;
-use spool_domain::{
-    DirtyReason, ReadError, StandInControl, StandInControlAction, WindowControlState,
-};
+use spool_domain::{DirtyReason, ReadError, StandInControlAction, WindowControlState};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -24,21 +22,6 @@ where
             .is_some_and(|window| !presented_set.contains(&window))
         {
             self.hide_standin_controls();
-        }
-        if self
-            .controls
-            .menu
-            .as_ref()
-            .is_some_and(|menu| !presented_set.contains(&menu.window))
-        {
-            self.close_standin_control_menu();
-        }
-        if self
-            .controls
-            .menu_hover_since
-            .is_some_and(|(window, _)| !presented_set.contains(&window))
-        {
-            self.controls.menu_hover_since = None;
         }
         self.controls
             .capabilities
@@ -112,8 +95,8 @@ where
     }
 
     /// Read one window's control capabilities and apply the result: store them
-    /// and re-present the cluster and menu, or forget what was read when the
-    /// window is no longer readable.
+    /// and re-present the cluster, or forget what was read when the window is
+    /// no longer readable.
     fn read_standin_control_capabilities(&mut self, window: WindowId) {
         match self.desktop.control_capabilities(window) {
             Ok(Some(capabilities)) => {
@@ -132,19 +115,6 @@ where
                     self.clear_control_grace(window);
                 }
                 self.present_standin_controls(window);
-                if self.controls.menu_is_open_for(window) {
-                    // A control that vanished from the window must vanish
-                    // from an open menu too; a merely disabled one keeps
-                    // its greyed row.
-                    if capabilities
-                        .availability(StandInControl::Fullscreen)
-                        .available
-                    {
-                        self.present_standin_control_menu(window);
-                    } else {
-                        self.close_standin_control_menu();
-                    }
-                }
             }
             Ok(None) => {
                 // The window is no longer readable, so what was read for

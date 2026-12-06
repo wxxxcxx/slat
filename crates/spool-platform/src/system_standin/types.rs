@@ -27,8 +27,6 @@ pub struct StandInWindowAttributes {
     /// Button frames in stand-in-local top-left points, only for drawn
     /// buttons.
     pub button_frames: Vec<(StandInControl, Rect)>,
-    /// Whether this stand-in's Control Menu is on screen.
-    pub menu_open: bool,
 }
 
 /// Facts about the blur band, read from the live layer tree.

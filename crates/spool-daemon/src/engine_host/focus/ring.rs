@@ -85,6 +85,11 @@ where
     /// a readable presented surface, play one ring for it.
     pub(in crate::engine_host) fn on_focus_changed(&mut self, focused: Option<WindowId>) {
         let previous = self.focus_guard.note_focus_event(focused);
+        // The cluster's colour matrix follows focus: the stand-in that gains
+        // focus turns coloured, the one that loses it greys out (or hides when
+        // the pointer is elsewhere). Re-present every cover before the ring's
+        // early returns so a focus event that plays no ring still recolours.
+        self.refresh_standin_control_visibility();
         // Monocle follows the same trace and runs on the event, before the
         // reconcile: the handoff is the user's click landing, not a dirty-tick
         // afterthought. A repeated event names no new target, so it evaluates

@@ -560,7 +560,7 @@ fn disabling_the_feature_restores_the_plain_standin() {
     let (mut host, world, standins, _diagnostics) = host_with_control_standin(config);
 
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
     assert_eq!(
         world.borrow().control_capability_reads,

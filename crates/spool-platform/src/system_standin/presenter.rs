@@ -8,7 +8,6 @@ use super::types::{
 use crate::presentation;
 use crate::proxy::{ProxyRegistry, ProxyState, ProxyWindow, ProxyWindowSpec};
 use crate::standin_controls::StandInControlLayers;
-use crate::standin_menu::StandInMenuPanel;
 use crate::system_desktop::SystemDesktop;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
@@ -38,10 +37,6 @@ pub struct SystemStandInPresenter {
     /// Stand-in content (views, badge owner, control layers) for the proxies
     /// that are currently shown.
     pub(super) windows: BTreeMap<WindowId, StandInWindow>,
-    /// At most one Control Menu is open at a time, and it belongs to the
-    /// stand-in whose green control opened it.
-    pub(super) menu: Option<StandInMenuPanel>,
-    pub(super) menu_standin: Option<StandIn>,
     /// Which stand-ins the engine's frame timelines currently own and the
     /// rect each one is heading for (ADR-0046 as amended by Item #155). A
     /// `present` at an active target is the episode's own endpoint
@@ -65,8 +60,6 @@ impl SystemStandInPresenter {
             controls,
             proxies: ProxyRegistry::new(),
             windows: BTreeMap::new(),
-            menu: None,
-            menu_standin: None,
             frame_timeline_targets: FrameTimelineTargets::default(),
         })
     }
@@ -139,7 +132,6 @@ impl SystemStandInPresenter {
                 .as_ref()
                 .map(StandInControlLayers::button_frames)
                 .unwrap_or_default(),
-            menu_open: self.menu_standin == Some(stand_in) && self.menu_is_visible(),
             badge: StandInBadgeAttributes {
                 frame: Rect::new(
                     icon_frame.origin.x,
@@ -246,20 +238,8 @@ impl SystemStandInPresenter {
     /// final dismiss pass; runtime dismissal keeps its existing destroy
     /// semantics until ticket 07.
     pub fn retire_all(&mut self) {
-        self.hide_control_menu();
         self.windows.clear();
         self.proxies.retire_all();
-    }
-
-    pub(super) fn hide_control_menu(&mut self) {
-        if let Some(panel) = self.menu.as_mut() {
-            panel.hide();
-        }
-        self.menu_standin = None;
-    }
-
-    fn menu_is_visible(&self) -> bool {
-        self.menu.as_ref().is_some_and(|panel| panel.is_visible())
     }
 
     pub(super) fn app_kit_rect(&self, rect: Rect) -> Result<NSRect, String> {

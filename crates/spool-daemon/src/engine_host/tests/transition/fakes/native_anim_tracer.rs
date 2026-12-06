@@ -66,14 +66,6 @@ impl StandInPresenter for FlightRecordingStandIns {
         self.inner.present_controls(stand_in, controls);
     }
 
-    fn present_control_menu(
-        &mut self,
-        stand_in: StandIn,
-        menu: Option<StandInControlMenuPresentation>,
-    ) {
-        self.inner.present_control_menu(stand_in, menu);
-    }
-
     fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
         self.inner.register_snapshot(stand_in, target);
     }

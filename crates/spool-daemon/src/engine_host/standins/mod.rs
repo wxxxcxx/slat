@@ -1,4 +1,4 @@
-//! Stand-in presentation: the controls cluster (buttons + menu + press
+//! Stand-in presentation: the controls cluster (buttons + title band + press
 //! dispatch + capability reads) and the stand-in space reconciler. Folder
 //! split of the former `standin_controls.rs` / `standin_space.rs` modules.
 
@@ -8,8 +8,8 @@ mod control_grace;
 mod controls;
 mod controls_actions;
 mod controls_dispatch;
-mod controls_menu;
 mod controls_press;
+mod controls_visibility;
 mod floating;
 mod session_poll;
 mod space;

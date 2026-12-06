@@ -13,7 +13,7 @@ pub trait StandInPresenter {
     /// Maximize uses this to reveal the target before its frame write lands;
     /// the stand-in is dismissed by a later layout/reconcile pass.
     fn reveal_real(&mut self, _stand_in: StandIn) {}
-    /// Fade the stand-in control cluster in or out. The band stays resident.
+    /// Fade the stand-in control cluster and its title band in or out.
     fn set_controls_visible(&mut self, _stand_in: StandIn, _visible: bool) {}
     /// Replace what the cluster shows: which buttons exist, which are enabled,
     /// and which one the pointer is on.
@@ -21,14 +21,6 @@ pub trait StandInPresenter {
         &mut self,
         _stand_in: StandIn,
         _controls: crate::StandInControlsPresentation,
-    ) {
-    }
-    /// Show or close the Control Menu anchored to one stand-in's green
-    /// control. `None` closes it; at most one menu is open at a time.
-    fn present_control_menu(
-        &mut self,
-        _stand_in: StandIn,
-        _menu: Option<crate::StandInControlMenuPresentation>,
     ) {
     }
     fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}

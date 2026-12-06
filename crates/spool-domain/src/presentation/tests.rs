@@ -1,7 +1,8 @@
 use super::{
     BackdropColor, BackdropPresentationSpec, BackdropState, InteractionPresentationSpec,
     PresentationColor, PresentationWindowLevel, SLOT_DRAG_HANDLE_ENTER_DELAY,
-    SLOT_DRAG_HANDLE_EXIT_DELAY, SlotDragHandlePresentationSpec, StandInPresentationSpec,
+    SLOT_DRAG_HANDLE_EXIT_DELAY, SlotDragHandlePresentationSpec, StandInControlsPresentationSpec,
+    StandInPresentationSpec,
 };
 
 #[test]
@@ -389,6 +390,50 @@ fn the_landing_write_is_pixel_exact() {
 /// The budget counts platform writes, not windows: a whole-frame write is the
 /// `size → position → size` protocol, so one window can spend three of the
 /// two-write budget and the second window waits.
+#[test]
+fn standin_traffic_lights_match_the_system_geometry_and_colour_matrix() {
+    let spec = StandInControlsPresentationSpec::default();
+    assert_eq!(spec.button_diameter, 14.0, "system circles are 14pt");
+    assert_eq!(spec.button_gap, 9.0, "9pt between neighbouring circles");
+    assert_eq!(spec.leading_inset, 9.0, "first circle starts 9pt in");
+    assert_eq!(
+        spec.inactive_color,
+        PresentationColor::Rgba(240, 240, 240, 0x2E),
+        "the inactive light is a near-white 18% layer (measured 20%->16%)"
+    );
+
+    for control in crate::StandInControl::ALL {
+        assert_eq!(
+            spec.button_color(control, true, true, false),
+            spec.color(control),
+            "{control:?}: focused draws its own colour"
+        );
+        assert_eq!(
+            spec.button_color(control, false, true, false),
+            spec.inactive_color,
+            "{control:?}: a merely hovered stand-in greys all three"
+        );
+        assert_eq!(
+            spec.button_color(control, true, false, false),
+            spec.disabled_color,
+            "{control:?}: a disabled control stays grey even when focused"
+        );
+    }
+
+    let pressed = spec.button_color(crate::StandInControl::Close, true, true, true);
+    let (red, green, blue, alpha) = spec.close_color.rgba8();
+    let factor = spec.button_pressed_darken_factor;
+    assert_eq!(
+        pressed,
+        PresentationColor::Rgba(
+            (f64::from(red) * factor) as u8,
+            (f64::from(green) * factor) as u8,
+            (f64::from(blue) * factor) as u8,
+            alpha,
+        )
+    );
+}
+
 #[test]
 fn the_budget_counts_platform_writes() {
     assert_eq!(frame_write_operations(WriteAxes::PositionOnly), 1);

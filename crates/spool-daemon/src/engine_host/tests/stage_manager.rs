@@ -184,13 +184,17 @@ fn shutdown_while_stage_manager_is_paused_still_restores_once() {
 }
 
 #[test]
-fn stage_manager_pause_closes_the_menu() {
+fn stage_manager_pause_hides_the_cluster() {
     let (mut host, _world, standins, _diagnostics) = control_host();
-    open_control_menu(&mut host, &standins);
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), true))
+    );
 
     host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
 
-    assert_eq!(last_presented_menu(&standins), Some(None));
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
         Some((WindowId(1), false))

@@ -60,6 +60,7 @@ fn control_layers_attach_real_cgimage_contents_and_refresh_safely() {
         }],
         hovered: Some(StandInControl::Close),
         pressed: Some(StandInControl::Close),
+        focused: true,
     });
     layers.set_visible(true);
     assert!(layers.controls_visible());
@@ -107,6 +108,7 @@ fn control_layers_attach_only_to_their_dedicated_overlay_layers() {
         }],
         hovered: Some(StandInControl::Close),
         pressed: None,
+        focused: true,
     });
     layers.set_visible(true);
 
@@ -161,10 +163,11 @@ fn default_band() -> Size {
 fn veil_is_fully_opaque_across_the_control_cluster() {
     let spec = default_spec();
     let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, default_band());
-    // The plateau is the cluster hit envelope: 73 x 27 points, i.e. the
-    // three buttons plus their outer hit padding.
+    // The plateau is the cluster hit envelope: 73 x 33 points, i.e. the
+    // three 14pt buttons, their 9pt gaps, the 9pt leading inset and the 4pt
+    // hit padding.
     assert!((plateau_x * spec.band_width - 73.0).abs() < 1e-9);
-    assert!((plateau_y * spec.band_height - 27.0).abs() < 1e-9);
+    assert!((plateau_y * spec.band_height - 33.0).abs() < 1e-9);
 
     for (x, y) in [
         (0.0, 0.0),
@@ -307,11 +310,11 @@ fn a_clamped_band_keeps_the_plateau_over_the_cluster() {
 
     // A stand-in between the 84pt minimum and the 120pt design band gets a
     // clamped band whose ramp is stretched to its real width, so the
-    // plateau must still measure 73 x 27 points on screen.
+    // plateau must still measure 73 x 33 points on screen.
     let narrow = Size::new(84.0, 36.0);
     let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, narrow);
     assert!((plateau_x * narrow.width - 73.0).abs() < 1e-9);
-    assert!((plateau_y * narrow.height - 27.0).abs() < 1e-9);
+    assert!((plateau_y * narrow.height - 33.0).abs() < 1e-9);
     assert_eq!(
         veil_alpha(&spec, narrow, 69.0 / 84.0, 23.0 / 36.0, 1.0),
         1.0,

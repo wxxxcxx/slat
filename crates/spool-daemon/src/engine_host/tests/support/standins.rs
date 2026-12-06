@@ -38,7 +38,6 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) rects: Rc<RefCell<BTreeMap<WindowId, DomainRect>>>,
     pub(crate) control_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
     pub(crate) control_presentations: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
-    pub(crate) control_menus: Rc<RefCell<Vec<RecordedControlMenu>>>,
     /// Every `set_transition_resize_parking_suppressed` call, in order: the
     /// transition timeline arms it while windows animate and restores it when
     /// they finish (ticket 02).
@@ -49,8 +48,6 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) stand_in_timelines: Rc<RefCell<BTreeSet<StandIn>>>,
     pub(crate) stand_in_frames: Rc<RefCell<Vec<(StandIn, DomainRect)>>>,
 }
-
-pub(crate) type RecordedControlMenu = (WindowId, Option<StandInControlMenuPresentation>);
 
 /// Stand-in platform window numbers are derived from the engine window so a
 /// test can pin the stand-in's Space in the scripted desktop.
@@ -122,14 +119,6 @@ impl StandInPresenter for RecordingEngineStandIns {
         self.control_presentations
             .borrow_mut()
             .push((stand_in, controls));
-    }
-
-    fn present_control_menu(
-        &mut self,
-        stand_in: StandIn,
-        menu: Option<StandInControlMenuPresentation>,
-    ) {
-        self.control_menus.borrow_mut().push((stand_in, menu));
     }
 }
 

@@ -9,13 +9,8 @@ mod layout;
 mod tests;
 mod types;
 
-pub use layout::{
-    standin_control_band, standin_control_cluster, standin_control_menu_layout,
-    standin_control_plateau_size,
-};
+pub use layout::{standin_control_band, standin_control_cluster, standin_control_plateau_size};
 pub use types::{
     ControlAvailability, StandInControl, StandInControlAction, StandInControlCapabilities,
-    StandInControlClusterLayout, StandInControlMenuAction, StandInControlMenuItem,
-    StandInControlMenuLayout, StandInControlMenuPresentation, StandInControlMenuPresentationItem,
-    StandInControlState, StandInControlsPresentation,
+    StandInControlClusterLayout, StandInControlState, StandInControlsPresentation,
 };

@@ -197,9 +197,9 @@ pub(crate) fn control_diagnostic_count(diagnostics: &TestDiagnostics) -> usize {
 fn an_unconfirmed_action_clears_on_timeout_and_is_diagnosed() {
     let (mut host, _world, _standins, diagnostics) = control_host();
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    host.update_standin_control_hover(close_control_center());
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
     assert!(host.controls_are_pending_for(WindowId(1)));
 
     host.expire_standin_control_actions();

@@ -377,10 +377,10 @@ fn the_z_order_guard_refuses_a_click_covered_by_another_window() {
         ];
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert!(
         world.borrow().closed.is_empty(),
@@ -401,10 +401,10 @@ fn the_z_order_guard_never_waits_for_an_ax_snapshot() {
         world.fail_windows_until_snapshot_ensured = true;
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert_eq!(
         world.borrow().closed,
@@ -438,10 +438,10 @@ fn the_z_order_guard_ignores_spools_click_through_overlay() {
         ];
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert_eq!(world.borrow().closed, vec![WindowId(1)]);
 }
@@ -465,10 +465,10 @@ fn a_window_in_front_that_does_not_cover_the_pointer_never_masks() {
         ];
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert_eq!(
         world.borrow().closed,
@@ -494,10 +494,10 @@ fn a_lower_layer_window_listed_before_the_stand_in_does_not_mask() {
         ];
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert_eq!(
         world.borrow().closed,
@@ -523,10 +523,10 @@ fn a_window_behind_the_stand_in_does_not_mask_it() {
         ];
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert_eq!(
         world.borrow().closed,
@@ -553,10 +553,10 @@ fn a_higher_layer_window_masks_the_stand_in_whatever_the_enumeration_order() {
         ];
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert!(
         world.borrow().closed.is_empty(),
@@ -585,10 +585,10 @@ fn a_fully_transparent_window_does_not_mask_the_stand_in() {
         world.hit_test_order.insert(0, helper);
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert_eq!(world.borrow().closed, vec![WindowId(1)]);
 }
@@ -617,10 +617,10 @@ fn the_z_order_guard_refuses_a_click_covered_by_another_stand_in() {
         ];
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert!(
         world.borrow().closed.is_empty(),
@@ -644,10 +644,10 @@ fn an_own_process_window_that_is_not_a_stand_in_never_masks() {
         ];
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert_eq!(
         world.borrow().closed,
@@ -661,10 +661,10 @@ fn an_unreadable_window_order_fails_open_and_is_diagnosed_once() {
     let (mut host, world, _standins, diagnostics) = control_host();
     world.borrow_mut().fail_hit_test_order = true;
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
     assert_eq!(
         world.borrow().closed,
         vec![WindowId(1)],
@@ -688,9 +688,9 @@ fn an_unreadable_window_order_fails_open_and_is_diagnosed_once() {
     // The grace period of the first action ends before the next press, and the
     // same window is not diagnosed a second time.
     host.expire_standin_control_actions();
-    host.update_standin_control_hover(Point::new(10.0, 11.0));
-    assert!(host.begin_standin_control_press(Point::new(10.0, 11.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 11.0)));
+    host.update_standin_control_hover(close_control_center());
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
     assert_eq!(
         count(&diagnostics),
         1,
@@ -721,10 +721,10 @@ fn a_window_in_another_space_never_masks_the_stand_in() {
         ];
     }
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
 
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert_eq!(
         world.borrow().closed,

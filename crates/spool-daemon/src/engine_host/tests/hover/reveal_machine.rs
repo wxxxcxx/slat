@@ -13,9 +13,9 @@ fn the_reveal_starts_centred_on_the_standin_when_the_capture_size_is_known() {
         },
     );
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
-    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
-    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    host.update_standin_control_hover(close_control_center());
+    assert!(host.begin_standin_control_press(close_control_center()));
+    assert!(host.finish_standin_control_press(close_control_center()));
 
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)).copied(),
@@ -28,7 +28,7 @@ fn the_reveal_starts_centred_on_the_standin_when_the_capture_size_is_known() {
 fn losing_the_pointer_space_hides_a_visible_cluster() {
     let (mut host, world, standins, _diagnostics) = control_host();
     host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    host.update_standin_control_hover(close_control_center());
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
         Some((WindowId(1), true))
@@ -45,76 +45,7 @@ fn losing_the_pointer_space_hides_a_visible_cluster() {
         .borrow_mut()
         .spaces
         .insert(WindowId(1), vec![SpaceId(8)]);
-    host.update_standin_control_hover(Point::new(10.0, 10.0));
-    assert_eq!(
-        standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), false))
-    );
-}
-
-#[test]
-fn the_menu_waits_for_the_green_control_dwell() {
-    let (mut host, _world, standins, _diagnostics) = control_host();
-    host.controls
-        .set_menu_open_delay(std::time::Duration::from_secs(1));
-    host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(fullscreen_control_center());
-
-    host.update_standin_control_menu();
-
-    assert!(
-        last_presented_menu(&standins).is_none(),
-        "the loop boundary before the dwell elapses opens nothing"
-    );
-
-    host.controls.set_menu_open_delay(std::time::Duration::ZERO);
-    host.update_standin_control_menu();
-    let menu = last_presented_menu(&standins)
-        .flatten()
-        .expect("the dwell elapsed and the menu opened");
-    assert_eq!(menu.rect, fixture_menu_layout().rect);
-    assert_eq!(menu.items.len(), 1);
-    assert_eq!(menu.items[0].title, "进入全屏");
-    assert!(menu.items[0].enabled);
-    assert_eq!(
-        standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), true)),
-        "opening the menu keeps the cluster visible"
-    );
-}
-
-#[test]
-fn entering_the_menu_keeps_the_cluster_visible_and_leaving_the_union_closes_it() {
-    let (mut host, _world, standins, _diagnostics) = control_host();
-    open_control_menu(&mut host, &standins);
-
-    host.update_standin_control_hover(menu_item_center());
-
-    assert!(
-        last_presented_menu(&standins)
-            .flatten()
-            .expect("the menu stays open")
-            .items[0]
-            .hovered,
-        "the row under the pointer highlights"
-    );
-    assert_eq!(
-        standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), true)),
-        "moving into the menu never fades the cluster"
-    );
-
-    // Still inside the stand-in (not the menu) keeps both open as well.
-    host.update_standin_control_hover(Point::new(300.0, 200.0));
-    assert!(last_presented_menu(&standins).flatten().is_some());
-
-    host.update_standin_control_hover(Point::new(900.0, 700.0));
-
-    assert_eq!(
-        last_presented_menu(&standins),
-        Some(None),
-        "leaving the stand-in ∪ menu closes the menu"
-    );
+    host.update_standin_control_hover(close_control_center());
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
         Some((WindowId(1), false))

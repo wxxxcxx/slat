@@ -19,9 +19,8 @@ mod world;
 mod writer;
 
 pub(crate) use control_worlds::{
-    all_controls_enabled, control_host, fixture_menu_layout, fullscreen_control_center,
-    host_with_control_standin, last_presented_menu, menu_item_center, minimize_control_center,
-    open_control_menu, prepare_control_world,
+    all_controls_enabled, close_control_center, control_host, fullscreen_control_center,
+    host_with_control_standin, minimize_control_center, prepare_control_world,
 };
 pub(crate) use diagnostics::*;
 pub(crate) use display_worlds::{

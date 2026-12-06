@@ -60,9 +60,10 @@ pub struct StandInControlsPresentationSpec {
     /// #159). `0` shows the decoded capture pixel for pixel.
     pub blur_radius: f64,
     pub button_diameter: f64,
+    /// Gap between two adjacent button edges, not their centres: the system
+    /// lights are 12pt wide with 8pt between neighbours (20pt centre pitch).
     pub button_gap: f64,
     pub leading_inset: f64,
-    pub top_inset: f64,
     pub button_hit_padding: f64,
     /// How far a glyph is inset from its button edge, as a fraction of the
     /// button diameter.
@@ -89,28 +90,12 @@ pub struct StandInControlsPresentationSpec {
     pub minimum_standin_height: f64,
     pub hover_fade_in_seconds: f64,
     pub hover_fade_out_seconds: f64,
-    pub menu_open_delay_seconds: f64,
-    pub menu_width: f64,
-    pub menu_item_height: f64,
-    pub menu_offset: f64,
-    /// The Control Menu panel is a child borderless non-activating panel with
-    /// a frosted background, the same family as the blur band.
-    pub menu_material: PresentationMaterial,
-    pub menu_blending: PresentationBlending,
-    pub menu_effect_state: PresentationState,
-    pub menu_window_level: PresentationWindowLevel,
-    pub menu_collection_behavior: PresentationCollectionBehavior,
-    pub menu_corner_radius: f64,
-    pub menu_text_color: PresentationColor,
-    pub menu_text_inset: f64,
-    pub menu_font_size: f64,
-    /// Row tint under the pointer.
-    pub menu_highlight_color: PresentationColor,
-    /// Row tint while the row is held down.
-    pub menu_pressed_color: PresentationColor,
     pub close_color: PresentationColor,
     pub minimize_color: PresentationColor,
     pub fullscreen_color: PresentationColor,
+    /// The neutral grey a hovered, non-focused stand-in draws in place of all
+    /// three colours (the system's inactive-window lights).
+    pub inactive_color: PresentationColor,
     pub disabled_color: PresentationColor,
 }
 
@@ -123,7 +108,6 @@ impl Default for StandInControlsPresentationSpec {
             button_diameter: 14.0,
             button_gap: 9.0,
             leading_inset: 9.0,
-            top_inset: 9.0,
             button_hit_padding: 4.0,
             glyph_inset_fraction: 0.25,
             button_pressed_darken_factor: 0.85,
@@ -141,28 +125,15 @@ impl Default for StandInControlsPresentationSpec {
             minimum_standin_height: 36.0,
             hover_fade_in_seconds: 0.12,
             hover_fade_out_seconds: 0.18,
-            menu_open_delay_seconds: 0.32,
-            menu_width: 180.0,
-            menu_item_height: 24.0,
-            menu_offset: 4.0,
-            menu_material: PresentationMaterial::HudWindow,
-            menu_blending: PresentationBlending::WithinWindow,
-            menu_effect_state: PresentationState::Active,
-            menu_window_level: PresentationWindowLevel::Floating,
-            menu_collection_behavior: PresentationCollectionBehavior {
-                transient: true,
-                ignores_cycle: true,
-                can_join_all_spaces: false,
-            },
-            menu_corner_radius: 8.0,
-            menu_text_color: PresentationColor::White,
-            menu_text_inset: 10.0,
-            menu_font_size: 13.0,
-            menu_highlight_color: PresentationColor::Rgba(0xFF, 0xFF, 0xFF, 0x24),
-            menu_pressed_color: PresentationColor::Rgba(0xFF, 0xFF, 0xFF, 0x3A),
-            close_color: PresentationColor::Rgba(0xFF, 0x5F, 0x57, 0xFF),
-            minimize_color: PresentationColor::Rgba(0xFE, 0xBC, 0x2E, 0xFF),
-            fullscreen_color: PresentationColor::Rgba(0x28, 0xC8, 0x40, 0xFF),
+            close_color: PresentationColor::Rgba(0xF5, 0x50, 0x44, 0xFF),
+            minimize_color: PresentationColor::Rgba(0xFC, 0xB2, 0x00, 0xFF),
+            fullscreen_color: PresentationColor::Rgba(0x00, 0xBC, 0x00, 0xFF),
+            // The measured inactive light is a near-white translucent layer that
+            // varies from 20% to 16% alpha; this ticket approximates it with
+            // one 18% value (the vertical gradient and the 0.5pt top/bottom
+            // highlight are ticket 02). Over the opaque dark band it composites
+            // to roughly #4B4C54, between the measured #505259 and #474850.
+            inactive_color: PresentationColor::Rgba(240, 240, 240, 0x2E),
             disabled_color: PresentationColor::Rgba(140, 140, 143, 255),
         }
     }
@@ -184,5 +155,40 @@ impl StandInControlsPresentationSpec {
             StandInControl::Minimize => self.minimize_color,
             StandInControl::Fullscreen => self.fullscreen_color,
         }
+    }
+
+    /// The colour one button draws in the given state.
+    ///
+    /// Only a focused stand-in draws the system traffic-light colours; a
+    /// stand-in shown just because the pointer is over it draws the inactive
+    /// grey on all three buttons. A held button darkens whichever base it
+    /// would otherwise have, and a disabled control always draws the disabled
+    /// grey.
+    pub fn button_color(
+        &self,
+        control: StandInControl,
+        focused: bool,
+        enabled: bool,
+        pressed: bool,
+    ) -> PresentationColor {
+        if !enabled {
+            return self.disabled_color;
+        }
+        let base = if focused {
+            self.color(control)
+        } else {
+            self.inactive_color
+        };
+        if !pressed {
+            return base;
+        }
+        let (red, green, blue, alpha) = base.rgba8();
+        let factor = self.button_pressed_darken_factor;
+        PresentationColor::Rgba(
+            (f64::from(red) * factor) as u8,
+            (f64::from(green) * factor) as u8,
+            (f64::from(blue) * factor) as u8,
+            alpha,
+        )
     }
 }
