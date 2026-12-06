@@ -60,11 +60,27 @@ where
     /// remembered value would make `status` disagree with the system, which is
     /// exactly what focus truth exists to prevent.
     pub(crate) fn focused_window_id(&self) -> Option<WindowId> {
+        self.live_focused_window_id().ok().flatten()
+    }
+
+    /// One live read of which window the system reports focused, in the id form
+    /// both `status` and the commands need.
+    ///
+    /// The e2e fixtures answer as the system here: their fake desktop never
+    /// activates a window (`SPOOL_E2E_FOCUS_TREE` / `SPOOL_E2E_FLOATING_TREE`
+    /// disable desktop IO), so the fixture's own focus fact is the live fact
+    /// `status` reports. Production and release builds have no fixture answer
+    /// and always read the desktop.
+    pub(in crate::engine_host) fn live_focused_window_id(
+        &self,
+    ) -> Result<Option<WindowId>, spool_domain::ReadError> {
+        #[cfg(debug_assertions)]
+        if let Some(answer) = self.e2e_live_focus_answer() {
+            return Ok(answer);
+        }
         self.desktop
             .focused_window_now()
-            .ok()
-            .flatten()
-            .map(|window| window.id())
+            .map(|live| live.map(|window| window.id()))
     }
 
     /// The macOS focused window when it belongs to the current Known Space's
@@ -73,8 +89,7 @@ where
     /// the command instead of acting on a remembered window.
     pub(crate) fn system_focused_managed_window(&self) -> Option<WindowId> {
         let space = self.spaces.current_space()?;
-        let focused = self.desktop.focused_window_now().ok()??;
-        let window_id = focused.id();
+        let window_id = self.live_focused_window_id().ok()??;
         self.spaces
             .contains_window_in_space(space, window_id)
             .then_some(window_id)

@@ -93,6 +93,36 @@ fn the_liveness_poll_runs_once_per_interval() {
     );
 }
 
+/// Ticket 09: a fixture's fake windows exist only in the model, so the poll
+/// must not ask the real WindowServer about them — it would evict the whole
+/// fake tree between two RPCs.
+#[test]
+fn a_fixture_desktop_is_never_judged_by_the_window_server() {
+    let start = Instant::now();
+
+    // The control: the same dead window, no fixture answer, is evicted.
+    let (mut host, world, _diagnostics) = started_host();
+    host.last_liveness_poll = None;
+    mark_dead_while_snapshot_pending(&world, WindowId(1));
+    host.poll_window_liveness_if_due(start);
+    assert!(
+        !host.spaces.managed_window_ids().contains(&WindowId(1)),
+        "without a fixture the poll judges the window as gone"
+    );
+
+    // With the fixture answer the fake desktop owns the window, so the poll
+    // never runs and the seeded tree survives the interval.
+    let (mut host, world, _diagnostics) = started_host();
+    host.last_liveness_poll = None;
+    mark_dead_while_snapshot_pending(&world, WindowId(1));
+    host.install_e2e_focus_answer_for_test(Some(WindowId(1)));
+    host.poll_window_liveness_if_due(start);
+    assert!(
+        host.spaces.managed_window_ids().contains(&WindowId(1)),
+        "the fixture's windows are the engine's, not the WindowServer's"
+    );
+}
+
 /// The same cadence, judged on the poll's own clock instead of wall-clock
 /// ticks: `now` is the caller's, so the exact boundary is provable without a
 /// sleep.

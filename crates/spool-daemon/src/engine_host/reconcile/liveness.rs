@@ -42,6 +42,13 @@ where
         if !due {
             return;
         }
+        // A fixture's fake windows are nowhere on the real WindowServer, so
+        // this read would evict the fixture's entire tree mid-case. The e2e
+        // rig seeds the answer before the first tick; both builds gate it.
+        #[cfg(debug_assertions)]
+        if self.e2e_fake_desktop() {
+            return;
+        }
         self.last_liveness_poll = Some(now);
         let managed = self.spaces.managed_window_ids();
         if managed.is_empty() {

@@ -36,7 +36,6 @@ pub(crate) fn e2e_focus_tree() -> bool {
         false
     }
 }
-
 pub(crate) fn e2e_floating_tree() -> bool {
     #[cfg(debug_assertions)]
     {

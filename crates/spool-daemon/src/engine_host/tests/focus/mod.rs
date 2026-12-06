@@ -1,4 +1,5 @@
 mod background_focus_adoption;
+mod e2e_live_focus;
 mod focus_adoption;
 mod focus_command_surfaces;
 mod focus_retries;

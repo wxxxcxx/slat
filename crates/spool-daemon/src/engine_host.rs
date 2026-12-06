@@ -242,6 +242,12 @@ where
     /// `LayoutGeometryEcho`.
     echo_ledger: EchoLedger,
     appeared_write_confirmations: BTreeMap<WindowId, AppearedWriteConfirmation>,
+    /// The e2e fake desktop's answer to "which window holds the system focus",
+    /// once a fixture provides one. `Some(None)` is the fixture reporting no
+    /// focused window; `None` reads the real system, which is every build that
+    /// has no fixture (the field does not exist at all in release).
+    #[cfg(debug_assertions)]
+    e2e_live_focused_window: Option<Option<WindowId>>,
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,

@@ -104,6 +104,8 @@ where
             echo_ledger: EchoLedger::new(),
             appeared_write_confirmations: BTreeMap::new(),
             #[cfg(debug_assertions)]
+            e2e_live_focused_window: None,
+            #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,
             restore_runner: None,
