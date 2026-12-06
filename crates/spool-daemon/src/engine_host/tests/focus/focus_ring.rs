@@ -205,7 +205,6 @@ fn a_space_switch_landing_replays_the_judgement_against_live_focus() {
     // The system moved focus while no `FocusChanged` arrived: the landing
     // replay judges the live read against the trace the daemon already had.
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     host.replay_focus_ring_after_space_change();
 

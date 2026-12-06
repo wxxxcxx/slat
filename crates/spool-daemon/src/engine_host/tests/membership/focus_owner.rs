@@ -50,9 +50,12 @@ fn membership_change_adopts_system_focus_that_already_moved_to_a_new_window() {
         world.spaces.insert(WindowId(3), vec![SpaceId(7)]);
         world.spaces.insert(WindowId(4), vec![SpaceId(7)]);
         // Insertion order would focus the last discovery (4); the system
-        // focus fact already names the first of the two new windows.
+        // focus event already names the first of the two new windows, and that
+        // event is the only focus the engine has.
         world.focused_window = Some(WindowId(3));
+        world.focused_now = Some(WindowId(3));
     }
+    host.note_focus_event(Some(WindowId(3)));
 
     host.sync_visible_spaces(true);
 

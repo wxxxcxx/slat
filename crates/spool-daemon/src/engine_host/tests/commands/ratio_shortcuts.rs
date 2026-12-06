@@ -12,9 +12,12 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
     let store = crate::profile_store::SlotProfileStore::at(&path);
     let scenario = scripted_scenario(&[1, 2, 3]);
     let writer = scenario.writer.clone();
-    let _desktop = scenario.desktop.clone();
+    let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_store(scenario, store.clone());
     host.start();
+    // The system focus starts on the last window; `First` then moves it.
+    scripted_focus(&desktop, Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
     assert_eq!(
         host.execute(EngineCommand::Focus {
             command: FocusCommand::First,

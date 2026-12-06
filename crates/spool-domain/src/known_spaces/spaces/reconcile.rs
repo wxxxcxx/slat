@@ -167,9 +167,25 @@ impl KnownSpaces {
             .collect::<BTreeMap<_, _>>();
         let mut ordered = live_windows.iter().collect::<Vec<_>>();
         ordered.sort_by_key(|live| arrival_order.get(&live.id()).copied().unwrap_or(usize::MAX));
+        // Same-round discoveries keep first-seen order: each newly inserted
+        // window becomes the anchor for the next one, exactly as the old
+        // derived Focus Owner did when it moved to the last insertion. The
+        // focus the caller passed anchors the batch; it is not the engine's
+        // focus and is never written back.
+        let mut anchor = focus;
         ordered
             .into_iter()
-            .map(|live| self.reconcile_live_window_outcome(live, focus))
+            .map(|live| {
+                let outcome = self.reconcile_live_window_outcome(live, anchor);
+                let inserted = outcome.class == Some(WindowClass::Tiled)
+                    && self
+                        .current_state()
+                        .is_some_and(|state| state.window_chain.contains(live.id()));
+                if inserted {
+                    anchor = FocusOwner::Tiling(live.id());
+                }
+                outcome
+            })
             .collect()
     }
 

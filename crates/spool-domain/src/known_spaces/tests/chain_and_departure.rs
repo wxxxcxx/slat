@@ -31,7 +31,7 @@ fn new_windows_insert_after_focus_and_batch_order_is_stable() {
     spaces.reconcile_live_windows(&[live(3, true), live(4, true)], Rect::default(), focus);
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(1), WindowId(4), WindowId(3), WindowId(2),]
+        vec![WindowId(1), WindowId(3), WindowId(4), WindowId(2),]
     );
 }
 

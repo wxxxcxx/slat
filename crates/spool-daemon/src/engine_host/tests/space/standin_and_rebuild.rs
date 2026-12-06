@@ -39,7 +39,8 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
 
-    // First entry: after the target focus (3), i.e. index 1.
+    // First entry: the focus event names the source Space's window, so the
+    // target Space owns no focus and the move appends at its tail.
     assert_eq!(
         host.move_focused_container_to_display(
             spool_domain::DisplayTarget::Direction(FocusDirection::Right),
@@ -52,7 +53,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(3), WindowId(1), WindowId(4), WindowId(5)]
+        vec![WindowId(3), WindowId(4), WindowId(5), WindowId(1)]
     );
 
     // Move back left, which records departure slot 1 in Space 8. The moving

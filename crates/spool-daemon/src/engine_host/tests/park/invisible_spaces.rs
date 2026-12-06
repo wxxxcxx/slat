@@ -67,9 +67,11 @@ fn membership_change_after_a_window_vanishes_adopts_the_system_focus() {
         world.windows.retain(|live| live.id() != WindowId(1));
         world.spaces.remove(&WindowId(1));
         // The chain replacement would pick window 2; the system focus landed
-        // on window 3.
+        // on window 3, and its event is the only focus the engine keeps.
         world.focused_window = Some(WindowId(3));
+        world.focused_now = Some(WindowId(3));
     }
+    host.note_focus_event(Some(WindowId(3)));
 
     host.sync_visible_spaces(true);
 

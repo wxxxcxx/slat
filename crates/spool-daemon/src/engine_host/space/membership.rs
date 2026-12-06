@@ -67,7 +67,7 @@ where
         );
         let focus = self
             .spaces
-            .focus_owner_in_space(current_space, self.focus_event());
+            .focus_in_space(current_space, self.focus_event());
         let reconciled = self.facts.reconcile_live_windows(
             &mut self.spaces,
             &current_windows,

@@ -383,6 +383,9 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
         point: target_center,
     });
 
+    // The commit activates the dragged window; the system reports it.
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let view = current_view(&host.spaces);
     assert_eq!(
         view.window_chain().window_ids(),

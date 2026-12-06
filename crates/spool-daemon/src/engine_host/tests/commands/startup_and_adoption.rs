@@ -83,7 +83,7 @@ fn scripted_desktop_orders_same_round_discoveries_and_focuses_the_last_new_windo
 }
 
 #[test]
-fn scripted_desktop_inserts_new_windows_after_focus_and_moves_focus_to_each_new_window() {
+fn scripted_desktop_appends_new_windows_and_the_system_moves_focus_to_each_one() {
     let scenario = scripted_scenario(&[1]);
     let desktop = scenario.desktop.clone();
     let mut host =
@@ -123,7 +123,8 @@ fn scripted_desktop_inserts_new_windows_after_focus_and_moves_focus_to_each_new_
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert_eq!(
         payload_window_ids(&host, "1"),
-        vec![WindowId(1), WindowId(3), WindowId(2)]
+        vec![WindowId(1), WindowId(2), WindowId(3)],
+        "a new window appends: the focus event names another Space's window or none"
     );
     scripted_focus(&desktop, Some(WindowId(3)));
     assert_eq!(host.focused_window_id(), Some(WindowId(3)));
