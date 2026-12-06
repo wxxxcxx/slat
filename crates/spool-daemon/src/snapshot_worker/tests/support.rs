@@ -92,6 +92,7 @@ pub(super) fn screenshot() -> WindowScreenshot {
         data: vec![1, 2, 3],
         pixel_width: 800,
         pixel_height: 400,
+        blur_radius: 0,
     }
 }
 

@@ -11,13 +11,21 @@
 //! O(width * height) per axis regardless of the radius, and need no Apple
 //! imaging framework: everything below is arithmetic on `[u8]`. A future swap to
 //! `CIGaussianBlur` would be an internal replacement of [`blur_image`].
+//!
+//! The capture's bitmap side (decode, blur, pixel budget) is the child module
+//! [`image`]; the kernel and its guards stay here.
+//!
+//! The pass runs **on the capture thread**, not on the engine loop (Item
+//! #162): a 2286x2050 debug blur costs hundreds of milliseconds, which on the
+//! reconcile thread stalled every RPC until clients timed out. The pass is
+//! bounded by [`MAX_BLUR_PIXELS`] so a bigger capture downscales first.
 
-use objc2_core_foundation::{CFData, CFRetained, CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{
-    CGBitmapContextCreate, CGBitmapContextCreateImage, CGBitmapContextGetData, CGColorSpace,
-    CGContext, CGImage, CGImageAlphaInfo,
-};
-use objc2_image_io::CGImageSource;
+#[cfg(test)]
+mod fixtures;
+mod image;
+mod kernel;
+
+pub(crate) use image::{blur_image, decode_png};
 
 /// Channels per pixel in the RGBA buffer (`PremultipliedLast`).
 const CHANNELS: usize = 4;
@@ -25,6 +33,19 @@ const CHANNELS: usize = 4;
 /// Box passes per blur. Three passes turn one box into a piecewise quadratic
 /// kernel, which is the accepted cheap approximation of a Gaussian.
 const BLUR_PASSES: usize = 3;
+
+/// Most pixels one blur touches. A capture inside this budget blurs at its own
+/// size; a larger one is downscaled to it first and scaled back afterwards, so
+/// the cost of any single stand-in picture stays bounded instead of following
+/// the owner's window size (Item #162).
+///
+/// Chosen from measurement, not from the ticket's round example: this kernel
+/// costs about 0.25us per pixel in a debug build, so 1.5M pixels is roughly
+/// 380ms — the ticket's own worst-case bound — while a 1000x700 capture
+/// (700k pixels, the ticket's regression size) still blurs at full resolution.
+/// A 2286x2050 capture (the owner's 1143x1025pt window at 2x) downscales to
+/// 1293x1160, which a radius-12 blur cannot distinguish from the full one.
+const MAX_BLUR_PIXELS: usize = 1_500_000;
 
 /// One blur request's radius in pixels, from the configured radius in points
 /// and the backing scale the capture was taken at.
@@ -42,208 +63,13 @@ pub(crate) fn blur_radius_pixels(radius_points: f64, pixel_width: u32, point_wid
     (radius_points * scale).round().max(0.0) as usize
 }
 
-/// Blur the whole RGBA bitmap in place: three box passes along each axis.
-///
-/// `radius = 0` returns without touching a byte, which is the documented
-/// "blur off" contract (the picture must be the decoded capture, pixel for
-/// pixel). Edges clamp (the sample outside the bitmap repeats the nearest
-/// inside pixel) so a uniform field stays uniform and no border darkening
-/// appears. All four channels blur together: the buffer is premultiplied, so
-/// blurring the alpha and the premultiplied colour channels with the same
-/// kernel is what keeps a transparent edge from bleeding pure colour.
-pub(crate) fn gaussian_like_blur(rgba: &mut [u8], width: usize, height: usize, radius: usize) {
-    if radius == 0 || width == 0 || height == 0 {
-        return;
-    }
-    if rgba.len() < width * height * CHANNELS {
-        return;
-    }
-    let mut scratch = rgba.to_vec();
-    for _ in 0..BLUR_PASSES {
-        // Horizontal: one line per pixel row, four bytes per sample.
-        box_blur_axis(
-            &scratch,
-            rgba,
-            height,
-            width * CHANNELS,
-            CHANNELS,
-            width,
-            radius,
-        );
-        // Vertical: one line per pixel column, one row stride per sample.
-        box_blur_axis(
-            rgba,
-            &mut scratch,
-            width,
-            CHANNELS,
-            width * CHANNELS,
-            height,
-            radius,
-        );
-        rgba.copy_from_slice(&scratch);
-    }
-}
-
-/// One box pass over every line of one axis.
-///
-/// `lines` lines of `line_length` samples each; a line starts `line_span` bytes
-/// after the previous one and its samples are `sample_stride` bytes apart. The
-/// window sum is maintained incrementally, so the cost does not grow with the
-/// radius.
-fn box_blur_axis(
-    src: &[u8],
-    dst: &mut [u8],
-    lines: usize,
-    line_span: usize,
-    sample_stride: usize,
-    line_length: usize,
-    radius: usize,
-) {
-    if line_length == 0 {
-        return;
-    }
-    let window = (radius * 2 + 1) as u32;
-    let last = line_length - 1;
-    for line in 0..lines {
-        let base = line * line_span;
-        let mut sum = [0u32; CHANNELS];
-        // Window at x = 0: the samples `1..=radius` once, the clamped first
-        // sample `radius + 1` times (the negative half of the window).
-        for offset in 0..=radius {
-            add_sample(src, base + offset.min(last) * sample_stride, &mut sum);
-        }
-        for _ in 0..radius {
-            add_sample(src, base, &mut sum);
-        }
-        for x in 0..line_length {
-            for (channel, value) in sum.iter().enumerate() {
-                dst[base + x * sample_stride + channel] = ((value + window / 2) / window) as u8;
-            }
-            if x + 1 == line_length {
-                continue;
-            }
-            // The window slides one sample right: one sample leaves on the
-            // left (clamped at the first sample) and one enters on the right
-            // (clamped at the last).
-            remove_sample(
-                src,
-                base + x.saturating_sub(radius) * sample_stride,
-                &mut sum,
-            );
-            add_sample(
-                src,
-                base + (x + 1 + radius).min(last) * sample_stride,
-                &mut sum,
-            );
-        }
-    }
-}
-
-fn add_sample(src: &[u8], offset: usize, sum: &mut [u32; CHANNELS]) {
-    for (channel, value) in sum.iter_mut().enumerate() {
-        *value += u32::from(src[offset + channel]);
-    }
-}
-
-fn remove_sample(src: &[u8], offset: usize, sum: &mut [u32; CHANNELS]) {
-    for (channel, value) in sum.iter_mut().enumerate() {
-        *value -= u32::from(src[offset + channel]);
-    }
-}
-
-/// Decode the capture bytes into a `CGImage`. One decode feeds both the
-/// picture and the band's crop.
-pub(crate) fn decode_png(data: &[u8]) -> Option<CFRetained<CGImage>> {
-    let data = unsafe { CFData::new(None, data.as_ptr(), data.len() as isize) }?;
-    let source = unsafe { CGImageSource::with_data(&data, None) }?;
-    unsafe { source.image_at_index(0, None) }
-}
-
-/// The blurred copy of `image`, or `None` when the image cannot be decoded into
-/// an RGBA bitmap.
-///
-/// The bitmap is drawn into a device-RGB `PremultipliedLast` context at the
-/// image's own pixel size, blurred in place, and handed back as a new image.
-pub(crate) fn blur_image(image: &CGImage, radius: usize) -> Option<CFRetained<CGImage>> {
-    if radius == 0 {
-        return None;
-    }
-    let width = CGImage::width(Some(image));
-    let height = CGImage::height(Some(image));
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let space = CGColorSpace::new_device_rgb()?;
-    let context = unsafe {
-        CGBitmapContextCreate(
-            std::ptr::null_mut(),
-            width,
-            height,
-            8,
-            width * CHANNELS,
-            Some(&space),
-            CGImageAlphaInfo::PremultipliedLast.0,
-        )
-    }?;
-    CGContext::draw_image(
-        Some(&context),
-        CGRect::new(
-            CGPoint::new(0.0, 0.0),
-            CGSize::new(
-                width as objc2_core_foundation::CGFloat,
-                height as objc2_core_foundation::CGFloat,
-            ),
-        ),
-        Some(image),
-    );
-    let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
-    if data.is_null() {
-        return None;
-    }
-    let pixels = unsafe { std::slice::from_raw_parts_mut(data, width * height * CHANNELS) };
-    gaussian_like_blur(pixels, width, height, radius);
-    CGBitmapContextCreateImage(Some(&context))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{blur_image, blur_radius_pixels, decode_png, gaussian_like_blur};
-    use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
-    use objc2_core_graphics::{
-        CGBitmapContextCreate, CGBitmapContextCreateImage, CGBitmapContextGetData, CGColorSpace,
-        CGImage, CGImageAlphaInfo,
-    };
-
-    fn step_edge(width: usize, height: usize) -> Vec<u8> {
-        let mut rgba = vec![0u8; width * height * 4];
-        for y in 0..height {
-            for x in 0..width {
-                let value = if x < width / 2 { 0 } else { 255 };
-                let offset = (y * width + x) * 4;
-                rgba[offset] = value;
-                rgba[offset + 1] = value;
-                rgba[offset + 2] = value;
-                rgba[offset + 3] = 255;
-            }
-        }
-        rgba
-    }
-
-    /// Largest brightness step between neighbouring pixels of the middle row:
-    /// the sharper the edge, the larger this is. (Total variation is invariant
-    /// under a monotone blur — it stays 255 for any step edge — so the metric
-    /// has to be the *steepest* step, not their sum.)
-    fn edge_sharpness(rgba: &[u8], width: usize, height: usize) -> u32 {
-        let row = height / 2;
-        let mut steepest = 0;
-        let mut previous = u32::from(rgba[(row * width) * 4]);
-        for x in 1..width {
-            let value = u32::from(rgba[(row * width + x) * 4]);
-            steepest = steepest.max(previous.abs_diff(value));
-            previous = value;
-        }
-        steepest
-    }
+    use super::fixtures::{bitmap, edge_sharpness, pixels, png_bytes, step_edge};
+    use super::image::{blur_bitmap_size, blur_image, blur_radius_at_scale, decode_png};
+    use super::kernel::gaussian_like_blur;
+    use super::{MAX_BLUR_PIXELS, blur_radius_pixels};
+    use objc2_core_graphics::CGImage;
 
     #[test]
     fn radius_zero_is_the_identity() {
@@ -329,6 +155,51 @@ mod tests {
         );
     }
 
+    /// Item #162 regression guard: a debug-build blur of a 1000x700 capture
+    /// stays under the 400ms budget the ticket measured against. Release is an
+    /// order of magnitude faster; the bound exists so a refactor that puts the
+    /// pass back on the engine loop cannot look acceptable here.
+    #[test]
+    fn a_debug_blur_of_a_thousand_by_seven_hundred_stays_inside_the_budget() {
+        let width = 1000;
+        let height = 700;
+        let mut rgba = step_edge(width, height);
+        let started = std::time::Instant::now();
+        gaussian_like_blur(&mut rgba, width, height, 12);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_millis(400),
+            "a 1000x700 debug blur took {elapsed:?}, over the 400ms budget"
+        );
+    }
+
+    #[test]
+    fn a_capture_past_the_pixel_budget_blurs_a_smaller_bitmap() {
+        // 2286x2050 is the owner's stand-in: 4.7M pixels, past the budget.
+        let (width, height) = blur_bitmap_size(2286, 2050);
+        assert!(
+            width * height <= MAX_BLUR_PIXELS,
+            "the blur bitmap must stay inside the budget: {width}x{height}"
+        );
+        // The aspect ratio survives the downscale, so a circle stays a circle.
+        let ratio = width as f64 / height as f64;
+        assert!(
+            (ratio - 2286.0 / 2050.0).abs() < 0.01,
+            "the budget downscale must keep the aspect ratio: {ratio}"
+        );
+        // Inside the budget the bitmap is the capture itself.
+        assert_eq!(blur_bitmap_size(1000, 700), (1000, 700));
+        assert_eq!(blur_bitmap_size(1200, 1200), (1200, 1200));
+    }
+
+    #[test]
+    fn a_downscaled_blur_keeps_a_visible_radius() {
+        assert_eq!(blur_radius_at_scale(12, 1143, 2286), 6);
+        // Never zero: a rounded-away radius would show the capture sharp.
+        assert_eq!(blur_radius_at_scale(1, 1143, 2286), 1);
+        assert_eq!(blur_radius_at_scale(12, 2286, 2286), 12);
+    }
+
     #[test]
     fn blur_radius_scales_with_the_backing_scale() {
         assert_eq!(blur_radius_pixels(6.0, 2000, 1000.0), 12);
@@ -340,56 +211,6 @@ mod tests {
             "no negative radius"
         );
         assert_eq!(blur_radius_pixels(6.0, 2000, 0.0), 0, "no point width yet");
-    }
-
-    fn bitmap(width: usize, height: usize, rgba: &[u8]) -> CFRetained<CGImage> {
-        let space = CGColorSpace::new_device_rgb().unwrap();
-        let context = unsafe {
-            CGBitmapContextCreate(
-                std::ptr::null_mut(),
-                width,
-                height,
-                8,
-                width * 4,
-                Some(&space),
-                CGImageAlphaInfo::PremultipliedLast.0,
-            )
-        }
-        .unwrap();
-        let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
-        assert!(!data.is_null());
-        unsafe { std::slice::from_raw_parts_mut(data, width * height * 4) }.copy_from_slice(rgba);
-        CGBitmapContextCreateImage(Some(&context)).unwrap()
-    }
-
-    fn pixels(image: &CGImage) -> Vec<u8> {
-        let width = CGImage::width(Some(image));
-        let height = CGImage::height(Some(image));
-        let space = CGColorSpace::new_device_rgb().unwrap();
-        let context = unsafe {
-            CGBitmapContextCreate(
-                std::ptr::null_mut(),
-                width,
-                height,
-                8,
-                width * 4,
-                Some(&space),
-                CGImageAlphaInfo::PremultipliedLast.0,
-            )
-        }
-        .unwrap();
-        objc2_core_graphics::CGContext::draw_image(
-            Some(&context),
-            CGRect::new(
-                CGPoint::new(0.0, 0.0),
-                CGSize::new(width as f64, height as f64),
-            ),
-            Some(image),
-        );
-        let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
-        assert!(!data.is_null());
-        let length = width * height * 4;
-        unsafe { std::slice::from_raw_parts(data, length) }.to_vec()
     }
 
     #[test]
@@ -413,6 +234,39 @@ mod tests {
         );
     }
 
+    /// Item #162's worst case: the owner's 1143x1025pt window at 2x. The pixel
+    /// budget keeps the pass bounded, and the returned image keeps the
+    /// capture's own pixel size so the picture layer does not change size.
+    #[test]
+    fn blur_image_bounds_a_capture_past_the_pixel_budget() {
+        use std::time::{Duration, Instant};
+        let width = 2286;
+        let height = 2050;
+        let rgba = step_edge(width, height);
+        let source = bitmap(width, height, &rgba);
+        let started = Instant::now();
+        let blurred = blur_image(&source, 12).unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(1200),
+            "a budgeted blur took {elapsed:?}, over its 1200ms bound"
+        );
+        assert_eq!(
+            (
+                CGImage::width(Some(&blurred)),
+                CGImage::height(Some(&blurred))
+            ),
+            (width, height),
+            "the picture keeps the capture's pixel size"
+        );
+        let before = edge_sharpness(&rgba, width, height);
+        let after = pixels(&blurred);
+        assert!(
+            edge_sharpness(&after, width, height) < before,
+            "the budgeted path still softens the edge"
+        );
+    }
+
     #[test]
     fn decode_png_answers_the_capture_dimensions() {
         // The camera capture path hands PNG bytes to the presenter, so the
@@ -425,18 +279,5 @@ mod tests {
         let decoded = decode_png(&png).unwrap();
         assert_eq!(CGImage::width(Some(&decoded)), width);
         assert_eq!(CGImage::height(Some(&decoded)), height);
-    }
-
-    fn png_bytes(image: &CGImage) -> Vec<u8> {
-        use objc2_core_foundation::{CFMutableData, CFString};
-        use objc2_image_io::CGImageDestination;
-        let png = CFMutableData::new(None, 0).unwrap();
-        let destination = unsafe {
-            CGImageDestination::with_data(&png, &CFString::from_static_str("public.png"), 1, None)
-        }
-        .unwrap();
-        unsafe { destination.add_image(image, None) };
-        assert!(unsafe { destination.finalize() });
-        png.to_vec()
     }
 }

@@ -1,6 +1,7 @@
 //! AppKit implementation of the StandInPresenter engine port.
 
 mod helpers;
+mod picture;
 mod port;
 mod presenter;
 #[cfg(test)]
