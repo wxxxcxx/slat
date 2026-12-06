@@ -163,7 +163,7 @@ fn leaving_fullscreen_readopts_the_window_and_leaves_the_sibling_alone() {
     );
     // Leaving full screen may move focus; what it must never do is leave the
     // Focus Owner naming a window outside every Known Space.
-    let owner = host.spaces.focus_owner();
+    let owner = host.focus_owner();
     assert!(
         match owner {
             FocusOwner::None => true,

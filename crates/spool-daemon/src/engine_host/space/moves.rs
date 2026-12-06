@@ -50,10 +50,17 @@ where
             }
             return ContainerMoveOutcome::Failed;
         };
-        let Some(container_id) = self.focused_container_id() else {
+        let Some(focus) = self.resolve_command_focus(&EngineCommand::Swap(FocusDirection::Right))
+        else {
             return ContainerMoveOutcome::NoFocusedContainer;
         };
-        let Some(moving_window_id) = self.focused_window_id() else {
+        let Some(container_id) = self.focused_container_id_for(focus) else {
+            return ContainerMoveOutcome::NoFocusedContainer;
+        };
+        let Some(moving_window_id) = focus
+            .tiling_window_id()
+            .or_else(|| focus.floating_window_id())
+        else {
             return ContainerMoveOutcome::NoFocusedContainer;
         };
         // Tiling ContainerIDs are Spine ids keyed by slot and therefore repeat
@@ -80,7 +87,11 @@ where
         target: DisplayTarget,
         follow: bool,
     ) -> ContainerMoveOutcome {
-        if matches!(self.spaces.focus_owner(), FocusOwner::Floating(_)) {
+        let Some(focus) = self.resolve_command_focus(&EngineCommand::Swap(FocusDirection::Right))
+        else {
+            return ContainerMoveOutcome::NoFocusedContainer;
+        };
+        if focus.is_floating() {
             return ContainerMoveOutcome::RequiresTilingContainer;
         }
         let displays = match self.desktop.displays() {
@@ -108,10 +119,10 @@ where
         let Some(space) = target_display.current_space else {
             return ContainerMoveOutcome::Failed;
         };
-        let Some(container_id) = self.focused_container_id() else {
+        let Some(container_id) = self.focused_container_id_for(focus) else {
             return ContainerMoveOutcome::NoFocusedContainer;
         };
-        let Some(moving_window_id) = self.focused_window_id() else {
+        let Some(moving_window_id) = focus.tiling_window_id() else {
             return ContainerMoveOutcome::NoFocusedContainer;
         };
         // Tiling ContainerID is a temporary Spine node identity and can repeat

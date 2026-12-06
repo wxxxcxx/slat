@@ -13,13 +13,14 @@ impl KnownSpaces {
     pub fn layout_pass_state(
         &mut self,
         space: Option<SpaceId>,
+        focus: crate::FocusOwner,
     ) -> Option<(ContainerTree, &mut LayoutMemory)> {
         let config = self.config.clone();
         let state = match space {
             Some(space) => self.spaces.get_mut(&space)?,
             None => self.current_state_mut()?,
         };
-        let tree = state.spine_tree(&config);
+        let tree = state.spine_tree_with_focus(&config, focus);
         Some((tree, &mut state.layout_memory))
     }
 

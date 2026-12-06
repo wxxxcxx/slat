@@ -254,7 +254,7 @@ fn switch_space_to_empty_secondary_space_keeps_focus_display_for_relative_target
 }
 
 #[test]
-fn switch_space_target_activates_the_active_leaf_of_remembered_split_focus() {
+fn switch_space_target_activates_the_window_the_focus_event_names() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().windows = vec![
         live_window(WindowId(1)),
@@ -278,17 +278,24 @@ fn switch_space_target_activates_the_active_leaf_of_remembered_split_focus() {
         &[WindowId(3), WindowId(4)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
-    let _ = host.facts.execute(
+    // The command names the window it resolved; the engine records no focus.
+    let outcome = host.facts.execute(
         &mut host.spaces,
         EngineCommand::Focus {
             command: FocusCommand::Right,
             floating_entry: None,
         },
+        FocusOwner::Tiling(WindowId(3)),
     );
     assert!(matches!(
-        host.spaces.focus_owner(),
-        FocusOwner::Tiling(WindowId(4))
+        outcome,
+        EngineCommandResult::Focused {
+            owner: FocusOwner::Tiling(WindowId(4)),
+            ..
+        }
     ));
+    // The command activated 4, so the system reports it as focused.
+    host.note_focus_event(Some(WindowId(4)));
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
     let activated_before_switch = world.borrow().activated.len();
@@ -407,6 +414,7 @@ fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_swit
     ];
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let activated_before_focus = world.borrow().activated.clone();
 
     assert_eq!(
@@ -416,23 +424,20 @@ fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_swit
         DisplayFocusOutcome::Focused
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::None);
+    assert_eq!(host.focus_owner(), FocusOwner::None);
     assert_eq!(world.borrow().focused_window, Some(WindowId(1)));
     assert_eq!(world.borrow().activated, activated_before_focus);
     assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));
 
+    // A pointer-only display focus warps the pointer; it does not move the
+    // system focus. The engine follows the focus event, so the next reconcile
+    // brings it back to the Space that owns the focused window.
     let _ = host.request_reconcile();
-    assert_eq!(
-        host.switch_space_target(spool_domain::SpaceTarget::Step(
-            spool_domain::SpaceStep::Next
-        )),
-        SpaceSwitchCommandOutcome::Switched
-    );
-    assert_eq!(host.spaces.current_space(), Some(SpaceId(9)));
-    assert_eq!(world.borrow().displays[1].current_space, Some(SpaceId(9)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
 
     world.borrow_mut().pointer = Point::new(500.0, 400.0);
     let _ = host.request_reconcile();
+    // Space 7 is the only Space its display lists, so a relative step wraps.
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Step(
             spool_domain::SpaceStep::Next

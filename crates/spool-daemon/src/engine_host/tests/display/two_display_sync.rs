@@ -105,7 +105,9 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {

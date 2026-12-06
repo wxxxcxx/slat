@@ -219,7 +219,9 @@ fn moving_a_container_to_a_lower_numbered_space_moves_instead_of_noop() {
         world.displays = vec![single_display_with_spaces(target_space.0, source_space.0)];
     }
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     // Ascending move: Space 1 -> Space 3987 leaves one chain member in each
     // Space, so both now expose the slot-0 Spine leaf id `t:1`.
@@ -232,7 +234,9 @@ fn moving_a_container_to_a_lower_numbered_space_moves_instead_of_noop() {
     world.borrow_mut().displays[0].current_space = Some(source_space);
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(target_space), false);
 

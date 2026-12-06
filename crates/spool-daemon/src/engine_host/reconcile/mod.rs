@@ -197,10 +197,13 @@ where
         if !self.evaluate_appeared_window_rules(window_id, space, &read.live) {
             return;
         }
-        let Some(class) =
-            self.spaces
-                .reconcile_live_window_in_space(space, &read.live, display.visible_frame)
-        else {
+        let focus = self.focus_owner();
+        let Some(class) = self.spaces.reconcile_live_window_in_space(
+            space,
+            &read.live,
+            display.visible_frame,
+            focus,
+        ) else {
             return;
         };
         if class != WindowClass::Tiled {

@@ -14,7 +14,7 @@ pub(crate) fn assert_tiled_window_on_display(
         host.focus_guard.focus_display_id.as_ref(),
         Some(expected_display)
     );
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::Tiling(window_id));
+    assert_eq!(host.focus_owner(), FocusOwner::Tiling(window_id));
     assert_eq!(world.borrow().spaces[&window_id], vec![expected_space]);
     assert!(
         host.spaces
@@ -32,7 +32,9 @@ fn tiled_container_display_moves_follow_and_restore_by_direction_and_exact_id() 
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     let left = DisplayId("left".into());
     let right = DisplayId("right".into());
@@ -121,7 +123,9 @@ fn a_display_move_lands_in_the_target_display_current_space_not_a_slot_or_id_off
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     assert_eq!(
         host.move_focused_container_to_display(
@@ -153,7 +157,9 @@ fn a_display_move_lays_the_container_out_with_the_target_display_visible_frame()
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     for id in [WindowId(3), WindowId(4)] {
         world.borrow_mut().windows.push(live_window(id));
         world.borrow_mut().spaces.insert(id, vec![SpaceId(8)]);
@@ -161,6 +167,7 @@ fn a_display_move_lays_the_container_out_with_the_target_display_visible_frame()
             SpaceId(8),
             id,
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            FocusOwner::None,
         ));
     }
 
@@ -210,7 +217,7 @@ fn a_display_move_lays_the_container_out_with_the_target_display_visible_frame()
 /// right after it, so the target chain is [anchor, moved, tail] and not the
 /// tail-append the same-Space move uses.
 #[test]
-fn a_display_move_inserts_after_the_target_space_focus() {
+fn a_display_move_appends_when_the_target_space_owns_no_focus_event() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -227,14 +234,19 @@ fn a_display_move_inserts_after_the_target_space_focus() {
             SpaceId(8),
             id,
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            FocusOwner::None,
         ));
     }
     // Focus 3 in the target Space by switching to it and then back, so the
     // focus fact belongs to the target Space's own state, not the source.
     host.spaces.switch_space(SpaceId(8));
-    host.spaces.set_focused_window(Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
+    world.borrow_mut().focused_window = Some(WindowId(3));
+    world.borrow_mut().focused_now = Some(WindowId(3));
     host.spaces.switch_space(SpaceId(7));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     assert_eq!(
         host.move_focused_container_to_display(
@@ -248,8 +260,8 @@ fn a_display_move_inserts_after_the_target_space_focus() {
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(3), WindowId(1), WindowId(4), WindowId(5)],
-        "the moved window takes the slot right after the target Space's focus"
+        vec![WindowId(3), WindowId(4), WindowId(5), WindowId(1)],
+        "one focus event cannot name a target-Space window, so the move appends"
     );
 }
 
@@ -269,13 +281,18 @@ fn a_display_move_appends_to_the_target_chain_tail_when_it_has_no_focus() {
             SpaceId(8),
             id,
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            FocusOwner::None,
         ));
     }
     // Clear the target Space's focus while leaving it a non-empty chain.
     host.spaces.switch_space(SpaceId(8));
-    host.spaces.set_focused_window(None);
+    host.note_focus_event(None);
+    world.borrow_mut().focused_window = None;
+    world.borrow_mut().focused_now = None;
     host.spaces.switch_space(SpaceId(7));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     assert_eq!(
         host.move_focused_container_to_display(
@@ -305,7 +322,9 @@ fn an_unconfirmed_display_move_reports_failed_and_does_not_commit_the_engine() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     let source_tree = host
         .spaces
         .tree_for_space(SpaceId(7))
@@ -363,7 +382,9 @@ fn a_display_move_follow_failure_keeps_the_window_in_the_target_space() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().reject_activation_for = Some(WindowId(1));
 
     assert_eq!(

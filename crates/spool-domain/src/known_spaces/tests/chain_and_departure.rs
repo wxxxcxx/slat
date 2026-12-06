@@ -1,16 +1,20 @@
-use super::support::{live, state};
+use super::support::{event, live, state};
 use crate::{FocusOwner, KnownSpaceSwitchOutcome, Rect, SpaceId, WindowClass, WindowId};
 
 #[test]
 fn chain_and_profile_are_the_only_tiling_state() {
     let mut spaces = state(SpaceId(1));
-    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+    let focus = FocusOwner::None;
+    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
     let view = spaces.current_view().unwrap();
     assert_eq!(
         view.window_chain().window_ids(),
         vec![WindowId(1), WindowId(2)]
     );
-    assert_eq!(view.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(
+        view.focus_owner(Some(WindowId(2))),
+        FocusOwner::Tiling(WindowId(2))
+    );
     assert_eq!(view.slot_profile().ratio(0), crate::DEFAULT_SLOT_RATIO);
     assert_eq!(
         view.spine_tree().all_window_ids(),
@@ -21,61 +25,65 @@ fn chain_and_profile_are_the_only_tiling_state() {
 #[test]
 fn new_windows_insert_after_focus_and_batch_order_is_stable() {
     let mut spaces = state(SpaceId(1));
-    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
-    spaces.set_focused_window(Some(WindowId(1)));
-    spaces.reconcile_live_windows(&[live(3, true), live(4, true)], Rect::default());
+    let mut focus = FocusOwner::None;
+    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
+    focus = FocusOwner::Tiling(WindowId(1));
+    spaces.reconcile_live_windows(&[live(3, true), live(4, true)], Rect::default(), focus);
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
         vec![WindowId(1), WindowId(3), WindowId(4), WindowId(2),]
     );
-    assert_eq!(spaces.focused_window_id(), Some(WindowId(4)));
 }
 
 #[test]
 fn returning_window_restores_its_previous_slot_and_gets_focus() {
     let mut spaces = state(SpaceId(1));
+    let mut focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
-    spaces.set_focused_window(Some(WindowId(2)));
+    focus = FocusOwner::Tiling(WindowId(2));
     spaces.remove_window(WindowId(2));
 
-    spaces.reconcile_live_windows(&[live(2, true)], Rect::default());
+    spaces.reconcile_live_windows(&[live(2, true)], Rect::default(), focus);
 
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
         vec![WindowId(1), WindowId(2), WindowId(3)]
     );
-    assert_eq!(spaces.focused_window_id(), Some(WindowId(2)));
 }
 
 #[test]
 fn returning_window_appends_when_its_previous_slot_is_gone() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true), live(4, true)],
         Rect::default(),
+        focus,
     );
     spaces.remove_window(WindowId(3));
     spaces.remove_window(WindowId(2));
     spaces.remove_window(WindowId(4));
 
-    spaces.reconcile_live_windows(&[live(3, true)], Rect::default());
+    spaces.reconcile_live_windows(&[live(3, true)], Rect::default(), focus);
 
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
         vec![WindowId(1), WindowId(3)]
     );
-    assert_eq!(spaces.focused_window_id(), Some(WindowId(3)));
 }
 
 #[test]
 fn multiple_returning_windows_restore_in_stable_first_seen_order() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true), live(4, true)],
         Rect::default(),
+        focus,
     );
     spaces.remove_window(WindowId(3));
     spaces.remove_window(WindowId(2));
@@ -83,21 +91,23 @@ fn multiple_returning_windows_restore_in_stable_first_seen_order() {
     spaces.reconcile_live_windows(
         &[live(1, true), live(4, true), live(3, true), live(2, true)],
         Rect::default(),
+        focus,
     );
 
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
         vec![WindowId(1), WindowId(2), WindowId(3), WindowId(4)]
     );
-    assert_eq!(spaces.focused_window_id(), Some(WindowId(3)));
 }
 
 #[test]
 fn returning_windows_restore_by_slot_after_the_chain_was_reordered() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     assert!(spaces.swap_windows(WindowId(1), WindowId(2)));
     assert_eq!(
@@ -106,7 +116,7 @@ fn returning_windows_restore_by_slot_after_the_chain_was_reordered() {
     );
     assert!(spaces.remove_windows_from_space(SpaceId(1), &[WindowId(2), WindowId(1)]));
 
-    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+    spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
 
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
@@ -117,16 +127,18 @@ fn returning_windows_restore_by_slot_after_the_chain_was_reordered() {
 #[test]
 fn returning_window_slot_memory_is_scoped_to_its_known_space() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     spaces.remove_window(WindowId(2));
 
     spaces.ensure_space(SpaceId(2));
     spaces.switch_space(SpaceId(2));
-    spaces.reconcile_live_windows(&[live(4, true), live(5, true)], Rect::default());
-    spaces.reconcile_live_windows(&[live(2, true)], Rect::default());
+    spaces.reconcile_live_windows(&[live(4, true), live(5, true)], Rect::default(), focus);
+    spaces.reconcile_live_windows(&[live(2, true)], Rect::default(), focus);
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
         vec![WindowId(4), WindowId(5), WindowId(2)],
@@ -137,6 +149,7 @@ fn returning_window_slot_memory_is_scoped_to_its_known_space() {
     spaces.reconcile_live_windows(
         &[live(1, true), live(3, true), live(2, true)],
         Rect::default(),
+        focus,
     );
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
@@ -145,35 +158,45 @@ fn returning_window_slot_memory_is_scoped_to_its_known_space() {
 }
 
 #[test]
-fn focus_after_removal_prefers_successor_then_predecessor_then_floating() {
+fn a_focus_event_naming_a_removed_window_resolves_to_the_entry_point() {
     let mut spaces = state(SpaceId(1));
+    let mut focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     spaces.add_floating_window(WindowId(4));
 
-    spaces.set_focused_window(Some(WindowId(2)));
+    // The last event named 2; the system moves focus on its own after a
+    // close, and until that event arrives the consumers read the Space's
+    // entry point instead of inventing a successor.
+    focus = FocusOwner::Tiling(WindowId(2));
     spaces.remove_window(WindowId(2));
-    assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(3)));
+    assert_eq!(
+        spaces.focus_owner(event(focus)),
+        FocusOwner::Tiling(WindowId(1))
+    );
 
-    spaces.set_focused_window(Some(WindowId(3)));
-    spaces.remove_window(WindowId(3));
-    assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(1)));
-
+    focus = FocusOwner::Tiling(WindowId(1));
     spaces.remove_window(WindowId(1));
-    assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(4)));
+    spaces.remove_window(WindowId(3));
+    assert_eq!(
+        spaces.focus_owner(event(focus)),
+        FocusOwner::Floating(WindowId(4))
+    );
 
     spaces.remove_window(WindowId(4));
-    assert_eq!(spaces.focus_owner(), FocusOwner::None);
+    assert_eq!(spaces.focus_owner(event(focus)), FocusOwner::None);
 }
 
 #[test]
 fn non_whitelisted_windows_do_not_enter_the_chain() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     assert_eq!(
         spaces
-            .reconcile_live_windows(&[live(1, false)], Rect::default())
+            .reconcile_live_windows(&[live(1, false)], Rect::default(), focus)
             .first()
             .and_then(|outcome| outcome.class),
         Some(WindowClass::Floating)
@@ -184,6 +207,7 @@ fn non_whitelisted_windows_do_not_enter_the_chain() {
 #[test]
 fn container_swap_keeps_groups_contiguous_in_slot_order() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[
             live(1, true),
@@ -193,6 +217,7 @@ fn container_swap_keeps_groups_contiguous_in_slot_order() {
             live(5, true),
         ],
         Rect::default(),
+        focus,
     );
     let outcome = spaces.swap_containers(
         crate::ContainerId::tiling(crate::spine_leaf_id(0)),
@@ -224,9 +249,11 @@ fn container_swap_keeps_groups_contiguous_in_slot_order() {
 #[test]
 fn profiles_are_per_space_and_removal_does_not_shorten_them() {
     let mut spaces = state(SpaceId(1));
+    let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true), live(3, true)],
         Rect::default(),
+        focus,
     );
     let profile = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
     spaces.set_slot_profile(SpaceId(1), profile.clone());

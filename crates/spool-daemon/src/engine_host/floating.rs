@@ -56,7 +56,12 @@ where
         if !self.desktop_io_enabled {
             return FloatingMoveOutcome::Failed;
         }
-        let Some(window_id) = self.spaces.focus_owner().floating_window_id() else {
+        // A floating move is a command: it acts on the Focus Owner a live read
+        // resolves now, never on a remembered one.
+        let Some(window_id) = self
+            .resolve_command_focus(&EngineCommand::Swap(FocusDirection::Right))
+            .and_then(FocusOwner::floating_window_id)
+        else {
             return FloatingMoveOutcome::NoFloatingFocus;
         };
         if dx == 0.0 && dy == 0.0 {
@@ -182,7 +187,9 @@ where
         if !self.desktop_io_enabled {
             return None;
         }
-        let window_id = self.spaces.focus_owner().floating_window_id()?;
+        let window_id = self
+            .resolve_command_focus(&EngineCommand::Swap(FocusDirection::Right))
+            .and_then(FocusOwner::floating_window_id)?;
         let live = self.desktop.live_window(window_id).ok().flatten()?;
         if (resize && !live.is_resizable) || (!resize && !live.is_movable) {
             return Some(GeometryOutcome::Refused);

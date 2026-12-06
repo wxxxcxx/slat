@@ -250,8 +250,12 @@ fn a_dead_window_in_another_space_is_evicted_without_touching_this_one() {
         Rect::new(0.0, 0.0, 60.0, 60.0),
         vec![SpaceId(9)],
     );
-    host.spaces
-        .insert_into_space(SpaceId(9), WindowId(3), Rect::new(0.0, 0.0, 60.0, 60.0));
+    host.spaces.insert_into_space(
+        SpaceId(9),
+        WindowId(3),
+        Rect::new(0.0, 0.0, 60.0, 60.0),
+        FocusOwner::None,
+    );
     assert_eq!(host.spaces.window_space(WindowId(3)), Some(SpaceId(9)));
     mark_dead_while_snapshot_pending(&world, WindowId(3));
     host.on_tick();

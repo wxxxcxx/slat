@@ -170,8 +170,11 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
         vec![WindowId(3), WindowId(2), WindowId(1)],
         "releasing over a target commits exactly one swap"
     );
+    // The commit activates the dragged window; the system reports it.
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     assert_eq!(
-        current_view(&host.spaces).focus_owner(),
+        current_view(&host.spaces).focus_owner(host.focus_event()),
         FocusOwner::Tiling(WindowId(1)),
         "the swap keeps focus following the dragged content"
     );

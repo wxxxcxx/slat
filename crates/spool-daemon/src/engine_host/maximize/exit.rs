@@ -224,7 +224,7 @@ where
         if let Some(window_id) = focus_target {
             self.activate_window(window_id);
         }
-        if self.spaces.focus_owner().is_floating() {
+        if self.focus_owner().is_floating() {
             self.raise_floating_windows();
         }
         if space_visible {

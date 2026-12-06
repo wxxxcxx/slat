@@ -12,6 +12,7 @@ fn corrupt_profile_store_uses_defaults_reports_diagnostics_and_still_starts() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, br#"{"spaces":{"1":[2.0]}}"#).unwrap();
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let diagnostics = scenario.diagnostics.clone();
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::at(&path));
@@ -51,6 +52,7 @@ fn scripted_desktop_uses_first_seen_order_not_snapshot_order_when_windows_return
         vec![WindowId(1), WindowId(2), WindowId(3)],
         "window 2's earlier firstSeenSeq outranks window 3 despite snapshot order [3, 2]"
     );
+    scripted_focus(&desktop, Some(WindowId(3)));
     assert_eq!(host.focused_window_id(), Some(WindowId(3)));
 }
 
@@ -183,13 +185,15 @@ fn an_unreadable_membership_falls_back_to_geometry_and_says_so() {
 
 #[test]
 fn startup_builds_the_window_chain_in_snapshot_order_and_focuses_the_last_discovery() {
-    let mut host = host();
+    let (mut host, world, _) = host_with_state();
     host.start();
     assert_eq!(host.tiled_window_count(), 2);
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)]
     );
+    // Discovery no longer moves engine focus; the system does. Model it.
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
 }
 

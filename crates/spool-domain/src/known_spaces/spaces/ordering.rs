@@ -2,8 +2,8 @@ use super::super::types::{ChainEdge, WindowInsertError};
 use super::KnownSpaces;
 use super::focus_and_rules::directional_chain_neighbour;
 use crate::{
-    ContainerId, ContainerSwapOutcome, ContainerSwapRejection, FocusDirection, NodeId, WindowChain,
-    WindowId, spine_leaf_id,
+    ContainerId, ContainerSwapOutcome, ContainerSwapRejection, FocusDirection, FocusOwner, NodeId,
+    WindowChain, WindowId, spine_leaf_id,
 };
 use std::collections::BTreeSet;
 
@@ -53,12 +53,15 @@ impl KnownSpaces {
         Ok(inserted)
     }
 
-    pub fn insert_focused_at_edge(&mut self, edge: ChainEdge) -> Result<usize, WindowInsertError> {
+    pub fn insert_focused_at_edge(
+        &mut self,
+        edge: ChainEdge,
+        focus: FocusOwner,
+    ) -> Result<usize, WindowInsertError> {
         let Some(state) = self.current_state() else {
             return Err(WindowInsertError::NoActiveSpace);
         };
-        let window_id = state
-            .focus_owner
+        let window_id = focus
             .tiling_window_id()
             .ok_or(WindowInsertError::NoFocusedWindow)?;
         let slot = match edge {
@@ -68,19 +71,28 @@ impl KnownSpaces {
         self.insert_window(window_id, slot)
     }
 
-    pub fn swap_focused(&mut self, direction: FocusDirection) -> ContainerSwapOutcome {
-        self.swap_focused_window(direction)
+    pub fn swap_focused(
+        &mut self,
+        direction: FocusDirection,
+        focus: FocusOwner,
+    ) -> ContainerSwapOutcome {
+        self.swap_focused_window(direction, focus)
     }
 
-    pub fn swap_focused_window(&mut self, direction: FocusDirection) -> ContainerSwapOutcome {
+    pub fn swap_focused_window(
+        &mut self,
+        direction: FocusDirection,
+        focus: FocusOwner,
+    ) -> ContainerSwapOutcome {
         let Some(state) = self.current_state() else {
             return ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer);
         };
-        let Some(source_window) = state.focus_owner.tiling_window_id() else {
+        let Some(source_window) = focus.tiling_window_id() else {
+            // A Floating Focus Owner has no tiled container to swap.
             return ContainerSwapOutcome::Rejected(ContainerSwapRejection::UnsupportedContainer);
         };
         let Some(target_window) =
-            directional_chain_neighbour(state, &self.config, direction, false)
+            directional_chain_neighbour(state, &self.config, direction, false, focus)
         else {
             return ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoNeighbour);
         };

@@ -77,6 +77,9 @@ pub(crate) struct TestWorld {
     /// When unset the fake answers with `focused_window`, so only a test that
     /// models the snapshot lagging behind the click needs to set it.
     pub(crate) focused_now: Option<WindowId>,
+    /// How many live focus reads (`focused_window_now`) the engine issued.
+    /// Proves the 60 Hz tick path never asks the system for focus.
+    pub(crate) live_focus_reads: usize,
     pub(crate) fail_focused_now: bool,
     pub(crate) latest_window_facts: HashMap<WindowId, spool_domain::WindowFact>,
     pub(crate) latest_focused: Option<WindowId>,
@@ -189,6 +192,7 @@ impl Default for TestWorld {
             focused_window: None,
             fail_focused_window: false,
             focused_now: None,
+            live_focus_reads: 0,
             fail_focused_now: false,
             latest_window_facts: HashMap::new(),
             latest_focused: None,

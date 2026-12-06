@@ -30,6 +30,21 @@ where
             .map_or(0, |view| view.floating_layer().len())
     }
 
+    /// Test seam: model the system reporting one focus event.
+    ///
+    /// Production writes the trace only from `SystemEvent::FocusChanged`;
+    /// scenarios that do not drive events need to say what the last event was.
+    #[cfg(test)]
+    pub(crate) fn note_focus_event(&mut self, focused: Option<WindowId>) {
+        self.focus_guard.note_focus_event(focused);
+    }
+
+    /// Test seam: the daemon's last focus event.
+    #[cfg(test)]
+    pub(crate) fn focus_event_for_test(&self) -> Option<WindowId> {
+        self.focus_event()
+    }
+
     #[cfg(test)]
     pub(crate) fn floating_order(&self) -> Vec<WindowId> {
         self.spaces
@@ -38,35 +53,27 @@ where
             .unwrap_or_default()
     }
 
+    /// The Focus Owner `spool status` reports: one live read of the system
+    /// focus, and nothing else.
+    ///
+    /// A failed read is `None` on the wire. Falling back to a snapshot or to a
+    /// remembered value would make `status` disagree with the system, which is
+    /// exactly what focus truth exists to prevent.
     pub(crate) fn focused_window_id(&self) -> Option<WindowId> {
-        self.spaces.focused_window_id()
+        self.desktop
+            .focused_window_now()
+            .ok()
+            .flatten()
+            .map(|window| window.id())
     }
 
     /// The macOS focused window when it belongs to the current Known Space's
-    /// Window Chain or Floating Layer. Maximize uses this instead of the
-    /// engine's Focus Owner so an unmanaged front application keeps Alt+Enter.
+    /// Window Chain or Floating Layer. Maximize uses a live read so an
+    /// unmanaged front application keeps Alt+Enter, and a failed read refuses
+    /// the command instead of acting on a remembered window.
     pub(crate) fn system_focused_managed_window(&self) -> Option<WindowId> {
         let space = self.spaces.current_space()?;
-        // Read the system focus now, not from the snapshot generation the last
-        // reconcile consumed: a press that lands within a second of an
-        // application activation must act on the window the user just
-        // clicked, not the previous owner still cached in that generation.
-        let focused = match self.desktop.focused_window_now() {
-            Ok(focused) => focused,
-            // An unreadable live read is not evidence that focus left Spool.
-            // Fall back to the last published generation, and only then to the
-            // engine's owner, so the hotkey still acts rather than doing
-            // nothing.
-            Err(_) => match self.desktop.focused_window() {
-                Ok(focused) => focused,
-                Err(_) => {
-                    return self.spaces.focused_window_id().filter(|window_id| {
-                        self.spaces.contains_window_in_space(space, *window_id)
-                    });
-                }
-            },
-        };
-        let focused = focused?;
+        let focused = self.desktop.focused_window_now().ok()??;
         let window_id = focused.id();
         self.spaces
             .contains_window_in_space(space, window_id)

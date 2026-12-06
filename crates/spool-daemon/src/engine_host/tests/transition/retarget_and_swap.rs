@@ -13,7 +13,9 @@ use super::super::*;
 #[test]
 fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
     let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
@@ -23,7 +25,8 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     // Seed one flight per window toward the window's real post-swap slot.
@@ -53,7 +56,8 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
 
     // The retarget: swap the two leaves, so every running flight's newest
     // target is the other window's slot.
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -133,7 +137,9 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
 #[test]
 fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
@@ -265,6 +271,7 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
 #[test]
 fn a_no_change_event_storm_presents_nothing() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
@@ -305,7 +312,9 @@ fn a_no_change_event_storm_presents_nothing() {
 #[test]
 fn a_display_change_animates_the_surviving_displays_reflow() {
     let scenario = scripted_scenario(&[1]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
@@ -398,7 +407,9 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
 #[test]
 fn a_closed_windows_neighbours_animate_into_the_freed_space() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
@@ -472,7 +483,9 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
 #[test]
 fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
@@ -553,7 +566,9 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
 #[test]
 fn hiding_an_app_animates_the_surviving_windows_reflow() {
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
@@ -648,7 +663,9 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
 #[test]
 fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let scenario = scripted_scenario(&[1, 2, 3]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
@@ -761,7 +778,9 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
 #[test]
 fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     {

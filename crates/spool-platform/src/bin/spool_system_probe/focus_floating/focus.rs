@@ -30,49 +30,56 @@ pub(crate) fn probe_focus(
     let writer = SystemWindowWriter::new();
     let mut underlay = SystemUnderlay::new(BackdropPresentationSpec::default())
         .map_err(|error| ProbeFailure::Failed(format!("create underlay: {error}")))?;
+    let mut focus = FocusOwner::None;
 
-    focus_command(
+    focus = focus_command(
         &mut probe,
         spool_domain::FocusCommand::Right,
+        focus,
         Some(window_b),
         "right",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "right")?;
     present_and_verify_no_band(&mut underlay, &probe, "right leaf")?;
 
-    focus_command(
+    focus = focus_command(
         &mut probe,
         spool_domain::FocusCommand::Down,
+        focus,
         Some(window_c),
         "down",
     )?;
     verify_focus_target(desktop, &writer, window_c, window_ids, "down")?;
-    focus_command(
+    focus = focus_command(
         &mut probe,
         spool_domain::FocusCommand::Up,
+        focus,
         Some(window_b),
         "up",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "up")?;
-    focus_command(
+    focus = focus_command(
         &mut probe,
         spool_domain::FocusCommand::Left,
+        focus,
         Some(window_a),
         "left",
     )?;
     verify_focus_target(desktop, &writer, window_a, window_ids, "left")?;
 
-    focus_command(
+    focus = focus_command(
         &mut probe,
         spool_domain::FocusCommand::Next,
+        focus,
         Some(window_b),
         "next",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "next")?;
     present_and_verify_no_band(&mut underlay, &probe, "next window")?;
-    focus_command(
+    let _ = focus_command(
         &mut probe,
         spool_domain::FocusCommand::Prev,
+        focus,
         Some(window_a),
         "prev",
     )?;
@@ -94,17 +101,23 @@ pub(crate) fn probe_focus(
 fn focus_command(
     probe: &mut ProbeEngine,
     command: spool_domain::FocusCommand,
+    focus: FocusOwner,
     expected_window: Option<WindowId>,
     label: &str,
-) -> Result<(), ProbeFailure> {
+) -> Result<FocusOwner, ProbeFailure> {
+    // A command resolves its source from the live system read on a real
+    // desktop; the probe carries the Focus Owner the previous command resolved
+    // so the walk stays one sequence.
     let outcome = probe.facts.execute(
         &mut probe.spaces,
         EngineCommand::Focus {
             command,
             floating_entry: None,
         },
+        focus,
     );
     let EngineCommandResult::Focused {
+        owner,
         focused_window,
         changed,
         ..
@@ -124,7 +137,7 @@ fn focus_command(
             "{label} focus command reported no change"
         )));
     }
-    Ok(())
+    Ok(owner)
 }
 
 pub(super) fn verify_focus_target(

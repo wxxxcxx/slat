@@ -122,7 +122,7 @@ where
         // Space's state, like the settled pass below (see the wiring note
         // there); no current Space is the empty report, not a skipped tail.
         let pass_now = Instant::now();
-        let (report, begins) = match self.spaces.layout_pass_state(None) {
+        let (report, begins) = match self.spaces.layout_pass_state(None, self.focus_owner()) {
             Some((tree, memory)) => {
                 let (report, begins) = spool_domain::apply_interactive_layout_with_presentation(
                     &tree,
@@ -233,7 +233,7 @@ where
         // No current Space is the empty report, not a skipped pass tail:
         // the post-pass tail below still runs on the empty report.
         let pass_now = Instant::now();
-        let (report, begins) = match self.spaces.layout_pass_state(None) {
+        let (report, begins) = match self.spaces.layout_pass_state(None, self.focus_owner()) {
             Some((tree, memory)) => {
                 let (report, begins) = spool_domain::apply_settled_layout_with_transitions(
                     &tree,

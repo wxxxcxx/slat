@@ -15,8 +15,11 @@ fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
-    world.borrow_mut().fail_focused_window = true;
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().fail_focused_now = true;
 
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     for _ in 0..12 {
@@ -24,7 +27,7 @@ fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
     }
 
     assert_eq!(
-        host.focused_window_id(),
+        host.focus_event_for_test(),
         Some(WindowId(1)),
         "an unreadable focus read must never guess a new Focus Owner"
     );
@@ -33,8 +36,8 @@ fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
             .dirty_reason_counts()
             .get(&spool_domain::DirtyReason::FocusUnreadable)
             .copied(),
-        Some(u64::from(FOCUS_READ_RETRY_LIMIT)),
-        "the engine retries an unreadable focus read a bounded number of times"
+        Some(1),
+        "one failure episode schedules one bounded retry; the retry budget never          turns into a timer"
     );
     assert_eq!(
         diagnostics
@@ -68,5 +71,32 @@ fn repeated_ax_focus_in_the_same_invisible_space_is_diagnosed_once() {
         count(&diagnostics),
         1,
         "the same (focused_space, current_space) pair is diagnosed only once"
+    );
+}
+
+/// Ticket 04, acceptance: the 60 Hz tick path never asks the system for focus.
+///
+/// Every command and every display/snapshot query may read it; a plain engine
+/// loop iteration must not, because the tick's focus comes from the event
+/// trace. The fake counts the live reads, so this is a behavioural assertion
+/// rather than a code-reading convention.
+#[test]
+fn the_sixty_hertz_tick_never_reads_the_live_focus_fact() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.note_focus_event(Some(WindowId(1)));
+
+    let reads_before = world.borrow().live_focus_reads;
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    for _ in 0..12 {
+        host.on_tick();
+    }
+    assert_eq!(
+        world.borrow().live_focus_reads,
+        reads_before,
+        "the tick path must take focus from the event trace, never from a live read"
     );
 }

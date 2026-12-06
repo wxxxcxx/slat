@@ -134,8 +134,12 @@ where
         // Slot to a window that can never be tiled.
         let (tiling, floating) = self.split_seed_windows_by_tiling_eligibility(&[window_id]);
         for window_id in tiling {
-            self.spaces
-                .insert_into_space(space, window_id, display.visible_frame);
+            self.spaces.insert_into_space(
+                space,
+                window_id,
+                display.visible_frame,
+                FocusOwner::None,
+            );
         }
         for window_id in floating {
             self.spaces.insert_floating_into_space(space, window_id);

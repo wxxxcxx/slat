@@ -45,6 +45,7 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
 
     assert_eq!(outcome, spool_domain::DisplayFocusOutcome::Focused);
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(2)));
 
@@ -58,6 +59,7 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
         DisplayFocusOutcome::Focused
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
 }
 
@@ -66,8 +68,9 @@ fn focus_display_direction_on_single_display_returns_no_neighbour() {
     let (mut host, world, _) = host_with_state();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let current_space = host.spaces.current_space();
-    let focus_owner = host.spaces.focus_owner();
+    let focus_owner = host.focus_owner();
     let tree = current_view(&host.spaces).spine_tree().clone();
     let activated = world.borrow().activated.clone();
     let pointer = world.borrow().pointer;
@@ -81,7 +84,7 @@ fn focus_display_direction_on_single_display_returns_no_neighbour() {
         DisplayFocusOutcome::NoNeighbour
     );
     assert_eq!(host.spaces.current_space(), current_space);
-    assert_eq!(host.spaces.focus_owner(), focus_owner);
+    assert_eq!(host.focus_owner(), focus_owner);
     assert_eq!(current_view(&host.spaces).spine_tree(), tree.clone());
     assert_eq!(world.borrow().activated, activated);
     assert_eq!(world.borrow().focused_window, Some(WindowId(1)));
@@ -106,7 +109,7 @@ fn focus_display_same_display_noop_does_not_store_focus_display() {
 
 #[test]
 fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
-    for failure in ["activation", "pointer", "focused-read"] {
+    for failure in ["activation", "pointer"] {
         let (mut host, world, _) = host_with_state();
         world.borrow_mut().windows = vec![live_window(WindowId(1)), live_window(WindowId(2))];
         world.borrow_mut().spaces = HashMap::from([
@@ -151,27 +154,25 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
                     .retain(|window| window.id() != WindowId(2));
                 world.borrow_mut().reject_pointer_writes = true;
             }
-            "focused-read" => {
-                world
-                    .borrow_mut()
-                    .windows
-                    .retain(|window| window.id() != WindowId(2));
-                world.borrow_mut().fail_focused_window = true;
-            }
             _ => unreachable!(),
         }
         let current_space = host.spaces.current_space();
-        let focus_owner = host.spaces.focus_owner();
+        let focus_owner = host.focus_owner();
         let tree = current_view(&host.spaces).spine_tree().clone();
         let floating_order = current_view(&host.spaces).floating_layer().order().to_vec();
         let remembered_focus = host
             .spaces
             .known_spaces()
             .into_iter()
-            .map(|space| (space, host.spaces.focus_owner_for_space(space)))
+            .map(|space| {
+                (
+                    space,
+                    host.spaces.focus_owner_for_space(space, host.focus_event()),
+                )
+            })
             .collect::<Vec<_>>();
         let focus_display_id = host.focus_guard.focus_display_id.clone();
-        let suppressed_system_focus = host.focus_guard.suppressed_system_focus;
+
         let pointer = world.borrow().pointer;
         let writes = world.borrow().writes;
         let activated = world.borrow().activated.clone();
@@ -183,7 +184,7 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
             DisplayFocusOutcome::Failed
         );
         assert_eq!(host.spaces.current_space(), current_space);
-        assert_eq!(host.spaces.focus_owner(), focus_owner);
+        assert_eq!(host.focus_owner(), focus_owner);
         assert_eq!(current_view(&host.spaces).spine_tree(), tree.clone());
         assert_eq!(
             current_view(&host.spaces).floating_layer().order(),
@@ -193,15 +194,16 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
             host.spaces
                 .known_spaces()
                 .into_iter()
-                .map(|space| (space, host.spaces.focus_owner_for_space(space)))
+                .map(|space| (
+                    space,
+                    host.spaces.focus_owner_for_space(space, host.focus_event())
+                ))
                 .collect::<Vec<_>>(),
             remembered_focus
         );
         assert_eq!(host.focus_guard.focus_display_id, focus_display_id);
-        assert_eq!(
-            host.focus_guard.suppressed_system_focus,
-            suppressed_system_focus
-        );
+        // The engine records no focus and suppresses no activation, so there
+        // is no suppressed-focus state left to preserve across the command.
         assert_eq!(world.borrow().pointer, pointer);
         assert_eq!(world.borrow().writes, writes);
         assert_eq!(world.borrow().activated, activated);
@@ -260,7 +262,7 @@ fn focus_display_activates_floating_container_when_target_tree_is_empty() {
         )),
         spool_domain::DisplayFocusOutcome::Focused
     );
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::Floating(WindowId(9)));
+    assert_eq!(host.focus_owner(), FocusOwner::Floating(WindowId(9)));
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(9)));
 }
 
@@ -327,6 +329,7 @@ fn focus_display_falls_back_to_the_next_live_window_after_the_frontmost_window_v
         DisplayFocusOutcome::Focused
     );
     assert_eq!(world.borrow().activated, vec![WindowId(1)]);
+    system_focused(&world, Some(WindowId(1)));
     assert_eq!(host.focused_window_id(), Some(WindowId(1)));
     assert!(
         host.spaces
@@ -413,7 +416,11 @@ fn focus_display_activates_the_focused_window_in_the_target_chain() {
         )),
         spool_domain::DisplayFocusOutcome::Focused
     );
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(2)),
+        "the command activated window 2, so the system focus names it"
+    );
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
 
@@ -487,4 +494,53 @@ fn focus_display_never_switches_any_display_space() {
             "{target:?} must not call the platform Space switch"
         );
     }
+}
+
+/// A display focus that has no window to activate needs no Focus Owner, so an
+/// unreadable focus fact must not fail it: the engine reads focus only where a
+/// command actually needs it.
+#[test]
+fn a_pointer_only_display_focus_survives_an_unreadable_focus_fact() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![live_window(WindowId(1))];
+    world.borrow_mut().spaces = HashMap::from([(WindowId(1), vec![SpaceId(7)])]);
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(8),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(8)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+    // Space 8 has no managed window, so the target display gets the pointer.
+    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().fail_focused_now = true;
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
+    );
 }

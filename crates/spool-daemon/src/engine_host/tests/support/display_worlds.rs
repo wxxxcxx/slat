@@ -88,12 +88,16 @@ pub(crate) fn host_with_ax_focus_in_a_hidden_space() -> (
     host.start();
     // Both windows start in Space 7. Move window 2 into the known but hidden
     // Space 8 so the engine's tree for Space 8 owns it.
-    host.spaces.set_focused_window(Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
+    world.borrow_mut().focused_window = Some(WindowId(2));
+    host.note_focus_event(Some(WindowId(2)));
+    world.borrow_mut().focused_now = Some(WindowId(2));
     let moved =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
     assert_eq!(moved, spool_domain::ContainerMoveOutcome::Moved);
     // AX focus now lands on the window that lives in the hidden Space.
     world.borrow_mut().focused_window = Some(WindowId(2));
+    host.note_focus_event(Some(WindowId(2)));
     (host, world, diagnostics)
 }
 

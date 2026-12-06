@@ -39,7 +39,7 @@ pub(crate) fn slot_drag_handle(
     SlotDragState::handle_placement(
         space,
         &view.spine_tree(),
-        view.focus_owner(),
+        view.focus_owner(host.focus_event()),
         display.visible_frame,
         spool_domain::InteractionPresentationSpec::default(),
     )
@@ -77,7 +77,8 @@ pub(crate) fn run_settled_pass_on_engine(
         screen_bounds,
         offscreen_corner: host.spaces.config().offscreen_corner,
     };
-    let Some((tree, memory)) = host.spaces.layout_pass_state(space) else {
+    let focus = host.focus_owner();
+    let Some((tree, memory)) = host.spaces.layout_pass_state(space, focus) else {
         return spool_domain::LayoutPassReport::default();
     };
     let mut presentation = spool_domain::InstantPresentation;
@@ -149,7 +150,10 @@ pub(crate) fn hover_handle_host() -> (
     // Pin the focus so a reconcile's focus adoption never moves the handle's
     // source Slot between the test's trigger and its assertion.
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     host.present_current_interaction();
     (host, world, interaction, diagnostics)
 }

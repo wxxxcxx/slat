@@ -12,8 +12,12 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -105,8 +109,12 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
     );
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -179,8 +187,12 @@ fn maximize_exit_marks_the_layout_deferred_when_windowserver_bounds_are_unreadab
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -217,8 +229,12 @@ fn maximize_exit_retries_a_mismatched_windowserver_frame_without_reporting_defer
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -256,8 +272,12 @@ fn maximize_press_after_exit_uses_the_engine_focus_when_ax_focus_is_unreadable()
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -292,8 +312,12 @@ fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readba
     host.start();
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
     let settled_writes_before = world.borrow().writes;
 
@@ -346,8 +370,12 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     host.start();
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
     assert_eq!(
         host.execute(EngineCommand::Maximize),

@@ -31,7 +31,7 @@ fn placement_of(
         space,
         &view.spine_tree(),
         Some(window_id),
-        view.focus_owner(),
+        view.focus_owner(host.focus_event()),
         display.visible_frame,
         spool_domain::InteractionPresentationSpec::default(),
     )
@@ -161,7 +161,7 @@ fn a_gesture_from_a_non_focused_slots_bar_swaps_that_window() {
         "the drop exchanges the hovered window with the one under the pointer"
     );
     assert_eq!(
-        view.focus_owner(),
+        view.focus_owner(host.focus_event()),
         FocusOwner::Tiling(WindowId(1)),
         "a hover-started gesture never moves focus"
     );

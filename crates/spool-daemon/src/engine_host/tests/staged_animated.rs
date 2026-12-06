@@ -487,7 +487,7 @@ fn a_maximize_entry_stages_its_size_leg_and_the_engine_loop_lands_it() {
     let _ = host.scheduler.take_for_tick();
     let id = WindowId(1);
     world.borrow_mut().focused_window = Some(id);
-    host.spaces.set_focused_window(Some(id));
+    host.note_focus_event(Some(id));
     world
         .borrow_mut()
         .frames
@@ -570,7 +570,8 @@ fn a_real_animated_swap_sends_the_position_axis_then_stages_the_size_legs() {
             ),
         );
     }
-    host.spaces.set_focused_window(Some(one));
+    host.note_focus_event(Some(one));
+    system_focused(&world, Some(one));
     let _ = host.request_reconcile();
     world.borrow_mut().write_axes.clear();
 

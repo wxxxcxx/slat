@@ -105,12 +105,10 @@ where
                 }
             }
         }
-        if activation_window.is_some() {
-            self.focus_guard.suppressed_system_focus = None;
-        } else {
-            if let Err(outcome) = self.warp_pointer_to_display_center(&target_display) {
-                return outcome;
-            }
+        if activation_window.is_none()
+            && let Err(outcome) = self.warp_pointer_to_display_center(&target_display)
+        {
+            return outcome;
         }
 
         self.spaces.ensure_space(target_space);
@@ -124,9 +122,9 @@ where
             .cloned()
             .collect::<Vec<_>>();
         self.adopt_focus_display_candidates(target_space, &target_display, &live_candidates);
-        if let Some(window_id) = activation_window {
-            self.focus_window_in_current_space(window_id);
-        }
+        // `activation_window` was just activated, so the caller's own target
+        // is what this step presents; the engine records no focus and the
+        // `FocusChanged` the activation produces carries the fact later.
         self.focus_guard.focus_display_id = Some(target_display.id.clone());
         self.apply_layout_for(&target_display, spool_domain::PassOrigin::Background);
         self.refresh_visible_split_handles();
@@ -144,14 +142,6 @@ where
         &mut self,
         display: &DisplayInfo,
     ) -> Result<(), DisplayFocusOutcome> {
-        let previous_system_focus = match self.desktop.focused_window() {
-            Ok(Some(window)) => Some(window.id()),
-            Ok(None) => None,
-            Err(error) => {
-                self.report_error("focused window unreadable", error.to_string());
-                return Err(DisplayFocusOutcome::Failed);
-            }
-        };
         let center = spool_domain::Point::new(
             display.visible_frame.origin.x + display.visible_frame.size.width / 2.0,
             display.visible_frame.origin.y + display.visible_frame.size.height / 2.0,
@@ -160,8 +150,8 @@ where
             self.report_error("pointer move refused", error.to_string());
             return Err(DisplayFocusOutcome::Failed);
         }
-        self.focus_guard.suppressed_system_focus =
-            previous_system_focus.map(|window_id| (window_id, center));
+        // The pointer move is the whole gesture: this command needs no Focus
+        // Owner, records none, and suppresses nothing.
         Ok(())
     }
 
@@ -179,15 +169,12 @@ where
         &self,
         displays: &[DisplayInfo],
     ) -> Option<DisplayInfo> {
-        let focused_spaces = match self.spaces.focus_owner() {
-            FocusOwner::Floating(window_id) => {
-                self.desktop.spaces_of_window(window_id).ok().flatten()
-            }
-            FocusOwner::Tiling(window_id) => {
-                self.desktop.spaces_of_window(window_id).ok().flatten()
-            }
-            FocusOwner::None => None,
-        };
+        // The last focus event names the window whose live Space answers
+        // first. Resolving it against the current Space would substitute an
+        // entry-point window the system never focused.
+        let focused_spaces = self
+            .focus_event()
+            .and_then(|window_id| self.desktop.spaces_of_window(window_id).ok().flatten());
         // One chain, in the spec §3.5 order: the focused window's live Space,
         // the last focus display, the system active display, the inventory
         // head. `spool_domain::focus_display` owns it so display focus, Space
@@ -214,9 +201,13 @@ where
                 .collect::<Vec<_>>(),
             space,
         );
-        let reconciled =
-            self.facts
-                .reconcile_live_windows(&mut self.spaces, candidates, display.visible_frame);
+        let focus = self.spaces.focus_in_space(space, self.focus_event());
+        let reconciled = self.facts.reconcile_live_windows(
+            &mut self.spaces,
+            candidates,
+            display.visible_frame,
+            focus,
+        );
         self.activate_restored_windows(reconciled);
     }
 

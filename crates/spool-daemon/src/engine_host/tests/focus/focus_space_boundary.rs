@@ -14,13 +14,13 @@ fn ax_focus_in_an_invisible_space_keeps_the_visible_space_and_backdrop() {
     );
     world.borrow_mut().backdrop.clear();
     world.borrow_mut().backdrop_spaces.clear();
-    let focus_before = host.spaces.focused_window_id();
+    let focus_before = host.focused_window_id();
 
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(
-        host.spaces.focused_window_id(),
+        host.focused_window_id(),
         focus_before,
         "focus ownership must not move to the invisible Space"
     );
@@ -36,13 +36,19 @@ fn background_focus_in_an_invisible_space_cannot_move_the_current_space() {
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
     // Window 2 tiles in Space 7, then moves to the known but hidden Space 8.
-    host.spaces.set_focused_window(Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
+    world.borrow_mut().focused_window = Some(WindowId(2));
+    host.note_focus_event(Some(WindowId(2)));
+    world.borrow_mut().focused_now = Some(WindowId(2));
     let moved =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
     assert_eq!(moved, spool_domain::ContainerMoveOutcome::Moved);
     // Space 7 keeps a different Focus Owner, so only the background fact could
     // drag the current Space to 8.
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().latest_focused = Some(WindowId(2));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
@@ -80,13 +86,20 @@ fn background_focus_in_an_invisible_space_cannot_move_the_current_space() {
 fn ax_focus_in_a_visible_space_still_updates_focus_and_its_display() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(2));
 
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
-    assert_eq!(host.spaces.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(
+        host.focus_event_for_test(),
+        Some(WindowId(1)),
+        "the live fact moved, but only FocusChanged writes the trace"
+    );
     assert_eq!(
         host.focus_guard.focus_display_id,
         Some(DisplayId("test".into())),

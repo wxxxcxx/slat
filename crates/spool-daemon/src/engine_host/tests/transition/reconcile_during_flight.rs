@@ -11,7 +11,9 @@ use super::super::*;
 #[test]
 fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
     let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
@@ -21,7 +23,8 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_state_focus(&desktop_state, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     assert!(matches!(
@@ -123,7 +126,9 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
 #[test]
 fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
     let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
@@ -133,7 +138,8 @@ fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_state_focus(&desktop_state, Some(WindowId(1)));
     let from = desktop_state.borrow().windows[0].frame.unwrap();
     let to = Rect::new(
         from.origin.x.max(60.0) - 60.0,
@@ -187,7 +193,8 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_state_focus(&desktop_state, Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -262,7 +269,9 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
 #[test]
 fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
     let scenario = scripted_scenario(&[1, 2]);
+    let _desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
+    let _desktop = scenario.desktop.clone();
     let desktop_state = scenario.desktop.state();
     let diagnostics = scenario.diagnostics.clone();
     let recording = RecordingEngineStandIns::default();
@@ -273,7 +282,8 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_state_focus(&desktop_state, Some(WindowId(1)));
 
     let exemptions = || {
         diagnostics

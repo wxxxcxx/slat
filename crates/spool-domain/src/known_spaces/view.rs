@@ -26,6 +26,12 @@ impl<'a> KnownSpaceView<'a> {
         self.state.spine_tree(self.config)
     }
 
+    /// The Spine Tree with this pass's Focus Owner carried as the Focused
+    /// Container input.
+    pub fn spine_tree_with_focus(&self, focus: FocusOwner) -> ContainerTree {
+        self.state.spine_tree_with_focus(self.config, focus)
+    }
+
     pub fn window_chain(&self) -> &'a WindowChain {
         &self.state.window_chain
     }
@@ -38,12 +44,17 @@ impl<'a> KnownSpaceView<'a> {
         &self.state.floating_layer
     }
 
-    pub fn focus_owner(&self) -> FocusOwner {
-        self.state.focus_owner
+    /// The Focus Owner resolved from the last `FocusChanged` event.
+    ///
+    /// `focus_event` is the daemon's focus event trace, the only durable
+    /// focus fact in the system. A `None`, or a window this Space does not
+    /// manage, resolves to this Space's entry point.
+    pub fn focus_owner(&self, focus_event: Option<WindowId>) -> FocusOwner {
+        self.state.focus_owner_for(focus_event)
     }
 
-    pub fn focused_window_id(&self) -> Option<WindowId> {
-        match self.state.focus_owner {
+    pub fn focused_window_id(&self, focus_event: Option<WindowId>) -> Option<WindowId> {
+        match self.focus_owner(focus_event) {
             FocusOwner::Tiling(window_id) | FocusOwner::Floating(window_id) => Some(window_id),
             FocusOwner::None => None,
         }

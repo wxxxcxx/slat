@@ -202,8 +202,10 @@ fn a_space_switch_landing_replays_the_judgement_against_live_focus() {
     host.spaces.switch_space(SpaceId(8));
     host.replay_focus_ring_after_space_change();
     host.spaces.switch_space(home);
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    // The system moved focus while no `FocusChanged` arrived: the landing
+    // replay judges the live read against the trace the daemon already had.
     world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     host.replay_focus_ring_after_space_change();
 
     assert_eq!(

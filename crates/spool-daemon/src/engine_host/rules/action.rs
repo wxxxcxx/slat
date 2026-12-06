@@ -431,15 +431,16 @@ where
 
     /// The user toggled a window a rule had marked `ignore`.
     ///
-    /// Only a system-focused window can be toggled, and only while the rule's
-    /// session override is still in place. The override is cleared and the
+    /// The toggle resolves the window from one live system focus read, exactly
+    /// like every other focus-dependent command. Only while the rule's session
+    /// override is still in place. The override is cleared and the
     /// window is adopted as user-floating; the decision becomes terminal so
     /// the rule is never replayed.
     pub(in crate::engine_host) fn toggle_rule_ignored_window(&mut self) -> Option<WindowClass> {
         if !self.rule_set.enabled || self.rule_set.rules.is_empty() {
             return None;
         }
-        let focused = self.desktop.focused_window().ok().flatten()?;
+        let focused = self.desktop.focused_window_now().ok().flatten()?;
         let window_id = focused.id();
         let ignored_by_rule = matches!(
             self.rule_ledgers.decisions.get(window_id),

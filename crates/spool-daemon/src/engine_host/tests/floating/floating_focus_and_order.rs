@@ -49,7 +49,8 @@ fn moving_a_floating_container_to_another_space_keeps_it_floating() {
     host.start();
     host.spaces.add_floating_window(WindowId(9));
     host.spaces.focus_floating_window(WindowId(9));
-    host.spaces.focus_floating_window(WindowId(9));
+    system_focused(&world, Some(WindowId(9)));
+    host.note_focus_event(Some(WindowId(9)));
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
@@ -93,6 +94,7 @@ fn hidden_space_floating_containers_are_removed_when_their_window_closes() {
             spool_domain::ContainerId::floating(WindowId(9)),
             Rect::new(1000.0, 25.0, 1000.0, 800.0),
             false,
+            FocusOwner::None,
         ),
         spool_domain::ContainerSpaceMoveOutcome::Moved
     );
@@ -123,10 +125,10 @@ fn returning_to_a_space_restores_its_floating_focus() {
     host.start();
     host.spaces.add_floating_window(WindowId(77));
     host.spaces.focus_floating_window(WindowId(77));
-    assert_eq!(
-        host.spaces.focus_owner(),
-        FocusOwner::Floating(WindowId(77))
-    );
+    // The system focuses the floating window; the engine keeps only the event.
+    system_focused(&world, Some(WindowId(77)));
+    host.note_focus_event(Some(WindowId(77)));
+    assert_eq!(host.focus_owner(), FocusOwner::Floating(WindowId(77)));
 
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
@@ -138,10 +140,7 @@ fn returning_to_a_space_restores_its_floating_focus() {
         SpaceSwitchCommandOutcome::Switched
     );
 
-    assert_eq!(
-        host.spaces.focus_owner(),
-        FocusOwner::Floating(WindowId(77))
-    );
+    assert_eq!(host.focus_owner(), FocusOwner::Floating(WindowId(77)));
     assert_eq!(
         &world.borrow().activated[activated_before_return..],
         &[WindowId(77)]
@@ -168,6 +167,8 @@ fn floating_focus_rejects_display_move_without_side_effects() {
     host.spaces.ensure_space(SpaceId(8));
     host.spaces.add_floating_window(WindowId(9));
     host.spaces.focus_floating_window(WindowId(9));
+    system_focused(&world, Some(WindowId(9)));
+    host.note_focus_event(Some(WindowId(9)));
 
     let memberships_before = world.borrow().spaces.clone();
     let frames_before = world.borrow().frames.clone();
@@ -188,7 +189,7 @@ fn floating_focus_rejects_display_move_without_side_effects() {
     let profiles_before = host.spaces.slot_profiles();
     let current_space_before = host.spaces.current_space();
     let focus_display_before = host.focus_guard.focus_display_id.clone();
-    let focus_owner_before = host.spaces.focus_owner();
+    let focus_owner_before = host.focus_owner();
     let floating_order_before = current_view(&host.spaces).floating_layer().order().to_vec();
 
     for target in [
@@ -221,7 +222,7 @@ fn floating_focus_rejects_display_move_without_side_effects() {
     );
     assert_eq!(host.spaces.current_space(), current_space_before);
     assert_eq!(host.focus_guard.focus_display_id, focus_display_before);
-    assert_eq!(host.spaces.focus_owner(), focus_owner_before);
+    assert_eq!(host.focus_owner(), focus_owner_before);
     assert_eq!(current_view(&host.spaces).window_chain(), &chain_before);
     assert_eq!(host.spaces.slot_profiles(), profiles_before);
     assert_eq!(

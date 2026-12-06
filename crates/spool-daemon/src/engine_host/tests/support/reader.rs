@@ -247,6 +247,7 @@ impl WindowReading for TestDesktop {
     /// the last snapshot generation still names the previous owner.
     fn focused_window_now(&self) -> Result<Option<LiveWindow>, ReadError> {
         let mut world = self.0.borrow_mut();
+        world.live_focus_reads += 1;
         if world.fail_focused_now {
             return Err(ReadError::Unavailable(
                 "synthetic live focused-window refusal".into(),

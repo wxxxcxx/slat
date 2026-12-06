@@ -28,6 +28,8 @@ fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
         point: pointer,
     });
 
+    system_focused(&world, Some(WindowId(1)));
+
     assert_eq!(host.focused_window_id(), Some(WindowId(1)));
     assert_eq!(world.borrow().activated, vec![WindowId(1)]);
 

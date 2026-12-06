@@ -256,12 +256,11 @@ where
         // current tree. Restore the current Space before focus adoption, which
         // may then intentionally move to the focused display.
         self.restore_current_space_after_traversal(space_at_pass_start, &visible_space_ids);
-        // Membership changes are the case this check exists for: inserting a
-        // discovered window moves the derived Focus Owner to the last window
-        // in the batch, so the focus fact this pass reads must get the final
-        // say. A layout step never replaces that fact with a newer one, so
-        // this is unconditional rather than gated on membership changes.
-        self.check_and_update_focus(&visible_space_ids);
+        // The engine follows the last focus event to its Space after the
+        // traversal restored the Space the pass started on. Focus itself is
+        // never recorded: the event trace is the system's statement, and this
+        // step only points the engine at it.
+        self.adopt_focus_space(&visible_space_ids);
         // Multi-display reconciliation temporarily visits every visible
         // Space. Publish the complete Visible Space set after that traversal
         // and focus adoption are complete, so stale handles disappear even on
@@ -466,10 +465,12 @@ where
                 .collect::<Vec<_>>(),
             active_space,
         );
+        let focus = self.spaces.focus_in_space(active_space, self.focus_event());
         let reconciled = self.facts.reconcile_live_windows(
             &mut self.spaces,
             &live_windows,
             display.visible_frame,
+            focus,
         );
         self.activate_restored_windows(reconciled);
         true
