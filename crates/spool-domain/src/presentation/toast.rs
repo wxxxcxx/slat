@@ -35,11 +35,13 @@ pub const TOAST_LINE_HEIGHT_RATIO: f64 = 1.4;
 /// centred, so there is room for a long display name without clipping.
 pub const TOAST_WIDTH_RATIO: f64 = 0.4;
 
-/// Every literal the Toast can say (`.scratch/toast/spec.md` scenes 3–6). The
+/// Every literal the Toast can say (`.scratch/toast/spec.md` scenes 2–6). The
 /// copy lives here so the daemon never composes a sentence.
 pub const TOAST_TILING_ON: &str = "TILING ON";
 pub const TOAST_TILING_OFF: &str = "TILING OFF";
 pub const TOAST_TILING_PAUSED: &str = "TILING PAUSED";
+pub const TOAST_MONOCLE_ON: &str = "MONOCLE ON";
+pub const TOAST_MONOCLE_OFF: &str = "MONOCLE OFF";
 pub const TOAST_FLOATING: &str = "FLOATING";
 pub const TOAST_TILING: &str = "TILING";
 /// Decimal places for the ratio scene (`0.618`). Trailing zeros are trimmed
@@ -158,9 +160,8 @@ impl ToastPresentationSpec {
 /// The text contract: one primary line plus an optional secondary line.
 ///
 /// The literal strings live here so the daemon never invents copy and the
-/// platform never composes a sentence. Ticket 01 of the toast spec ships the
-/// Space scene; the remaining five scenes add their own constructors to this
-/// type.
+/// platform never composes a sentence. Every scene of the toast spec has its
+/// own constructor on this type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastText {
     pub primary: String,
@@ -198,11 +199,22 @@ impl ToastText {
 
     /// The tiling switch scene: `TILING ON` / `TILING OFF`.
     pub fn tiling(enabled: bool) -> Self {
-        Self::new(if enabled {
-            TOAST_TILING_ON
-        } else {
-            TOAST_TILING_OFF
-        })
+        Self::switch(TOAST_TILING_ON, TOAST_TILING_OFF, enabled)
+    }
+
+    /// The Monocle switch scene: `MONOCLE ON` / `MONOCLE OFF`.
+    ///
+    /// The Maximize hotkey toggles Monocle per Space (ADR-0023 2026-12-06
+    /// Amendment); this is what the press says once the mode flag really
+    /// changed.
+    pub fn monocle(enabled: bool) -> Self {
+        Self::switch(TOAST_MONOCLE_ON, TOAST_MONOCLE_OFF, enabled)
+    }
+
+    /// The boolean-switch shape both switch scenes share: the copy a flag
+    /// reads as.
+    fn switch(on: &str, off: &str, enabled: bool) -> Self {
+        Self::new(if enabled { on } else { off })
     }
 
     /// The Stage Manager pause scene: `TILING PAUSED` with the reason below
@@ -353,6 +365,12 @@ mod tests {
     fn the_tiling_scene_reports_which_way_the_switch_went() {
         assert_eq!(ToastText::tiling(true), ToastText::new(TOAST_TILING_ON));
         assert_eq!(ToastText::tiling(false), ToastText::new(TOAST_TILING_OFF));
+    }
+
+    #[test]
+    fn the_monocle_scene_reports_which_way_the_mode_went() {
+        assert_eq!(ToastText::monocle(true), ToastText::new(TOAST_MONOCLE_ON));
+        assert_eq!(ToastText::monocle(false), ToastText::new(TOAST_MONOCLE_OFF));
     }
 
     #[test]

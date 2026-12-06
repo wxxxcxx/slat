@@ -53,7 +53,18 @@ where
         };
         let focus = command_focus.unwrap_or(FocusOwner::None);
         if matches!(command, EngineCommand::Maximize) {
-            return self.execute_maximize();
+            let result = self.execute_maximize();
+            // Monocle changes only here, and this is the press that changed it:
+            // the outcome says which way, and `Unsupported` means the mode did
+            // not move, so it owes no hint.
+            if let EngineCommandResult::Maximized { outcome } = result {
+                match outcome {
+                    MaximizeOutcome::Entered => self.announce_monocle_toggle(true),
+                    MaximizeOutcome::Exited => self.announce_monocle_toggle(false),
+                    MaximizeOutcome::NoFocusedWindow | MaximizeOutcome::Unsupported => {}
+                }
+            }
+            return result;
         }
         if matches!(command, EngineCommand::Toggle) && self.facts.tiling_enabled() {
             self.exit_maximize_in_all_spaces();
