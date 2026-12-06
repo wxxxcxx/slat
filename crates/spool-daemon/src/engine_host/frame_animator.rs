@@ -26,10 +26,14 @@
 //!   interruption class named by ADR-0046 §3 drops the animations it owns and
 //!   leaves the window to the existing paths.
 //!
-//! A target that arrives while a window is in flight waits for the current
-//! segment to finish and then starts a new one from its landing frame. That
-//! is the pre-ADR-0046 "finish the segment, then go" semantics; ticket 03
-//! replaces it with "retarget from the current visual frame".
+//! A target that arrives while a window is in flight retargets the running
+//! timeline: the window's current visual frame (one single-window
+//! WindowServer read) becomes the new start, and the eased interpolation runs
+//! from there toward the newest target (ADR-0046 §3). The window never jumps
+//! back to its origin and never lands on the old target first. When the
+//! visual frame is unreadable, the current segment finishes and the newest
+//! target starts a new segment from its landing frame; that degradation is
+//! reported once per segment.
 
 mod advance;
 mod state;
@@ -52,12 +56,14 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    /// Start (or queue a continuation for) one window's frame animation.
+    /// Start one window's frame animation, or retarget the one already in
+    /// flight.
     ///
-    /// A second target while the window is in flight is remembered, not
-    /// applied: the current segment finishes and the queued one starts from
-    /// its landing frame (ticket 03 replaces this with a visual-frame
-    /// retarget). A window already at its target is written once, instantly.
+    /// A second target while the window is in flight restarts the timeline
+    /// from the window's current visual frame ([`Self::retarget_frame_animation`]),
+    /// so the motion continues toward the newest target without a rewind or
+    /// an intermediate landing. A window already at its target is written
+    /// once, instantly.
     pub(in crate::engine_host) fn start_frame_animation(
         &mut self,
         window_id: WindowId,
@@ -68,13 +74,11 @@ where
         now: Instant,
     ) {
         let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
-        if frame_write_axes(from, to).is_none() {
+        if self.frame_animator.owns(window_id) {
+            self.retarget_frame_animation(window_id, to, now);
             return;
         }
-        if let Some(animation) = self.frame_animator.animations.get_mut(&window_id) {
-            if !frames_agree(animation.to, to) {
-                animation.queued_target = Some(to);
-            }
+        if frame_write_axes(from, to).is_none() {
             return;
         }
         self.frame_animator.animations.insert(
@@ -88,9 +92,79 @@ where
                 last_written: from,
                 verify_attempts: 0,
                 queued_target: None,
+                fallback_reported: false,
             },
         );
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(space_id) {
+            memory.arm_animation_guard(
+                window_id,
+                now + spec.duration + FRAME_ANIMATION_GUARD_MARGIN,
+            );
+        }
+    }
+
+    /// Restart an in-flight timeline toward a newer target from the window's
+    /// current visual frame (ADR-0046 §3).
+    ///
+    /// The single-window WindowServer read is the compositor's truth, so the
+    /// new segment starts exactly where the user sees the window: no rewind to
+    /// the old `from`, no intermediate landing on the old `to`. The window
+    /// keeps one timeline — the newest target always wins, and repeated
+    /// retargets each restart the clock instead of stacking segments.
+    ///
+    /// When the visual frame cannot be read, the current segment keeps its
+    /// target and the newest one is queued behind it; the continuation starts
+    /// from the landing frame ([`Self::complete_frame_animation`]). That
+    /// degradation is reported once per segment.
+    fn retarget_frame_animation(&mut self, window_id: WindowId, to: Rect, now: Instant) {
+        let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+        let Some(animation) = self.frame_animator.animations.get(&window_id).copied() else {
+            return;
+        };
+        if frames_agree(animation.to, to) {
+            return;
+        }
+        let Some(observed) = self.desktop.window_server_frame(window_id) else {
+            let mut report = false;
+            if let Some(animation) = self.frame_animator.animations.get_mut(&window_id) {
+                animation.queued_target = Some(to);
+                if !animation.fallback_reported {
+                    animation.fallback_reported = true;
+                    report = true;
+                }
+            }
+            if report {
+                let mut fields = BTreeMap::new();
+                fields.insert("window".into(), window_id.0.to_string());
+                fields.insert("reason".into(), "WindowServer frame unreadable".into());
+                fields.insert(
+                    "fallback".into(),
+                    "finish the current segment, then start from its landing frame".into(),
+                );
+                self.desktop_diagnostics.report(DiagnosticEvent::new(
+                    DiagnosticLevel::Notice,
+                    "frame animation retarget without a visual frame",
+                    fields,
+                    BTreeMap::new(),
+                ));
+            }
+            return;
+        };
+        self.frame_animator.animations.insert(
+            window_id,
+            FrameAnimation {
+                space_id: animation.space_id,
+                from: observed,
+                to,
+                start: now,
+                interactive: animation.interactive,
+                last_written: observed,
+                verify_attempts: 0,
+                queued_target: None,
+                fallback_reported: false,
+            },
+        );
+        if let Some(memory) = self.spaces.layout_memory_mut_for_space(animation.space_id) {
             memory.arm_animation_guard(
                 window_id,
                 now + spec.duration + FRAME_ANIMATION_GUARD_MARGIN,
@@ -146,11 +220,10 @@ where
                     self.forget_frame_animation(window_id);
                 }
                 // A guarded window's pass reports `AlreadyAtTarget` for its
-                // in-flight frame. If that entry carries a *newer* target, the
-                // timeline queues it behind the current segment (ticket 02's
-                // finish-then-start semantics). Any other skip drops the
-                // timeline: the window is gone, unreadable or clamped and the
-                // existing paths own it again.
+                // in-flight frame. If that entry carries a *newer* target,
+                // the timeline retargets from the current visual frame. Any
+                // other skip drops the timeline: the window is gone,
+                // unreadable or clamped and the existing paths own it again.
                 LayoutWindowStatus::Skipped(reason) => {
                     if !self.frame_animator.owns(window_id) {
                         continue;
@@ -159,11 +232,12 @@ where
                         let newer = self.frame_animator.animations.get(&window_id).is_some_and(
                             |animation| !frames_agree(animation.to, result.transition.to),
                         );
-                        if newer
-                            && let Some(animation) =
-                                self.frame_animator.animations.get_mut(&window_id)
-                        {
-                            animation.queued_target = Some(result.transition.to);
+                        if newer {
+                            self.retarget_frame_animation(
+                                window_id,
+                                result.transition.to,
+                                pass_now,
+                            );
                         }
                     } else {
                         self.forget_frame_animation(window_id);

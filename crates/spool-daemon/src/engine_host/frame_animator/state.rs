@@ -52,8 +52,15 @@ pub(in crate::engine_host) struct FrameAnimation {
     pub(super) last_written: Rect,
     /// End-check rewrites already spent.
     pub(super) verify_attempts: u8,
-    /// The target a later pass asked for while this segment was in flight.
+    /// The fallback continuation: a target a later pass asked for while the
+    /// window's visual frame was unreadable. The current segment finishes
+    /// and the queued one starts from its landing frame (ticket 03's
+    /// degradation). A readable visual frame retargets in place instead.
     pub(super) queued_target: Option<Rect>,
+    /// Whether the unreadable-visual-frame degradation was reported for this
+    /// segment, so the diagnostic stays bounded (one per segment, not one per
+    /// retarget attempt).
+    pub(super) fallback_reported: bool,
 }
 
 impl FrameAnimation {
@@ -65,6 +72,24 @@ impl FrameAnimation {
     #[cfg(test)]
     pub(in crate::engine_host) fn queued_target(&self) -> Option<Rect> {
         self.queued_target
+    }
+
+    /// Test seam: whether the unreadable-visual-frame fallback was reported.
+    #[cfg(test)]
+    pub(in crate::engine_host) fn fallback_reported(&self) -> bool {
+        self.fallback_reported
+    }
+
+    /// Test seam: the segment's start frame.
+    #[cfg(test)]
+    pub(in crate::engine_host) fn origin_frame(&self) -> Rect {
+        self.from
+    }
+
+    /// Test seam: the segment's target frame.
+    #[cfg(test)]
+    pub(in crate::engine_host) fn target_frame(&self) -> Rect {
+        self.to
     }
 }
 

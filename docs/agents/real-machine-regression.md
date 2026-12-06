@@ -265,6 +265,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - Method：向 helper 发出 Normal 和 Centered frame 的写入请求；每次请求后读取真实 frame，若与请求不符则再发一次（充当下一趟布局的重写），并在 2 秒内等待 frame 收敛；随后请求低于最小尺寸的 frame 并等待真实 frame 离开上一状态；再用真实 constraints 评估常规容器与低于旧阈值的小容器，二者都应选出 Snapshot Proxy。
 - Pass：两条写入请求都已发出，且在请求或其后一次重写后落入 domain tolerance；低于最小尺寸的请求被系统夹到不小于最小值；写入不改变 container geometry；常规容器与小容器都被选中为 Snapshot Proxy（三态模型下不再有 Icon-Only）。写入本身不等待确认，因此这里判定的是「请求已发出」加「下一趟能观察到不符并重写」，不是同趟内收敛。
+- Evidence boundary：frame timeline 的 retarget（动画中再按交换从当前视觉帧续飞、连按两次不跳回起点、三次连按不抖）属人工视觉验收，登记为 `待人工验收`；deterministic 覆盖在 `cargo test -p spool-daemon engine_host::tests::frame_animator`，不以测试冒充真机通过。
 
 ### RM-CAPTURE-001 — ScreenCaptureKit and stand-in lifecycle
 
