@@ -8,8 +8,9 @@
 //! - the system reported a focus *event* — the focused window, or `None`;
 //! - the event names a window different from the previous focus event, so an
 //!   internal click that refocuses the same window does not replay a ring;
-//! - the window is managed (tiling or floating) in the engine's current Space,
-//!   and its live WindowServer frame can be read;
+//! - the window is managed (tiling or floating), and the surface it is
+//!   presented on — the stand-in covering it, else its live WindowServer
+//!   frame — can be read;
 //! - `focusRing.enabled` is on.
 //!
 //! A Space switch landing replays the same judgement once against the live
@@ -81,7 +82,7 @@ where
     G: DiagnosticsReporting,
 {
     /// Judge one system focus event and, if it names a managed window with
-    /// live geometry, play one ring for it.
+    /// a readable presented surface, play one ring for it.
     pub(in crate::engine_host) fn on_focus_changed(&mut self, focused: Option<WindowId>) {
         let previous = self.focus_guard.note_focus_event(focused);
         // Monocle follows the same trace and runs on the event, before the
@@ -128,7 +129,7 @@ where
     }
 
     /// Play one ring around `window` if this engine can name its Space, its
-    /// live geometry and its corner radius.
+    /// presented surface and its corner radius.
     fn play_focus_ring_for(&mut self, window: WindowId) {
         if !self.desktop_io_enabled || !self.facts.effective_tiling_enabled() {
             return;
@@ -149,11 +150,23 @@ where
         if !managed {
             return;
         }
-        // The WindowServer's frame is the compositor's truth: it covers the
-        // floating window's real edge and does not wait for an Accessibility
-        // snapshot generation (ticket 03's geometry rule).
-        let Some(frame) = self.desktop.window_server_frame(window) else {
-            return;
+        // The surface the user sees. While a stand-in presents this window the
+        // real window is parked off screen, so its WindowServer frame is not an
+        // edge anyone can see; the stand-in is the presented surface the ring
+        // must trace (ADR-0038 2026-06 amendment, ticket 08). A window with no
+        // presented cover falls back to the compositor's frame. Neither fact
+        // means no ring: a ring at a guessed rectangle is worse than none.
+        let frame = match self.standins.standin_window_frame(window) {
+            Some(presented) => presented,
+            // The cover is up but its frame cannot be read right now (the
+            // display read failed, or the proxy is gone). The real window is
+            // parked while covered, so falling back would draw the ring at an
+            // off-screen rectangle: fail closed instead.
+            None if self.standins.presented_windows().contains(&window) => return,
+            None => match self.desktop.window_server_frame(window) {
+                Some(live) => live,
+                None => return,
+            },
         };
         let corner_radius = self.spaces.config().window_corner_radius;
         self.interaction

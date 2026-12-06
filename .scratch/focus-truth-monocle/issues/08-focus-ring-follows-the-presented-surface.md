@@ -17,9 +17,22 @@
 
 ## 验收标准
 
-- [ ] 取几何时**先问替身**：`standin_window_frame(window)` 有值就用它（并把它当作「用户此刻看到的面」），否则用 `window_server_frame(window)`；两者都没有则不播（保留现有 fail-closed）
-- [ ] 圆角：替身面用同一个 `window_corner_radius`（替身与真实窗口同尺寸，圆角不需要另一套）
-- [ ] Space 归属：仍取**窗口所属 Space**（不是引擎当前 Space），保证多显示器时环落在正确的 Overlay 面板
-- [ ] 不改变：环永不进 `input_shape`、每 Space 并发上限 8、`active_focus_ring_count`、静止态零可见图层、`focusRing.enabled=false` 不播
-- [ ] 测试：替身呈现时取替身矩形（host 测试用假 `standin_window_frame` 返回一个可见矩形，断言 `play_focus_ring` 收到的是它而不是 park 帧）；无替身时取 WindowServer 帧；两者都没有时不播；跨 Space 时仍用所属 Space 的面板
-- [ ] 真机项登记为 `待人工验收`：焦点落到替身窗口（park 的窗口被替身呈现）时环画在替身上；交换/重排过程中环不跳到屏外
+- [x] 取几何时**先问替身**：`standin_window_frame(window)` 有值就用它（并把它当作「用户此刻看到的面」），否则用 `window_server_frame(window)`；两者都没有则不播（保留现有 fail-closed）
+- [x] 圆角：替身面用同一个 `window_corner_radius`（替身与真实窗口同尺寸，圆角不需要另一套）
+- [x] Space 归属：仍取**窗口所属 Space**（不是引擎当前 Space），保证多显示器时环落在正确的 Overlay 面板
+- [x] 不改变：环永不进 `input_shape`、每 Space 并发上限 8、`active_focus_ring_count`、静止态零可见图层、`focusRing.enabled=false` 不播
+- [x] 测试：替身呈现时取替身矩形（host 测试用假 `standin_window_frame` 返回一个可见矩形，断言 `play_focus_ring` 收到的是它而不是 park 帧）；无替身时取 WindowServer 帧；两者都没有时不播；跨 Space 时仍用所属 Space 的面板
+- [x] 真机项登记为 `待人工验收`：焦点落到替身窗口（park 的窗口被替身呈现）时环画在替身上；交换/重排过程中环不跳到屏外
+
+## 真机项（待人工验收）
+
+- [ ] 焦点落到替身窗口（park 的窗口被替身呈现）时，环画在替身可见矩形上
+- [ ] 交换/重排过程中（替身动画在飞）环不跳到屏外 park 位置
+
+## 实现记录（2026-12-06）
+
+`play_focus_ring_for` 先读 `self.standins.standin_window_frame(window)`，无值再读 `self.desktop.window_server_frame(window)`，两者都无则 `return`（fail-closed）。另有第三支：替身在呈现（`presented_windows()` 含该窗口）但 `standin_window_frame` 读不到（display 读取失败 / proxy 已不在）时不回退到 park 矩形，也不播——那是用户看不见的外缘。平台侧 `SystemStandInPresenter::stand_in_window_frame` 只在替身 `is_shown` 时回答，并返回已翻转为 top-left 全局坐标的 `window().frame()`，与 `window_server_frame` 和 Overlay `engine_layer_frame` 的坐标系一致，故无需二次转换。
+
+飞行期间的矩形：presenter 读的是 proxy window 的 `frame`；AppKit 经 `animator().setFrame_display` 飞行时该属性通常是目标矩形而非当帧矩形，所以「交换在飞时环贴着替身当帧外缘」不由确定性测试保证，列为真机验收项。环是 focus 事件时刻的一次性绘制，不随 tick 追踪。
+
+新增测试（`crates/spool-daemon/src/engine_host/tests/focus/focus_ring.rs`，模块内共 13）：`a_ring_on_a_presented_window_traces_the_stand_in_frame`、`a_ring_without_a_presented_stand_in_uses_the_window_server_frame`、`a_ring_with_neither_a_stand_in_nor_a_window_frame_plays_nothing`、`a_presented_cover_without_a_frame_fact_plays_nothing`、`a_ring_plays_on_the_space_that_owns_the_window`（引擎当前 Space 与窗口所属 Space 不同 + 替身呈现）。

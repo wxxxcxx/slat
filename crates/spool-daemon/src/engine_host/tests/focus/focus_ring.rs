@@ -2,7 +2,7 @@
 //! focus-truth-monocle spec).
 //!
 //! The platform draws; these tests lock when a ring is owed: a focus event
-//! that names a *different* managed window with readable live geometry.
+//! that names a *different* managed window with a readable presented surface.
 
 use super::super::*;
 
@@ -11,14 +11,25 @@ fn ring_host() -> (
     Rc<RefCell<TestWorld>>,
     RecordingInteraction,
 ) {
+    let (host, world, _standins, interaction) = ring_host_with_standins();
+    (host, world, interaction)
+}
+
+/// The stand-in host is a recording fake, so a test can inject the frame of a
+/// presented stand-in the way the platform presenter answers it.
+fn ring_host_with_standins() -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    RecordingEngineStandIns,
+    RecordingInteraction,
+) {
     let interaction = RecordingInteraction::default();
-    let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
-        Box::new(interaction.clone()),
-    );
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(standins.clone()), Box::new(interaction.clone()));
     host.start();
     install_drag_tree(&mut host);
-    (host, world, interaction)
+    (host, world, standins, interaction)
 }
 
 fn rings(interaction: &RecordingInteraction) -> Vec<(SpaceId, WindowId, Rect, f64)> {
@@ -41,6 +52,114 @@ fn a_window_switch_plays_one_ring_at_the_live_window_server_frame() {
         rings(&interaction),
         vec![(space, WindowId(2), frame, 10.0)],
         "the ring must follow the WindowServer frame and the configured corner radius"
+    );
+}
+
+#[test]
+fn a_ring_on_a_presented_window_traces_the_stand_in_frame() {
+    let (mut host, world, standins, interaction) = ring_host_with_standins();
+    let space = host.spaces.current_space().expect("a current Space");
+    // The real window is parked off screen; the user sees the stand-in.
+    let parked = Rect::new(-40_000.0, -40_000.0, 400.0, 300.0);
+    let presented = Rect::new(120.0, 80.0, 400.0, 300.0);
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(2), parked);
+    standins.frames.borrow_mut().insert(WindowId(2), presented);
+
+    host.on_system_event(SystemEvent::FocusChanged(Some(WindowId(2))));
+
+    assert_eq!(
+        rings(&interaction),
+        vec![(space, WindowId(2), presented, 10.0)],
+        "the ring must trace the presented stand-in surface, not the parked real window"
+    );
+    assert!(
+        standins.frame_reads.borrow().contains(&WindowId(2)),
+        "the ring asks the stand-in host before the WindowServer"
+    );
+}
+
+#[test]
+fn a_ring_without_a_presented_stand_in_uses_the_window_server_frame() {
+    let (mut host, world, standins, interaction) = ring_host_with_standins();
+    let space = host.spaces.current_space().expect("a current Space");
+    let frame = Rect::new(120.0, 80.0, 400.0, 300.0);
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(2), frame);
+
+    host.on_system_event(SystemEvent::FocusChanged(Some(WindowId(2))));
+
+    assert_eq!(
+        rings(&interaction),
+        vec![(space, WindowId(2), frame, 10.0)],
+        "without a presented stand-in the WindowServer frame is the surface"
+    );
+    assert!(
+        standins.frame_reads.borrow().contains(&WindowId(2)),
+        "the fallback still asks the stand-in host first"
+    );
+}
+
+#[test]
+fn a_ring_with_neither_a_stand_in_nor_a_window_frame_plays_nothing() {
+    let (mut host, world, interaction) = ring_host(); // No stand-in frame fact and no WindowServer frame fact at all.
+    world.borrow_mut().frames.remove(&WindowId(2));
+    host.on_system_event(SystemEvent::FocusChanged(Some(WindowId(2))));
+    assert!(
+        rings(&interaction).is_empty(),
+        "no presented surface and no readable WindowServer frame means no ring"
+    );
+}
+
+#[test]
+fn a_presented_cover_without_a_frame_fact_plays_nothing() {
+    let (mut host, world, mut standins, interaction) = ring_host_with_standins();
+    // The presenter shows a cover, but the frame read fails: the real window's
+    // parked rectangle is not a surface the user can see.
+    standins.present(
+        WindowId(2),
+        Rect::new(120.0, 80.0, 400.0, 300.0),
+        StandInContent::Snapshot(None),
+    );
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(2), Rect::new(-40_000.0, -40_000.0, 400.0, 300.0));
+
+    host.on_system_event(SystemEvent::FocusChanged(Some(WindowId(2))));
+
+    assert!(
+        rings(&interaction).is_empty(),
+        "a presented cover with no readable frame must not fall back to the parked window"
+    );
+}
+
+#[test]
+fn a_ring_plays_on_the_space_that_owns_the_window() {
+    let (mut host, world, standins, interaction) = ring_host_with_standins();
+    let home = host.spaces.current_space().expect("a current Space");
+    host.spaces.ensure_space(SpaceId(8));
+    host.spaces.switch_space(SpaceId(8));
+    // The multi-display risk this locks: the engine's current Space is not the
+    // window's, and the surface the user sees is the cover, not the parked
+    // real window.
+    let presented = Rect::new(60.0, 40.0, 300.0, 200.0);
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(1), Rect::new(-40_000.0, -40_000.0, 300.0, 200.0));
+    standins.frames.borrow_mut().insert(WindowId(1), presented);
+
+    host.on_system_event(SystemEvent::FocusChanged(Some(WindowId(1))));
+
+    assert_eq!(
+        rings(&interaction),
+        vec![(home, WindowId(1), presented, 10.0)],
+        "the ring lands on the Space that owns the window, not the engine's current Space"
     );
 }
 
