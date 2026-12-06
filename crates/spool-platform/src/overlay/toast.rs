@@ -111,7 +111,11 @@ impl ToastRegistry {
     ) -> Result<(), String> {
         let marker = MainThreadMarker::new()
             .ok_or_else(|| "toasts must be played on the AppKit main thread".to_string())?;
-        if let Some(previous) = shared.borrow().current.as_ref().map(|toast| toast.sequence) {
+        // Read the sequence in its own statement: a `if let` on `shared.borrow()`
+        // keeps the `RefCell` borrow alive for the whole body, so the
+        // `borrow_mut()` below would panic ("RefCell already borrowed").
+        let previous = shared.borrow().current.as_ref().map(|toast| toast.sequence);
+        if let Some(previous) = previous {
             shared.borrow_mut().remove_sequence(previous);
         }
 
