@@ -64,7 +64,7 @@ pub use engine::{
 };
 pub use floating::{
     FloatingLayer, MaximizeWindowDisposition, WindowClass, WindowClassifier, WindowFacts,
-    maximize_window_disposition,
+    is_non_standard_window, maximize_window_disposition,
 };
 pub use floating_geometry::{
     FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, MOVE_STEP, RESIZE_STEP,

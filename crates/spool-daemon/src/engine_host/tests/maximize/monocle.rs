@@ -203,3 +203,63 @@ fn monocle_freezes_while_the_focus_names_another_space() {
     );
     assert!(host.spaces.is_maximizing());
 }
+
+#[test]
+fn monocle_clears_the_target_for_an_unmanaged_standard_window_without_stealing_focus() {
+    let (mut host, world, _) = host_with_state();
+    // An ordinary AX standard window that no Known Space manages.
+    world.borrow_mut().windows.push(live_window(WindowId(77)));
+    host.start();
+    press_monocle_on(&mut host, &world, WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+    let activated_before = world.borrow().activated.len();
+
+    focus_event(&mut host, &world, WindowId(77));
+
+    assert_eq!(
+        host.spaces.maximize_target(),
+        None,
+        "an unmanaged standard window clears the target; it is never maximized"
+    );
+    assert!(
+        host.spaces.is_monocle_in_space(SpaceId(7)),
+        "the mode stays on for the next tiling focus"
+    );
+    let tree = current_view(&host.spaces).spine_tree();
+    let layouts = tree.compute_layout(display);
+    for window_id in [WindowId(1), WindowId(2)] {
+        let node = tree
+            .find_leaf(window_id)
+            .map(|(node_id, _)| node_id)
+            .expect("both windows stay in the chain");
+        assert_eq!(
+            world.borrow().frames.get(&window_id),
+            layouts.get(&node),
+            "{window_id:?} returns to its ordinary container"
+        );
+    }
+    assert_eq!(
+        world.borrow().activated.len(),
+        activated_before,
+        "the focus-driven restore must not activate the window the user left: {:?}",
+        world.borrow().activated
+    );
+}
+
+#[test]
+fn an_unreadable_focus_fact_freezes_the_target() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    press_monocle_on(&mut host, &world, WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+
+    world.borrow_mut().fail_focused_window = true;
+    host.on_system_event(SystemEvent::FocusChanged(None));
+
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(WindowId(1)),
+        "a focus event that names no window is not evidence of a change"
+    );
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+}

@@ -244,6 +244,10 @@ fn toggling_tiling_off_restores_maximize_neighbours_before_dropping_layout_memor
         world.borrow().frames[&WindowId(2)]
     );
     assert!(!host.spaces.is_maximizing());
+    assert!(
+        !host.spaces.is_monocle_in_space(SpaceId(7)),
+        "Clear Tiling Presentation retires the mode with the layout"
+    );
 }
 
 #[test]
@@ -313,6 +317,12 @@ fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
         host.spaces.maximizing_spaces().is_empty(),
         "tiling off ends Maximize in every Known Space before Layout Memory is cleared"
     );
+    for space in [SpaceId(7), SpaceId(8)] {
+        assert!(
+            !host.spaces.is_monocle_in_space(space),
+            "tiling off retires Space {space:?}'s Monocle flag too"
+        );
+    }
     let view = host.spaces.view(SpaceId(7)).unwrap();
     let tree = view.spine_tree();
     let node = tree

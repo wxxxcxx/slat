@@ -214,6 +214,21 @@ impl KnownSpaceState {
         } else {
             MaximizeLayer::Floating
         };
+        let state = self.maximize_state(target, target_return_frame, layer, parked_return_frames);
+        self.maximize = Some(state.clone());
+        Some(state)
+    }
+
+    /// The one builder for a transient Maximize record: entry and the Monocle
+    /// handoff differ only in the target, its return frame, the layer and the
+    /// parked set they hand in.
+    fn maximize_state(
+        &self,
+        target: WindowId,
+        target_return_frame: Rect,
+        layer: MaximizeLayer,
+        parked_return_frames: BTreeMap<WindowId, Rect>,
+    ) -> MaximizeState {
         let target_was_parked = self.layout_memory.parks_real_window(target);
         let target_was_proxy = self.layout_memory.has_standin_proxy(target);
         // A normal floating target returns to the frame it had when Maximize
@@ -230,7 +245,7 @@ impl KnownSpaceState {
                     .map(|state| (*window_id, state))
             })
             .collect();
-        let state = MaximizeState {
+        MaximizeState {
             target,
             target_return_frame,
             layer,
@@ -239,9 +254,7 @@ impl KnownSpaceState {
             target_return_state,
             parked_return_frames,
             parked_return_states,
-        };
-        self.maximize = Some(state.clone());
-        Some(state)
+        }
     }
 
     pub(in crate::known_spaces) fn stop_maximize(&mut self) -> Option<MaximizeExit> {
@@ -280,31 +293,14 @@ impl KnownSpaceState {
         if let Some((departed, frame)) = departed_return_frame {
             parked_return_frames.insert(departed, frame);
         }
-        let target_was_parked = self.layout_memory.parks_real_window(target);
-        let target_was_proxy = self.layout_memory.has_standin_proxy(target);
-        let target_return_state = target_was_proxy
-            .then(|| self.layout_memory.state_for_window(target))
-            .flatten();
-        let parked_return_states = parked_return_frames
-            .keys()
-            .filter_map(|window_id| {
-                self.layout_memory
-                    .state_for_window(*window_id)
-                    .map(|state| (*window_id, state))
-            })
-            .collect();
-        let state = MaximizeState {
+        // Only a tiling target can carry Monocle, so the handoff never changes
+        // the layer the mode was entered with.
+        let state = self.maximize_state(
             target,
             target_return_frame,
-            // Only a tiling target can carry Monocle, so the handoff never
-            // changes the layer the mode was entered with.
-            layer: MaximizeLayer::Tiling,
-            target_was_parked,
-            target_was_proxy,
-            target_return_state,
+            MaximizeLayer::Tiling,
             parked_return_frames,
-            parked_return_states,
-        };
+        );
         self.maximize = Some(state.clone());
         Some(state)
     }

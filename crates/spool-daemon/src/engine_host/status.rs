@@ -96,16 +96,12 @@ where
                 .is_some_and(|space| self.spaces.is_monocle_in_space(space))
     }
 
+    /// Whether the live focus fact names a window this engine manages. The
+    /// consumption contract above is wider than this on purpose: a Space in
+    /// Monocle keeps the chord even when no managed window holds the focus.
     #[cfg(test)]
     pub(crate) fn focused_window_is_managed(&self) -> bool {
-        // A Space the user put in Monocle keeps the chord even when the focus
-        // it names is a sheet, a floating window or another application: that is
-        // the press which turns the mode off again.
         self.system_focused_managed_window().is_some()
-            || self
-                .spaces
-                .current_space()
-                .is_some_and(|space| self.spaces.is_monocle_in_space(space))
     }
 
     pub(crate) fn engine_loop_status(

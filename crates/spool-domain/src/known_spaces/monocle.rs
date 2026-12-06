@@ -41,17 +41,6 @@ pub enum MonocleDecision {
     Maximize(WindowId),
 }
 
-impl MonocleDecision {
-    /// The target this decision leaves the Space with, `None` when the
-    /// decision does not touch the active maximize.
-    pub const fn maximized_target(self) -> Option<WindowId> {
-        match self {
-            Self::Maximize(window_id) => Some(window_id),
-            Self::Off | Self::Keep | Self::Restore => None,
-        }
-    }
-}
-
 /// Resolve one Space's Monocle target from the focus event trace.
 ///
 /// The ordering follows the ADR exactly: a tiling focus always wins, a

@@ -26,12 +26,6 @@ pub(in crate::engine_host) enum MaximizeExitAttempt {
     Deferred(String),
 }
 
-impl MaximizeExitAttempt {
-    pub(in crate::engine_host) fn exited(&self) -> bool {
-        matches!(self, Self::Exited)
-    }
-}
-
 impl<D, W, G> EngineHost<D, W, G>
 where
     D: super::EngineDesktop,
@@ -67,6 +61,24 @@ where
             &self.desktop_diagnostics,
             self.standins.as_mut(),
         );
+        self.finish_transient_maximize_pass(space, &report, pass_now);
+    }
+
+    /// The tail every transient maximize pass shares: record the writes it
+    /// made, arm the animation bookkeeping, keep the target's cover for one
+    /// frame and defer the layout when the facts were unreadable.
+    ///
+    /// An animated Maximize write makes the application tween the frame exactly
+    /// as a settled direct write does, so it arms the same bounded
+    /// compositor-check exemption (ADR-0044 §4). The pass runs outside the
+    /// settled pipeline — Maximize never waits for a layout reconcile — so it
+    /// arms its own exemption from its own clock.
+    pub(in crate::engine_host) fn finish_transient_maximize_pass(
+        &mut self,
+        space: spool_domain::SpaceId,
+        report: &LayoutPassReport,
+        pass_now: std::time::Instant,
+    ) {
         let writes = report
             .window_results
             .iter()
@@ -74,17 +86,12 @@ where
             .map(|result| (result.window_id, result.transition))
             .collect::<Vec<_>>();
         self.echo_ledger.arm_pass_writes(pass_now, &writes);
-        // An animated Maximize write makes the application tween the frame
-        // exactly as a settled direct write does, so it arms the same bounded
-        // compositor-check exemption (ADR-0044 §4). The pass is deliberately
-        // outside the settled pipeline — Maximize never waits for a layout
-        // reconcile — so it arms its own exemption from its own clock.
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space)) {
-            arm_animation_guards(&report, memory, pass_now);
+            arm_animation_guards(report, memory, pass_now);
         }
         // An animated Maximize write starts a frame timeline for the engine
         // loop to drive.
-        self.register_frame_animations(&report, Some(space), false, &BTreeSet::new(), pass_now);
+        self.register_frame_animations(report, Some(space), false, &BTreeSet::new(), pass_now);
         // The target's cover is retained for one frame so its real window can
         // accept the new geometry without exposing the desktop. The engine
         // loop owns that settlement (see `settle_pending_maximize_standins`);
@@ -101,7 +108,7 @@ where
             self.pending_maximize_standin_settle
                 .insert(*window_id, write);
         }
-        self.defer_layout_if_unreadable(&report);
+        self.defer_layout_if_unreadable(report);
     }
 
     /// Settle every Maximize cover the last layout pass deliberately kept for

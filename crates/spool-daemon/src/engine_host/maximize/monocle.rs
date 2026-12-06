@@ -52,27 +52,41 @@ where
             };
         };
         if self.spaces.is_monocle_in_space(space) {
-            self.spaces.set_monocle_in_space(space, false);
-            self.maximize_exits.pending_spaces.remove(&space);
-            self.maximize_exits.reported_failures.remove(&space);
-            // Turning the mode off ends the active maximize outright: every
-            // parked neighbour comes back and the target returns to its slot.
-            return if self.exit_maximize_in_space(space).exited() {
-                EngineCommandResult::Maximized {
-                    outcome: MaximizeOutcome::Exited,
-                }
-            } else {
-                EngineCommandResult::Maximized {
-                    outcome: MaximizeOutcome::Unsupported,
-                }
-            };
+            return self.toggle_monocle_off(space);
         }
         self.spaces.set_monocle_in_space(space, true);
         // The flag alone moves nothing: the target rule decides the first
         // target from the same focus trace every later change uses.
-        let _ = self.evaluate_monocle_for_space(space);
+        self.evaluate_monocle_for_space(space);
         EngineCommandResult::Maximized {
             outcome: MaximizeOutcome::Entered,
+        }
+    }
+
+    /// Turn the mode off and end the active maximize with it.
+    ///
+    /// The mode really changed even when the restore has to wait for a
+    /// readable display inventory: that deferral stays on the lifecycle
+    /// queue, is diagnosed once and is retried by the reconcile, instead of
+    /// being reported as a press that did nothing.
+    fn toggle_monocle_off(&mut self, space: spool_domain::SpaceId) -> EngineCommandResult {
+        self.spaces.set_monocle_in_space(space, false);
+        match self.exit_maximize_in_space(space) {
+            MaximizeExitAttempt::Exited | MaximizeExitAttempt::NothingToExit => {
+                self.maximize_exits.pending_spaces.remove(&space);
+                self.maximize_exits.reported_failures.remove(&space);
+            }
+            MaximizeExitAttempt::Deferred(reason) => {
+                self.maximize_exits.pending_spaces.insert(space);
+                self.maximize_exits.reported_failures.remove(&space);
+                self.report_error(
+                    "maximize exit deferred on Monocle toggle-off",
+                    format!("Space #{}: {reason}", space.0),
+                );
+            }
+        }
+        EngineCommandResult::Maximized {
+            outcome: MaximizeOutcome::Exited,
         }
     }
 
@@ -86,48 +100,55 @@ where
     }
 
     /// Re-evaluate one Space's Monocle target from the focus event trace.
-    /// Returns whether the layout was written.
+    ///
+    /// A Space that is not in Monocle, not visible, or whose target needs a
+    /// fact this engine cannot read simply does not move; every path that had
+    /// something to say reports through the window diagnostics of the step
+    /// that refused.
     pub(in crate::engine_host) fn evaluate_monocle_for_space(
         &mut self,
         space: spool_domain::SpaceId,
-    ) -> bool {
+    ) {
         if !self.spaces.is_monocle_in_space(space)
             || !self.desktop_io_enabled
             || !self.facts.effective_tiling_enabled()
             || self.floating_geometry_settling
         {
-            return false;
+            return;
         }
         // Only a Space a display shows evaluates; another Space's Monocle
         // freezes exactly as another Space's focus does.
         if self.space_is_visible(space) != Some(true) {
-            return false;
+            return;
         }
-        let decision = spool_domain::monocle_decision(
+        match spool_domain::monocle_decision(
             true,
             self.spaces
                 .maximize_for_space(space)
                 .map(|state| state.target),
             self.monocle_focus_fact(space),
-        );
-        match decision {
+        ) {
             spool_domain::MonocleDecision::Maximize(target) => {
-                self.monocle_maximize_target(space, target)
+                self.monocle_maximize_target(space, target);
             }
             // Target := none. The mode stays on: the next tiling focus
-            // maximizes again without another press.
-            spool_domain::MonocleDecision::Restore => self.exit_maximize_in_space(space).exited(),
-            spool_domain::MonocleDecision::Keep | spool_domain::MonocleDecision::Off => false,
+            // maximizes again without another press. The focus itself caused
+            // this exit, so it must not be taken back from the window the user
+            // just chose.
+            spool_domain::MonocleDecision::Restore => {
+                self.exit_maximize_in_space_with_focus(space, false);
+            }
+            spool_domain::MonocleDecision::Keep | spool_domain::MonocleDecision::Off => {}
         }
     }
 
     /// Classify the focus event trace against the Space being evaluated.
     fn monocle_focus_fact(&self, space: spool_domain::SpaceId) -> spool_domain::MonocleFocusFact {
         use spool_domain::MonocleFocusFact;
+        // No readable focus window is a missing fact, not a change: freezing
+        // is the only fail-closed answer (ADR-0032 constraint 3).
         let Some(focused) = self.focus_event() else {
-            // No focus event names anything: that is a displaced focus, not a
-            // missing evaluation.
-            return MonocleFocusFact::Displaced;
+            return MonocleFocusFact::Unknown;
         };
         if self
             .spaces
@@ -148,30 +169,30 @@ where
         {
             return MonocleFocusFact::OtherSpace;
         }
-        // An unmanaged window still splits into the standard/unmanaged case
-        // (target cleared) and the sheet/dialog/menu case (layout frozen).
-        // The standard-window classification is the existing Maximize
-        // disposition; an unreadable read freezes rather than guesses.
+        // An unmanaged window still splits into the standard case (target
+        // cleared) and the sheet/dialog/panel/menu case (layout frozen), with
+        // the same standard-window classification the rest of the engine uses.
         match self.desktop.live_window(focused) {
-            Ok(Some(live)) => match spool_domain::maximize_window_disposition(&live) {
-                spool_domain::MaximizeWindowDisposition::Park => MonocleFocusFact::Displaced,
-                spool_domain::MaximizeWindowDisposition::LeaveVisible => {
+            Ok(Some(live)) => {
+                if spool_domain::is_non_standard_window(&live) {
                     MonocleFocusFact::NonStandard
+                } else {
+                    MonocleFocusFact::Displaced
                 }
-            },
+            }
             Ok(None) | Err(_) => MonocleFocusFact::Unknown,
         }
     }
 
     /// Bring `space`'s active maximize to `target`: a handoff when one window
     /// already holds the frame, an entry when it does not.
-    fn monocle_maximize_target(&mut self, space: spool_domain::SpaceId, target: WindowId) -> bool {
+    fn monocle_maximize_target(&mut self, space: spool_domain::SpaceId, target: WindowId) {
         match self
             .spaces
             .maximize_for_space(space)
             .map(|state| state.target)
         {
-            Some(previous) if previous == target => false,
+            Some(previous) if previous == target => {}
             Some(previous) => self.monocle_handoff(space, previous, target),
             None => self.enter_maximize_for(space, target),
         }
@@ -180,40 +201,41 @@ where
     /// The Maximize entry for one explicit tiling target.
     ///
     /// Every reason this could not complete is reported through the existing
-    /// unreadable-window diagnostics and leaves the Space without a target; the
-    /// next evaluation retries instead of guessing a frame.
-    fn enter_maximize_for(&mut self, space: spool_domain::SpaceId, target: WindowId) -> bool {
+    /// window diagnostics and leaves the Space without a target; the next
+    /// evaluation retries instead of guessing a frame.
+    fn enter_maximize_for(&mut self, space: spool_domain::SpaceId, target: WindowId) {
         let Some(display) = self.display_for_space(space) else {
-            return false;
+            self.report_window_error(
+                "maximize entry without display facts",
+                target,
+                "the display inventory named no display for this Space".into(),
+            );
+            return;
         };
+        // Only a tiling window can carry Monocle, whatever path asked.
         if !self.spaces.is_tiling_window_in_space(space, target) {
-            return false;
+            self.report_window_error(
+                "maximize entry target is not tiling",
+                target,
+                "Monocle only maximizes a Window Chain window".into(),
+            );
+            return;
         }
         let memory = self.spaces.layout_memory_for_space(space);
-        let target_was_proxy = memory.is_some_and(|memory| memory.has_standin_proxy(target));
         // The return frame is the container frame the ordinary layout gives the
         // window (ADR-0023 Amendment §3). Reading it from the tree keeps the
         // entry from depending on the AX snapshot the user's click just
         // invalidated; a Space without a tree falls back to the remembered
         // interaction rect, exactly as the old press did.
-        let container_frame = self
-            .spaces
-            .view(space)
-            .map(|view| view.spine_tree().compute_layout(display.visible_frame))
-            .and_then(|layouts| {
-                let tree = self.spaces.tree_for_space(space)?;
-                let (node_id, _) = tree.find_leaf(target)?;
-                layouts.get(&node_id).copied()
-            });
+        let container_frame = self.container_frame_in_space(space, target, &display);
         let remembered_frame = memory.and_then(|memory| memory.interaction_rect(target));
-        let target_return_frame = container_frame.or(remembered_frame);
-        let Some(target_return_frame) = target_return_frame else {
+        let Some(target_return_frame) = container_frame.or(remembered_frame) else {
             self.report_window_error(
                 "maximize target frame unreadable",
                 target,
                 "the Space has no container geometry for the window".into(),
             );
-            return false;
+            return;
         };
         let window_ids = self.spaces.window_ids_for_space(space);
         let mut parked_return_frames = std::collections::BTreeMap::new();
@@ -232,13 +254,12 @@ where
                 parked_return_frames.insert(*window_id, frame);
             }
         }
-        let _ = target_was_proxy;
         if self
             .spaces
             .start_maximize_in_space(space, target, target_return_frame, parked_return_frames)
             .is_none()
         {
-            return false;
+            return;
         }
         self.cancel_all_pointer_interactions();
         self.apply_maximize_layout_in_space(space, &display);
@@ -251,7 +272,6 @@ where
         // which derives the same empty list from the parking pass.
         self.present_split_handles_for_space(space, &display);
         self.present_backdrop();
-        true
     }
 
     /// Hand the maximize frame from `previous` to `target` inside one Space,
@@ -261,77 +281,96 @@ where
         space: spool_domain::SpaceId,
         previous: WindowId,
         target: WindowId,
-    ) -> bool {
+    ) {
         let Some(display) = self.display_for_space(space) else {
-            return false;
+            self.report_window_error(
+                "monocle handoff without display facts",
+                target,
+                "the display inventory named no display for this Space".into(),
+            );
+            return;
         };
-        // Both return frames come from engine truth: the container geometry the
-        // ordinary layout would give the window. A window that left the chain
-        // keeps the frame its maximize record already holds.
-        let layouts = self
-            .spaces
-            .view(space)
-            .map(|view| view.spine_tree().compute_layout(display.visible_frame));
-        let container_frame = |window_id: WindowId| {
-            let tree = self.spaces.tree_for_space(space)?;
-            let (node_id, _) = tree.find_leaf(window_id)?;
-            layouts.as_ref()?.get(&node_id).copied()
+        let Some(handoff) = self.monocle_handoff_facts(space, previous, target, &display) else {
+            return;
         };
-        let Some(target_return_frame) = container_frame(target) else {
-            return false;
+        self.settle_pending_maximize_standins();
+        let pass_now = std::time::Instant::now();
+        let frame_writer = writers::FrameAnimatingWriter::new(&self.writer);
+        let writer = InteractiveWindowWriter(&frame_writer);
+        let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
+        let Some(report) = self.spaces.apply_monocle_handoff(
+            &handoff,
+            &writer,
+            &self.desktop_diagnostics,
+            self.standins.as_mut(),
+        ) else {
+            return;
         };
-        let previous_return_frame = container_frame(previous).or_else(|| {
-            self.spaces
-                .maximize_for_space(space)
-                .map(|state| state.target_return_frame)
-        });
+        self.finish_transient_maximize_pass(space, &report, pass_now);
+        self.sync_standin_visibility_from_current_displays();
+        self.retain_managed_standins();
+        self.activate_window(target);
+        self.present_split_handles_for_space(space, &display);
+        self.present_backdrop();
+    }
+
+    /// Both return frames a handoff writes, resolved from engine truth: the
+    /// container geometry the ordinary layout gives the windows. A window that
+    /// left the chain keeps the frame its maximize record already holds.
+    fn monocle_handoff_facts(
+        &mut self,
+        space: spool_domain::SpaceId,
+        previous: WindowId,
+        target: WindowId,
+        display: &DisplayInfo,
+    ) -> Option<spool_domain::MonocleHandoff> {
+        let Some(target_return_frame) = self.container_frame_in_space(space, target, display)
+        else {
+            self.report_window_error(
+                "monocle handoff target has no container frame",
+                target,
+                "the Space has no container geometry for the window".into(),
+            );
+            return None;
+        };
+        let previous_return_frame = self
+            .container_frame_in_space(space, previous, display)
+            .or_else(|| {
+                self.spaces
+                    .maximize_for_space(space)
+                    .map(|state| state.target_return_frame)
+            });
         let Some(previous_return_frame) = previous_return_frame else {
-            return false;
+            self.report_window_error(
+                "monocle handoff has no frame for the outgoing window",
+                previous,
+                "the maximize record holds no return frame".into(),
+            );
+            return None;
         };
-        let handoff = spool_domain::MonocleHandoff {
+        Some(spool_domain::MonocleHandoff {
             space,
             previous_target: previous,
             previous_return_frame,
             target,
             target_return_frame,
             screen_bounds: display.visible_frame,
-        };
-        let pass_now = std::time::Instant::now();
-        let grace = standins::ControlGraceWriter::new(&self.writer, self.control_grace());
-        let Some(report) = self.spaces.apply_monocle_handoff(
-            &handoff,
-            &grace,
-            &self.desktop_diagnostics,
-            self.standins.as_mut(),
-        ) else {
-            return false;
-        };
-        let writes = report
-            .window_results
-            .iter()
-            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
-            .map(|result| (result.window_id, result.transition))
-            .collect::<Vec<_>>();
-        self.echo_ledger.arm_pass_writes(pass_now, &writes);
-        self.settle_pending_maximize_standins();
-        for window_id in &report.standin_dismissals {
-            let write = report
-                .window_results
-                .iter()
-                .find(|result| result.window_id == *window_id)
-                .map_or(StandInWrite::Rejected, |result| {
-                    StandInWrite::from_layout_status(&result.status)
-                });
-            self.pending_maximize_standin_settle
-                .insert(*window_id, write);
-        }
-        self.defer_layout_if_unreadable(&report);
-        self.sync_standin_visibility_from_current_displays();
-        self.retain_managed_standins();
-        self.activate_window(target);
-        self.present_split_handles_for_space(space, &display);
-        self.present_backdrop();
-        true
+        })
+    }
+
+    /// The container rectangle the ordinary layout gives one window of
+    /// `space`, from the Space's own tree.
+    fn container_frame_in_space(
+        &self,
+        space: spool_domain::SpaceId,
+        window_id: WindowId,
+        display: &DisplayInfo,
+    ) -> Option<Rect> {
+        let tree = self.spaces.tree_for_space(space)?;
+        let (node_id, _) = tree.find_leaf(window_id)?;
+        tree.compute_layout(display.visible_frame)
+            .get(&node_id)
+            .copied()
     }
 
     /// The display whose current Space is `space`, else the active display.
