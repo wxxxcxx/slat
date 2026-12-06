@@ -4,6 +4,7 @@ use super::{
     SLOT_DRAG_HANDLE_EXIT_DELAY, SlotDragHandlePresentationSpec, StandInControlsPresentationSpec,
     StandInPresentationSpec,
 };
+use crate::{StandInControl, StandInControlState, StandInControlsPresentation};
 
 #[test]
 fn configured_backdrop_colors_replace_only_the_configured_state() {
@@ -390,48 +391,155 @@ fn the_landing_write_is_pixel_exact() {
 /// The budget counts platform writes, not windows: a whole-frame write is the
 /// `size → position → size` protocol, so one window can spend three of the
 /// two-write budget and the second window waits.
+/// The geometry comes from ticket 01; the sheen profiles are the system
+/// measurements, kept as nine stops per state so the Apple adapter only maps
+/// values. `inactive` is the measured near-white translucent layer: 20% alpha
+/// falling to 16% with a 0.5pt bright rim at both poles.
 #[test]
-fn standin_traffic_lights_match_the_system_geometry_and_colour_matrix() {
+fn standin_traffic_lights_match_the_system_geometry_sheen_and_glyph_matrix() {
     let spec = StandInControlsPresentationSpec::default();
     assert_eq!(spec.button_diameter, 14.0, "system circles are 14pt");
     assert_eq!(spec.button_gap, 9.0, "9pt between neighbouring circles");
     assert_eq!(spec.leading_inset, 9.0, "first circle starts 9pt in");
-    assert_eq!(
-        spec.inactive_color,
-        PresentationColor::Rgba(240, 240, 240, 0x2E),
-        "the inactive light is a near-white 18% layer (measured 20%->16%)"
-    );
+    assert_eq!(spec.sheen_rim_width, 0.5, "the measured rim is 0.5pt");
+    assert_eq!(spec.glyph_side, 6.0, "glyph side is the estimated 6pt");
 
-    for control in crate::StandInControl::ALL {
-        assert_eq!(
-            spec.button_color(control, true, true, false),
-            spec.color(control),
-            "{control:?}: focused draws its own colour"
-        );
-        assert_eq!(
-            spec.button_color(control, false, true, false),
-            spec.inactive_color,
-            "{control:?}: a merely hovered stand-in greys all three"
-        );
-        assert_eq!(
-            spec.button_color(control, true, false, false),
-            spec.disabled_color,
-            "{control:?}: a disabled control stays grey even when focused"
+    for sheen in [
+        spec.inactive_sheen,
+        spec.close_sheen,
+        spec.minimize_sheen,
+        spec.fullscreen_sheen,
+    ] {
+        assert_eq!(sheen.len(), 9, "nine measured stops");
+        assert_eq!(sheen[0].location, 0.0, "starts at the circle top");
+        assert_eq!(sheen[8].location, 1.0, "ends at the circle bottom");
+        assert!(
+            sheen
+                .windows(2)
+                .all(|pair| pair[0].location < pair[1].location),
+            "stop locations must ascend from top to bottom"
         );
     }
 
-    let pressed = spec.button_color(crate::StandInControl::Close, true, true, true);
-    let (red, green, blue, alpha) = spec.close_color.rgba8();
-    let factor = spec.button_pressed_darken_factor;
+    // Inactive: a bright rim (alpha > 0.95) at both poles, then a 20% -> 16%
+    // translucent near-white fill through the middle.
+    let inactive = spec.inactive_sheen;
+    assert!(inactive[0].color.rgba8().3 >= 242, "top rim is ~95%");
+    assert!(inactive[8].color.rgba8().3 >= 245, "bottom rim is ~96%");
+    assert_eq!(inactive[2].color.rgba8(), (245, 245, 245, 51), "20% at 1pt");
     assert_eq!(
-        pressed,
-        PresentationColor::Rgba(
-            (f64::from(red) * factor) as u8,
-            (f64::from(green) * factor) as u8,
-            (f64::from(blue) * factor) as u8,
-            alpha,
-        )
+        inactive[5].color.rgba8(),
+        (236, 236, 236, 42),
+        "16.5% near the bottom"
     );
+    assert!(
+        inactive[6].color.rgba8().3 < inactive[2].color.rgba8().3,
+        "the fill darkens downwards instead of staying flat"
+    );
+
+    // Focused cores are the measured #F55044 / #FCB200 / #00BC00 at 0.29.
+    assert_eq!(spec.close_sheen[3].color.rgba8(), (0xF5, 0x50, 0x44, 0xFF));
+    assert_eq!(
+        spec.minimize_sheen[3].color.rgba8(),
+        (0xFC, 0xB2, 0x00, 0xFF)
+    );
+    assert_eq!(
+        spec.fullscreen_sheen[3].color.rgba8(),
+        (0x00, 0xBC, 0x00, 0xFF)
+    );
+    assert!(
+        spec.close_sheen[0].color != spec.close_sheen[3].color,
+        "poles are brighter than the core"
+    );
+
+    for control in StandInControl::ALL {
+        assert_eq!(
+            spec.button_sheen(control, false, true, false),
+            spec.inactive_sheen,
+            "{control:?}: a merely hovered stand-in greys all three"
+        );
+        assert_eq!(
+            spec.button_sheen(control, true, true, false),
+            spec.focused_sheen(control),
+            "{control:?}: focused draws its own measured gradient"
+        );
+        assert!(
+            spec.button_sheen(control, true, false, false)
+                .iter()
+                .all(|stop| stop.color == spec.disabled_color),
+            "{control:?}: a disabled control stays flat grey"
+        );
+    }
+
+    let pressed = spec.button_sheen(StandInControl::Close, true, true, true);
+    let factor = spec.button_pressed_darken_factor;
+    for (darkened, base) in pressed.iter().zip(spec.close_sheen.iter()) {
+        let (red, green, blue, alpha) = base.color.rgba8();
+        assert_eq!(darkened.location, base.location);
+        assert_eq!(
+            darkened.color,
+            PresentationColor::Rgba(
+                (f64::from(red) * factor) as u8,
+                (f64::from(green) * factor) as u8,
+                (f64::from(blue) * factor) as u8,
+                alpha,
+            )
+        );
+    }
+
+    assert_eq!(
+        spec.glyph_color(StandInControl::Close, true, true),
+        spec.close_glyph_color
+    );
+    assert_eq!(
+        spec.glyph_color(StandInControl::Minimize, true, true),
+        spec.minimize_glyph_color
+    );
+    assert_eq!(
+        spec.glyph_color(StandInControl::Fullscreen, true, true),
+        spec.fullscreen_glyph_color
+    );
+    assert_eq!(
+        spec.glyph_color(StandInControl::Close, true, false),
+        spec.inactive_glyph_color,
+        "an inactive light draws the mid grey glyph"
+    );
+    assert_eq!(
+        spec.glyph_color(StandInControl::Close, false, true),
+        spec.inactive_glyph_color,
+        "a disabled control draws the mid grey glyph"
+    );
+}
+
+/// The system reveals the glyphs as a group: the pointer on any one button's
+/// hit rect shows all three, and leaving every button hides all three.
+#[test]
+fn one_hovered_control_reveals_all_three_glyphs() {
+    let controls = StandInControl::ALL
+        .iter()
+        .map(|control| StandInControlState {
+            control: *control,
+            enabled: true,
+        })
+        .collect::<Vec<_>>();
+    for hovered in [
+        None,
+        Some(StandInControl::Close),
+        Some(StandInControl::Minimize),
+        Some(StandInControl::Fullscreen),
+    ] {
+        let presentation = StandInControlsPresentation {
+            controls: controls.clone(),
+            hovered,
+            pressed: None,
+            focused: false,
+        };
+        assert_eq!(
+            presentation.glyphs_visible(),
+            hovered.is_some(),
+            "hovered={hovered:?}: one group judgement drives all three glyphs"
+        );
+    }
 }
 
 #[test]

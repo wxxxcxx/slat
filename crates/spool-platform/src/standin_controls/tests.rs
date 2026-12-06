@@ -118,6 +118,75 @@ fn control_layers_attach_only_to_their_dedicated_overlay_layers() {
     assert!(layers.controls_opacity() > 0.9, "the cluster is faded in");
 }
 
+fn cluster_states() -> Vec<StandInControlState> {
+    StandInControl::ALL
+        .iter()
+        .map(|control| StandInControlState {
+            control: *control,
+            enabled: true,
+        })
+        .collect()
+}
+
+/// Four hover states x three buttons: the pointer on any one button reveals
+/// all three glyphs (the system asks the group), and leaving every button
+/// hides all three, whatever the focus state.
+#[test]
+fn hovering_any_button_reveals_all_three_glyphs() {
+    let spec = StandInControlsPresentationSpec::default();
+    let band_layer = CALayer::new();
+    let control_layer = CALayer::new();
+    let mut layers = StandInControlLayers::new(spec, &band_layer, &control_layer);
+    layers.set_standin_size(Size::new(400.0, 300.0));
+    for focused in [false, true] {
+        for hovered in [
+            None,
+            Some(StandInControl::Close),
+            Some(StandInControl::Minimize),
+            Some(StandInControl::Fullscreen),
+        ] {
+            layers.present(&StandInControlsPresentation {
+                controls: cluster_states(),
+                hovered,
+                pressed: None,
+                focused,
+            });
+            let hidden = layers.glyph_hidden_states();
+            assert_eq!(hidden.len(), 3, "all three buttons are presented");
+            for (control, is_hidden) in hidden {
+                assert_eq!(
+                    is_hidden,
+                    hovered.is_none(),
+                    "{control:?} with hovered={hovered:?}, focused={focused}"
+                );
+            }
+        }
+    }
+}
+
+/// Every button draws a nine-stop gradient that runs down the circle, so the
+/// measured sheen profile lands on screen and no flat background fill remains.
+#[test]
+fn every_button_carries_a_vertical_nine_stop_sheen() {
+    let spec = StandInControlsPresentationSpec::default();
+    let band_layer = CALayer::new();
+    let control_layer = CALayer::new();
+    let mut layers = StandInControlLayers::new(spec, &band_layer, &control_layer);
+    layers.set_standin_size(Size::new(400.0, 300.0));
+    layers.present(&StandInControlsPresentation {
+        controls: cluster_states(),
+        hovered: Some(StandInControl::Close),
+        pressed: None,
+        focused: true,
+    });
+    for control in StandInControl::ALL {
+        let (stops, start, end) = layers.sheen(control).expect("the button is presented");
+        assert_eq!(stops, 9, "{control:?}: nine measured stops");
+        assert_eq!(start, (0.5, 1.0), "{control:?}: gradient starts at the top");
+        assert_eq!(end, (0.5, 0.0), "{control:?}: gradient ends at the bottom");
+    }
+}
+
 #[test]
 fn band_crop_maps_the_top_left_of_a_stretched_snapshot() {
     // The snapshot is stretched over the whole stand-in, so the band's

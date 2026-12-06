@@ -123,6 +123,16 @@ impl StandInControlsPresentation {
     pub fn is_empty(&self) -> bool {
         self.controls.is_empty()
     }
+
+    /// Whether the cluster draws its glyphs.
+    ///
+    /// The system asks the button group, not each button: the pointer anywhere
+    /// on the cluster (any one button's hit rect) reveals `×`, `−`, and `+`
+    /// together, and leaving every button hides all three. One judgement drives
+    /// all three buttons.
+    pub fn glyphs_visible(&self) -> bool {
+        self.hovered.is_some()
+    }
 }
 
 /// The rects a rendered control cluster occupies, in stand-in-local points
