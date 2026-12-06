@@ -1,6 +1,18 @@
 //! Push-style system observation ports and value-only event payloads.
 
 use crate::{DirtyReason, PointerEvent, ProcessId, WindowId};
+use std::time::Duration;
+
+/// How long a focus notification waits before the system focus fact is read.
+///
+/// A single `Cmd+Tab` or an App-internal window switch fires several
+/// notifications (`AXFocusedWindowChanged`, the workspace activation, sometimes
+/// a sheet's focus bounce). Reading once, after this window, names the last
+/// window and delivers exactly one `FocusChanged`; it is short enough that the
+/// focus ring still feels immediate. The value belongs to the domain for the
+/// same reason every other product timing does: the platform maps it to a
+/// dispatch deadline and never invents its own rhythm.
+pub const FOCUS_CHANGE_DEBOUNCE: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowFactChange {
@@ -80,6 +92,17 @@ pub trait WindowObserving {
     fn observe_application_event(&mut self, pid: ProcessId) -> Vec<WindowObservationFailure> {
         self.observe_applications(&[pid])
     }
+
+    /// Report every Accessibility `AXFocusedWindowChanged` of an observed
+    /// application as a bare "focus moved" ping.
+    ///
+    /// Window observation has no focus fact of its own (a focused window is
+    /// not a window fact), and the ping deliberately carries no payload: the
+    /// listener reads the system focus fact once, so a burst of callbacks
+    /// cannot deliver a stale window identity. The callback runs on the
+    /// observation worker's thread, hence the `Send` bound; it must only
+    /// enqueue work on the main thread.
+    fn set_on_focus_change(&mut self, _on_change: Option<Box<dyn FnMut() + Send>>) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +114,14 @@ pub enum SystemEvent {
     ApplicationUnhidden,
     SpaceChanged,
     DisplaysChanged,
+    /// The system's focused window changed, coalesced by the platform source.
+    ///
+    /// `Some(id)` is the window the Accessibility focus fact names after the
+    /// debounce window; `None` means no window owns focus (the desktop, or an
+    /// application whose `AXFocusedWindow` read failed). One App-internal
+    /// window switch produces this event: `AXFocusedWindowChanged` fires
+    /// without an application activation.
+    FocusChanged(Option<WindowId>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +147,7 @@ impl SystemEvent {
             Self::ApplicationUnhidden => DirtyReason::ApplicationUnhidden,
             Self::SpaceChanged => DirtyReason::SpaceChanged,
             Self::DisplaysChanged => DirtyReason::DisplaysChanged,
+            Self::FocusChanged(_) => DirtyReason::FocusChanged,
         }
     }
 }
@@ -139,6 +171,18 @@ pub trait PointerEventObserving {
 mod tests {
     use super::{DirtyReason, WindowFactChange};
     use crate::WindowId;
+
+    #[test]
+    fn a_focus_change_schedules_the_focus_reconcile() {
+        assert_eq!(
+            crate::SystemEvent::FocusChanged(Some(crate::WindowId(7))).dirty_reason(),
+            crate::DirtyReason::FocusChanged
+        );
+        assert_eq!(
+            crate::SystemEvent::FocusChanged(None).dirty_reason(),
+            crate::DirtyReason::FocusChanged
+        );
+    }
 
     #[test]
     fn six_window_fact_changes_map_to_distinct_dirty_reasons() {

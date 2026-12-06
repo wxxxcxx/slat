@@ -68,8 +68,8 @@ use spool_domain::{
     ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent,
     DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
     DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
-    FloatingMoveOutcome, FocusDirection, FocusOwner, GeometryOutcome, HotkeyCommand,
-    InteractionPresenting, KeyBinding, KnownSpaces, LayoutConfig, LayoutPassReport,
+    FloatingMoveOutcome, FocusDirection, FocusOwner, FocusRingPresentationSpec, GeometryOutcome,
+    HotkeyCommand, InteractionPresenting, KeyBinding, KnownSpaces, LayoutConfig, LayoutPassReport,
     LayoutRatioAction, LayoutWindowStatus, MaximizeLayer, MaximizeOutcome, PauseReason,
     PointerEventObserving, PointerReading, PointerWriting, ProcessId, Reach, ReconcileGate,
     ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision, RuleEvaluation, RuleFacts,
@@ -280,6 +280,9 @@ where
     /// keeps Floating Move animated; `false` makes every direct write
     /// instant. Park-path flights answer to `layoutTransitionAnimation`.
     window_frame_animation: bool,
+    /// The focus ring's edge bookkeeping and resolved presentation spec
+    /// (ticket 03 of the focus-truth-monocle spec).
+    focus_ring: focus::FocusRingEdge,
     /// Session-level rule state: decisions, the startup adoption baseline,
     /// the pid first-window map, and bounded move-retry bookkeeping.
     /// [`rules::ledgers::RuleLedgers`] owns every entry; adding a rule-state

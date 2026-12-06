@@ -28,6 +28,10 @@ where
         let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
         let controls_presentation =
             spool_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
+        // `focusRing.enabled == false` resolves to no spec, so the ring is
+        // never drawn and the focus events still drive the reconcile.
+        let focus_ring =
+            focus::FocusRingEdge::new(FocusRingPresentationSpec::from_config(&config.focus_ring));
         let EngineHostDependencies {
             desktop,
             writer,
@@ -112,6 +116,7 @@ where
                 space_stretch_duration_ms,
             ),
             window_frame_animation,
+            focus_ring,
             rule_ledgers: RuleLedgers::new(),
         };
         // Share the Control Action Grace fact with the stand-in presentation

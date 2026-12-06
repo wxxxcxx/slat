@@ -4,6 +4,7 @@
 //! color, level, and proportions live here as explicit engine-owned specs.
 
 mod backdrop;
+mod focus_ring;
 mod interaction;
 mod primitives;
 mod standin;
@@ -13,6 +14,10 @@ mod tests;
 pub use backdrop::{
     BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BackdropColor, BackdropOverlayPaint,
     BackdropPaint, BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
+};
+pub use focus_ring::{
+    FOCUS_RING_ALPHA, FOCUS_RING_GLOW_OPACITY, FOCUS_RING_GLOW_RADIUS, FOCUS_RING_MAX_CONCURRENT,
+    FOCUS_RING_OUTSET, FOCUS_RING_STROKE_WIDTH, FocusRingEasing, FocusRingPresentationSpec,
 };
 pub use interaction::{
     InteractionPresentationSpec, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,

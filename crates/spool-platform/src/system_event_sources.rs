@@ -1,5 +1,6 @@
 //! AppKit/NSWorkspace notifications that represent system-wide fact changes.
 
+use crate::system_focus_source::FocusChangeSource;
 use block2::RcBlock;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, rc::Retained};
@@ -35,6 +36,8 @@ enum PointerMonitorBlock {
 pub struct SystemEventSources {
     on_event: EventCallback,
     registrations: Vec<(Retained<NSNotificationCenter>, ObserverToken)>,
+    /// The coalesced focus reader both focus sources feed.
+    focus: FocusChangeSource,
 }
 
 impl Default for SystemEventSources {
@@ -44,11 +47,39 @@ impl Default for SystemEventSources {
 }
 
 impl SystemEventSources {
+    /// Must be called on the AppKit main thread: the focus drain it registers
+    /// invokes a main-thread-only callback.
     pub fn new() -> Self {
+        let on_event: EventCallback = Rc::new(RefCell::new(None));
+        let focus = FocusChangeSource::new(Rc::clone(&on_event));
         Self {
-            on_event: Rc::new(RefCell::new(None)),
+            on_event,
             registrations: Vec::new(),
+            focus,
         }
+    }
+
+    /// The handle the window observer uses to report Accessibility focus
+    /// changes. Clone it freely: every clone feeds the same coalesced drain.
+    pub fn focus_change_signal(&self) -> crate::system_focus_source::FocusChangeSignal {
+        self.focus.signal()
+    }
+
+    /// Register a notification that only means "the system focus fact may have
+    /// moved", feeding the same debounced read as the AX callback.
+    fn register_focus_change(
+        &mut self,
+        center: Retained<NSNotificationCenter>,
+        name: &'static objc2_foundation::NSNotificationName,
+    ) {
+        let signal = self.focus_change_signal();
+        let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
+            signal.notify();
+        });
+        let token = unsafe {
+            center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+        };
+        self.registrations.push((center, token));
     }
 
     fn register(
@@ -203,6 +234,13 @@ impl SystemEventObserving for SystemEventSources {
             unsafe { NSWorkspaceDidActivateApplicationNotification },
             SystemEvent::ApplicationActivated,
         );
+        // An application activation is also a focus change: the frontmost
+        // application's focused window becomes the system focus. Same
+        // debounce, same single read — this is what makes `Cmd+Tab` play a
+        // ring even when no AX callback reaches our observer.
+        self.register_focus_change(workspace.clone(), unsafe {
+            NSWorkspaceDidActivateApplicationNotification
+        });
         self.register_application(
             workspace.clone(),
             unsafe { NSWorkspaceDidLaunchApplicationNotification },

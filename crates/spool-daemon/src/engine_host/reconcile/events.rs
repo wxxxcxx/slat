@@ -95,6 +95,12 @@ where
                 // the visible one (ADR-0024).
                 self.present_backdrop();
             }
+            // One App-internal window switch reports this event without an
+            // application activation. The ring is played here, before the
+            // reconcile, so the glow follows the user's click rather than the
+            // next dirty tick; the mark below still schedules the reconcile
+            // that adopts the new focus.
+            SystemEvent::FocusChanged(focused) => self.on_focus_changed(focused),
             _ => {}
         }
         self.scheduler.mark_dirty(event.dirty_reason());

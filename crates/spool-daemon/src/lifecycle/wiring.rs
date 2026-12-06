@@ -59,6 +59,12 @@ pub(crate) fn wire_daemon(
     events.set_on_event(Some(Box::new(move |event| {
         let _ = event_tx.send(MainThreadInput::SystemEvent(event));
     })));
+    // `AXFocusedWindowChanged` arrives on the Accessibility worker's thread;
+    // the signal only schedules the debounced main-thread read that becomes
+    // `SystemEvent::FocusChanged` (ticket 03). The workspace activation
+    // notification feeds the same drain inside the event source.
+    let focus_change = events.focus_change_signal();
+    observer.set_on_focus_change(Some(Box::new(move || focus_change.notify())));
     let mut pointer = SystemPointerInput::new();
     let pointer_tx = call_tx.clone();
     let pointer_log_path = run_config.log_path.clone();

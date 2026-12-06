@@ -18,7 +18,7 @@ pub use split_divider::{
 
 use crate::{
     ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect,
-    SlotDragHandlePlacement, SpaceId, SplitOrientation, visible_rect_difference,
+    SlotDragHandlePlacement, SpaceId, SplitOrientation, WindowId, visible_rect_difference,
 };
 use std::collections::BTreeSet;
 
@@ -64,6 +64,25 @@ pub trait InteractionPresenting {
     /// daemon-stop path.
     fn retain_split_handle_spaces(&mut self, _spaces: &BTreeSet<SpaceId>) {}
     fn set_cursor(&mut self, cursor: PointerCursor);
+
+    /// Play one focus ring on `space`'s Overlay panel: a transient glow
+    /// around `window`'s live WindowServer `frame`, with `corner_radius` and
+    /// the look the domain spec names.
+    ///
+    /// Declarative on purpose: the daemon has already decided that a ring is
+    /// owed (focus edge, managed window, live geometry), and the presenter
+    /// only owns "draw it once and remove it when the fade ends". The ring
+    /// never joins the input shape — a glow must not swallow a click — and it
+    /// never counts as a visible layer of the idle Overlay.
+    fn play_focus_ring(
+        &mut self,
+        _space: SpaceId,
+        _window: WindowId,
+        _frame: Rect,
+        _corner_radius: f64,
+        _spec: &crate::FocusRingPresentationSpec,
+    ) {
+    }
 }
 
 impl PointerCursor {
