@@ -56,6 +56,9 @@ pub const BAND_VEIL_PLATEAU_TRANSITION: f64 = 0.12;
 pub struct StandInControlsPresentationSpec {
     pub enabled: bool,
     pub blur: bool,
+    /// Blur radius applied to the whole snapshot picture, in points (Item
+    /// #159). `0` shows the decoded capture pixel for pixel.
+    pub blur_radius: f64,
     pub button_diameter: f64,
     pub button_gap: f64,
     pub leading_inset: f64,
@@ -116,6 +119,7 @@ impl Default for StandInControlsPresentationSpec {
         Self {
             enabled: true,
             blur: true,
+            blur_radius: crate::config::STANDIN_BLUR_RADIUS_DEFAULT,
             button_diameter: 14.0,
             button_gap: 9.0,
             leading_inset: 9.0,
@@ -169,6 +173,7 @@ impl StandInControlsPresentationSpec {
         Self {
             enabled: config.enabled,
             blur: config.blur,
+            blur_radius: config.blur_radius,
             ..Self::default()
         }
     }

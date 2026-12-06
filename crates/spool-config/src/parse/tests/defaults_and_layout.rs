@@ -202,6 +202,7 @@ fn standin_controls_default_on_and_accept_each_switch() {
         spool_domain::StandInControlsConfig {
             enabled: true,
             blur: true,
+            blur_radius: 6.0,
         }
     );
     let configured = parse("standinControls = { enabled = false, blur = false }")
@@ -212,6 +213,7 @@ fn standin_controls_default_on_and_accept_each_switch() {
         spool_domain::StandInControlsConfig {
             enabled: false,
             blur: false,
+            blur_radius: 0.0,
         }
     );
     let partial = parse("standinControls = { blur = false }")
@@ -222,7 +224,47 @@ fn standin_controls_default_on_and_accept_each_switch() {
         spool_domain::StandInControlsConfig {
             enabled: true,
             blur: false,
+            blur_radius: 0.0,
         }
+    );
+}
+
+#[test]
+fn standin_blur_accepts_both_the_boolean_and_the_object_form() {
+    // Item #159: the historical boolean keeps its meaning, the object form adds
+    // the snapshot's blur radius in points.
+    let boolean_on = parse("standinControls = { blur = true }")
+        .unwrap()
+        .standin_controls;
+    assert!(boolean_on.blur);
+    assert_eq!(
+        boolean_on.blur_radius, 6.0,
+        "a bare `true` means the default radius"
+    );
+
+    let explicit = parse("standinControls = { blur = { enabled = true, radius = 10 } }")
+        .unwrap()
+        .standin_controls;
+    assert!(explicit.blur);
+    assert_eq!(explicit.blur_radius, 10.0);
+
+    let off = parse("standinControls = { blur = { enabled = false } }")
+        .unwrap()
+        .standin_controls;
+    assert!(!off.blur, "`enabled` is the band switch");
+
+    let zero = parse("standinControls = { blur = { radius = 0 } }")
+        .unwrap()
+        .standin_controls;
+    assert!(zero.blur, "a radius of 0 keeps the band");
+    assert_eq!(zero.blur_radius, 0.0);
+
+    let clamped = parse("standinControls = { blur = { radius = 60 } }")
+        .unwrap()
+        .standin_controls;
+    assert_eq!(
+        clamped.blur_radius, 40.0,
+        "an oversized radius clamps to the documented maximum"
     );
 }
 
@@ -232,6 +274,9 @@ fn invalid_standin_control_values_reject_the_whole_config() {
         "standinControls = true",
         "standinControls = { enabled = \"yes\" }",
         "standinControls = { blur = 1 }",
+        "standinControls = { blur = { radius = -1 } }",
+        "standinControls = { blur = { radius = \"wide\" } }",
+        "standinControls = { blur = { enabled = \"on\" } }",
     ] {
         let error = parse(source).unwrap_err();
         assert!(

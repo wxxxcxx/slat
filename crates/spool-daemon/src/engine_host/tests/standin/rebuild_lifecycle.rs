@@ -553,6 +553,7 @@ fn disabling_the_feature_restores_the_plain_standin() {
         standin_controls: spool_domain::StandInControlsConfig {
             enabled: false,
             blur: true,
+            blur_radius: 0.0,
         },
         ..LayoutConfig::default()
     };

@@ -152,6 +152,36 @@ fn main() {
          snapshot view's own layer: {after:?}"
     );
     assert_rect_close(after.band.frame, Rect::new(0.0, 0.0, 120.0, 44.0));
+    // Item #159: the picture in the layer is the blurred one. The capture is
+    // 800px wide for a 400pt stand-in, so the default 6pt radius lands on 12
+    // pixels.
+    assert_eq!(
+        after.snapshot_blur_radius, 12,
+        "the default radius must reach the picture: {after:?}"
+    );
+
+    // Blur off puts the decoded capture into the layer instead: the fact reads
+    // 0, which is how a first-present regression in the off path shows up.
+    let mut plain = SystemStandInPresenter::new(
+        SystemDesktop::new(),
+        StandInPresentationSpec::default(),
+        StandInControlsPresentationSpec {
+            blur_radius: 0.0,
+            ..StandInControlsPresentationSpec::default()
+        },
+    )
+    .expect("unblurred stand-in presenter");
+    plain.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(800, 600))),
+    );
+    let unblurred = attributes(&plain, stand_in, "blur radius 0");
+    assert_eq!(
+        unblurred.snapshot_blur_radius, 0,
+        "a zero radius must leave the capture unblurred: {unblurred:?}"
+    );
+    plain.retire_all();
 
     presenter.dismiss(stand_in);
     assert!(

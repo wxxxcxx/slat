@@ -1,13 +1,15 @@
 use super::helpers::{child_visibility, configure_effect_layer, resized_child_frames};
 use super::presenter::SystemStandInPresenter;
 use super::types::StandInWindow;
+use crate::snapshot_blur;
 use crate::standin_menu::StandInMenuPanel;
 use objc2::AnyThread;
 use objc2_app_kit::NSImage;
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use spool_domain::{
     ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent, StandInControlMenuPresentation,
-    StandInControlsPresentation, StandInLanding, StandInPresenter, WindowId,
+    StandInControlsPresentation, StandInControlsPresentationSpec, StandInLanding, StandInPresenter,
+    WindowId, WindowScreenshot,
 };
 use std::ffi::c_void;
 
@@ -35,8 +37,9 @@ impl StandInPresenter for SystemStandInPresenter {
             // fresh capture (2026-12-04 Amendment adjudication 4; review
             // finding 1).
             self.ensure_standin(stand_in);
+            let controls = self.controls;
             if let Some(window) = self.windows.get_mut(&stand_in) {
-                apply_content(window, content);
+                apply_content(window, content, controls);
             }
             self.proxies.show(stand_in);
             return;
@@ -74,7 +77,7 @@ impl StandInPresenter for SystemStandInPresenter {
                 bounds.size.height,
             ));
         }
-        apply_content(window, content);
+        apply_content(window, content, self.controls);
         // Showing a resident proxy: same order call as the old create-and-show
         // path, but the instance survives a later dismiss.
         self.proxies.show(stand_in);
@@ -236,23 +239,58 @@ impl StandInPresenter for SystemStandInPresenter {
 /// touching any frame. Shared by the full `present` (after its frame and
 /// child geometry) and the flight-aware branch (whose frame AppKit owns for
 /// the length of the animation).
-fn apply_content(window: &mut StandInWindow, content: StandInContent) {
+///
+/// The capture is blurred here, once per captured frame and never per frame of
+/// a layout timeline (Item #159): the radius is the configured points value
+/// scaled by the backing scale the capture was taken at, so a 2x display
+/// softens twice as many pixels for the same visual radius.
+fn apply_content(
+    window: &mut StandInWindow,
+    content: StandInContent,
+    controls_spec: StandInControlsPresentationSpec,
+) {
     let visibility = child_visibility(&content);
     window.snapshot_view.setHidden(visibility.snapshot_hidden);
     window.icon_view.setHidden(visibility.icon_hidden);
     match content {
         StandInContent::Snapshot(Some(screenshot)) => {
-            let data = unsafe {
-                NSData::dataWithBytes_length(
-                    screenshot.data.as_ptr() as *const c_void,
-                    screenshot.data.len(),
-                )
+            let point_width = window.snapshot_view.frame().size.width;
+            let radius = snapshot_blur_radius(&controls_spec, &screenshot, point_width);
+            let decoded = snapshot_blur::decode_png(&screenshot.data);
+            let blurred = match (&decoded, radius) {
+                (Some(image), radius) if radius > 0 => snapshot_blur::blur_image(image, radius),
+                _ => None,
             };
-            if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
-                window.snapshot_view.setImage(Some(&image));
+            match blurred.as_ref() {
+                Some(image) => {
+                    let image = NSImage::initWithCGImage_size(
+                        NSImage::alloc(),
+                        image,
+                        NSSize::new(
+                            f64::from(screenshot.pixel_width),
+                            f64::from(screenshot.pixel_height),
+                        ),
+                    );
+                    window.snapshot_view.setImage(Some(&image));
+                }
+                // Blur off keeps today's presentation path byte for byte: the
+                // capture's own PNG is handed to `NSImageView` unchanged.
+                None => {
+                    let data = unsafe {
+                        NSData::dataWithBytes_length(
+                            screenshot.data.as_ptr() as *const c_void,
+                            screenshot.data.len(),
+                        )
+                    };
+                    if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+                        window.snapshot_view.setImage(Some(&image));
+                    }
+                }
             }
+            window.snapshot_blur_radius = if blurred.is_some() { radius } else { 0 };
             if let Some(controls) = window.controls.as_mut() {
-                controls.set_snapshot(&screenshot);
+                // The band crops the same source the picture shows.
+                controls.set_snapshot_image(blurred.or(decoded));
             }
         }
         StandInContent::Snapshot(None) => {
@@ -261,4 +299,20 @@ fn apply_content(window: &mut StandInWindow, content: StandInContent) {
             // yet this leaves the backdrop and badge visible.
         }
     }
+}
+
+/// Pixel radius the captured frame needs on its way to the layer.
+///
+/// Blur off (`standinControls.enabled = false`, `blur = false`, or a zero
+/// radius) leaves the picture exactly as captured, so this answers 0 and the
+/// caller keeps today's decode path.
+fn snapshot_blur_radius(
+    spec: &StandInControlsPresentationSpec,
+    screenshot: &WindowScreenshot,
+    point_width: f64,
+) -> usize {
+    if !spec.enabled || !spec.blur {
+        return 0;
+    }
+    snapshot_blur::blur_radius_pixels(spec.blur_radius, screenshot.pixel_width, point_width)
 }

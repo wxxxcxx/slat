@@ -10,5 +10,6 @@ mod keys;
 mod layout;
 mod primitives;
 mod rules;
+mod standin_controls;
 
 pub(crate) use document::validate_document;

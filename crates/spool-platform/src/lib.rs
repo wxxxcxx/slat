@@ -19,6 +19,7 @@ mod presentation;
 mod proxy;
 mod skylight;
 mod slot_grip;
+mod snapshot_blur;
 mod standin_controls;
 mod standin_menu;
 mod system_capture;

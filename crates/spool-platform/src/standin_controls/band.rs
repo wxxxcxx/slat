@@ -255,12 +255,6 @@ pub(super) fn blurred_band_image(
     CGBitmapContextCreateImage(Some(&context))
 }
 
-pub(super) fn decode_png(data: &[u8]) -> Option<CFRetained<CGImage>> {
-    let data = unsafe { CFData::new(None, data.as_ptr(), data.len() as isize) }?;
-    let source = unsafe { CGImageSource::with_data(&data, None) }?;
-    unsafe { source.image_at_index(0, None) }
-}
-
 pub(super) fn glyph_image(control: StandInControl) -> Option<CFRetained<CGImage>> {
     let symbol = match control {
         StandInControl::Close => "xmark",
