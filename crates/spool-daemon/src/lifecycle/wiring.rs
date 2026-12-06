@@ -1,10 +1,11 @@
 #[cfg(debug_assertions)]
-use super::e2e::e2e_geometry_outcomes;
 use super::e2e::{
-    e2e_floating_tree, e2e_focus_tree, restore_probe_target_window, restore_probe_window_ids,
+    e2e_floating_tree, e2e_focus_tree, e2e_geometry_outcomes, restore_probe_target_window,
+    restore_probe_window_ids,
 };
 use super::logging::log_event;
 use crate::LifecycleConfig;
+#[cfg(debug_assertions)]
 use crate::debug_seam::e2e_empty_desktop;
 use crate::engine_host::{EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics};
 use crate::engine_loop::MainThreadInput;
@@ -237,31 +238,38 @@ pub(crate) fn wire_daemon(
     // pid is the unit that can overlap. Unit tests and probes keep the
     // sequential path by never installing this runner.
     engine.enable_parallel_restore();
+    // Every e2e / system-probe seed below is debug-only: the gates and the
+    // seeds they drive do not exist in a release build, so the whole branch —
+    // including the restore-probe chain — carries one gate. Release starts the
+    // engine the way a desktop with no fixture does.
     #[cfg(debug_assertions)]
-    if e2e_empty_desktop()
-        || e2e_focus_tree()
-        || e2e_floating_tree()
-        || crate::debug_seam::focus_display_probe()
     {
-        engine.disable_desktop_io_for_e2e();
-    }
-    #[cfg(debug_assertions)]
-    if e2e_empty_desktop() {
-        engine.start_stage_manager_for_e2e();
-    }
-    if let Some(window_ids) = restore_probe_window_ids() {
-        engine.seed_restore_probe_windows(&window_ids);
-        if let Some((space, window_id)) = restore_probe_target_window() {
-            engine.seed_restore_probe_window_in_space(space, window_id);
+        if e2e_empty_desktop()
+            || e2e_focus_tree()
+            || e2e_floating_tree()
+            || crate::debug_seam::focus_display_probe()
+        {
+            engine.disable_desktop_io_for_e2e();
         }
-    } else if e2e_focus_tree() {
-        engine.seed_focus_tree_for_e2e();
-    } else if e2e_floating_tree() {
-        engine.set_e2e_geometry_outcomes(e2e_geometry_outcomes());
-        engine.seed_floating_tree_for_e2e();
-    } else if !e2e_empty_desktop() {
-        engine.start();
+        if e2e_empty_desktop() {
+            engine.start_stage_manager_for_e2e();
+        }
+        if let Some(window_ids) = restore_probe_window_ids() {
+            engine.seed_restore_probe_windows(&window_ids);
+            if let Some((space, window_id)) = restore_probe_target_window() {
+                engine.seed_restore_probe_window_in_space(space, window_id);
+            }
+        } else if e2e_focus_tree() {
+            engine.seed_focus_tree_for_e2e();
+        } else if e2e_floating_tree() {
+            engine.set_e2e_geometry_outcomes(e2e_geometry_outcomes());
+            engine.seed_floating_tree_for_e2e();
+        } else if !e2e_empty_desktop() {
+            engine.start();
+        }
     }
+    #[cfg(not(debug_assertions))]
+    engine.start();
 
     Ok(WiredDaemon {
         shared_engine: Rc::new(RefCell::new(engine)),

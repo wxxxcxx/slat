@@ -732,6 +732,29 @@ def check_swift_package() -> None:
 
 CFG_TEST_ATTRIBUTE = re.compile(r"^\s*#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*$")
 MODULE_ITEM = re.compile(r"^\s*(?:pub\s+)?mod\s+([A-Za-z0-9_]+)\s*([;{])")
+CFG_LINE = re.compile(r"^\s*#\s*\[\s*cfg\s*\([^]]*\)\s*\]")
+# An item an attribute can gate without any brace: a struct field, a `use`,
+# a `const`, `static` or `type` alias.
+SINGLE_LINE_ITEM = re.compile(
+    r"^\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*:|(?:pub(?:\s*\([^)]*\))?\s+)?"
+    r"(?:use|const|static|type)\s)"
+)
+# The debug-only seams this guard reports: names carrying `e2e` (the fake
+# desktop, the drag-gate half, the geometry outcome queue) and the restore
+# probe seeds and their window ids. Gating is judged generically; reporting is
+# scoped to this family so an unrelated local with a common spelling cannot be
+# reported as a seam use from a different crate.
+DEBUG_SEAM_NAME = re.compile(
+    r"^(?:[A-Za-z0-9_]*e2e[A-Za-z0-9_]*|seed_restore_probe_window[A-Za-z0-9_]*|"
+    r"restore_probe_window[A-Za-z0-9_]*)$"
+)
+IDENTIFIER = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
+# A declaration binds a name; a global "declared here" rule keeps an unrelated
+# local with the same spelling from being read as a use of the seam.
+DECLARATION = re.compile(
+    r"\b(?:fn|struct|enum|union|trait|const|static|type|mod)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+FIELD_DECLARATION = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:")
 SYSTEM_PROBE_BINARIES = Path("crates/spool-platform/src/bin")
 # Whole-Tree replacement and whole-engine Layout Memory clearing are the
 # world-import seam: they exist so a test fixture or a system probe can build a
@@ -818,6 +841,114 @@ def cfg_test_lines(source: Path) -> set[int]:
     return lines
 
 
+def positive_debug_gate(line: str) -> bool:
+    """Whether `line` is a `#[cfg(...)]` attribute that only compiles in debug."""
+    if not CFG_LINE.match(line):
+        return False
+    return "debug_assertions" in line and "not(" not in line.replace(" ", "")
+
+
+def debug_gated_lines(code: str) -> set[int]:
+    """1-based lines covered by a positive `#[cfg(debug_assertions)]` attribute.
+
+    An item whose first line is a struct field, a `use`, a `const`, `static`
+    or `type` alias is gated on that one line. Everything else (a `fn` whose
+    signature spans lines, an `if`, a block) is covered by brace counting from
+    the item's first line through the closing brace at depth zero.
+    """
+    lines = code.splitlines()
+    gated: set[int] = set()
+    index = 0
+    while index < len(lines):
+        if not positive_debug_gate(lines[index]):
+            index += 1
+            continue
+        cursor = index
+        segment = lines[index][lines[index].index("]") + 1 :]
+        depth = 0
+        opened = False
+        item_start = True
+        statement = False
+        while cursor < len(lines):
+            gated.add(cursor + 1)
+            if item_start and segment.strip():
+                item_start = False
+                text = segment.strip()
+                if SINGLE_LINE_ITEM.match(segment) and text.endswith((";", ",")):
+                    cursor += 1
+                    break
+                statement = text.startswith("let ")
+            for character in segment:
+                if character == "{":
+                    depth += 1
+                    opened = True
+                elif character == "}":
+                    depth -= 1
+            if opened and depth <= 0:
+                cursor += 1
+                break
+            if statement and not opened and segment.strip().endswith(";"):
+                cursor += 1
+                break
+            cursor += 1
+            if cursor < len(lines):
+                segment = lines[cursor]
+        index = max(cursor, index + 1)
+    return gated
+
+
+def declared_names(code_line: str) -> set[str]:
+    """Names a code line binds, both item declarations and struct fields."""
+    names = set(DECLARATION.findall(code_line))
+    field = FIELD_DECLARATION.match(code_line)
+    if field:
+        names.add(field.group(1))
+    return names
+
+
+def check_debug_only_seams() -> None:
+    """Debug-only definitions must not be referenced from release-compiled code.
+
+    `#[cfg(debug_assertions)]` items (the e2e seeds, the drag-gate seam field,
+    the geometry outcome queue) simply do not exist in a release build, so any
+    use site outside the same gate is a release build break that a debug-only
+    `./scripts/build` never sees. A name is treated as debug-only when every
+    declaration of it in `crates/` sits under a positive
+    `#[cfg(debug_assertions)]`; a name with an ungated declaration too (e.g.
+    `e2e_empty_desktop`, which returns `false` in release) stays usable.
+    """
+    sources = rust_sources()
+    test_files = cfg_test_module_files(sources)
+    gated_names: set[str] = set()
+    ungated_names: set[str] = set()
+    for source in sources:
+        code = strip_rust_non_code(source.read_text(encoding="utf-8", errors="replace"))
+        gated = debug_gated_lines(code)
+        for number, line in enumerate(code.splitlines(), 1):
+            names = declared_names(line)
+            (gated_names if number in gated else ungated_names).update(names)
+    debug_only = {
+        name for name in gated_names - ungated_names if DEBUG_SEAM_NAME.match(name)
+    }
+
+    for source in sources:
+        if source.is_relative_to(SYSTEM_PROBE_BINARIES) or source in test_files:
+            continue
+        code = strip_rust_non_code(source.read_text(encoding="utf-8", errors="replace"))
+        gated = debug_gated_lines(code)
+        test_lines = cfg_test_lines(source)
+        for number, line in enumerate(code.splitlines(), 1):
+            if number in gated or number in test_lines:
+                continue
+            declared = declared_names(line)
+            for name in sorted((set(IDENTIFIER.findall(line)) & debug_only) - declared):
+                fail(
+                    f"debug-only item {name} is referenced outside a "
+                    f"#[cfg(debug_assertions)] gate: {source}:{number}. "
+                    f"A release build of this crate would not compile."
+                )
+
+
 def check_world_import_seams() -> None:
     sources = rust_sources()
     test_files = cfg_test_module_files(sources)
@@ -853,6 +984,7 @@ def main() -> None:
     check_facades()
     check_window_space_worker_boundary()
     check_world_import_seams()
+    check_debug_only_seams()
     check_swift_package()
     print("workspace checks passed")
 
