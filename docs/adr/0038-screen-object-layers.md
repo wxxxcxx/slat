@@ -178,3 +178,24 @@ item #150（owner 三轮拍板，决策正文 `.scratch/focus-truth-monocle/spec
 - 真机项随之增加：多环并发、浮动窗口的环、跨显示器环、环不拦截输入。全部登记为 `待人工验收`，确定性断言只能证明「在途环时 `visible_layer_count == 0` 且 `active_focus_ring_count == n`」，不能证明观感。
 
 一致性：GLOSSARY「Interaction Overlay」「Input Shape」已把焦点环列入 Overlay 成员与纯绘制层，新增「Focus Ring（焦点发光环）」词条；ADR-0029 同日 Amendment 记录 `focus` 状态退役。
+
+## Amendment（2026-12-06：Toast 是 Interaction Overlay 的瞬态过渡层）
+
+item #153（决策正文 `.scratch/toast/spec.md`，owner 拍板六类场景全上）在 Overlay 上新增 **Toast**，修订本文 §1 三层表的 Overlay 成员与 §2 的「静止态」判据。Underlay、Proxy 与三类对象的划分不变。
+
+裁决：
+
+1. **Toast 是 Overlay 的瞬态过渡层**，不是第四类对象：§1 表 Overlay 成员「拖拽轮廓、目标高亮、split resize 高亮等**瞬态反馈**」扩为含 Toast。它不为 Overlay 增加常驻成员资格，§2 核心规则「常驻 → 下面，瞬态 → 上面」不变，Toast 是本规则的新证据而不是例外。
+2. **同一 Space 同一时刻至多一条**：出现 → 停留 → 淡出 → 自删；后发的 Toast 直接替换在途的那条，不排队、不叠字。它**永不进入 `input_shape`**（与环同类的纯绘制层），**不是新的事件源**（ADR-0014「事件路径不自察」继续成立），Space 显隐随面板，daemon 不销毁重建。
+3. **Overlay 事实新增在途 Toast 计数**：`OverlayPanelFacts` 增加 `active_toast_count`，用来观察「此刻还有几条 Toast 在停留或淡出」。**`visible_layer_count` 不计入在途的 Toast**——理由与上一条 Amendment 的焦点环相同：过渡不是可见常驻图层，把两者混在一个计数里会让静止态断言失去意义。
+4. **「静止态」再重定义为**：无手势 **且所有焦点环与 Toast 均已结束**（环淡出完毕、Toast 已消失）。满足该定义时，§2 的结论逐字成立——Overlay 零可见图层、零输入形状。本判据取代上一条 Amendment 的「无手势且所有环已淡出完毕」，让确定性断言能区分「还有一条 Toast 在淡出」与「已经静止」。
+5. **与焦点环互不依赖**：两者可同时在途，也各自独立结束。Toast **没有热区**，因此不参与 Overlay Reveal 的显现裁决（ADR-0043 / ADR-0045 的显现与冻结规则只覆盖可交互成员）。
+
+后果：
+
+- Overlay 的可见成员集合再扩大一项（瞬时 Toast），常驻成员集合不变；`maximized` 边框、把手与 backdrop band 的位置一律不动。
+- Toast 的停留时长、淡出时长、位置、字号、开关与触发点文案属于呈现常量与配置，不由本文裁决；本文只裁层级、输入形状与静止态判据。
+- 提示只描述**已经发生**的状态改变：命令失败或被拒绝、事实读不到时不发 Toast（ADR-0032 的不回滚与「失败必须可见」在这条上并不冲突，前者管状态，后者管诊断）。
+- 真机项随之增加：六类文案的观感与位置、快速连替、跨显示器落在目标屏、不拦截点击、Toast 结束后静止态零可见图层。全部登记为 `待人工验收`。
+
+一致性：GLOSSARY 已新增「Toast（瞬态提示）」词条，并把 Toast 列入「Interaction Overlay」的瞬态成员与「Input Shape」的纯绘制层清单；真机观感项登记在 `docs/agents/real-machine-regression.md` 的 `human-required` case（`RM-VISUAL-005` 至 `RM-VISUAL-007`）。

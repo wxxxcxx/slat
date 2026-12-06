@@ -601,6 +601,40 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Pass：Chrome 标签按原生 detach/merge 语义完成转移；全程不出现 Spool Slot Drag Handle、源 Slot 高亮、目标轮廓、hover active、ClosedHand cursor 或旧 Drop Zone 外框；松手后无残留反馈，Window Chain、Slot Profile 与 focus 不变。缺少 `chrome` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
 - Cleanup：恢复 Chrome window 与标签页，恢复 fixture 窗口、Space 与 daemon 状态，并执行 cleanup check。
 
+### RM-VISUAL-005 — Toast scenes, replacement, and click pass-through
+
+- Class：human-required
+- Profile：macos-27、multi-space、stage_manager、physical-input、visual-observation
+- Capability：Toast scenes, replacement, and click pass-through
+- Granularity：The six Toast scenes, the latest-wins replacement, the click pass-through and the post-fade empty Overlay are ordered triggers of one transient-hint capability on the same temporary daemon and two-Space fixture; each scene is the same funnel with a different fact, so splitting them would repeat the fixture without isolating any independent setup or recovery.
+
+- Method：Agent `prepare` 一个临时 daemon：两个 user Space，每个 Space 一条两窗口 Window Chain，`toast` 用默认配置；人类依次切换一次 Space、开关 Monocle、关再开平铺、在 System Settings 打开 Stage Manager 触发暂停、循环一次比例预设、把焦点窗口切到 Floating 后再切回；随后快速连按两次 Space 切换制造连替；最后在 Toast 停留期间点击它盖住的那个窗口的可见内容。全程保存截图或短录像，Agent 再 `verify`。
+- Pass：Space 场景显示的位置/长度是当前 Space 在其所属显示器 Space 条中的位置与长度并与真实落地 Space 一致，Space 条只有一项时不出 `1 / 1`；`MONOCLE ON` / `MONOCLE OFF`、`TILING ON` / `TILING OFF`、`TILING PAUSED` 下带 `Stage Manager` 副行、当前 share（如 `0.5`）、`FLOATING` / `TILING` 逐条与本条动作相符；每条大约停留 0.8s 后在 300ms 内淡出并自删，落点是所属显示器 `visibleFrame` 上方居中、字号随屏高成比例；连替只显示最后一条，不排队、不叠字；Toast 可见期间点击落到它下面的真实窗口，焦点与窗口状态不变；被拒绝或失败的操作不产生 Toast。缺少 `multi-space`、`stage_manager` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Evidence boundary：`active_toast_count` 与「在途 Toast 不计入 `visible_layer_count`」由确定性测试覆盖，本 case 只判人的观感与点击落点；暂停分支需要人类在 System Settings 开关 Stage Manager，Agent 不能代填。
+- Cleanup：关闭 Stage Manager 并恢复 System Settings 原状态，把两个 Space 恢复到起跑前的落点与聚焦，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
+
+### RM-VISUAL-006 — Toast lands on the target display
+
+- Class：human-required
+- Profile：macos-27、multi-display、physical-input、visual-observation
+- Capability：Toast lands on the target display
+
+- Method：Agent `prepare` 一个临时 daemon：两块显示器各显示一个不同 Space；人类用 `spool` 的显示器聚焦命令与一次容器显示迁移，分别在两块屏之间来回切；再让 Agent 在两块屏各自的 Space 上切换一次 Space，人类观察 Toast 出现的位置。保存截图或短录像，Agent 再 `verify`。
+- Pass：显示器聚焦与容器显示迁移的 Toast 显示目标显示器的名字，并且出现在**目标显示器**当前 Space 的 Overlay 上（顶部居中），不在源屏；Space 切换的 Toast 出现在新 Space 的 owner display 上；Toast 可见期间在两块屏上点击都穿透到真实窗口；把副屏拔掉后显示器场景不再产生 Toast（单显示器不发）。缺少 `multi-display` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Evidence boundary：Toast 的锚定显示器由领域侧事件目标决定，确定性测试只能证明锚点是目标 display；实际落在哪块物理屏、跨屏是否错位必须由人眼确认。
+- Cleanup：把两块显示器恢复到原有 Space 与焦点顺序，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
+
+### RM-VISUAL-007 — Monocle handover and focus-follow visuals
+
+- Class：human-required
+- Profile：macos-27、accessibility、multi-space、visual-observation
+- Capability：Monocle handover and focus-follow visuals
+
+- Method：Agent `prepare` 一个临时 daemon：当前 Space 一条三窗口 Window Chain，旁边另一个 Space 保持平铺；人类用现有最大化快捷键开启 Monocle，然后在平铺窗口之间切换焦点、把焦点切到一个 Floating 窗口与一个非受管窗口、打开一个 sheet 或保存对话框、把焦点窗口关掉、切到另一个 Space 再切回，最后再按一次快捷键关闭。保存截图或短录像，Agent 再 `verify`。
+- Pass：开启后当前 Space 只显示焦点窗口（铺满 `visibleFrame`，菜单栏与 Dock 保留），切换焦点时旧窗口退回、新窗口放大，其余窗口停在原位不闪现；焦点落到 Floating 或非受管窗口时先还原普通布局、不放大；sheet 或对话框抢焦点时布局不抖动、Monocle 不退出；每个 Space 各自独立；目标窗口被关掉后自动换到新的焦点窗口或回到普通布局；再按一次快捷键后全部还原、没有窗口停在放大位置上。缺少 `multi-space` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Evidence boundary：Monocle 的目标求值、交接写入集合与退出路径由确定性测试覆盖；交接时的视觉连续性（旧窗口退回、其余窗口不闪现）与 sheet 抢焦点时的稳定性只能人眼判定，Agent 不得据 status 字段记为 `PASS`。
+- Cleanup：关闭 Monocle，恢复 fixture 窗口的 tile 布局与 Space，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
+
 ### RM-STAGE-001 — Stage Manager global pause and recovery
 
 - Class：human-required

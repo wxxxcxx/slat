@@ -305,6 +305,16 @@ band 会被它完全遮住，因此该状态画在窗口之上、矩形取窗口
 _避免_：Focus Backdrop（已退役的常驻焦点底板）、focus band（旧标签，指那块 padding 带）、
 光环特效（暗示装饰而非状态提示）
 
+**Toast（瞬态提示）**：
+在所属 Space 的 **Interaction Overlay** 上出现、停留后自动淡出的一次性大字文本，只描述「刚发生了什么」的
+一个状态：Space 条里的位置（`3 / 4`）、Monocle 与平铺开关、暂停原因、当前 share、窗口层级、显示器名。
+它同一 Space 同一时刻至多一条，后发的直接替换在途的那条而不排队；**永不进入 Input Shape**，不吃点击、
+不挡输入，也不是新的事件源。它与 **Focus Ring** 同为 Overlay 的瞬态过渡层、互不依赖可同时在途，且没有热区，
+因此不参与 **Overlay Reveal** 的显现裁决。事件没有真正改变状态时（命令失败或被拒绝）不发。
+见 ADR-0038。
+_避免_：OSD、HUD、通知（通用图形物，暗示常驻、可交互或属于系统通知中心）、Focus Ring（环描述焦点变化，
+Toast 描述状态变化）
+
 **Split Divider（调比分割线）**：
 从某个 Known Space 的 Window Chain 与 Slot Profile 派生、铺满相邻两个容器**整条公共边**的拖拽控件，拖动它改变该 Space 中相邻容器的比例。
 它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何。
@@ -389,7 +399,8 @@ _避免_：Slot Handle Presenter / Split Divider Presenter（旧单边裁决器�
 
 **Interaction Overlay（交互 overlay）**：
 每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的拖动轮廓、
-Slot Drag Handle、Split Divider 与**焦点环**（瞬态过渡，见 **Focus Ring**）；背景带（drag band、
+Slot Drag Handle、Split Divider，以及两个瞬态过渡成员——**Focus Ring** 的焦点环与 **Toast**；
+背景带（drag band、
 `splitResize`、最大化边框）属于 BelowNormal 的 **Underlay panel**（ADR-0038）。ADR-0043 把 Slot
 Drag Handle 因系统性遮挡迁回 Overlay，ADR-0045 又因「旁窗 resize 边缘抢点击 + 线被两侧窗口盖住」
 把 Split Divider 一并迁上 Overlay，并把豁免规则从单例点名改成三条判据；同一块 Overlay 上的
@@ -405,7 +416,7 @@ panel 不装形状，永久穿透（ADR-0045）；Interaction Overlay 的形状�
 Slot Drag Handle 显形时的**可见差集**，加上 `Hover`/`Dragging` 的分割线可达像素——无成员显现时
 为空（整窗穿透）。
 并集/差集之外的像素对 WindowServer 透明，点击落到下面的真实窗口；纯绘制层（拖动轮廓、
-最大化边框、**Focus Ring**）永不进入。私有 `SLSSetWindowEventShape` 不可用时所有成员 fail
+最大化边框、**Focus Ring**、**Toast**）永不进入。私有 `SLSSetWindowEventShape` 不可用时所有成员 fail
 closed（不显现、不装形状、不绘制，因为一条不能接收点击的线仍然会盖住窗口）。
 拖动期间形状保持 mouse down 时的
 冻结集（ADR-0029，ADR-0043 §4，ADR-0045 §2）。
