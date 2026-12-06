@@ -111,7 +111,6 @@ where
             // A Space switch landing replay: focus usually follows the Space
             // without a new system focus event, so the ring judgement is
             // applied once more to the live focus fact (ticket 03).
-            self.replay_focus_ring_after_space_change();
             if outcome.is_complete() {
                 self.completed_reconciles += 1;
             }

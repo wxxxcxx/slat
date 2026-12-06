@@ -112,13 +112,13 @@ impl FocusGuard {
         self.last_reported_focus_failure = None;
     }
 
-    /// The system focused window could not be read.
+    /// The system focused window could not be read at event time.
     ///
-    /// The caller keeps the previous Focus Owner: an unreadable fact is not
-    /// evidence that focus moved, and guessing would point the backdrop and
-    /// Maximize at a window the user did not choose. The verdict stays
-    /// bounded: report the failure once per episode (otherwise a stuck AX
-    /// read is invisible in the diagnostics) and schedule at most
+    /// Nothing is recorded either way: the engine keeps no Focus Owner, so an
+    /// unreadable fact only skips that event's Space adoption, and the caller
+    /// never substitutes a remembered window. The verdict stays bounded:
+    /// report the failure once per episode (otherwise a stuck AX read is
+    /// invisible in the diagnostics) and schedule at most
     /// [`FOCUS_READ_RETRY_LIMIT`] retries. Each retry waits for a fresh
     /// snapshot generation through the engine loop's existing gate, so this
     /// is not a timer and cannot spin on a dead read.

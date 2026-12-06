@@ -109,7 +109,7 @@ fn focus_display_same_display_noop_does_not_store_focus_display() {
 
 #[test]
 fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
-    for failure in ["activation", "pointer", "focused-read"] {
+    for failure in ["activation", "pointer"] {
         let (mut host, world, _) = host_with_state();
         world.borrow_mut().windows = vec![live_window(WindowId(1)), live_window(WindowId(2))];
         world.borrow_mut().spaces = HashMap::from([
@@ -153,13 +153,6 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
                     .windows
                     .retain(|window| window.id() != WindowId(2));
                 world.borrow_mut().reject_pointer_writes = true;
-            }
-            "focused-read" => {
-                world
-                    .borrow_mut()
-                    .windows
-                    .retain(|window| window.id() != WindowId(2));
-                world.borrow_mut().fail_focused_window = true;
             }
             _ => unreachable!(),
         }
@@ -501,4 +494,53 @@ fn focus_display_never_switches_any_display_space() {
             "{target:?} must not call the platform Space switch"
         );
     }
+}
+
+/// A display focus that has no window to activate needs no Focus Owner, so an
+/// unreadable focus fact must not fail it: the engine reads focus only where a
+/// command actually needs it.
+#[test]
+fn a_pointer_only_display_focus_survives_an_unreadable_focus_fact() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![live_window(WindowId(1))];
+    world.borrow_mut().spaces = HashMap::from([(WindowId(1), vec![SpaceId(7)])]);
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(8),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(8)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+    // Space 8 has no managed window, so the target display gets the pointer.
+    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().fail_focused_now = true;
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
+    );
 }

@@ -93,21 +93,22 @@ where
     /// A Space switch landing: replay the ring judgement once against what
     /// the live focus fact names now.
     ///
-    /// Spec D asks for the *live* focus here, not the engine's adopted copy
-    /// (ticket 04 owns the truth of the latter). The read is the same cheap
-    /// event-time fact the activation path uses; an unreadable read falls back
-    /// to the engine's own owner rather than inventing one.
+    /// Spec D asks for the *live* focus here. This runs from the
+    /// `SpaceChanged` event, never from the 60 Hz tick: the tick takes focus
+    /// from the event trace only, and the snapshot generation is not a legal
+    /// focus source (ticket 04).
     pub(in crate::engine_host) fn replay_focus_ring_after_space_change(&mut self) {
         let space = self.spaces.current_space();
         if !self.focus_ring.observe_space(space) {
             return;
         }
         // The live read decides what plays; it does not become the trace,
-        // because only `FocusChanged` writes that.
-        let focused = match self.desktop.focused_window() {
+        // because only `FocusChanged` writes that. An unreadable read is not
+        // evidence of a change, so this landing judges nothing.
+        let focused = match self.desktop.focused_window_now() {
             Ok(Some(live)) => Some(live.id()),
             Ok(None) => None,
-            Err(_) => self.focus_event(),
+            Err(_) => return,
         };
         let previous = self
             .focus_guard

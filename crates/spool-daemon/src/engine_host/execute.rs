@@ -203,7 +203,21 @@ where
                 }
                 self.apply_reflow_layout();
                 self.retain_managed_standins();
-                self.present_adopted_focus(self.focused_window_id(), self.focus_owner());
+                // The command knows the window it toggled: present that one
+                // instead of reading the system again. A rule-ignored adoption
+                // has no resolved source, so it presents no window and lets
+                // the `FocusChanged` the activation produces carry the fact.
+                let toggled = command_focus.and_then(|focus| {
+                    focus
+                        .tiling_window_id()
+                        .or_else(|| focus.floating_window_id())
+                });
+                let owner = match (layer, toggled) {
+                    (WindowClass::Floating, Some(window_id)) => FocusOwner::Floating(window_id),
+                    (WindowClass::Tiled, Some(window_id)) => FocusOwner::Tiling(window_id),
+                    _ => FocusOwner::None,
+                };
+                self.present_adopted_focus(toggled, owner);
             }
             EngineCommandResult::ToggledFloating { layer: None } => {
                 self.present_backdrop();

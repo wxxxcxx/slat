@@ -142,14 +142,6 @@ where
         &mut self,
         display: &DisplayInfo,
     ) -> Result<(), DisplayFocusOutcome> {
-        let previous_system_focus = match self.desktop.focused_window() {
-            Ok(Some(window)) => Some(window.id()),
-            Ok(None) => None,
-            Err(error) => {
-                self.report_error("focused window unreadable", error.to_string());
-                return Err(DisplayFocusOutcome::Failed);
-            }
-        };
         let center = spool_domain::Point::new(
             display.visible_frame.origin.x + display.visible_frame.size.width / 2.0,
             display.visible_frame.origin.y + display.visible_frame.size.height / 2.0,
@@ -158,10 +150,8 @@ where
             self.report_error("pointer move refused", error.to_string());
             return Err(DisplayFocusOutcome::Failed);
         }
-        // The pointer move is the whole gesture. `previous_system_focus` was
-        // read only to report an unreadable fact; the engine keeps no record of
-        // it, so nothing is suppressed.
-        let _ = previous_system_focus;
+        // The pointer move is the whole gesture: this command needs no Focus
+        // Owner, records none, and suppresses nothing.
         Ok(())
     }
 
