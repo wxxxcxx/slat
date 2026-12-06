@@ -48,6 +48,9 @@ impl ConfigFormat {
 pub struct ConfigDocument {
     pub layout: LayoutConfig,
     pub rule_set: RuleSet,
+    /// Unknown keys found while validating: the key is ignored and the rest
+    /// of the document stays in effect. Empty for a bundled or default document.
+    pub warnings: Vec<crate::ConfigWarning>,
 }
 
 impl ConfigDocument {
@@ -55,6 +58,7 @@ impl ConfigDocument {
         Self {
             layout: LayoutConfig::default(),
             rule_set: RuleSet::default(),
+            warnings: Vec::new(),
         }
     }
 }

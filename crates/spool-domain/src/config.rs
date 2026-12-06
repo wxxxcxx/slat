@@ -197,6 +197,27 @@ impl Default for StandInControlsConfig {
     }
 }
 
+/// The focus ring drawn around the focused window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusRingConfig {
+    pub enabled: bool,
+    pub color: BackdropColor,
+    /// How long the ring stays after focus lands, in milliseconds.
+    pub duration_ms: u32,
+}
+
+impl Default for FocusRingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            color: BackdropColor::Semantic(PresentationColor::Accent),
+            duration_ms: FOCUS_RING_DEFAULT_DURATION_MS,
+        }
+    }
+}
+
+pub const FOCUS_RING_DEFAULT_DURATION_MS: u32 = 380;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutConfig {
     /// Inset from the display's visible frame to the Space's inner area.
@@ -235,6 +256,8 @@ pub struct LayoutConfig {
     pub space_switch_animation: SpaceSwitchAnimation,
     /// Milliseconds of Stretched Swipe; only used by `Stretch`.
     pub space_stretch_duration_ms: u32,
+    /// Parsed from `focusRing`; no presentation reads it yet.
+    pub focus_ring: FocusRingConfig,
     pub key_bindings: Vec<KeyBinding>,
 }
 
@@ -259,6 +282,7 @@ impl Default for LayoutConfig {
             layout_transition_duration_ms: LAYOUT_TRANSITION_DURATION_DEFAULT_MS,
             space_switch_animation: SPACE_SWITCH_ANIMATION_DEFAULT,
             space_stretch_duration_ms: SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+            focus_ring: FocusRingConfig::default(),
             key_bindings: Vec::new(),
         }
     }

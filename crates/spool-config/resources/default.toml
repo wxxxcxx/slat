@@ -31,6 +31,11 @@ standinControls = { enabled = true, blur = true }
 
 focusWrapping = "off"
 
+# Focus ring around the focused window. `color` is a semantic name ("white",
+# "label", "accent") or "#RRGGBB"/"#RRGGBBAA"; `durationMs` is how long the
+# ring stays after focus lands (0..; 0 hides it immediately).
+focusRing = { enabled = true, color = "accent", durationMs = 380 }
+
 # Preset focused-window shares visited by the ratio cycle shortcut. Values must
 # be strictly ascending and stay within 0.1 through 0.9.
 ratioPresets = [0.2, 0.3333333333333333, 0.382, 0.5, 0.618, 0.6666666666666666, 0.8]
@@ -56,8 +61,8 @@ layoutTransitionDurationMs = 500
 
 # Space Switch transition. `system` plays macOS's own transition; `stretch`
 # plays a controllable swipe of spaceStretchDurationMs milliseconds (0..1000);
-# `instant` uses the original single-step swipe. Misspelled top-level keys are
-# ignored, so check `spool config effective` after editing these names.
+# `instant` uses the original single-step swipe. Misspelled or unknown keys at
+# any level only warn (see `spool config check`); the rest of the file applies.
 spaceSwitchAnimation = "system"
 spaceStretchDurationMs = 250
 

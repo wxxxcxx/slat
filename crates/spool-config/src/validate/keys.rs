@@ -29,15 +29,7 @@ impl Validator<'_> {
             let index = offset + 1;
             let path = index_path("keys", index);
             let fields = self.object(item, &path)?;
-            for entry in fields {
-                if !KEY_FIELDS.contains(&entry.key.as_str()) {
-                    return Err(self.key_error(
-                        entry,
-                        &field_path(&path, &entry.key),
-                        "unknown field",
-                    ));
-                }
-            }
+            self.warn_unknown_keys(fields, &path, &KEY_FIELDS);
             let chord_text = self.required_string(item, fields, "chord", &path)?;
             let action_text = self.required_string(item, fields, "action", &path)?;
             let chord = KeyChord::parse(&chord_text).map_err(|error| {

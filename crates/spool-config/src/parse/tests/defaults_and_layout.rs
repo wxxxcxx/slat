@@ -233,7 +233,6 @@ fn invalid_standin_control_values_reject_the_whole_config() {
         "standinControls = true",
         "standinControls = { enabled = \"yes\" }",
         "standinControls = { blur = 1 }",
-        "standinControls = { unknown = true }",
     ] {
         let error = parse(source).unwrap_err();
         assert!(
@@ -252,8 +251,6 @@ fn invalid_backdrop_values_reject_the_whole_config() {
         "backdrop = { focus = { border = \"red\" } }",
         "backdrop = { focus = { border = \"#12345\" } }",
         "backdrop = { focus = { border = \"#GGGGGG\" } }",
-        "backdrop = { focus = { glow = \"white\" } }",
-        "backdrop = { unknown = 1 }",
         "backdrop = { enabled = \"yes\" }",
     ] {
         let error = parse(source).unwrap_err();

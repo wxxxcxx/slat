@@ -1,7 +1,9 @@
 use crate::ConfigError;
+use crate::ConfigWarning;
 use crate::parse::ConfigDocument;
 use crate::value::ConfigValue;
 use spool_domain::LayoutConfig;
+use std::cell::RefCell;
 
 pub(super) const SUPPORTED_SCHEMA_VERSION: i64 = 1;
 
@@ -9,8 +11,12 @@ pub(crate) fn validate_document(
     root: &ConfigValue,
     source_name: &str,
 ) -> Result<ConfigDocument, ConfigError> {
-    let validator = Validator { source_name };
+    let validator = Validator {
+        source_name,
+        warnings: RefCell::new(Vec::new()),
+    };
     let entries = validator.root_object(root)?;
+    validator.warn_unknown_keys(entries, "", &TOP_LEVEL_FIELDS);
     let built_in = LayoutConfig::default();
 
     validator.schema_version(entries)?;
@@ -91,8 +97,15 @@ pub(crate) fn validate_document(
         Some(value) => validator.space_stretch_duration_ms(value)?,
         None => built_in.space_stretch_duration_ms,
     };
+    let focus_ring = match Validator::field(entries, "focusRing") {
+        Some(value) => validator.focus_ring(value, "focusRing", built_in.focus_ring)?,
+        None => built_in.focus_ring,
+    };
     let key_bindings = validator.key_bindings(entries)?;
     let rule_set = validator.window_rules(entries)?;
+
+    let mut warnings = validator.warnings.into_inner();
+    warnings.sort_by_key(ConfigWarning::sort_key);
 
     Ok(ConfigDocument {
         layout: LayoutConfig {
@@ -114,12 +127,42 @@ pub(crate) fn validate_document(
             layout_transition_duration_ms,
             space_switch_animation,
             space_stretch_duration_ms,
+            focus_ring,
             key_bindings,
         },
         rule_set,
+        warnings,
     })
 }
 
+/// Every top-level key this build reads; anything else only warns.
+const TOP_LEVEL_FIELDS: [&str; 22] = [
+    "schemaVersion",
+    "spacePadding",
+    "containerPadding",
+    "loopHz",
+    "floatingMoveStep",
+    "offscreenCorner",
+    "snapshotRefreshIntervalMs",
+    "minContainerSize",
+    "windowCornerRadius",
+    "focusWrapping",
+    "backdrop",
+    "focusRing",
+    "standinControls",
+    "ratioPresets",
+    "ratioStep",
+    "windowFrameAnimation",
+    "layoutTransitionAnimation",
+    "layoutTransitionDurationMs",
+    "spaceSwitchAnimation",
+    "spaceStretchDurationMs",
+    "keys",
+    "windowRules",
+];
+
 pub(super) struct Validator<'a> {
     pub(super) source_name: &'a str,
+    /// Unknown keys met so far, in document order.
+    pub(super) warnings: RefCell<Vec<ConfigWarning>>,
 }

@@ -79,6 +79,7 @@ keys = [
                 "config: {}\nformat: toml\nwindowFrameAnimation: true\n",
                 "layoutTransitionAnimation: true\nlayoutTransitionDurationMs: 500\n",
                 "spaceSwitchAnimation: system\nspaceStretchDurationMs: 250\n",
+                "focusRing: enabled=true color=accent durationMs=380\n",
                 "keys: 1\n  alt+shift+h -> swap direction=left\n{}",
             ),
             path.display(),
@@ -86,6 +87,52 @@ keys = [
         )
     );
     assert!(effective.stderr.is_empty());
+
+    // Unknown keys at any level only warn: the warning names the key path and
+    // goes to stderr, while the rest of the file still applies and `check`
+    // exits 0.
+    fs::write(&path, "containerPadding = 13\nfutureField = 1\n").unwrap();
+    let top_level = run(&home, &["config", "check"]);
+    assert_eq!(top_level.status.code(), Some(0), "{top_level:?}");
+    assert!(
+        String::from_utf8(top_level.stderr)
+            .unwrap()
+            .contains("futureField: unknown config key"),
+        "a top-level unknown key warns"
+    );
+
+    fs::write(
+        &path,
+        "containerPadding = 13\n\
+         backdrop = { focus = { glow = \"white\" } }\n\
+         keys = [{ chord = \"alt+9\", action = \"maximize\", extra = 1 }]\n\
+         windowRules = { rules = [{ typo = 1, match = { appName = \"X\" }, \
+         action = { floating = true } }] }\n",
+    )
+    .unwrap();
+    let warned = run(&home, &["config", "check"]);
+    assert_eq!(warned.status.code(), Some(0), "{warned:?}");
+    assert_eq!(String::from_utf8(warned.stdout).unwrap(), "ok\n");
+    let stderr = String::from_utf8(warned.stderr).unwrap();
+    for key in [
+        "backdrop.focus.glow",
+        "keys[1].extra",
+        "windowRules.rules[1].typo",
+    ] {
+        assert!(
+            stderr.contains(&format!(": {key}: unknown config key")),
+            "{key}: {stderr}"
+        );
+    }
+    let warned = run(&home, &["config", "effective"]);
+    assert!(warned.status.success());
+    assert!(
+        String::from_utf8(warned.stdout)
+            .unwrap()
+            .contains("keys: 1\n"),
+        "the known keys still apply"
+    );
+    fs::write(&path, "containerPadding = 21\n").unwrap();
 
     // Explicit modes are visible in the effective configuration too; a user
     // returning to the old feel can confirm `instant` without reading source.

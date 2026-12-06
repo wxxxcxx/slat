@@ -2,7 +2,7 @@ use super::document::Validator;
 use crate::ConfigError;
 use crate::value::{ConfigValue, ObjectEntry, ValueKind, field_path, index_path};
 use spool_domain::{
-    BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping,
+    BackdropColor, BackdropConfig, BackdropStateConfig, FocusRingConfig, FocusWrapping,
     LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutPadding, OffscreenCorner, PresentationColor,
     RATIO_SHARE_MAX, RATIO_SHARE_MIN, SPACE_STRETCH_DURATION_MAX_MS, Size, SpaceSwitchAnimation,
     StandInControlsConfig,
@@ -16,6 +16,7 @@ impl Validator<'_> {
         built_in: LayoutPadding,
     ) -> Result<LayoutPadding, ConfigError> {
         let entries = self.object(value, path)?;
+        self.warn_unknown_keys(entries, path, &["top", "bottom", "left", "right"]);
         let number = |name: &str, fallback: f64| -> Result<f64, ConfigError> {
             match Self::field(entries, name) {
                 Some(value) => self.number(value, &field_path(path, name)),
@@ -32,6 +33,7 @@ impl Validator<'_> {
 
     pub(super) fn size(&self, value: &ConfigValue, path: &str) -> Result<Size, ConfigError> {
         let entries = self.object(value, path)?;
+        self.warn_unknown_keys(entries, path, &["width", "height"]);
         let width = Self::field(entries, "width").ok_or_else(|| {
             self.value_error(
                 value,
@@ -97,20 +99,19 @@ impl Validator<'_> {
         built_in: &BackdropConfig,
     ) -> Result<BackdropConfig, ConfigError> {
         let entries = self.object(value, path)?;
-        for entry in entries {
-            if !matches!(
-                entry.key.as_str(),
-                "enabled"
-                    | "focus"
-                    | "dragSource"
-                    | "dragTarget"
-                    | "dragTargetActive"
-                    | "splitResize"
-                    | "maximized"
-            ) {
-                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
-            }
-        }
+        self.warn_unknown_keys(
+            entries,
+            path,
+            &[
+                "enabled",
+                "focus",
+                "dragSource",
+                "dragTarget",
+                "dragTargetActive",
+                "splitResize",
+                "maximized",
+            ],
+        );
         let enabled = match Self::field(entries, "enabled") {
             Some(value) => self.bool(value, &field_path(path, "enabled"))?,
             None => built_in.enabled,
@@ -148,11 +149,7 @@ impl Validator<'_> {
         };
         let path = field_path(parent, name);
         let state = self.object(value, &path)?;
-        for entry in state {
-            if !matches!(entry.key.as_str(), "background" | "border") {
-                return Err(self.key_error(entry, &field_path(&path, &entry.key), "unknown field"));
-            }
-        }
+        self.warn_unknown_keys(state, &path, &["background", "border"]);
         Ok(BackdropStateConfig {
             background: self.backdrop_color(state, "background", &path, built_in.background)?,
             border: self.backdrop_color(state, "border", &path, built_in.border)?,
@@ -182,6 +179,59 @@ impl Validator<'_> {
         })
     }
 
+    /// `focusRing = { enabled, color, durationMs }`. Parsed here, drawn by
+    /// a later ticket; `color` takes the semantic names and hex forms the
+    /// backdrop accepts, minus `"none"` (use `enabled = false` to hide it).
+    pub(super) fn focus_ring(
+        &self,
+        value: &ConfigValue,
+        path: &str,
+        built_in: FocusRingConfig,
+    ) -> Result<FocusRingConfig, ConfigError> {
+        let entries = self.object(value, path)?;
+        self.warn_unknown_keys(entries, path, &["enabled", "color", "durationMs"]);
+        let color_path = field_path(path, "color");
+        let color = match Self::field(entries, "color") {
+            Some(value) => {
+                let text = self.string(value, &color_path)?;
+                parse_backdrop_color(&text)
+                    .filter(|color| !color.is_none())
+                    .ok_or_else(|| {
+                        self.value_error(
+                            value,
+                            &color_path,
+                            format!(
+                                "expected \"white\", \"label\", \"accent\", #RRGGBB or #RRGGBBAA, found \"{text}\""
+                            ),
+                        )
+                    })?
+            }
+            None => built_in.color,
+        };
+        let duration_ms = match Self::field(entries, "durationMs") {
+            Some(value) => {
+                let duration_path = field_path(path, "durationMs");
+                let number = self.whole_number(value, &duration_path)?;
+                u32::try_from(number).map_err(|_| {
+                    self.value_error(
+                        value,
+                        &duration_path,
+                        format!("expected a non-negative whole number, found {number}"),
+                    )
+                })?
+            }
+            None => built_in.duration_ms,
+        };
+        Ok(FocusRingConfig {
+            enabled: match Self::field(entries, "enabled") {
+                Some(value) => self.bool(value, &field_path(path, "enabled"))?,
+                None => built_in.enabled,
+            },
+            color,
+            duration_ms,
+        })
+    }
+
     pub(super) fn standin_controls(
         &self,
         value: &ConfigValue,
@@ -189,11 +239,7 @@ impl Validator<'_> {
         built_in: StandInControlsConfig,
     ) -> Result<StandInControlsConfig, ConfigError> {
         let entries = self.object(value, path)?;
-        for entry in entries {
-            if !matches!(entry.key.as_str(), "enabled" | "blur") {
-                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
-            }
-        }
+        self.warn_unknown_keys(entries, path, &["enabled", "blur"]);
         let boolean = |name: &str, fallback: bool| -> Result<bool, ConfigError> {
             match Self::field(entries, name) {
                 Some(value) => self.bool(value, &field_path(path, name)),

@@ -44,7 +44,8 @@ pub use chain::{
     spine_slot_for_split_id, spine_split_id, spine_split_orientation, spine_tree,
 };
 pub use config::{
-    BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping,
+    BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP,
+    FOCUS_RING_DEFAULT_DURATION_MS, FocusRingConfig, FocusWrapping,
     LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig,
     LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
     SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,

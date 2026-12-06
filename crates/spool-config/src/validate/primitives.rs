@@ -1,5 +1,6 @@
 use super::document::{SUPPORTED_SCHEMA_VERSION, Validator};
 use crate::ConfigError;
+use crate::ConfigWarning;
 use crate::value::{ConfigValue, ObjectEntry, SourceSpan, ValueKind, field_path};
 
 impl Validator<'_> {
@@ -39,10 +40,8 @@ impl Validator<'_> {
         let label = if path.is_empty() { "config" } else { path };
         match span {
             Some(span) => ConfigError::new(format!(
-                "{}:{}:{}: {label}: {}",
-                self.source_name,
-                span.line,
-                span.column,
+                "{}: {label}: {}",
+                self.position(span),
                 message.as_ref()
             )),
             None => ConfigError::new(format!(
@@ -62,13 +61,23 @@ impl Validator<'_> {
         self.error(value.span, path, message)
     }
 
-    pub(super) fn key_error(
-        &self,
-        entry: &ObjectEntry,
-        path: &str,
-        message: impl AsRef<str>,
-    ) -> ConfigError {
-        self.error(entry.key_span, path, message)
+    /// Record one warning for every entry of `entries` whose key is not in
+    /// `known`. Unknown keys are ignored, so a leftover or misspelled key
+    /// never reverts the whole document (GLOSSARY: Unknown Config Key).
+    pub(super) fn warn_unknown_keys(&self, entries: &[ObjectEntry], path: &str, known: &[&str]) {
+        for entry in entries {
+            if !known.contains(&entry.key.as_str()) {
+                self.warnings.borrow_mut().push(ConfigWarning::new(
+                    field_path(path, &entry.key),
+                    self.source_name,
+                    entry.key_span.map(|span| (span.line, span.column)),
+                ));
+            }
+        }
+    }
+
+    fn position(&self, span: SourceSpan) -> String {
+        format!("{}:{}:{}", self.source_name, span.line, span.column)
     }
 
     pub(super) fn object<'v>(

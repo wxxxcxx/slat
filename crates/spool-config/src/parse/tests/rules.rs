@@ -128,11 +128,6 @@ rules = [
 fn window_rule_syntax_errors_reject_the_whole_document_with_a_path() {
     let cases = [
         (
-            r#"windowRules = { rules = [ { match = { typo = "x" }, action = { floating = true } } ] }"#,
-            "windowRules.rules[1].match.typo",
-            "unknown field",
-        ),
-        (
             r#"windowRules = { rules = [ { match = {}, action = { floating = true } } ] }"#,
             "windowRules.rules[1].match",
             "at least one match key",
@@ -187,14 +182,6 @@ fn window_rule_syntax_errors_reject_the_whole_document_with_a_path() {
             "numeric Space id",
         ),
         (
-            concat!(
-                r#"windowRules = { rules = [ { match = { appName = "x" }, "#,
-                r#"action = { space = { id = 1, typo = 2 } } } ] }"#,
-            ),
-            "windowRules.rules[1].action.space.typo",
-            "unknown field",
-        ),
-        (
             r#"windowRules = { rules = [ { match = { appName = "x" }, action = { slot = 0 } } ] }"#,
             "windowRules.rules[1].action.slot",
             "1-based index",
@@ -233,14 +220,6 @@ fn window_rule_syntax_errors_reject_the_whole_document_with_a_path() {
             ),
             "windowRules.rules[1].match.titleRegex",
             "invalid titleRegex",
-        ),
-        (
-            concat!(
-                r#"windowRules = { rules = [ { match = { appName = "x" }, "#,
-                r#"action = { floating = true }, typo = 1 } ] }"#,
-            ),
-            "windowRules.rules[1].typo",
-            "unknown field",
         ),
     ];
     for (source, path, message) in cases {

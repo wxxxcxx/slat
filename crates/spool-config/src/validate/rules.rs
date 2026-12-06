@@ -29,11 +29,7 @@ impl Validator<'_> {
         };
         let path = "windowRules";
         let fields = self.object(value, path)?;
-        for entry in fields {
-            if !WINDOW_RULE_FIELDS.contains(&entry.key.as_str()) {
-                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
-            }
-        }
+        self.warn_unknown_keys(fields, path, &WINDOW_RULE_FIELDS);
         if let Some(value) = Self::field(fields, "enabled") {
             rule_set.enabled = self.bool(value, &field_path(path, "enabled"))?;
         }
@@ -62,11 +58,7 @@ impl Validator<'_> {
         names: &mut HashMap<String, usize>,
     ) -> Result<WindowRule, ConfigError> {
         let fields = self.object(value, path)?;
-        for entry in fields {
-            if !WINDOW_RULE_ITEM_FIELDS.contains(&entry.key.as_str()) {
-                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
-            }
-        }
+        self.warn_unknown_keys(fields, path, &WINDOW_RULE_ITEM_FIELDS);
         let name = match Self::field(fields, "name") {
             Some(value) => {
                 let name_path = field_path(path, "name");
@@ -125,11 +117,7 @@ impl Validator<'_> {
         path: &str,
     ) -> Result<RuleMatch, ConfigError> {
         let fields = self.object(value, path)?;
-        for entry in fields {
-            if !RULE_MATCH_FIELDS.contains(&entry.key.as_str()) {
-                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
-            }
-        }
+        self.warn_unknown_keys(fields, path, &RULE_MATCH_FIELDS);
         let string = |name: &str| self.optional_string(fields, name, path);
         let title_regex = match Self::field(fields, "titleRegex") {
             Some(value) => {
@@ -164,11 +152,7 @@ impl Validator<'_> {
         path: &str,
     ) -> Result<RuleAction, ConfigError> {
         let fields = self.object(value, path)?;
-        for entry in fields {
-            if !RULE_ACTION_FIELDS.contains(&entry.key.as_str()) {
-                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
-            }
-        }
+        self.warn_unknown_keys(fields, path, &RULE_ACTION_FIELDS);
         let ignore = self.rule_action_flag(fields, "ignore", path)?;
         let floating = self.rule_action_flag(fields, "floating", path)?;
         let space = match Self::field(fields, "space") {
@@ -240,11 +224,7 @@ impl Validator<'_> {
         path: &str,
     ) -> Result<RuleSpaceTarget, ConfigError> {
         let fields = self.object(value, path)?;
-        for entry in fields {
-            if !RULE_SPACE_FIELDS.contains(&entry.key.as_str()) {
-                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
-            }
-        }
+        self.warn_unknown_keys(fields, path, &RULE_SPACE_FIELDS);
         let id = Self::field(fields, "id");
         let index = Self::field(fields, "index");
         match (id, index) {

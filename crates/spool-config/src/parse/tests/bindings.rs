@@ -146,7 +146,6 @@ fn parameterized_actions_reject_mixed_ids_directions_and_unexpected_fields() {
         r#"keys = [ { chord = "alt+1", action = "focusLeft", direction = "left" } ]"#,
         r#"keys = [ { chord = "alt+1", action = "swap" } ]"#,
         r#"keys = [ { chord = "alt+1", action = "swapWindow" } ]"#,
-        r#"keys = [ { chord = "alt+1", action = "switchSpace", direction = "next", typo = "x" } ]"#,
     ] {
         assert!(parse_bindings(source).is_err(), "accepted {source}");
     }
