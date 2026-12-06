@@ -1,10 +1,11 @@
 //! The Toast: one transient line of large text on the Overlay panel.
 //!
 //! [`ToastRegistry`] owns the one Toast an Overlay panel plays. A Toast is a
-//! `CATextLayer` that holds the text for the spec's dwell and then fades
-//! through a `CAKeyframeAnimation`; the animation's delegate removes the entry
-//! and the layer the moment the fade ends, so the panel is back to zero Toast
-//! layers without any timer of its own (ADR-0038 §2,
+//! rounded, shadowed plate built by [`super::toast_style::build_toast`] (the
+//! single look entry point); it slides in, holds for the spec's dwell and then
+//! slides out while it fades, through one `CAAnimationGroup`. The animation's
+//! delegate removes the entry and the layer the moment it ends, so the panel is
+//! back to zero Toast layers without any timer of its own (ADR-0038 §2,
 //! `.scratch/toast/spec.md`).
 //!
 //! Two invariants live here and are enforced by the panel that owns this
@@ -24,24 +25,20 @@
 //! layer-geometry funnel, so the Toast cannot revive the trailing-layer class
 //! of bug the overlay was built to avoid.
 
-use super::panel::{place_layer, without_implicit_animations};
-use crate::presentation;
+use super::toast_style::build_toast;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSArray, NSNumber, NSRect, NSString};
-use objc2_quartz_core::{
-    CAAnimation, CAAnimationDelegate, CAKeyframeAnimation, CAMediaTiming, CAMediaTimingFunction,
-    CATextLayer, kCAAlignmentCenter, kCAMediaTimingFunctionEaseOut, kCAMediaTimingFunctionLinear,
-};
-use spool_domain::{BackdropPaint, FocusRingEasing, ToastPresentationSpec, ToastText};
+use objc2_foundation::{NSRect, NSString};
+use objc2_quartz_core::{CAAnimation, CAAnimationDelegate, CALayer};
+use spool_domain::{ToastPresentationSpec, ToastText};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 /// One in-flight Toast layer plus the delegate that removes it.
 struct Toast {
     sequence: u64,
-    layer: Retained<CATextLayer>,
+    layer: Retained<CALayer>,
     /// The animation delegate, retained here so the (weakly referenced)
     /// delegate stays alive for exactly the Toast's lifetime.
     ///
@@ -134,102 +131,35 @@ impl ToastRegistry {
             .ok_or_else(|| "toasts must be played on the AppKit main thread".to_string())?;
         Self::retire_in_flight(shared);
 
-        let brush = presentation::backdrop_color(BackdropPaint {
-            color: spec.color,
-            alpha: 1.0,
-        })
-        .CGColor();
-        let layer = CATextLayer::new();
-        without_implicit_animations(|| {
-            place_layer(&layer, frame);
-            // SAFETY: the value is an `NSString`, which is what the layer's
-            // `string` property accepts (a plain string or an attributed
-            // string).
-            unsafe {
-                layer.setString(Some(&any_text(&text.layer_string())));
-            }
-            layer.setFontSize(font_size);
-            layer.setAlignmentMode(unsafe { kCAAlignmentCenter });
-            layer.setWrapped(true);
-            layer.setForegroundColor(Some(&brush));
-            // The model value is the end state: when the fade's animation is
-            // gone the Toast is fully transparent, and the delegate has already
-            // removed it from the panel.
-            layer.setOpacity(0.0);
-        });
+        // One entry point builds the whole look (plate, text, shadow, stroke)
+        // and the lifetime animation from the spec alone.
+        let layers = build_toast(frame, font_size, text, spec);
 
         let sequence = {
             let registry = shared.borrow();
             registry.next_sequence
         };
         let delegate = ToastDelegate::new(marker, Rc::downgrade(shared), sequence);
-        let fade = fade_animation(spec);
-        fade.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        layer.addAnimation_forKey(&fade, Some(&NSString::from_str("toastFade")));
-        root.addSublayer(&layer);
+        layers
+            .animation
+            .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        // Insert the layer before attaching the animation: the focus ring's
+        // first-frame jump came from animating a layer that was not in the
+        // tree yet, and `fillMode = backwards` then covers the pre-start frame.
+        root.addSublayer(&layers.container);
+        layers.container.addAnimation_forKey(
+            &layers.animation,
+            Some(&NSString::from_str("toastLifetime")),
+        );
 
         shared.borrow_mut().next_sequence = sequence.saturating_add(1);
         shared.borrow_mut().current = Some(Toast {
             sequence,
-            layer,
+            layer: layers.container,
             _delegate: Some(delegate),
         });
         Ok(())
     }
-}
-
-/// The lifetime animation every Toast plays: hold at full opacity for the
-/// configured dwell, then fade to fully transparent. The delegate fires when
-/// the animation stops and removes the layer.
-fn fade_animation(spec: &ToastPresentationSpec) -> Retained<CAKeyframeAnimation> {
-    let animation = CAKeyframeAnimation::animationWithKeyPath(Some(&NSString::from_str("opacity")));
-    animation.setDuration(spec.lifetime_seconds().max(0.0));
-    let values = NSArray::from_retained_slice(&[any_object(1.0), any_object(1.0), any_object(0.0)]);
-    let hold = spec.hold_fraction();
-    let key_times = NSArray::from_retained_slice(&[
-        NSNumber::numberWithDouble(0.0),
-        NSNumber::numberWithDouble(hold),
-        NSNumber::numberWithDouble(1.0),
-    ]);
-    // SAFETY: the values are `NSNumber`s and the key times are `NSNumber`s,
-    // which is what Key-Value Coding and `keyTimes` expect for a scalar layer
-    // property such as `opacity`.
-    unsafe {
-        animation.setValues(Some(&values));
-    }
-    animation.setKeyTimes(Some(&key_times));
-    // The hold segment is a constant rate; the fade follows the spec's easing.
-    // SAFETY: the constants are framework-provided timing-function names and
-    // are valid for the lifetime of the process.
-    let (hold_easing, fade_easing) = match spec.easing {
-        FocusRingEasing::Linear => unsafe {
-            (kCAMediaTimingFunctionLinear, kCAMediaTimingFunctionLinear)
-        },
-        FocusRingEasing::EaseOut => unsafe {
-            (kCAMediaTimingFunctionLinear, kCAMediaTimingFunctionEaseOut)
-        },
-    };
-    let timings = NSArray::from_retained_slice(&[
-        CAMediaTimingFunction::functionWithName(hold_easing),
-        CAMediaTimingFunction::functionWithName(fade_easing),
-    ]);
-    animation.setTimingFunctions(Some(&timings));
-    animation.setRemovedOnCompletion(true);
-    animation
-}
-
-fn any_object(value: f64) -> Retained<AnyObject> {
-    // SAFETY: `NSNumber` is an `NSObject` and the cast only erases the
-    // concrete class; the retained object stays alive through the returned
-    // handle.
-    unsafe { Retained::cast_unchecked::<AnyObject>(NSNumber::numberWithDouble(value)) }
-}
-
-fn any_text(value: &str) -> Retained<AnyObject> {
-    // SAFETY: `NSString` is an `NSObject` and the cast only erases the
-    // concrete class; the retained object stays alive through the returned
-    // handle.
-    unsafe { Retained::cast_unchecked::<AnyObject>(NSString::from_str(value)) }
 }
 
 struct ToastDelegateIvars {
@@ -313,7 +243,7 @@ impl super::window::OverlayWindow {
 #[cfg(test)]
 mod tests {
     use super::{Toast, ToastRegistry};
-    use objc2_quartz_core::CATextLayer;
+    use objc2_quartz_core::CALayer;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -325,7 +255,7 @@ mod tests {
     fn record_play(shared: &Rc<RefCell<ToastRegistry>>, sequence: u64) {
         shared.borrow_mut().current = Some(Toast {
             sequence,
-            layer: CATextLayer::new(),
+            layer: CALayer::new(),
             _delegate: None,
         });
         shared.borrow_mut().next_sequence = sequence.saturating_add(1);

@@ -33,6 +33,7 @@ mod surface;
 #[cfg(test)]
 mod tests;
 mod toast;
+mod toast_style;
 mod window;
 
 #[allow(unused_imports)]

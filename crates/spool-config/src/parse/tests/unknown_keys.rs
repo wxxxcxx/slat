@@ -147,6 +147,11 @@ fn toast_defaults_and_parses_its_three_fields() {
     assert!(default.toast.enabled);
     assert_eq!(default.toast.duration_ms, 800);
     assert_eq!(default.toast.position, spool_domain::ToastPosition::Top);
+    assert!(default.toast.shadow, "the plate shadow is on by default");
+    assert_eq!(
+        default.toast.stroke.width, 0.0,
+        "the stroke is off by default"
+    );
     assert_eq!(parse("").unwrap().toast, default.toast);
 
     let explicit = parse("toast = { enabled = false, durationMs = 0, position = \"top\" }")
@@ -154,16 +159,45 @@ fn toast_defaults_and_parses_its_three_fields() {
         .toast;
     assert!(!explicit.enabled);
     assert_eq!(explicit.duration_ms, 0);
+    assert_eq!(
+        explicit,
+        parse("toast = { enabled = false, durationMs = 0 }")
+            .unwrap()
+            .toast,
+        "old configs without shadow/stroke keep the built-in style"
+    );
 
     let partial = parse("toast = { durationMs = 1200 }").unwrap().toast;
     assert!(partial.enabled);
     assert_eq!(partial.position, spool_domain::ToastPosition::Top);
+
+    let styled = parse("toast = { shadow = false, stroke = { color = \"accent\", width = 2 } }")
+        .unwrap()
+        .toast;
+    assert!(!styled.shadow);
+    assert_eq!(styled.stroke.width, 2.0);
+    assert_eq!(
+        styled.stroke.color,
+        spool_domain::BackdropColor::Semantic(spool_domain::PresentationColor::Accent)
+    );
+
+    let width_only = parse("toast = { stroke = { width = 1.5 } }").unwrap().toast;
+    assert_eq!(width_only.stroke.width, 1.5);
+    assert_eq!(
+        width_only.stroke.color, default.toast.stroke.color,
+        "omitting the colour keeps the built-in one"
+    );
 
     for source in [
         "toast = { position = \"center\" }",
         "toast = { position = \"bottom\" }",
         "toast = { durationMs = -1 }",
         "toast = { enabled = \"yes\" }",
+        "toast = { shadow = \"yes\" }",
+        "toast = { stroke = \"x\" }",
+        "toast = { stroke.width = -1 }",
+        "toast = { stroke.color = \"none\" }",
+        "toast = { stroke.width = \"thick\" }",
     ] {
         assert!(
             parse(source).is_err(),

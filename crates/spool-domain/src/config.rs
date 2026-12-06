@@ -244,12 +244,16 @@ impl ToastPosition {
 }
 
 /// The transient Toast hint drawn on the Interaction Overlay.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToastConfig {
     pub enabled: bool,
     /// How long the text stays fully opaque, in milliseconds.
     pub duration_ms: u32,
     pub position: ToastPosition,
+    /// Whether the container casts its default shadow.
+    pub shadow: bool,
+    /// The container's border; `width = 0` (the default) paints none.
+    pub stroke: ToastStrokeConfig,
 }
 
 impl Default for ToastConfig {
@@ -258,6 +262,26 @@ impl Default for ToastConfig {
             enabled: true,
             duration_ms: TOAST_DEFAULT_DURATION_MS,
             position: ToastPosition::Top,
+            shadow: true,
+            stroke: ToastStrokeConfig::default(),
+        }
+    }
+}
+
+/// User-facing border for the Toast plate. The colour accepts the same forms as
+/// every other presentation colour; a zero width keeps the border off, so a
+/// user only raises `width` once they want a visible edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToastStrokeConfig {
+    pub color: BackdropColor,
+    pub width: f64,
+}
+
+impl Default for ToastStrokeConfig {
+    fn default() -> Self {
+        Self {
+            color: crate::presentation::TOAST_STROKE_COLOR,
+            width: crate::presentation::TOAST_STROKE_WIDTH_OFF,
         }
     }
 }

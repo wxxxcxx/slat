@@ -27,7 +27,7 @@ fn surface(key: BackdropSurfaceKey, state: BackdropState) -> BackdropSurface {
 /// The files are stripped **before** concatenation: joining them first and
 /// splitting once would truncate at the first file that has tests, silently
 /// dropping every later file from the guard.
-fn module_sources() -> [(&'static str, &'static str); 12] {
+fn module_sources() -> [(&'static str, &'static str); 13] {
     [
         ("affinity", include_str!("affinity.rs")),
         ("divider", include_str!("divider.rs")),
@@ -40,6 +40,7 @@ fn module_sources() -> [(&'static str, &'static str); 12] {
         ("split", include_str!("split.rs")),
         ("surface", include_str!("surface.rs")),
         ("toast", include_str!("toast.rs")),
+        ("toast_style", include_str!("toast_style.rs")),
         ("window", include_str!("window.rs")),
     ]
 }

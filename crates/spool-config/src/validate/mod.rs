@@ -11,5 +11,6 @@ mod layout;
 mod primitives;
 mod rules;
 mod standin_controls;
+mod toast;
 
 pub(crate) use document::validate_document;

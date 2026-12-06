@@ -51,7 +51,7 @@ pub use config::{
     SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
     SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, STANDIN_BLUR_RADIUS_DEFAULT, STANDIN_BLUR_RADIUS_MAX,
     SpaceSwitchAnimation, StandInControlsConfig, TOAST_DEFAULT_DURATION_MS, ToastConfig,
-    ToastPosition,
+    ToastPosition, ToastStrokeConfig,
 };
 pub use display::{
     DisplayInfo, OwnedDisplay, OwnerRule, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
@@ -141,13 +141,16 @@ pub use presentation::{
     PresentationState, PresentationWindowLevel, REFRESH_RATE_SANITY_MAX_HZ,
     SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY, SPLIT_DIVIDER_EXIT_DELAY,
     SlotDragHandlePresentationSpec, SplitDividerPresentationSpec, StandInControlsPresentationSpec,
-    StandInPresentationSpec, TOAST_FADE_DURATION_MS, TOAST_FLOATING, TOAST_FONT_SIZE_RATIO,
-    TOAST_LINE_HEIGHT_RATIO, TOAST_MIN_FONT_SIZE, TOAST_MONOCLE_OFF, TOAST_MONOCLE_ON,
-    TOAST_REASON_STAGE_MANAGER, TOAST_SHARE_DECIMALS, TOAST_TILING, TOAST_TILING_OFF,
-    TOAST_TILING_ON, TOAST_TILING_PAUSED, TOAST_TOP_INSET, TOAST_WIDTH_RATIO,
-    ToastPresentationSpec, ToastText, ease_out_cubic, frame_hz_after, frame_rate_ceiling_hz,
-    frame_write_axes, frame_write_budget, frame_write_operations, interpolate_frame,
-    landing_write_axes, sane_refresh_rate_hz,
+    StandInPresentationSpec, TOAST_APPEAR_DURATION_MS, TOAST_BACKGROUND_ALPHA, TOAST_CORNER_RADIUS,
+    TOAST_FADE_DURATION_MS, TOAST_FLOATING, TOAST_FONT_SIZE_RATIO, TOAST_LINE_HEIGHT_RATIO,
+    TOAST_MIN_FONT_SIZE, TOAST_MONOCLE_OFF, TOAST_MONOCLE_ON, TOAST_PADDING_X, TOAST_PADDING_Y,
+    TOAST_REASON_STAGE_MANAGER, TOAST_SHADOW_COLOR, TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY,
+    TOAST_SHADOW_RADIUS, TOAST_SHARE_DECIMALS, TOAST_SLIDE_DISTANCE_RATIO, TOAST_STROKE_COLOR,
+    TOAST_STROKE_WIDTH_OFF, TOAST_TILING, TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED,
+    TOAST_TOP_INSET, TOAST_WIDTH_RATIO, ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec,
+    ToastText, ease_out_cubic, frame_hz_after, frame_rate_ceiling_hz, frame_write_axes,
+    frame_write_budget, frame_write_operations, interpolate_frame, landing_write_axes,
+    sane_refresh_rate_hz,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,

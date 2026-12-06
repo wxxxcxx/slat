@@ -40,9 +40,12 @@ focusWrapping = "off"
 focusRing = { enabled = true, color = "accent", durationMs = 380 }
 
 # Transient Toast hint drawn on the Interaction Overlay (e.g. "3 / 4" after a
-# Space switch). `durationMs` is how long the text stays fully opaque before
-# its 300ms fade; `position` accepts only "top" in this build.
-toast = { enabled = true, durationMs = 800, position = "top" }
+# Space switch). `durationMs` is how long the block stays fully opaque between
+# its 180ms slide-in and its 300ms slide-out/fade; `position` accepts only
+# "top" in this build. `shadow` casts the default plate shadow; `stroke` draws
+# a border only when `width` is greater than 0, and its `color` takes the same
+# forms as `focusRing.color`.
+toast = { enabled = true, durationMs = 800, position = "top", shadow = true, stroke = { color = "white", width = 0 } }
 
 # Preset focused-window shares visited by the ratio cycle shortcut. Values must
 # be strictly ascending and stay within 0.1 through 0.9.

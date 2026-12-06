@@ -73,10 +73,13 @@ pub(crate) fn run(command: ConfigCommand) -> i32 {
                         focus_ring.duration_ms
                     );
                     println!(
-                        "toast: enabled={} durationMs={} position={}",
+                        "toast: enabled={} durationMs={} position={} shadow={} strokeWidth={} strokeColor={}",
                         toast.enabled,
                         toast.duration_ms,
-                        toast.position.as_str()
+                        toast.position.as_str(),
+                        toast.shadow,
+                        toast.stroke.width,
+                        color_name(toast.stroke.color)
                     );
                     println!("keys: {}", document.layout.key_bindings.len());
                     for binding in document.layout.key_bindings {
