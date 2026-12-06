@@ -48,6 +48,7 @@ mod dump;
 mod floating;
 mod focus;
 mod frame_animator;
+mod frame_animator_degradation;
 mod fullscreen;
 mod handle;
 mod hover;

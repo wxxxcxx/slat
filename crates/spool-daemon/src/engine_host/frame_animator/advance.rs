@@ -136,12 +136,16 @@ where
                 },
             },
         ) {
-            self.report_window_error(
-                "frame animation write refused",
+            // The window refuses the frame: stop owning it, land the target
+            // once and report one bounded line (ADR-0046 §4). No retry — the
+            // settled paths own a refusing window from here on.
+            self.degrade_frame_animation(
                 window_id,
-                error.to_string(),
+                FrameDegradation::WriteRefused,
+                None,
+                0,
+                Some(error.to_string()),
             );
-            self.finish_frame_animation(window_id, now);
             return false;
         }
         self.echo_ledger.arm_pass_writes(

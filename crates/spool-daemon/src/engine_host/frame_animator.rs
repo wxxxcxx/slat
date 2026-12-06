@@ -37,7 +37,9 @@
 
 mod advance;
 mod state;
-pub(in crate::engine_host) use state::FrameAnimator;
+#[cfg(test)]
+pub(in crate::engine_host) use state::DEGRADATION_REPEAT_REPORT_EVERY;
+pub(in crate::engine_host) use state::{FrameAnimator, FrameDegradation};
 
 use super::*;
 use spool_domain::{
@@ -267,34 +269,101 @@ where
                     self.frame_animator.animations.insert(window_id, animation);
                     return;
                 }
-                let mut fields = BTreeMap::new();
-                fields.insert("window".into(), window_id.0.to_string());
-                fields.insert("attempts".into(), animation.verify_attempts.to_string());
-                fields.insert("observed".into(), format!("{:?}", observed));
-                self.desktop_diagnostics.report(DiagnosticEvent::new(
-                    DiagnosticLevel::Error,
-                    "frame animation end check failed",
-                    fields,
-                    BTreeMap::new(),
-                ));
+                self.degrade_frame_animation(
+                    window_id,
+                    FrameDegradation::Clamped,
+                    Some(observed),
+                    animation.verify_attempts,
+                    None,
+                );
             }
-            Some(_) => {}
+            Some(_) => self.frame_animator.clear_degradation(window_id),
+            None if animation.queued_target.is_some() => {
+                // Ticket 03's fallback owns this case: the queued target
+                // starts its own segment from the landing frame, and the
+                // unreadable visual frame was already reported once per
+                // segment when the retarget was attempted.
+            }
             None => {
                 // An unreadable frame is a missing fact (ADR-0032), not a
-                // landing: the end check cannot verify, so it says so once and
-                // stops instead of silently reporting success.
-                let mut fields = BTreeMap::new();
-                fields.insert("window".into(), window_id.0.to_string());
-                fields.insert("reason".into(), "WindowServer frame unreadable".into());
-                self.desktop_diagnostics.report(DiagnosticEvent::new(
-                    DiagnosticLevel::Notice,
-                    "frame animation end check unverified",
-                    fields,
-                    BTreeMap::new(),
-                ));
+                // landing: the end check cannot verify, so the timeline is
+                // degraded (landed instantly, reported once) instead of
+                // silently reporting success.
+                self.degrade_frame_animation(
+                    window_id,
+                    FrameDegradation::Unreadable,
+                    None,
+                    animation.verify_attempts,
+                    None,
+                );
             }
         }
         self.complete_frame_animation(window_id, now);
+    }
+
+    /// Stop a window's timeline and land it: the generic degradation of
+    /// ADR-0046 §4.
+    ///
+    /// One refused write, one clamped size through the bounded repair, and one
+    /// unreadable frame all end the same way — stop owning the frame, write
+    /// the target once (the platform clamps it to the window's own limits, so
+    /// the landing is the closest reachable frame), and report one bounded
+    /// diagnostic. Nothing here retries: a degraded window hands its geometry
+    /// back to the settled paths instead of spinning the timeline.
+    fn degrade_frame_animation(
+        &mut self,
+        window_id: WindowId,
+        degradation: FrameDegradation,
+        observed: Option<Rect>,
+        attempts: u8,
+        write_error: Option<String>,
+    ) {
+        let Some(animation) = self.frame_animator.animations.remove(&window_id) else {
+            return;
+        };
+        if let Some(memory) = self.spaces.layout_memory_mut_for_space(animation.space_id) {
+            memory.clear_animation_guard(window_id);
+        }
+        // The newest target wins: a queued continuation is landed directly
+        // instead of the older segment target the degraded timeline was on.
+        let target = animation.queued_target.unwrap_or(animation.to);
+        let landing = self
+            .writer
+            .write(window_id, WriteIntent::place(target, true));
+        let Some(repeats) = self.frame_animator.note_degradation(window_id, degradation) else {
+            return;
+        };
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), window_id.0.to_string());
+        fields.insert("reason".into(), degradation.reason().into());
+        fields.insert("requested".into(), format!("{target:?}"));
+        if let Some(observed) = observed {
+            fields.insert("observed".into(), format!("{observed:?}"));
+        }
+        if attempts > 0 {
+            fields.insert("attempts".into(), attempts.to_string());
+        }
+        if let Some(write_error) = write_error {
+            fields.insert("writeError".into(), write_error);
+        }
+        if repeats > 0 {
+            fields.insert("repeats".into(), repeats.to_string());
+        }
+        match landing {
+            Ok(()) => {
+                fields.insert("landing".into(), "written".into());
+            }
+            Err(error) => {
+                fields.insert("landing".into(), "refused".into());
+                fields.insert("landingError".into(), error.to_string());
+            }
+        }
+        self.desktop_diagnostics.report(DiagnosticEvent::new(
+            degradation.level(),
+            "frame animation degraded",
+            fields,
+            BTreeMap::new(),
+        ));
     }
 
     /// Drop the timeline, release the guard, and start a queued continuation
@@ -387,8 +456,8 @@ where
         }
     }
 
-    /// Drop the timelines of windows that left management (`keep` is the set
-    /// the reconcile still manages).
+    /// Drop the timelines and degradation episodes of windows that left
+    /// management (`keep` is the set the reconcile still manages).
     pub(in crate::engine_host) fn retain_frame_animations_for_kept_windows(
         &mut self,
         keep: &BTreeSet<WindowId>,
@@ -403,6 +472,10 @@ where
         for window_id in dropped {
             self.forget_frame_animation(window_id);
         }
+        // A window that left management forgets its degradation episode too,
+        // so a later window reusing the same id cannot inherit a stale dedupe
+        // entry.
+        self.frame_animator.retain_degradations(keep);
     }
 
     /// Test seam: the pacing clock's current frame rate.
