@@ -119,6 +119,11 @@ pub(crate) struct TestWorld {
     /// missing fact (ADR-0032), never a disagreement, so the settled pass
     /// keeps judging by the AX snapshot (Item #145 ticket 3).
     pub(crate) window_server_unreadable: BTreeSet<WindowId>,
+    /// Windows the batch WindowServer read omits: the compositor no longer
+    /// knows them, which is the liveness poll's only evidence of death (Item
+    /// #137 ticket 137b). Empty by default, so a test that never asks about
+    /// liveness sees every window alive.
+    pub(crate) window_server_dead: BTreeSet<WindowId>,
     /// The axes each visible placement asked for, in order (Item #145 ticket
     /// 2), so a test can tell a position leg from a size leg.
     pub(crate) write_axes: Vec<(WindowId, spool_domain::WriteAxes)>,
@@ -209,6 +214,7 @@ impl Default for TestWorld {
             off_space_writes: Vec::new(),
             window_server_frames: HashMap::new(),
             window_server_unreadable: BTreeSet::new(),
+            window_server_dead: BTreeSet::new(),
             write_axes: Vec::new(),
             ignore_writes: false,
             control_capabilities: HashMap::new(),

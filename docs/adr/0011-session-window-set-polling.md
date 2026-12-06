@@ -48,3 +48,25 @@ ADR-0010 否决自动轮询的前提是：事件驱动足够覆盖窗口生命�
 - 窗口集合变化最迟约 1 秒置脏，再由下一次 Engine Loop 在 Loop Boundary 吸收并执行；`loopHz` 是调度机会的目标频率，不是硬实时保证，也不承诺固定亚秒级响应。
 - 查询失败必须保留旧快照，不能把“读不到”解释成“窗口全关”；否则一次系统查询失败会误删树成员。
 - 文档不再承诺漏报只能靠 Manual Reconcile，也不承诺固定 0.3 秒自动发现；用户可见的自动恢复延迟由 1 秒轮询窗口与下一次 Engine Loop 调度机会共同决定，主线程超时时实际频率自然下降且不补帧。
+
+## Amendment（2026-12-06：受管窗口存活由 WindowServer 批量读判定）
+
+> 由 Item #137 票 137b 触发。
+
+1 秒一次的全 session 元数据拉取能发现「集合变了」，但一个已关闭的受管窗口仍要等到一次成功的 AX inventory 读才会离开 Known Space 树：`AXUIElementDestroyed` 只让整个 inventory 世代失效，`reconcile_membership` 的差集依赖那次读，快照迟迟不发布时窗口一直留在树里，幸存者也不重铺。
+
+因此增加一条**独立的存活判定**：受管窗口的存活真值是 `WindowServer` 的 CoreGraphics 批量读（`WindowReading::window_server_windows(&[WindowId])`，一次 IPC 覆盖全部 ID，不存在的 ID 被省略而不报错），不是 AX 快照。它与 1 秒的会话窗口集轮询分工不同：后者回答「会话里有哪些窗口」，前者回答「我跟踪的这些窗口还在不在」，因此不共用 cadence，也不改本 ADR 已定的 1 秒。
+
+决定：
+
+1. 引擎每 200 ms（`LIVENESS_POLL_INTERVAL`）对 `KnownSpaces::managed_window_ids()`（平铺 + 浮窗 + 所有已知 Space）做一次批量读。
+2. 读结果里缺失的窗口在 `on_tick` 内直接 `KnownSpaces::remove_from_space` 驱逐，**绕过 `prepare_window_snapshot` 门禁**——快照不可读恰恰是这条路径存在的理由。驱逐后 `retain_managed_standins` 清掉它的替身与待发尺寸段，并标脏 `DirtyReason::WindowVanished`，下一次 pass 的起源即 `PassOrigin::WindowGone`，幸存者按常规重铺动画进入空出的槽。
+3. 读失败是**缺事实，不是死亡证据**：整批读返回 `Err` 时一个窗口都不驱逐，AX inventory 仍是唯一判据。
+4. 不单独接入 `NOTE_EXIT`、`NSWorkspace` 应用退出通知或 `AXUIElementDestroyed` 来触发驱逐：200 ms 批量轮询已统一覆盖单窗关闭与应用整体退出，而 kqueue 的 `NOTE_EXIT` 需要每个 app 一个 fd，换来的亚 200 ms 收益不足以抵消其生命周期管理成本。`AXUIElementDestroyed` 仍按原样标脏，只是不再承担「把窗口从树里拿掉」的职责。
+5. 存活判据不改变门禁本身：`prepare_window_snapshot()` 仍决定对账趟是否开跑。但一条快照世代迟迟不发布时，日志里只剩「每趟都延后」的静默，因此同一处门禁连续延后第 1 次与每第 60 次各记一条 `engine loop reconcile / gate` Notice（`snapshot unprepared (n)`），成功进入一趟时计数清零。它是一条诊断，不是新的重试或退避机制。
+
+### 本修订考虑过的方案
+
+- **缩短 AX snapshot 等待或让 `sync_windows` 走阻塞读**：否决。AX 迟滞正是故障根因，阻塞读会把一次通知风暴变成主线程卡顿。
+- **把存活判定塞进 1 秒的会话窗口集轮询**：否决。那个 observer 只报事实差、不触碰 Known Space 树，且 1 秒不够快；两者范围与语义都不同。
+- **依赖 `NOTE_EXIT` 覆盖应用退出**：否决。只覆盖整体退出，不覆盖单窗关闭，且每 app 一个 fd 的成本换不来明显收益。

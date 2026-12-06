@@ -59,6 +59,12 @@ where
         // rewrites only the axes that missed. Marking after the scan and
         // before `take_for_tick` is what makes the check land in this tick.
         self.expire_tween_exemptions(now);
+        // A window the WindowServer no longer lists is evicted from the tree
+        // here, before the gate below: the accessibility inventory that would
+        // otherwise report the removal can stay invalidated for arbitrarily
+        // long, and no reconcile pass is needed to know a window is gone
+        // (Item #137 ticket 137b).
+        self.poll_window_liveness_if_due(now);
         // A hover reveal waits only on its window's capability read, never on
         // the AX snapshot generation the reconcile pass is gated on. Take that
         // read here, before the gate, so pointing at a stand-in reveals its
@@ -75,8 +81,10 @@ where
             if !self.desktop.prepare_window_snapshot() {
                 self.adopt_focus_from_background_fact();
                 self.scheduler.requeue_for_tick(mark);
+                self.note_snapshot_gate_deferral();
                 return;
             }
+            self.snapshot_gate_deferrals = 0;
             self.report_state_transition(
                 "engine loop reconcile",
                 "reasons",
@@ -103,6 +111,25 @@ where
             if outcome.is_complete() {
                 self.completed_reconciles += 1;
             }
+        }
+    }
+
+    /// How often a run of gate deferrals repeats its line: the first miss and
+    /// every this many after it. A generation that keeps being invalidated
+    /// leaves a bounded trace instead of either silence or a line per tick.
+    const SNAPSHOT_GATE_DEFERRAL_REPORT_EVERY: u32 = 60;
+
+    /// Count one reconcile pass that deferred at the snapshot gate and report
+    /// the first deferral plus every [`Self::SNAPSHOT_GATE_DEFERRAL_REPORT_EVERY`]th.
+    fn note_snapshot_gate_deferral(&mut self) {
+        self.snapshot_gate_deferrals = self.snapshot_gate_deferrals.saturating_add(1);
+        let deferrals = self.snapshot_gate_deferrals;
+        if deferrals == 1 || deferrals.is_multiple_of(Self::SNAPSHOT_GATE_DEFERRAL_REPORT_EVERY) {
+            self.report_state_transition(
+                "engine loop reconcile",
+                "gate",
+                format!("snapshot unprepared ({deferrals})"),
+            );
         }
     }
 

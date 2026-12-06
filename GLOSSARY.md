@@ -529,6 +529,7 @@ _避免_：switch queue（slot 是 latest-wins 的单槽，不是队列）、ani
 
 **SessionPoll（会话轮询备忘）**：
 未观察应用的会话窗口集轮询的备忘：上次轮询时间与上次观察到的窗口集（ADR-0011 定的一秒节奏）。轮询本身——desktop 读与变化后的副作用——留在调用方；它只管节奏与变化检测。
+另有一条 200 ms 的存活轮询：`poll_window_liveness_if_due` 对受管窗口做一次 WindowServer 批量读，把被省略的窗口直接驱逐并标脏 `WindowVanished`（ADR-0011 2026-12-06 Amendment）；它只记上次轮询时间，没有观察集要比较，因此不放在本备忘里。
 _避免_：session timer（节奏判定在这里，但定时器属于 Engine Loop）、window cache（观察集是变化检测基准，不是缓存）
 
 **Gate（闸门）**：

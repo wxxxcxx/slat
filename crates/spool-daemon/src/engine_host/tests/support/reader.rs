@@ -79,6 +79,43 @@ impl WindowReading for TestDesktop {
             .or_else(|| world.frames.get(&window_id).copied())
     }
 
+    /// The batch WindowServer read the liveness poll uses: one answer for the
+    /// whole set, omitting the windows WindowServer no longer lists. Alive means
+    /// the fake world still holds the window and no test marked it dead;
+    /// `cg_inventory_readable` models the compositor refusing the read, which
+    /// is a missing fact rather than evidence of death (Item #137 ticket 137b).
+    fn window_server_windows(&self, window_ids: &[WindowId]) -> Result<Vec<Window>, ReadError> {
+        let world = self.0.borrow();
+        if !world.cg_inventory_readable {
+            return Err(ReadError::Unavailable(
+                "synthetic window liveness read".into(),
+            ));
+        }
+        let mut windows = Vec::new();
+        for window_id in window_ids {
+            if world.window_server_dead.contains(window_id) {
+                continue;
+            }
+            let Some(live) = world
+                .windows
+                .iter()
+                .find(|live| live.id() == *window_id)
+                .map(|live| live.window.clone())
+            else {
+                continue;
+            };
+            windows.push(Window {
+                cg_bounds: world
+                    .window_server_frames
+                    .get(window_id)
+                    .copied()
+                    .or(live.cg_bounds),
+                ..live
+            });
+        }
+        Ok(windows)
+    }
+
     /// The appeared-window fast path's read, modelled on the production
     /// adapter: it names one window, ignores the pinned snapshot generation,
     /// and judges geometry by the WindowServer's bounds when they exist.

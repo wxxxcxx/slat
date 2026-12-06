@@ -197,6 +197,16 @@ where
     /// window set. [`standins::session_poll::SessionPoll`] owns the cadence
     /// and the change detection.
     session_poll: SessionPoll,
+    /// When the WindowServer liveness batch read last ran. The poll evicts the
+    /// managed windows it omits, without waiting for the Accessibility
+    /// snapshot generation (Item #137 ticket 137b). A bare timestamp rather
+    /// than a [`SessionPoll`]-style memo: this poll keeps no observed set to
+    /// compare, so the memo struct would own nothing but this field.
+    last_liveness_poll: Option<Instant>,
+    /// How many consecutive reconcile passes deferred at the snapshot gate.
+    /// The first deferral and every sixtieth report one line, so a generation
+    /// that never settles leaves a trace without flooding the log.
+    snapshot_gate_deferrals: u32,
     /// Hover reveal state for the current Space's Slot Drag Handle
     /// (ADR-0043 §5): the visible difference, the debounced reveal machine
     /// and the recompute triggers' dirty flag.
