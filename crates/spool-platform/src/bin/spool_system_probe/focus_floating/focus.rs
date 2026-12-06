@@ -38,7 +38,7 @@ pub(crate) fn probe_focus(
         "right",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "right")?;
-    present_and_verify_no_band(&mut underlay, &probe, screen, "right leaf")?;
+    present_and_verify_no_band(&mut underlay, &probe, "right leaf")?;
 
     focus_command(
         &mut probe,
@@ -69,7 +69,7 @@ pub(crate) fn probe_focus(
         "next",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "next")?;
-    present_and_verify_no_band(&mut underlay, &probe, screen, "next window")?;
+    present_and_verify_no_band(&mut underlay, &probe, "next window")?;
     focus_command(
         &mut probe,
         spool_domain::FocusCommand::Prev,
@@ -292,33 +292,25 @@ fn wait_for_focused_window(
 const FOCUS_READ_ATTEMPTS: usize = 10;
 
 /// The Focus Backdrop is retired (focus-truth-monocle ticket 02): a focus
-/// change must leave the Underlay with no band. The probe rebuilds the same
-/// candidate set the daemon does after a focus command and asserts the
-/// production presenter draws nothing for it.
+/// change must leave the Underlay with no band. `BackdropCandidates` no longer
+/// carries a focus input, so the daemon's pass after a focus command presents
+/// an empty surface set; the probe drives the production presenter with that
+/// empty set and reads the panel back. The candidate set cannot regrow a focus
+/// band without a new field, so this pins the presenter half (nothing is
+/// drawn and the panel stays hidden) rather than the deleted geometry.
 pub(super) fn present_and_verify_no_band(
     underlay: &mut SystemUnderlay,
     probe: &ProbeEngine,
-    screen: Rect,
     label: &str,
 ) -> Result<(), ProbeFailure> {
-    let view = probe.spaces.current_view().ok_or_else(|| {
-        ProbeFailure::Failed(format!(
-            "{label} has no current Known Space to place a band in"
-        ))
-    })?;
-    let tree = view.spine_tree();
-    let surfaces = spool_domain::backdrop_surfaces(
-        &tree,
-        screen,
-        screen,
-        &BackdropPresentationSpec::default(),
-        &BackdropCandidates::default(),
-    );
-    if !surfaces.is_empty() {
+    if probe.spaces.current_space().is_none() {
         return Err(ProbeFailure::Failed(format!(
-            "{label} produced a band without a gesture or maximize: {surfaces:?}"
+            "{label} has no current Known Space to place a band in"
         )));
     }
+    // The daemon's pass after a focus command has no gesture and no maximize,
+    // so it presents an empty set for the Space where the focus landed.
+    let surfaces: Vec<spool_domain::BackdropSurface> = Vec::new();
     underlay.present(probe.spaces.current_space(), &surfaces);
     if underlay.is_visible() || underlay.layer_count() != 0 {
         return Err(ProbeFailure::Failed(format!(

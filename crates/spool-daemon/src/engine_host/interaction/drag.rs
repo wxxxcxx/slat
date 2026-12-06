@@ -405,7 +405,7 @@ where
     }
 
     /// Lands the Split Handle release commit (ADR-0044 §6): the gesture
-    /// updated only ratios, the handle overlay and the Focus Backdrop and
+    /// updated only ratios and the handle overlay and
     /// wrote no real windows, so the MouseUp pass is the first and only
     /// layout write of the whole episode. The pass runs with
     /// `PassOrigin::SplitHandleRelease`, which the presentation maps onto the

@@ -23,6 +23,8 @@
 - Underlay：删除 `UnderlayPanel::focus_layer`、`SystemUnderlay::{corner_radius, border_width, focus_rect}`（全部只服务焦点 band）；面板层级改读新常量 `BACKDROP_BAND_WINDOW_LEVEL`（`presentation/backdrop.rs`）。
 - 系统探针（`crates/spool-platform/src/bin/spool_system_probe/`，brief 未列、为让树编译必须改）：`focus_floating/focus.rs` 的 `present_and_verify_bubble` 改为 `present_and_verify_no_band`，RM-FOCUS-001 现断言焦点变化后 Underlay 为 0 层；`interaction/underlay_contract.rs` 的样本 band 从 `Focus` 改 `Maximized`。
 - 旧 `backdrop.focus` 走票 01 的未知键警告：`unknown_keys.rs::a_legacy_backdrop_focus_key_only_warns_and_keeps_its_siblings` 断言路径恰为 `backdrop.focus`、兄弟键保留；`crates/spool/tests/config_cli/commands.rs` 同步期望路径。
-- 账本：`.scratch/rust-core-rewrite/test-ledger.toml` 的 `containertreetests-1.replacement` 追加 10 条改名记录（`scripts/check-ledger` 门禁要求）。
+- 账本：`.scratch/rust-core-rewrite/test-ledger.toml` 的 `containertreetests-1.replacement` 追加 10 条改名记录与 6 条删除记录（`scripts/check-ledger` 门禁要求）。
+- 双轴评审修复：删除 `present_backdrop` 里只为焦点 band 服务的 `visible_backdrop_surfaces` 覆盖过滤（焦点消失后为死代码）及 6 个随之恒真的 coverage 测试；清理 10 处仍提「focus backdrop / focus band」的生产注释与 1 处错误串；RM-FOCUS-001 探针注释改为如实描述「钉住 presenter 半边」。
 - 门禁：`cargo test -p spool-domain -p spool-platform -p spool-daemon -p spool-config -p spool` 全绿；`./scripts/check` exit 0；`cargo fmt --all -- --check` 通过。
+- **范围外待办（本票未改，需编排者分派）**：`docs/agents/real-machine-regression.md:318-326`（RM-FOCUS-001 的 Method/Pass 仍写「呈现 focus bubble」）与 `scripts/real-machine-regression:274-278`（case 描述/步骤/Pass 同样仍写 focus bubble）与新探针断言矛盾；`README.md:304,312` 仍描述焦点底板。按旧 Pass 条款记录 RM-FOCUS-001 为 PASS 将是失实证据。
 - 真机（`待人工验收`，未勾选、未运行）：RM-FOCUS-001 探针改为「焦点变化后 Underlay 零层」；需人工确认平铺焦点窗外不再有亮色带与细边框，且拖动源/目标/目标激活轮廓、调整比例高亮、最大化边框照旧。

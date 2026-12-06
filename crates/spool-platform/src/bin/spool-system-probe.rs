@@ -25,16 +25,16 @@ pub(crate) use objc2_foundation::{
     NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString,
 };
 pub(crate) use spool_domain::{
-    BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, BackdropState, Capture,
-    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, EngineCommand,
-    EngineCommandResult, EngineFacts, FloatingGeometry, FocusDirection, FocusOwner,
-    GeometryOutcome, HotkeyAction, KeyBinding, KeyChord, KnownSpaces, LayoutConfig, LayoutPadding,
-    PermissionReading, Point, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading,
-    ProcessId, ReadError, Rect, RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching,
-    SpaceType, StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent,
-    SystemEventObserving, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowObserving,
-    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, WriteIntent,
-    evaluate_window_state, frame_is_visible, is_offscreen,
+    BackdropPresentationSpec, BackdropPresenting, BackdropState, Capture, DiagnosticEvent,
+    DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, EngineCommand, EngineCommandResult,
+    EngineFacts, FloatingGeometry, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction,
+    KeyBinding, KeyChord, KnownSpaces, LayoutConfig, LayoutPadding, PermissionReading, Point,
+    PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ProcessId, ReadError, Rect,
+    RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching, SpaceType, StandInContent,
+    StandInPresentationSpec, StandInPresenter, SystemEvent, SystemEventObserving, Window,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
+    WindowSpaceMoving, WindowTileState, WindowWriting, WriteIntent, evaluate_window_state,
+    frame_is_visible, is_offscreen,
 };
 pub(crate) use spool_platform::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,

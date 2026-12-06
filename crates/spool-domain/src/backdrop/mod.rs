@@ -2,7 +2,7 @@
 //!
 //! The backdrop is a status indicator, not a per-window decoration: a surface
 //! exists only while its window carries a state. This module turns the engine
-//! facts the daemon already owns (focus owner, Slot Drag, Split Handle drag,
+//! facts the daemon already owns (Slot Drag, Split Handle drag, Maximize, and
 //! maximize) into at most one surface per window plus one split-resize region.
 
 mod surfaces;

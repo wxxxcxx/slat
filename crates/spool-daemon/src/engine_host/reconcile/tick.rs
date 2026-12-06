@@ -220,7 +220,7 @@ where
         }
         // A background focus fact may name a window in a Space the user is not
         // looking at: macOS keeps a per-Space focus memory. Adopting it would
-        // point the current tree, the focus backdrop, and the handles at an
+        // point the current tree and the handles at an
         // invisible Space, and the next `present` would bind that Space's
         // windows to the visible one. `check_and_update_focus` guards the same
         // way; this path runs while the snapshot gate is closed and must not

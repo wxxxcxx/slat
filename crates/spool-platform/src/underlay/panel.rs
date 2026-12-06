@@ -236,7 +236,7 @@ impl UnderlayPanel {
                 view.setWantsLayer(true);
                 let layer = view
                     .layer()
-                    .ok_or_else(|| "the focus band did not create a layer".to_string())?;
+                    .ok_or_else(|| "the band did not create a layer".to_string())?;
                 content.addSubview(&view);
                 (layer, Some(view))
             }

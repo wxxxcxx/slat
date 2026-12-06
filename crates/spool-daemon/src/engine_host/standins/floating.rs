@@ -104,39 +104,11 @@ where
             &self.backdrop_presentation,
             &candidates,
         );
-        let surfaces = self.visible_backdrop_surfaces(surfaces, &display);
+        // Every remaining band state (the three drag states, the resize
+        // region and the maximized ring) must reach its presenter: the ring
+        // draws in the space a covering window leaves uncovered, and a resize
+        // region has no window of its own to be covered by.
         self.backdrop.present(current_space, &surfaces);
-    }
-
-    /// A band surface is invisible when its own window covers the visible
-    /// frame or is in native full screen. `maximized` and the drag states are
-    /// exempt: `maximized` draws its border in the ring the covering window
-    /// leaves uncovered, and a drag outline stays a transient Overlay layer,
-    /// so both surfaces must reach their presenter.
-    fn visible_backdrop_surfaces(
-        &self,
-        surfaces: Vec<BackdropSurface>,
-        display: &DisplayInfo,
-    ) -> Vec<BackdropSurface> {
-        surfaces
-            .into_iter()
-            .filter(|surface| {
-                if surface.state == BackdropState::Maximized || surface.state.is_drag() {
-                    return true;
-                }
-                let Some(window_id) = surface_window(surface) else {
-                    return true;
-                };
-                let covers_screen = |frame: Rect| {
-                    frame.size.width >= display.visible_frame.size.width - 10.0
-                        && frame.size.height >= display.visible_frame.size.height - 10.0
-                };
-                match self.desktop.latest_window_fact(window_id) {
-                    Some(fact) => !(fact.is_full_screen || fact.frame.is_some_and(covers_screen)),
-                    None => true,
-                }
-            })
-            .collect()
     }
 
     pub(crate) fn poll_session_window_set(&mut self) {
