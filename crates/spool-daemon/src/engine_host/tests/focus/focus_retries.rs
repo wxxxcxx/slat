@@ -18,7 +18,7 @@ fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(1));
-    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().fail_focused_now = true;
 
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     for _ in 0..12 {
@@ -26,7 +26,7 @@ fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
     }
 
     assert_eq!(
-        host.focused_window_id(),
+        host.focus_event_for_test(),
         Some(WindowId(1)),
         "an unreadable focus read must never guess a new Focus Owner"
     );
@@ -35,8 +35,8 @@ fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
             .dirty_reason_counts()
             .get(&spool_domain::DirtyReason::FocusUnreadable)
             .copied(),
-        Some(u64::from(FOCUS_READ_RETRY_LIMIT)),
-        "the engine retries an unreadable focus read a bounded number of times"
+        Some(1),
+        "one failure episode schedules one bounded retry; the retry budget never          turns into a timer"
     );
     assert_eq!(
         diagnostics

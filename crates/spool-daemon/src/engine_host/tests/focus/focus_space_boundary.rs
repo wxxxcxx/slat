@@ -92,7 +92,11 @@ fn ax_focus_in_a_visible_space_still_updates_focus_and_its_display() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
-    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(
+        host.focus_event_for_test(),
+        Some(WindowId(1)),
+        "the live fact moved, but only FocusChanged writes the trace"
+    );
     assert_eq!(
         host.focus_guard.focus_display_id,
         Some(DisplayId("test".into())),

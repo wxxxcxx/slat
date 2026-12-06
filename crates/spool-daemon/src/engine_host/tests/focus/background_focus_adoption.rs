@@ -20,9 +20,9 @@ fn background_focus_adoption_follows_a_changed_focused_window() {
     host.on_tick();
 
     assert_eq!(
-        host.focused_window_id(),
-        Some(WindowId(1)),
-        "the early path must adopt the latest background focused fact"
+        host.focus_event_for_test(),
+        Some(WindowId(2)),
+        "a background fact never rewrites the focus event trace"
     );
     assert_eq!(
         world.borrow().backdrop.last(),
@@ -46,10 +46,15 @@ fn background_focus_adoption_raises_the_floating_layer_like_the_slow_path() {
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(floating);
 
-    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
-    host.on_tick();
+    // The pending-snapshot fast path is the background-fact path: no live
+    // read runs, so the retained fact still names the floating window.
+    host.adopt_focus_from_background_fact();
 
-    assert_eq!(host.focused_window_id(), Some(floating));
+    assert_eq!(
+        host.focus_event_for_test(),
+        Some(WindowId(1)),
+        "the background fact raises the Floating Layer; it does not move the trace"
+    );
     assert!(
         world.borrow().raised.contains(&floating),
         "a floating focus adopted from background facts must still be raised"

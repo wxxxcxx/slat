@@ -165,7 +165,7 @@ where
         }
     }
 
-    pub(super) fn adopt_focus_from_background_fact(&mut self) {
+    pub(in crate::engine_host) fn adopt_focus_from_background_fact(&mut self) {
         let Some(focused) = self.desktop.recent_focused_window() else {
             return;
         };
@@ -183,10 +183,17 @@ where
         focused: spool_domain::LiveWindow,
         source: &'static str,
     ) {
+        // A focus fact naming a Floating Layer window raises the layer that
+        // window belongs to, whichever Space the engine currently models.
         let floating_focused = self
             .spaces
             .current_view()
-            .is_some_and(|view| view.floating_layer().contains(focused.id()));
+            .is_some_and(|view| view.floating_layer().contains(focused.id()))
+            || self
+                .spaces
+                .window_space(focused.id())
+                .and_then(|space| self.spaces.view(space))
+                .is_some_and(|view| view.floating_layer().contains(focused.id()));
         if floating_focused {
             self.raise_floating_windows();
             self.present_backdrop();
