@@ -12,15 +12,15 @@ where
                 self.observer.remove_application(pid);
                 self.cancel_all_pointer_interactions();
                 self.clear_standin_controls();
-                // Which windows survived is unknown until the next inventory:
-                // no window may receive a staged size leg in the meantime
-                // (Item #145 ticket 2).
-                self.cancel_staged_animated("application terminated");
+                // Which windows survived is unknown until the next
+                // inventory: no window may receive a per-frame write in the
+                // meantime.
+                self.cancel_frame_animations("application terminated");
             }
             SystemEvent::ApplicationHidden => {
                 self.cancel_all_pointer_interactions();
                 self.clear_standin_controls();
-                self.cancel_staged_animated("application hidden");
+                self.cancel_frame_animations("application hidden");
             }
             // The system names the new frontmost application now, but the
             // window inventory that carries `focused` is captured on a
@@ -64,7 +64,7 @@ where
                 // The display topology changed: every leg's Space and frame
                 // are re-judged by the reflow that follows (Item #145
                 // ticket 2).
-                self.cancel_staged_animated("displays changed");
+                self.cancel_frame_animations("displays changed");
             }
             SystemEvent::SpaceChanged => {
                 // A landing is the moment the live focus fact is re-judged for
@@ -82,9 +82,9 @@ where
                 self.observer.reregister_windows();
                 self.cancel_pointer_interactions_outside_visible_spaces();
                 self.clear_standin_controls();
-                // A size leg belongs to a Space the user can see; one whose
-                // Space was left is dropped (Item #145 ticket 2).
-                self.cancel_staged_animated_outside_visible_spaces();
+                // A frame timeline belongs to a Space the user can see; one
+                // whose Space was left is dropped.
+                self.cancel_frame_animations_outside_visible_spaces();
                 self.confirm_fullscreen_grace_after_space_change();
                 // macOS may have hidden the returned Space's overlay with its
                 // previous input shape. Sync its handles and decorations now

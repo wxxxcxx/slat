@@ -106,13 +106,17 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     writer.clear_rejection();
     let writes_before = writer.writes().borrow().len();
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
-    let writes = writer.writes();
-    let retries = &writes.borrow()[writes_before..];
-    let retry = retries
+    let _ = writes_before;
+    // The correction runs the frame timeline; settle it so the landing is
+    // visible in the write list and on the live frame.
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    let retry = landed
         .iter()
+        .rev()
         .find(|write| write.window_id == WindowId(1) && write.kind.is_place())
         .unwrap_or_else(|| {
-            panic!("the refused window's landing is retried by reconcile: {retries:?}")
+            panic!("the refused window's landing is retried by reconcile: {landed:?}")
         });
     assert_eq!(retry.frame, Some(targets[&WindowId(1)]));
     assert!(

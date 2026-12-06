@@ -118,6 +118,10 @@ pub(crate) struct TestWorld {
     /// WindowServer bounds override, for a frame that disagrees with the AX
     /// frame. Unset windows answer from `frames`, which every write updates.
     pub(crate) window_server_frames: HashMap<WindowId, Rect>,
+    /// The display refresh rate the fake port answers, `None` when a test
+    /// wants the engine to fall back to the loop rate. Not a retained fact:
+    /// the adapter reads it fresh, so a test may change it between calls.
+    pub(crate) display_refresh_rate_hz: Option<f64>,
     /// Windows whose WindowServer bounds read fails: the compositor frame is a
     /// missing fact (ADR-0032), never a disagreement, so the settled pass
     /// keeps judging by the AX snapshot (Item #145 ticket 3).
@@ -217,6 +221,7 @@ impl Default for TestWorld {
             unlocatable_windows: BTreeSet::new(),
             off_space_writes: Vec::new(),
             window_server_frames: HashMap::new(),
+            display_refresh_rate_hz: None,
             window_server_unreadable: BTreeSet::new(),
             window_server_dead: BTreeSet::new(),
             write_axes: Vec::new(),

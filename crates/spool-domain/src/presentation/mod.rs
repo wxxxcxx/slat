@@ -5,6 +5,7 @@
 
 mod backdrop;
 mod focus_ring;
+mod frame_animation;
 mod frame_rate;
 mod interaction;
 mod primitives;
@@ -20,6 +21,11 @@ pub use backdrop::{
 pub use focus_ring::{
     FOCUS_RING_ALPHA, FOCUS_RING_GLOW_OPACITY, FOCUS_RING_GLOW_RADIUS, FOCUS_RING_MAX_CONCURRENT,
     FOCUS_RING_OUTSET, FOCUS_RING_STROKE_WIDTH, FocusRingEasing, FocusRingPresentationSpec,
+};
+pub use frame_animation::{
+    FRAME_ANIMATION_DEFAULT_HZ, FRAME_ANIMATION_DURATION, FRAME_ANIMATION_GUARD_MARGIN,
+    FrameAnimationSpec, ease_out_cubic, frame_hz_after, frame_write_axes, frame_write_budget,
+    frame_write_operations, interpolate_frame, landing_write_axes,
 };
 pub use frame_rate::{
     FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ, REFRESH_RATE_SANITY_MAX_HZ, frame_rate_ceiling_hz,

@@ -30,11 +30,11 @@ where
     /// reconcile to judge the windows they uncovered. Nothing is marked while
     /// the table holds no expired entry, so a converged engine pays one
     /// `BTreeMap` scan per tick.
-    pub(in crate::engine_host) fn expire_tween_exemptions(&mut self, now: Instant) {
+    pub(in crate::engine_host) fn expire_animation_guards(&mut self, now: Instant) {
         let Some(memory) = self.spaces.current_layout_memory_mut() else {
             return;
         };
-        let expired = memory.expired_tween_exemptions(now);
+        let expired = memory.expired_animation_guards(now);
         if expired.is_empty() {
             return;
         }

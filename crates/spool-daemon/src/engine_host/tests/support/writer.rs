@@ -218,25 +218,3 @@ impl WindowWriting for TestWriter {
 
 #[derive(Clone)]
 pub(crate) struct TestBackdrop(pub(crate) Rc<RefCell<TestWorld>>);
-
-/// Every place write the release issues carries animation intent: the
-/// ADR-0044 §1 direct-write path leaves the enhanced-UI no-animation
-/// guard off so the application tweens the frame. An instant write here
-/// is the owner's hard jump — the interactive pass degrading
-/// `WriteAnimated` into a plain `Write`.
-pub(crate) fn assert_places_are_animated(places: &[&spool_testkit::ScriptedWrite], context: &str) {
-    for place in places {
-        let spool_testkit::ScriptedWriteKind::Layout(intent) = &place.kind else {
-            panic!("{context}: a place is a layout write: {place:?}");
-        };
-        let spool_domain::WriteKind::Place { transition, .. } = intent.kind else {
-            panic!("{context}: a place is a visible placement: {intent:?}");
-        };
-        assert_eq!(
-            transition,
-            spool_domain::TransitionKind::Animated,
-            "{context}: the direct-write release must keep the system tween, \
-             not degrade to an instant hard jump: {place:?}"
-        );
-    }
-}

@@ -162,6 +162,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         unlocatable_windows: BTreeSet::new(),
         off_space_writes: Vec::new(),
         window_server_frames: HashMap::new(),
+        display_refresh_rate_hz: None,
         window_server_unreadable: BTreeSet::new(),
         window_server_dead: BTreeSet::new(),
         write_axes: Vec::new(),

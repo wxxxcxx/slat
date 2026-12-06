@@ -286,6 +286,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
         }
     );
 
+    settle_frame_animations(&mut host);
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
         Some(&target),
@@ -321,6 +322,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
             outcome: spool_domain::MaximizeOutcome::Exited,
         }
     );
+    settle_frame_animations(&mut host);
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
         Some(&return_frame),
@@ -607,6 +609,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             unlocatable_windows: BTreeSet::new(),
             off_space_writes: Vec::new(),
             window_server_frames: HashMap::new(),
+            display_refresh_rate_hz: None,
             window_server_unreadable: BTreeSet::new(),
             window_server_dead: BTreeSet::new(),
             write_axes: Vec::new(),
@@ -869,6 +872,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             unlocatable_windows: BTreeSet::new(),
             off_space_writes: Vec::new(),
             window_server_frames: HashMap::new(),
+            display_refresh_rate_hz: None,
             window_server_unreadable: BTreeSet::new(),
             window_server_dead: BTreeSet::new(),
             write_axes: Vec::new(),

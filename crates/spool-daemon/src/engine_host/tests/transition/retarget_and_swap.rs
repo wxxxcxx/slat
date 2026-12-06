@@ -178,16 +178,11 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
     // Ticket 04: the fitting correction rides the direct-write route — one
     // system-tween Place at the slot target, no park, no cover.
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
     assert_eq!(
-        places.len(),
-        1,
-        "the corrected window writes once with system-tween intent: {writes:?}"
+        host.frame_animator.animated_windows(),
+        BTreeSet::from([WindowId(1)]),
+        "the corrected window runs the frame timeline: {writes:?}"
     );
-    assert_eq!(places[0].window_id, WindowId(1));
     assert!(
         writes.iter().all(|write| !write.kind.is_park()),
         "no park legs on the direct-write route: {writes:?}"
@@ -220,10 +215,17 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
         }
     }
     let target = targets[&WindowId(1)];
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    let last = landed
+        .iter()
+        .rev()
+        .find(|write| write.window_id == WindowId(1) && write.kind.is_place())
+        .expect("the timeline landed the corrected window");
     assert_eq!(
-        places[0].frame,
+        last.frame,
         Some(target),
-        "the write carries the slot target"
+        "the timeline carries the slot target"
     );
     let live = desktop_state
         .borrow()
@@ -348,16 +350,11 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
     host.on_tick();
 
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
     assert_eq!(
-        places.len(),
-        1,
-        "the reflow writes once with system-tween intent: {writes:?}"
+        host.frame_animator.animated_windows(),
+        BTreeSet::from([WindowId(1)]),
+        "the reflow runs the frame timeline: {writes:?}"
     );
-    assert_eq!(places[0].window_id, WindowId(1));
     assert!(
         writes.iter().all(|write| !write.kind.is_park()),
         "no park legs on the direct-write route: {writes:?}"
@@ -382,7 +379,14 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
         })
         .expect("the reflowed window has a new slot");
 
-    assert_eq!(places[0].frame, Some(target));
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    let last = landed
+        .iter()
+        .rev()
+        .find(|write| write.window_id == WindowId(1) && write.kind.is_place())
+        .expect("the timeline landed the reflowed window");
+    assert_eq!(last.frame, Some(target));
     let live = desktop_state.borrow().windows[0].frame.unwrap();
     assert_eq!(live, target, "the reflow lands the new slot");
     assert!(
@@ -448,17 +452,19 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
         .expect("the survivor keeps its slot");
 
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
     assert_eq!(
-        places.len(),
-        1,
-        "one direct write carries the survivor into the freed space: {writes:?}"
+        host.frame_animator.animated_windows(),
+        BTreeSet::from([WindowId(2)]),
+        "one timeline carries the survivor into the freed space: {writes:?}"
     );
-    assert_eq!(places[0].window_id, WindowId(2));
-    assert_eq!(places[0].frame, Some(target));
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    let last = landed
+        .iter()
+        .rev()
+        .find(|write| write.window_id == WindowId(2) && write.kind.is_place())
+        .expect("the timeline landed the survivor");
+    assert_eq!(last.frame, Some(target));
     assert!(
         writes.iter().all(|write| !write.kind.is_park()),
         "the refill is the direct-write path: nothing parks"
@@ -525,17 +531,19 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
         .expect("the survivor keeps its slot");
 
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
     assert_eq!(
-        places.len(),
-        1,
-        "one direct write carries the survivor into the freed space: {writes:?}"
+        host.frame_animator.animated_windows(),
+        BTreeSet::from([WindowId(2)]),
+        "one timeline carries the survivor into the freed space: {writes:?}"
     );
-    assert_eq!(places[0].window_id, WindowId(2));
-    assert_eq!(places[0].frame, Some(target));
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    let last = landed
+        .iter()
+        .rev()
+        .find(|write| write.window_id == WindowId(2) && write.kind.is_place())
+        .expect("the timeline landed the survivor");
+    assert_eq!(last.frame, Some(target));
     assert!(
         writes.iter().all(|write| !write.kind.is_park()),
         "the refill is the direct-write path: nothing parks"
@@ -620,17 +628,19 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
         .expect("window 3 keeps its slot");
 
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
     assert_eq!(
-        places.len(),
-        1,
-        "one direct write carries window 3 into the freed space: {writes:?}"
+        host.frame_animator.animated_windows(),
+        BTreeSet::from([WindowId(3)]),
+        "one timeline carries window 3 into the freed space: {writes:?}"
     );
-    assert_eq!(places[0].window_id, WindowId(3));
-    assert_eq!(places[0].frame, Some(target));
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    let last = landed
+        .iter()
+        .rev()
+        .find(|write| write.window_id == WindowId(3) && write.kind.is_place())
+        .expect("the timeline landed window 3");
+    assert_eq!(last.frame, Some(target));
     assert!(
         writes.iter().all(|write| !write.kind.is_park()),
         "the refill is the direct-write path: nothing parks"
@@ -688,14 +698,10 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     // First refill: both survivors' targets hold their own limits, so both
     // direct-write once (ADR-0044 §1, 2026-12-03 Amendment).
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
     assert_eq!(
-        places.len(),
+        host.frame_animator.animated_windows().len(),
         2,
-        "both accommodated survivors direct-write once: {writes:?}"
+        "both accommodated survivors animate: {writes:?}"
     );
     assert!(
         writes.iter().all(|write| !write.kind.is_park()),
@@ -705,13 +711,10 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         standins.presentations.borrow().is_empty(),
         "no stand-in covers the direct-written survivors"
     );
-    let first_write_frame = places
-        .iter()
-        .find(|write| write.window_id == WindowId(2))
-        .and_then(|write| write.frame);
-
     // The second closure mid-animation: window 3 also leaves, so the fresh
-    // pass direct-writes the newest layout — the running tween retargets.
+    // pass would need a newer target for window 2. Ticket 02 finishes the
+    // running segment first and starts the queued one from its landing
+    // frame; ticket 03 replaces that with a visual-frame retarget.
     desktop_state
         .borrow_mut()
         .windows
@@ -736,24 +739,20 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         })
         .expect("the survivor keeps its slot");
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
-    assert_eq!(places.len(), 1, "the fresh pass writes once: {writes:?}");
-    assert_eq!(places[0].window_id, WindowId(2));
-    assert_ne!(
-        places[0].frame, first_write_frame,
-        "the fresh write targets the newest layout, not the old one"
-    );
-    assert_eq!(
-        places[0].frame,
-        Some(newest_target),
-        "the fresh write carries the post-second-closure layout (latest-wins)"
-    );
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "nothing parks on the survivor's refill"
+        !writes
+            .iter()
+            .any(|write| write.kind.is_place() && write.frame == Some(newest_target)),
+        "the guarded pass does not jump to the newest layout: {writes:?}"
+    );
+    let queued = host
+        .frame_animation(WindowId(2))
+        .expect("window 2 is still in flight")
+        .queued_target();
+    assert_eq!(
+        queued,
+        Some(newest_target),
+        "the newest layout is queued behind the running segment"
     );
     assert!(
         !standins
@@ -763,12 +762,17 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
             .any(|(window_id, _, _)| *window_id == WindowId(2)),
         "the survivor is never covered by a stand-in"
     );
-    assert!(
-        host.echo_ledger
-            .round_state(WindowId(2))
-            .expect("the write armed an echo round")
-            .exempt_tween,
-        "the fresh animation-intent write re-arms the tween exemption"
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    let last = landed
+        .iter()
+        .rev()
+        .find(|write| write.window_id == WindowId(2) && write.kind.is_place())
+        .expect("the queued segment lands window 2");
+    assert_eq!(
+        last.frame,
+        Some(newest_target),
+        "latest-wins: the timeline ends on the post-second-closure layout"
     );
 }
 

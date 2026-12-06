@@ -4,6 +4,7 @@ mod diagnostics;
 mod display_worlds;
 mod drag_worlds;
 mod fakes;
+mod frame_animations;
 mod helpers;
 mod host;
 mod interaction;
@@ -36,6 +37,7 @@ pub(crate) use fakes::{
     NoopSnapshotRuntime, NoopWriter, RecordingParkWriter, RecordingPlatformPresenter,
     RecordingSnapshotRuntime,
 };
+pub(crate) use frame_animations::settle_frame_animations;
 pub(crate) use helpers::*;
 pub(crate) use host::*;
 pub(crate) use interaction::*;

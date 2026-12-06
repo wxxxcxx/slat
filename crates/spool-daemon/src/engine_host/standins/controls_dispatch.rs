@@ -67,10 +67,9 @@ where
             StandInControl::Minimize => StandInControlAction::Minimize,
             StandInControl::Fullscreen => StandInControlAction::Fullscreen,
         };
-        // The action owns this window's next frame: a size leg an animated
-        // layout write still owes it must not land behind the action (Item
-        // #145 ticket 2).
-        self.pending_animated_size_stages.remove(&window);
+        // The action owns this window's next frame: a frame timeline an
+        // animated layout write started must not land behind the action.
+        self.forget_frame_animation(window);
         self.controls.pending.insert(
             window,
             PendingControlAction {

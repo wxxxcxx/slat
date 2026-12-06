@@ -14,6 +14,7 @@ mod echo;
 mod execute;
 mod floating;
 mod focus;
+mod frame_animator;
 mod hover;
 mod interaction;
 mod layout;
@@ -28,7 +29,6 @@ mod reconcile;
 mod rules;
 mod shutdown;
 mod space;
-mod staged_animated;
 mod standins;
 mod startup;
 mod status;
@@ -266,11 +266,10 @@ where
     /// window — and a cover whose target cannot show the real window stays up.
     pending_maximize_standin_settle: BTreeMap<WindowId, StandInWrite>,
     maximize_exits: MaximizeExitTriggers,
-    /// The size legs animated both-axes writes still owe (Item #145 ticket
-    /// 2): the layout pass wrote each window's position, and the engine loop
-    /// writes the size once the origin arrives. See `staged_animated.rs`.
-    pub(in crate::engine_host) pending_animated_size_stages:
-        BTreeMap<WindowId, staged_animated::PendingAnimatedSizeStage>,
+    /// The Frame Animation timelines (ADR-0046): each in-flight window's
+    /// timeline plus the pacing clock. The engine loop advances them; a layout
+    /// pass only registers them. See `frame_animator.rs`.
+    pub(in crate::engine_host) frame_animator: frame_animator::FrameAnimator,
     /// A display topology change owes one re-anchor of the windows this engine
     /// parked outside a display that no longer exists (Spec §5.2).
     parked_rescue: ParkedRescue,

@@ -17,6 +17,7 @@ mod space_rebuild;
 
 pub(crate) use control_grace::ControlGrace;
 #[cfg(test)]
+#[allow(unused_imports)]
 pub(in crate::engine_host) use control_grace::PendingControlAction;
 pub(super) use controls::{ControlGraceWriter, StandInControlsState};
 pub(in crate::engine_host) use session_poll::SessionPoll;

@@ -154,10 +154,9 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
     // park, no cover, no flight (ADR-0044 §1, 2026-12-03 Amendment).
     let writes = writer.writes().borrow().clone();
     assert!(
-        writes.iter().all(|write| write.kind.is_place()),
-        "the insert's only writes are direct places: {writes:?}"
+        !host.frame_animator.is_empty(),
+        "the insert starts frame timelines: {writes:?}"
     );
-    assert!(!writes.is_empty(), "the insert changed at least one window");
     assert!(
         standins.presentations.borrow().is_empty(),
         "no stand-in covers a fitting insert"
@@ -169,12 +168,16 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
 
     // The real windows already sit at the post-insert layout targets.
     let targets = current_layout_targets(&host);
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
-    for place in &places {
-        assert_eq!(place.frame, Some(targets[&place.window_id]));
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    for (window_id, target) in &targets {
+        let last = landed
+            .iter()
+            .rev()
+            .find(|write| *window_id == write.window_id && write.kind.is_place());
+        if let Some(last) = last {
+            assert_eq!(last.frame, Some(*target));
+        }
     }
     for (window_id, target) in &targets {
         let live = desktop_state
@@ -259,11 +262,10 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
     // pass — one animation-intent place each, no park, no cover, no flight
     // (ADR-0044 §1, item #138).
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
-    assert!(!places.is_empty(), "the pass writes the targets");
+    assert!(
+        !host.frame_animator.is_empty(),
+        "the ratio change starts frame timelines"
+    );
     assert!(
         writes.iter().all(|write| !write.kind.is_park()),
         "nothing parks on a fitting ratio change: {writes:?}"
@@ -272,8 +274,16 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
         standins.presented_windows().is_empty(),
         "no stand-in covers a fitting ratio change"
     );
-    for place in &places {
-        assert_eq!(place.frame, Some(targets[&place.window_id]));
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    for (window_id, target) in &targets {
+        let last = landed
+            .iter()
+            .rev()
+            .find(|write| *window_id == write.window_id && write.kind.is_place());
+        if let Some(last) = last {
+            assert_eq!(last.frame, Some(*target));
+        }
     }
     for (window_id, target) in &targets {
         let live = desktop_state

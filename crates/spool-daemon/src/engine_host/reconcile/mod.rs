@@ -39,13 +39,12 @@ where
         match change {
             WindowFactChange::Vanished(window_id) => {
                 self.cancel_transition_for_external_fact(window_id, "window vanished");
-                // The window is gone: its staged size leg must not write it
-                // (Item #145 ticket 2).
-                self.pending_animated_size_stages.remove(&window_id);
+                // The window is gone: its frame timeline must not write it.
+                self.forget_frame_animation(window_id);
             }
             WindowFactChange::Minimized(window_id) => {
                 self.cancel_transition_for_external_fact(window_id, "window minimized");
-                self.pending_animated_size_stages.remove(&window_id);
+                self.forget_frame_animation(window_id);
             }
             _ => {}
         }

@@ -205,6 +205,26 @@ pub fn preview_settled_layout(
             &tree.config,
         );
         let effect = LayoutEffect::from_state(&state);
+        // ADR-0046 §3: while the Frame Animation owns a window, no settled
+        // pass judges or rewrites its in-flight frame. The timeline's own end
+        // check lands and verifies it; judging an intermediate frame here
+        // would both misread it as a mismatch and snap the window to target.
+        // The entry still carries the *newest* target, so a target that
+        // arrived mid-flight is queued behind the current segment (the
+        // ticket-03 retarget seam) instead of being lost.
+        if memory.animation_guard_active(window_id, now) {
+            entries.push(settled_entry(
+                window_id,
+                None,
+                effect,
+                previous,
+                SettledDiffAction::SettleInPlace {
+                    needs_standin_settle: false,
+                    state_label: "frame animation owns the window",
+                },
+            ));
+            continue;
+        }
         let already_applied = previous == Some(effect);
         // A window this engine wrote and the snapshot already claims in place
         // is exactly the window whose write the application may have silently

@@ -215,7 +215,7 @@ fn a_tween_exemption_delays_the_compositor_cross_check_until_it_expires() {
     let stuck = Rect::new(500.0, 400.0, 640.0, 480.0);
 
     run(&mut fixture, &mut memory);
-    memory.arm_tween_exemption(id, Instant::now() + LAYOUT_TRANSITION_ECHO_EXEMPTION);
+    memory.arm_animation_guard(id, Instant::now() + LAYOUT_TRANSITION_ECHO_EXEMPTION);
     fixture
         .state
         .borrow_mut()
@@ -248,7 +248,7 @@ fn a_tween_exemption_delays_the_compositor_cross_check_until_it_expires() {
 
     // Expiry: the deadline passes, the check resumes and judges the
     // settled frame — the existing bounded retry converges from here.
-    memory.arm_tween_exemption(id, Instant::now() - Duration::from_millis(1));
+    memory.arm_animation_guard(id, Instant::now() - Duration::from_millis(1));
     let expired = run(&mut fixture, &mut memory);
     assert_eq!(
         expired.writes, 1,
@@ -270,18 +270,18 @@ fn a_tween_exemption_delays_the_compositor_cross_check_until_it_expires() {
     );
 }
 
-/// The exemption delays the compositor judgment, never a needed write: a
-/// window whose AX frame genuinely differs from the target is written
-/// while exempt, and the fresh write supersedes the old deadline.
+/// An animation guard means the Frame Animation owns the window (ADR-0046
+/// §3): a settled pass must not rewrite it, even when the AX frame it sees is
+/// an intermediate one. The timeline's own end check lands and verifies it.
 #[test]
-fn a_tween_exemption_never_blocks_a_needed_write() {
+fn an_animation_guard_blocks_a_settled_rewrite() {
     let id = WindowId(5_300_023);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     let displaced = Rect::new(480.0, 380.0, 600.0, 450.0);
 
     run(&mut fixture, &mut memory);
-    memory.arm_tween_exemption(id, Instant::now() + LAYOUT_TRANSITION_ECHO_EXEMPTION);
+    memory.arm_animation_guard(id, Instant::now() + LAYOUT_TRANSITION_ECHO_EXEMPTION);
     // The AX frame itself moved: this is a real change, exempt or not.
     fixture
         .state
@@ -293,8 +293,8 @@ fn a_tween_exemption_never_blocks_a_needed_write() {
 
     let report = run(&mut fixture, &mut memory);
     assert_eq!(
-        report.writes, 1,
-        "the exemption delays the cross-check, not the write"
+        report.writes, 0,
+        "the settled pass leaves the in-flight window alone"
     );
 }
 

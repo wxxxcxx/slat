@@ -1,6 +1,12 @@
 use super::*;
 
 impl WindowReading for TestDesktop {
+    /// The injected display refresh rate, read fresh on every call like the
+    /// platform adapter's CoreGraphics mode read.
+    fn display_refresh_rate_hz(&self, _display: &spool_domain::DisplayId) -> Option<f64> {
+        self.0.borrow().display_refresh_rate_hz
+    }
+
     fn windows(
         &self,
         filter: WindowFilterOptions,

@@ -73,12 +73,13 @@ pub struct LayoutMemory {
     /// the effect it confirmed: a confirmation covers only the write it
     /// followed, so it is keyed by effect and reset by every write.
     compositor_confirmed: HashMap<WindowId, LayoutEffect>,
-    /// Deadlines until which a window's compositor cross-check is exempt
-    /// (ticket 02, ADR-0044 §4): the window was written with animation
-    /// intent and the application may still be tweening the frame, so the
-    /// cross-check waits until the deadline passes, then judges the settled
-    /// frame. The daemon owns the clock; the constant is the domain's.
-    tween_exemptions: BTreeMap<WindowId, Instant>,
+    /// Deadlines until which the Frame Animation owns a window (ADR-0046
+    /// §3, replacing ADR-0044's "tween exemption"): while the engine is
+    /// interpolating a window's frame, no other pass may rewrite it and the
+    /// compositor cross-check waits, because every intermediate frame would
+    /// read as a mismatch. The daemon clears the entry when the timeline
+    /// ends; the deadline is the backstop for a timeline that was orphaned.
+    animation_guards: BTreeMap<WindowId, Instant>,
 }
 
 impl LayoutMemory {
@@ -87,7 +88,7 @@ impl LayoutMemory {
         self.window_facts.clear();
         self.mismatches.clear();
         self.compositor_confirmed.clear();
-        self.tween_exemptions.clear();
+        self.animation_guards.clear();
     }
 
     pub fn forget(&mut self, window_id: WindowId) {
@@ -95,7 +96,7 @@ impl LayoutMemory {
         self.window_facts.remove(&window_id);
         self.mismatches.remove(&window_id);
         self.compositor_confirmed.remove(&window_id);
-        self.tween_exemptions.remove(&window_id);
+        self.animation_guards.remove(&window_id);
     }
 
     /// Windows whose last applied effect parked the real window offscreen.
@@ -207,70 +208,67 @@ impl LayoutMemory {
     /// the compositor cross-check costs one read per written window — not one
     /// per settled pass for every window that has long converged.
     ///
-    /// A window inside its tween exemption (ticket 02, ADR-0044 §4) is not
-    /// due: the application is still animating the frame toward the written
-    /// target, so judging the compositor's intermediate frame would misread
-    /// the tween as a mismatch and rewrite mid-flight. The check resumes at
-    /// the deadline, then converges through the existing bounded retry.
+    /// A window the Frame Animation owns (ADR-0046 §3) is not due: the
+    /// engine is still interpolating the frame toward the written target, so
+    /// judging the compositor's intermediate frame would misread the
+    /// in-flight frame as a mismatch and rewrite mid-flight. The check
+    /// resumes when the animation clears its guard, then converges through
+    /// the existing bounded retry.
     pub(in crate::layout) fn compositor_check_due(
         &self,
         window_id: WindowId,
         effect: LayoutEffect,
         now: Instant,
     ) -> bool {
-        if self
-            .tween_exemptions
-            .get(&window_id)
-            .is_some_and(|until| now < *until)
-        {
+        if self.animation_guard_active(window_id, now) {
             return false;
         }
         self.compositor_confirmed.get(&window_id) != Some(&effect)
     }
 
-    /// Arm the bounded compositor-check exemption for an animation-intent
-    /// write (ticket 02, ADR-0044 §4): until `until`, the window's
-    /// compositor cross-check waits. The caller owns the clock — the daemon
-    /// stamps `now + LAYOUT_TRANSITION_ECHO_EXEMPTION` after the pass — so
-    /// deterministic tests inject both ends. A fresh write supersedes:
-    /// [`Self::record_applied`] clears the previous deadline first.
-    pub fn arm_tween_exemption(&mut self, window_id: WindowId, until: Instant) {
-        self.tween_exemptions.insert(window_id, until);
+    /// Give a window to the Frame Animation (ADR-0046 §3): until `until`, no
+    /// layout pass may rewrite it and its compositor cross-check waits. The
+    /// daemon arms it when the timeline starts and clears it when the
+    /// timeline ends; the deadline only bounds an orphaned timeline. A fresh
+    /// write supersedes the previous guard: [`Self::record_applied`] clears
+    /// it first.
+    pub fn arm_animation_guard(&mut self, window_id: WindowId, until: Instant) {
+        self.animation_guards.insert(window_id, until);
     }
 
-    /// Re-arm the tween exemption around a write that lands outside a layout
-    /// pass (Item #145 ticket 2: the staged size leg of an animated
-    /// both-axes write). The write is a new one, so the compositor
-    /// confirmation of the previous write no longer applies and the
-    /// cross-check waits again until `until` — the same two effects
-    /// [`Self::record_applied`] plus [`Self::arm_tween_exemption`] give a
-    /// pass-written window.
-    pub fn rearm_tween_exemption(&mut self, window_id: WindowId, until: Instant) {
-        self.compositor_confirmed.remove(&window_id);
-        self.tween_exemptions.insert(window_id, until);
+    /// Whether the Frame Animation owns `window_id` at `now`: the settled
+    /// pass leaves the window alone instead of judging its in-flight frame.
+    pub fn animation_guard_active(&self, window_id: WindowId, now: Instant) -> bool {
+        self.animation_guards
+            .get(&window_id)
+            .is_some_and(|until| now < *until)
     }
 
-    /// The deadline until which `window_id`'s compositor cross-check is
-    /// exempt, when one is armed (the read side of
-    /// [`Self::arm_tween_exemption`]).
-    pub fn tween_exempt_until(&self, window_id: WindowId) -> Option<Instant> {
-        self.tween_exemptions.get(&window_id).copied()
+    /// The deadline of `window_id`'s animation guard, when one is armed.
+    pub fn animation_guard_until(&self, window_id: WindowId) -> Option<Instant> {
+        self.animation_guards.get(&window_id).copied()
     }
 
-    /// Take every tween exemption whose deadline has passed (`until <= now`),
-    /// in `WindowId` order (ADR-0044 Amendment 6). Removing them here lets
-    /// [`Self::compositor_check_due`] judge the settled frame on the next
-    /// pass; the caller marks that pass dirty and nothing else happens while
-    /// the list is empty, so an idle engine pays one `BTreeMap` scan per tick.
-    pub fn expired_tween_exemptions(&mut self, now: Instant) -> Vec<WindowId> {
+    /// Release the window back to the layout passes once its timeline ended.
+    pub fn clear_animation_guard(&mut self, window_id: WindowId) {
+        self.animation_guards.remove(&window_id);
+    }
+
+    /// Take every animation guard whose deadline has passed (`until <= now`),
+    /// in `WindowId` order. This is the backstop for a timeline that ended
+    /// without clearing its guard: the Tween Settle Check then judges the
+    /// settled frame on the next pass. The caller marks that pass dirty and
+    /// nothing else happens while the list is empty, so an idle engine pays
+    /// one `BTreeMap` scan per tick.
+    pub fn expired_animation_guards(&mut self, now: Instant) -> Vec<WindowId> {
         let expired: Vec<WindowId> = self
-            .tween_exemptions
+            .animation_guards
             .iter()
             .filter(|(_, until)| **until <= now)
             .map(|(window_id, _)| *window_id)
             .collect();
         for window_id in &expired {
-            self.tween_exemptions.remove(window_id);
+            self.animation_guards.remove(window_id);
         }
         expired
     }
@@ -310,7 +308,7 @@ impl LayoutMemory {
         // exemption (ticket 02): the daemon re-arms one for an animation-
         // intent write after the pass; an instant write leaves none.
         self.compositor_confirmed.remove(&window_id);
-        self.tween_exemptions.remove(&window_id);
+        self.animation_guards.remove(&window_id);
     }
 
     pub(in crate::layout) fn record_window_facts(

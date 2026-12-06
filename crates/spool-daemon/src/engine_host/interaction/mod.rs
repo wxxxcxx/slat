@@ -242,10 +242,9 @@ where
                 .is_some_and(|space| self.split_handle_drag.begin(space, point, &placements))
         {
             // The gesture owns the frames while it is live (ADR-0044 §6
-            // zero-write semantics): a pending size leg is dropped (Item
-            // #145 ticket 2), and `advance_pending_animated_size_stages`
-            // clears the rest for a drag begun elsewhere.
-            self.cancel_staged_animated("split handle drag started");
+            // zero-write semantics): this timeline is dropped here, and the
+            // animator's own gate stops the rest for a drag begun elsewhere.
+            self.cancel_frame_animations("split handle drag started");
             self.split_handle_profile_changed = false;
             self.set_drag_producer(super::DragGateProducer::SplitHandle, true);
             self.begin_split_divider_drag(&placements);

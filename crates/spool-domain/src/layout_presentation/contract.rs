@@ -12,15 +12,13 @@ use crate::window::WindowLimits;
 pub enum PresentationDecision {
     /// Write through the real-window writer as before.
     Write,
-    /// Write the same ordinary frame through the real-window writer, but
-    /// with animation intent (ADR-0044 §1): the platform leaves the
-    /// enhanced-UI no-animation guard off so the application tweens the
-    /// frame over its measured bound, and the engine host arms the bounded
-    /// reconciliation exemption around it (ADR-0044 §4) — geometry echoes
-    /// inside the exemption window are absorbed, and the Fix A compositor
-    /// cross-check is delayed until the window expires, then judged by the
-    /// existing bounded retry. The write is still one ordinary write: the
-    /// size→pos→size protocol is unchanged.
+    /// Hand the window to the engine's Frame Animation (ADR-0046 §1): the
+    /// pass reports the target and the animation intent, and the engine loop
+    /// interpolates the intermediate frames itself. The daemon's writer
+    /// stack recognises the animated intent and registers the timeline
+    /// instead of writing the target; the window's animation guard keeps the
+    /// compositor cross-check and every settled rewrite off it until the
+    /// timeline lands and verifies.
     WriteAnimated,
     /// The window animates toward this same target: leave it alone. Its
     /// landing happens when its animation finishes.
