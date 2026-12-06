@@ -238,6 +238,15 @@ impl WindowReading for SystemDesktop {
             .and_then(|window| window.cg_bounds)
     }
 
+    /// A direct CoreGraphics read of the display's current mode, never a
+    /// retained fact: the animation that asks is about to write frames, and a
+    /// mode change must be visible now. `None` covers both "no such display"
+    /// and "the mode reports an impossible rate" (`0`, negative, absurdly
+    /// large), which the caller handles by falling back to the loop rate.
+    fn display_refresh_rate_hz(&self, display: &DisplayId) -> Option<f64> {
+        cg::display_refresh_rate_hz(display)
+    }
+
     /// One WindowServer round trip for the whole batch, independent of the AX
     /// snapshot generation like [`Self::window_server_frame`].
     fn window_server_windows(

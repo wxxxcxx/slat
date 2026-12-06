@@ -207,7 +207,7 @@ pub fn install_exit_signal_sources(
     Ok(ExitSignalSources { _sources: sources })
 }
 
-fn display_id(cg_display_id: u32) -> Option<DisplayId> {
+pub(crate) fn display_id(cg_display_id: u32) -> Option<DisplayId> {
     let uuid_pointer = unsafe { CGDisplayCreateUUIDFromDisplayID(cg_display_id) };
     let uuid = std::ptr::NonNull::new(uuid_pointer)?;
     let uuid = unsafe { objc2_core_foundation::CFRetained::from_raw(uuid) };
