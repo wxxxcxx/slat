@@ -59,6 +59,7 @@ mod reconcile;
 mod rules;
 mod space;
 mod stage_manager;
+mod staged_animated;
 mod standin;
 mod transition;
 mod writes;

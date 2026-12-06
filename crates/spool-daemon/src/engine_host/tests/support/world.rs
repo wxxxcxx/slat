@@ -115,6 +115,9 @@ pub(crate) struct TestWorld {
     /// WindowServer bounds override, for a frame that disagrees with the AX
     /// frame. Unset windows answer from `frames`, which every write updates.
     pub(crate) window_server_frames: HashMap<WindowId, Rect>,
+    /// The axes each visible placement asked for, in order (Item #145 ticket
+    /// 2), so a test can tell a position leg from a size leg.
+    pub(crate) write_axes: Vec<(WindowId, spool_domain::WriteAxes)>,
     /// A write that returns success without changing the frame, the way an
     /// application accepts AXSize/AXPosition while a native full-screen
     /// transition owns its geometry.
@@ -201,6 +204,7 @@ impl Default for TestWorld {
             unlocatable_windows: BTreeSet::new(),
             off_space_writes: Vec::new(),
             window_server_frames: HashMap::new(),
+            write_axes: Vec::new(),
             ignore_writes: false,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,

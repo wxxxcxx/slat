@@ -4,7 +4,7 @@ use crate::{
     InstantPresentation, LayoutConfig, LayoutPadding, LiveWindow, PassFacts, PassOrigin, Point,
     ProcessId, Reach, ReadError, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresenter,
     TransitionKind, Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
-    WindowReading, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
+    WindowReading, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -17,6 +17,9 @@ pub(super) struct DesktopState {
     pub(super) limits: HashMap<WindowId, WindowLimits>,
     pub(super) writes: Vec<(WindowId, Rect)>,
     pub(super) animated_writes: Vec<(WindowId, Rect)>,
+    /// The axes each animated write asked for, in order, so a test can
+    /// tell a position-only leg from a size-only or whole-frame one.
+    pub(super) animated_write_axes: Vec<WriteAxes>,
     /// Writes that went through the bounded off-Space locator, so a test
     /// can tell a background-Space landing from the ordinary one.
     pub(super) off_space_writes: Vec<(WindowId, Rect)>,
@@ -132,6 +135,7 @@ impl WindowWriting for FakeWriter {
                 ..
             } => {
                 state.animated_writes.push((window_id, intent.frame));
+                state.animated_write_axes.push(intent.axes());
                 state.writes.push((window_id, intent.frame));
                 state.events.push(format!("animated-write:{}", window_id.0));
             }

@@ -121,9 +121,9 @@ where
         // The interactive pass runs directly against the current Known
         // Space's state, like the settled pass below (see the wiring note
         // there); no current Space is the empty report, not a skipped tail.
+        let pass_now = Instant::now();
         let (report, begins) = match self.spaces.layout_pass_state(None) {
             Some((tree, memory)) => {
-                let pass_now = Instant::now();
                 let (report, begins) = spool_domain::apply_interactive_layout_with_presentation(
                     &tree,
                     facts,
@@ -144,6 +144,11 @@ where
             }
             None => (LayoutPassReport::default(), Vec::new()),
         };
+        // Item #145 ticket 2: an animated both-axes write sends the position
+        // leg in the pass and owes the size leg to the engine loop. A
+        // drag-follow window is written through instantly and never owes one.
+        let space_id = self.spaces.current_space();
+        self.register_staged_animated_writes(&report, space_id, true, write_through, pass_now);
         self.finish_layout_pass(&report, &begins);
         #[cfg(debug_assertions)]
         self.report_probe_interactive_layout(&report, begins.len());
@@ -227,9 +232,9 @@ where
         // presentation strategy; the engine only projects the pass state).
         // No current Space is the empty report, not a skipped pass tail:
         // the post-pass tail below still runs on the empty report.
+        let pass_now = Instant::now();
         let (report, begins) = match self.spaces.layout_pass_state(None) {
             Some((tree, memory)) => {
-                let pass_now = Instant::now();
                 let (report, begins) = spool_domain::apply_settled_layout_with_transitions(
                     &tree,
                     facts,
@@ -253,6 +258,10 @@ where
             }
             None => (LayoutPassReport::default(), Vec::new()),
         };
+        // Item #145 ticket 2: register the size legs the pass's animated
+        // both-axes writes owe. No window of this pass is written through.
+        let space_id = self.spaces.current_space();
+        self.register_staged_animated_writes(&report, space_id, false, &BTreeSet::new(), pass_now);
         self.finish_layout_pass(&report, &begins);
         // The settled pass wrote (or confirmed) window geometry: both the
         // placement and the window stack the handle's visible difference is

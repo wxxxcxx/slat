@@ -78,6 +78,7 @@ pub(in crate::layout) fn resident_proxy_begin(
                 WriteNote {
                     title,
                     kind: transition.kind,
+                    from: transition.from,
                 },
                 effect,
                 writer,

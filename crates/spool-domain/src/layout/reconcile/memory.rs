@@ -238,6 +238,25 @@ impl LayoutMemory {
         self.tween_exemptions.insert(window_id, until);
     }
 
+    /// Re-arm the tween exemption around a write that lands outside a layout
+    /// pass (Item #145 ticket 2: the staged size leg of an animated
+    /// both-axes write). The write is a new one, so the compositor
+    /// confirmation of the previous write no longer applies and the
+    /// cross-check waits again until `until` — the same two effects
+    /// [`Self::record_applied`] plus [`Self::arm_tween_exemption`] give a
+    /// pass-written window.
+    pub fn rearm_tween_exemption(&mut self, window_id: WindowId, until: Instant) {
+        self.compositor_confirmed.remove(&window_id);
+        self.tween_exemptions.insert(window_id, until);
+    }
+
+    /// The deadline until which `window_id`'s compositor cross-check is
+    /// exempt, when one is armed (the read side of
+    /// [`Self::arm_tween_exemption`]).
+    pub fn tween_exempt_until(&self, window_id: WindowId) -> Option<Instant> {
+        self.tween_exemptions.get(&window_id).copied()
+    }
+
     /// Record that the WindowServer's frame agreed with `effect`'s write: the
     /// settled pass stops cross-checking this window until it writes again.
     pub(in crate::layout) fn confirm_compositor(

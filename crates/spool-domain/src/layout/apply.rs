@@ -278,6 +278,7 @@ pub(in crate::layout) fn land(
                     WriteNote {
                         title,
                         kind: transition.kind,
+                        from: transition.from,
                     },
                     effect,
                     writer,

@@ -100,6 +100,7 @@ where
             restore_runner: None,
             pending_maximize_standin_settle: BTreeMap::new(),
             maximize_exits: MaximizeExitTriggers::default(),
+            pending_animated_size_stages: BTreeMap::new(),
             parked_rescue: ParkedRescue::default(),
             standin_space: StandInSpaceReconciler::default(),
             controls: StandInControlsState::new(controls_presentation),

@@ -13,6 +13,7 @@ impl WindowWriting for TestWriter {
     /// `WindowNotFound`, for a window it cannot find.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         let mut world = self.0.borrow_mut();
+        world.write_axes.push((window_id, intent.axes()));
         match intent.kind {
             WriteKind::Place {
                 transition,

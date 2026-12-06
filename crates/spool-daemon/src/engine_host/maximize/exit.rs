@@ -163,6 +163,10 @@ where
         // reason is gone), so any pending settle is dropped rather than acted
         // on.
         self.pending_maximize_standin_settle.clear();
+        // Leaving a Maximize re-evaluates every window it restores, so any
+        // size leg an earlier animated write still owes is superseded (Item
+        // #145 ticket 2). The exit pass registers its own legs below.
+        self.cancel_staged_animated("maximize exit re-judges every window");
 
         let placements = self.maximize_exit_placements(space, &exit, &display);
         let pass_now = std::time::Instant::now();
@@ -193,6 +197,15 @@ where
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space)) {
             arm_tween_exemptions(&report, memory, pass_now);
         }
+        // Item #145 ticket 2: the exit's animated both-axes writes owe their
+        // size legs to the engine loop, in the Space they were restored into.
+        self.register_staged_animated_writes(
+            &report,
+            Some(space),
+            false,
+            &BTreeSet::new(),
+            pass_now,
+        );
         // No wait for a new AX generation: the plan already resolved every
         // frame, and WindowServer bounds prove the visible ones landed.
         self.verify_maximize_exit_layout(&report, &display);

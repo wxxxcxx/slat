@@ -174,6 +174,10 @@ where
     /// Cancels every running transition without landing. The covers stay;
     /// the reconcile convergence path owns them from here.
     pub(crate) fn cancel_running_transitions(&mut self, reason: &str) {
+        // The staged size legs are layout writes, not stand-in timelines:
+        // they are dropped whether or not a stand-in animation is in flight
+        // (Item #145 ticket 2).
+        self.cancel_staged_animated(reason);
         if self.presentation.is_idle() {
             return;
         }
