@@ -44,7 +44,12 @@ struct Toast {
     layer: Retained<CATextLayer>,
     /// The animation delegate, retained here so the (weakly referenced)
     /// delegate stays alive for exactly the Toast's lifetime.
-    _delegate: Retained<ToastDelegate>,
+    ///
+    /// `play` always fills this in. `None` exists only for the layer-free
+    /// registry test, which reproduces the double borrow on the bookkeeping
+    /// alone and never schedules an animation (so there is no weak delegate
+    /// left dangling).
+    _delegate: Option<Retained<ToastDelegate>>,
 }
 
 /// Every Toast one Overlay panel currently plays. There is at most one.
@@ -97,6 +102,22 @@ impl ToastRegistry {
         }
     }
 
+    /// Retire the in-flight Toast so the new one can replace it (latest wins).
+    ///
+    /// The sequence is read in its own statement. Written as
+    /// `if let Some(previous) = shared.borrow().current.as_ref()…` the
+    /// `RefCell` borrow stays alive for the whole body, and the `borrow_mut()`
+    /// below panics with "RefCell already borrowed" — which is how the daemon
+    /// aborted on the second Toast. Split out of [`Self::play`] so the borrow
+    /// discipline has a regression test that needs no AppKit object
+    /// (`toast::tests::retiring_an_in_flight_toast_does_not_double_borrow`).
+    fn retire_in_flight(shared: &Rc<RefCell<Self>>) {
+        let previous = shared.borrow().current.as_ref().map(|toast| toast.sequence);
+        if let Some(previous) = previous {
+            shared.borrow_mut().remove_sequence(previous);
+        }
+    }
+
     /// Play one Toast in `frame` with `text` and the spec's beats.
     ///
     /// Callers already decided that a Toast is owed; this only draws, replaces
@@ -111,13 +132,7 @@ impl ToastRegistry {
     ) -> Result<(), String> {
         let marker = MainThreadMarker::new()
             .ok_or_else(|| "toasts must be played on the AppKit main thread".to_string())?;
-        // Read the sequence in its own statement: a `if let` on `shared.borrow()`
-        // keeps the `RefCell` borrow alive for the whole body, so the
-        // `borrow_mut()` below would panic ("RefCell already borrowed").
-        let previous = shared.borrow().current.as_ref().map(|toast| toast.sequence);
-        if let Some(previous) = previous {
-            shared.borrow_mut().remove_sequence(previous);
-        }
+        Self::retire_in_flight(shared);
 
         let brush = presentation::backdrop_color(BackdropPaint {
             color: spec.color,
@@ -157,7 +172,7 @@ impl ToastRegistry {
         shared.borrow_mut().current = Some(Toast {
             sequence,
             layer,
-            _delegate: delegate,
+            _delegate: Some(delegate),
         });
         Ok(())
     }
@@ -297,7 +312,24 @@ impl super::window::OverlayWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::ToastRegistry;
+    use super::{Toast, ToastRegistry};
+    use objc2_quartz_core::CATextLayer;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// Record one play in the registry exactly as [`ToastRegistry::play`] does,
+    /// minus the drawing: the layer is never attached to a tree and there is no
+    /// animation delegate. `RefCell` bookkeeping is all the panic needs, and the
+    /// shape keeps these tests off the AppKit main thread (which the libtest
+    /// harness does not own) while the sequence book stays the real one.
+    fn record_play(shared: &Rc<RefCell<ToastRegistry>>, sequence: u64) {
+        shared.borrow_mut().current = Some(Toast {
+            sequence,
+            layer: CATextLayer::new(),
+            _delegate: None,
+        });
+        shared.borrow_mut().next_sequence = sequence.saturating_add(1);
+    }
 
     #[test]
     fn a_new_registry_plays_no_toast() {
@@ -305,6 +337,73 @@ mod tests {
             ToastRegistry::new().active_count(),
             0,
             "idle: no Toast in flight"
+        );
+    }
+
+    /// The regression the daemon died of: the second Toast read the in-flight
+    /// sequence out of an `if let` scrutinee, so the immutable `RefCell` borrow
+    /// covered the `borrow_mut()` in the body and aborted with "RefCell already
+    /// borrowed".
+    ///
+    /// `retire_in_flight` is the exact function `play` calls before drawing the
+    /// new Toast, so reintroducing the one-line `if let` form there turns this
+    /// test red with the same panic message the daemon logged.
+    #[test]
+    fn retiring_an_in_flight_toast_does_not_double_borrow() {
+        let shared = Rc::new(RefCell::new(ToastRegistry::new()));
+        record_play(&shared, 1);
+
+        // The second Toast's replacement step.
+        ToastRegistry::retire_in_flight(&shared);
+
+        assert_eq!(
+            shared.borrow().active_count(),
+            0,
+            "the replaced Toast must be gone before the new one is drawn"
+        );
+        assert!(
+            shared.try_borrow_mut().is_ok(),
+            "the replacement must not leave a borrow alive past its statement"
+        );
+    }
+
+    /// Latest wins, three in a row on one registry: each play retires the
+    /// previous Toast and the registry still holds at most one.
+    #[test]
+    fn three_replacements_in_a_row_keep_one_toast() {
+        let shared = Rc::new(RefCell::new(ToastRegistry::new()));
+        for sequence in 1..=3_u64 {
+            record_play(&shared, sequence);
+            ToastRegistry::retire_in_flight(&shared);
+            assert_eq!(
+                shared.borrow().active_count(),
+                0,
+                "Toast {sequence} replaced"
+            );
+        }
+    }
+
+    /// Nothing in flight: the replacement step borrows immutably once, sees
+    /// `None` and never calls `borrow_mut` — no panic, no book change.
+    #[test]
+    fn retiring_with_nothing_in_flight_is_a_no_op() {
+        let shared = Rc::new(RefCell::new(ToastRegistry::new()));
+        ToastRegistry::retire_in_flight(&shared);
+        assert_eq!(shared.borrow().active_count(), 0);
+        assert_eq!(shared.borrow().next_sequence, 1);
+    }
+
+    /// A replaced Toast's fade delegate may still fire afterwards; it must not
+    /// take the newer Toast with it.
+    #[test]
+    fn a_late_delegate_for_a_replaced_toast_keeps_the_newer_one() {
+        let shared = Rc::new(RefCell::new(ToastRegistry::new()));
+        record_play(&shared, 2);
+        shared.borrow_mut().remove_sequence(1);
+        assert_eq!(
+            shared.borrow().active_count(),
+            1,
+            "Toast 2 is still playing"
         );
     }
 }

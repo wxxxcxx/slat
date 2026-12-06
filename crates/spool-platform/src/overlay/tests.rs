@@ -21,34 +21,41 @@ fn surface(key: BackdropSurfaceKey, state: BackdropState) -> BackdropSurface {
     }
 }
 
-/// Every production line of this module, with each file's own test module
-/// removed.
+/// Every production line of this module, one entry per file, with each file's
+/// own test module removed.
 ///
 /// The files are stripped **before** concatenation: joining them first and
 /// splitting once would truncate at the first file that has tests, silently
 /// dropping every later file from the guard.
-fn module_production() -> String {
-    const FILES: [(&str, &str); 11] = [
+fn module_sources() -> [(&'static str, &'static str); 12] {
+    [
         ("affinity", include_str!("affinity.rs")),
         ("divider", include_str!("divider.rs")),
         ("facts", include_str!("facts.rs")),
         ("focus_ring", include_str!("focus_ring.rs")),
         ("layout", include_str!("layout.rs")),
         ("feedback", include_str!("feedback.rs")),
+        ("mod", include_str!("mod.rs")),
         ("panel", include_str!("panel.rs")),
         ("split", include_str!("split.rs")),
         ("surface", include_str!("surface.rs")),
         ("toast", include_str!("toast.rs")),
         ("window", include_str!("window.rs")),
-    ];
-    FILES
+    ]
+}
+
+/// One file's production lines: everything above its `#[cfg(test)]` module.
+fn production_of(source: &'static str) -> &'static str {
+    source
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split always yields the first part")
+}
+
+fn module_production() -> String {
+    module_sources()
         .iter()
-        .map(|(_, source)| {
-            source
-                .split("#[cfg(test)]")
-                .next()
-                .expect("split always yields the first part")
-        })
+        .map(|(_, source)| production_of(source))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -461,6 +468,36 @@ fn the_overlay_installs_a_shape_only_through_its_merged_funnel() {
         1,
         "`panel.rs` is the single pre-creation default; the install site passes \
          a computed flag instead, so it cannot enable clicks unconditionally"
+    );
+}
+
+/// A `RefCell` borrow taken in a conditional scrutinee stays alive for the
+/// whole body, so any `borrow_mut()` inside it panics with "RefCell already
+/// borrowed" — the shape that aborted the daemon on the second Toast. The
+/// runtime regression test lives on the layer-free half
+/// (`toast::tests::retiring_an_in_flight_toast_does_not_double_borrow`); this
+/// keeps the same shape out of every overlay file, including the ones whose
+/// AppKit panels cannot be built off the main thread. Line-based on purpose:
+/// a borrow moved onto its own line is covered by that runtime test instead.
+#[test]
+fn no_overlay_refcell_borrow_is_taken_in_a_conditional_scrutinee() {
+    let mut unexplained = Vec::new();
+    for (name, source) in module_sources() {
+        for (index, line) in production_of(source).lines().enumerate() {
+            let trimmed = line.trim_start();
+            let conditional = trimmed.starts_with("if let ")
+                || trimmed.starts_with("while let ")
+                || trimmed.starts_with("match ");
+            if conditional && (line.contains(".borrow()") || line.contains(".borrow_mut()")) {
+                unexplained.push(format!("{name}.rs:{}: {trimmed}", index + 1));
+            }
+        }
+    }
+    assert!(
+        unexplained.is_empty(),
+        "a `RefCell` borrow in a conditional scrutinee outlives the body; read \
+         the state in its own statement (block-scoped, as `focus_ring` and \
+         `feedback` do) and only then mutate; found: {unexplained:?}"
     );
 }
 
