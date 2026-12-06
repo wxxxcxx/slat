@@ -167,6 +167,8 @@ fn floating_focus_rejects_display_move_without_side_effects() {
     host.spaces.ensure_space(SpaceId(8));
     host.spaces.add_floating_window(WindowId(9));
     host.spaces.focus_floating_window(WindowId(9));
+    system_focused(&world, Some(WindowId(9)));
+    host.note_focus_event(Some(WindowId(9)));
 
     let memberships_before = world.borrow().spaces.clone();
     let frames_before = world.borrow().frames.clone();

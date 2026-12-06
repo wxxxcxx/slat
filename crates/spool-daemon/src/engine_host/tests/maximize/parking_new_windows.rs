@@ -354,10 +354,10 @@ fn maximize_uses_the_live_focus_fact_instead_of_the_last_snapshot() {
     );
 }
 
-/// A failed live read during a press must not turn the hotkey into a no-op:
-/// the last published generation is the next best evidence of system focus.
+/// A failed live read during a press refuses the command instead of acting on
+/// a remembered window: there is no fallback focus to fall back to.
 #[test]
-fn maximize_falls_back_to_the_cached_focus_when_the_live_read_fails() {
+fn maximize_refuses_rather_than_falls_back_when_the_live_read_fails() {
     let (mut host, world, _) = host_with_state();
     host.start();
     while host.scheduler.take_for_tick().is_some() {
@@ -373,8 +373,12 @@ fn maximize_falls_back_to_the_cached_focus_when_the_live_read_fails() {
 
     assert_eq!(
         host.system_focused_managed_window(),
-        Some(WindowId(2)),
-        "the snapshot generation is the fallback when the live read fails"
+        None,
+        "an unreadable live read is not evidence of a managed focus"
+    );
+    assert!(
+        !host.hotkey_should_consume(spool_domain::HotkeyAction::Maximize),
+        "the press is never silently applied to a remembered window"
     );
 }
 

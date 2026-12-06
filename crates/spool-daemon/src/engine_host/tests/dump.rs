@@ -17,6 +17,7 @@ fn dump_snapshot_groups_tiling_and_floating_windows_without_live_reads() {
     world.borrow_mut().reads = 0;
     world.borrow_mut().limits_reads = 0;
 
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
 
     assert_eq!(snapshot.schema, spool_ipc::RPC_SCHEMA);
@@ -53,6 +54,7 @@ fn dump_does_not_mark_a_window_on_another_space_as_visible() {
         .insert(WindowId(1), vec![SpaceId(8)]);
     assert!(world.borrow().windows[0].window.is_on_screen);
 
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
     let rows = &snapshot.displays[0].spaces[0].windows;
     let window = rows.iter().find(|window| window.window_id == 1).unwrap();
@@ -90,6 +92,7 @@ fn dump_groups_a_shared_space_under_the_display_that_owns_it() {
     world.borrow_mut().displays = displays;
     host.start();
 
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
     let spaces_on = |display_id: &str| {
         snapshot
@@ -135,6 +138,7 @@ fn dump_reports_two_display_ownership_current_kind_and_live_space() {
     world.borrow_mut().displays = displays;
     host.start();
 
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
     assert!(snapshot.displays_readable);
     assert!(snapshot.unowned_spaces.is_empty(), "{snapshot:?}");
@@ -214,6 +218,7 @@ fn dump_reports_a_known_space_no_display_lists_as_unowned() {
     displays.truncate(1);
     world.borrow_mut().displays = displays;
 
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
     let unowned = snapshot
         .unowned_spaces
@@ -244,6 +249,7 @@ fn dump_says_the_display_inventory_is_unreadable() {
     host.start();
     world.borrow_mut().fail_displays = true;
 
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
     assert!(!snapshot.displays_readable);
     assert!(snapshot.displays.is_empty());
@@ -270,6 +276,7 @@ fn dump_marks_a_display_with_an_unreadable_space_inventory() {
     displays[0].spaces = None;
     world.borrow_mut().displays = displays;
 
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
     let left = snapshot
         .displays
@@ -300,6 +307,7 @@ fn dump_reports_unknown_visibility_when_space_membership_is_unreadable() {
     host.start();
     world.borrow_mut().fail_spaces_for = Some(WindowId(1));
 
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
     let rows = &snapshot.displays[0].spaces[0].windows;
     let window = rows.iter().find(|window| window.window_id == 1).unwrap();
@@ -334,6 +342,7 @@ fn dump_snapshot_marks_parked_windows_with_offscreen_coordinates() {
         }
     );
     world.borrow_mut().live_read_ids.clear();
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
     let rows = &snapshot.displays[0].spaces[0].windows;
     let parked = rows
@@ -376,6 +385,7 @@ fn dump_reports_the_maximized_frame_from_windowserver_bounds_before_ax_refreshes
 
     world.borrow_mut().fail_live_until_snapshot_ensured = true;
     let ensures_before = world.borrow().snapshot_ensures;
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
     let target = snapshot.displays[0].spaces[0]
         .windows
@@ -410,6 +420,7 @@ fn dump_snapshot_identifies_standin_proxies_and_their_real_window() {
     );
     host.start();
 
+    host.note_focus_event(Some(WindowId(3)));
     let snapshot = host.dump_snapshot();
     let rows = &snapshot.displays[0].spaces[0].windows;
     let proxied = rows

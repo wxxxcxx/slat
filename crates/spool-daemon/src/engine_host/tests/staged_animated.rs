@@ -571,6 +571,7 @@ fn a_real_animated_swap_sends_the_position_axis_then_stages_the_size_legs() {
         );
     }
     host.note_focus_event(Some(one));
+    system_focused(&world, Some(one));
     let _ = host.request_reconcile();
     world.borrow_mut().write_axes.clear();
 

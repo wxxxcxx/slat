@@ -379,6 +379,8 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
     });
     host.spaces.add_floating_window(WindowId(3));
     host.spaces.focus_floating_window(WindowId(3));
+    scripted_focus(&desktop, Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
     host.poll_session_window_set();
     let _ = host.scheduler.take_for_tick();
 

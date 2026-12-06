@@ -3,7 +3,7 @@
 use super::super::*;
 
 #[test]
-fn tree_payload_reports_remembered_focus_for_each_initialized_space() {
+fn tree_payload_marks_the_focused_container_only_in_the_space_the_event_names() {
     fn focused_window(node: &serde_json::Value) -> Option<&str> {
         if node["focused"].as_bool() == Some(true) {
             return node["windowId"].as_str();
@@ -17,6 +17,9 @@ fn tree_payload_reports_remembered_focus_for_each_initialized_space() {
 
     let (mut host, _, _) = host_with_state();
     host.start();
+    // The system reports one focus event; the engine keeps that and nothing
+    // else, so exactly one Space can name a focused container.
+    host.note_focus_event(Some(WindowId(2)));
     let _ = host.facts.execute(
         &mut host.spaces,
         EngineCommand::Focus {
@@ -54,11 +57,15 @@ fn tree_payload_reports_remembered_focus_for_each_initialized_space() {
     };
 
     assert_eq!(focused_in("7"), Some("2"), "{payload}");
-    assert_eq!(focused_in("8"), Some("4"), "{payload}");
+    assert_eq!(
+        focused_in("8"),
+        None,
+        "the focus event names Space 7's window; Space 8 owns no focus: {payload}"
+    );
 }
 
 #[test]
-fn tree_payload_falls_back_when_hidden_space_focused_container_is_removed() {
+fn tree_payload_marks_nothing_in_a_hidden_space_after_its_container_is_removed() {
     fn focused_window(node: &serde_json::Value) -> Option<&str> {
         if node["focused"].as_bool() == Some(true) {
             return node["windowId"].as_str();
@@ -99,7 +106,11 @@ fn tree_payload_falls_back_when_hidden_space_focused_container_is_removed() {
         .find(|space| space["spaceId"] == "8")
         .unwrap();
 
-    assert_eq!(focused_window(&hidden_space["tree"]), Some("3"));
+    assert_eq!(
+        focused_window(&hidden_space["tree"]),
+        None,
+        "the focus event names no window of the hidden Space, so it owns none"
+    );
 }
 
 #[test]
@@ -124,6 +135,7 @@ fn tree_payload_marks_only_the_active_floating_container_when_focus_leaves_the_t
     host.start();
     host.spaces.add_floating_window(WindowId(77));
     host.spaces.focus_floating_window(WindowId(77));
+    host.note_focus_event(Some(WindowId(77)));
 
     let payload = host.tree_payload();
     let mut focused_tree_containers = Vec::new();

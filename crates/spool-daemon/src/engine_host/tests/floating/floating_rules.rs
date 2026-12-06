@@ -77,6 +77,8 @@ fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
 
     // The user toggles it back to Tiled; the rule must not pull it back.
     assert!(host.spaces.focus_floating_window(WindowId(2)));
+    scripted_focus(&desktop, Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
     host.execute(EngineCommand::ToggleFloating);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));

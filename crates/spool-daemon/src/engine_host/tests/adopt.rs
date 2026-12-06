@@ -161,6 +161,10 @@ fn unreadable_membership_places_the_appeared_window_by_display_geometry() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
     absorb_settled_layout_echoes(&mut host);
+    // After startup the system focus sits on the last window the engine
+    // inserted, which is what the next insertion follows.
+    system_focused(&world, Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);
@@ -325,6 +329,10 @@ fn an_application_that_undoes_the_fast_path_write_is_reasserted_and_then_hands_o
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
     absorb_settled_layout_echoes(&mut host);
+    // After startup the system focus sits on the last window the engine
+    // inserted, which is what the next insertion follows.
+    system_focused(&world, Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);

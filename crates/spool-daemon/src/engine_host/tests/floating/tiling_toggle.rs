@@ -329,6 +329,10 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
     host.start();
     assert_eq!(standins.events.borrow().as_slice(), &["present:1"]);
     assert!(host.spaces.parks_real_window(WindowId(1)));
+    // A command resolves its source from the system focus, never from a
+    // stored owner. Model the live fact the fixture expects.
+    host.desktop.0.borrow_mut().focused_window = Some(WindowId(1));
+    host.desktop.0.borrow_mut().focused_now = Some(WindowId(1));
 
     let result = host.execute(EngineCommand::ToggleFloating);
     assert_eq!(

@@ -29,6 +29,7 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
         }
     );
     world.borrow_mut().focused_window = Some(WindowId(99));
+    world.borrow_mut().focused_now = Some(WindowId(99));
     host.note_focus_event(Some(WindowId(99)));
     assert!(
         !host.hotkey_should_consume(spool_domain::HotkeyAction::Maximize),
@@ -64,6 +65,7 @@ fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() 
     // The user activates a different managed window without leaving Maximize.
     // The press must act on that window, not on the recorded target.
     world.borrow_mut().focused_window = Some(WindowId(2));
+    world.borrow_mut().focused_now = Some(WindowId(2));
     host.note_focus_event(Some(WindowId(2)));
 
     assert_eq!(
