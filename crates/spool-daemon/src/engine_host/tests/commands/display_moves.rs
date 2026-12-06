@@ -217,7 +217,7 @@ fn a_display_move_lays_the_container_out_with_the_target_display_visible_frame()
 /// right after it, so the target chain is [anchor, moved, tail] and not the
 /// tail-append the same-Space move uses.
 #[test]
-fn a_display_move_inserts_after_the_target_space_focus() {
+fn a_display_move_appends_when_the_target_space_owns_no_focus_event() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -260,8 +260,8 @@ fn a_display_move_inserts_after_the_target_space_focus() {
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(3), WindowId(1), WindowId(4), WindowId(5)],
-        "the moved window takes the slot right after the target Space's focus"
+        vec![WindowId(3), WindowId(4), WindowId(5), WindowId(1)],
+        "one focus event cannot name a target-Space window, so the move appends"
     );
 }
 

@@ -56,6 +56,16 @@ impl KnownSpaces {
             .unwrap_or(FocusOwner::None)
     }
 
+    /// The Focus Owner the focus event gives one Space, with the entry-point
+    /// fallback a layout pass needs so it always has a Focused Container.
+    pub fn focus_owner_in_space(
+        &self,
+        space: SpaceId,
+        focus_event: Option<WindowId>,
+    ) -> FocusOwner {
+        self.focus_owner_for_space(space, focus_event)
+    }
+
     /// The Focus Owner the focus event gives this Space, without the
     /// entry-point fallback. `None` means the event names no window of it.
     pub fn focus_in_space(&self, space: SpaceId, focus_event: Option<WindowId>) -> FocusOwner {

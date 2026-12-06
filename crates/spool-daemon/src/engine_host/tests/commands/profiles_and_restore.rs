@@ -36,7 +36,9 @@ fn scripted_desktop_restores_only_the_profile_and_rebuilds_chain_order_from_the_
         first.spaces.current_view().unwrap().slot_profile(),
         &expected_profile
     );
-    assert_eq!(first.focused_window_id(), Some(WindowId(2)));
+    // Startup inserts both windows; the system's focus event names the last.
+    assert_eq!(first.focus_event_for_test(), None);
+    assert_eq!(first.focused_window_id(), Some(WindowId(1)));
     drop(first);
 
     let mut restarted = host_with_scripted_store(

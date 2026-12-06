@@ -167,6 +167,8 @@ fn follow_activation_failure_restores_source_space_and_reports_follow_failed() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
+    system_focused(&world, Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let focused = host.focused_window_id().unwrap();
     world.borrow_mut().reject_activation_for = Some(focused);
 

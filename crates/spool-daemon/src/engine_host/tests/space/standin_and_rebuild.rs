@@ -116,8 +116,8 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(3), WindowId(1), WindowId(4), WindowId(5)],
-        "a re-entry restores the recorded departure slot, not the new focus"
+        vec![WindowId(3), WindowId(4), WindowId(5), WindowId(1)],
+        "a re-entry restores the recorded departure slot; only one Space owns the focus event"
     );
 }
 

@@ -211,7 +211,7 @@ where
                 .collect::<Vec<_>>(),
             space,
         );
-        let focus = self.focus_owner();
+        let focus = self.spaces.focus_owner_in_space(space, self.focus_event());
         let reconciled = self.facts.reconcile_live_windows(
             &mut self.spaces,
             candidates,
