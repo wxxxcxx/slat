@@ -135,7 +135,7 @@ pub fn apply_maximize_exit_placements(
         report.written_windows.push(window_id);
         let result = apply_effect(
             window_id,
-            WriteNote::whole_frame(None, transition.kind, transition.from),
+            WriteNote::whole_frame(None, transition.kind),
             effect,
             writer,
             diagnostics,
@@ -313,7 +313,7 @@ pub fn apply_maximize_layout(
             let result = write_effect(
                 target,
                 effect,
-                WriteNote::whole_frame(None, transition.kind, transition.from),
+                WriteNote::whole_frame(None, transition.kind),
                 writer,
                 diagnostics,
                 &mut report,
@@ -397,7 +397,7 @@ pub fn apply_maximize_layout(
         report.written_windows.push(window_id);
         let result = apply_effect(
             window_id,
-            WriteNote::whole_frame(None, transition.kind, transition.from),
+            WriteNote::whole_frame(None, transition.kind),
             effect,
             writer,
             diagnostics,

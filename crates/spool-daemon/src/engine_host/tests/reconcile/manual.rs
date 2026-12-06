@@ -113,14 +113,9 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.window_id == WindowId(2) && write.kind.is_place())
-        .collect();
-    assert_eq!(
-        places.len(),
-        1,
-        "a visible Space's drifted window writes once (control arm): {:?} writes {:?}",
+    assert!(
+        host.frame_animator.owns(WindowId(2)),
+        "a visible Space's drifted window animates (control arm): {:?} writes {:?}",
         standins.presentations.borrow(),
         writes
     );

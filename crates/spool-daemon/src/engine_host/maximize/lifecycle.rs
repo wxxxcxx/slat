@@ -1,4 +1,4 @@
-use super::layout::arm_tween_exemptions;
+use super::layout::arm_animation_guards;
 use super::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -190,7 +190,8 @@ where
 
     pub(in crate::engine_host) fn apply_maximize_layout_for(&mut self, display: &DisplayInfo) {
         self.settle_pending_maximize_standins();
-        let writer = InteractiveWindowWriter(&self.writer);
+        let frame_writer = writers::FrameAnimatingWriter::new(&self.writer);
+        let writer = InteractiveWindowWriter(&frame_writer);
         let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
         let pass_now = std::time::Instant::now();
         let report = self.spaces.apply_maximize_layout(
@@ -213,12 +214,12 @@ where
         // outside the settled pipeline — Maximize never waits for a layout
         // reconcile — so it arms its own exemption from its own clock.
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(None) {
-            arm_tween_exemptions(&report, memory, pass_now);
+            arm_animation_guards(&report, memory, pass_now);
         }
         // Item #145 ticket 2: an animated both-axes Maximize write sends its
         // position leg in this pass and owes the size leg to the engine loop.
         let space_id = self.spaces.current_space();
-        self.register_staged_animated_writes(&report, space_id, false, &BTreeSet::new(), pass_now);
+        self.register_frame_animations(&report, space_id, false, &BTreeSet::new(), pass_now);
         // The target's cover is retained for one frame so its real window can
         // accept the new geometry without exposing the desktop. The engine
         // loop owns that settlement (see `settle_pending_maximize_standins`);

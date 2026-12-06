@@ -184,28 +184,23 @@ fn the_survivors_refill_through_a_window_gone_pass() {
     host.on_tick();
 
     let world = world.borrow();
-    let written = world
-        .write_axes
-        .iter()
-        .map(|(window_id, _)| *window_id)
-        .collect::<BTreeSet<_>>();
     assert_eq!(
-        written,
+        host.frame_animator.animated_windows(),
         BTreeSet::from([WindowId(2)]),
-        "only the survivor is written: {:?}",
+        "only the survivor animates: {:?}",
         world.write_axes
     );
-    // A place write is the only thing the writer records as `write:` or
-    // `animated-write:`; one survivor means exactly one place.
-    let places = world
-        .events
-        .borrow()
-        .iter()
-        .filter(|event| event.starts_with("write:") || event.starts_with("animated-write:"))
-        .cloned()
-        .collect::<Vec<_>>();
-    assert_eq!(places.len(), 1, "one place for the freed space: {places:?}");
-    assert_eq!(places, vec!["animated-write:2".to_string()]);
+    assert!(
+        world.write_axes.is_empty(),
+        "the pass itself writes no frame: {:?}",
+        world.write_axes
+    );
+    // One survivor means exactly one running timeline for the freed space.
+    assert_eq!(
+        host.frame_animator.animated_windows(),
+        BTreeSet::from([WindowId(2)]),
+        "one timeline for the freed space"
+    );
 }
 
 /// A failed batch read is a missing fact: nothing is evicted and nothing is
@@ -289,17 +284,17 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
         standins.presented_windows().contains(&WindowId(1)),
         "the fixture presents a cover for the dead window"
     );
-    // The dead window still owes a staged size leg of an animated write.
+    // The dead window is still in flight on a frame animation.
     let space = host.spaces.current_space();
     let report = animated_report(
         WindowId(1),
         Rect::new(0.0, 0.0, 100.0, 100.0),
         Rect::new(200.0, 200.0, 300.0, 400.0),
     );
-    host.register_staged_animated_writes(&report, space, false, &BTreeSet::new(), Instant::now());
+    host.register_frame_animations(&report, space, false, &BTreeSet::new(), Instant::now());
     assert!(
-        host.pending_animated_size_stages.contains_key(&WindowId(1)),
-        "the fixture stages a size leg for the dead window"
+        host.frame_animator.owns(WindowId(1)),
+        "the fixture starts a frame animation for the dead window"
     );
     mark_dead_while_snapshot_pending(&world, WindowId(1));
     host.on_tick();
@@ -311,7 +306,7 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
         standins.presented_windows()
     );
     assert!(
-        host.pending_animated_size_stages.is_empty(),
-        "no staged size leg survives the eviction"
+        host.frame_animator.is_empty(),
+        "no frame animation survives the eviction"
     );
 }

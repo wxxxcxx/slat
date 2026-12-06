@@ -152,57 +152,14 @@ pub(super) fn finish_effect(
     }
 }
 
-/// Which axes an `Animated` direct write sends first, and whether it owes a
-/// second stage (Item #145 ticket 2, ADR-0044 Amendment).
-///
-/// An application tween cannot interpolate a frame whose origin and size both
-/// change in one write: the size component lands at once while the position
-/// still animates, or the two components fight each other. So an animated
-/// write is split by axes. A change on one axis only is written as that axis
-/// alone. A change on both is written serially: the position first
-/// ([`WriteAxes::PositionOnly`]), then the size once the WindowServer reports
-/// the origin arrived ([`WriteAxes::SizeOnly`], `needs_size_stage`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AnimatedWritePlan {
-    pub initial_axes: WriteAxes,
-    pub needs_size_stage: bool,
-}
-
 /// Whether two frames disagree beyond their per-axis tolerances
-/// ([`crate::ORIGIN_TOLERANCE`], [`crate::SIZE_TOLERANCE`]). Both axis
-/// classifiers below share this one judgment so they cannot drift.
+/// ([`crate::ORIGIN_TOLERANCE`], [`crate::SIZE_TOLERANCE`]).
 fn axes_off(from: Rect, to: Rect) -> (bool, bool) {
     let origin_off = (from.origin.x - to.origin.x).abs() > crate::ORIGIN_TOLERANCE
         || (from.origin.y - to.origin.y).abs() > crate::ORIGIN_TOLERANCE;
     let size_off = (from.size.width - to.size.width).abs() > crate::SIZE_TOLERANCE
         || (from.size.height - to.size.height).abs() > crate::SIZE_TOLERANCE;
     (origin_off, size_off)
-}
-
-/// Classify an animated frame write `from` → `to` into its axes plan.
-///
-/// Each axis counts as changed when it differs by more than its tolerance
-/// ([`crate::ORIGIN_TOLERANCE`] for the origin, [`crate::SIZE_TOLERANCE`] for
-/// the size). A `None` start has no known frame to compare, so the write is a
-/// whole-frame write; no size stage follows it.
-pub fn classify_animated_write_axes(from: Option<Rect>, to: Rect) -> AnimatedWritePlan {
-    let Some(from) = from else {
-        return AnimatedWritePlan {
-            initial_axes: WriteAxes::Full,
-            needs_size_stage: false,
-        };
-    };
-    let (pos_changed, size_changed) = axes_off(from, to);
-    let (initial_axes, needs_size_stage) = match (pos_changed, size_changed) {
-        (true, false) => (WriteAxes::PositionOnly, false),
-        (false, true) => (WriteAxes::SizeOnly, false),
-        (true, true) => (WriteAxes::PositionOnly, true),
-        (false, false) => (WriteAxes::Full, false),
-    };
-    AnimatedWritePlan {
-        initial_axes,
-        needs_size_stage,
-    }
 }
 
 /// Classify the axes a tween settle check must rewrite (ADR-0044 Amendment
@@ -226,26 +183,17 @@ pub fn classify_settle_write_axes(expected: Rect, observed: Rect) -> Option<Writ
 pub(super) struct WriteNote<'a> {
     pub(super) title: Option<&'a str>,
     pub(super) kind: TransitionKind,
-    /// The frame the write starts from, when the pass knew one. It decides
-    /// the axes of an animated write (see [`classify_animated_write_axes`]).
-    pub(super) from: Option<Rect>,
     /// The axes an `Instant` write sends. Only a tween settle check narrows
     /// it (ADR-0044 Amendment 6); every other constructor leaves the default
-    /// [`WriteAxes::Full`]. The Animated branch ignores it and classifies its
-    /// own axes from `from`.
+    /// [`WriteAxes::Full`].
     pub(super) axes: WriteAxes,
 }
 
 impl<'a> WriteNote<'a> {
-    pub(super) fn whole_frame(
-        title: Option<&'a str>,
-        kind: TransitionKind,
-        from: Option<Rect>,
-    ) -> Self {
+    pub(super) fn whole_frame(title: Option<&'a str>, kind: TransitionKind) -> Self {
         Self {
             title,
             kind,
-            from,
             axes: WriteAxes::Full,
         }
     }
@@ -281,11 +229,12 @@ pub(super) fn write_effect(
                     )
                 }
                 TransitionKind::Animated => {
-                    // Item #145 ticket 2: an animated write sends only the
-                    // axes that changed. A both-axes change is written as the
-                    // position leg here; the engine host sends the size leg
-                    // once the origin arrives (its staged size stage).
-                    let plan = classify_animated_write_axes(intent.from, frame);
+                    // ADR-0046 §1: an animated layout write is a *request* for
+                    // the engine's frame timeline, not a target write. It
+                    // carries the whole frame; the daemon's writer stack hands
+                    // the window to the animator, which decides each frame's
+                    // axes itself. Landing the target here would snap the
+                    // window past every interpolated frame.
                     writer.write(
                         window_id,
                         WriteIntent {
@@ -298,7 +247,7 @@ pub(super) fn write_effect(
                                 // The interactive pass's writer stack rewrites
                                 // this flag at its assembly point.
                                 interactive: false,
-                                axes: plan.initial_axes,
+                                axes: WriteAxes::Full,
                             },
                         },
                     )

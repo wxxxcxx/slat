@@ -68,18 +68,14 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
         .apply_interactive_layout()
         .expect("the drop runs one interactive layout");
 
-    // The commit direct-writes the two swapped windows with animation
-    // intent: no park legs, no cover, no flight (ADR-0044 §1 amendment).
+    // The commit hands the two swapped windows to the engine's frame
+    // timeline (ADR-0046): the pass itself writes no target frame, and no
+    // park leg, cover or flight runs.
     let commit_writes: Vec<_> = writer.writes().borrow().clone();
-    let written: BTreeSet<_> = commit_writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .map(|write| write.window_id)
-        .collect();
     assert_eq!(
-        written,
+        host.frame_animator.animated_windows(),
         BTreeSet::from([WindowId(1), WindowId(3)]),
-        "the swap's two windows direct-write: {commit_writes:?}"
+        "the swap's two windows animate: {commit_writes:?}"
     );
     assert!(
         commit_writes.iter().all(|write| !write.kind.is_park()),
@@ -98,8 +94,16 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
     let targets = current_layout_targets(&host);
     assert_eq!(targets[&WindowId(1)], pre_drop_frames[&WindowId(3)]);
     assert_eq!(targets[&WindowId(3)], pre_drop_frames[&WindowId(1)]);
-    for place in commit_writes.iter().filter(|write| write.kind.is_place()) {
-        assert_eq!(place.frame, Some(targets[&place.window_id]));
+    // The timeline writes the frames; its last place per window is the slot.
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    for window_id in [WindowId(1), WindowId(3)] {
+        let last = landed
+            .iter()
+            .rev()
+            .find(|write| write.window_id == window_id && write.kind.is_place())
+            .expect("the timeline wrote the window");
+        assert_eq!(last.frame, Some(targets[&window_id]));
     }
     for window_id in [WindowId(1), WindowId(3)] {
         let live = desktop_state

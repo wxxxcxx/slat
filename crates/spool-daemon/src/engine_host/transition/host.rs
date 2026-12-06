@@ -177,7 +177,7 @@ where
         // The staged size legs are layout writes, not stand-in timelines:
         // they are dropped whether or not a stand-in animation is in flight
         // (Item #145 ticket 2).
-        self.cancel_staged_animated(reason);
+        self.cancel_frame_animations(reason);
         if self.presentation.is_idle() {
             return;
         }

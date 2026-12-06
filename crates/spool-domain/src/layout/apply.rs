@@ -276,8 +276,7 @@ pub(in crate::layout) fn land(
                 }
                 report.writes += 1;
                 report.written_windows.push(window_id);
-                let note = WriteNote::whole_frame(title, transition.kind, transition.from)
-                    .with_axes(commit.axes);
+                let note = WriteNote::whole_frame(title, transition.kind).with_axes(commit.axes);
                 let result = apply_effect(
                     window_id,
                     note,

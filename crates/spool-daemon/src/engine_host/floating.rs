@@ -225,23 +225,27 @@ where
     fn write_floating_frame(
         &mut self,
         window_id: WindowId,
-        before: Rect,
+        _before: Rect,
         requested: Rect,
     ) -> Result<(), WindowWriteError> {
         // A Floating write supersedes any size leg an earlier layout write
         // still owes this window (Item #145 ticket 2): the gesture owns its
         // frame from here.
-        self.pending_animated_size_stages.remove(&window_id);
+        self.forget_frame_animation(window_id);
         self.floating_geometry_settling = true;
         self.scheduler.set_gate(ReconcileGate::Settling, false);
         // Floating Move has no stand-in, so it is the one path that still
         // consults `windowFrameAnimation`. The bounded settle readback below
         // observes the frame the application actually applied.
+        //
+        // A Floating Move has no stand-in, so it is the one direct-write
+        // path that is not a layout pass. It keeps its single whole-frame
+        // animation-intent write (and its synchronous observed-frame contract
+        // for clamp reporting); the engine-driven per-frame timeline covers
+        // the layout passes (ticket 02). A both-axes Floating write therefore
+        // sends the whole-frame `size → position → size` protocol, never a
+        // staged position-only leg.
         let result = if self.window_frame_animation {
-            // Item #145 ticket 2: a Floating move or resize sends only the
-            // axis that changed, like a layout write does.
-            let axes =
-                spool_domain::classify_animated_write_axes(Some(before), requested).initial_axes;
             self.writer.write(
                 window_id,
                 WriteIntent {
@@ -252,7 +256,7 @@ where
                         clamping: false,
                         pid: None,
                         interactive: false,
-                        axes,
+                        axes: spool_domain::WriteAxes::Full,
                     },
                 },
             )

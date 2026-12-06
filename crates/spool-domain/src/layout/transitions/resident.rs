@@ -75,7 +75,7 @@ pub(in crate::layout) fn resident_proxy_begin(
         LayoutEffect::ParkedRealWindow { .. } => {
             let result = apply_effect(
                 window_id,
-                WriteNote::whole_frame(title, transition.kind, transition.from),
+                WriteNote::whole_frame(title, transition.kind),
                 effect,
                 writer,
                 diagnostics,

@@ -286,6 +286,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
         }
     );
 
+    settle_frame_animations(&mut host);
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
         Some(&target),
@@ -321,6 +322,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
             outcome: spool_domain::MaximizeOutcome::Exited,
         }
     );
+    settle_frame_animations(&mut host);
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
         Some(&return_frame),

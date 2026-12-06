@@ -241,3 +241,147 @@ fn slot_drag_handle_grip_constants_match_the_top_center_table() {
     assert!(extent(columns) + 2.0 * spec.grip_padding <= spec.hit_size.0);
     assert!(extent(rows) <= spec.hit_size.1);
 }
+
+// ---- Frame Animation (ADR-0046) -------------------------------------------
+
+use super::{
+    FRAME_ANIMATION_DURATION, FrameAnimationSpec, ease_out_cubic, frame_hz_after,
+    frame_window_budget, frame_write_axes, interpolate_frame, landing_write_axes,
+};
+use crate::{Rect, WriteAxes};
+use std::time::Duration;
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect::new(x, y, w, h)
+}
+
+/// The default spec is the ticket's 220 ms timeline inside 30–120 Hz.
+#[test]
+fn the_default_spec_is_the_documented_timeline() {
+    let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+    assert_eq!(spec.duration, FRAME_ANIMATION_DURATION);
+    assert_eq!(spec.duration, Duration::from_millis(220));
+    assert_eq!(spec.min_hz, 30);
+    assert_eq!(spec.max_hz, 120);
+    assert_eq!(spec.max_windows_per_frame, 2);
+    assert_eq!(spec.max_writes_per_frame, 2);
+    assert_eq!(spec.verify_attempts, 2);
+}
+
+/// Interpolation starts at the source frame, ends exactly at the target, and
+/// clamps outside the timeline.
+#[test]
+fn interpolation_starts_and_ends_on_the_endpoints() {
+    let from = rect(100.0, 100.0, 200.0, 150.0);
+    let to = rect(400.0, 300.0, 600.0, 450.0);
+    assert_eq!(interpolate_frame(from, to, 0.0), from);
+    assert_eq!(interpolate_frame(from, to, 1.0), to);
+    assert_eq!(interpolate_frame(from, to, -1.0), from);
+    assert_eq!(interpolate_frame(from, to, 2.0), to);
+    let half = interpolate_frame(from, to, 0.5);
+    assert_eq!(half.origin.x, 250.0);
+    assert_eq!(half.size.width, 400.0);
+}
+
+/// Easing is anchored at both ends and monotonic in between; ease-out is
+/// ahead of linear in the first half.
+#[test]
+fn easing_is_anchored_and_front_loaded() {
+    assert_eq!(ease_out_cubic(0.0), 0.0);
+    assert_eq!(ease_out_cubic(1.0), 1.0);
+    assert!(ease_out_cubic(0.5) > 0.5);
+    let mut previous = 0.0;
+    for step in 0..=10 {
+        let value = ease_out_cubic(f64::from(step) / 10.0);
+        assert!(value >= previous);
+        previous = value;
+    }
+}
+
+/// The spec's frame follows the eased timeline, and the end of the
+/// timeline is the exact target frame.
+#[test]
+fn spec_frames_advance_monotonically_and_land_on_the_target() {
+    let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let to = rect(500.0, 0.0, 100.0, 100.0);
+    let mut previous = from.origin.x;
+    for tick in 0..20 {
+        let elapsed = Duration::from_millis(tick * 12);
+        let frame = spec.frame(from, to, elapsed);
+        assert!(frame.origin.x >= previous);
+        previous = frame.origin.x;
+    }
+    assert_eq!(spec.frame(from, to, spec.duration), to);
+    assert!(spec.finished(spec.duration));
+}
+
+/// Per-frame axis classification: one moved axis writes one axis, both moved
+/// axes write the whole frame (`size → position → size`), a still frame owes
+/// no write at all.
+#[test]
+fn frame_axes_are_classified_per_axis() {
+    let from = rect(100.0, 100.0, 200.0, 150.0);
+    assert_eq!(
+        frame_write_axes(from, rect(140.0, 100.0, 200.0, 150.0)),
+        Some(WriteAxes::PositionOnly)
+    );
+    assert_eq!(
+        frame_write_axes(from, rect(100.0, 100.0, 260.0, 150.0)),
+        Some(WriteAxes::SizeOnly)
+    );
+    assert_eq!(
+        frame_write_axes(from, rect(140.0, 130.0, 260.0, 180.0)),
+        Some(WriteAxes::Full)
+    );
+    assert_eq!(frame_write_axes(from, from), None);
+    // Within tolerance is not a change.
+    assert_eq!(
+        frame_write_axes(from, rect(100.5, 100.5, 200.5, 150.5)),
+        None
+    );
+}
+
+/// The ladder drops a rung after consecutive over-budget frames and climbs
+/// one after consecutive headroom frames, never past its floor or ceiling.
+#[test]
+fn frame_rate_drops_on_slow_frames_and_climbs_on_fast_ones() {
+    let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+    assert_eq!(frame_hz_after(&spec, 60, 0, 0, 120), 60);
+    assert_eq!(frame_hz_after(&spec, 60, 2, 0, 120), 30);
+    assert_eq!(frame_hz_after(&spec, 30, 5, 0, 120), 30);
+    assert_eq!(frame_hz_after(&spec, 60, 0, 4, 120), 90);
+    assert_eq!(frame_hz_after(&spec, 90, 0, 4, 120), 120);
+    assert_eq!(frame_hz_after(&spec, 120, 0, 9, 120), 120);
+    // The ceiling is the caller's (the loop / display refresh), not the spec's.
+    assert_eq!(frame_hz_after(&spec, 60, 0, 4, 60), 60);
+    assert_eq!(frame_hz_after(&spec, 90, 0, 4, 60), 60);
+    assert_eq!(frame_hz_after(&spec, 30, 0, 4, 120), 60);
+}
+
+/// A frame that overran its interval leaves room for one window; a cheap
+/// frame writes the whole budget.
+#[test]
+fn frame_budget_staggers_when_the_previous_frame_overran() {
+    let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+    let interval = spec.interval(60);
+    assert_eq!(frame_window_budget(&spec, None, 60), 2);
+    assert_eq!(frame_window_budget(&spec, Some(interval / 2), 60), 2);
+    assert_eq!(frame_window_budget(&spec, Some(interval * 2), 60), 1);
+}
+
+/// The landing write is strict, not tolerance-based: the frame the user sees
+/// ends exactly on the target.
+#[test]
+fn the_landing_write_is_pixel_exact() {
+    let from = rect(100.0, 100.0, 200.0, 150.0);
+    let target = rect(400.0, 300.0, 600.0, 450.0);
+    // A frame that is inside the mid-flight tolerances still lands exactly.
+    let almost = rect(399.5, 300.0, 600.0, 450.0);
+    assert_eq!(
+        landing_write_axes(almost, target),
+        Some(WriteAxes::PositionOnly)
+    );
+    assert_eq!(landing_write_axes(from, target), Some(WriteAxes::Full));
+    assert_eq!(landing_write_axes(target, target), None);
+}

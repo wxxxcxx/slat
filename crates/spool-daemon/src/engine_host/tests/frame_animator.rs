@@ -1,0 +1,444 @@
+//! Frame Animation (ADR-0046, ticket 02): the engine-driven per-frame layout
+//! transition.
+//!
+//! - a 220 ms timeline writes interpolated frames on the engine loop and
+//!   lands exactly on the target;
+//! - each frame writes only the axes that changed;
+//! - one frame writes at most two windows (the measured exchange cost);
+//! - the end check reads back, rewrites a miss within the bound, then reports
+//!   once and stops;
+//! - an interruption class drops the timeline;
+//! - either switch off starts no timeline at all.
+
+use super::*;
+use spool_domain::{
+    FrameAnimationSpec, FrameTransition, LayoutPassReport, LayoutWindowReason, LayoutWindowStatus,
+    TransitionKind, WriteAxes,
+};
+use std::time::{Duration, Instant};
+
+type Host = EngineHost<TestDesktop, TestWriter, TestDiagnostics>;
+
+fn frame_config() -> LayoutConfig {
+    LayoutConfig {
+        layout_transition_animation: true,
+        layout_transition_duration_ms: 300,
+        window_frame_animation: true,
+        ..LayoutConfig::default()
+    }
+}
+
+fn animated_host() -> (Host, Rc<RefCell<TestWorld>>) {
+    let (mut host, world, _) = host_with_state_and_config(
+        frame_config(),
+        Box::new(TestStandIns::default()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    (host, world)
+}
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect::new(x, y, w, h)
+}
+
+/// A one-window report whose animated write covers `from → to`.
+fn animated_report(window_id: WindowId, from: Rect, to: Rect) -> LayoutPassReport {
+    LayoutPassReport {
+        window_results: vec![spool_domain::LayoutWindowReport {
+            window_id,
+            transition: FrameTransition {
+                from: Some(from),
+                to,
+                kind: TransitionKind::Animated,
+            },
+            status: LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged),
+        }],
+        ..LayoutPassReport::default()
+    }
+}
+
+#[allow(dead_code)]
+fn instant_report(window_id: WindowId, from: Rect, to: Rect) -> LayoutPassReport {
+    LayoutPassReport {
+        window_results: vec![spool_domain::LayoutWindowReport {
+            window_id,
+            transition: FrameTransition {
+                from: Some(from),
+                to,
+                kind: TransitionKind::Instant,
+            },
+            status: LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged),
+        }],
+        ..LayoutPassReport::default()
+    }
+}
+
+fn writes_to(world: &Rc<RefCell<TestWorld>>, window_id: WindowId) -> usize {
+    world
+        .borrow()
+        .write_axes
+        .iter()
+        .filter(|(id, _)| *id == window_id)
+        .count()
+}
+
+fn axes_to(world: &Rc<RefCell<TestWorld>>, window_id: WindowId) -> Vec<WriteAxes> {
+    world
+        .borrow()
+        .write_axes
+        .iter()
+        .filter(|(id, _)| *id == window_id)
+        .map(|(_, axes)| *axes)
+        .collect()
+}
+
+/// One 220 ms timeline: many frames, each one moving toward the target, and a
+/// final frame that equals the target exactly. The pass itself writes nothing
+/// for the window (the frames are the engine loop's job).
+#[test]
+fn a_layout_transition_writes_frames_and_lands_on_the_target() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let to = rect(400.0, 300.0, 600.0, 450.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    world.borrow_mut().write_axes.clear();
+
+    host.register_frame_animations(
+        &animated_report(id, from, to),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    assert!(
+        host.frame_animator.owns(id),
+        "the animated write starts a timeline"
+    );
+    assert!(
+        world.borrow().write_axes.is_empty(),
+        "the pass itself writes no frame: the engine loop does"
+    );
+
+    let mut previous = from;
+    for step in 0..=22 {
+        host.advance_frame_animations(now + Duration::from_millis(step * 10));
+        if let Some(frame) = world.borrow().frames.get(&id).copied() {
+            if step > 0 {
+                assert!(
+                    frame.origin.x >= previous.origin.x,
+                    "frames advance monotonically: {previous:?} -> {frame:?}"
+                );
+            }
+            previous = frame;
+        }
+    }
+    assert!(
+        !host.frame_animator.owns(id),
+        "the timeline ends at its duration"
+    );
+    assert_eq!(
+        world.borrow().frames.get(&id).copied(),
+        Some(to),
+        "the final frame is the exact target"
+    );
+    assert!(
+        writes_to(&world, id) > 2,
+        "a 220 ms transition writes more than one frame"
+    );
+}
+
+/// A position-only transition writes the position axis alone, never the size
+/// protocol.
+#[test]
+fn an_axis_that_does_not_change_is_never_written() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let to = rect(400.0, 0.0, 100.0, 100.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    world.borrow_mut().write_axes.clear();
+
+    host.register_frame_animations(
+        &animated_report(id, from, to),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    for step in 0..=22 {
+        host.advance_frame_animations(now + Duration::from_millis(step * 10));
+    }
+    assert!(
+        axes_to(&world, id)
+            .iter()
+            .all(|axes| *axes == WriteAxes::PositionOnly),
+        "a move never resizes: {:?}",
+        axes_to(&world, id)
+    );
+    assert_eq!(world.borrow().frames.get(&id).copied(), Some(to));
+}
+
+/// The budget writes at most two windows per frame; the third waits for the
+/// next frame instead of stacking onto this one.
+#[test]
+fn the_per_frame_budget_limits_two_windows() {
+    let (mut host, world) = animated_host();
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    let ids = [WindowId(1), WindowId(2), WindowId(3)];
+    for (index, id) in ids.iter().enumerate() {
+        let y = index as f64 * 10.0;
+        let from = rect(0.0, y, 100.0, 100.0);
+        world.borrow_mut().frames.insert(*id, from);
+    }
+    let reports: Vec<LayoutPassReport> = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            animated_report(
+                *id,
+                rect(0.0, index as f64 * 10.0, 100.0, 100.0),
+                rect(400.0, index as f64 * 10.0, 100.0, 100.0),
+            )
+        })
+        .collect();
+    for report in &reports {
+        host.register_frame_animations(report, space, false, &BTreeSet::new(), now);
+    }
+    world.borrow_mut().write_axes.clear();
+
+    // One step past the start: the first frame at `t = 0` has nothing to
+    // move, so it owes no write at all.
+    host.advance_frame_animations(now + Duration::from_millis(5));
+    let first_frame = world.borrow().write_axes.len();
+    assert_eq!(first_frame, 2, "one frame spends the two-window budget");
+    // The next frame continues where the budget stopped: the third window
+    // is written instead of starving behind the first two.
+    host.advance_frame_animations(now + Duration::from_millis(50));
+    assert!(
+        writes_to(&world, WindowId(3)) > 0,
+        "the third window is written on the next frame"
+    );
+}
+
+/// The end check reads the WindowServer frame back: a window that stops short
+/// is rewritten within the bound and then reported once and stopped.
+#[test]
+fn the_end_check_rewrites_a_miss_within_the_bound_then_stops() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let to = rect(400.0, 0.0, 100.0, 100.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    world.borrow_mut().write_axes.clear();
+    // Every write claims success but the compositor keeps reporting the start
+    // frame, the way a clamped or refusing application behaves.
+    world.borrow_mut().window_server_frames.insert(id, from);
+
+    host.register_frame_animations(
+        &animated_report(id, from, to),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    for step in 0..=22 {
+        host.advance_frame_animations(now + Duration::from_millis(step * 10));
+    }
+    assert!(
+        host.frame_animator.owns(id),
+        "one repair attempt stays pending"
+    );
+    host.advance_frame_animations(now + Duration::from_millis(400));
+    assert!(
+        host.frame_animator.owns(id),
+        "the second repair attempt stays pending"
+    );
+    host.advance_frame_animations(now + Duration::from_millis(420));
+    assert!(
+        !host.frame_animator.owns(id),
+        "the bound ends the timeline instead of looping"
+    );
+    let diagnostics = host.desktop_diagnostics.0.borrow().clone();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|event| event.message == "frame animation end check failed"),
+        "the failed end check is visible"
+    );
+    let total = writes_to(&world, id);
+    assert!(
+        total < 40,
+        "the repair is bounded, not a loop: {total} writes"
+    );
+}
+
+/// A layout pass that runs while a timeline is in flight leaves the window
+/// alone: its intermediate frame is not a mismatch and not a target.
+#[test]
+fn a_settled_pass_leaves_an_in_flight_window_alone() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let display = host.target_display().expect("a target display");
+    let screen = display.visible_frame;
+    let from = rect(screen.origin.x, screen.origin.y, 200.0, 150.0);
+    let to = rect(screen.origin.x, screen.origin.y, 400.0, 300.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    host.register_frame_animations(
+        &animated_report(id, from, to),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    world.borrow_mut().write_axes.clear();
+
+    let report = run_settled_pass_on_engine(&mut host, None, screen);
+    assert!(
+        report
+            .window_results
+            .iter()
+            .all(|result| result.window_id != id
+                || result.transition.kind == TransitionKind::Instant),
+        "the guarded window is not handed a new transition"
+    );
+    assert!(
+        writes_to(&world, id) == 0,
+        "no settled write fights the timeline"
+    );
+}
+
+/// Tiling off is an interruption class: the timeline stops without writing.
+#[test]
+fn an_interruption_stops_the_timeline() {
+    let (mut host, world) = animated_host();
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    host.register_frame_animations(
+        &animated_report(id, from, rect(400.0, 0.0, 100.0, 100.0)),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    world.borrow_mut().write_axes.clear();
+
+    host.desktop_io_enabled = false;
+    host.advance_frame_animations(now + Duration::from_millis(20));
+    assert!(
+        host.frame_animator.is_empty(),
+        "the interruption drops the timeline"
+    );
+    assert_eq!(
+        world.borrow().write_axes.len(),
+        0,
+        "a stopped timeline writes no frame"
+    );
+}
+
+/// Either switch off starts no timeline at all: the pass writes instant.
+#[test]
+fn both_switches_off_mean_zero_frame_writes() {
+    for config in [
+        LayoutConfig {
+            window_frame_animation: false,
+            ..frame_config()
+        },
+        LayoutConfig {
+            layout_transition_animation: false,
+            ..frame_config()
+        },
+    ] {
+        let (mut host, world, _) = host_with_state_and_config(
+            config,
+            Box::new(TestStandIns::default()),
+            Box::new(TestInteraction),
+            Box::new(FakeStageManager::default()),
+        );
+        host.start();
+        let _ = host.scheduler.take_for_tick();
+        let display = host.target_display().expect("a target display");
+        let screen = display.visible_frame;
+        for window_id in [WindowId(1), WindowId(2)] {
+            world.borrow_mut().frames.insert(
+                window_id,
+                rect(screen.origin.x + 10.0, screen.origin.y + 10.0, 300.0, 200.0),
+            );
+        }
+        world.borrow_mut().write_axes.clear();
+        world.borrow_mut().events.borrow_mut().clear();
+        host.apply_layout_for(&display, spool_domain::PassOrigin::Command);
+        assert!(
+            host.frame_animator.is_empty(),
+            "no timeline starts with the animation switched off"
+        );
+        assert!(
+            !world
+                .borrow()
+                .events
+                .borrow()
+                .iter()
+                .any(|event| event.starts_with("animated-write:")),
+            "no animated write reaches the window"
+        );
+    }
+}
+
+/// An animated pass hands the window to the timeline instead of writing the
+/// target: the pass reports the window written, the writer records nothing.
+#[test]
+fn an_animated_pass_defers_the_write_to_the_timeline() {
+    let (mut host, world) = animated_host();
+    let display = host.target_display().expect("a target display");
+    let screen = display.visible_frame;
+    for window_id in [WindowId(1), WindowId(2)] {
+        world.borrow_mut().frames.insert(
+            window_id,
+            rect(screen.origin.x + 10.0, screen.origin.y + 10.0, 300.0, 200.0),
+        );
+    }
+    world.borrow_mut().write_axes.clear();
+    world.borrow_mut().events.borrow_mut().clear();
+    host.apply_layout_for(&display, spool_domain::PassOrigin::Command);
+    let animated = world
+        .borrow()
+        .events
+        .borrow()
+        .iter()
+        .filter(|event| event.starts_with("animated-write:"))
+        .count();
+    assert_eq!(animated, 0, "the pass never writes the animated target");
+    assert!(
+        !host.frame_animator.is_empty(),
+        "the pass registers a timeline instead"
+    );
+}
+
+/// The timeline the engine runs is the domain's 220 ms spec; the engine loop's
+/// own rate is its frame-rate ceiling.
+#[test]
+fn the_engine_runs_the_domain_frame_spec() {
+    let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+    assert_eq!(spec.duration, Duration::from_millis(220));
+    let (host, _) = animated_host();
+    assert_eq!(
+        host.spaces.config().loop_hz,
+        60,
+        "the loop rate caps the frame rate"
+    );
+}

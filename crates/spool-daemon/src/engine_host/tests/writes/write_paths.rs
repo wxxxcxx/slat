@@ -124,16 +124,16 @@ fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass()
     // The next tick: the survivor animates into the freed space.
     host.on_tick();
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
     assert_eq!(
-        places.len(),
+        host.frame_animator.animated_windows().len(),
         1,
-        "the deferred WindowGone pass refills by direct write: {writes:?}"
+        "the deferred WindowGone pass starts one timeline: {writes:?}"
     );
-    assert_eq!(places[0].window_id, WindowId(2));
+    assert_eq!(
+        host.frame_animator.animated_windows(),
+        BTreeSet::from([WindowId(2)]),
+        "the survivor is the one window in flight"
+    );
     assert!(
         writes.iter().all(|write| !write.kind.is_park()),
         "the refill is the direct-write path: nothing parks"
@@ -184,14 +184,10 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
     // The pass animated: the survivor refilled through the direct-write
     // path — one animation-intent write, no stand-in, nothing parks.
     let writes = writer.writes().borrow().clone();
-    let places: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
     assert_eq!(
-        places.len(),
+        host.frame_animator.animated_windows().len(),
         1,
-        "the WindowGone pass refills the survivor by direct write: {writes:?}"
+        "the WindowGone pass starts the survivor's timeline: {writes:?}"
     );
     assert!(
         writes.iter().all(|write| !write.kind.is_park()),
@@ -211,10 +207,29 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
     let writes_before = writer.writes().borrow().len();
     host.on_tick();
     let writes = writer.writes().borrow().clone();
+    // The tick advances the in-flight timeline (its frames land with animation
+    // intent); it must not issue a second *layout pass* write.
+    let instant_writes = writes[writes_before..]
+        .iter()
+        .filter(|write| {
+            matches!(
+                &write.kind,
+                spool_testkit::ScriptedWriteKind::Layout(intent)
+                    if matches!(
+                        intent.kind,
+                        spool_domain::WriteKind::Place {
+                            transition: spool_domain::TransitionKind::Instant,
+                            ..
+                        }
+                    )
+            )
+        })
+        .count();
     assert_eq!(
-        writes.len(),
-        writes_before,
-        "the next tick issues no second write: {writes:?}"
+        instant_writes,
+        0,
+        "the next tick issues no second layout write: {:?}",
+        &writes[writes_before..]
     );
 }
 
@@ -506,7 +521,7 @@ fn a_tween_echo_absorbs_a_mid_flight_frame_and_expires_into_a_real_change() {
 /// armed for every written survivor. A mid-flight compositor frame is
 /// absorbed; at expiry the fact is judged again.
 #[test]
-fn a_window_gone_pass_direct_writes_the_survivors_and_arms_the_tween_exemption() {
+fn a_window_gone_pass_starts_survivor_animations_and_arms_the_guard() {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
@@ -536,18 +551,10 @@ fn a_window_gone_pass_direct_writes_the_survivors_and_arms_the_tween_exemption()
         .mark_dirty(spool_domain::DirtyReason::WindowVanished);
     host.on_tick();
 
-    let mut geometry_writes = writer
-        .writes()
-        .borrow()
-        .iter()
-        .filter(|write| write.kind.is_layout_write())
-        .map(|write| write.window_id)
-        .collect::<Vec<_>>();
-    geometry_writes.sort();
     assert_eq!(
-        geometry_writes,
-        vec![WindowId(3)],
-        "the surviving tail window refills through one ordinary write"
+        host.frame_animator.animated_windows(),
+        BTreeSet::from([WindowId(3)]),
+        "the surviving tail window animates into the freed space"
     );
     assert!(
         writer
@@ -604,7 +611,7 @@ fn a_window_gone_pass_direct_writes_the_survivors_and_arms_the_tween_exemption()
 /// (ADR-0042's strategy selection): the writes arm the landing burst, not
 /// the tween exemption.
 #[test]
-fn the_instant_configuration_arms_the_burst_not_the_tween_exemption() {
+fn the_instant_configuration_arms_the_burst_not_the_animation_guard() {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();

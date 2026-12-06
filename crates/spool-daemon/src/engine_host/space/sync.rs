@@ -219,7 +219,7 @@ where
             self.interrupt_transitions_outside_visible_spaces(&visible_space_ids);
             // The same Visible-set rule for the staged size legs of animated
             // both-axes writes (Item #145 ticket 2).
-            self.retain_staged_animated_in_visible_spaces(&visible_space_ids);
+            self.retain_frame_animations_in_visible_spaces(&visible_space_ids);
         }
         let mut complete = true;
         for (space, display) in &visible {

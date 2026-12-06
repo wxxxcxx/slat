@@ -44,9 +44,24 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
         .collect();
     assert_eq!(
         places.len(),
-        2,
-        "each changed window direct-writes once: {writes:?}"
+        0,
+        "the pass defers the animated targets to the timeline: {writes:?}"
     );
+    assert_eq!(
+        host.frame_animator.animated_windows().len(),
+        2,
+        "both changed windows run the frame timeline"
+    );
+    settle_frame_animations(&mut host);
+    let landed_writes = writer.writes().borrow().clone();
+    for window_id in [WindowId(1), WindowId(2)] {
+        assert!(
+            landed_writes
+                .iter()
+                .any(|write| write.window_id == window_id && write.kind.is_place()),
+            "the timeline writes the swapped window {window_id:?}"
+        );
+    }
     assert!(
         writes.iter().all(|write| !write.kind.is_park()),
         "no park legs on the direct-write path: {writes:?}"
@@ -78,15 +93,18 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
         }
     }
 
+    settle_frame_animations(&mut host);
+    let landed_writes = writer.writes().borrow().clone();
     for (window_id, target) in &targets {
-        let place = places
+        let place = landed_writes
             .iter()
-            .find(|write| write.window_id == *window_id)
-            .expect("each changed window wrote once");
+            .rev()
+            .find(|write| write.window_id == *window_id && write.kind.is_place())
+            .expect("the timeline wrote the changed window");
         assert_eq!(
             place.frame,
             Some(*target),
-            "the direct write carries the post-swap container frame"
+            "the timeline carries the post-swap container frame"
         );
         let live = desktop_state
             .borrow()
@@ -201,8 +219,9 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
             outcome: ContainerSwapOutcome::Swapped { .. }
         }
     ));
-    // The completion callbacks fire between loop boundaries; the engine loop
-    // emits the landings serially, one window per call (ADR-0044 §3).
+    // The timeline writes the swapped frames; then the stand-in landings
+    // fire between loop boundaries, one window per call (ADR-0044 §3).
+    settle_frame_animations(&mut host);
     standins.complete(&[WindowId(1), WindowId(2)]);
     host.drain_transition_completions();
     host.drain_transition_completions();

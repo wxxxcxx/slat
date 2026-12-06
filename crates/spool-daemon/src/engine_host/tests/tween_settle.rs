@@ -1,6 +1,6 @@
 //! The tween settle check (Item #145 ticket 3, ADR-0044 Amendment 6):
 //!
-//! - an expired tween exemption marks one background reconcile and is cleared;
+//! - an expired animation guard marks one background reconcile and is cleared;
 //! - a WindowServer frame that agrees with the target writes nothing;
 //! - a frame that missed one axis rewrites that axis alone, still instantly;
 //! - a frame that is unreadable is a missing fact: no write, no clamp streak;
@@ -25,13 +25,13 @@ fn settled_host() -> (Host, Rc<RefCell<TestWorld>>, TestDiagnostics) {
     (host, world, diagnostics)
 }
 
-/// Arm the tween exemption for the fixture window with a deadline that has
+/// Arm the animation guard for the fixture window with a deadline that has
 /// already passed, so the next tick's scan takes it.
 fn arm_expired_exemption(host: &mut Host) {
     host.spaces
         .current_layout_memory_mut()
         .expect("the fixture Space has layout memory")
-        .arm_tween_exemption(TWEENED, Instant::now());
+        .arm_animation_guard(TWEENED, Instant::now());
 }
 
 fn writes_of(world: &Rc<RefCell<TestWorld>>, window_id: WindowId) -> usize {
@@ -59,7 +59,7 @@ fn target_frame(world: &Rc<RefCell<TestWorld>>, window_id: WindowId) -> Rect {
 
 /// a. The expiry scan consumes the exemption and asks for one background pass.
 #[test]
-fn an_expired_tween_exemption_is_cleared_and_marks_one_settle_check() {
+fn an_expired_animation_guard_is_cleared_and_marks_one_settle_check() {
     let (mut host, world, diagnostics) = settled_host();
     arm_expired_exemption(&mut host);
     let writes_before = writes_of(&world, TWEENED);
@@ -70,7 +70,7 @@ fn an_expired_tween_exemption_is_cleared_and_marks_one_settle_check() {
         host.spaces
             .current_layout_memory_mut()
             .expect("the fixture Space has layout memory")
-            .tween_exempt_until(TWEENED)
+            .animation_guard_until(TWEENED)
             .is_none(),
         "the expiry scan removes the deadline it took"
     );

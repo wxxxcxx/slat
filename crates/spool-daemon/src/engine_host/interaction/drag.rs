@@ -91,7 +91,7 @@ where
         // animated layout write still owes any window is dropped (Item #145
         // ticket 2), and the drag's own release pass writes through or
         // re-registers.
-        self.cancel_staged_animated("slot drag started");
+        self.cancel_frame_animations("slot drag started");
         if debug {
             self.debug_pointer_stage("armed", origin, point, Some(space));
         }

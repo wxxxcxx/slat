@@ -1,4 +1,4 @@
-//! Which Maximize entry and exit writes arm the tween exemption.
+//! Which Maximize entry and exit writes arm the animation guard.
 
 use super::super::*;
 
@@ -7,7 +7,7 @@ use super::super::*;
 /// compositor-check exemption while the parked neighbours keep the instant
 /// burst (an EUI-suppressing park must not tween).
 #[test]
-fn maximize_entry_arms_the_tween_exemption_for_the_target_only() {
+fn maximize_entry_arms_the_animation_guard_for_the_target_only() {
     let (mut host, world, _) = animated_maximize_host();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -35,7 +35,7 @@ fn maximize_entry_arms_the_tween_exemption_for_the_target_only() {
         .expect("the animated maximize write armed an echo round");
     assert!(
         target_echo.exempt_tween,
-        "the maximized target keeps the tween exemption"
+        "the maximized target keeps the animation guard"
     );
     let remaining = target_echo.suppress_until.duration_since(Instant::now());
     assert!(
@@ -48,7 +48,7 @@ fn maximize_entry_arms_the_tween_exemption_for_the_target_only() {
         .expect("the parked neighbour armed its own echo round");
     assert!(
         !neighbour_echo.exempt_tween,
-        "a parked neighbour keeps the instant burst, never the tween exemption"
+        "a parked neighbour keeps the instant burst, never the animation guard"
     );
 }
 
@@ -56,7 +56,7 @@ fn maximize_entry_arms_the_tween_exemption_for_the_target_only() {
 /// return frame and arms the exemption again, so the exit's own bounds read and
 /// the next reconcile judge the settled frame rather than a mid-flight one.
 #[test]
-fn maximize_exit_arms_the_tween_exemption_for_the_restored_target() {
+fn maximize_exit_arms_the_animation_guard_for_the_restored_target() {
     let (mut host, world, _) = animated_maximize_host();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -89,7 +89,7 @@ fn maximize_exit_arms_the_tween_exemption_for_the_restored_target() {
         .expect("the animated exit write armed an echo round");
     assert!(
         target_echo.exempt_tween,
-        "the restored target keeps the tween exemption"
+        "the restored target keeps the animation guard"
     );
     let remaining = target_echo.suppress_until.duration_since(Instant::now());
     assert!(
@@ -102,7 +102,7 @@ fn maximize_exit_arms_the_tween_exemption_for_the_restored_target() {
 /// instant baseline: the target arms the landing burst, not the tween
 /// exemption, and no animated write reaches the writer.
 #[test]
-fn maximize_arms_the_burst_not_the_tween_exemption_when_animation_is_disabled() {
+fn maximize_arms_the_burst_not_the_animation_guard_when_animation_is_disabled() {
     let (mut host, world, _) = host_with_state();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));

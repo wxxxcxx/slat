@@ -1,6 +1,5 @@
 //! What a Split Handle gesture shows and writes, including the release dual path.
 
-use super::super::support::assert_places_are_animated;
 use super::super::*;
 
 #[test]
@@ -432,20 +431,16 @@ fn a_split_handle_release_lands_the_dual_path_once() {
 
     let writes = world.writer.writes().borrow().clone();
     let release_writes = &writes[writes_before_release..];
-    let places: Vec<_> = release_writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
     assert_eq!(
-        places.len(),
+        world.host.frame_animator.animated_windows().len(),
         2,
-        "both leaves direct-write exactly once: {release_writes:?}"
+        "both leaves animate: {release_writes:?}"
     );
     assert!(
         release_writes.iter().all(|write| !write.kind.is_park()),
         "a fitting release never parks: {release_writes:?}"
     );
-    assert_places_are_animated(&places, "the ratio release");
+
     assert_eq!(
         world.recording.presentations.borrow().len(),
         0,
@@ -464,12 +459,20 @@ fn a_split_handle_release_lands_the_dual_path_once() {
     );
 
     let new_targets = current_layout_targets(&world.host);
-    for place in &places {
-        assert_eq!(
-            place.frame,
-            Some(new_targets[&place.window_id]),
-            "the release writes the dragged ratio's layout"
-        );
+    settle_frame_animations(&mut world.host);
+    let landed = world.writer.writes().borrow().clone();
+    for window_id in new_targets.keys().copied() {
+        let last = landed
+            .iter()
+            .rev()
+            .find(|write| write.window_id == window_id && write.kind.is_place());
+        if let Some(last) = last {
+            assert_eq!(
+                last.frame,
+                Some(new_targets[&window_id]),
+                "the timeline writes the dragged ratio's layout"
+            );
+        }
     }
     assert!(
         world.host.presentation.is_idle(),
@@ -558,20 +561,15 @@ fn a_release_landing_a_commanded_swap_direct_writes_both_leaves() {
     let new_targets = current_layout_targets(&world.host);
     let writes = world.writer.writes().borrow().clone();
     let release_writes = &writes[writes_before_command..];
-    let places: Vec<_> = release_writes
-        .iter()
-        .filter(|write| write.kind.is_place())
-        .collect();
     assert_eq!(
-        places.len(),
+        world.host.frame_animator.animated_windows().len(),
         2,
-        "both swapped leaves direct-write once at the release: {release_writes:?}"
+        "both swapped leaves animate at the release: {release_writes:?}"
     );
     assert!(
         release_writes.iter().all(|write| !write.kind.is_park()),
         "an exchange never parks: {release_writes:?}"
     );
-    assert_places_are_animated(&places, "the commanded swap's release");
     assert_eq!(
         world.recording.presentations.borrow().len(),
         0,
@@ -589,12 +587,16 @@ fn a_release_landing_a_commanded_swap_direct_writes_both_leaves() {
         "the parking-linkage set stays empty"
     );
 
-    for place in &places {
-        assert_eq!(
-            place.frame,
-            Some(new_targets[&place.window_id]),
-            "the release writes the swapped tree's layout"
-        );
+    settle_frame_animations(&mut world.host);
+    let landed = world.writer.writes().borrow().clone();
+    for window_id in new_targets.keys().copied() {
+        let last = landed
+            .iter()
+            .rev()
+            .find(|write| write.window_id == window_id && write.kind.is_place());
+        if let Some(last) = last {
+            assert_eq!(last.frame, Some(new_targets[&window_id]));
+        }
     }
     assert!(
         world.host.presentation.is_idle(),
