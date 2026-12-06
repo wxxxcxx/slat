@@ -18,6 +18,11 @@ mod hover;
 mod interaction;
 mod layout;
 mod maximize;
+// Ticket 147/02 wires this into `EngineHost` and retires the two shallow
+// presenters under `hover/`; until then it has no production caller, so the
+// dead-code lint would flag every item it owns.
+#[allow(dead_code)]
+mod overlay_reveal;
 mod presentation;
 mod reconcile;
 mod rules;

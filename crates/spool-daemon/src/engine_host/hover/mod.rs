@@ -27,6 +27,11 @@ mod tests;
 pub(crate) use divider::SplitDividerPresenter;
 #[cfg(test)]
 use machine::{HandleRevealMachine, RevealState};
+pub(crate) use present::HandleFrameReading;
 pub(crate) use present::{HandleRead, SlotHandlePresenter};
 #[cfg(test)]
-pub(crate) use slot::{SlotHandleHover, occludes_below_normal_carrier};
+pub(crate) use slot::SlotHandleHover;
+// The occlusion rules and the reveal-region predicate are facts about the
+// carrier geometry, not about this module's presenter: `overlay_reveal`
+// (ticket 147/01) re-uses them instead of restating them.
+pub(crate) use slot::{occludes_below_normal_carrier, occludes_dragging_carrier, reveal_contains};

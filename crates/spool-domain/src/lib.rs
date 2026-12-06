@@ -134,8 +134,8 @@ pub use presentation::{
     FocusRingEasing, FocusRingPresentationSpec, InteractionPresentationSpec, PresentationBlending,
     PresentationCollectionBehavior, PresentationColor, PresentationMaterial, PresentationState,
     PresentationWindowLevel, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
-    SPLIT_DIVIDER_ENTER_DELAY, SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec,
-    SplitDividerPresentationSpec, StandInControlsPresentationSpec, StandInPresentationSpec,
+    SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec, SplitDividerPresentationSpec,
+    StandInControlsPresentationSpec, StandInPresentationSpec,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,

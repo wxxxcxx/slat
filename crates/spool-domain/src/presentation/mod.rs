@@ -21,8 +21,7 @@ pub use focus_ring::{
 };
 pub use interaction::{
     InteractionPresentationSpec, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
-    SPLIT_DIVIDER_ENTER_DELAY, SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec,
-    SplitDividerPresentationSpec,
+    SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec, SplitDividerPresentationSpec,
 };
 pub use primitives::{
     PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,

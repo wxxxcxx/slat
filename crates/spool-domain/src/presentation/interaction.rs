@@ -72,13 +72,10 @@ pub const SLOT_DRAG_HANDLE_ENTER_DELAY: std::time::Duration = std::time::Duratio
 pub const SLOT_DRAG_HANDLE_EXIT_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// How long the pointer must stay outside before the revealed Split Divider
-/// hides (`.scratch/split-divider/spec.md`). There is deliberately no enter
-/// delay counterpart: a pointer inside an un-occluded hot-zone pixel shows the
-/// divider on that same event, so the control feels immediate while the hide
-/// still trails it instead of flickering on an edge crossing.
-pub const SPLIT_DIVIDER_ENTER_DELAY: std::time::Duration = std::time::Duration::from_millis(0);
-
-/// See [`SPLIT_DIVIDER_ENTER_DELAY`].
+/// hides (`.scratch/split-divider/spec.md`). The enter is immediate — a
+/// pointer inside an un-occluded hot-zone pixel shows the divider on that same
+/// event — so the control feels immediate while the hide still trails it
+/// instead of flickering on an edge crossing.
 pub const SPLIT_DIVIDER_EXIT_DELAY: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// The Split Divider's look and reveal proportions
