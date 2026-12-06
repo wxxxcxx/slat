@@ -27,6 +27,17 @@ Every `action` and `daemon` command goes through the one shell `rpc_helpers::cal
 ❌ Could not reach the Spool daemon at <socket>. Start it with `spool run`.
 ```
 
+Help and version never open the socket:
+
+```text
+spool --help | -h | help
+  -> clap DisplayHelp: the top-level help on stdout, exit 0
+spool action space move next --follow --help
+  -> the deepest parsed layer prints its own help on stdout, exit 0
+spool --version | -v | version
+  -> the single version line on stdout, exit 0
+```
+
 The socket is `SPOOL_SOCKET_PATH` when set and `/tmp/spool.sock` otherwise. `rescue` is the one dual-mode exception: it treats only an unreachable daemon as a reason to fall back to a local standalone rescue (see [Rescue command](#rescue-command)); `Timeout`, `Protocol` and `PermissionDenied` still exit `1` without falling back.
 
 ## Engine Loop input path
@@ -205,8 +216,7 @@ spool action rules undo <window-id>
 display without changing Space membership: when the daemon is running (including
 while paused) it asks the daemon so Spool-parked windows stay skipped; when no
 daemon is listening (or with `--standalone`) it runs a local standalone rescue
-across all Spaces. It still must not be described as returning a window a rule
-moved to another Space — use `spool action rules undo` for that. Undo depends on live
+across all Spaces. Undo depends on live
 window/Space facts, not on the session Decision ledger, so it still works after
 a daemon restart. The terminal `undone` Decision keeps a still-matching rule
 from moving the window straight back for the rest of the session (ADR-0032:
@@ -267,7 +277,7 @@ spool action rpc <method> [key:value ...]
   -> pairs are split on the first `:` and sent as the RPC params map
   -> one RPCRequest on the local socket, response envelope printed as JSON
   -> an unreachable daemon exits 1 with the shared diagnostic
-  -> a refused call prints `❌ RPC call failed` and exits 1
+  -> a refused call (success: false) still prints the envelope and exits 0; read `success` in the JSON
 ```
 
 This is the documented escape hatch for a method that has no typed CLI command yet. It uses the same `call_daemon` shell, so its unreachable-daemon behaviour and diagnostic match every other `action` command.

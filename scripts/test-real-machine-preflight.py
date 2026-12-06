@@ -211,12 +211,12 @@ def test_run_space_preflight_records_but_never_switches() -> None:
         calls.append(list(arguments))
         return {"event": event_name, "status": "PASS", "state": FULLSCREEN_STATE}
 
-    original = MODULE.__dict__["probe_space_event"]
-    MODULE.__dict__["probe_space_event"] = fake_probe
+    original = MODULE.probe_space_event
+    MODULE.probe_space_event = fake_probe
     try:
         record = MODULE.run_space_preflight()
     finally:
-        MODULE.__dict__["probe_space_event"] = original
+        MODULE.probe_space_event = original
     assert calls == [["--space-state"]], calls
     assert record["status"] == "PASS"
     assert record["switched"] is False
@@ -239,12 +239,12 @@ def test_run_space_preflight_blocks_an_unreadable_topology() -> None:
             "reason": "display enumeration: unavailable",
         }
 
-    original = MODULE.__dict__["probe_space_event"]
-    MODULE.__dict__["probe_space_event"] = fake_probe
+    original = MODULE.probe_space_event
+    MODULE.probe_space_event = fake_probe
     try:
         record = MODULE.run_space_preflight()
     finally:
-        MODULE.__dict__["probe_space_event"] = original
+        MODULE.probe_space_event = original
     assert record["status"] == "BLOCKED"
     assert "display enumeration" in record["reason"]
     assert record["startSpace"] is None

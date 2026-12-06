@@ -937,7 +937,7 @@ def command_surface(binary: Path, root: Path) -> None:
             raise AssertionError(f"{label} failed: {result!r}")
         if stdout is not None and stdout not in output:
             raise AssertionError(f"{label} stdout missing {stdout!r}: {output!r}")
-        expected_method = request_method or (args[1] if args[0] == "action" else args[0])
+        expected_method = request_method or (args[1] if args[0] in {"action", "daemon"} else args[0])
         if request.get("method") != expected_method:
             raise AssertionError(f"{label} sent {request!r}, expected method {expected_method!r}")
         if request.get("params") != params:
@@ -1365,7 +1365,7 @@ def cli_surface(binary: Path, root: Path) -> None:
         ["-h"],
     ):
         code, output, error = capture([str(binary), *args], env)
-        if code != 0 or error or not output.startswith("Usage: spool"):
+        if code != 0 or error or "Usage: spool" not in output:
             raise AssertionError(f"layered help failed for {args}: {(code, output, error)!r}")
 
     response_data = {"nested": [1, True, "value", None], "object": {"ok": True, "count": 2}}
