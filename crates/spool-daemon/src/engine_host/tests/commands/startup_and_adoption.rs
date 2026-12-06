@@ -209,7 +209,7 @@ fn scripted_desktop_focus_falls_back_to_successor_then_predecessor() {
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
     desktop.state().borrow_mut().windows[1].is_hidden = true;
     desktop.state().borrow_mut().windows[1].window.is_on_screen = false;
 
@@ -223,7 +223,7 @@ fn scripted_desktop_focus_falls_back_to_successor_then_predecessor() {
         payload_window_ids(&host, "1"),
         vec![WindowId(1), WindowId(2), WindowId(3)]
     );
-    host.spaces.set_focused_window(Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
     desktop.state().borrow_mut().windows[2].is_hidden = true;
     desktop.state().borrow_mut().windows[2].window.is_on_screen = false;
 

@@ -188,7 +188,7 @@ fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves
     );
     let chain_before = current_view(&host.spaces).window_chain().clone();
     let profile_before = current_view(&host.spaces).slot_profile().clone();
-    let focus_before = host.spaces.focus_owner();
+    let focus_before = host.focus_owner();
     writer.writes().borrow_mut().clear();
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
@@ -196,7 +196,7 @@ fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves
     assert!(writer.writes().borrow().is_empty());
     assert_eq!(current_view(&host.spaces).window_chain(), &chain_before);
     assert_eq!(current_view(&host.spaces).slot_profile(), &profile_before);
-    assert_eq!(host.spaces.focus_owner(), focus_before);
+    assert_eq!(host.focus_owner(), focus_before);
 }
 
 #[test]

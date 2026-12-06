@@ -105,12 +105,10 @@ where
                 }
             }
         }
-        if activation_window.is_some() {
-            self.focus_guard.suppressed_system_focus = None;
-        } else {
-            if let Err(outcome) = self.warp_pointer_to_display_center(&target_display) {
-                return outcome;
-            }
+        if activation_window.is_none()
+            && let Err(outcome) = self.warp_pointer_to_display_center(&target_display)
+        {
+            return outcome;
         }
 
         self.spaces.ensure_space(target_space);
@@ -124,9 +122,9 @@ where
             .cloned()
             .collect::<Vec<_>>();
         self.adopt_focus_display_candidates(target_space, &target_display, &live_candidates);
-        if let Some(window_id) = activation_window {
-            self.focus_window_in_current_space(window_id);
-        }
+        // `activation_window` was just activated, so the caller's own target
+        // is what this step presents; the engine records no focus and the
+        // `FocusChanged` the activation produces carries the fact later.
         self.focus_guard.focus_display_id = Some(target_display.id.clone());
         self.apply_layout_for(&target_display, spool_domain::PassOrigin::Background);
         self.refresh_visible_split_handles();
@@ -160,8 +158,10 @@ where
             self.report_error("pointer move refused", error.to_string());
             return Err(DisplayFocusOutcome::Failed);
         }
-        self.focus_guard.suppressed_system_focus =
-            previous_system_focus.map(|window_id| (window_id, center));
+        // The pointer move is the whole gesture. `previous_system_focus` was
+        // read only to report an unreadable fact; the engine keeps no record of
+        // it, so nothing is suppressed.
+        let _ = previous_system_focus;
         Ok(())
     }
 
@@ -179,7 +179,7 @@ where
         &self,
         displays: &[DisplayInfo],
     ) -> Option<DisplayInfo> {
-        let focused_spaces = match self.spaces.focus_owner() {
+        let focused_spaces = match self.focus_owner() {
             FocusOwner::Floating(window_id) => {
                 self.desktop.spaces_of_window(window_id).ok().flatten()
             }
@@ -214,9 +214,13 @@ where
                 .collect::<Vec<_>>(),
             space,
         );
-        let reconciled =
-            self.facts
-                .reconcile_live_windows(&mut self.spaces, candidates, display.visible_frame);
+        let focus = self.focus_owner();
+        let reconciled = self.facts.reconcile_live_windows(
+            &mut self.spaces,
+            candidates,
+            display.visible_frame,
+            focus,
+        );
         self.activate_restored_windows(reconciled);
     }
 

@@ -30,7 +30,7 @@ fn membership_change_with_unreadable_focus_keeps_the_owner_and_schedules_one_ret
     host.sync_visible_spaces(true);
 
     assert_eq!(
-        host.spaces.focus_owner(),
+        host.focus_owner(),
         FocusOwner::Tiling(WindowId(3)),
         "an unreadable fact is not evidence that focus moved, so the owner is retained"
     );
@@ -57,7 +57,9 @@ fn membership_change_with_unreadable_focus_keeps_the_owner_and_schedules_one_ret
 fn system_activation_adopts_background_focus_while_snapshot_is_pending() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
@@ -88,7 +90,9 @@ fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(2));
     world.borrow_mut().backdrop.clear();
@@ -117,7 +121,9 @@ fn a_live_focus_adoption_is_not_undone_by_a_stale_background_fact() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().latest_focused = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(2));
@@ -145,7 +151,9 @@ fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().fail_focused_now = true;
     world.borrow_mut().focused_window = Some(WindowId(2));
 
@@ -170,7 +178,9 @@ fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
 fn system_activation_without_a_background_focus_fact_keeps_the_previous_owner() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
 

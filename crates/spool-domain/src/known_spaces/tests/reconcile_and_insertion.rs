@@ -243,7 +243,7 @@ fn a_slot_leaf_id_repeats_across_spaces_so_the_container_window_names_its_space(
     let focus = FocusOwner::None;
     spaces.reconcile_live_windows(&[live(1, true)], Rect::default(), focus);
     spaces.ensure_space(SpaceId(3987));
-    assert!(spaces.insert_into_space(SpaceId(3987), WindowId(2), Rect::default(), focus));
+    assert!(spaces.insert_into_space(SpaceId(3987), WindowId(2), Rect::default()));
 
     let low = spaces
         .tree_for_space(SpaceId(1))
@@ -273,7 +273,7 @@ fn a_container_moves_between_space_one_and_a_high_space_in_both_directions() {
     let focus = FocusOwner::None;
     spaces.reconcile_live_windows(&[live(1, true)], Rect::default(), focus);
     spaces.ensure_space(SpaceId(3987));
-    assert!(spaces.insert_into_space(SpaceId(3987), WindowId(2), Rect::default(), focus));
+    assert!(spaces.insert_into_space(SpaceId(3987), WindowId(2), Rect::default()));
     let frame = Rect::default();
 
     let (source, container) = spaces.window_container_id(WindowId(2)).unwrap();

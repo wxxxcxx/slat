@@ -20,17 +20,14 @@
 use super::*;
 use spool_domain::FocusRingPresentationSpec;
 
-/// The daemon's focus-ring state: the resolved spec and the last focus event.
+/// The daemon's focus-ring state: the resolved spec and the Space the engine
+/// last presented.
+///
+/// The focus trace itself lives in [`super::FocusGuard`], because it is the
+/// daemon's durable focus fact and not a ring detail. The ring only judges an
+/// event against the one before it.
 pub(in crate::engine_host) struct FocusRingEdge {
     spec: Option<FocusRingPresentationSpec>,
-    /// The last focus event the system reported. `None` means no event has
-    /// arrived yet; `Some(None)` is the "no window owns focus" event.
-    ///
-    /// Kept as an event log rather than as "the last ring I played": the ring
-    /// judgement compares the *event*, so an unmanaged window that received
-    /// focus still counts as the previous event and the same window returning
-    /// to focus later plays again.
-    last_event: Option<Option<WindowId>>,
     /// The Space the engine last presented. `None` means it never presented
     /// one; a change is the Space switch landing that owes one replay against
     /// live focus.
@@ -41,7 +38,6 @@ impl FocusRingEdge {
     pub(in crate::engine_host) fn new(spec: Option<FocusRingPresentationSpec>) -> Self {
         Self {
             spec,
-            last_event: None,
             last_space: None,
         }
     }
@@ -57,10 +53,10 @@ impl FocusRingEdge {
     /// window still becomes the previous event, so a later focus *back* onto a
     /// managed window plays even though the unmanaged window drew nothing.
     pub(in crate::engine_host) fn observe_event(
-        &mut self,
+        &self,
+        previous: Option<Option<WindowId>>,
         focused: Option<WindowId>,
     ) -> Option<WindowId> {
-        let previous = self.last_event.replace(focused);
         let window = focused?;
         if previous == Some(focused) {
             return None;
@@ -87,7 +83,8 @@ where
     /// Judge one system focus event and, if it names a managed window with
     /// live geometry, play one ring for it.
     pub(in crate::engine_host) fn on_focus_changed(&mut self, focused: Option<WindowId>) {
-        let Some(window) = self.focus_ring.observe_event(focused) else {
+        let previous = self.focus_guard.note_focus_event(focused);
+        let Some(window) = self.focus_ring.observe_event(previous, focused) else {
             return;
         };
         self.play_focus_ring_for(window);
@@ -105,12 +102,21 @@ where
         if !self.focus_ring.observe_space(space) {
             return;
         }
+        // The live read decides what plays; it does not become the trace,
+        // because only `FocusChanged` writes that.
         let focused = match self.desktop.focused_window() {
             Ok(Some(live)) => Some(live.id()),
             Ok(None) => None,
-            Err(_) => self.focused_window_id(),
+            Err(_) => self.focus_event(),
         };
-        self.on_focus_changed(focused);
+        let previous = self
+            .focus_guard
+            .has_focus_event()
+            .then(|| self.focus_event());
+        let Some(window) = self.focus_ring.observe_event(previous, focused) else {
+            return;
+        };
+        self.play_focus_ring_for(window);
     }
 
     /// Play one ring around `window` if this engine can name its Space, its
@@ -161,10 +167,13 @@ mod tests {
 
     #[test]
     fn the_same_window_does_not_play_twice() {
-        let mut player = edge(true);
-        assert_eq!(player.observe_event(Some(WindowId(1))), Some(WindowId(1)));
+        let player = edge(true);
         assert_eq!(
-            player.observe_event(Some(WindowId(1))),
+            player.observe_event(None, Some(WindowId(1))),
+            Some(WindowId(1))
+        );
+        assert_eq!(
+            player.observe_event(Some(Some(WindowId(1))), Some(WindowId(1))),
             None,
             "an internal click that refocuses the same window must not replay"
         );
@@ -172,11 +181,13 @@ mod tests {
 
     #[test]
     fn leaving_and_returning_plays_again() {
-        let mut player = edge(true);
-        player.observe_event(Some(WindowId(1)));
-        assert_eq!(player.observe_event(Some(WindowId(2))), Some(WindowId(2)));
+        let player = edge(true);
         assert_eq!(
-            player.observe_event(Some(WindowId(1))),
+            player.observe_event(Some(Some(WindowId(1))), Some(WindowId(2))),
+            Some(WindowId(2))
+        );
+        assert_eq!(
+            player.observe_event(Some(Some(WindowId(2))), Some(WindowId(1))),
             Some(WindowId(1)),
             "focus returning to a window is a new focus event"
         );
@@ -184,21 +195,24 @@ mod tests {
 
     #[test]
     fn no_focused_window_plays_nothing_but_becomes_the_last_event() {
-        let mut player = edge(true);
-        assert_eq!(player.observe_event(None), None);
+        let player = edge(true);
+        assert_eq!(player.observe_event(None, None), None);
         assert_eq!(
-            player.observe_event(Some(WindowId(4))),
+            player.observe_event(Some(None), Some(WindowId(4))),
             Some(WindowId(4)),
-            "the previous event was `None`, so this is an edge"
+            "the previous event named no window, so this is an edge"
         );
-        assert_eq!(player.observe_event(None), None);
+        assert_eq!(player.observe_event(Some(Some(WindowId(4))), None), None);
     }
 
     #[test]
     fn a_disabled_ring_plays_nothing() {
-        let mut player = edge(false);
-        assert_eq!(player.observe_event(Some(WindowId(1))), None);
-        assert_eq!(player.observe_event(Some(WindowId(2))), None);
+        let player = edge(false);
+        assert_eq!(player.observe_event(None, Some(WindowId(1))), None);
+        assert_eq!(
+            player.observe_event(Some(Some(WindowId(1))), Some(WindowId(2))),
+            None
+        );
     }
 
     #[test]

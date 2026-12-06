@@ -103,6 +103,7 @@ fn a_pending_different_target_skips_the_switch_tail() {
             command: FocusCommand::Right,
             floating_entry: None,
         },
+        FocusOwner::Tiling(WindowId(3)),
     );
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
@@ -157,6 +158,7 @@ fn a_pending_same_target_keeps_the_switch_tail() {
             command: FocusCommand::Right,
             floating_entry: None,
         },
+        FocusOwner::Tiling(WindowId(3)),
     );
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));

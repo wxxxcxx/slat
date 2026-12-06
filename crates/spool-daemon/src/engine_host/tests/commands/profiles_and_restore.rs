@@ -388,7 +388,7 @@ fn scripted_desktop_closing_middle_window_reshapes_successor_with_the_slot_profi
     host.start();
     let profile = spool_domain::SlotProfile::from_ratios(vec![0.3, 0.4]).unwrap();
     host.spaces.set_slot_profile(SpaceId(1), profile.clone());
-    host.spaces.set_focused_window(Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
 
     desktop
         .state()

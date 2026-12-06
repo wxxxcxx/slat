@@ -80,7 +80,7 @@ where
         target: DisplayTarget,
         follow: bool,
     ) -> ContainerMoveOutcome {
-        if matches!(self.spaces.focus_owner(), FocusOwner::Floating(_)) {
+        if matches!(self.focus_owner(), FocusOwner::Floating(_)) {
             return ContainerMoveOutcome::RequiresTilingContainer;
         }
         let displays = match self.desktop.displays() {

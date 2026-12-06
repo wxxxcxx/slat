@@ -20,7 +20,7 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
     // amended predicate routes only limit-violating targets to the park
     // path), one per managed window; no drain runs before the external
@@ -86,7 +86,7 @@ fn a_closed_transition_switch_writes_the_swap_instantly() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     assert!(matches!(
@@ -129,7 +129,7 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     // Settle the startup layout so only the insert's writes are observed.
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
@@ -205,7 +205,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
     let pre_ratio_frames: BTreeMap<_, _> = desktop_state
@@ -298,7 +298,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     while !host.presentation.is_idle() {
         host.drain_transition_completions();
@@ -399,7 +399,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
 

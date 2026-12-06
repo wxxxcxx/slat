@@ -65,10 +65,12 @@ where
                 .collect::<Vec<_>>(),
             current_space,
         );
+        let focus = self.focus_owner();
         let reconciled = self.facts.reconcile_live_windows(
             &mut self.spaces,
             &current_windows,
             display.visible_frame,
+            focus,
         );
         self.activate_restored_windows(reconciled);
 

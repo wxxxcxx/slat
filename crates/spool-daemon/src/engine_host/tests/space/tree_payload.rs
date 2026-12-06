@@ -23,6 +23,7 @@ fn tree_payload_reports_remembered_focus_for_each_initialized_space() {
             command: FocusCommand::Right,
             floating_entry: None,
         },
+        FocusOwner::Tiling(WindowId(3)),
     );
 
     host.spaces.ensure_space(SpaceId(8));
@@ -38,6 +39,7 @@ fn tree_payload_reports_remembered_focus_for_each_initialized_space() {
             command: FocusCommand::Right,
             floating_entry: None,
         },
+        FocusOwner::Tiling(WindowId(3)),
     );
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
@@ -83,6 +85,7 @@ fn tree_payload_falls_back_when_hidden_space_focused_container_is_removed() {
             command: FocusCommand::Right,
             floating_entry: None,
         },
+        FocusOwner::Tiling(WindowId(3)),
     );
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));

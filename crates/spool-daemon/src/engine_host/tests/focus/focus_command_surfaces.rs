@@ -9,7 +9,9 @@ use super::super::*;
 fn focus_command_activates_the_winner_and_presents_no_band() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     let result = host.execute(EngineCommand::Focus {
         command: FocusCommand::Right,
@@ -56,7 +58,9 @@ fn disabled_backdrop_config_still_presents_no_band() {
         Box::new(FakeStageManager::default()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     host.execute(EngineCommand::Focus {
         command: FocusCommand::Right,
@@ -75,7 +79,9 @@ fn focus_command_in_the_visible_space_activates_without_switching() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().activated.clear();
 
     let result = host.execute(EngineCommand::Focus {
@@ -101,7 +107,9 @@ fn focus_command_in_the_visible_space_activates_without_switching() {
 fn focus_command_refuses_activation_when_the_live_space_is_unreadable() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().fail_spaces_for = Some(WindowId(2));
     world.borrow_mut().activated.clear();
     let diagnostics_before = diagnostics.0.borrow().len();

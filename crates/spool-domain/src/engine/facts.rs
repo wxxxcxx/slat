@@ -145,10 +145,9 @@ impl EngineFacts {
         spaces: &mut KnownSpaces,
         window_ids: &[WindowId],
         screen_bounds: Rect,
-        focus: FocusOwner,
     ) {
         self.screen_bounds = screen_bounds;
-        spaces.retile(window_ids, screen_bounds, focus);
+        spaces.retile(window_ids, screen_bounds);
     }
 
     pub fn insert_dwindle(
@@ -156,10 +155,9 @@ impl EngineFacts {
         spaces: &mut KnownSpaces,
         window_ids: &[WindowId],
         screen_bounds: Rect,
-        focus: FocusOwner,
     ) {
         self.screen_bounds = screen_bounds;
-        spaces.insert_dwindle(window_ids, screen_bounds, focus);
+        spaces.insert_dwindle(window_ids, screen_bounds);
     }
 
     pub fn reconcile_live_windows(

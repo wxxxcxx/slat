@@ -11,7 +11,9 @@ fn maximize_entry_arms_the_tween_exemption_for_the_target_only() {
     let (mut host, world, _) = animated_maximize_host();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.request_reconcile(),
         spool_domain::ManualReconcileOutcome::Ran,
@@ -57,7 +59,9 @@ fn maximize_exit_arms_the_tween_exemption_for_the_restored_target() {
     let (mut host, world, _) = animated_maximize_host();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.request_reconcile(),
         spool_domain::ManualReconcileOutcome::Ran
@@ -100,7 +104,9 @@ fn maximize_arms_the_burst_not_the_tween_exemption_when_animation_is_disabled() 
     let (mut host, world, _) = host_with_state();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.request_reconcile(),
         spool_domain::ManualReconcileOutcome::Ran

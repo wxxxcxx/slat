@@ -46,7 +46,7 @@ where
             return;
         };
         let tree = view.spine_tree();
-        let focus_owner = view.focus_owner();
+        let focus_owner = view.focus_owner(self.focus_event());
         let hovered = self.slot_handle_hovered();
         // Maximize keeps the target focused but parks every neighbour, so the
         // Slot Drag Handle would still point at the target's old Slot inside a

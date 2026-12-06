@@ -22,7 +22,7 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let mut targets = BTreeMap::new();
     for index in 0..2 {
         let window_id = WindowId(index + 1);
@@ -113,7 +113,9 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -142,7 +144,9 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     host.spaces.ensure_space(SpaceId(8));
     host.spaces.switch_space(SpaceId(8));
     world.borrow_mut().focused_window = Some(WindowId(3));
-    host.spaces.set_focused_window(Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
+    world.borrow_mut().focused_window = Some(WindowId(3));
+    world.borrow_mut().focused_now = Some(WindowId(3));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -201,7 +205,9 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     // Both exits are done, so the intent is gone: a Maximize entered now is
     // untouched by later dirty ticks.
     world.borrow_mut().focused_window = Some(WindowId(3));
-    host.spaces.set_focused_window(Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
+    world.borrow_mut().focused_window = Some(WindowId(3));
+    world.borrow_mut().focused_now = Some(WindowId(3));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {

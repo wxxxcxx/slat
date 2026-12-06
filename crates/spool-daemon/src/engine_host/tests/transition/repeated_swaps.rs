@@ -20,7 +20,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     // Seed one park-path flight per window through the real presentation
@@ -54,7 +54,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
         (FocusDirection::Left, WindowId(1)),
         (FocusDirection::Right, WindowId(1)),
     ] {
-        host.spaces.set_focused_window(Some(focused));
+        host.note_focus_event(Some(focused));
         assert!(
             matches!(
                 host.execute(EngineCommand::Swap(direction)),

@@ -6,8 +6,21 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
+    /// The daemon's last focus event. Consumers that need a durable focus fact
+    /// take this; commands take a live read instead.
+    pub(in crate::engine_host) fn focus_event(&self) -> Option<WindowId> {
+        self.focus_guard.focus_event()
+    }
+
+    /// The Focus Owner resolved against the current Known Space from the last
+    /// focus event. Continuous consumers (layout passes, facts snapshots, the
+    /// ring edge, Maximize follow, dump) read this; commands never do.
+    pub(in crate::engine_host) fn focus_owner(&self) -> FocusOwner {
+        self.spaces.focus_owner(self.focus_event())
+    }
+
     pub(in crate::engine_host) fn focused_container_id(&self) -> Option<ContainerId> {
-        match self.spaces.focus_owner() {
+        match self.focus_owner() {
             FocusOwner::Tiling(window_id) => self
                 .spaces
                 .current_view()?
@@ -57,19 +70,6 @@ where
         self.spaces.switch_space(source_space);
     }
 
-    pub(in crate::engine_host) fn focus_window_in_current_space(&mut self, window_id: WindowId) {
-        let Some(view) = self.spaces.current_view() else {
-            return;
-        };
-        if view.floating_layer().contains(window_id) {
-            self.spaces.focus_floating_window(window_id);
-            return;
-        }
-        if view.window_chain().contains(window_id) {
-            self.spaces.set_focused_window(Some(window_id));
-        }
-    }
-
     fn active_window_in_container(
         &self,
         space: spool_domain::SpaceId,
@@ -86,112 +86,37 @@ where
         }
     }
 
-    pub(in crate::engine_host) fn check_and_update_focus(
+    /// Point the engine at the Space and display the last focus event names.
+    ///
+    /// Focus truth is the system's, so this only decides *where* the engine
+    /// looks: it never records a Focus Owner. A window in a Space no display
+    /// shows is reported and skipped, because adopting it would point the
+    /// current tree and the handles at something the user cannot see.
+    pub(in crate::engine_host) fn adopt_focus_space(
         &mut self,
         visible_space_ids: &BTreeSet<spool_domain::SpaceId>,
     ) {
-        if !self.desktop_io_enabled {
-            return;
-        }
-        let focused = match self.desktop.focused_window() {
-            Ok(Some(focused)) => {
-                self.focus_fact_read_succeeded();
-                focused
-            }
-            // No application owns system focus (for example the desktop is
-            // focused). That is a complete answer, not a failure to retry.
-            Ok(None) => {
-                self.focus_fact_read_succeeded();
-                self.present_backdrop();
-                return;
-            }
-            Err(error) => {
-                self.retry_unreadable_focus(error);
-                self.present_backdrop();
-                return;
-            }
-        };
-        if self.spaces.is_maximizing()
-            && self
-                .spaces
-                .maximize_target()
-                .is_some_and(|target| target != focused.id())
-        {
-            // A sheet, dialog, or newly appeared auxiliary window may briefly
-            // own system focus while Maximize is active. The target remains the
-            // Focus Owner, and its parked neighbours stay parked.
-            self.present_backdrop();
-            return;
-        }
-        if let Some((suppressed_window, suppressed_pointer)) =
-            self.focus_guard.suppressed_system_focus
-        {
-            let pointer_unchanged = self
-                .desktop
-                .pointer_location()
-                .is_ok_and(|pointer| pointer == suppressed_pointer);
-            if suppressed_window == focused.id() && pointer_unchanged {
-                if let Ok(displays) = self.desktop.displays()
-                    && let Some(space) = self
-                        .focus_guard
-                        .focus_display_id
-                        .as_ref()
-                        .and_then(|id| displays.iter().find(|display| &display.id == id))
-                        // A pointer-only focus onto a display showing a native
-                        // fullscreen Space (spec §6.4) must not point the
-                        // engine at a Space Spool does not take over; an
-                        // unmanaged current Space leaves it where it was.
-                        .and_then(spool_domain::owned_current_space)
-                {
-                    self.spaces.ensure_space(space);
-                    self.spaces.switch_space(space);
-                }
-                self.present_backdrop();
-                return;
-            }
-        }
-        self.focus_guard.suppressed_system_focus = None;
-        let floating_focused = self
-            .spaces
-            .current_view()
-            .is_some_and(|view| view.floating_layer().contains(focused.id()));
-        if floating_focused {
-            self.spaces.focus_floating_window(focused.id());
-            self.raise_floating_windows();
-            self.present_backdrop();
-            return;
-        }
-        if self.spaces.focus_owner() == FocusOwner::Tiling(focused.id()) {
-            self.present_backdrop();
-            return;
-        }
-        // KnownSpaces answers which Known Space owns the focused window, so no
-        // per-Space Tree scan has to guess it.
-        let Some(space) = self.spaces.window_space(focused.id()) else {
-            self.present_backdrop();
+        let Some(window_id) = self.focus_event() else {
             return;
         };
-        if !self
-            .spaces
-            .current_view()
-            .is_some_and(|view| view.window_chain().contains(focused.id()))
-            && !self
-                .spaces
-                .view(space)
-                .is_some_and(|view| view.window_chain().contains(focused.id()))
-        {
-            self.present_backdrop();
+        let Some(space) = self.spaces.window_space(window_id) else {
             return;
-        }
-        // AX focus may briefly land on a window in a Space no display shows.
-        // Adopting it would point the current tree, handles, and split
-        // handles at something the user cannot see, so leave every piece of
-        // focus state on the visible Space.
+        };
         if !visible_space_ids.contains(&space) {
             self.report_invisible_ax_focus(space);
-            self.present_backdrop();
             return;
         }
+        self.point_engine_at_focused_space(space, window_id, "focus event");
+    }
+
+    /// Point the engine at `space` for `window_id`: confirm the display, then
+    /// switch the current Known Space when it differs.
+    pub(in crate::engine_host) fn point_engine_at_focused_space(
+        &mut self,
+        space: spool_domain::SpaceId,
+        window_id: WindowId,
+        source: &'static str,
+    ) {
         if let Ok(displays) = self.desktop.displays()
             && let Some(display) = displays.iter().find(|display| {
                 display
@@ -205,26 +130,28 @@ where
             self.spaces.ensure_space(space);
             self.spaces.switch_space(space);
         }
-        self.report_focus_adopted("reconcile", focused.id());
-        self.spaces.set_focused_window(Some(focused.id()));
+        self.report_focus_adopted(source, window_id);
         self.present_backdrop();
     }
 
-    /// A readable focus fact ends the retry episode and re-arms its diagnostic.
-    fn focus_fact_read_succeeded(&mut self) {
+    /// A readable focus fact ends any unreadable-focus episode.
+    pub(in crate::engine_host) fn focus_fact_read_succeeded(&mut self) {
         self.focus_guard.note_focus_fact_read();
     }
 
-    /// The system focused window could not be read.
+    /// The live focus fact could not be read when an event asked for it.
     ///
-    /// Keep the previous Focus Owner: an unreadable fact is not evidence that
-    /// focus moved, and guessing would point the backdrop and Maximize at a
-    /// window the user did not choose. Do not freeze either: report the
-    /// failure once per episode (otherwise a stuck AX read is invisible in the
-    /// diagnostics) and schedule a bounded number of retries. Each retry waits
-    /// for a fresh snapshot generation through the engine loop's existing gate,
-    /// so this is not a timer and cannot spin on a dead read.
-    fn retry_unreadable_focus(&mut self, error: spool_domain::ReadError) {
+    /// Nothing is frozen and nothing is guessed: the engine records no focus,
+    /// so the only thing at stake is that the event's Space adoption is
+    /// skipped. The verdict stays bounded — one line per episode (otherwise a
+    /// stuck AX read is invisible in the diagnostics) and at most
+    /// [`FOCUS_READ_RETRY_LIMIT`] scheduled retries, each waiting for a fresh
+    /// snapshot generation through the engine loop's existing gate, so this is
+    /// not a timer and cannot spin on a dead read.
+    pub(in crate::engine_host) fn retry_unreadable_focus(
+        &mut self,
+        error: spool_domain::ReadError,
+    ) {
         let outcome = self.focus_guard.note_focus_fact_unreadable(&error);
         if let Some(reason) = outcome.report {
             self.report_error(FOCUS_UNREADABLE_MESSAGE, reason);

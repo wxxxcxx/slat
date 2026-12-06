@@ -93,7 +93,7 @@ where
                 let owner = spool_domain::owner_display(&displays, space);
                 let tree = self.spaces.tree_for_space(space);
                 let floating = self.spaces.floating_layer_for_space(space);
-                let focus_owner = self.spaces.focus_owner_for_space(space);
+                let focus_owner = self.spaces.focus_owner_for_space(space, self.focus_event());
                 serde_json::json!({
                     "spaceId": space.0.to_string(),
                     "displayId": owner.map(|display| display.id.0.clone()).unwrap_or_default(),
@@ -285,7 +285,7 @@ where
             ),
             None => (None, None, false),
         };
-        let focus_owner = self.spaces.focus_owner_for_space(space);
+        let focus_owner = self.spaces.focus_owner_for_space(space, self.focus_event());
         let view = self.spaces.view(space);
         let mut windows = Vec::new();
 

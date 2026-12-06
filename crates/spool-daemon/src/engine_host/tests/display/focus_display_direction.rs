@@ -67,7 +67,7 @@ fn focus_display_direction_on_single_display_returns_no_neighbour() {
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
     let current_space = host.spaces.current_space();
-    let focus_owner = host.spaces.focus_owner();
+    let focus_owner = host.focus_owner();
     let tree = current_view(&host.spaces).spine_tree().clone();
     let activated = world.borrow().activated.clone();
     let pointer = world.borrow().pointer;
@@ -81,7 +81,7 @@ fn focus_display_direction_on_single_display_returns_no_neighbour() {
         DisplayFocusOutcome::NoNeighbour
     );
     assert_eq!(host.spaces.current_space(), current_space);
-    assert_eq!(host.spaces.focus_owner(), focus_owner);
+    assert_eq!(host.focus_owner(), focus_owner);
     assert_eq!(current_view(&host.spaces).spine_tree(), tree.clone());
     assert_eq!(world.borrow().activated, activated);
     assert_eq!(world.borrow().focused_window, Some(WindowId(1)));
@@ -161,17 +161,22 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
             _ => unreachable!(),
         }
         let current_space = host.spaces.current_space();
-        let focus_owner = host.spaces.focus_owner();
+        let focus_owner = host.focus_owner();
         let tree = current_view(&host.spaces).spine_tree().clone();
         let floating_order = current_view(&host.spaces).floating_layer().order().to_vec();
         let remembered_focus = host
             .spaces
             .known_spaces()
             .into_iter()
-            .map(|space| (space, host.spaces.focus_owner_for_space(space)))
+            .map(|space| {
+                (
+                    space,
+                    host.spaces.focus_owner_for_space(space, host.focus_event()),
+                )
+            })
             .collect::<Vec<_>>();
         let focus_display_id = host.focus_guard.focus_display_id.clone();
-        let suppressed_system_focus = host.focus_guard.suppressed_system_focus;
+
         let pointer = world.borrow().pointer;
         let writes = world.borrow().writes;
         let activated = world.borrow().activated.clone();
@@ -183,7 +188,7 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
             DisplayFocusOutcome::Failed
         );
         assert_eq!(host.spaces.current_space(), current_space);
-        assert_eq!(host.spaces.focus_owner(), focus_owner);
+        assert_eq!(host.focus_owner(), focus_owner);
         assert_eq!(current_view(&host.spaces).spine_tree(), tree.clone());
         assert_eq!(
             current_view(&host.spaces).floating_layer().order(),
@@ -193,15 +198,16 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
             host.spaces
                 .known_spaces()
                 .into_iter()
-                .map(|space| (space, host.spaces.focus_owner_for_space(space)))
+                .map(|space| (
+                    space,
+                    host.spaces.focus_owner_for_space(space, host.focus_event())
+                ))
                 .collect::<Vec<_>>(),
             remembered_focus
         );
         assert_eq!(host.focus_guard.focus_display_id, focus_display_id);
-        assert_eq!(
-            host.focus_guard.suppressed_system_focus,
-            suppressed_system_focus
-        );
+        // The engine records no focus and suppresses no activation, so there
+        // is no suppressed-focus state left to preserve across the command.
         assert_eq!(world.borrow().pointer, pointer);
         assert_eq!(world.borrow().writes, writes);
         assert_eq!(world.borrow().activated, activated);
@@ -260,7 +266,7 @@ fn focus_display_activates_floating_container_when_target_tree_is_empty() {
         )),
         spool_domain::DisplayFocusOutcome::Focused
     );
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::Floating(WindowId(9)));
+    assert_eq!(host.focus_owner(), FocusOwner::Floating(WindowId(9)));
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(9)));
 }
 
@@ -413,7 +419,7 @@ fn focus_display_activates_the_focused_window_in_the_target_chain() {
         )),
         spool_domain::DisplayFocusOutcome::Focused
     );
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(host.focus_owner(), FocusOwner::Tiling(WindowId(2)));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
 

@@ -36,7 +36,7 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     let regular_writes_before = world.borrow().writes;
     let chain_before = current_view(&host.spaces).window_chain().window_ids();
     let profile_before = current_view(&host.spaces).slot_profile().clone();
-    let focus_before = current_view(&host.spaces).focus_owner();
+    let focus_before = current_view(&host.spaces).focus_owner(host.focus_event());
     let handle = slot_drag_handle(&host);
     let content_point = Point::new(
         handle.slot_rect.origin.x + handle.slot_rect.size.width / 2.0,
@@ -88,7 +88,7 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     let view = current_view(&host.spaces);
     assert_eq!(view.window_chain().window_ids(), chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
-    assert_eq!(view.focus_owner(), focus_before);
+    assert_eq!(view.focus_owner(host.focus_event()), focus_before);
     assert!(host.scheduler.take_for_tick().is_none());
     let events = interaction.events.borrow();
     assert!(!events.iter().any(|event| event == "cursor:ClosedHand"));
@@ -121,7 +121,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
 
@@ -317,7 +317,7 @@ pub(crate) fn release_world() -> ReleaseWorld {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
 

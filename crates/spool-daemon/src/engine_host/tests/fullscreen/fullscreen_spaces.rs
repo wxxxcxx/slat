@@ -18,7 +18,9 @@ fn a_display_showing_a_fullscreen_space_refuses_the_move_without_side_effects() 
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     let source_tree = host
         .spaces
@@ -32,7 +34,7 @@ fn a_display_showing_a_fullscreen_space_refuses_the_move_without_side_effects() 
     let memberships_before = world.borrow().spaces.clone();
     let current_space_before = host.spaces.current_space();
     let focus_display_before = host.focus_guard.focus_display_id.clone();
-    let focus_owner_before = host.spaces.focus_owner();
+    let focus_owner_before = host.focus_owner();
 
     for target in [
         spool_domain::DisplayTarget::Direction(FocusDirection::Right),
@@ -58,7 +60,7 @@ fn a_display_showing_a_fullscreen_space_refuses_the_move_without_side_effects() 
     assert_eq!(world.borrow().spaces, memberships_before);
     assert_eq!(host.spaces.current_space(), current_space_before);
     assert_eq!(host.focus_guard.focus_display_id, focus_display_before);
-    assert_eq!(host.spaces.focus_owner(), focus_owner_before);
+    assert_eq!(host.focus_owner(), focus_owner_before);
 }
 
 #[test]

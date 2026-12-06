@@ -21,7 +21,7 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     assert!(matches!(
@@ -133,7 +133,7 @@ fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let from = desktop_state.borrow().windows[0].frame.unwrap();
     let to = Rect::new(
         from.origin.x.max(60.0) - 60.0,
@@ -187,7 +187,7 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -273,7 +273,7 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
 
     let exemptions = || {
         diagnostics

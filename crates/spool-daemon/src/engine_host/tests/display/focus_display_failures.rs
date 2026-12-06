@@ -96,7 +96,7 @@ fn focus_display_on_an_empty_display_moves_only_the_pointer() {
         "the pointer lands at the target display's visible-frame centre"
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::None);
+    assert_eq!(host.focus_owner(), FocusOwner::None);
     assert_eq!(world.borrow().space_switch_requests.len(), switches_before);
 }
 
@@ -111,7 +111,7 @@ fn focus_display_fails_when_the_target_space_is_unreadable() {
     host.start();
     world.borrow_mut().activated.clear();
     let current_space = host.spaces.current_space();
-    let focus_owner = host.spaces.focus_owner();
+    let focus_owner = host.focus_owner();
     let pointer = world.borrow().pointer;
     let writes = world.borrow().writes;
     let switches_before = world.borrow().space_switch_requests.len();
@@ -123,7 +123,7 @@ fn focus_display_fails_when_the_target_space_is_unreadable() {
         DisplayFocusOutcome::Failed
     );
     assert_eq!(host.spaces.current_space(), current_space);
-    assert_eq!(host.spaces.focus_owner(), focus_owner);
+    assert_eq!(host.focus_owner(), focus_owner);
     assert!(world.borrow().activated.is_empty());
     assert_eq!(world.borrow().pointer, pointer);
     assert_eq!(world.borrow().writes, writes);
@@ -153,7 +153,9 @@ fn focus_display_remembered_display_wins_over_the_active_one() {
     displays[1].is_active = false;
     world.borrow_mut().displays = displays.clone();
     host.start();
-    host.spaces.set_focused_window(None);
+    host.note_focus_event(None);
+    world.borrow_mut().focused_window = None;
+    world.borrow_mut().focused_now = None;
     host.focus_guard.focus_display_id = Some(DisplayId("right".into()));
 
     assert_eq!(

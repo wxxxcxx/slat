@@ -28,9 +28,13 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
         ));
     }
     host.spaces.switch_space(SpaceId(8));
-    host.spaces.set_focused_window(Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
+    world.borrow_mut().focused_window = Some(WindowId(3));
+    world.borrow_mut().focused_now = Some(WindowId(3));
     host.spaces.switch_space(SpaceId(7));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
 
     // First entry: after the target focus (3), i.e. index 1.
     assert_eq!(
@@ -60,7 +64,9 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
             .contains(&WindowId(1)),
         "the moved window is a member of Space 8's chain"
     );
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.move_focused_container_to_display(
             spool_domain::DisplayTarget::Id(DisplayId("left".into())),
@@ -81,11 +87,15 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     // restore wins over "insert after the current focus", because the generic
     // insert path owns that rule for every return to a Known Space.
     host.spaces.switch_space(SpaceId(8));
-    host.spaces.set_focused_window(Some(WindowId(5)));
+    host.note_focus_event(Some(WindowId(5)));
+    world.borrow_mut().focused_window = Some(WindowId(5));
+    world.borrow_mut().focused_now = Some(WindowId(5));
     host.spaces.switch_space(SpaceId(7));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
-        host.spaces.focused_window_id(),
+        host.focused_window_id(),
         Some(WindowId(1)),
         "the engine is on the source Space with the moving window focused"
     );

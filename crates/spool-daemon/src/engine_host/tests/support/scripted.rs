@@ -27,8 +27,24 @@ pub(crate) fn scripted_window(id: u32) -> LiveWindow {
 pub(crate) fn scripted_scenario(window_ids: &[u32]) -> ScriptedScenario {
     let scenario = ScriptedScenario::default();
     let state = scenario.desktop.state();
-    state.borrow_mut().windows = window_ids.iter().copied().map(scripted_window).collect();
+    {
+        let mut world = state.borrow_mut();
+        world.windows = window_ids.iter().copied().map(scripted_window).collect();
+        // The scripted desktop answers the live focus port from this field,
+        // so a command scenario starts with the first window focused unless it
+        // says otherwise. Focus itself is never engine state.
+        world.focused = window_ids.first().map(|id| scripted_window(*id));
+    }
     scenario
+}
+
+/// Model the system reporting `focused` as its live focus fact.
+///
+/// The engine stores no focus, so a scenario states what the system says: the
+/// `FocusChanged` event the daemon keeps, and the live read every command
+/// makes.
+pub(crate) fn scripted_focus(scenario: &ScriptedScenario, focused: Option<WindowId>) {
+    scenario.desktop.state().borrow_mut().focused = focused.map(|window| scripted_window(window.0));
 }
 
 pub(crate) fn payload_window_ids(

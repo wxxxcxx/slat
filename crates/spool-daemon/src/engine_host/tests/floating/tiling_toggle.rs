@@ -73,7 +73,7 @@ fn toggling_a_tiled_window_to_floating_reflows_the_chain() {
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
     let floating_frame = host
         .desktop
         .live_window(WindowId(2))
@@ -115,7 +115,7 @@ fn toggling_a_floating_window_back_to_tiling_restores_its_slot_or_appends() {
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
 
     assert!(matches!(
         host.execute(EngineCommand::ToggleFloating),

@@ -9,7 +9,9 @@ fn background_focus_adoption_follows_a_changed_focused_window() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
+    world.borrow_mut().focused_window = Some(WindowId(2));
+    world.borrow_mut().focused_now = Some(WindowId(2));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(1));
@@ -35,7 +37,9 @@ fn background_focus_adoption_raises_the_floating_layer_like_the_slow_path() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().raised.clear();
     world.borrow_mut().snapshot_pending = true;
@@ -53,14 +57,15 @@ fn background_focus_adoption_raises_the_floating_layer_like_the_slow_path() {
 }
 
 #[test]
-fn background_focus_adoption_ignores_suppressed_system_focus_until_the_pointer_moves() {
+fn a_background_focus_fact_never_rewrites_the_focus_event_trace() {
     let (mut host, world, _) = host_with_state();
     host.start();
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
-    host.focus_guard.suppressed_system_focus = Some((WindowId(2), world.borrow().pointer));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
@@ -69,21 +74,22 @@ fn background_focus_adoption_ignores_suppressed_system_focus_until_the_pointer_m
     host.on_tick();
 
     assert_eq!(
-        host.focused_window_id(),
+        host.focus_event_for_test(),
         Some(WindowId(1)),
-        "a refused activation must not reclaim focus before the pointer moves"
+        "only FocusChanged writes the trace; a background fact must not"
     );
 }
 
 #[test]
-fn background_focus_adoption_clears_suppression_when_a_new_focus_wins() {
+fn a_new_focus_event_replaces_the_trace_without_a_pointer_check() {
     let (mut host, world, _) = host_with_state();
     host.start();
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
-    host.focus_guard.suppressed_system_focus = Some((WindowId(2), Point::new(50.0, 50.0)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
@@ -91,9 +97,7 @@ fn background_focus_adoption_clears_suppression_when_a_new_focus_wins() {
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
-    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
-    assert_eq!(
-        host.focus_guard.suppressed_system_focus, None,
-        "adopting a new focus fact must release the stale suppression"
-    );
+    // The focus trace still names 1: the background fact pointed the engine
+    // at the Space, but only the system's own event may move the trace.
+    assert_eq!(host.focus_event_for_test(), Some(WindowId(1)));
 }

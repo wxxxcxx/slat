@@ -8,7 +8,9 @@ fn maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visibl
     host.start();
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
     assert_eq!(
@@ -98,14 +100,14 @@ fn maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visibl
         "new windows never replace the maximized target"
     );
     assert_eq!(
-        host.spaces.focus_owner(),
+        host.focus_owner(),
         FocusOwner::Tiling(WindowId(1)),
         "a new sheet does not steal Focus Owner from the maximized window"
     );
     host.on_window_fact(WindowFactChange::Moved(sheet_id));
     host.on_tick();
     assert_eq!(
-        host.spaces.focus_owner(),
+        host.focus_owner(),
         FocusOwner::Tiling(WindowId(1)),
         "a later dirty focus check still keeps the maximized target as Focus Owner"
     );
@@ -166,7 +168,9 @@ fn maximize_does_not_park_a_new_window_that_belongs_to_an_invisible_known_space(
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -233,7 +237,9 @@ fn maximize_retries_a_refused_new_window_park_without_reading_back() {
     host.start();
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
     let settled_writes_before = world.borrow().writes;
@@ -321,7 +327,9 @@ fn maximize_uses_the_live_focus_fact_instead_of_the_last_snapshot() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(2));
 
@@ -347,7 +355,9 @@ fn maximize_falls_back_to_the_cached_focus_when_the_live_read_fails() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(2));
     world.borrow_mut().fail_focused_now = true;
 
@@ -365,7 +375,9 @@ fn background_focus_adoption_respects_maximize_target() {
     while host.scheduler.take_for_tick().is_some() {
         host.on_tick();
     }
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(1));
     assert!(matches!(
         host.execute(EngineCommand::Maximize),

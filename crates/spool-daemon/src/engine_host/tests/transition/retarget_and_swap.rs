@@ -23,7 +23,7 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
 
     // Seed one flight per window toward the window's real post-swap slot.
@@ -53,7 +53,7 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
 
     // The retarget: swap the two leaves, so every running flight's newest
     // target is the other window's slot.
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {

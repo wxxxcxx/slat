@@ -278,16 +278,21 @@ fn switch_space_target_activates_the_active_leaf_of_remembered_split_focus() {
         &[WindowId(3), WindowId(4)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
-    let _ = host.facts.execute(
+    // The command names the window it resolved; the engine records no focus.
+    let outcome = host.facts.execute(
         &mut host.spaces,
         EngineCommand::Focus {
             command: FocusCommand::Right,
             floating_entry: None,
         },
+        FocusOwner::Tiling(WindowId(3)),
     );
     assert!(matches!(
-        host.spaces.focus_owner(),
-        FocusOwner::Tiling(WindowId(4))
+        outcome,
+        EngineCommandResult::Focused {
+            owner: FocusOwner::Tiling(WindowId(4)),
+            ..
+        }
     ));
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
@@ -416,7 +421,7 @@ fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_swit
         DisplayFocusOutcome::Focused
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::None);
+    assert_eq!(host.focus_owner(), FocusOwner::None);
     assert_eq!(world.borrow().focused_window, Some(WindowId(1)));
     assert_eq!(world.borrow().activated, activated_before_focus);
     assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));

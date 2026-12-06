@@ -19,6 +19,18 @@ pub(crate) enum DirectionalHotkeyOutcome {
     NoFocus,
 }
 
+/// Whether one command resolves a Focus Owner from the system before it runs.
+fn command_needs_focus(command: &EngineCommand) -> bool {
+    matches!(
+        command,
+        EngineCommand::ToggleFloating
+            | EngineCommand::Focus { .. }
+            | EngineCommand::Swap(_)
+            | EngineCommand::InsertFocused(_)
+            | EngineCommand::AdjustLayoutRatio(_)
+    )
+}
+
 impl<D, W, G> EngineHost<D, W, G>
 where
     D: super::EngineDesktop,
@@ -27,6 +39,19 @@ where
 {
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
         self.layout_deferred = false;
+        // A command that needs a Focus Owner resolves it from the system now.
+        // The engine keeps no focus, so an unreadable read, no focused window,
+        // or a focused window this Space does not manage refuses the command
+        // and leaves one bounded diagnostic instead of acting on an old value.
+        let command_focus = if command_needs_focus(&command) {
+            match self.resolve_command_focus() {
+                Some(focus) => Some(focus),
+                None => return self.refused_command_result(&command),
+            }
+        } else {
+            None
+        };
+        let focus = command_focus.unwrap_or(FocusOwner::None);
         if matches!(command, EngineCommand::Maximize) {
             return self.execute_maximize();
         }
@@ -46,8 +71,8 @@ where
                 }
                 EngineCommand::Focus { command, .. } => EngineCommandResult::Focused {
                     command,
-                    owner: self.spaces.focus_owner(),
-                    focused_window: self.spaces.focused_window_id(),
+                    owner: focus,
+                    focused_window: None,
                     changed: false,
                 },
                 EngineCommand::Swap(_) | EngineCommand::SwapContainers { .. } => {
@@ -87,11 +112,14 @@ where
             };
         let toggle_floating_restore = if matches!(command, EngineCommand::ToggleFloating) {
             self.spaces.current_view().and_then(|view| {
-                if view.focus_owner().floating_window_id().is_some() {
+                if view
+                    .focus_owner(self.focus_event())
+                    .floating_window_id()
+                    .is_some()
+                {
                     return None;
                 }
-                let window_id = view
-                    .focus_owner()
+                let window_id = focus
                     .tiling_window_id()
                     .or_else(|| view.window_chain().window_ids().first().copied())?;
                 view.layout_memory()
@@ -108,10 +136,10 @@ where
         let result = if matches!(command, EngineCommand::ToggleFloating) {
             match self.toggle_rule_ignored_window() {
                 Some(layer) => EngineCommandResult::ToggledFloating { layer: Some(layer) },
-                None => self.facts.execute(&mut self.spaces, command),
+                None => self.facts.execute(&mut self.spaces, command, focus),
             }
         } else {
-            self.facts.execute(&mut self.spaces, command)
+            self.facts.execute(&mut self.spaces, command, focus)
         };
         if self
             .slot_drag
@@ -175,7 +203,7 @@ where
                 }
                 self.apply_reflow_layout();
                 self.retain_managed_standins();
-                self.present_adopted_focus(self.focused_window_id(), self.spaces.focus_owner());
+                self.present_adopted_focus(self.focused_window_id(), self.focus_owner());
             }
             EngineCommandResult::ToggledFloating { layer: None } => {
                 self.present_backdrop();
@@ -218,6 +246,78 @@ where
         result
     }
 
+    /// The Focus Owner a command acts on: one live read of the system focus,
+    /// resolved against the current Space's layers.
+    ///
+    /// Returns `None` and reports one bounded diagnostic when the read fails,
+    /// names no window, or names a window this Space does not manage. There is
+    /// deliberately no fallback: acting on a remembered window after the user
+    /// switched Apps is the bug this whole ticket removes.
+    fn resolve_command_focus(&mut self) -> Option<FocusOwner> {
+        let focused = match self.desktop.focused_window_now() {
+            Ok(Some(focused)) => focused,
+            Ok(None) => return self.refuse_command_focus("the system reported no focused window"),
+            Err(error) => return self.refuse_command_focus(&error.to_string()),
+        };
+        let window_id = focused.id();
+        let owner = self
+            .spaces
+            .current_view()
+            .map(|view| {
+                if view.window_chain().contains(window_id) {
+                    FocusOwner::Tiling(window_id)
+                } else if view.floating_layer().contains(window_id) {
+                    FocusOwner::Floating(window_id)
+                } else {
+                    FocusOwner::None
+                }
+            })
+            .unwrap_or(FocusOwner::None);
+        if owner == FocusOwner::None {
+            return self.refuse_command_focus(
+                "the focused window is not managed in the current Known Space",
+            );
+        }
+        self.focus_guard.note_command_focus_read();
+        Some(owner)
+    }
+
+    fn refuse_command_focus(&mut self, reason: &str) -> Option<FocusOwner> {
+        if let Some(reason) = self
+            .focus_guard
+            .note_command_focus_refusal(reason.to_string())
+        {
+            self.report_error(COMMAND_FOCUS_REFUSED_MESSAGE, reason);
+        }
+        None
+    }
+
+    /// The no-op result a refused focus command reports. It names no window
+    /// because the engine is not acting on one.
+    fn refused_command_result(&self, command: &EngineCommand) -> EngineCommandResult {
+        match command {
+            EngineCommand::Focus { command, .. } => EngineCommandResult::Focused {
+                command: *command,
+                owner: FocusOwner::None,
+                focused_window: None,
+                changed: false,
+            },
+            EngineCommand::ToggleFloating => EngineCommandResult::ToggledFloating { layer: None },
+            EngineCommand::Swap(_) => EngineCommandResult::Swapped {
+                outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer),
+            },
+            EngineCommand::InsertFocused(_) => EngineCommandResult::Inserted {
+                outcome: Err(spool_domain::WindowInsertError::NoFocusedWindow),
+            },
+            EngineCommand::AdjustLayoutRatio(_) => EngineCommandResult::SlotProfileEdited {
+                outcome: spool_domain::SlotProfileEditOutcome::NoFocusedTilingWindow,
+            },
+            _ => EngineCommandResult::Paused {
+                reason: spool_domain::PauseReason::StageManager,
+            },
+        }
+    }
+
     pub(crate) fn move_floating(&mut self, direction: FocusDirection) -> Option<GeometryOutcome> {
         self.apply_floating_geometry(direction, false)
     }
@@ -234,7 +334,10 @@ where
         // entry point must clear the deferral itself instead of inheriting the
         // previous command's flag through `layout_deferred()`.
         self.layout_deferred = false;
-        match self.spaces.focus_owner() {
+        let Some(focus) = self.resolve_command_focus() else {
+            return DirectionalHotkeyOutcome::NoFocus;
+        };
+        match focus {
             FocusOwner::Floating(_) => {
                 let step = self.spaces.config().floating_move_step;
                 let (dx, dy) = FloatingGeometry::directional_offset(direction, step);
@@ -298,20 +401,12 @@ where
         self.refresh_visible_split_handles();
         self.retain_managed_standins();
         self.sync_standin_visibility_from_current_displays();
+        // Nothing about the system focus is recorded here: this engine
+        // activated what the switch target's Space resolves to, and its own
+        // `FocusChanged` will carry the fact. A refusal still fails the switch.
         match self.try_activate_focused_container(resolved.space, "space switch activation refused")
         {
-            Ok(true) => self.focus_guard.suppressed_system_focus = None,
-            Ok(false) => {
-                let focused = self
-                    .desktop
-                    .focused_window()
-                    .ok()
-                    .flatten()
-                    .map(|window| window.id());
-                let pointer = self.desktop.pointer_location().unwrap_or_default();
-                self.focus_guard.suppressed_system_focus =
-                    focused.map(|window_id| (window_id, pointer));
-            }
+            Ok(_) => {}
             Err(()) => return SpaceSwitchCommandOutcome::SwitchedFocusFailed,
         }
         SpaceSwitchCommandOutcome::Switched

@@ -6,7 +6,9 @@ use super::super::*;
 fn unreadable_displays_hide_every_space_backdrop_without_writing() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().fail_displays = true;
     let writes_before = world.borrow().writes;
 

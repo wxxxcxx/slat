@@ -11,7 +11,6 @@ fn spaces() -> KnownSpaces {
     spaces.retile(
         &[WindowId(1), WindowId(2), WindowId(3)],
         Rect::new(0.0, 0.0, 1000.0, 800.0),
-        FocusOwner::None,
     );
     spaces
 }
@@ -191,11 +190,7 @@ fn switching_spaces_preserves_each_chain_and_profile() {
     spaces.set_slot_profile(SpaceId(1), profile.clone());
     spaces.ensure_space(SpaceId(2));
     spaces.switch_space(SpaceId(2));
-    spaces.retile(
-        &[WindowId(8)],
-        Rect::new(0.0, 0.0, 1000.0, 800.0),
-        FocusOwner::None,
-    );
+    spaces.retile(&[WindowId(8)], Rect::new(0.0, 0.0, 1000.0, 800.0));
     spaces.switch_space(SpaceId(1));
     let view = spaces.current_view().unwrap();
     assert_eq!(

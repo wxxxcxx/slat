@@ -37,12 +37,7 @@ impl KnownSpaces {
         ActiveSpaceOutcome::Applied
     }
 
-    pub fn retile(
-        &mut self,
-        window_ids: &[WindowId],
-        _screen_bounds: Rect,
-        _focus: FocusOwner,
-    ) -> ActiveSpaceOutcome {
+    pub fn retile(&mut self, window_ids: &[WindowId], _screen_bounds: Rect) -> ActiveSpaceOutcome {
         let floating = self
             .current_state()
             .map(|state| {
@@ -76,7 +71,6 @@ impl KnownSpaces {
         &mut self,
         window_ids: &[WindowId],
         _screen_bounds: Rect,
-        _focus: FocusOwner,
     ) -> ActiveSpaceOutcome {
         let existing = self
             .current_state()

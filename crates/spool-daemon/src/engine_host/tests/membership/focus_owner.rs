@@ -10,7 +10,7 @@ fn membership_change_keeps_the_system_focus_owner_over_the_new_window() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
-    assert_eq!(host.spaces.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    assert_eq!(host.focus_owner(), FocusOwner::Tiling(WindowId(1)));
     // Drain whatever the startup reconcile left behind so the assertion below
     // can only see a mark this pass produced.
     let _ = host.scheduler.take_for_tick();
@@ -24,7 +24,7 @@ fn membership_change_keeps_the_system_focus_owner_over_the_new_window() {
     host.sync_visible_spaces(true);
 
     assert_eq!(
-        host.spaces.focus_owner(),
+        host.focus_owner(),
         FocusOwner::Tiling(WindowId(1)),
         "a newly appeared window must not steal focus from the system focus fact"
     );
@@ -57,7 +57,7 @@ fn membership_change_adopts_system_focus_that_already_moved_to_a_new_window() {
     host.sync_visible_spaces(true);
 
     assert_eq!(
-        host.spaces.focus_owner(),
+        host.focus_owner(),
         FocusOwner::Tiling(WindowId(3)),
         "the system focus fact wins over the last-inserted derivation"
     );
@@ -130,7 +130,9 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     let moved = WindowId(1);
 
     let outcome =

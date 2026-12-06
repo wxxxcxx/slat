@@ -388,7 +388,7 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
     let before_profile = before_view.slot_profile().clone();
     let before_order = before_view.floating_layer().order().to_vec();
     let before_recency = before_view.floating_layer().recency().to_vec();
-    let before_focus = before_view.focus_owner();
+    let before_focus = before_view.focus_owner(host.focus_event());
     let reconciles_before = host.completed_reconciles;
     writer.writes().borrow_mut().clear();
 
@@ -414,7 +414,7 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
     let after_view = current_view(&host.spaces);
     assert_eq!(after_view.window_chain().window_ids(), before_chain);
     assert_eq!(after_view.slot_profile(), &before_profile);
-    assert_eq!(after_view.focus_owner(), before_focus);
+    assert_eq!(after_view.focus_owner(host.focus_event()), before_focus);
     assert_eq!(after_view.floating_layer().order(), before_order);
     assert_eq!(after_view.floating_layer().recency(), before_recency);
 

@@ -40,7 +40,7 @@ fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     // The startup pass evaluated both leaves into SnapshotProxy state: two
     // resident covers, two parked real windows, no flight yet.
     assert_eq!(
@@ -148,7 +148,7 @@ fn resident_proxy_second_swap_mid_flight_retargets_to_the_new_proxy_rects() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let swap = EngineCommand::Swap(FocusDirection::Right);
     assert!(matches!(
         host.execute(swap),
@@ -218,7 +218,7 @@ fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     assert_eq!(
         recording.presented_windows().len(),
         2,
@@ -311,7 +311,7 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -398,7 +398,7 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
@@ -453,7 +453,7 @@ fn a_swap_flight_cancels_before_it_animates_and_flies_the_whole_target() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
 
     let display = host.target_display().unwrap().visible_frame;
     let layouts = current_view(&host.spaces)

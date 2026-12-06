@@ -25,7 +25,7 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
         }
     ));
     assert_eq!(
-        current_view(&host.spaces).focus_owner(),
+        current_view(&host.spaces).focus_owner(host.focus_event()),
         FocusOwner::Floating(WindowId(2))
     );
     let floating_chain = payload_window_ids(&host, "1");
@@ -64,7 +64,7 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
         }
     ));
     assert_eq!(
-        current_view(&host.spaces).focus_owner(),
+        current_view(&host.spaces).focus_owner(host.focus_event()),
         FocusOwner::Tiling(WindowId(2))
     );
     let profile = current_view(&host.spaces).slot_profile().clone();
@@ -114,7 +114,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
         "a directional no-op must not activate or raise an already-current floating window"
     );
 
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     assert!(matches!(
         host.execute(EngineCommand::Focus {
             command: FocusCommand::Right,
@@ -127,7 +127,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     ));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
 
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let profile_before = current_view(&host.spaces).slot_profile().clone();
     let slots_before = current_view(&host.spaces)
         .spine_tree()
@@ -165,7 +165,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
             .any(|write| write.window_id == WindowId(2) && write.frame.is_some())
     );
 
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
@@ -189,7 +189,7 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     writer.writes().borrow_mut().clear();
     let profile = current_view(&host.spaces).slot_profile().clone();
 
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     assert!(matches!(
         host.execute_directional_hotkey(FocusDirection::Right),
         DirectionalHotkeyOutcome::Swapped(ContainerSwapOutcome::Swapped { .. })
@@ -200,7 +200,7 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     );
     assert_eq!(current_view(&host.spaces).slot_profile(), &profile);
 
-    host.spaces.set_focused_window(Some(WindowId(3)));
+    host.note_focus_event(Some(WindowId(3)));
     writer.writes().borrow_mut().clear();
     assert_eq!(
         host.execute_directional_hotkey(FocusDirection::Right),
@@ -210,7 +210,7 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     );
     assert!(writer.writes().borrow().is_empty());
 
-    host.spaces.set_focused_window(None);
+    host.note_focus_event(None);
     writer.writes().borrow_mut().clear();
     assert_eq!(
         host.execute_directional_hotkey(FocusDirection::Right),
@@ -260,7 +260,9 @@ fn directional_focus_never_switches_to_the_target_space() {
     let (mut host, world, diagnostics) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
     // The engine still holds Window 2 in Space 7's chain; the live desktop is
     // the authority, and it reports Window 2 on Space 8.
     world

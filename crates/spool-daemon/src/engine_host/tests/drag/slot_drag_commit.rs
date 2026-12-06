@@ -20,7 +20,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     // Settle the startup layout before observing the drop.
     host.drain_transition_completions();
@@ -135,7 +135,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.set_focused_window(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     host.drain_transition_completions();
     writer.writes().borrow_mut().clear();
@@ -384,7 +384,10 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
         "only the source and target Slot contents exchange"
     );
     assert_eq!(view.slot_profile(), &profile);
-    assert_eq!(view.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    assert_eq!(
+        view.focus_owner(host.focus_event()),
+        FocusOwner::Tiling(WindowId(1))
+    );
     assert_eq!(
         (
             view.floating_layer().order().to_vec(),
@@ -531,7 +534,7 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
     let view = current_view(&host.spaces);
     let chain_before = view.window_chain().window_ids();
     let profile_before = view.slot_profile().clone();
-    let focus_before = view.focus_owner();
+    let focus_before = view.focus_owner(host.focus_event());
     let frames_before = world.borrow().frames.clone();
     let writes_before = world.borrow().interactive_writes;
     let regular_writes_before = world.borrow().writes;
@@ -562,7 +565,7 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
     let view = current_view(&host.spaces);
     assert_eq!(view.window_chain().window_ids(), chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
-    assert_eq!(view.focus_owner(), focus_before);
+    assert_eq!(view.focus_owner(host.focus_event()), focus_before);
     assert_eq!(world.borrow().frames, frames_before);
     assert_eq!(world.borrow().interactive_writes, writes_before);
     assert_eq!(world.borrow().writes, regular_writes_before);
