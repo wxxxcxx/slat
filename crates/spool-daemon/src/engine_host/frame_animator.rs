@@ -36,6 +36,7 @@
 //! reported once per segment.
 
 mod advance;
+mod interrupt;
 mod stand_in;
 mod state;
 #[cfg(test)]
@@ -388,101 +389,6 @@ where
                 now,
             );
         }
-    }
-
-    /// Drop one window's timeline (an interruption class that owes one window).
-    pub(in crate::engine_host) fn forget_frame_animation(&mut self, window_id: WindowId) {
-        let Some(animation) = self.frame_animator.animations.remove(&window_id) else {
-            return;
-        };
-        if let Some(memory) = self.spaces.layout_memory_mut_for_space(animation.space_id) {
-            memory.clear_animation_guard(window_id);
-        }
-    }
-
-    /// Drop every in-flight timeline (the interruption classes that owe no
-    /// window). `reason` names the class in diagnostics; each stopped window
-    /// is reported once so the stop is visible rather than silent.
-    pub(in crate::engine_host) fn cancel_frame_animations(&mut self, reason: &str) {
-        if self.frame_animator.is_empty() {
-            return;
-        }
-        // Both sides of a seam stop together: a cover left flying after the
-        // real windows dropped their timelines would be the very drift this
-        // ticket removes.
-        self.cancel_stand_in_frame_animations(reason);
-        let windows: Vec<WindowId> = self.frame_animator.animations.keys().copied().collect();
-        for window_id in &windows {
-            let mut fields = BTreeMap::new();
-            fields.insert("window".into(), window_id.0.to_string());
-            fields.insert("reason".into(), reason.to_string());
-            self.desktop_diagnostics.report(DiagnosticEvent::new(
-                DiagnosticLevel::Notice,
-                "frame animation stopped",
-                fields,
-                BTreeMap::new(),
-            ));
-        }
-        for window_id in windows {
-            self.forget_frame_animation(window_id);
-        }
-    }
-
-    /// Drop every timeline whose window is not on a Visible Space. An
-    /// unreadable display inventory cannot vouch for any Space, so every
-    /// timeline is dropped.
-    pub(in crate::engine_host) fn cancel_frame_animations_outside_visible_spaces(&mut self) {
-        match self.visible_spaces() {
-            Ok(visible) => {
-                let visible = visible.into_iter().map(|(space, _)| space).collect();
-                self.retain_frame_animations_in_visible_spaces(&visible);
-            }
-            Err(_) => self.cancel_frame_animations("visible spaces unreadable"),
-        }
-    }
-
-    pub(in crate::engine_host) fn retain_frame_animations_in_visible_spaces(
-        &mut self,
-        visible_space_ids: &BTreeSet<SpaceId>,
-    ) {
-        self.retain_stand_in_animations_in_visible_spaces(visible_space_ids);
-        let dropped: Vec<WindowId> = self
-            .frame_animator
-            .animations
-            .iter()
-            .filter(|(_, animation)| {
-                !animation
-                    .space_id
-                    .is_some_and(|space| visible_space_ids.contains(&space))
-            })
-            .map(|(window_id, _)| *window_id)
-            .collect();
-        for window_id in dropped {
-            self.forget_frame_animation(window_id);
-        }
-    }
-
-    /// Drop the timelines and degradation episodes of windows that left
-    /// management (`keep` is the set the reconcile still manages).
-    pub(in crate::engine_host) fn retain_frame_animations_for_kept_windows(
-        &mut self,
-        keep: &BTreeSet<WindowId>,
-    ) {
-        self.retain_stand_in_animations_for_kept_windows(keep);
-        let dropped: Vec<WindowId> = self
-            .frame_animator
-            .animations
-            .keys()
-            .copied()
-            .filter(|window_id| !keep.contains(window_id))
-            .collect();
-        for window_id in dropped {
-            self.forget_frame_animation(window_id);
-        }
-        // A window that left management forgets its degradation episode too,
-        // so a later window reusing the same id cannot inherit a stale dedupe
-        // entry.
-        self.frame_animator.retain_degradations(keep);
     }
 
     /// Test seam: the pacing clock's current frame rate.

@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 type Host = EngineHost<TestDesktop, TestWriter, TestDiagnostics>;
 
-fn frame_config() -> LayoutConfig {
+pub(super) fn frame_config() -> LayoutConfig {
     LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,

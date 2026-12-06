@@ -21,12 +21,15 @@ where
         if self.frame_animator.is_empty() {
             return;
         }
-        if !self.facts.effective_tiling_enabled()
-            || !self.desktop_io_enabled
-            || self.split_handle_drag.is_active()
-            || self.slot_drag.is_some()
-        {
+        if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled {
             self.cancel_frame_animations("layout writes are gated");
+            return;
+        }
+        if self.split_handle_drag.is_active() || self.slot_drag.is_some() {
+            // A gesture owns the frames: the timelines stop, but their flights
+            // land at their own targets instead of waiting for a completion
+            // no stopped timeline can deliver (Item #155).
+            self.settle_frame_animations_for_gesture("a gesture owns the frames");
             return;
         }
         let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
@@ -55,8 +58,7 @@ where
         // written with one direct `setFrame`, and it is what the user sees
         // while the real window is behind it. It shares this tick's `now`,
         // spec and budget with the real windows below (Item #155).
-        let stand_in_ids: Vec<WindowId> =
-            self.frame_animator.stand_ins.keys().copied().collect();
+        let stand_in_ids: Vec<WindowId> = self.frame_animator.stand_ins.keys().copied().collect();
         for window_id in stand_in_ids {
             if operations > 0 && operations + 1 > budget {
                 // Same rule as the real windows: a deferred write waits for
@@ -146,7 +148,17 @@ where
         } else {
             spec.frame(animation.from, animation.to, elapsed)
         };
-        let moved = !frames_agree(animation.last_written, frame);
+        // The end frame is written to the exact target, the way the real
+        // window's landing write is: a stand-in is our own `NSWindow`, so an
+        // eased frame that merely sits within the layout tolerance of the
+        // target is still a visible shortfall, and skipping it would end the
+        // seam one epsilon off the window it covers (ADR-0046's end check
+        // writes the exact target for the same reason).
+        let moved = if finishing {
+            animation.last_written != frame
+        } else {
+            !frames_agree(animation.last_written, frame)
+        };
         if !moved {
             // Nothing to write this frame. A finished timeline is over
             // regardless, so its landing is not delayed by a still frame.

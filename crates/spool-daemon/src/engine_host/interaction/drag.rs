@@ -88,9 +88,10 @@ where
             return None;
         };
         // The gesture owns the frames from here: any frame timeline an earlier
-        // animated layout write started is dropped, and the drag's own release
-        // pass writes through or registers again.
-        self.cancel_frame_animations("slot drag started");
+        // animated layout write started is stopped and its flight lands at its
+        // own target, and the drag's own release pass writes through or
+        // registers again (Item #155).
+        self.settle_frame_animations_for_gesture("slot drag started");
         if debug {
             self.debug_pointer_stage("armed", origin, point, Some(space));
         }

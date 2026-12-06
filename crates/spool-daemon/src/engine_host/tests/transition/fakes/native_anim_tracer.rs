@@ -38,11 +38,6 @@ impl FlightRecordingStandIns {
         self.flights.borrow()
     }
 
-    /// Every per-tick stand-in frame write so far.
-    pub(crate) fn frames(&self) -> std::cell::Ref<'_, Vec<(WindowId, DomainRect)>> {
-        self.frames.borrow()
-    }
-
     /// Every timeline end so far, in order (landed, cancelled or
     /// interrupted).
     pub(crate) fn cancels(&self) -> std::cell::Ref<'_, Vec<WindowId>> {

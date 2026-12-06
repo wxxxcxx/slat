@@ -18,11 +18,7 @@ where
     /// re-routes from live facts exactly like a refused landing.
     pub(in crate::engine_host) fn fly_pending_stand_in_flights(&mut self, now: Instant) {
         for flight in self.presentation.pending_stand_in_flights() {
-            if !self
-                .standins
-                .stand_in_rect(flight.window_id)
-                .is_some()
-            {
+            if self.standins.stand_in_rect(flight.window_id).is_none() {
                 self.report_transition_diagnostic(
                     "stand-in flight failed to start; re-routing on the next pass",
                     vec![flight.window_id],
@@ -30,12 +26,7 @@ where
                 self.presentation.abandon(flight.window_id);
                 continue;
             }
-            self.start_stand_in_frame_animation(
-                flight.window_id,
-                flight.from,
-                flight.target,
-                now,
-            );
+            self.start_stand_in_frame_animation(flight.window_id, flight.from, flight.target, now);
         }
     }
 
