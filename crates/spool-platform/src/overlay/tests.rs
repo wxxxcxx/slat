@@ -102,6 +102,54 @@ fn focus_rings_are_counted_separately_from_visible_layers_and_the_shape() {
     }
 }
 
+/// The ring's halo must come from the stroke itself, never from a filled
+/// silhouette. Apple documents that a supplied `shadowPath` is filled with the
+/// non-zero winding rule; pointing it at the ring's own outline makes Core
+/// Animation cast the shadow of a *solid rectangle* the size of the ring, which
+/// is the blue mask this ticket removes (ticket 06). Core Animation's shadow is
+/// not reachable from a deterministic test, so the rule is structural.
+#[test]
+fn the_ring_casts_its_halo_from_the_stroke_not_a_filled_shadow() {
+    let production = module_production();
+    assert!(
+        !production.contains(".setShadowPath("),
+        "`shadowPath` must stay nil so the shadow is derived from the stroke's \
+         alpha channel instead of a filled rectangle"
+    );
+}
+
+/// The ring enters at full strength: the layer's model opacity is its *end*
+/// state, so the frames around the fade's begin time must be filled from the
+/// fade's start value (`fillMode = backwards`), and the layer must already be
+/// in the panel before its fade is attached. Otherwise the first visible frame
+/// presents the model opacity and the ring pops from invisible to full
+/// strength (ticket 06's "闪一下").
+#[test]
+fn the_ring_enters_at_full_strength_without_a_first_frame_step() {
+    let production = module_production();
+    assert!(
+        production.contains("setFillMode("),
+        "the fade must fill the frames before its begin time from the plan's start"
+    );
+    let fill_mode = production
+        .find("kCAFillModeBackwards")
+        .expect("the fade fills backwards");
+    let layer_inserted = production
+        .find("root.addSublayer(&layer)")
+        .expect("the ring layer is inserted through the panel's root");
+    let fade_attached = production
+        .find(".addAnimation_forKey(")
+        .expect("the fade is attached to the ring layer");
+    assert!(
+        layer_inserted < fade_attached,
+        "the layer must join the panel before its fade starts"
+    );
+    assert!(
+        fill_mode < layer_inserted,
+        "the fill mode is part of the fade the layer then starts"
+    );
+}
+
 /// A Toast is a transient, pure-drawing member like the focus ring
 /// (`.scratch/toast/spec.md`): the idle facts count it separately and never
 /// count it as a visible layer or as part of the input shape.

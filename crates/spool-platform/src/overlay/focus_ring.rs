@@ -30,9 +30,12 @@ use objc2_core_graphics::CGMutablePath;
 use objc2_foundation::{NSNumber, NSRect, NSString};
 use objc2_quartz_core::{
     CAAnimation, CAAnimationDelegate, CABasicAnimation, CAMediaTiming, CAMediaTimingFunction,
-    CAShapeLayer, kCAMediaTimingFunctionEaseOut, kCAMediaTimingFunctionLinear,
+    CAShapeLayer, kCAFillModeBackwards, kCAMediaTimingFunctionEaseOut,
+    kCAMediaTimingFunctionLinear,
 };
-use spool_domain::{BackdropPaint, FocusRingEasing, FocusRingPresentationSpec, WindowId};
+use spool_domain::{
+    BackdropPaint, FocusRingEasing, FocusRingFade, FocusRingPresentationSpec, Rect, Size, WindowId,
+};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -150,7 +153,9 @@ impl FocusRingRegistry {
             alpha: spec.alpha,
         });
         let brush = color.CGColor();
-        let path = rounded_path(frame.size, spec.stroke_width, corner_radius);
+        let plan = spec.fade();
+        let outline = spec.outline_rect(Size::new(frame.size.width, frame.size.height));
+        let path = rounded_path(outline, corner_radius);
         let layer = CAShapeLayer::new();
         without_implicit_animations(|| {
             place_layer(&layer, frame);
@@ -158,15 +163,20 @@ impl FocusRingRegistry {
             layer.setFillColor(None);
             layer.setStrokeColor(Some(&brush));
             layer.setLineWidth(spec.stroke_width);
+            // No `shadowPath`: a supplied path is filled with the non-zero
+            // winding rule, so it would cast the shadow of a *solid rectangle*
+            // the size of the ring and paint exactly the blue mask over the
+            // window this ticket removes. With the path left nil, Core
+            // Animation derives the shadow from the layer's own alpha channel —
+            // the 2pt stroke — so the glow is a halo around the line.
             layer.setShadowColor(Some(&brush));
             layer.setShadowOpacity(spec.glow_opacity as f32);
             layer.setShadowRadius(spec.glow_radius);
             layer.setShadowOffset(CGSize::new(0.0, 0.0));
-            layer.setShadowPath(Some(&path));
-            // The model value is the end state: when the fade's animation is
+            // The model value is the fade's end state: when the animation is
             // gone the layer is fully transparent, and the delegate has
             // already removed it from the panel.
-            layer.setOpacity(0.0);
+            layer.setOpacity(plan.to_opacity as f32);
         });
 
         let sequence = {
@@ -174,10 +184,15 @@ impl FocusRingRegistry {
             registry.next_sequence
         };
         let delegate = FocusRingDelegate::new(marker, Rc::downgrade(shared), sequence);
-        let fade = fade_animation(spec);
+        let fade = fade_animation(plan);
         fade.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        layer.addAnimation_forKey(&fade, Some(&NSString::from_str("focusRingFade")));
+        // The layer joins the panel *before* its fade starts, in this same
+        // commit: attached to a detached layer the animation's begin time is
+        // resolved against a commit the layer is not part of yet, which is what
+        // showed the first frame at the model opacity (0) and then jumped to
+        // full strength — the "flash" of ticket 06.
         root.addSublayer(&layer);
+        layer.addAnimation_forKey(&fade, Some(&NSString::from_str("focusRingFade")));
 
         shared.borrow_mut().next_sequence = sequence.saturating_add(1);
         shared.borrow_mut().rings.push(FocusRing {
@@ -192,21 +207,17 @@ impl FocusRingRegistry {
 
 /// The stroked path, in the layer's own coordinate space.
 ///
-/// The stroke is inset by half its width so the outline's outer edge lands on
-/// the ring rectangle instead of straddling it; the glow is a shadow, which
-/// draws outside the bounds on purpose.
+/// `outline` is the domain's [`FocusRingPresentationSpec::outline_rect`]: the
+/// layer already inset by half the stroke width, so Core Animation's centred
+/// stroke lands the line's outer edge on the ring rectangle. The glow is a
+/// shadow, which draws outside the bounds on purpose.
 fn rounded_path(
-    size: CGSize,
-    stroke_width: f64,
+    outline: Rect,
     corner_radius: f64,
 ) -> objc2_core_foundation::CFRetained<CGMutablePath> {
-    let inset = stroke_width / 2.0;
     let rect = CGRect::new(
-        CGPoint::new(inset, inset),
-        CGSize::new(
-            (size.width - stroke_width).max(0.0),
-            (size.height - stroke_width).max(0.0),
-        ),
+        CGPoint::new(outline.origin.x, outline.origin.y),
+        CGSize::new(outline.size.width, outline.size.height),
     );
     let radius = corner_radius.clamp(0.0, rect.size.width.min(rect.size.height) / 2.0);
     let path = CGMutablePath::new();
@@ -218,28 +229,35 @@ fn rounded_path(
     path
 }
 
-/// The fade-out every ring plays: full ring opacity to fully transparent, then
-/// removed (the delegate fires when the animation stops).
-fn fade_animation(spec: &FocusRingPresentationSpec) -> Retained<CABasicAnimation> {
+/// The fade-out every ring plays: the plan's start opacity, then transparent,
+/// then removed (the delegate fires when the animation stops).
+///
+/// `fillMode = backwards` is what makes the plan's start opacity cover the
+/// frame(s) before the animation's begin time. The layer's model opacity is 0
+/// (its end state), and with the default `removed` fill mode every frame
+/// outside the animation's active interval would present that 0 — a visible
+/// 0 → full step right at the ring's onset.
+fn fade_animation(plan: FocusRingFade) -> Retained<CABasicAnimation> {
     let animation = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("opacity")));
-    animation.setDuration(spec.duration_seconds().max(0.0));
-    let from = any_number(1.0);
-    let to = any_number(0.0);
+    animation.setDuration(plan.duration_seconds.max(0.0));
+    let from = any_number(plan.from_opacity);
+    let to = any_number(plan.to_opacity);
     // SAFETY: the values are `NSNumber`s, which is what Key-Value Coding
     // expects for a scalar layer property such as `opacity`.
     unsafe {
         animation.setFromValue(Some(&from));
         animation.setToValue(Some(&to));
     }
-    // SAFETY: the constant is a framework-provided timing-function name and is
-    // valid for the lifetime of the process.
-    // SAFETY: the constants are framework-provided timing-function names and
-    // are valid for the lifetime of the process.
-    let timing = match spec.easing {
+    let timing = match plan.easing {
+        // SAFETY: the constants are framework-provided timing-function names
+        // and are valid for the lifetime of the process.
         FocusRingEasing::Linear => unsafe { kCAMediaTimingFunctionLinear },
         FocusRingEasing::EaseOut => unsafe { kCAMediaTimingFunctionEaseOut },
     };
     animation.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(timing)));
+    // SAFETY: the constant is a framework-provided fill-mode name and is valid
+    // for the lifetime of the process.
+    animation.setFillMode(unsafe { kCAFillModeBackwards });
     animation.setRemovedOnCompletion(true);
     animation
 }
