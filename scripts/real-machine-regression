@@ -1029,7 +1029,7 @@ def daemon_conflict_message(conflict: Dict[str, Any]) -> str:
     return (
         f"an external Spool daemon ({pid_text}) is already serving "
         f"{conflict['socket']}; the whole run is BLOCKED before any case so two "
-        "daemons cannot share the desktop. Stop it with `spool quit`, then rerun."
+        "daemons cannot share the desktop. Stop it with `spool daemon quit`, then rerun."
     )
 
 
@@ -1292,7 +1292,7 @@ def external_daemon_conflict(
 
     The runner never starts a daemon before its cases, so anything answering
     here belongs to someone else (for example the App-owned or main-checkout
-    daemon). It is never killed; the operator stops it with `spool quit`.
+    daemon). It is never killed; the operator stops it with `spool daemon quit`.
     """
     path = socket_path or configured_socket_path()
     if not socket_is_live(path):
@@ -1301,7 +1301,7 @@ def external_daemon_conflict(
         "socket": str(path),
         "pid": socket_owner_pid(path),
         "processes": external_spool_daemons(),
-        "suggestion": f"spool quit  # stop the daemon serving {path}",
+        "suggestion": f"spool daemon quit  # stop the daemon serving {path}",
     }
 
 

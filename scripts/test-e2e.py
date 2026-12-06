@@ -307,7 +307,7 @@ def sigkill_recovery(binary: Path, root: Path) -> None:
     try:
         wait_until(lambda: is_live(socket_path), "daemon after stale-socket recovery")
         assert rpc(socket_path, "status", "recovery-status")["success"] is True
-        quit_cli = run([str(binary), "quit"], env=env)
+        quit_cli = run([str(binary), "daemon", "quit"], env=env)
         assert "Spool daemon terminated" in quit_cli.stdout
         wait_exit(recovered, 0)
     finally:
@@ -937,7 +937,7 @@ def command_surface(binary: Path, root: Path) -> None:
             raise AssertionError(f"{label} failed: {result!r}")
         if stdout is not None and stdout not in output:
             raise AssertionError(f"{label} stdout missing {stdout!r}: {output!r}")
-        expected_method = request_method or args[0]
+        expected_method = request_method or (args[1] if args[0] == "action" else args[0])
         if request.get("method") != expected_method:
             raise AssertionError(f"{label} sent {request!r}, expected method {expected_method!r}")
         if request.get("params") != params:
@@ -969,10 +969,10 @@ def command_surface(binary: Path, root: Path) -> None:
         {"status": "rescued", "scanned": 2, "offscreen": 0, "moved": 0, "unreadable": 0},
         stdout="Nothing to rescue",
     )
-    check("quit restored", ["quit"], {"status": "shutting_down", "unrestored": 0}, stdout="terminated")
+    check("quit restored", ["daemon", "quit"], {"status": "shutting_down", "unrestored": 0}, stdout="terminated")
     check(
         "quit incomplete",
-        ["quit"],
+        ["daemon", "quit"],
         {"status": "shutting_down", "unrestored": 2},
         stdout="2 window(s)",
         expected_code=1,
@@ -981,40 +981,40 @@ def command_surface(binary: Path, root: Path) -> None:
     # parked, so quit must not exit cleanly even though the RPC succeeded.
     check(
         "quit enumeration failure",
-        ["quit"],
+        ["daemon", "quit"],
         {"status": "shutting_down", "unrestored": 8},
         stdout="⚠️  Spool daemon terminated, but 8 window(s) could not be moved back on screen.",
         expected_code=1,
     )
-    check("reconcile ran", ["reconcile"], {"status": "ran"}, stdout="Reconcile ran")
-    check("reconcile queued", ["reconcile"], {"status": "queued"}, stdout="Reconcile queued")
-    check("reconcile disabled", ["reconcile"], {"status": "disabled"}, stdout="Reconcile disabled")
-    check("toggle enabled", ["toggle"], {"tiling": True}, stdout="Enabled")
-    check("toggle paused", ["toggle"], {"tiling": False}, stdout="Paused")
+    check("reconcile ran", ["action", "reconcile"], {"status": "ran"}, stdout="Reconcile ran")
+    check("reconcile queued", ["action", "reconcile"], {"status": "queued"}, stdout="Reconcile queued")
+    check("reconcile disabled", ["action", "reconcile"], {"status": "disabled"}, stdout="Reconcile disabled")
+    check("toggle enabled", ["daemon", "toggle"], {"tiling": True}, stdout="Enabled")
+    check("toggle paused", ["daemon", "toggle"], {"tiling": False}, stdout="Paused")
     check(
         "layout swap",
-        ["layout", "swap", "right"],
+        ["action", "layout", "swap", "right"],
         {"status": "swapped", "containerA": "t:101", "containerB": "t:102"},
         stdout="Swapped chain windows",
         params={"operation": "swap", "direction": "right"},
     )
     check(
         "layout swap no neighbour",
-        ["layout", "swap", "left"],
+        ["action", "layout", "swap", "left"],
         {"outcome": "noNeighbour"},
         stdout="no window in that direction",
         params={"operation": "swap", "direction": "left"},
     )
     check(
         "layout insert",
-        ["layout", "insert", "42", "3"],
+        ["action", "layout", "insert", "42", "3"],
         {"status": "inserted", "slot": 3},
         stdout="Inserted window #42 at slot 3",
         params={"operation": "insert", "windowId": "42", "slot": "3"},
     )
     check(
         "layout insert unknown window",
-        ["layout", "insert", "99", "0"],
+        ["action", "layout", "insert", "99", "0"],
         {"outcome": "unknownWindow"},
         stdout="unknownWindow",
         params={"operation": "insert", "windowId": "99", "slot": "0"},
@@ -1022,28 +1022,30 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "layout profile set",
-        ["layout", "profile", "set", "1", "0.4"],
+        ["action", "layout", "profile", "set", "1", "0.4"],
         {"status": "applied"},
         stdout="Set slot 1 ratio to 0.4",
         params={"operation": "profileSet", "slot": "1", "ratio": "0.4"},
     )
     check(
         "layout profile reset",
-        ["layout", "reset"],
+        ["action", "layout", "reset"],
         {"status": "applied"},
         stdout="Reset the current Space Slot Profile",
         params={"operation": "reset"},
     )
     check(
         "layout profile undo reset",
-        ["layout", "undoReset"],
+        ["action", "layout", "undoReset"],
         {"status": "applied"},
         stdout="Restored the Slot Profile",
         params={"operation": "undoReset"},
     )
     for invalid_ratio in ("0", "1", "-0.1", "NaN", "inf"):
+        # `--` keeps clap from reading a negative ratio as a flag, so the ratio
+        # validator (not argument parsing) is the thing under test.
         code, output, error = capture(
-            [str(binary), "layout", "profile", "set", "0", invalid_ratio], env
+            [str(binary), "action", "layout", "profile", "set", "0", "--", invalid_ratio], env
         )
         if code != 1 or error or "Invalid ratio" not in output:
             raise AssertionError(
@@ -1052,7 +1054,7 @@ def command_surface(binary: Path, root: Path) -> None:
             )
     check(
         "layout insert invalid slot",
-        ["layout", "insert", "42", "99"],
+        ["action", "layout", "insert", "42", "99"],
         {"outcome": "invalidSlot"},
         stdout="invalidSlot",
         params={"operation": "insert", "windowId": "42", "slot": "99"},
@@ -1061,35 +1063,35 @@ def command_surface(binary: Path, root: Path) -> None:
     for direction in ("left", "right", "up", "down", "first", "last", "next", "prev", "floating", "tiling"):
         check(
             f"focus {direction}",
-            ["focus", direction],
+            ["action", "focus", direction],
             {"focusedWindow": "42"},
             stdout=f"Focus shifted {direction}",
             params={"direction": direction},
         )
     check(
         "swap direction",
-        ["swap", "right"],
+        ["action", "swap", "right"],
         {"status": "swapped", "containerA": "t:101", "containerB": "t:102"},
         stdout="Swapped containers t:101 and t:102",
         params={"direction": "right"},
     )
     check(
         "swap no neighbour",
-        ["swap", "left"],
+        ["action", "swap", "left"],
         {"outcome": "noNeighbour"},
         stdout="no window in that direction",
         params={"direction": "left"},
     )
     check(
         "swap explicit",
-        ["swap", "t:101", "t:102"],
+        ["action", "swap", "t:101", "t:102"],
         {"status": "swapped"},
         stdout="Swapped containers t:101 and t:102",
         params={"containerA": "t:101", "containerB": "t:102"},
     )
     check(
         "swap rejected",
-        ["swap", "t:101", "t:101"],
+        ["action", "swap", "t:101", "t:101"],
         {"outcome": "sameContainer"},
         stdout="sameContainer",
         params={"containerA": "t:101", "containerB": "t:101"},
@@ -1097,7 +1099,7 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "tree human",
-        ["tree"],
+        ["action", "tree"],
         {"spaces": []},
         stdout="(No initialized Spaces)",
         request_method="tree",
@@ -1105,7 +1107,7 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "tree json",
-        ["tree", "--json"],
+        ["action", "tree", "--json"],
         {"spaces": []},
         stdout='"spaces"',
         request_method="tree",
@@ -1113,7 +1115,7 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "space switch next",
-        ["space", "switch", "next"],
+        ["action", "space", "switch", "next"],
         {"outcome": "switched"},
         stdout="space next: switched",
         request_method="switchSpace",
@@ -1121,7 +1123,7 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "space move prev with follow",
-        ["space", "move", "prev", "--follow"],
+        ["action", "space", "move", "prev", "--follow"],
         {"outcome": "moved"},
         stdout="space prev: moved",
         request_method="moveContainerToSpace",
@@ -1129,7 +1131,7 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "display focus right",
-        ["display", "focus", "right"],
+        ["action", "display", "focus", "right"],
         {"outcome": "focused"},
         stdout="display right: focused",
         request_method="focusDisplay",
@@ -1137,7 +1139,7 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "display focus by id",
-        ["display", "focus", "display-uuid"],
+        ["action", "display", "focus", "display-uuid"],
         {"outcome": "focused"},
         stdout="display display-uuid: focused",
         request_method="focusDisplay",
@@ -1145,7 +1147,7 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "display focus missing id",
-        ["display", "focus", "missing-display"],
+        ["action", "display", "focus", "missing-display"],
         {"outcome": "failed"},
         stdout="failed",
         request_method="focusDisplay",
@@ -1154,7 +1156,7 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "display move by id",
-        ["display", "move", "display-uuid"],
+        ["action", "display", "move", "display-uuid"],
         {"outcome": "noNeighbour"},
         stdout="noNeighbour",
         request_method="moveContainerToDisplay",
@@ -1162,7 +1164,7 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "display move requires tiling",
-        ["display", "move", "right", "--follow"],
+        ["action", "display", "move", "right", "--follow"],
         {"outcome": "requiresTilingContainer"},
         stdout="requiresTilingContainer",
         request_method="moveContainerToDisplay",
@@ -1173,7 +1175,7 @@ def command_surface(binary: Path, root: Path) -> None:
         for outcome in ("applied", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
             check(
                 f"{command} outcome {outcome}",
-                [command, "right"],
+                ["action", command, "right"],
                 {"outcome": outcome},
                 stdout=outcome,
                 request_method=method,
@@ -1182,7 +1184,7 @@ def command_surface(binary: Path, root: Path) -> None:
     for outcome in ("applied", "failed", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
         check(
             f"floating move outcome {outcome}",
-            ["floating", "move", "--dx", "-24.5", "--dy", "13"],
+            ["action", "floating", "move", "--dx", "-24.5", "--dy", "13"],
             {"outcome": outcome},
             stdout=f"Floating move: {outcome}",
             request_method="floatingMove",
@@ -1196,36 +1198,39 @@ def command_surface(binary: Path, root: Path) -> None:
     ):
         check(
             f"toggle floating {layer}",
-            ["toggleFloating"],
+            ["action", "toggleFloating"],
             {"layer": layer},
             stdout=text,
             request_method="toggleFloating",
         )
 
     argument_failures = (
-        ["layout"],
-        ["layout", "swap"],
-        ["layout", "swap", "diagonal"],
-        ["layout", "swap", "left", "extra"],
-        ["layout", "insert", "not-a-window", "0"],
-        ["layout", "insert", "42", "not-a-slot"],
-        ["layout", "insert", "42"],
-        ["focus"],
-        ["swap"],
-        ["swap", "diagonal"],
-        ["swap", "4200123"],
-        ["move"],
-        ["resize"],
-        ["floating"],
-        ["floating", "move"],
-        ["floating", "move", "--dx", "24"],
-        ["floating", "move", "--dx", "NaN", "--dy", "1"],
-        ["floating", "move", "--dx", "1", "--dy", "inf"],
-        ["floating", "move", "--dx", "1", "--dy", "2", "extra"],
+        ["action", "layout"],
+        ["action", "layout", "swap"],
+        ["action", "layout", "swap", "diagonal"],
+        ["action", "layout", "swap", "left", "extra"],
+        ["action", "layout", "insert", "not-a-window", "0"],
+        ["action", "layout", "insert", "42", "not-a-slot"],
+        ["action", "layout", "insert", "42"],
+        ["action", "focus"],
+        ["action", "swap"],
+        ["action", "swap", "diagonal"],
+        ["action", "swap", "4200123"],
+        ["action", "move"],
+        ["action", "resize"],
+        ["action", "floating"],
+        ["action", "floating", "move"],
+        ["action", "floating", "move", "--dx", "24"],
+        ["action", "floating", "move", "--dx", "NaN", "--dy", "1"],
+        ["action", "floating", "move", "--dx", "1", "--dy", "inf"],
+        ["action", "floating", "move", "--dx", "1", "--dy", "2", "extra"],
     )
     for args in argument_failures:
         code, output, error = capture([str(binary), *args], env)
-        if code != 1 or error:
+        # clap usage errors go to stderr; the local validators (invalid ratio,
+        # non-finite floating move) still print on stdout. Either way the
+        # process must exit 1 before it opens the socket.
+        if code != 1 or not (output or error):
             raise AssertionError(f"expected a pre-transport argument failure for {args}: {(code, output, error)!r}")
 
     missing, _ = fake_rpc_round_trip(binary, ["rescue"], env, {})
@@ -1235,35 +1240,45 @@ def command_surface(binary: Path, root: Path) -> None:
     dead_env = env.copy()
     dead_env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
     for args in (
-        ["reconcile"],
-        ["toggle"],
-        ["toggleFloating"],
-        ["layout", "swap", "left"],
-        ["layout", "insert", "42", "0"],
-        ["focus", "right"],
-        ["focus", "floating"],
-        ["focus", "tiling"],
-        ["swap", "left"],
-        ["swap", "t:101", "t:102"],
-        ["tree"],
-        ["space", "switch", "next"],
-        ["space", "move", "prev", "--follow"],
-        ["display", "focus", "right"],
-        ["display", "move", "right"],
-        ["floating", "move", "--dx", "24", "--dy", "-13"],
-        ["move", "right"],
-        ["resize", "down"],
-        ["quit"],
+        ["action", "reconcile"],
+        ["daemon", "toggle"],
+        ["action", "toggleFloating"],
+        ["action", "layout", "swap", "left"],
+        ["action", "layout", "insert", "42", "0"],
+        ["action", "focus", "right"],
+        ["action", "focus", "floating"],
+        ["action", "focus", "tiling"],
+        ["action", "swap", "left"],
+        ["action", "swap", "t:101", "t:102"],
+        ["action", "tree"],
+        ["action", "space", "switch", "next"],
+        ["action", "space", "move", "prev", "--follow"],
+        ["action", "display", "focus", "right"],
+        ["action", "display", "move", "right"],
+        ["action", "floating", "move", "--dx", "24", "--dy", "-13"],
+        ["action", "move", "right"],
+        ["action", "resize", "down"],
+        ["action", "rules", "explain", "42"],
+        ["action", "rules", "undo", "42"],
+        ["action", "rpc", "status"],
+        ["daemon", "quit"],
+        ["daemon", "toggle"],
     ):
         code, output, error = capture([str(binary), *args], dead_env)
-        if error:
-            raise AssertionError(f"daemon-missing command emitted stderr for {args}: {error!r}")
-        expected = "Spool daemon is not running" if args == ["quit"] else "Could not connect"
-        if expected not in output:
-            raise AssertionError(f"daemon-missing command text missing for {args}: {output!r}")
-        expected_code = 1 if args[0] in {"reconcile", "tree", "space", "display"} else 0
-        if code != expected_code:
-            raise AssertionError(f"daemon-missing exit for {args}: {code}, expected {expected_code}")
+        # Ticket 149/02: every daemon command shares one diagnostic, on stderr,
+        # and exits 1 so a `set -e` script sees the failure.
+        expected = (
+            f"Could not reach the Spool daemon at {dead_env['SPOOL_SOCKET_PATH']}. "
+            "Start it with `spool run`."
+        )
+        if code != 1:
+            raise AssertionError(f"daemon-missing exit for {args}: {code}, expected 1")
+        if expected not in error:
+            raise AssertionError(
+                f"daemon-missing diagnostic missing for {args}: stderr={error!r} stdout={output!r}"
+            )
+        if output:
+            raise AssertionError(f"daemon-missing command wrote stdout for {args}: {output!r}")
 
     # Ticket 146/02: `rescue` is dual-mode. No daemon listening means a local
     # standalone rescue; the empty-desktop seam keeps it off the real desktop.
@@ -1276,7 +1291,7 @@ def command_surface(binary: Path, root: Path) -> None:
         if args == ["rescue", "--standalone"] and "Spool daemon is not running" in output:
             raise AssertionError(f"--standalone must skip the daemon: {output!r}")
     code, output, error = capture([str(binary), "rescue", "--unknown"], dead_env)
-    if code != 1 or error or "Unknown option for rescue" not in output:
+    if code != 1 or output or "unexpected argument '--unknown'" not in error:
         raise AssertionError(f"rescue unknown flag did not fail: {(code, output, error)!r}")
     denied, _ = fake_rpc_error_round_trip(binary, ["rescue"], env, "Accessibility permission is not granted")
     if denied[0] != 1 or "Accessibility permission is not granted" not in denied[1] or "[standalone]" in denied[1]:
@@ -1297,33 +1312,64 @@ def cli_surface(binary: Path, root: Path) -> None:
         code, output, error = capture([str(binary), *args], env)
         if code != 0 or error or not output.startswith("Spool (i3wm-style Tiling Window Manager for macOS)"):
             raise AssertionError(f"version surface failed for {args}: {(code, output, error)!r}")
+    # Usage errors: clap prints them on stderr and the CLI exits 1. This covers
+    # the removed top-level spellings (now unknown commands), missing
+    # subcommands, extra positional arguments, and invalid values.
     for args in (
         ["retile"],
         ["rpc"],
+        ["focus", "right"],
+        ["swap", "left"],
+        ["tree"],
+        ["space", "switch", "next"],
+        ["display", "focus", "right"],
+        ["move", "right"],
+        ["resize", "down"],
+        ["floating", "move", "--dx", "1", "--dy", "2"],
+        ["toggleFloating"],
+        ["layout", "reset"],
+        ["reconcile"],
+        ["toggle"],
+        ["quit"],
+        ["rules", "explain", "42"],
+        ["rules", "undo", "42"],
+        ["action"],
+        ["daemon"],
+        ["action", "focus", "right", "extra"],
+        ["action", "move", "right", "extra"],
+        ["action", "resize", "right", "extra"],
+        ["action", "swap", "left", "extra", "ignored"],
         ["config"],
         ["config", "unknown"],
         ["config", "path", "extra"],
         ["config", "check", "extra"],
         ["config", "reset", "extra"],
         ["config", "show", "extra"],
-        ["layout", "swap", "diagonal"],
-        ["layout", "insert", "42"],
+        ["action", "layout", "swap", "diagonal"],
+        ["action", "layout", "insert", "42"],
+        ["daemon", "quit", "extra"],
+        ["daemon", "restart"],
     ):
         code, output, error = capture([str(binary), *args], env)
-        if code != 1 or error or not output:
+        if code != 1 or output or not error:
             raise AssertionError(f"argument/help exit mismatch for {args}: {(code, output, error)!r}")
+
+    # Help at every depth is exit 0 on stdout with nothing on stderr.
     for args in (
-        ["focus", "right", "extra"],
-        ["move", "right", "extra"],
-        ["resize", "right", "extra"],
-        ["swap", "left", "extra", "ignored"],
+        ["action", "--help"],
+        ["daemon", "--help"],
+        ["action", "space", "--help"],
+        ["action", "space", "move", "next", "--follow", "--help"],
+        ["action", "rules", "--help"],
+        ["config", "--help"],
+        ["-h"],
     ):
         code, output, error = capture([str(binary), *args], env)
-        if code != 0 or error or "Could not connect" not in output:
-            raise AssertionError(f"forwarded-argument surface failed for {args}: {(code, output, error)!r}")
+        if code != 0 or error or not output.startswith("Usage: spool"):
+            raise AssertionError(f"layered help failed for {args}: {(code, output, error)!r}")
 
     response_data = {"nested": [1, True, "value", None], "object": {"ok": True, "count": 2}}
-    result, request = fake_rpc_round_trip(binary, ["rpc", "focus", "direction:left"], env, response_data)
+    result, request = fake_rpc_round_trip(binary, ["action", "rpc", "focus", "direction:left"], env, response_data)
     code, output, error = result
     if code != 0 or error:
         raise AssertionError(f"rpc surface failed: {result!r}")
@@ -1334,10 +1380,14 @@ def cli_surface(binary: Path, root: Path) -> None:
     if request.get("method") != "focus" or request.get("params") != {"direction": "left"}:
         raise AssertionError(f"rpc request shape mismatch: {request!r}")
 
-    for args in (["rpc", "status"], ["status"]):
-        code, output, error = capture([str(binary), *args], env)
-        if code != 0 or error or ("RPC call failed" if args[0] == "rpc" else "Not Running") not in output:
-            raise AssertionError(f"daemon-missing CLI surface failed for {args}: {(code, output, error)!r}")
+    # `status` is native: no daemon means exit 0 with the local summary.
+    # `action rpc` is a daemon command: no daemon means exit 1 with the shared diagnostic.
+    code, output, error = capture([str(binary), "status"], env)
+    if code != 0 or error or "Not Running" not in output:
+        raise AssertionError(f"daemon-missing status surface failed: {(code, output, error)!r}")
+    code, output, error = capture([str(binary), "action", "rpc", "status"], env)
+    if code != 1 or output or "Could not reach the Spool daemon" not in error:
+        raise AssertionError(f"daemon-missing rpc surface failed: {(code, output, error)!r}")
 
 
 def rpc_matrix(binary: Path, root: Path) -> None:
@@ -1516,7 +1566,7 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
             "'containerA'/'containerB' parameters"
         )
 
-        toggle_cli = run([str(binary), "toggle"], env=env)
+        toggle_cli = run([str(binary), "daemon", "toggle"], env=env)
         assert "✅ Tiling state toggled: Paused" in toggle_cli.stdout
         assert rpc(socket_path, "quit", "engine-quit")["success"] is True
         wait_exit(daemon, 0)
@@ -1542,7 +1592,7 @@ def rust_queued_reconcile(binary: Path, root: Path) -> None:
             "success": True,
             "data": {"status": "queued"},
         }
-        queued_cli = run([str(binary), "reconcile"], env=env)
+        queued_cli = run([str(binary), "action", "reconcile"], env=env)
         assert "⏳ Reconcile queued until layout gates open." in queued_cli.stdout
         assert rpc(socket_path, "quit", "queued-reconcile-quit")["success"] is True
         wait_exit(daemon, 0)
@@ -1620,7 +1670,7 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
                 "error": f"Unknown focus direction '{direction}'",
             }
 
-        cli = run([str(binary), "focus", "right"], env=env)
+        cli = run([str(binary), "action", "focus", "right"], env=env)
         assert "✅ Focus shifted right. Current focused window: #2" in cli.stdout
         no_neighbour = rpc(
             socket_path,
@@ -1656,15 +1706,15 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
             "success": True,
             "data": {"status": "inserted", "slot": 0},
         }
-        inserted_cli = run([str(binary), "layout", "insert", "3", "0"], env=env)
+        inserted_cli = run([str(binary), "action", "layout", "insert", "3", "0"], env=env)
         assert "✅ Inserted window #3 at slot 0." in inserted_cli.stdout
         unknown_code, unknown_output, unknown_error = capture(
-            [str(binary), "layout", "insert", "999", "0"], env
+            [str(binary), "action", "layout", "insert", "999", "0"], env
         )
         assert unknown_code == 1 and not unknown_error
         assert "unknownWindow" in unknown_output
         invalid_code, invalid_output, invalid_error = capture(
-            [str(binary), "layout", "insert", "3", "99"], env
+            [str(binary), "action", "layout", "insert", "3", "99"], env
         )
         assert invalid_code == 1 and not invalid_error
         assert "invalidSlot" in invalid_output
@@ -1680,14 +1730,14 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
         assert invalid_ratio["success"] is False
         assert not profile_path.exists(), "invalid ratio must not create profile state"
         invalid_cli_code, invalid_cli_output, invalid_cli_error = capture(
-            [str(binary), "layout", "profile", "set", "0", "NaN"], env
+            [str(binary), "action", "layout", "profile", "set", "0", "NaN"], env
         )
         assert invalid_cli_code == 1 and not invalid_cli_error
         assert "Invalid ratio" in invalid_cli_output
         assert not profile_path.exists(), "invalid CLI ratio must not write profile state"
 
         profile_set = run(
-            [str(binary), "layout", "profile", "set", "0", "0.25"], env=env
+            [str(binary), "action", "layout", "profile", "set", "0", "0.25"], env=env
         )
         assert "Set slot 0 ratio to 0.25" in profile_set.stdout
         assert read_profile_ratios(profile_path, space_id) == [
@@ -1695,13 +1745,13 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
             0.6180339887498949,
         ]
 
-        reset = run([str(binary), "layout", "reset"], env=env)
+        reset = run([str(binary), "action", "layout", "reset"], env=env)
         assert "Reset the current Space Slot Profile" in reset.stdout
         assert read_profile_ratios(profile_path, space_id) == [
             0.6180339887498949,
             0.6180339887498949,
         ]
-        undo = run([str(binary), "layout", "undoReset"], env=env)
+        undo = run([str(binary), "action", "layout", "undoReset"], env=env)
         assert "Restored the Slot Profile" in undo.stdout
         assert read_profile_ratios(profile_path, space_id) == [
             0.25,
@@ -1709,7 +1759,7 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
         ]
 
         profile_set_again = run(
-            [str(binary), "layout", "profile", "set", "0", "0.4"], env=env
+            [str(binary), "action", "layout", "profile", "set", "0", "0.4"], env=env
         )
         assert profile_set_again.returncode == 0
         assert read_profile_ratios(profile_path, space_id) == [
@@ -1717,7 +1767,7 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
             0.6180339887498949,
         ]
         invalidated_code, invalidated_output, invalidated_error = capture(
-            [str(binary), "layout", "undoReset"], env
+            [str(binary), "action", "layout", "undoReset"], env
         )
         assert invalidated_code == 1 and not invalidated_error
         assert "noResetSnapshot" in invalidated_output
@@ -1734,7 +1784,7 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
                 for container_id in leaf_container_ids(child)
             ]
 
-        leaves = leaf_container_ids(tree["data"]["spaces"][0]["tree"])
+        leaves = leaf_container_ids(tree["data"]["spaces"][0]["action", "tree"])
         explicit = rpc(
             socket_path,
             "swap",
@@ -1896,14 +1946,14 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
         }
 
         floating_cli = run(
-            [str(binary), "floating", "move", "--dx", "24", "--dy", "-13"], env=env
+            [str(binary), "action", "floating", "move", "--dx", "24", "--dy", "-13"], env=env
         )
         assert "↔️  Floating move: applied" in floating_cli.stdout
-        cli = run([str(binary), "move", "right"], env=env)
+        cli = run([str(binary), "action", "move", "right"], env=env)
         assert "↔️  Move right: applied" in cli.stdout
-        resize_cli = run([str(binary), "resize", "down"], env=env)
+        resize_cli = run([str(binary), "action", "resize", "down"], env=env)
         assert "⤢  Resize down: noFloatingFocus" in resize_cli.stdout
-        floating_cli = run([str(binary), "toggleFloating"], env=env)
+        floating_cli = run([str(binary), "action", "toggleFloating"], env=env)
         assert "✅ Focused window is now tiled." in floating_cli.stdout
 
         final_status = rpc(socket_path, "status", "floating-status-final")

@@ -14,7 +14,7 @@ Spool 用每个 Known Space 的 Window Chain + Slot Profile 保存平铺真值�
 - **Window Chain 导航**：方向聚焦只在当前链内解析，另有 prev/next 与首尾命令；四档回环策略默认 `off`。
 - **浮动层**：与容器树并列的扁平列表，左右导航、`AXRaise` 倒序抬升的 Z 序、独立于平铺层的焦点归属。
 - **每 Space 一条链**：每个 Known Space 独立维护 Window Chain、Slot Profile、浮动层、焦点与对账状态。
-- **Manual Reconcile**：执行 `spool reconcile` 或按 `⌥R`，对所有 Known Space 做内存成员对账，并对全部 Visible Space 完成布局与真实窗口写入，同时保留现有 Window Chain 与 Slot Profile。
+- **Manual Reconcile**：执行 `spool action reconcile` 或按 `⌥R`，对所有 Known Space 做内存成员对账，并对全部 Visible Space 完成布局与真实窗口写入，同时保留现有 Window Chain 与 Slot Profile。
 - **纯数据配置**：`config.toml`、`config.yaml`、`config.yml`、`config.json` 解析成同一份规范文档，共用同一个校验器；随包默认是 `config.toml`。
 
 ## 安装与运行
@@ -59,49 +59,90 @@ Agent 执行真机回归、选择单例或处理必须人工观察的 case 时�
 `spool --help` 的完整输出：
 
 ```text
-run               启动核心守护进程（默认）
-status [--windows] [--json]
-                  查看 daemon version/schema、权限、显示器/Space 与受管窗口事实；
-                  --windows 打印完整显示器/Space/窗口布局，--json 输出机器可读 JSON
-focus <dir>       left | right | up | down | first | last | next | prev
-focus floating    焦点移入浮动层（最近使用的那一个）
-focus tiling      焦点移回平铺层
-move <dir>        浮动窗口向指定方向移动 20px
-resize <dir>      浮动窗口向指定方向扩展/收缩 20px
-reconcile         请求一次 Manual Reconcile，修正系统事实并保留现有布局
-toggle            开启 / 暂停平铺管理
-toggleFloating    焦点窗口在 Window Chain 与 Floating Layer 之间切换
-rescue [--standalone]
-                  把所有离屏标准窗口召回所属屏幕中央：daemon 运行时走 daemon 跳过已停放
-                  窗口；未运行时自动本地跨所有 Space 救援并标注 [standalone]；
-                  --standalone 跳过 daemon 直接本地救援（不改 Space 归属，处理被规则移
-                  到另一个 Space 的窗口用 rules undo）
-swap <dir>        兼容入口：与指定方向上最近的 Tiling Container 交换内容
-swap <id1> <id2>  按 ContainerID 交换两个 Tiling 槽位内容
-tree [--json]     查看 Space、Display、ContainerID、焦点与容器结构
-rules list        打印生效的窗口规则（读同一份配置，不需要 daemon）
-rules explain <window-id>
-                  查看单个窗口的事实、命中的规则与应用状态（需要 daemon）
-rules undo <window-id>
-                  把被规则移到别的 Space 的窗口带回可见 Space 并清除规则状态（需要 daemon）
-space switch <t>  切换 Focus Display 的 Space：next | prev | <space-id>
-space move <t>    把 Focused Container 移到 Space；可选 --follow
-display focus <t> 切换 Focus Display：left | right | up | down | <display-id>
-display move <t>  把 Focused Container 移到显示器；可选 --follow
-layout swap <dir> 与方向上的 Window Chain 相邻窗口交换内容
-layout insert <id> <slot> 把已有窗口移动到精确槽位
-quit              优雅终止守护进程（先把停放窗口移回屏幕）
-rpc <method> [k:v] 直接发一条 JSON-RPC 请求
-config path       打印选中的配置文件与格式
-config check      求值配置但不碰任何文件
-config effective  打印当前生效的配置路径、格式、解析后的快捷键与窗口规则
-config reset      备份当前配置并替换为内置默认
-config show       打印内置默认配置
-config show --format json|toml|yaml
-                  把内置默认渲染成指定格式
+Modern macOS Tiling Window Manager (Rust + i3wm)
+
+Native commands (work without a daemon by default):
+  run, status, rescue, config, rules
+
+Daemon actions (need the running daemon):
+  spool action <command>
+
+Daemon control (need the running daemon):
+  spool daemon <quit|toggle>
+
+Usage: spool [COMMAND]
+
+Commands:
+  run      Start the Spool core daemon with Local IPC / RPC server (default)
+  status   Check daemon status, system permissions, and managed window constraints
+  rescue   Recall every offscreen standard window back to its display
+  config   Read or validate the user config file (no daemon needed)
+  rules    Inspect the window rules in effect
+  action   Interact with the running daemon: window, layout and rule actions
+  daemon   Control the running daemon: lifecycle and toggles
+  help     Print this message
+  version  Print the version
+
+Options:
+  -v, --version
+          Print the version
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Layers:
+  Native commands (run, status, rescue, config, rules) work without a daemon by default.
+  `spool action <command>` talks to the running daemon: window, layout and rule actions.
+  `spool daemon <quit|toggle>` controls the running daemon.
+  Every command that needs the daemon exits 1 with the same diagnostic when it is unreachable.
 ```
 
-地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥R` 请求同一次 Manual Reconcile。
+`spool action --help` 的完整输出：
+
+```text
+Window, layout and rule actions against the running daemon.
+Focus, swap, tree, space, display, floating, move, resize, layout,
+reconcile, toggleFloating, rules explain|undo, rpc.
+
+Usage: spool action <COMMAND>
+
+Commands:
+  focus           Move focus: left | right | up | down | first | last | next | prev, or floating / tiling
+  swap            Swap the focused tiling container with its nearest directional neighbour, or two by ID
+  tree            Show initialized Spaces, ContainerIDs, focus, and trees
+  space           Switch Space or move the focused container to another Space
+  display         Focus a Display or move the focused tiled window between displays
+  floating        Move the focused floating window by signed pixels
+  move            Nudge the focused floating window 20px: left | right | up | down
+  resize          Grow/shrink the focused floating window 20px: left | right | up | down
+  layout          Swap, insert, set slot ratios, reset or undo a reset of the Window Chain layout
+  reconcile       Reconcile system facts without rebuilding the existing layout (default: ⌥⌘R)
+  toggleFloating  Toggle the focused window between the Window Chain and Floating Layer
+  rules           Show one window's matched rule or undo a rule move (daemon needed)
+  rpc             Send a custom JSON-RPC request over the local IPC socket
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+`spool daemon --help` 的完整输出：
+
+```text
+Daemon lifecycle and control: `quit` terminates it, `toggle` pauses or resumes tiling.
+
+Usage: spool daemon <COMMAND>
+
+Commands:
+  quit    Gracefully terminate the running daemon
+  toggle  Toggle tiling on/off (enable / pause)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+地址是本地 Unix Domain Socket；`spool action rpc` 是逃生口，也是补命令之前的临时手段。`spool action reconcile` 与默认的 `⌥R` 请求同一次 Manual Reconcile。
 
 `spool status --windows` 是展示完整布局的唯一 CLI 入口；`--json` 保留 RPC `status` 的既有键，并在与 `--windows` 组合时把布局快照放在 `windows` 键下。RPC 方法 `dump` 仍然存在，因为系统探针与 real-machine regression 直接走 Local IPC；只有 CLI 子命令被合并，避免维护两条文本入口。
 
@@ -280,7 +321,7 @@ backdrop 不画它们的轮廓；backdrop 只负责 padding 带里的 `backgroun
 
 旧默认 `padding = { 12, 12, 12, 12 }`、`gap = 12` 对应新默认 `spacePadding = 6`（四边）、`containerPadding = 6`：窗口间距与屏幕边缘仍是 12，气泡底板和分割把手位置不变；50/50 的窗口矩形逐像素一致，不等分 split 的内部分界线会按 `gap × (2r − 1)` 轻微移动（默认第一槽约 2.8pt）。若只把 `gap` 换成 `containerPadding = 6` 而保留 `spacePadding = 12`，窗口间距仍是 12，但窗口会在朝向屏幕边缘的一侧各缩进 6。
 
-**比例快捷键。** `alt+0` / `alt+=` / `alt+-` 调整焦点平铺窗口与它**直接邻居**之间那条分割线：`layoutRatioCycle` 按 `ratioPresets` 升序循环（最后一个之后回到第一个），`layoutRatioGrow` / `layoutRatioShrink` 按 `ratioStep` 增减。配置值与动作都表示**焦点窗口自己的份额**；当焦点是链中最后一个窗口（位于 Split 的第二个子节点）时，写入的槽位比例自动取反。结果夹在 `0.1..=0.9`。焦点在浮动层、没有焦点、或平铺链只有一个窗口时不写任何窗口，daemon 记一条 Notice 诊断。它们和 `layout profile set` 改的是同一份持久化 Slot Profile，因此重启后仍保留。
+**比例快捷键。** `alt+0` / `alt+=` / `alt+-` 调整焦点平铺窗口与它**直接邻居**之间那条分割线：`layoutRatioCycle` 按 `ratioPresets` 升序循环（最后一个之后回到第一个），`layoutRatioGrow` / `layoutRatioShrink` 按 `ratioStep` 增减。配置值与动作都表示**焦点窗口自己的份额**；当焦点是链中最后一个窗口（位于 Split 的第二个子节点）时，写入的槽位比例自动取反。结果夹在 `0.1..=0.9`。焦点在浮动层、没有焦点、或平铺链只有一个窗口时不写任何窗口，daemon 记一条 Notice 诊断。它们和 `spool action layout profile set` 改的是同一份持久化 Slot Profile，因此重启后仍保留。
 
 配置只在启动时读一次，没有热重载：改完要重启守护进程。`spool config check` 是不碰文件的校验入口，`spool config effective` 展示实际生效的快捷键与动作语义，`spool config reset` 是显式出路（会先备份现有文件）。
 
