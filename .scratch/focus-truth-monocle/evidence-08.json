@@ -1,0 +1,61 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/focus-truth-monocle/issues/08-focus-ring-follows-the-presented-surface.md",
+  "outcome": "PASS",
+  "runtime_commit": "673c63a6",
+  "note": "Item #156 ticket 08: focus-ring geometry now asks the stand-in host first. play_focus_ring_for reads standins.standin_window_frame(window) (the presented cover's frame), falls back to desktop.window_server_frame(window) only when no cover is up, and plays nothing when neither fact exists or when a cover is presented but unmeasurable (fail-closed, no ring on the parked off-screen rect). Corner radius stays spaces.config().window_corner_radius, the target Space stays spaces.window_space(window) rather than the engine's current Space, and the presentation call play_focus_ring(space, window, frame, corner_radius, spec) is unchanged. Coordinates need no conversion: SystemStandInPresenter::window_frame returns None unless the proxy is shown and flips AppKit into top-left global, the same space as window_server_frame and overlay::panel::engine_layer_frame. Ring is still a one-shot at focus-event time, so mid-flight alignment against an animating cover is a human real-machine item, not a deterministic claim.",
+  "commands": [
+    {
+      "command": "cargo test -p spool-daemon focus_ring",
+      "status": "PASS",
+      "detail": "13 passed; +5 new (presented cover frame wins over the parked WindowServer frame, fallback to the WindowServer frame when nothing is presented, no ring when neither fact exists, no ring when a presented cover has no frame fact, ring lands on the owning Space while the engine sits on another Space with a cover presented)"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "787 passed (rebased on main 1c55475b)"
+    },
+    {
+      "command": "cargo test -p spool-domain",
+      "status": "PASS",
+      "detail": "495 passed (rebased on main 1c55475b)"
+    },
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS",
+      "detail": "300 + 96 probe passed; no platform code touched"
+    },
+    {
+      "command": "cargo fmt --all --check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "exit 0; test ledger unchanged (additions only, no rename or removal)"
+    },
+    {
+      "command": "cargo clippy -p spool-daemon -p spool-platform -p spool-domain --all-targets",
+      "status": "PASS",
+      "detail": "no deny-level findings"
+    }
+  ],
+  "test_counts": {
+    "spool-domain_tests": 495,
+    "spool-daemon_tests": 787,
+    "spool-platform_tests": 300,
+    "spool-platform_probe_tests": 96
+  },
+  "real_machine_items": {
+    "status": "待人工验收",
+    "items": [
+      "焦点落到替身窗口（park 的窗口被替身呈现）时，环画在替身可见矩形上",
+      "交换/重排过程中（替身动画在飞）环不跳到屏外 park 位置"
+    ]
+  },
+  "review": {
+    "report": "/tmp/review-156-t2.md",
+    "hard_violations_open": 0,
+    "spec_p1_open": 0
+  }
+}

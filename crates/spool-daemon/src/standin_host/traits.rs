@@ -72,9 +72,8 @@ pub(crate) trait EngineStandIns: StandInPresenter {
         None
     }
     /// The frame of the Spool-owned platform window for one presented stand-in.
-    /// Rect mismatch convergence (standin-space/02) reads this; Space
-    /// reconciliation itself needs only the window number.
-    #[allow(dead_code)]
+    /// Rect mismatch convergence (standin-space/02) and the focus ring read
+    /// this; Space reconciliation itself needs only the window number.
     fn standin_window_frame(&self, _window_id: WindowId) -> Option<Rect> {
         None
     }
