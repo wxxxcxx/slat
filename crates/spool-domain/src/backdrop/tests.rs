@@ -56,30 +56,18 @@ fn drag_presentation() -> BackdropPresentationSpec {
     presentation
 }
 
-fn focus(window: u32) -> BackdropCandidates {
+fn drag_source(window: u32) -> BackdropCandidates {
     BackdropCandidates {
-        focus: Some(WindowId(window)),
+        drag_source: Some(WindowId(window)),
         ..BackdropCandidates::default()
     }
 }
 
 #[test]
-fn focus_fills_the_container_rect_and_ignores_floating_owners() {
+fn a_space_at_rest_paints_nothing_and_a_drag_source_fills_its_container_rect() {
     let tree = tree();
-    let surfaces = backdrop_surfaces(
-        &tree,
-        screen(),
-        screen(),
-        &BackdropPresentationSpec::default(),
-        &focus(1),
-    );
-    assert_eq!(surfaces.len(), 1);
-    assert_eq!(surfaces[0].key, BackdropSurfaceKey::Window(WindowId(1)));
-    assert_eq!(surfaces[0].state, BackdropState::Focus);
-    assert_eq!(surfaces[0].rect, Rect::new(0.0, 0.0, 500.0, 800.0));
-    assert_eq!(surfaces[0].corner_radius, 16.0);
-    assert_eq!(surface_window(&surfaces[0]), Some(WindowId(1)));
-
+    // The candidate set carries no focus input at all, so a quiet Space — even
+    // one with a focused window — produces no surface.
     assert!(
         backdrop_surfaces(
             &tree,
@@ -90,6 +78,20 @@ fn focus_fills_the_container_rect_and_ignores_floating_owners() {
         )
         .is_empty()
     );
+
+    let surfaces = backdrop_surfaces(
+        &tree,
+        screen(),
+        screen(),
+        &BackdropPresentationSpec::default(),
+        &drag_source(1),
+    );
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(surfaces[0].key, BackdropSurfaceKey::Window(WindowId(1)));
+    assert_eq!(surfaces[0].state, BackdropState::DragSource);
+    assert_eq!(surfaces[0].rect, Rect::new(0.0, 0.0, 500.0, 800.0));
+    assert_eq!(surfaces[0].corner_radius, 16.0);
+    assert_eq!(surface_window(&surfaces[0]), Some(WindowId(1)));
 }
 
 #[test]
@@ -100,7 +102,7 @@ fn one_window_carries_one_surface_and_the_strongest_state_wins() {
         (
             BackdropCandidates {
                 drag_source: Some(WindowId(1)),
-                ..focus(1)
+                ..drag_source(1)
             },
             BackdropState::DragSource,
         ),
@@ -108,7 +110,7 @@ fn one_window_carries_one_surface_and_the_strongest_state_wins() {
             BackdropCandidates {
                 drag_source: Some(WindowId(1)),
                 drag_targets: vec![WindowId(1)],
-                ..focus(1)
+                ..drag_source(1)
             },
             BackdropState::DragTarget,
         ),
@@ -117,7 +119,7 @@ fn one_window_carries_one_surface_and_the_strongest_state_wins() {
                 drag_source: Some(WindowId(1)),
                 drag_targets: vec![WindowId(1)],
                 drag_target_active: Some(WindowId(1)),
-                ..focus(1)
+                ..drag_source(1)
             },
             BackdropState::DragTargetActive,
         ),
@@ -138,11 +140,17 @@ fn a_disabled_state_falls_through_to_the_next_applicable_one() {
     presentation.drag_source.border = BackdropColor::None;
     let candidates = BackdropCandidates {
         drag_source: Some(WindowId(1)),
-        ..focus(1)
+        drag_targets: vec![WindowId(1)],
+        ..BackdropCandidates::default()
     };
     let surfaces = backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates);
     assert_eq!(surfaces.len(), 1);
-    assert_eq!(surfaces[0].state, BackdropState::Focus);
+    assert_eq!(surfaces[0].state, BackdropState::DragTarget);
+
+    // With every applicable state disabled the window drops out entirely:
+    // there is no ambient state left to fall back to.
+    presentation.drag_target.border = BackdropColor::None;
+    assert!(backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates).is_empty());
 }
 
 #[test]
@@ -150,7 +158,7 @@ fn split_resize_owns_one_region_and_suppresses_bands_inside_it() {
     let tree = tree();
     let candidates = BackdropCandidates {
         split_resize: Some(Rect::new(0.0, 0.0, 500.0, 800.0)),
-        ..focus(1)
+        ..drag_source(1)
     };
     let surfaces = backdrop_surfaces(
         &tree,
@@ -159,6 +167,8 @@ fn split_resize_owns_one_region_and_suppresses_bands_inside_it() {
         &BackdropPresentationSpec::default(),
         &candidates,
     );
+    // The resize region owns its padding band; the drag source inside it is
+    // suppressed rather than stacked on the same rectangle.
     assert_eq!(surfaces.len(), 1);
     assert_eq!(surfaces[0].key, BackdropSurfaceKey::SplitResize);
     assert_eq!(surfaces[0].state, BackdropState::SplitResize);
@@ -167,7 +177,7 @@ fn split_resize_owns_one_region_and_suppresses_bands_inside_it() {
     // A window outside the resized region keeps its own surface.
     let candidates = BackdropCandidates {
         split_resize: Some(Rect::new(0.0, 0.0, 500.0, 800.0)),
-        ..focus(2)
+        ..drag_source(2)
     };
     let surfaces = backdrop_surfaces(
         &tree,
@@ -204,7 +214,7 @@ fn maximizing_returns_only_the_applied_frame_and_nothing_when_disabled() {
     let tree = tree();
     let candidates = BackdropCandidates {
         maximized: Some(WindowId(1)),
-        ..focus(2)
+        ..drag_source(2)
     };
     let surfaces = backdrop_surfaces(
         &tree,
@@ -268,7 +278,7 @@ fn targets_outside_the_tiling_tree_never_produce_a_surface() {
     let candidates = BackdropCandidates {
         drag_targets: vec![WindowId(99)],
         drag_target_active: Some(WindowId(99)),
-        ..focus(1)
+        ..drag_source(98)
     };
     let surfaces = backdrop_surfaces(
         &tree,
@@ -277,20 +287,15 @@ fn targets_outside_the_tiling_tree_never_produce_a_surface() {
         &BackdropPresentationSpec::default(),
         &candidates,
     );
-    assert_eq!(surfaces.len(), 1);
-    assert_eq!(surfaces[0].key, BackdropSurfaceKey::Window(WindowId(1)));
-    assert_eq!(surfaces[0].state, BackdropState::Focus);
+    // Every candidate sits outside the tiling tree: nothing is drawn. The
+    // focused window is not a candidate any more, so it cannot stand in for a
+    // missing target.
+    assert!(surfaces.is_empty());
 }
 
 #[test]
 fn routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay() {
     let surfaces = [
-        BackdropSurface {
-            key: BackdropSurfaceKey::Window(WindowId(1)),
-            state: BackdropState::Focus,
-            rect: Rect::new(0.0, 0.0, 100.0, 100.0),
-            corner_radius: 16.0,
-        },
         BackdropSurface {
             key: BackdropSurfaceKey::Window(WindowId(2)),
             state: BackdropState::Maximized,
@@ -305,7 +310,7 @@ fn routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay() {
         },
     ];
     let routing = route_backdrop_surfaces(&BackdropPresentationSpec::default(), &surfaces);
-    assert_eq!(routing.band.len(), 3);
+    assert_eq!(routing.band.len(), 2);
     assert!(
         routing
             .band
@@ -345,18 +350,16 @@ fn a_drag_state_splits_its_band_tint_and_overlay_outline() {
 fn disabled_states_route_nowhere() {
     let surfaces = [BackdropSurface {
         key: BackdropSurfaceKey::Window(WindowId(1)),
-        state: BackdropState::Focus,
+        state: BackdropState::DragSource,
         rect: Rect::new(0.0, 0.0, 100.0, 100.0),
         corner_radius: 16.0,
     }];
-    let mut presentation = BackdropPresentationSpec::from_config(&crate::BackdropConfig {
+    // `enabled = false` clears both configured colours of every state, so the
+    // drag source has neither a band tint nor an overlay outline.
+    let presentation = BackdropPresentationSpec::from_config(&crate::BackdropConfig {
         enabled: false,
         ..crate::BackdropConfig::default()
     });
-    // `enabled = false` clears both configured colours; the default focus
-    // material is not a configured state and is cleared here so the test
-    // really describes an unpainted state.
-    presentation.focus.material = None;
     let routing = route_backdrop_surfaces(&presentation, &surfaces);
     assert!(routing.band.is_empty());
     assert!(routing.overlay.is_empty());
@@ -369,14 +372,16 @@ fn disabled_feature_and_unknown_windows_produce_no_surface() {
         enabled: false,
         ..crate::BackdropConfig::default()
     });
-    assert!(backdrop_surfaces(&tree, screen(), screen(), &presentation, &focus(1)).is_empty());
+    assert!(
+        backdrop_surfaces(&tree, screen(), screen(), &presentation, &drag_source(1)).is_empty()
+    );
     assert!(
         backdrop_surfaces(
             &tree,
             screen(),
             screen(),
             &BackdropPresentationSpec::default(),
-            &focus(99)
+            &drag_source(99)
         )
         .is_empty()
     );

@@ -31,7 +31,8 @@ pub struct UnderlayPanelAttributes {
     pub layer_keys: Vec<BackdropSurfaceKey>,
     /// Each band layer with its state and rectangle. This is the set the
     /// resident-member invariant is stated over: it must equal the Space's
-    /// current band set, which is empty, the focus band, or the maximized ring.
+    /// current band set, which is empty, a drag band, the resize region, or the
+    /// maximized ring.
     pub layers: Vec<UnderlayLayerFacts>,
     /// Band layers whose `hidden` is false.
     pub visible_layer_count: usize,

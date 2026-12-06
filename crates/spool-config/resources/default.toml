@@ -16,13 +16,13 @@ snapshotRefreshIntervalMs = 500
 minContainerSize = { width = 80, height = 80 }
 windowCornerRadius = 10
 
-# Status backdrop: appears only for focus, dragging, split resizing and
-# maximize; it is not a permanent border around every window. Each colour is
+# Status backdrop: appears only for dragging, split resizing and maximize; it
+# is not a permanent border around every window. Each colour is
 # "none", "white", "label", "accent", "#RRGGBB" or "#RRGGBBAA".
 # A semantic background colour is drawn at 12% alpha; hex keeps its own alpha.
 # The drag states only use `background` here: their `border` entries are
 # reserved for the later Floating overlay stage that draws the drag outlines.
-backdrop = { enabled = true, focus = { background = "none", border = "white" }, dragSource = { background = "none", border = "white" }, dragTarget = { background = "none", border = "accent" }, dragTargetActive = { background = "none", border = "white" }, splitResize = { background = "accent", border = "accent" }, maximized = { background = "none", border = "accent" } }
+backdrop = { enabled = true, dragSource = { background = "none", border = "white" }, dragTarget = { background = "none", border = "accent" }, dragTargetActive = { background = "none", border = "white" }, splitResize = { background = "accent", border = "accent" }, maximized = { background = "none", border = "accent" } }
 
 # Snapshot Proxy traffic lights and the blur band that covers the lights
 # baked into the snapshot. `enabled = false` restores the plain stand-in;

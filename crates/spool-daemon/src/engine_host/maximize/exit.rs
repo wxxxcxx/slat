@@ -238,10 +238,10 @@ where
     }
 
     /// Whether the Space is in transient Maximize. A maximizing Space presents
-    /// no Tiled controls: its Split Handles, Slot Drag Handle and focus band
-    /// all describe container geometry the maximized window covers (ADR-0023,
-    /// ADR-0029). The state is per Known Space, so other Spaces and displays
-    /// keep their own presentation.
+    /// no Tiled controls: its Split Handles and Slot Drag Handle describe
+    /// container geometry the maximized window covers (ADR-0023, ADR-0029).
+    /// The state is per Known Space, so other Spaces and displays keep their
+    /// own presentation.
     pub(in crate::engine_host) fn space_is_maximizing(&self, space: spool_domain::SpaceId) -> bool {
         self.spaces.maximize_for_space(space).is_some()
     }

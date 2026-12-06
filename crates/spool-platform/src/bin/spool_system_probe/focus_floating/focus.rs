@@ -29,7 +29,7 @@ pub(crate) fn probe_focus(
     );
     let writer = SystemWindowWriter::new();
     let mut underlay = SystemUnderlay::new(BackdropPresentationSpec::default())
-        .map_err(|error| ProbeFailure::Failed(format!("create focus backdrop: {error}")))?;
+        .map_err(|error| ProbeFailure::Failed(format!("create underlay: {error}")))?;
 
     focus_command(
         &mut probe,
@@ -38,7 +38,7 @@ pub(crate) fn probe_focus(
         "right",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "right")?;
-    present_and_verify_bubble(&mut underlay, &probe, screen, "right leaf")?;
+    present_and_verify_no_band(&mut underlay, &probe, "right leaf")?;
 
     focus_command(
         &mut probe,
@@ -69,7 +69,7 @@ pub(crate) fn probe_focus(
         "next",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "next")?;
-    present_and_verify_bubble(&mut underlay, &probe, screen, "next window")?;
+    present_and_verify_no_band(&mut underlay, &probe, "next window")?;
     focus_command(
         &mut probe,
         spool_domain::FocusCommand::Prev,
@@ -81,54 +81,11 @@ pub(crate) fn probe_focus(
     underlay.present(None, &[]);
     if underlay.is_visible() {
         return Err(ProbeFailure::Failed(
-            "focus backdrop stayed visible after present(None)".into(),
+            "underlay stayed visible after present(None)".into(),
         ));
     }
-    probe_log!("focus_bubble=hidden");
-
-    let floating = focus_surfaces(
-        probe
-            .spaces
-            .current_view()
-            .map(|view| view.spine_tree())
-            .as_ref(),
-        &FocusOwner::Floating(window_b),
-        screen,
-    );
-    if !floating.is_empty() {
-        return Err(ProbeFailure::Failed(
-            "floating focus owner produced a tiling bubble placement".into(),
-        ));
-    }
-    underlay.present(probe.spaces.current_space(), &floating);
-    if underlay.is_visible() {
-        return Err(ProbeFailure::Failed(
-            "ownership switch to floating left the tiling bubble visible".into(),
-        ));
-    }
-    probe_log!("focus_owner=floating bubble:hidden");
+    probe_log!("underlay=hidden");
     Ok(())
-}
-
-fn focus_surfaces(
-    tree: Option<&spool_domain::ContainerTree>,
-    owner: &FocusOwner,
-    screen: Rect,
-) -> Vec<BackdropSurface> {
-    let Some(tree) = tree else {
-        return Vec::new();
-    };
-    let candidates = BackdropCandidates {
-        focus: owner.tiling_window_id(),
-        ..BackdropCandidates::default()
-    };
-    spool_domain::backdrop_surfaces(
-        tree,
-        screen,
-        screen,
-        &BackdropPresentationSpec::default(),
-        &candidates,
-    )
 }
 
 /// Runs one Focus command through the engine entry and checks the window it
@@ -334,97 +291,33 @@ fn wait_for_focused_window(
 
 const FOCUS_READ_ATTEMPTS: usize = 10;
 
-pub(super) fn present_and_verify_bubble(
+/// The Focus Backdrop is retired (focus-truth-monocle ticket 02): a focus
+/// change must leave the Underlay with no band. `BackdropCandidates` no longer
+/// carries a focus input, so the daemon's pass after a focus command presents
+/// an empty surface set; the probe drives the production presenter with that
+/// empty set and reads the panel back. The candidate set cannot regrow a focus
+/// band without a new field, so this pins the presenter half (nothing is
+/// drawn and the panel stays hidden) rather than the deleted geometry.
+pub(super) fn present_and_verify_no_band(
     underlay: &mut SystemUnderlay,
     probe: &ProbeEngine,
-    screen: Rect,
     label: &str,
 ) -> Result<(), ProbeFailure> {
-    let view = probe.spaces.current_view().ok_or_else(|| {
-        ProbeFailure::Failed(format!(
-            "{label} has no current Known Space to place a bubble in"
-        ))
-    })?;
-    let tree = view.spine_tree();
-    let surfaces = focus_surfaces(Some(&tree), &view.focus_owner(), screen);
-    let surface = surfaces
-        .iter()
-        .find(|surface| surface.state == BackdropState::Focus)
-        .ok_or_else(|| ProbeFailure::Failed(format!("{label} produced no bubble placement")))?;
+    if probe.spaces.current_space().is_none() {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} has no current Known Space to place a band in"
+        )));
+    }
+    // The daemon's pass after a focus command has no gesture and no maximize,
+    // so it presents an empty set for the Space where the focus landed.
+    let surfaces: Vec<spool_domain::BackdropSurface> = Vec::new();
     underlay.present(probe.spaces.current_space(), &surfaces);
-    if !underlay.is_visible() {
+    if underlay.is_visible() || underlay.layer_count() != 0 {
         return Err(ProbeFailure::Failed(format!(
-            "{label} focus bubble was not visible after placement"
+            "{label} underlay is visible with {} layers after a focus change, expected hidden / 0",
+            underlay.layer_count()
         )));
     }
-    // The focus band is one layer inside one per-Space panel; the panel is the
-    // window the probe can observe, and the layer is its geometry.
-    if underlay.panel_count() != 1 || underlay.layer_count() != surfaces.len() {
-        return Err(ProbeFailure::Failed(format!(
-            "{label} underlay panel shape was {} panels / {} layers, expected 1 / {}",
-            underlay.panel_count(),
-            underlay.layer_count(),
-            surfaces.len()
-        )));
-    }
-    if underlay.level() != NSNormalWindowLevel - 1 {
-        return Err(ProbeFailure::Failed(format!(
-            "{label} focus bubble level was {}, expected {}",
-            underlay.level(),
-            NSNormalWindowLevel - 1
-        )));
-    }
-    let required_behavior =
-        NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle;
-    if !underlay.collection_behavior().contains(required_behavior)
-        || underlay
-            .collection_behavior()
-            .contains(NSWindowCollectionBehavior::CanJoinAllSpaces)
-    {
-        return Err(ProbeFailure::Failed(format!(
-            "{label} focus bubble collection behavior was {:?}",
-            underlay.collection_behavior()
-        )));
-    }
-    if (underlay.corner_radius() - surface.corner_radius).abs() > 0.1 {
-        return Err(ProbeFailure::Failed(format!(
-            "{label} focus bubble corner radius was {}, expected {}",
-            underlay.corner_radius(),
-            surface.corner_radius
-        )));
-    }
-    if (underlay.border_width() - 1.0).abs() > 0.01 {
-        return Err(ProbeFailure::Failed(format!(
-            "{label} focus bubble border width was {}, expected 1",
-            underlay.border_width()
-        )));
-    }
-    let actual = underlay.frame();
-    if !actual.contains_rect(surface.rect) {
-        return Err(ProbeFailure::Failed(format!(
-            "{label} underlay panel frame {actual:?} does not contain the focus band {:?}",
-            surface.rect
-        )));
-    }
-    if underlay.focus_rect() != Some(surface.rect) {
-        return Err(ProbeFailure::Failed(format!(
-            "{label} focus band geometry was {:?}, expected {:?}",
-            underlay.focus_rect(),
-            surface.rect
-        )));
-    }
-    probe_log!(
-        "focus_bubble={label} panel:{} layers:{} frame:{:.0}x{:.0} at {:.0},{:.0} level:{} \
-         radius:{:.1} border:{:.1} visible:true",
-        underlay.window_number(),
-        underlay.layer_count(),
-        actual.size.width,
-        actual.size.height,
-        actual.origin.x,
-        actual.origin.y,
-        underlay.level(),
-        underlay.corner_radius(),
-        underlay.border_width()
-    );
+    probe_log!("focus_no_band={label} visible:false layers:0");
     Ok(())
 }

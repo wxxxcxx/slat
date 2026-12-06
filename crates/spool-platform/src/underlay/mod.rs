@@ -15,13 +15,11 @@
 //! outlines never enter the shape. The shape freezes between mouse down and
 //! mouse up, so a drag that leaves the handle keeps working.
 //!
-//! Material: a panel cannot host one `NSVisualEffectView` per layer, but the
-//! only band state that paints a material is `Focus`, and a Space has at most
-//! one focus surface. The panel therefore keeps at most one effect view as a
-//! movable subview and moves it with the focus band; every other band is a
-//! plain `CALayer`. The blur, border and corner radius are the same AppKit
-//! objects the per-window adapter used, so the merged form does not change the
-//! focus band's appearance.
+//! Material: a panel cannot host one `NSVisualEffectView` per layer, so a
+//! panel keeps at most one effect view as a movable subview and moves it with
+//! the one band that declares a material. No band state declares one today;
+//! every band is a plain `CALayer`. The blur, border and corner radius are the
+//! same AppKit objects the per-window adapter used.
 //!
 //! A panel's Space is fixed by whichever Space is frontmost when it first
 //! orders in, and re-ordering never rebinds it (ADR-0024). Every order-in here

@@ -8,20 +8,20 @@ use super::{
 fn configured_backdrop_colors_replace_only_the_configured_state() {
     let config = crate::config::BackdropConfig {
         enabled: true,
-        focus: crate::config::BackdropStateConfig {
+        drag_source: crate::config::BackdropStateConfig {
             background: BackdropColor::Rgba(0x11, 0x22, 0x33, 0x44),
             border: BackdropColor::Semantic(PresentationColor::Accent),
         },
         ..crate::config::BackdropConfig::default()
     };
     let presentation = BackdropPresentationSpec::from_config(&config);
-    let focus = presentation.style(BackdropState::Focus);
+    let source = presentation.style(BackdropState::DragSource);
     assert_eq!(
-        focus.background,
+        source.background,
         BackdropColor::Rgba(0x11, 0x22, 0x33, 0x44)
     );
     assert_eq!(
-        focus.border,
+        source.border,
         BackdropColor::Semantic(PresentationColor::Accent)
     );
     assert_eq!(
@@ -55,15 +55,7 @@ fn split_handle_windows_stay_out_of_the_application_window_cycle() {
 fn backdrop_layers_split_band_and_floating_overlay_paints() {
     let backdrop = BackdropPresentationSpec::default();
 
-    // Focus stays a BelowNormal band with its material and border.
-    let focus = backdrop
-        .band_style(BackdropState::Focus)
-        .expect("focus is a band state");
-    assert!(focus.material.is_some());
-    assert!(focus.border.is_some());
-    assert!(backdrop.overlay_paint(BackdropState::Focus).is_none());
-
-    // splitResize also stays on the band.
+    // splitResize stays on the band.
     let split = backdrop
         .band_style(BackdropState::SplitResize)
         .expect("split resize is a band state");
@@ -147,14 +139,18 @@ fn product_presentation_choices_are_explicit_engine_values() {
     assert_eq!(standin.icon_max_side, 48.0);
 
     let backdrop = BackdropPresentationSpec::default();
-    let focus = backdrop.style(BackdropState::Focus);
-    assert_eq!(focus.window_level, PresentationWindowLevel::BelowNormal(1));
+    let split = backdrop.style(BackdropState::SplitResize);
+    assert_eq!(split.window_level, PresentationWindowLevel::BelowNormal(1));
     assert_eq!(
-        focus.border,
-        BackdropColor::Semantic(PresentationColor::White)
+        split.background,
+        BackdropColor::Semantic(PresentationColor::Accent)
     );
-    assert_eq!(focus.border_width, 1.0);
-    assert!(focus.material.is_some());
+    assert_eq!(
+        split.border,
+        BackdropColor::Semantic(PresentationColor::Accent)
+    );
+    assert_eq!(split.border_width, 1.0);
+    assert!(split.material.is_none());
     assert!(backdrop.collection_behavior.transient);
     assert!(!backdrop.collection_behavior.can_join_all_spaces);
     assert_eq!(

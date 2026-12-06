@@ -307,8 +307,8 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
 }
 
 /// A Space in Maximize covers its own container geometry: the tiled Split
-/// Handles, the Slot Drag Handle and the focus band would all draw container
-/// rectangles the maximized window no longer shows. The handles are Floating
+/// Handles and the Slot Drag Handle would draw container rectangles the
+/// maximized window no longer shows. The handles are Floating
 /// overlay layers, so leaving them in place paints them on top of the
 /// maximized window (ADR-0023, ADR-0029).
 #[test]

@@ -41,7 +41,7 @@ pub(crate) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     })?;
     let band = BackdropSurface {
         key: BackdropSurfaceKey::Window(WindowId(1)),
-        state: spool_domain::BackdropState::Focus,
+        state: spool_domain::BackdropState::Maximized,
         rect: display.visible_frame,
         corner_radius: 16.0,
     };

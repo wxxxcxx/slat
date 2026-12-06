@@ -70,20 +70,17 @@ fn system_activation_adopts_background_focus_while_snapshot_is_pending() {
         Some(WindowId(2)),
         "background focus facts must be adopted without waiting for a full snapshot"
     );
-    let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref()
-            .and_then(|surfaces| surfaces.first())
-            .map(|surface| surface.key),
-        Some(BackdropSurfaceKey::Window(WindowId(2))),
-        "the backdrop must follow the adopted focus before the snapshot gate opens"
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "the backdrop pass still runs on adoption and paints no band"
     );
 }
 
-/// The click that activates an application must move the Focus Owner and the
-/// backdrop in the same event turn, not on the next reconcile after a full AX
-/// inventory capture. The snapshot generation still names the previous owner
-/// here; only the live read names the clicked window.
+/// The click that activates an application must move the Focus Owner in the
+/// same event turn, not on the next reconcile after a full AX inventory
+/// capture. The snapshot generation still names the previous owner here; only
+/// the live read names the clicked window.
 #[test]
 fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
     let (mut host, world, _) = host_with_state();
@@ -103,13 +100,10 @@ fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
         Some(WindowId(2)),
         "the live focus fact must be adopted in the event handler itself"
     );
-    let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref()
-            .and_then(|surfaces| surfaces.first())
-            .map(|surface| surface.key),
-        Some(BackdropSurfaceKey::Window(WindowId(2))),
-        "the backdrop must follow the live fact before any reconcile runs"
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "the backdrop pass runs before any reconcile and paints no band"
     );
 }
 

@@ -128,29 +128,28 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
 }
 
 #[test]
-fn backdrop_defaults_reproduce_the_focus_bubble_and_accept_color_strings() {
+fn backdrop_defaults_cover_the_resident_states_and_accept_color_strings() {
     let defaults = parse("").unwrap();
     assert_eq!(defaults.backdrop, LayoutConfig::default().backdrop);
     assert!(defaults.backdrop.enabled);
-    assert_eq!(defaults.backdrop.focus.background, BackdropColor::None);
     assert_eq!(
-        defaults.backdrop.focus.border,
-        BackdropColor::Semantic(PresentationColor::White)
+        defaults.backdrop.drag_source,
+        LayoutConfig::default().backdrop.drag_source
     );
 
     let configured = parse(&toml(concat!(
-        "backdrop = { enabled = false, focus = { background = \"#11223344\", ",
+        "backdrop = { enabled = false, dragTarget = { background = \"#11223344\", ",
         "border = \"accent\" }, dragSource = { border = \"#00FF00\" }, ",
         "dragTargetActive = { background = \"accent\" } }",
     )))
     .unwrap();
     assert!(!configured.backdrop.enabled);
     assert_eq!(
-        configured.backdrop.focus.background,
+        configured.backdrop.drag_target.background,
         BackdropColor::Rgba(0x11, 0x22, 0x33, 0x44)
     );
     assert_eq!(
-        configured.backdrop.focus.border,
+        configured.backdrop.drag_target.border,
         BackdropColor::Semantic(PresentationColor::Accent)
     );
     assert_eq!(
@@ -162,12 +161,12 @@ fn backdrop_defaults_reproduce_the_focus_bubble_and_accept_color_strings() {
         BackdropColor::Semantic(PresentationColor::Accent)
     );
     assert_eq!(
-        configured.backdrop.drag_target,
-        LayoutConfig::default().backdrop.drag_target
-    );
-    assert_eq!(
         configured.backdrop.split_resize,
         LayoutConfig::default().backdrop.split_resize
+    );
+    assert_eq!(
+        configured.backdrop.maximized,
+        LayoutConfig::default().backdrop.maximized
     );
     assert_eq!(
         parse(&toml(
@@ -179,17 +178,17 @@ fn backdrop_defaults_reproduce_the_focus_bubble_and_accept_color_strings() {
         .background,
         BackdropColor::None
     );
-    let partial = parse("backdrop = { focus = { border = \"#FF3B30\" } }").unwrap();
+    let partial = parse("backdrop = { maximized = { border = \"#FF3B30\" } }").unwrap();
     assert_eq!(
-        partial.backdrop.focus.border,
+        partial.backdrop.maximized.border,
         BackdropColor::Rgba(255, 59, 48, 255)
     );
-    assert_eq!(partial.backdrop.focus.background, BackdropColor::None);
+    assert_eq!(partial.backdrop.maximized.background, BackdropColor::None);
     assert_eq!(
-        parse(&toml(r#"backdrop = { focus = { border = "none" } }"#))
+        parse(&toml(r#"backdrop = { maximized = { border = "none" } }"#))
             .unwrap()
             .backdrop
-            .focus
+            .maximized
             .border,
         BackdropColor::None
     );
@@ -246,11 +245,11 @@ fn invalid_standin_control_values_reject_the_whole_config() {
 fn invalid_backdrop_values_reject_the_whole_config() {
     for source in [
         "backdrop = true",
-        "backdrop = { focus = true }",
-        "backdrop = { focus = { border = 1 } }",
-        "backdrop = { focus = { border = \"red\" } }",
-        "backdrop = { focus = { border = \"#12345\" } }",
-        "backdrop = { focus = { border = \"#GGGGGG\" } }",
+        "backdrop = { dragTarget = true }",
+        "backdrop = { dragTarget = { border = 1 } }",
+        "backdrop = { dragTarget = { border = \"red\" } }",
+        "backdrop = { dragTarget = { border = \"#12345\" } }",
+        "backdrop = { dragTarget = { border = \"#GGGGGG\" } }",
         "backdrop = { enabled = \"yes\" }",
     ] {
         let error = parse(source).unwrap_err();

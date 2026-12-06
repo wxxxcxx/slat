@@ -5,7 +5,6 @@ use super::primitives::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackdropState {
-    Focus,
     DragSource,
     DragTarget,
     DragTargetActive,
@@ -14,8 +13,7 @@ pub enum BackdropState {
 }
 
 impl BackdropState {
-    pub const ALL: [Self; 6] = [
-        Self::Focus,
+    pub const ALL: [Self; 5] = [
         Self::DragSource,
         Self::DragTarget,
         Self::DragTargetActive,
@@ -62,6 +60,13 @@ impl BackdropColor {
 /// name. The band sits over arbitrary wallpaper, so the border carries the
 /// signal and the tint only supports it.
 pub const BACKDROP_BACKGROUND_ALPHA: f64 = 0.12;
+
+/// The window level every Underlay band is drawn on.
+///
+/// The level belongs to the per-Space panel, not to a state: every band state
+/// shares it, so nothing about a particular state can move the panel.
+pub const BACKDROP_BAND_WINDOW_LEVEL: PresentationWindowLevel =
+    PresentationWindowLevel::BelowNormal(1);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackdropStateStyle {
@@ -110,7 +115,6 @@ pub struct BackdropOverlayPaint {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackdropPresentationSpec {
-    pub focus: BackdropStateStyle,
     pub drag_source: BackdropStateStyle,
     pub drag_target: BackdropStateStyle,
     pub drag_target_active: BackdropStateStyle,
@@ -123,7 +127,7 @@ pub struct BackdropPresentationSpec {
 
 impl Default for BackdropPresentationSpec {
     fn default() -> Self {
-        let band = PresentationWindowLevel::BelowNormal(1);
+        let band = BACKDROP_BAND_WINDOW_LEVEL;
         let state = |material, background, border, border_width, border_alpha, window_level| {
             BackdropStateStyle {
                 material,
@@ -136,14 +140,6 @@ impl Default for BackdropPresentationSpec {
             }
         };
         Self {
-            focus: state(
-                Some(PresentationMaterial::HudWindow),
-                BackdropColor::None,
-                BackdropColor::Semantic(PresentationColor::White),
-                1.0,
-                1.0,
-                band,
-            ),
             // Drag outlines belong to the Floating overlay; the band only
             // contributes an optional padding-band tint. Widths and alphas are
             // the values the retired per-target feedback windows used, now
@@ -217,7 +213,6 @@ impl BackdropPresentationSpec {
         // drag state's border and `overlay_paint` exposes only the outline, so
         // the two presenters never draw the same paint.
         for (state, colors) in [
-            (BackdropState::Focus, config.focus),
             (BackdropState::SplitResize, config.split_resize),
             (BackdropState::Maximized, config.maximized),
             (BackdropState::DragSource, config.drag_source),
@@ -233,7 +228,6 @@ impl BackdropPresentationSpec {
 
     pub const fn style(&self, state: BackdropState) -> BackdropStateStyle {
         match state {
-            BackdropState::Focus => self.focus,
             BackdropState::DragSource => self.drag_source,
             BackdropState::DragTarget => self.drag_target,
             BackdropState::DragTargetActive => self.drag_target_active,
@@ -244,7 +238,6 @@ impl BackdropPresentationSpec {
 
     fn style_mut(&mut self, state: BackdropState) -> &mut BackdropStateStyle {
         match state {
-            BackdropState::Focus => &mut self.focus,
             BackdropState::DragSource => &mut self.drag_source,
             BackdropState::DragTarget => &mut self.drag_target,
             BackdropState::DragTargetActive => &mut self.drag_target_active,

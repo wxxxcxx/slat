@@ -104,7 +104,6 @@ impl Validator<'_> {
             path,
             &[
                 "enabled",
-                "focus",
                 "dragSource",
                 "dragTarget",
                 "dragTargetActive",
@@ -118,7 +117,6 @@ impl Validator<'_> {
         };
         Ok(BackdropConfig {
             enabled,
-            focus: self.backdrop_state(entries, "focus", path, built_in.focus)?,
             drag_source: self.backdrop_state(entries, "dragSource", path, built_in.drag_source)?,
             drag_target: self.backdrop_state(entries, "dragTarget", path, built_in.drag_target)?,
             drag_target_active: self.backdrop_state(

@@ -329,12 +329,7 @@ fn split_handle_drag_presents_one_resize_surface_until_release() {
         1,
         "the resized region owns exactly one surface"
     );
-    assert!(
-        surfaces
-            .iter()
-            .all(|surface| surface.state != BackdropState::Focus),
-        "a band inside the resized region would stack a second colour"
-    );
+    assert_eq!(surfaces.len(), 1, "the resize region owns the only surface");
 
     host.on_pointer_event(PointerEvent::MouseDragged {
         origin: PointerOrigin::Local,

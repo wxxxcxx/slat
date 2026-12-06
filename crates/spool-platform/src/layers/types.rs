@@ -33,8 +33,8 @@ pub struct LayerViolation {
 }
 
 /// One Space's expected resident members. `bands` is the set the engine
-/// currently says this Space paints (empty at rest, the focus band, or the
-/// maximized ring).
+/// currently says this Space paints (empty at rest, a drag band, the resize
+/// region, or the maximized ring).
 ///
 /// There is no handle count any more: since ADR-0045 both handle kinds live on
 /// the Floating Overlay, and the Underlay owns bands only.

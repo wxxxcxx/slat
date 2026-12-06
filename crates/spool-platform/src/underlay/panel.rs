@@ -11,9 +11,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
-use spool_domain::{
-    BackdropState, BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId,
-};
+use spool_domain::{BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -219,12 +217,6 @@ impl UnderlayPanel {
         self.shape.applied()
     }
 
-    pub(super) fn focus_layer(&self) -> Option<&PanelLayer> {
-        self.layers
-            .values()
-            .find(|layer| layer.surface.state == BackdropState::Focus)
-    }
-
     fn create_layer(
         content: &InteractionContentView,
         root: &CALayer,
@@ -244,7 +236,7 @@ impl UnderlayPanel {
                 view.setWantsLayer(true);
                 let layer = view
                     .layer()
-                    .ok_or_else(|| "the focus band did not create a layer".to_string())?;
+                    .ok_or_else(|| "the band did not create a layer".to_string())?;
                 content.addSubview(&view);
                 (layer, Some(view))
             }

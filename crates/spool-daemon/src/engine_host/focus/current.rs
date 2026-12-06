@@ -184,7 +184,7 @@ where
             return;
         }
         // AX focus may briefly land on a window in a Space no display shows.
-        // Adopting it would point the current tree, focus backdrop, and split
+        // Adopting it would point the current tree, handles, and split
         // handles at something the user cannot see, so leave every piece of
         // focus state on the visible Space.
         if !visible_space_ids.contains(&space) {

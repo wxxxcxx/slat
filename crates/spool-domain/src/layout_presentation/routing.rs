@@ -28,7 +28,7 @@ pub enum PassOrigin {
     /// the pre-animation path.
     WindowGone,
     /// The Split Handle MouseUp commit (ADR-0044 §6): the gesture updated
-    /// only ratios, the handle overlay and the Focus Backdrop while live, so
+    /// only ratios and the handle overlay while live, so
     /// the release pass is the first layout write of the whole episode and
     /// takes the ADR-0044 §1 dual path — yielding windows park-fly, fitting
     /// windows direct-write with the system tween.

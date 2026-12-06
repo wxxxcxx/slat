@@ -43,7 +43,7 @@ impl ConfigWarning {
         }
     }
 
-    /// The key path inside the document, e.g. `backdrop.focus.glow`.
+    /// The key path inside the document, e.g. `backdrop.typo`.
     pub fn path(&self) -> &str {
         &self.path
     }
