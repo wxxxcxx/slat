@@ -28,11 +28,10 @@ pub const FRAME_ANIMATION_MAX_HZ: u32 = 120;
 /// Frames the rate ladder steps through between the floor and the ceiling.
 pub const FRAME_ANIMATION_HZ_LADDER: [u32; 4] = [30, 60, 90, 120];
 
-/// Most windows one frame may write (the measured two-window exchange cost
-/// p90 19.6 ms / max 50 ms is why the budget exists at all).
-pub const FRAME_ANIMATION_MAX_WINDOWS_PER_FRAME: usize = 2;
-
-/// Most single-axis writes one frame may spend on those windows.
+/// Most platform write operations (ADR-0046 2026-12-06 Amendment: the budget
+/// is counted in writes, not windows — 1 for a single-axis write, 3 for a
+/// whole `size → position → size` frame). The measured two-window exchange
+/// cost (p90 19.6 ms / max 50 ms) is why the budget exists at all.
 pub const FRAME_ANIMATION_MAX_WRITES_PER_FRAME: usize = 2;
 
 /// How many times the end check rewrites a frame that missed its target
@@ -59,7 +58,6 @@ pub struct FrameAnimationSpec {
     pub duration: Duration,
     pub min_hz: u32,
     pub max_hz: u32,
-    pub max_windows_per_frame: usize,
     pub max_writes_per_frame: usize,
     pub verify_attempts: u8,
 }
@@ -70,7 +68,6 @@ impl FrameAnimationSpec {
         duration: FRAME_ANIMATION_DURATION,
         min_hz: FRAME_ANIMATION_MIN_HZ,
         max_hz: FRAME_ANIMATION_MAX_HZ,
-        max_windows_per_frame: FRAME_ANIMATION_MAX_WINDOWS_PER_FRAME,
         max_writes_per_frame: FRAME_ANIMATION_MAX_WRITES_PER_FRAME,
         verify_attempts: FRAME_ANIMATION_VERIFY_ATTEMPTS,
     };

@@ -264,7 +264,6 @@ fn the_default_spec_is_the_documented_timeline() {
     assert_eq!(spec.duration, Duration::from_millis(220));
     assert_eq!(spec.min_hz, 30);
     assert_eq!(spec.max_hz, 120);
-    assert_eq!(spec.max_windows_per_frame, 2);
     assert_eq!(spec.max_writes_per_frame, 2);
     assert_eq!(spec.verify_attempts, 2);
 }
