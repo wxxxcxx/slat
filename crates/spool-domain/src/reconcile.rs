@@ -17,6 +17,9 @@ pub enum DirtyReason {
     ApplicationUnhidden,
     SpaceChanged,
     DisplaysChanged,
+    /// The system's focused window changed. The reconcile adopts it like an
+    /// application activation, so the focus truth still comes from one path.
+    FocusChanged,
     SessionWindowSetChanged,
     StageManagerChanged,
     ManualReconcile,
@@ -73,6 +76,7 @@ impl DirtyReason {
             Self::ApplicationUnhidden => "applicationUnhidden",
             Self::SpaceChanged => "spaceChanged",
             Self::DisplaysChanged => "displaysChanged",
+            Self::FocusChanged => "focusChanged",
             Self::SessionWindowSetChanged => "sessionWindowSetChanged",
             Self::StageManagerChanged => "stageManagerChanged",
             Self::ManualReconcile => "manualReconcile",

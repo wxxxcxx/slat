@@ -57,16 +57,18 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
   "std", "libc", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage",
-  "CGRemoteOperation", "CGError", "CGWindow",
+  "CGPath", "CGRemoteOperation", "CGError", "CGWindow",
   "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext",
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
-  "std", "CALayer", "CAMediaTimingFunction", "CATransaction", "objc2-core-foundation", "objc2-core-graphics",
+  "std", "CAAnimation", "CALayer", "CAMediaTiming",
+  "CAMediaTimingFunction", "CAShapeLayer", "CATransaction", "objc2-core-foundation",
+  "objc2-core-graphics", "block2",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std", "block2", "NSArray", "NSData", "NSDate", "NSError",
-  "NSGeometry", "NSNotification", "NSObjCRuntime", "NSObject", "NSOperation", "NSRunLoop",
-  "NSString", "NSUserDefaults",
+  "NSGeometry", "NSNotification", "NSObjCRuntime", "NSObject", "NSOperation",
+  "NSRunLoop", "NSString", "NSUserDefaults",
 ] }
 objc2-image-io = { version = "0.3.2", default-features = false, features = [
   "std", "CGImageDestination", "CGImageSource", "objc2", "objc2-core-graphics",

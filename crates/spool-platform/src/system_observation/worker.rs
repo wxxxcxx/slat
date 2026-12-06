@@ -204,7 +204,14 @@ impl ObserverWorker {
                     self.emit(WindowFactChange::Vanished(window_id));
                 }
             }
-            FOCUSED_WINDOW_CHANGED => self.refresh_focused_fact(),
+            FOCUSED_WINDOW_CHANGED => {
+                // The cached focus fact is a fast path for the snapshot; the
+                // daemon also needs the event so it can play a focus ring
+                // (ticket 03). Both are best effort: an application that
+                // never publishes the notification simply produces neither.
+                self.refresh_focused_fact();
+                self.shared.notify_focus_change();
+            }
             _ => {}
         }
     }

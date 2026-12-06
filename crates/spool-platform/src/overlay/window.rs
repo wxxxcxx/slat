@@ -1,5 +1,6 @@
 use super::facts::{OverlaySlotHandleFacts, slot_handle_layer_visible};
 use super::feedback::SlotGripFeedback;
+use super::focus_ring::FocusRingRegistry;
 use super::panel::{interaction_panel, place_layer};
 use super::split::SplitMembers;
 use super::surface::{DecorationLayer, estimated_surface_bytes, overlay_decorations};
@@ -23,7 +24,7 @@ pub(crate) struct OverlayWindow {
     /// which owns the panel's fact assembly and layer placement.
     pub(super) window: Retained<NSPanel>,
     content: Retained<InteractionContentView>,
-    root: Retained<CALayer>,
+    pub(super) root: Retained<CALayer>,
     pub(super) display_frame: Rect,
     presentation: InteractionPresentationSpec,
     pub(super) decorations: BTreeMap<BackdropSurfaceKey, DecorationLayer>,
@@ -38,6 +39,10 @@ pub(crate) struct OverlayWindow {
     /// contribute their reachable pixels, and an empty union makes the whole
     /// panel click-through again.
     pub(super) splits: SplitMembers,
+    /// The transient focus rings this panel is playing (ADR-0038 §2, ticket
+    /// 03). Pure drawing: no ring ever joins the input shape or the visible
+    /// decoration count, and each ring removes itself when its fade ends.
+    pub(super) focus_rings: std::rc::Rc<std::cell::RefCell<FocusRingRegistry>>,
     /// The grip's visual state, shared with the content view's press hook.
     feedback: Rc<SlotGripFeedback>,
     /// Whether the shape capability concluded "supported" for this process.
@@ -112,6 +117,7 @@ impl OverlayWindow {
             slot_layer: None,
             slot: None,
             splits: SplitMembers::default(),
+            focus_rings: std::rc::Rc::new(std::cell::RefCell::new(FocusRingRegistry::new())),
             feedback,
             handles_enabled,
             shape_failure: None,
@@ -155,6 +161,9 @@ impl OverlayWindow {
         // frame so a visible handle never slides with the panel (ShapeModel's
         // rule, now applying to the Overlay's own shape).
         self.shape_state().set_window_frame(display_frame);
+        // Every ring's geometry was expressed against the old panel frame; a
+        // display change retires them instead of drawing one off screen.
+        self.clear_focus_rings();
         self.layout_layers();
         let framed = self.framed(&self.presentation);
         self.splits.reposition(self.display_frame, framed);

@@ -25,6 +25,7 @@ mod affinity;
 mod divider;
 mod facts;
 mod feedback;
+mod focus_ring;
 mod layout;
 mod panel;
 mod split;

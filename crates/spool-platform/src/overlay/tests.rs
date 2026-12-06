@@ -5,7 +5,7 @@ use super::surface::overlay_decorations;
 use super::window::slot_handle_facts;
 use spool_domain::{
     BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, Rect,
-    SlotDragHandlePlacement, WindowId,
+    SlotDragHandlePlacement, SpaceId, WindowId,
 };
 use std::time::{Duration, Instant};
 
@@ -28,10 +28,11 @@ fn surface(key: BackdropSurfaceKey, state: BackdropState) -> BackdropSurface {
 /// splitting once would truncate at the first file that has tests, silently
 /// dropping every later file from the guard.
 fn module_production() -> String {
-    const FILES: [(&str, &str); 9] = [
+    const FILES: [(&str, &str); 10] = [
         ("affinity", include_str!("affinity.rs")),
         ("divider", include_str!("divider.rs")),
         ("facts", include_str!("facts.rs")),
+        ("focus_ring", include_str!("focus_ring.rs")),
         ("layout", include_str!("layout.rs")),
         ("feedback", include_str!("feedback.rs")),
         ("panel", include_str!("panel.rs")),
@@ -57,6 +58,75 @@ fn module_production() -> String {
 fn no_surfaces_means_no_overlay_layers() {
     let presentation = BackdropPresentationSpec::default();
     assert!(overlay_decorations(&presentation, &[]).is_empty());
+}
+
+/// Focus rings are transient, pure-drawing members (ticket 03 of the
+/// focus-truth-monocle spec): the the idle facts must count them separately
+/// and never count them as visible layers or as an input shape.
+#[test]
+fn focus_rings_are_counted_separately_from_visible_layers_and_the_shape() {
+    use super::facts::{OverlayPanelFacts, OverlayPanelWindowFacts};
+
+    for rings in [0_usize, 1, 3] {
+        let facts = OverlayPanelFacts::from_parts(
+            OverlayPanelWindowFacts {
+                space: SpaceId(1),
+                // Zero skips the WindowServer lookup; these facts are about
+                // the in-flight ring count, not the window itself.
+                number: 0,
+                frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+                level: 3,
+                is_visible: true,
+                ignores_mouse_events: true,
+            },
+            Vec::new(),
+            None,
+            None,
+            Vec::new(),
+            rings,
+        );
+        assert_eq!(
+            facts.visible_layer_count, 0,
+            "a ring must never count as a visible layer"
+        );
+        assert_eq!(
+            facts.active_focus_ring_count, rings,
+            "the panel must report every in-flight ring"
+        );
+        assert!(
+            facts.input_shape_rects.is_empty(),
+            "a ring must never install an input shape"
+        );
+    }
+}
+
+/// A focus ring is a layer, never a decoration: the focus state produces no
+/// Overlay decoration at all (the Focus Backdrop was removed in ticket 02).
+#[test]
+fn no_decoration_state_is_a_focus_surface() {
+    let presentation = BackdropPresentationSpec::default();
+    let surfaces: Vec<_> = BackdropState::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, state)| {
+            surface(
+                BackdropSurfaceKey::Window(WindowId(index as u32 + 1)),
+                *state,
+            )
+        })
+        .collect();
+    let plan = overlay_decorations(&presentation, &surfaces);
+    assert!(
+        plan.values().all(|decoration| decoration.state.is_drag()),
+        "only direct-manipulation states draw on the transient Overlay: {plan:?}"
+    );
+    assert!(
+        !plan
+            .values()
+            .any(|decoration| decoration.state == BackdropState::SplitResize
+                || decoration.state == BackdropState::Maximized),
+        "resident band states belong to the Underlay"
+    );
 }
 
 /// The split resize highlight and the maximized border are resident members

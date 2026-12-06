@@ -131,9 +131,26 @@ pub(super) struct ObserverShared {
     pub(super) ready: Condvar,
     pub(super) event_tx: Sender<WindowFactChange>,
     pub(super) observer_id: u64,
+    /// The daemon's focus-change ping. Called on the observer worker's thread
+    /// for every `AXFocusedWindowChanged` an observed application reports, and
+    /// it must only enqueue main-thread work (see the port's `Send` bound).
+    pub(super) focus_change: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
 
 impl ObserverShared {
+    /// Report one Accessibility focus change to the daemon's ping. A poisoned
+    /// or absent callback is a no-op: losing a focus notification must never
+    /// take the window observation down with it.
+    pub(super) fn notify_focus_change(&self) {
+        let mut focus_change = self
+            .focus_change
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(callback) = focus_change.as_mut() {
+            callback();
+        }
+    }
+
     pub(super) fn signal_worker(&self) {
         let state = self
             .state

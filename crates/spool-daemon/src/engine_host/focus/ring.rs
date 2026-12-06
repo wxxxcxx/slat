@@ -1,0 +1,196 @@
+//! The focus ring's edge bookkeeping: when one ring is owed, and for which
+//! window.
+//!
+//! The platform presenter owns the drawing (a transient `CAShapeLayer` fade on
+//! the Space's Overlay panel, ticket 03 of the focus-truth-monocle spec). This
+//! module owns the decision, so it stays a deterministic fact:
+//!
+//! - the system reported a focus *event* — the focused window, or `None`;
+//! - the event names a window different from the previous focus event, so an
+//!   internal click that refocuses the same window does not replay a ring;
+//! - the window is managed (tiling or floating) in the engine's current Space,
+//!   and its live WindowServer frame can be read;
+//! - `focusRing.enabled` is on.
+//!
+//! A Space switch landing replays the same judgement once against the live
+//! focus, because focus usually follows the Space without a new system event.
+
+use super::*;
+use spool_domain::FocusRingPresentationSpec;
+
+/// The daemon's focus-ring state: the resolved spec and the last focus event.
+pub(in crate::engine_host) struct FocusRingPlayer {
+    spec: Option<FocusRingPresentationSpec>,
+    /// The last focus event the system reported. `None` means no event has
+    /// arrived yet; `Some(None)` is the "no window owns focus" event.
+    ///
+    /// Kept as an event log rather than as "the last ring I played": the ring
+    /// judgement compares the *event*, so an unmanaged window that received
+    /// focus still counts as the previous event and the same window returning
+    /// to focus later plays again.
+    last_event: Option<Option<WindowId>>,
+    /// The Space the engine last presented. `None` means it never presented
+    /// one; a change is the Space switch landing that owes one replay against
+    /// live focus.
+    last_space: Option<Option<SpaceId>>,
+}
+
+impl FocusRingPlayer {
+    pub(in crate::engine_host) fn new(spec: Option<FocusRingPresentationSpec>) -> Self {
+        Self {
+            spec,
+            last_event: None,
+            last_space: None,
+        }
+    }
+
+    pub(in crate::engine_host) fn spec(&self) -> Option<&FocusRingPresentationSpec> {
+        self.spec.as_ref()
+    }
+
+    /// Judge one focus event. `Some(window)` means "play a ring for this
+    /// window", already filtered by the enabled switch and the dedup edge.
+    ///
+    /// The predicate is intentionally independent of management: an unmanaged
+    /// window still becomes the previous event, so a later focus *back* onto a
+    /// managed window plays even though the unmanaged window drew nothing.
+    pub(in crate::engine_host) fn observe_event(
+        &mut self,
+        focused: Option<WindowId>,
+    ) -> Option<WindowId> {
+        let previous = self.last_event.replace(focused);
+        let window = focused?;
+        if previous == Some(focused) {
+            return None;
+        }
+        self.spec.as_ref()?;
+        Some(window)
+    }
+
+    /// Record the engine's current Space and report whether it changed since
+    /// the previous tick. The first observation is not a landing: the daemon's
+    /// startup presents the Space it was already on.
+    pub(in crate::engine_host) fn observe_space(&mut self, space: Option<SpaceId>) -> bool {
+        let previous = self.last_space.replace(space);
+        matches!(previous, Some(previous) if previous != space)
+    }
+}
+
+impl<D, W, G> EngineHost<D, W, G>
+where
+    D: EngineDesktop,
+    W: WindowWriting,
+    G: DiagnosticsReporting,
+{
+    /// Judge one system focus event and, if it names a managed window with
+    /// live geometry, play one ring for it.
+    pub(in crate::engine_host) fn on_focus_changed(&mut self, focused: Option<WindowId>) {
+        let Some(window) = self.focus_ring.observe_event(focused) else {
+            return;
+        };
+        self.play_focus_ring_for(window);
+    }
+
+    /// A Space switch landing: replay the ring judgement once against what
+    /// the live focus fact names now.
+    pub(in crate::engine_host) fn replay_focus_ring_after_space_change(&mut self) {
+        let space = self.spaces.current_space();
+        if !self.focus_ring.observe_space(space) {
+            return;
+        }
+        let focused = self.focused_window_id();
+        self.on_focus_changed(focused);
+    }
+
+    /// Play one ring around `window` if this engine can name its Space, its
+    /// live geometry and its corner radius.
+    fn play_focus_ring_for(&mut self, window: WindowId) {
+        if !self.desktop_io_enabled || !self.facts.effective_tiling_enabled() {
+            return;
+        }
+        let Some(spec) = self.focus_ring.spec().copied() else {
+            return;
+        };
+        let Some(space) = self.spaces.current_space() else {
+            return;
+        };
+        let managed = self.spaces.current_view().is_some_and(|view| {
+            view.window_chain().contains(window) || view.floating_layer().contains(window)
+        });
+        if !managed {
+            return;
+        }
+        // The WindowServer's frame is the compositor's truth: it covers the
+        // floating window's real edge and does not wait for an Accessibility
+        // snapshot generation (ticket 03's geometry rule).
+        let Some(frame) = self.desktop.window_server_frame(window) else {
+            return;
+        };
+        let corner_radius = self.spaces.config().window_corner_radius;
+        self.interaction
+            .play_focus_ring(space, window, frame, corner_radius, &spec);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn player(enabled: bool) -> FocusRingPlayer {
+        let config = spool_domain::FocusRingConfig {
+            enabled,
+            ..spool_domain::FocusRingConfig::default()
+        };
+        FocusRingPlayer::new(FocusRingPresentationSpec::from_config(&config))
+    }
+
+    #[test]
+    fn the_same_window_does_not_play_twice() {
+        let mut player = player(true);
+        assert_eq!(player.observe_event(Some(WindowId(1))), Some(WindowId(1)));
+        assert_eq!(
+            player.observe_event(Some(WindowId(1))),
+            None,
+            "an internal click that refocuses the same window must not replay"
+        );
+    }
+
+    #[test]
+    fn leaving_and_returning_plays_again() {
+        let mut player = player(true);
+        player.observe_event(Some(WindowId(1)));
+        assert_eq!(player.observe_event(Some(WindowId(2))), Some(WindowId(2)));
+        assert_eq!(
+            player.observe_event(Some(WindowId(1))),
+            Some(WindowId(1)),
+            "focus returning to a window is a new focus event"
+        );
+    }
+
+    #[test]
+    fn no_focused_window_plays_nothing_but_becomes_the_last_event() {
+        let mut player = player(true);
+        assert_eq!(player.observe_event(None), None);
+        assert_eq!(
+            player.observe_event(Some(WindowId(4))),
+            Some(WindowId(4)),
+            "the previous event was `None`, so this is an edge"
+        );
+        assert_eq!(player.observe_event(None), None);
+    }
+
+    #[test]
+    fn a_disabled_ring_plays_nothing() {
+        let mut player = player(false);
+        assert_eq!(player.observe_event(Some(WindowId(1))), None);
+        assert_eq!(player.observe_event(Some(WindowId(2))), None);
+    }
+
+    #[test]
+    fn the_first_landing_after_startup_is_not_a_space_replay() {
+        let mut player = player(true);
+        assert!(!player.observe_space(Some(SpaceId(1))));
+        assert!(player.observe_space(Some(SpaceId(2))));
+        assert!(!player.observe_space(Some(SpaceId(2))));
+    }
+}

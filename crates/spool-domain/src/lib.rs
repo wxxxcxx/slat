@@ -129,7 +129,9 @@ pub use ports::{
 pub use presentation::{
     BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BAND_VEIL_PLATEAU_TRANSITION,
     BackdropColor, BackdropOverlayPaint, BackdropPaint, BackdropPresentationSpec, BackdropState,
-    BackdropStateStyle, BackdropStyle, InteractionPresentationSpec, PresentationBlending,
+    BackdropStateStyle, BackdropStyle, FOCUS_RING_ALPHA, FOCUS_RING_GLOW_OPACITY,
+    FOCUS_RING_GLOW_RADIUS, FOCUS_RING_MAX_CONCURRENT, FOCUS_RING_OUTSET, FOCUS_RING_STROKE_WIDTH,
+    FocusRingPresentationSpec, InteractionPresentationSpec, PresentationBlending,
     PresentationCollectionBehavior, PresentationColor, PresentationMaterial, PresentationState,
     PresentationWindowLevel, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
     SPLIT_DIVIDER_ENTER_DELAY, SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec,

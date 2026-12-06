@@ -94,6 +94,11 @@ pub struct OverlayPanelFacts {
     /// The resident Split Dividers' facts, or `None` when this panel holds no
     /// divider at all (ADR-0045).
     pub split_dividers: Option<OverlaySplitDividerFacts>,
+    /// How many focus rings are in flight right now (ticket 03 of the
+    /// focus-truth-monocle spec). Transient, pure-drawing members: they are
+    /// deliberately *not* counted by `visible_layer_count`, and they never
+    /// contribute an input shape.
+    pub active_focus_ring_count: usize,
     pub windowserver_is_onscreen: Option<bool>,
 }
 
@@ -106,6 +111,7 @@ impl OverlayPanelFacts {
         slot_handle: Option<OverlaySlotHandleFacts>,
         split_dividers: Option<OverlaySplitDividerFacts>,
         input_shape_rects: Vec<Rect>,
+        active_focus_ring_count: usize,
     ) -> Self {
         Self {
             space: window.space,
@@ -119,6 +125,7 @@ impl OverlayPanelFacts {
             input_shape_rects,
             slot_handle,
             split_dividers,
+            active_focus_ring_count,
             windowserver_is_onscreen: (window.number > 0)
                 .then(|| {
                     cg::window_by_id(WindowId(window.number as u32))

@@ -77,6 +77,7 @@ impl SystemWindowObserver {
             ready: Condvar::new(),
             event_tx,
             observer_id,
+            focus_change: Mutex::new(None),
         });
         let worker_shared = Arc::clone(&shared);
         let worker = thread::Builder::new()
@@ -265,6 +266,14 @@ impl WindowObserving for SystemWindowObserver {
                 *frontend.on_change.borrow_mut() = on_change;
             }
         });
+    }
+
+    fn set_on_focus_change(&mut self, on_change: Option<Box<dyn FnMut() + Send>>) {
+        *self
+            .shared
+            .focus_change
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = on_change;
     }
 
     fn start(&mut self) -> Vec<WindowObservationFailure> {
