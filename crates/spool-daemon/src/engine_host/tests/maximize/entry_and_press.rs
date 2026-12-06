@@ -486,7 +486,7 @@ fn maximize_clears_tiled_split_and_slot_controls_and_exit_restores_them() {
 }
 
 #[test]
-fn monocle_never_maximizes_a_floating_target_and_freezes_on_it() {
+fn monocle_maximizes_a_floating_standard_target_and_hands_between_layers() {
     let (mut host, world, _) = host_with_state();
     let floating = live_window(WindowId(3));
     world.borrow_mut().windows.push(floating);
@@ -524,47 +524,40 @@ fn monocle_never_maximizes_a_floating_target_and_freezes_on_it() {
     );
     assert_eq!(
         host.spaces.maximize_target(),
-        None,
-        "a floating focus is not a Monocle target"
+        Some(WindowId(3)),
+        "a floating standard window is a Monocle target"
     );
     assert_eq!(
-        world.borrow().frames.get(&WindowId(3)),
-        Some(&float_frame),
-        "Monocle never writes a floating window"
+        host.spaces
+            .maximize_for_space(space)
+            .map(|state| state.layer),
+        Some(spool_domain::MaximizeLayer::Floating)
     );
-    assert_eq!(host.focus_owner(), FocusOwner::Floating(WindowId(3)));
-    assert_eq!(current_view(&host.spaces).floating_layer(), &layer_before);
+    assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&display));
 
-    // The focus returns to a tiled window: Monocle maximizes it without
-    // another press.
+    // The focus moves to a tiled window: Monocle hands the frame over without
+    // moving the Floating Layer membership.
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(1));
     host.on_system_event(spool_domain::SystemEvent::FocusChanged(Some(WindowId(1))));
     assert_eq!(host.spaces.maximize_target(), Some(WindowId(1)));
     assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
 
-    // And a floating focus again restores the ordinary layout while the mode
-    // stays on.
+    // The focus returns to the floating window: it becomes the target again.
     world.borrow_mut().focused_window = Some(WindowId(3));
     world.borrow_mut().focused_now = Some(WindowId(3));
     host.on_system_event(spool_domain::SystemEvent::FocusChanged(Some(WindowId(3))));
-    assert_eq!(host.spaces.maximize_target(), None);
+    assert_eq!(host.spaces.maximize_target(), Some(WindowId(3)));
     assert!(host.spaces.is_monocle_in_space(space));
+    assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&display));
+    assert_eq!(current_view(&host.spaces).floating_layer(), &layer_before);
+
+    // Leaving the mode restores the floating frame and keeps the layer.
+    host.execute(EngineCommand::Maximize);
     assert_eq!(
         world.borrow().frames.get(&WindowId(3)),
         Some(&float_frame),
-        "leaving Monocle never moves the floating window either"
-    );
-    let tree = current_view(&host.spaces).spine_tree();
-    let layouts = tree.compute_layout(display);
-    let node_id = tree
-        .find_leaf(WindowId(1))
-        .map(|(node_id, _)| node_id)
-        .expect("window 1 stays in the chain");
-    assert_eq!(
-        world.borrow().frames.get(&WindowId(1)),
-        layouts.get(&node_id),
-        "the restored target returns to its chain frame"
+        "exit returns the floating target to its own frame"
     );
     assert_eq!(current_view(&host.spaces).floating_layer(), &layer_before);
 }

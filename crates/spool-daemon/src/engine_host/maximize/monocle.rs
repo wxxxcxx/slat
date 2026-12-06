@@ -3,9 +3,10 @@
 //!
 //! The mode keeps the Space's transient Maximize record alive while the focus
 //! moves: the target follows the focus event trace, a handoff rewrites only the
-//! outgoing and incoming windows, and a displaced focus restores the ordinary
-//! layout without ending the mode. Only the visible Space evaluates, and only
-//! tiling windows can ever be targets.
+//! outgoing and incoming windows, and a focus with no maximizable window
+//! restores the ordinary layout without ending the mode. Only the visible Space
+//! evaluates; a standard window is a target whether it sits in the Window Chain
+//! or the Floating Layer, and a non-standard one freezes the layout.
 
 use super::lifecycle::MaximizeExitAttempt;
 use super::*;
@@ -143,6 +144,13 @@ where
     }
 
     /// Classify the focus event trace against the Space being evaluated.
+    ///
+    /// The standard-window classification decides before the layer does
+    /// (2026-12-06 second Amendment): a save panel, sheet or dialog that sits
+    /// in the Floating Layer must freeze the layout instead of reading as a
+    /// floating target. A Window Chain member needs no AX read — the chain's
+    /// entry whitelist requires the standard-window subrole — so only the
+    /// other branches ask the desktop for the window's facts.
     fn monocle_focus_fact(&self, space: spool_domain::SpaceId) -> spool_domain::MonocleFocusFact {
         use spool_domain::MonocleFocusFact;
         // No readable focus window is a missing fact, not a change: freezing
@@ -157,31 +165,27 @@ where
         {
             return MonocleFocusFact::Tiled(focused);
         }
-        if self
-            .spaces
-            .view(space)
-            .is_some_and(|view| view.floating_layer().contains(focused))
-        {
-            return MonocleFocusFact::Displaced;
+        // Everything outside the chain is classified from its own live facts:
+        // a non-standard window freezes the layout whatever layer it sits in.
+        let live = match self.desktop.live_window(focused) {
+            Ok(Some(live)) => live,
+            Ok(None) | Err(_) => return MonocleFocusFact::Unknown,
+        };
+        if spool_domain::is_non_standard_window(&live) {
+            return MonocleFocusFact::NonStandard;
         }
         if let Some(other) = self.spaces.window_space(focused)
             && other != space
         {
             return MonocleFocusFact::OtherSpace;
         }
-        // An unmanaged window still splits into the standard case (target
-        // cleared) and the sheet/dialog/panel/menu case (layout frozen), with
-        // the same standard-window classification the rest of the engine uses.
-        match self.desktop.live_window(focused) {
-            Ok(Some(live)) => {
-                if spool_domain::is_non_standard_window(&live) {
-                    MonocleFocusFact::NonStandard
-                } else {
-                    MonocleFocusFact::Displaced
-                }
-            }
-            Ok(None) | Err(_) => MonocleFocusFact::Unknown,
+        // "Tileable" means this standard window can take the maximize write.
+        // Without a readable frame there is no return frame, so it is not a
+        // target and the active maximize is restored instead.
+        if live.frame.is_none() || !live.is_layout_writable_ignoring_on_screen() {
+            return MonocleFocusFact::Unmaximizable;
         }
+        MonocleFocusFact::FloatingStandard(focused)
     }
 
     /// Bring `space`'s active maximize to `target`: a handoff when one window
@@ -212,24 +216,24 @@ where
             );
             return;
         };
-        // Only a tiling window can carry Monocle, whatever path asked.
-        if !self.spaces.is_tiling_window_in_space(space, target) {
-            self.report_window_error(
-                "maximize entry target is not tiling",
-                target,
-                "Monocle only maximizes a Window Chain window".into(),
-            );
-            return;
-        }
         let memory = self.spaces.layout_memory_for_space(space);
         // The return frame is the container frame the ordinary layout gives the
-        // window (ADR-0023 Amendment §3). Reading it from the tree keeps the
-        // entry from depending on the AX snapshot the user's click just
-        // invalidated; a Space without a tree falls back to the remembered
-        // interaction rect, exactly as the old press did.
+        // window (ADR-0023 Amendment §3). A Window Chain target reads it from
+        // the tree, which keeps the entry from depending on the AX snapshot the
+        // user's click just invalidated. A Floating Layer or unmanaged standard
+        // target has no container: its return frame is the live floating frame
+        // it had when Maximize began. The Layout Memory rect is only the
+        // fallback for an unreadable live frame, because for a floating window
+        // the only rect it can hold is one the engine itself wrote earlier.
         let container_frame = self.container_frame_in_space(space, target, &display);
+        let live_frame = self
+            .desktop
+            .live_window(target)
+            .ok()
+            .flatten()
+            .and_then(|live| live.frame);
         let remembered_frame = memory.and_then(|memory| memory.interaction_rect(target));
-        let Some(target_return_frame) = container_frame.or(remembered_frame) else {
+        let Some(target_return_frame) = container_frame.or(live_frame).or(remembered_frame) else {
             self.report_window_error(
                 "maximize target frame unreadable",
                 target,
@@ -324,10 +328,26 @@ where
         target: WindowId,
         display: &DisplayInfo,
     ) -> Option<spool_domain::MonocleHandoff> {
-        let Some(target_return_frame) = self.container_frame_in_space(space, target, display)
+        // The incoming target may be a Floating Layer window the current entry
+        // already parked, so its ordinary frame is the recorded return frame
+        // before the live read, which would name the offscreen park.
+        let parked_target_frame = self
+            .spaces
+            .maximize_for_space(space)
+            .and_then(|state| state.parked_return_frames.get(&target).copied());
+        let live_target_frame = self
+            .desktop
+            .live_window(target)
+            .ok()
+            .flatten()
+            .and_then(|live| live.frame);
+        let Some(target_return_frame) = self
+            .container_frame_in_space(space, target, display)
+            .or(parked_target_frame)
+            .or(live_target_frame)
         else {
             self.report_window_error(
-                "monocle handoff target has no container frame",
+                "monocle handoff target has no return frame",
                 target,
                 "the Space has no container geometry for the window".into(),
             );
