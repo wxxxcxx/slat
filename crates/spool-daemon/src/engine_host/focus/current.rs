@@ -97,6 +97,35 @@ where
         }
     }
 
+    /// Adopt the system focus at `ApplicationActivated` time.
+    ///
+    /// This runs on the event, never on the 60 Hz tick: the engine loop must
+    /// take focus from the event trace only, so a plain tick iteration issues
+    /// no live focus read. Skipped while a gesture owns the screen or while
+    /// layout is off, because the deferred reconcile adopts the Space when
+    /// those conditions clear.
+    pub(in crate::engine_host) fn adopt_focus_from_live_system_fact(&mut self) {
+        if !self.desktop_io_enabled || !self.facts.effective_tiling_enabled() {
+            return;
+        }
+        if !self.scheduler.gates_open() {
+            return;
+        }
+        match self.desktop.focused_window_now() {
+            Ok(Some(focused)) => {
+                self.focus_fact_read_succeeded();
+                self.adopt_focus_fact(focused, "applicationActivated");
+            }
+            Ok(None) => {
+                self.focus_fact_read_succeeded();
+                self.present_backdrop();
+            }
+            // Nothing is recorded either way, so the only loss is this event's
+            // Space adoption. The bounded retry keeps the failure visible.
+            Err(error) => self.retry_unreadable_focus(error),
+        }
+    }
+
     /// Point the engine at the Space and display the last focus event names.
     ///
     /// Focus truth is the system's, so this only decides *where* the engine

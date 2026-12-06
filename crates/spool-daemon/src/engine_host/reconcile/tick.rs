@@ -137,34 +137,6 @@ where
         }
     }
 
-    /// Adopt the system focus at `ApplicationActivated` time.
-    ///
-    /// This is the same adoption policy as the reconcile path applied to a
-    /// directly-read fact. It is skipped while a gesture owns the screen or
-    /// while layout is off, because the deferred reconcile adopts focus when
-    /// those conditions clear.
-    pub(super) fn adopt_focus_from_live_system_fact(&mut self) {
-        if !self.desktop_io_enabled || !self.facts.effective_tiling_enabled() {
-            return;
-        }
-        if !self.scheduler.gates_open() {
-            return;
-        }
-        match self.desktop.focused_window_now() {
-            Ok(Some(focused)) => {
-                self.focus_fact_read_succeeded();
-                self.adopt_focus_fact(focused, "applicationActivated");
-            }
-            Ok(None) => {
-                self.focus_fact_read_succeeded();
-                self.present_backdrop();
-            }
-            // Nothing is recorded either way, so the only loss is this event's
-            // Space adoption. The bounded retry keeps the failure visible.
-            Err(error) => self.retry_unreadable_focus(error),
-        }
-    }
-
     pub(in crate::engine_host) fn adopt_focus_from_background_fact(&mut self) {
         let Some(focused) = self.desktop.recent_focused_window() else {
             return;
@@ -178,7 +150,7 @@ where
     /// Owner, so nothing here has to be legalized later. Floating focus still
     /// raises the Floating Layer, because that is a stacking fact rather than
     /// a focus record.
-    pub(super) fn adopt_focus_fact(
+    pub(in crate::engine_host) fn adopt_focus_fact(
         &mut self,
         focused: spool_domain::LiveWindow,
         source: &'static str,
