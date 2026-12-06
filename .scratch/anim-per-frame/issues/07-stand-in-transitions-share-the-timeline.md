@@ -4,7 +4,15 @@
 
 **阻塞于：** 无（逐帧引擎与降级已合入 main）
 
-**状态：** ready-for-agent
+**状态：** in-progress（WIP 分支 `wxxxcxx/impl-155-standin-timeline`，已 rebase 到 main，提交 `82246ed3`）
+
+## 接手现状（2026-12-06，协调者接管）
+
+- 27 个文件改动已落盘并 rebase 到 main：`frame_animator/stand_in.rs` 新增、`system_standin/{port,presenter,types}.rs` 大幅简化（AppKit 动画已移除）、`transition/host.rs` 与 8 个 transition 测试文件、`tests/support/standins.rs` 与 tracer 已改。
+- `cargo build -p spool-daemon` 干净。
+- **已知卡点（这是上一轮 2 小时零产出的真因）**：`cargo test -p spool-daemon` **挂起**，单线程跑到
+  `engine_host::tests::handle::handle_presentation::a_split_handle_drag_leaves_transitions_outside_its_cascade_running`
+  就停住不动——该测试仍在等「动画完成」，而动画已改由时间线推进。
 
 **依据：** ADR-0046（引擎自持时间线逐帧写真实窗口）；ADR-0044 §2（替身动画走 AppKit 原生——**本票修订它**）；owner 真机反馈（Item #155）
 
