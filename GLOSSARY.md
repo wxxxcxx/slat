@@ -235,6 +235,10 @@ _避免_：窗口动画配置、平台动画开关（后者只作用于 Spool �
 直写路径上位置与尺寸同时变化的 `Animated` 写入的分段方式（ADR-0044 2026-12-06 Amendment）：轴分类由 `classify_animated_write_axes`（`spool-domain`，`layout/effect.rs`）单点判定；单轴变化直接写该轴（`PositionOnly` / `SizeOnly`），不进队列；双轴变化拆为两段串行——布局趟内先写位置，引擎 loop 的 60 Hz `on_tick` 观测到原点连续 2 tick 到位后（最迟 320 ms 截止）再写尺寸，并重挂 echo 账本与 400 ms tween 豁免。7 类打断（新写入覆盖、slot / Split Handle 拖拽开始、窗口消失 / 最小化 / 遗忘、控制动作、进入 `ControlGrace`、floating 切换、离开可见 Space）取消待发的尺寸段。实现在 `crates/spool-daemon/src/engine_host/staged_animated.rs`。
 _避免_：组合写（位置+尺寸一次写入，应用无法插值）、逐 tick 自绘时间线（ADR-0044 已退役）
 
+**Tween Settle Check（到期落位核对）**：
+tween 豁免到期后由引擎自己触发的一次落位核对（ADR-0044 2026-12-06 Amendment，Item #145 票 3）。60 Hz `on_tick` 扫描 `LayoutMemory` 中 `until <= now` 的 tween 豁免（`expired_tween_exemptions`），非空则 `mark_dirty(DirtyReason::TweenSettleCheck)`——该 reason 不设 `pass_origin` 分支，落 `Background` 起源，于是这趟 pass 必写 `Instant`、不会重新 arm 刚消费的豁免。pass 对每个到期窗口做一次廉价单窗 WindowServer 帧读数：一致则不写；偏离时 `classify_settle_write_axes` 判出只偏的轴（`PositionOnly` / `SizeOnly` / 两者都偏 `Full`），经 `SettledDiffAction::Write { axes }` 透传成一次只补缺轴的 `Instant` 写。CG 读不到不算失败（ADR-0032：按快照判定、不累计 clamp）；持续偏离经既有 `CLAMPED_RETRY_LIMIT = 4` 有界重试收敛。与 **Staged Animated Write** 共享 tween 豁免与 `ORIGIN_TOLERANCE` / `SIZE_TOLERANCE`，但方向相反：前者拆 Animated 写入，本条收尾 Instant 补写。
+_避免_：tween 回弹（应用补间末端把帧留在偏离处而引擎不再核对）、到期后仍 Animated 重写（会重新 arm 豁免、永不收敛）
+
 **Best Capture Size（最佳截图尺寸）**：
 按容器宽高比反算出的离屏窗口尺寸，同时满足窗口的 min 约束与容器比例。
 

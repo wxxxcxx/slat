@@ -23,6 +23,14 @@ impl KnownSpaces {
         Some((tree, &mut state.layout_memory))
     }
 
+    /// The current Known Space's Layout Memory alone, for engine-loop work
+    /// that judges memory state without running a layout pass (the tween
+    /// settle scan, ADR-0044 Amendment 6). Unlike [`Self::layout_pass_state`]
+    /// it builds no Spine Tree, so the 60 Hz loop may call it every tick.
+    pub fn current_layout_memory_mut(&mut self) -> Option<&mut LayoutMemory> {
+        Some(&mut self.current_state_mut()?.layout_memory)
+    }
+
     /// Land one finished transition timeline in the named Known Space. The
     /// window's remembered effect records the target only when the two-leg
     /// write lands; a refusal leaves the cover up for reconcile to converge.

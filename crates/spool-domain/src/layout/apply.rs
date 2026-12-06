@@ -14,7 +14,7 @@ use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, La
 use super::transitions::{FrameTransition, cover_and_park};
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, NodeId, PassFacts, PresentationBegin,
-    Rect, StandInPresenter, WindowId, WindowLimits, WindowWriting,
+    Rect, StandInPresenter, WindowId, WindowLimits, WindowWriting, WriteAxes,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -63,6 +63,9 @@ pub(in crate::layout) enum Landing {
 pub(in crate::layout) struct Commit {
     pub(in crate::layout) reason: LayoutWindowReason,
     pub(in crate::layout) mismatch: Option<MismatchRetry>,
+    /// The axes an `Instant` write sends. Only the tween settle check narrows
+    /// it (ADR-0044 Amendment 6); every other commit is whole-frame.
+    pub(in crate::layout) axes: WriteAxes,
 }
 
 /// No-write outcomes the landing reports without a presentation decision.
@@ -273,13 +276,11 @@ pub(in crate::layout) fn land(
                 }
                 report.writes += 1;
                 report.written_windows.push(window_id);
+                let mut note = WriteNote::whole_frame(title, transition.kind, transition.from);
+                note.axes = commit.axes;
                 let result = apply_effect(
                     window_id,
-                    WriteNote {
-                        title,
-                        kind: transition.kind,
-                        from: transition.from,
-                    },
+                    note,
                     effect,
                     writer,
                     diagnostics,

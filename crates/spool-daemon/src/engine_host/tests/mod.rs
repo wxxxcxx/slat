@@ -62,6 +62,7 @@ mod stage_manager;
 mod staged_animated;
 mod standin;
 mod transition;
+mod tween_settle;
 mod writes;
 pub(crate) use handle::*;
 pub(crate) use transition::fakes::native_anim_tracer;

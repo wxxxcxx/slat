@@ -25,6 +25,7 @@ pub(super) fn write_entry(
             title: None,
             reason: LayoutWindowReason::TargetChanged,
             mismatch_retry: None,
+            axes: crate::WriteAxes::Full,
         },
     }
 }

@@ -69,6 +69,9 @@ impl WindowReading for TestDesktop {
     /// inject a frame that disagrees with what Accessibility reports.
     fn window_server_frame(&self, window_id: WindowId) -> Option<Rect> {
         let world = self.0.borrow();
+        if world.window_server_unreadable.contains(&window_id) {
+            return None;
+        }
         world
             .window_server_frames
             .get(&window_id)

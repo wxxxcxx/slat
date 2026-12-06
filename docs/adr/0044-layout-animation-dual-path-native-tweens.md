@@ -179,3 +179,18 @@ item #145 票 2（代码提交 `96f43f67`）修订 §1 直写路径「对真实�
 5. **登记点**：四支 Animated 写入口（interactive 布局、directed 布局、maximize 进入、exit-maximize）在 `arm_tween_exemptions` 之后调用 `register_staged_animated_writes`；同目标的 `Skipped(AlreadyAtTarget)` 不取消在途第 2 段，`Rejected` 取消。
 
 一致性：GLOSSARY「Staged Animated Write（分段动画写入）」词条与本节同步。实现票落成确定性测试（轴分类、到达 tick、抖动复位、截止兜底、7 类打断、Maximize / swap / 交互式释放）；真机观感项登记为 `待人工验收`（`.scratch/swap-ax-move-staged-animated/issues/01-stage-size-leg-of-animated-writes.md`），本 ADR 不声称真机通过。
+
+## Amendment（2026-12-06：tween 豁免到期后的落位核对）
+
+§4 的 400 ms tween 豁免让 compositor 交叉核对在应用补间期间不判中途帧；但豁免到期本身此前不触发任何事——只有下一次外来事件（窗口移动、手动 reconcile）才会让 settled pass 再读到该窗口，应用若在补间末端把帧留在偏离目标处，引擎就一直等不到核对。本节记录 Item #145 票 3 补上的这条链（实现在 `crates/spool-daemon/src/engine_host/tween_settle.rs` 与 `crates/spool-domain/src/layout/settled/preview.rs`）。
+
+裁决：
+
+1. **到期扫描**：引擎 loop 的 60 Hz `on_tick` 在 tiling 早退之后、`take_for_tick()` 之前调用 `LayoutMemory::expired_tween_exemptions(now)`，删除并返回全部 `until <= now` 的条目（按 `WindowId` 升序）。表空时不做任何事，收敛中的引擎每 tick 只付一次 `BTreeMap` 扫描。
+2. **标脏**：到期条目非空时 `mark_dirty(DirtyReason::TweenSettleCheck)` 并出一条 `tween settle check` 诊断（`windows` 字段为条目数）。该 reason 在 `DirtyMark::pass_origin()` 中**故意不设分支**，自然落 `PassOrigin::Background`——`Background` 不开布局动画（`begins_layout_animation() == false`），所以这次 pass 的写入必为 `Instant`，不会重新 arm 刚消费掉的豁免。
+3. **核对**：标脏驱动的 settled pass 对每个到期窗口走既有 `compositor_check_due` 分支：一次廉价单窗 `window_server_frame` 读数，与 `last_applied` 的目标帧比对。帧一致 → `confirm_compositor`，不产生写入。
+4. **只补偏离轴**：偏离时 `classify_settle_write_axes(expected, observed) -> Option<WriteAxes>`（`layout/effect.rs`，与 `classify_animated_write_axes` 同容差、同重导出）按原点 / 尺寸分别判：只原点偏 → `PositionOnly`；只尺寸偏 → `SizeOnly`；两者都偏 → `Full`。该值经 `SettledDiffAction::Write { axes }` → `Commit.axes` → `WriteNote.axes` 透传，只在 `write_effect` 的 `Instant` 分支用 `WriteIntent::place(frame, false).with_axes(axes)` 生效。**快照判偏离（CG 读不到）或新目标时 `axes` 恒为 `Full`**——只有 WindowServer 自己报出的偏离帧才算证据。
+5. **读不到不算失败**：CG 读不到（`None`）走 ADR-0032 既有口径——pass 继续按 AX 快照判定，不写入、不累计 clamp streak；快照判偏离则照常走 `record_mismatch`。连续偏离经既有 `record_mismatch` 有界重试收敛：`CLAMPED_RETRY_LIMIT = 4`，第 4 次相同答案落 `Clamped` 并出一次终态诊断。
+6. **范围**：只改 `SettledDiffAction::Write` 这一条写入路径。`reconcile/mod.rs` 的 appeared-window 写入、`Animated` 分支、park 写入与 `ParkedLandingWriter` 的 axes 一律不变；`WriteAxes` 不新增组合构造。
+
+一致性：GLOSSARY「Tween Settle Check（到期落位核对）」词条与本节同步。实现票落成确定性测试（到期清空 + `Background` 起源、一致不写、三轴各一写、CG 读不到不写、4 次后 `Clamped`）；真机项登记为 `待人工验收`（`.scratch/swap-ax-move-staged-animated/issues/02-tween-settle-check.md`），本 ADR 不声称真机通过。

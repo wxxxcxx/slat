@@ -197,6 +197,24 @@ pub fn classify_animated_write_axes(from: Option<Rect>, to: Rect) -> AnimatedWri
     }
 }
 
+/// Classify the axes a tween settle check must rewrite (ADR-0044 Amendment
+/// 6): the target the last write asked for against the frame the
+/// WindowServer settled at. Each axis is rewritten only when it missed by
+/// more than its tolerance; a frame that landed gets `None`, so the caller
+/// keeps its default whole-frame write.
+pub fn classify_settle_write_axes(expected: Rect, observed: Rect) -> Option<WriteAxes> {
+    let origin_off = (expected.origin.x - observed.origin.x).abs() > crate::ORIGIN_TOLERANCE
+        || (expected.origin.y - observed.origin.y).abs() > crate::ORIGIN_TOLERANCE;
+    let size_off = (expected.size.width - observed.size.width).abs() > crate::SIZE_TOLERANCE
+        || (expected.size.height - observed.size.height).abs() > crate::SIZE_TOLERANCE;
+    match (origin_off, size_off) {
+        (true, false) => Some(WriteAxes::PositionOnly),
+        (false, true) => Some(WriteAxes::SizeOnly),
+        (true, true) => Some(WriteAxes::Full),
+        (false, false) => None,
+    }
+}
+
 /// Diagnostic title and animation intent for one frame write. The write
 /// itself is a port [`WriteIntent`]; this label only carries what the
 /// diagnostic record and the animation policy contribute.
@@ -207,6 +225,26 @@ pub(super) struct WriteNote<'a> {
     /// The frame the write starts from, when the pass knew one. It decides
     /// the axes of an animated write (see [`classify_animated_write_axes`]).
     pub(super) from: Option<Rect>,
+    /// The axes an `Instant` write sends. Only a tween settle check narrows
+    /// it (ADR-0044 Amendment 6); every other constructor leaves the default
+    /// [`WriteAxes::Full`]. The Animated branch ignores it and classifies its
+    /// own axes from `from`.
+    pub(super) axes: WriteAxes,
+}
+
+impl<'a> WriteNote<'a> {
+    pub(super) fn whole_frame(
+        title: Option<&'a str>,
+        kind: TransitionKind,
+        from: Option<Rect>,
+    ) -> Self {
+        Self {
+            title,
+            kind,
+            from,
+            axes: WriteAxes::Full,
+        }
+    }
 }
 
 pub(super) fn write_effect(
@@ -225,7 +263,12 @@ pub(super) fn write_effect(
             // the enhanced-UI guard off so the application can interpolate.
             let result = match intent.kind {
                 TransitionKind::Instant => {
-                    writer.write(window_id, WriteIntent::place(frame, false))
+                    // A whole-frame write, narrowed only by a tween settle
+                    // check (ADR-0044 Amendment 6).
+                    writer.write(
+                        window_id,
+                        WriteIntent::place(frame, false).with_axes(intent.axes),
+                    )
                 }
                 TransitionKind::Animated => {
                     // Item #145 ticket 2: an animated write sends only the

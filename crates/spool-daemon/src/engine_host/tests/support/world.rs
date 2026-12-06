@@ -115,6 +115,10 @@ pub(crate) struct TestWorld {
     /// WindowServer bounds override, for a frame that disagrees with the AX
     /// frame. Unset windows answer from `frames`, which every write updates.
     pub(crate) window_server_frames: HashMap<WindowId, Rect>,
+    /// Windows whose WindowServer bounds read fails: the compositor frame is a
+    /// missing fact (ADR-0032), never a disagreement, so the settled pass
+    /// keeps judging by the AX snapshot (Item #145 ticket 3).
+    pub(crate) window_server_unreadable: BTreeSet<WindowId>,
     /// The axes each visible placement asked for, in order (Item #145 ticket
     /// 2), so a test can tell a position leg from a size leg.
     pub(crate) write_axes: Vec<(WindowId, spool_domain::WriteAxes)>,
@@ -204,6 +208,7 @@ impl Default for TestWorld {
             unlocatable_windows: BTreeSet::new(),
             off_space_writes: Vec::new(),
             window_server_frames: HashMap::new(),
+            window_server_unreadable: BTreeSet::new(),
             write_axes: Vec::new(),
             ignore_writes: false,
             control_capabilities: HashMap::new(),
