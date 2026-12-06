@@ -440,8 +440,7 @@ where
         if !self.rule_set.enabled || self.rule_set.rules.is_empty() {
             return None;
         }
-        let focused = self.desktop.focused_window_now().ok().flatten()?;
-        let window_id = focused.id();
+        let window_id = self.live_focused_window_id().ok().flatten()?;
         let ignored_by_rule = matches!(
             self.rule_ledgers.decisions.get(window_id),
             Some(RuleDecision::Matched { rule, .. }) if rule.action == RuleAction::Ignore

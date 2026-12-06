@@ -9,6 +9,11 @@ where
     #[cfg(debug_assertions)]
     pub(crate) fn seed_focus_tree_for_e2e(&mut self) {
         let Some(display) = self.target_display() else {
+            // No display means no fixture tree, so the fake desktop has no
+            // focus to report either. Install that answer anyway: `status`
+            // then reports `null` instead of silently reading the real desktop
+            // under a fixture that failed to seed.
+            self.install_e2e_focus_answer(None);
             return;
         };
         if let Some(space) = self.read_active_space() {
@@ -33,11 +38,21 @@ where
             self.interaction
                 .update_split_handles_for_space(space, &placements);
         }
+        // The fixture's desktop is the only focus source here: desktop IO is
+        // off, so no focus command can activate anything on the real desktop.
+        // It reports the window the retile put at the head of the chain, the
+        // way a real desktop reports the window the user is looking at.
+        let focused = self
+            .spaces
+            .current_view()
+            .and_then(|view| view.window_chain().window_ids().first().copied());
+        self.install_e2e_focus_answer(focused);
     }
 
     #[cfg(debug_assertions)]
     pub(crate) fn seed_floating_tree_for_e2e(&mut self) {
         let Some(display) = self.target_display() else {
+            self.install_e2e_focus_answer(None);
             return;
         };
         if let Some(space) = self.read_active_space() {
@@ -50,6 +65,60 @@ where
         self.spaces.add_floating_window(WindowId(102));
         self.spaces.focus_floating_window(WindowId(102));
         self.present_backdrop();
+        // Same fixture rule as the focus tree: the fake desktop reports the
+        // floating window the seed just touched as most recently used.
+        let focused = self.spaces.current_view().and_then(|view| {
+            view.floating_layer()
+                .entry_point()
+                .or_else(|| view.window_chain().window_ids().first().copied())
+        });
+        self.install_e2e_focus_answer(focused);
+    }
+
+    /// Start answering the live focus read from `window_id` instead of from the
+    /// real desktop, and declare the fixture's own windows the engine's
+    /// desktop. Only the fixtures call this, so only they have an answer.
+    #[cfg(debug_assertions)]
+    fn install_e2e_focus_answer(&mut self, window_id: Option<WindowId>) {
+        self.e2e_live_focused_window = Some(window_id);
+    }
+
+    /// Whether a fixture's fake desktop owns the managed windows.
+    ///
+    /// The seeded tree exists only in the model, so the real WindowServer does
+    /// not list it; reads that judge those windows must not run.
+    #[cfg(debug_assertions)]
+    pub(in crate::engine_host) fn e2e_fake_desktop(&self) -> bool {
+        self.e2e_live_focused_window.is_some()
+    }
+
+    /// The e2e fake desktop's live focus answer, or `None` when this engine
+    /// reads the real system.
+    #[cfg(debug_assertions)]
+    pub(in crate::engine_host) fn e2e_live_focus_answer(&self) -> Option<Option<WindowId>> {
+        self.e2e_live_focused_window
+    }
+
+    /// Record what the e2e fake desktop reports as focused: every focus command
+    /// that activates a target (real activation is skipped while desktop IO is
+    /// disabled).
+    ///
+    /// A no-op until a fixture seeded an answer: without one this engine reads
+    /// the real desktop, so there is no fixture fact to update.
+    #[cfg(debug_assertions)]
+    pub(in crate::engine_host) fn note_e2e_live_focus(&mut self, window_id: Option<WindowId>) {
+        if self.e2e_live_focused_window.is_some() {
+            self.e2e_live_focused_window = Some(window_id);
+        }
+    }
+
+    /// Test seam: make the fake desktop answer the live focus read.
+    #[cfg(all(test, debug_assertions))]
+    pub(in crate::engine_host) fn install_e2e_focus_answer_for_test(
+        &mut self,
+        window_id: Option<WindowId>,
+    ) {
+        self.install_e2e_focus_answer(window_id);
     }
 
     #[cfg(debug_assertions)]

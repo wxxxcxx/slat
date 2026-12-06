@@ -236,6 +236,13 @@ where
                     _ => FocusOwner::None,
                 };
                 self.present_adopted_focus(toggled, owner);
+                // The e2e fake desktop reports the window this command just
+                // activated; desktop IO being off is exactly why nothing else
+                // would.
+                #[cfg(debug_assertions)]
+                if let Some(window_id) = toggled {
+                    self.note_e2e_live_focus(Some(window_id));
+                }
                 // The layer really changed: `Some(layer)` is the toggle's own
                 // outcome, never a guess.
                 self.announce_window_layer(Some(layer));
@@ -256,6 +263,10 @@ where
                     );
                 if apply_focus {
                     self.present_adopted_focus(focused_window, owner);
+                    // Same fixture rule as the seed: a focus command that moved
+                    // the focus is the one that tells the fake desktop.
+                    #[cfg(debug_assertions)]
+                    self.note_e2e_live_focus(focused_window);
                 }
             }
             EngineCommandResult::Swapped { outcome } => {
@@ -297,12 +308,11 @@ where
         &mut self,
         command: &EngineCommand,
     ) -> Option<FocusOwner> {
-        let focused = match self.desktop.focused_window_now() {
-            Ok(Some(focused)) => focused,
+        let window_id = match self.live_focused_window_id() {
+            Ok(Some(window_id)) => window_id,
             Ok(None) => return self.refuse_command_focus("the system reported no focused window"),
             Err(error) => return self.refuse_command_focus(&error.to_string()),
         };
-        let window_id = focused.id();
         let owner = self
             .spaces
             .current_view()
