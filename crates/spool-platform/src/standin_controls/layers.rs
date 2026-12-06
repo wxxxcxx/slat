@@ -1,6 +1,5 @@
 use super::band::{
-    blurred_band_image, decode_png, flipped_frame, glyph_image, image_contents, ramp_image,
-    unflipped_frame,
+    blurred_band_image, flipped_frame, glyph_image, image_contents, ramp_image, unflipped_frame,
 };
 use crate::presentation;
 use objc2::rc::Retained;
@@ -180,8 +179,11 @@ impl StandInControlLayers {
             .collect()
     }
 
-    pub(crate) fn set_snapshot(&mut self, screenshot: &spool_domain::WindowScreenshot) {
-        self.snapshot = decode_png(&screenshot.data);
+    /// Install the decoded snapshot the band crops from. The presenter decodes
+    /// the capture once and blurs it before this call, so the band's crop and
+    /// the picture are the same already-blurred source (Item #159).
+    pub(crate) fn set_snapshot_image(&mut self, snapshot: Option<CFRetained<CGImage>>) {
+        self.snapshot = snapshot;
         self.rebuild_band();
     }
 

@@ -5,7 +5,7 @@ use spool_domain::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FocusRingConfig, FocusWrapping,
     LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutPadding, OffscreenCorner, PresentationColor,
     RATIO_SHARE_MAX, RATIO_SHARE_MIN, SPACE_STRETCH_DURATION_MAX_MS, Size, SpaceSwitchAnimation,
-    StandInControlsConfig, ToastConfig, ToastPosition,
+    ToastConfig, ToastPosition,
 };
 
 impl Validator<'_> {
@@ -278,26 +278,6 @@ impl Validator<'_> {
             },
             duration_ms,
             position,
-        })
-    }
-
-    pub(super) fn standin_controls(
-        &self,
-        value: &ConfigValue,
-        path: &str,
-        built_in: StandInControlsConfig,
-    ) -> Result<StandInControlsConfig, ConfigError> {
-        let entries = self.object(value, path)?;
-        self.warn_unknown_keys(entries, path, &["enabled", "blur"]);
-        let boolean = |name: &str, fallback: bool| -> Result<bool, ConfigError> {
-            match Self::field(entries, name) {
-                Some(value) => self.bool(value, &field_path(path, name)),
-                None => Ok(fallback),
-            }
-        };
-        Ok(StandInControlsConfig {
-            enabled: boolean("enabled", built_in.enabled)?,
-            blur: boolean("blur", built_in.blur)?,
         })
     }
 

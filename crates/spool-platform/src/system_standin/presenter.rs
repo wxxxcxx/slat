@@ -93,6 +93,7 @@ impl SystemStandInPresenter {
             corner_radius: layer.as_ref().map_or(0.0, |layer| layer.cornerRadius()),
             masks_to_bounds: layer.as_ref().is_some_and(|layer| layer.masksToBounds()),
             stretches_snapshot: standin.snapshot_view.imageScaling() == SNAPSHOT_IMAGE_SCALING,
+            snapshot_blur_radius: standin.snapshot_blur_radius,
             snapshot_fills_bounds: {
                 let frame = standin.snapshot_view.frame();
                 let bounds = standin.effect_view.bounds();
@@ -401,6 +402,7 @@ impl SystemStandInPresenter {
                 band_view,
                 controls_view,
                 owner_pid,
+                snapshot_blur_radius: 0,
                 controls,
             },
         );

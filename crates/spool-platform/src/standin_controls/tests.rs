@@ -3,6 +3,7 @@ use super::band::{
     band_crop_pixels, flipped_frame, ramp_image, unflipped_frame, veil_alpha, veil_alpha_at,
     veil_plateau_fractions,
 };
+use crate::snapshot_blur::decode_png;
 use objc2_core_foundation::{CFMutableData, CFString};
 use objc2_image_io::CGImageDestination;
 use objc2_quartz_core::CALayer;
@@ -44,7 +45,7 @@ fn control_layers_attach_real_cgimage_contents_and_refresh_safely() {
 
     layers.set_standin_size(Size::new(400.0, 300.0));
     let image = ramp_image(&spec, default_band(), 1.0).expect("ramp image");
-    layers.set_snapshot(&encode_png(&image));
+    layers.set_snapshot_image(decode_png(&encode_png(&image).data));
     let band = layers.band.as_ref().expect("the blur band exists");
     assert!(
         unsafe { band.contents() }.is_some(),

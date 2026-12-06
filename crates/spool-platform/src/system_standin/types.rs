@@ -16,6 +16,10 @@ pub struct StandInWindowAttributes {
     pub masks_to_bounds: bool,
     pub stretches_snapshot: bool,
     pub snapshot_fills_bounds: bool,
+    /// Pixel radius the snapshot picture was blurred with on its way to this
+    /// layer (Item #159). `0` means the picture is the decoded capture: blur
+    /// off, or the blur could not be applied.
+    pub snapshot_blur_radius: usize,
     pub badge: StandInBadgeAttributes,
     pub band: StandInBandAttributes,
     pub controls_visible: bool,
@@ -85,6 +89,8 @@ pub(super) struct StandInWindow {
     pub(super) band_view: Retained<NSView>,
     pub(super) controls_view: Retained<NSView>,
     pub(super) owner_pid: Option<ProcessId>,
+    /// Pixel radius the picture currently in `snapshot_view` was blurred with.
+    pub(super) snapshot_blur_radius: usize,
     pub(super) controls: Option<crate::standin_controls::StandInControlLayers>,
 }
 
