@@ -124,6 +124,7 @@ fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
         crate::layout::MaximizeLayoutContext {
             window_ids: &ids,
             target: ids[0],
+            target_was_proxy: false,
             screen_bounds: screen,
             config: &fixture.tree.config,
             desktop: &fixture.desktop,
@@ -171,6 +172,7 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         crate::layout::MaximizeLayoutContext {
             window_ids: &ids,
             target: ids[0],
+            target_was_proxy: false,
             screen_bounds: screen,
             config: &fixture.tree.config,
             desktop: &fixture.desktop,
@@ -248,6 +250,7 @@ fn maximize_layout_retries_a_refused_target_without_reading_back() {
         crate::layout::MaximizeLayoutContext {
             window_ids: &[id],
             target: id,
+            target_was_proxy: false,
             screen_bounds: screen,
             config: &fixture.tree.config,
             desktop: &fixture.desktop,
@@ -267,6 +270,7 @@ fn maximize_layout_retries_a_refused_target_without_reading_back() {
         crate::layout::MaximizeLayoutContext {
             window_ids: &[id],
             target: id,
+            target_was_proxy: false,
             screen_bounds: screen,
             config: &fixture.tree.config,
             desktop: &fixture.desktop,
@@ -336,6 +340,7 @@ fn maximize_layout_leaves_a_dialog_and_open_panel_visible() {
         crate::layout::MaximizeLayoutContext {
             window_ids: &ids,
             target: ids[0],
+            target_was_proxy: false,
             screen_bounds: screen,
             config: &fixture.tree.config,
             desktop: &fixture.desktop,
@@ -515,6 +520,7 @@ fn maximize_layout_keeps_the_target_instant_when_its_previous_frame_is_off_scree
         crate::layout::MaximizeLayoutContext {
             window_ids: &ids,
             target: ids[0],
+            target_was_proxy: false,
             screen_bounds: screen,
             config: &fixture.tree.config,
             desktop: &fixture.desktop,

@@ -1,3 +1,5 @@
+mod geometry;
+
 use super::containment::{WindowTileState, calculate_offscreen_rect};
 use super::effect::{
     LayoutEffect, WriteNote, apply_effect, finish_effect, prepare_effect, write_effect,
@@ -14,6 +16,8 @@ use crate::{
     WindowWriting,
 };
 use std::collections::BTreeMap;
+
+pub use geometry::{constrained_maximize_target_rect, maximize_target_rect};
 
 /// One window's restored presentation for a Maximize exit.
 ///
@@ -166,6 +170,9 @@ pub fn apply_maximize_exit_placements(
 pub struct MaximizeLayoutContext<'a> {
     pub window_ids: &'a [WindowId],
     pub target: WindowId,
+    /// Whether the Maximize record says a stand-in was covering the target
+    /// when the mode began (`MaximizeState::target_was_proxy`).
+    pub target_was_proxy: bool,
     pub screen_bounds: Rect,
     pub config: &'a LayoutConfig,
     pub desktop: &'a dyn WindowReading,
@@ -175,28 +182,6 @@ pub struct MaximizeLayoutContext<'a> {
     /// write so exit can restore them. Existing entries are left alone to keep
     /// dirty retries idempotent.
     pub parked_return_frames: &'a mut BTreeMap<WindowId, Rect>,
-}
-
-/// The frame a maximized window targets: `visible_frame` inset by `ring` on
-/// every side.
-///
-/// The ring is the strip the Underlay draws the `maximized` border in, so the
-/// border stays visible below the real window (ADR-0038 §6). A ring wider than
-/// half the display collapses to the smallest usable rect instead of producing
-/// a negative size: the inset is clamped per axis and the origin stays centred.
-pub fn maximize_target_rect(visible_frame: Rect, ring: f64) -> Rect {
-    let half_width = (visible_frame.size.width / 2.0).max(0.0);
-    let half_height = (visible_frame.size.height / 2.0).max(0.0);
-    // `f64::max` maps a NaN ring to 0.0; a negative one is not a wider ring.
-    let ring = ring.max(0.0);
-    let inset_x = ring.min(half_width);
-    let inset_y = ring.min(half_height);
-    Rect::new(
-        visible_frame.origin.x + inset_x,
-        visible_frame.origin.y + inset_y,
-        (visible_frame.size.width - inset_x * 2.0).max(0.0),
-        (visible_frame.size.height - inset_y * 2.0).max(0.0),
-    )
 }
 
 /// Apply a transient Maximize pass. The target alone owns the visible frame
@@ -212,6 +197,7 @@ pub fn apply_maximize_layout(
     let MaximizeLayoutContext {
         window_ids,
         target,
+        target_was_proxy: record_was_proxy,
         screen_bounds,
         config,
         desktop,
@@ -282,10 +268,23 @@ pub fn apply_maximize_layout(
     // The target leaves the ring uncovered so the Underlay's `maximized`
     // border is visible below it. `screen_bounds` still owns parking, the
     // visibility check and the returned frames.
-    let target_rect = maximize_target_rect(screen_bounds, config.space_padding.largest_inset());
+    let target_rect = geometry::target_rect_for(
+        target,
+        screen_bounds,
+        config.space_padding.largest_inset(),
+        desktop,
+        diagnostics,
+        memory,
+        &mut report,
+    );
     effects.insert(0, (target, LayoutEffect::PlaceRealWindow(target_rect)));
 
-    let target_was_proxy = memory.has_standin_proxy(target);
+    // A target the mode began behind a cover is restored rather than
+    // re-covered. The Maximize record is the entry truth; Layout Memory is the
+    // retry truth, so a pass after the record was written still restores a
+    // target it finds proxied. A target parked with no cover needs nothing
+    // special: the ordinary placement already unparks it.
+    let target_had_cover = record_was_proxy || memory.has_standin_proxy(target);
 
     for (window_id, effect) in effects {
         let live_frame = if window_id == target {
@@ -305,7 +304,15 @@ pub fn apply_maximize_layout(
         );
         let already_applied = last_applied == Some(effect);
 
-        if window_id == target && target_was_proxy && last_applied.is_some() {
+        // ADR-0023 Amendment §3: a target the entry found behind a stand-in is
+        // restored before it is enlarged. The real window is raised over its
+        // cover and written to the Maximize frame here; the cover lands from
+        // the engine loop's live-fact check, never from a Maximize pass that an
+        // unreadable AX snapshot could delay. The record's flag lives for the
+        // whole mode, so the restore runs only while the target still is not
+        // the remembered placement; afterwards the ordinary in-place branch
+        // reports it settled instead of re-writing an unmoved window.
+        if window_id == target && target_had_cover && !already_applied {
             standins.reveal_real(target);
             prepare_effect(target, effect, standins);
             report.writes += 1;

@@ -99,9 +99,9 @@ pub use layout::{
     apply_interactive_layout_with_presentation, apply_maximize_exit_placements,
     apply_maximize_handoff, apply_maximize_layout, apply_settled_layout_with_transitions,
     apply_settled_preview_with_transitions, calculate_offscreen_rect, classify_settle_write_axes,
-    evaluate_window_state, evaluate_window_state_with_frame, land_transition_window,
-    land_transition_window_off_space, maximize_target_rect, planned_window_write,
-    preview_interactive_layout, rectangles_within_tolerance,
+    constrained_maximize_target_rect, evaluate_window_state, evaluate_window_state_with_frame,
+    land_transition_window, land_transition_window_off_space, maximize_target_rect,
+    planned_window_write, preview_interactive_layout, rectangles_within_tolerance,
 };
 pub use layout_presentation::{
     AnimationRoute, AnimationStart, AnimationTick, CompletionDisposition, InstantPresentation,
