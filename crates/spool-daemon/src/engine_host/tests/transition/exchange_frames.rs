@@ -3,6 +3,16 @@
 
 use super::super::*;
 
+/// The engine tick the test drives the animator at.
+const TICK: Duration = Duration::from_millis(10);
+/// Enough ticks to cover the pinned 200 ms timeline plus slack; the loop
+/// breaks as soon as both legs have written their endpoint.
+const MAX_TICKS: usize = 40;
+/// The smallest count that proves the real window kept per-frame motion
+/// instead of one endpoint write; a 200 ms flight at the spec's rate yields
+/// about ten due frames.
+const MIN_REAL_FRAMES_IN_FLIGHT: usize = 3;
+
 /// Item #167 step 3: an exchange where one leg is covered by a stand-in and
 /// the other leg is a real window moving directly. Both legs share `now` and
 /// the spec, and each side holds its own per-frame write budget, so the
@@ -56,8 +66,8 @@ fn a_stand_in_leg_never_starves_the_real_windows_frames_in_an_exchange() {
     let mut cover_end_step = None;
     let mut cover_endpoint_step = None;
     let mut real_endpoint_step = None;
-    for step in 0..=170usize {
-        let now = start + Duration::from_millis(step as u64 * 10);
+    for step in 0..=MAX_TICKS {
+        let now = start + TICK * step as u32;
         host.advance_frame_animations(now);
         let places = writer
             .writes()
@@ -99,7 +109,7 @@ fn a_stand_in_leg_never_starves_the_real_windows_frames_in_an_exchange() {
     // on: the whole flight plus the shared landing boundary.
     let real_places_during_flight: usize = per_step_real_places[..=cover_end_step].iter().sum();
     assert!(
-        real_places_during_flight >= 3,
+        real_places_during_flight >= MIN_REAL_FRAMES_IN_FLIGHT,
         "the real window keeps its own per-frame writes while the stand-in flies \
          (got {real_places_during_flight}, per step {per_step_real_places:?})"
     );
@@ -118,10 +128,13 @@ fn a_stand_in_leg_never_starves_the_real_windows_frames_in_an_exchange() {
         .iter()
         .filter(|(window_id, _)| *window_id == covered)
         .count();
-    // The stand-in's own rule and budget are untouched, so it keeps the frame
-    // count it had before the split (one write per due tick, 10 of them here).
+    // The stand-in leg wrote 10 frames with the shared-budget code and 10
+    // after the split: its own rule and budget are untouched, so the real
+    // window's new count cannot squeeze it. Not every 10 ms tick is a due
+    // frame (the spec's interval is longer), so this is not the tick count.
+    const COVER_FRAMES_BEFORE_THE_SPLIT: usize = 10;
     assert!(
-        cover_frames >= 10,
+        cover_frames >= COVER_FRAMES_BEFORE_THE_SPLIT,
         "the stand-in leg keeps its own per-frame writes (got {cover_frames})"
     );
     assert_eq!(
