@@ -1,0 +1,68 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "027483b9",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "BLOCKED",
+    "screen-recording": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "P1: an abandoned Space rebuild re-presents a placeholder that still has a snapshot worker.",
+      "status": "PASS",
+      "detail": "engine_host::tests::space::standin_and_rebuild::an_abandoned_rebuild_keeps_a_snapshot_worker_for_its_placeholder asserts the registration is back after dismiss+abandon; without the fix the target is absent (verified red). The present -> controls -> register block is shared with the normal rebuild through present_rebuild."
+    },
+    {
+      "check": "P1: a floating window's stand-in stays in the visible set, so its snapshot worker is not unregistered by the next sync.",
+      "status": "PASS",
+      "detail": "engine_host::tests::space::visible_sync::a_floating_window_stays_visible_to_its_snapshot_worker asserts the last visible set contains the floating window; without the fix (window_chain only) it does not (verified red)."
+    },
+    {
+      "check": "P2: a window whose AXFrame is unreadable still gets parked by the WindowServer bounds origin and then captured.",
+      "status": "PASS",
+      "detail": "snapshot_worker::tests::refresh::an_unknown_ax_frame_parks_by_the_bounds_origin_instead_of_starving; without the fix refresh_target returns None (verified red)."
+    },
+    {
+      "check": "P2: a window with no geometry fact at all still yields one capture, and is not re-captured every tick.",
+      "status": "PASS",
+      "detail": "snapshot_worker::tests::refresh::a_window_with_no_frame_fact_still_yields_one_capture; without the fix both refreshes return None (verified red)."
+    },
+    {
+      "check": "P2: the four silent early returns leave one Info record per minute instead of none.",
+      "status": "PASS",
+      "detail": "snapshot_worker::tests::refresh::an_unreadable_live_window_is_diagnosed_instead_of_starving_silently (window missing + 60s throttle) and an_open_resize_request_and_a_deferred_retry_are_diagnosed (resizeInFlight, deferredResize); without the fix no record exists (verified red)."
+    },
+    {
+      "check": "P3: a Ready that lands while no cover is on screen keeps its frame, and the next present shows it.",
+      "status": "PASS",
+      "detail": "standin_host::tests::lifecycle::a_frame_that_lands_before_the_cover_is_presented_shows_when_it_appears; without the fix the late frame is dropped before last_screenshots.insert and the next present shows None (verified red)."
+    },
+    {
+      "check": "P4: an uncapturable window is reported at Notice, and its own throttle slot is not swallowed by a just-reported degraded frame read.",
+      "status": "PASS",
+      "detail": "snapshot_worker::tests::refresh::a_window_capture_unavailable_is_reported_at_notice (Notice instead of a never-enabled Debug record) and an_unavailable_capture_is_reported_even_after_a_degraded_frame_read (one Info + one Notice); both verified red before the fix."
+    }
+  ],
+  "remaining_boundaries": [
+    "待人工验收: the owner's phenomenon (a stand-in that disappears and reappears shows a blank or stale frame) is real-desktop behaviour and was NOT executed on a machine in this dispatch. The affected real-machine cases are RM-CAPTURE-001 (ScreenCaptureKit and stand-in lifecycle) and RM-DESKTOP-001 (desktop reads / Spaces), both BLOCKED here (accessibility and screen-recording profiles unavailable, and this dispatch forbade real-machine triggering).",
+    "Dismiss still destroys the platform window and still clears last_screenshots (ADR-0025): the ticket deliberately did not switch dismiss to hide (ticket 07) and did not keep the old image, so a rebuilt cover renders from the new capture only; if that capture fails on a real desktop the cover keeps the snapshot-less placeholder.",
+    "The no-geometry capture path sets last_captured_ratio without a park write, so the stand-in may show a frame whose ratio does not match its rect (the accepted degraded look of the Deferred path, ADR-0032 constraint 3).",
+    "engine.rs still reports the transition-suppressed resize deferral on every request rather than once per episode; that code is H2 and outside this ticket's minimal P3 intersection."
+  ]
+}
