@@ -112,3 +112,16 @@ item #155 真机（owner：拖分割线时同一接缝两侧有真实窗口与�
 后果与验证：确定性测试覆盖「同 tick 双写（真实 + 替身）」「帧数与目标一致」「手势打断两侧一起停并落位」「两类写共享预算」「`windowFrameAnimation = false` 时两者都瞬时」。真机观感项（拖分割线时接缝两侧节奏一致、替身不早不晚）登记为 `待人工验收`。
 
 一致性：GLOSSARY「Frame Animation」已按本节补充「替身走同一时间线、直接写 frame」。
+
+## Amendment（2026-12-07：过渡时长由 `layoutTransitionDurationMs` 驱动，默认 700ms）
+
+item #165（owner：窗口动画时间调长到 700 毫秒）。此前逐帧时间线的时长是写死的常量 220ms，而 `layoutTransitionDurationMs`（默认 500）在替身也并入同一时间线之后**只剩「`> 0` 当作动画开关」的作用，数值被忽略**——一个「键还在、值没用了」的悬空配置。
+
+裁决：
+
+1. **时长唯一来源**：`FrameAnimationSpec::from_layout_config(&LayoutConfig) -> Option<Self>` 解析一次，`duration = layoutTransitionDurationMs`；`layoutTransitionAnimation == false` 或 `duration == 0` 时返回 `None`（不动画）。此前构造期与最大化入口各自那份 `> 0` 判断、以及 `frame_animator` 里四处独立的常量读取，全部收敛到这一个解析结果。
+2. **默认 500 → 700ms**（`LAYOUT_TRANSITION_DURATION_DEFAULT_MS`、`default.toml` 与 `config effective` 同步）。
+3. **其余节拍不变**：缓动、帧率档位 `[30,60,90,120]`、降/升档阈值、400ms 守卫余量。700ms 时间线 + 400ms 余量仍远大于末尾核对的两帧有界补写窗口，不构成冲突。
+4. 本 Amendment 取代 §2「时长是呈现常量、不新增配置键」里关于**时长**的那一句：时长本就属于既有配置键，只是此前没有接上。
+
+一致性：GLOSSARY「Frame Animation」补一句「时长来自 `layoutTransitionDurationMs`，默认 700，0 = 不动画」。

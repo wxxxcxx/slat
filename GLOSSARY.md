@@ -231,7 +231,7 @@ _避免_：原生绿色菜单、popover（前者是 app 自己的菜单且出现
 双路径的分流判据（ADR-0044，2026-12-03 Amendment）：目标位置能否容纳该窗口自身的 size limits（容纳性判定），与目标位置此刻被谁占据无关。放得下且当前是真实窗口 → 直写；放不下且当前是真实窗口 → 替身 park 编排；当前已是替身 → 替身继续承载飞行。替身身份含**常驻静态替身**（Snapshot Proxy / presented cover，2026-12-04 Amendment）：常驻替身过同一谓词，容纳性用真实窗口 limits 判**容器/proxy rect**，不是 offscreen rect。
 _避免_：相交、目标位置未被占据（几何占据判定，owner 已修正为容纳性口径；相交是交换场景的转写误差，不是判定）、「当前是替身」只指在飞替身（常驻静态替身同属该起点）
 
-**Frame Animation（逐帧动画）**：替身窗口的过渡也在这条时间线上：替身是 Spool 自己的 `NSWindow`，逐帧直接写 frame（不经 AX），与真实窗口同 tick、同 spec、同一个每 tick 写预算。
+**Frame Animation（逐帧动画）**：替身窗口的过渡也在这条时间线上：替身是 Spool 自己的 `NSWindow`，逐帧直接写 frame（不经 AX），与真实窗口同 tick、同 spec、同一个每 tick 写预算。 时长来自 `layoutTransitionDurationMs`（默认 700ms，0 = 不动画）。
 路线 B（ADR-0046）：布局过渡的中间帧由引擎自持时间线逐帧写真实窗口。布局趟只产出目标帧与 **Transition Kind**，引擎 loop 按绝对时刻插值（默认 `ease-out-cubic`、220ms 固定常量，不来自配置键），每帧对每个在飞窗口只写变化的轴，两轴都变时按 `size → position → size` 三步（规避一次性大跳 position 被应用 relayout 覆盖）。每帧写入按平台写入次数计预算（单轴 1 次、整帧三步 3 次；默认 2 次，上一帧整帧耗时超过当前帧间隔时降为 1 次），超出的窗口顺延下一帧（不丢帧、不叠加），并按整帧耗时自适应调频（档位 30/60/90/120Hz、默认 60，连续 2 帧超间隔降一档、连续 4 帧不到间隔一半升一档，上限取屏幕刷新率，慢帧丢帧不补帧，总时长不延长）。在飞时来的新目标以当前视觉帧（单窗 WindowServer 读数）为新起点续飞，取不到视觉帧则把新目标排队、等当前段落地再从终帧起新段并出诊断（每段一条）；Slot / Split 拖拽开始、窗口消失 / 最小化 / 隐藏 / 终止 / 遗忘、tiling 关闭、离开可见 Space、替身控制动作、Monocle 进出都立即停止该窗口的在飞动画，交给既有路径按最新目标落位（ADR-0032，不回滚）。动画结束写目标帧后回读核对（见 **Tween Settle Check**），失败按 `write-refused` / `clamped` / `unreadable` 三类降级。替身路径（快照飞行）仍由 AppKit 原生动画承载（时长由 `layoutTransitionDurationMs` 驱动），不走本条。
 _避免_：应用自播 tween（直写路径不再依赖它，ADR-0046 取代 ADR-0044 的直写半边）、`AXEnhancedUserInterface` 当动画开关（本机恒 `-25208`，不再依赖）、逐 tick 自绘替身（ADR-0044 已退役）
 
