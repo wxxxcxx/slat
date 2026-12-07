@@ -27,7 +27,7 @@ pub use interactive::{
 };
 pub use maximize::{
     MaximizeExitPlacement, MaximizeLayoutContext, apply_maximize_exit_placements,
-    apply_maximize_layout, maximize_target_rect,
+    apply_maximize_layout, constrained_maximize_target_rect, maximize_target_rect,
 };
 pub use maximize_handoff::{MaximizeHandoffContext, apply_maximize_handoff};
 pub use reconcile::LayoutMemory;

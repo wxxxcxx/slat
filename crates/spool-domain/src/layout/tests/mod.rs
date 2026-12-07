@@ -7,6 +7,8 @@ mod interactive;
 mod interactive_transitions;
 mod interruption;
 mod maximize;
+mod maximize_limits;
+mod maximize_restore;
 mod proxy_and_restore;
 mod reconcile_mismatch;
 mod settle_axes;

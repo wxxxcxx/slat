@@ -189,6 +189,9 @@ pub(super) struct RecordingStandIns {
     pub(super) state: Option<Rc<RefCell<DesktopState>>>,
     pub(super) presentations: RefCell<Vec<(WindowId, Rect, StandInContent)>>,
     pub(super) dismissals: RefCell<Vec<WindowId>>,
+    /// Windows whose real frame was raised over its stand-in without the cover
+    /// being dismissed yet (the Maximize entry's restore leg).
+    pub(super) reveals: RefCell<Vec<WindowId>>,
 }
 
 impl RecordingStandIns {
@@ -217,6 +220,11 @@ impl StandInPresenter for RecordingStandIns {
     fn dismiss(&mut self, stand_in: StandIn) {
         self.note(format!("standin:dismiss:{}", stand_in.0));
         self.dismissals.borrow_mut().push(stand_in);
+    }
+
+    fn reveal_real(&mut self, stand_in: StandIn) {
+        self.note(format!("standin:reveal:{}", stand_in.0));
+        self.reveals.borrow_mut().push(stand_in);
     }
 
     fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {

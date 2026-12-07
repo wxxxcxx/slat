@@ -235,6 +235,7 @@ impl KnownSpaces {
             crate::MaximizeLayoutContext {
                 window_ids: &window_ids,
                 target: maximize.target,
+                target_was_proxy: maximize.target_was_proxy,
                 screen_bounds,
                 config: &config,
                 desktop,

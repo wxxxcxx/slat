@@ -531,3 +531,39 @@ fn monocle_restores_for_a_standard_window_that_cannot_take_a_write() {
         "the focus-driven restore does not steal focus"
     );
 }
+
+/// A window that caps its own size enters Monocle at the largest frame it can
+/// hold, centred on the display, instead of at a full-bleed rect the
+/// application clamps back into the top-left corner.
+#[test]
+fn monocle_enters_a_size_limited_target_centred_on_its_largest_admissible_frame() {
+    let (mut host, world, _) = host_with_state();
+    let limited = WindowId(1);
+    world.borrow_mut().limits.insert(
+        limited,
+        WindowLimits::from_sizes(None, Some(spool_domain::Size::new(800.0, 600.0))),
+    );
+    host.start();
+    press_monocle_on(&mut host, &world, limited);
+    let display = host.target_display().unwrap().visible_frame;
+
+    assert_eq!(host.spaces.maximize_target(), Some(limited));
+    assert_eq!(
+        world.borrow().frames.get(&limited),
+        Some(&spool_domain::centered(
+            spool_domain::Size::new(800.0, 600.0),
+            display
+        )),
+        "the target is centred on the display at its largest admissible size"
+    );
+    assert_eq!(
+        host.spaces
+            .layout_memory_for_space(SpaceId(7))
+            .and_then(|memory| memory.known_limits(limited)),
+        Some(WindowLimits::from_sizes(
+            None,
+            Some(spool_domain::Size::new(800.0, 600.0))
+        )),
+        "the pass records the limits it read"
+    );
+}
