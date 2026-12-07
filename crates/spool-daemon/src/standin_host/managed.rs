@@ -81,6 +81,14 @@ impl ManagedStandIns {
         self.presented_rects.remove(&stand_in).is_some()
     }
 
+    /// Drop one window from the visible set without the worker bookkeeping a
+    /// visibility sync also rewrites. Tests use it to reproduce the window a
+    /// sync omits while its worker is still asking for a resize (Item #170).
+    #[cfg(test)]
+    pub(super) fn forget_visible_window_for_test(&mut self, window_id: WindowId) {
+        self.visible_windows.remove(&window_id);
+    }
+
     #[cfg(test)]
     pub(super) fn generation_for(&self, window_id: WindowId) -> Option<u64> {
         self.snapshot_targets

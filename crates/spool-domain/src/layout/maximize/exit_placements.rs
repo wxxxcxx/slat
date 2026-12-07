@@ -13,8 +13,8 @@ use super::super::report::{
 use super::super::transitions::{FrameTransition, TransitionKind};
 use super::maximize_transition;
 use crate::{
-    DiagnosticsReporting, FrameAnimationSpec, LayoutConfig, Rect, StandInContent, StandInPresenter,
-    WindowId, WindowWriting,
+    DiagnosticsReporting, FrameAnimationSpec, LayoutConfig, Rect, SnapshotTarget, StandInContent,
+    StandInPresenter, WindowId, WindowWriting,
 };
 
 /// One window's restored presentation for a Maximize exit.
@@ -94,9 +94,12 @@ pub fn apply_maximize_exit_placements(
             // first would teleport the cover before its flight starts.
             if let Some(face) = flight.present_at {
                 standins.present(window_id, face, StandInContent::Snapshot(None));
-                if let Some(snapshot) = effect.snapshot_target() {
-                    standins.register_snapshot(window_id, snapshot);
-                }
+            }
+            // The cover needs one capture of the real window's current content
+            // (Item #170 H1): without it the presenter falls back to the stale
+            // `last_screenshots` frame or blank glass for the whole flight.
+            if let Some(snapshot) = flight.capture {
+                standins.register_snapshot(window_id, snapshot);
             }
             if matches!(effect, LayoutEffect::SnapshotProxy { .. }) {
                 report.writes += 1;
@@ -208,6 +211,9 @@ struct ExitCoverFlight {
     /// The face to present the cover at before the flight starts, when no
     /// cover is on screen yet (the real window is).
     present_at: Option<Rect>,
+    /// The capture this flight's cover needs (Item #170 H1), `None` when no
+    /// stand-in is on screen to feed.
+    capture: Option<SnapshotTarget>,
     /// The cover's visible origin.
     from: Rect,
     /// Where the cover ends.
@@ -254,6 +260,7 @@ fn exit_cover_flight(
     // Layout Memory still records for it — and only while the real window is
     // behind it. A visible real window is the face the user sees (rule 1).
     let cover = cover_face.or_else(|| visible(remembered_proxy).filter(|_| real_face.is_none()));
+    let capture = exit_snapshot_target(effect, cover_face);
     match effect {
         LayoutEffect::PlaceRealWindow(to) => {
             // Rule 1: a real window the target can hold flies itself, so this
@@ -263,6 +270,7 @@ fn exit_cover_flight(
             visible(Some(to))?;
             Some(ExitCoverFlight {
                 present_at: None,
+                capture,
                 from: cover?,
                 to,
                 lands_real_window: true,
@@ -277,6 +285,7 @@ fn exit_cover_flight(
             let face = cover.or(real_face)?;
             Some(ExitCoverFlight {
                 present_at: cover_face.is_none().then_some(face),
+                capture,
                 from: face,
                 to: proxy_rect,
                 lands_real_window: false,
@@ -284,4 +293,26 @@ fn exit_cover_flight(
         }
         LayoutEffect::ParkedRealWindow { .. } => None,
     }
+}
+
+/// The capture the exit's cover needs (Item #170 H1).
+///
+/// A proxy keeps the target its effect already planned. A fitting restore
+/// (`PlaceRealWindow`) has no effect target, so a cover still on screen
+/// supplies one from its live face. The worker's first `ResizeRequest` then
+/// parks the real window at the geometry it already holds — it sits offscreen
+/// behind the cover, so the write cannot be seen — and the capture lands the
+/// window's current content under the flying cover instead of a stale frame
+/// or blank glass.
+fn exit_snapshot_target(effect: LayoutEffect, face: Option<Rect>) -> Option<SnapshotTarget> {
+    effect.snapshot_target().or_else(|| {
+        face.map(|face| SnapshotTarget {
+            target_aspect_ratio: if face.size.height > 0.0 {
+                face.size.width / face.size.height
+            } else {
+                1.0
+            },
+            best_capture_size: face.size,
+        })
+    })
 }
