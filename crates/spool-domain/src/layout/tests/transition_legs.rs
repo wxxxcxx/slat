@@ -1,0 +1,243 @@
+//! The global off-screen rule (ADR-0044 §1/§5): park writes and unpack
+//! landings are `Instant` whatever pass, `PassOrigin` or presentation decision
+//! produced them, while a visible-to-visible leg keeps the animation the
+//! configuration and the window's limits grant it.
+
+use super::support::fixture;
+use super::transition_support::{animated, command_pass, hand_preview, write_entry};
+use crate::layout::transitions::write_transition_kind;
+use crate::layout::{
+    LayoutEffect, LayoutMemory, LayoutWindowStatus, TransitionKind,
+    apply_settled_preview_with_transitions,
+};
+use crate::{InstantPresentation, OffscreenCorner, PassOrigin, Rect, WindowId, WindowLimits};
+use std::collections::BTreeMap;
+
+/// The rule itself: an intended animation survives only when both endpoints
+/// are on screen. The park leg (`to` off screen) and the unpack landing (`from`
+/// off screen) are downgraded, so no caller can grant an off-screen tween.
+#[test]
+fn write_transition_kind_pins_the_off_screen_legs_instant() {
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let visible = Rect::new(100.0, 100.0, 400.0, 300.0);
+    let elsewhere = Rect::new(600.0, 400.0, 400.0, 300.0);
+    let off_screen = Rect::new(5000.0, 0.0, 400.0, 300.0);
+
+    assert_eq!(
+        write_transition_kind(TransitionKind::Animated, Some(visible), elsewhere, screen),
+        TransitionKind::Animated,
+        "a visible-to-visible leg keeps the animation its caller granted"
+    );
+    assert_eq!(
+        write_transition_kind(TransitionKind::Animated, Some(visible), off_screen, screen),
+        TransitionKind::Instant,
+        "the park leg is instant even when the caller asked for animation"
+    );
+    assert_eq!(
+        write_transition_kind(TransitionKind::Animated, Some(off_screen), visible, screen),
+        TransitionKind::Instant,
+        "the unpack landing never glides in from outside the display"
+    );
+    assert_eq!(
+        write_transition_kind(TransitionKind::Animated, None, visible, screen),
+        TransitionKind::Instant,
+        "no readable start frame is no animation"
+    );
+    assert_eq!(
+        write_transition_kind(TransitionKind::Instant, Some(visible), elsewhere, screen),
+        TransitionKind::Instant,
+        "the rule only narrows: it never grants an animation"
+    );
+}
+
+/// A park write is instant at the shared landing sink even when the entry
+/// arrives carrying an animation intent.
+#[test]
+fn a_park_write_is_instant_whatever_the_pass_intended() {
+    let id = WindowId(5_500_001);
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    fixture.screen = screen;
+    let off_screen = Rect::new(5000.0, 0.0, 400.0, 300.0);
+    let from = Rect::new(100.0, 100.0, 400.0, 300.0);
+    let mut memory = LayoutMemory::default();
+    let mut entry = write_entry(id, Some(from), off_screen);
+    entry.effect = LayoutEffect::ParkedRealWindow {
+        offscreen_rect: off_screen,
+    };
+    // The entry claims an animation the shared rule has to revoke: the sink,
+    // not the caller, is what makes the park instant.
+    entry.transition.kind = TransitionKind::Animated;
+    fixture.state.borrow_mut().events.clear();
+
+    let (report, begins) = apply_settled_preview_with_transitions(
+        hand_preview(vec![entry]),
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+        &mut InstantPresentation,
+        command_pass(screen, OffscreenCorner::BottomRight),
+    );
+
+    assert!(begins.is_empty());
+    let result = report.window_results.first().expect("the park reported");
+    assert_eq!(
+        result.transition.kind,
+        TransitionKind::Instant,
+        "the park leg is instant (ADR-0044 §1)"
+    );
+    assert_eq!(
+        result.status.clone(),
+        LayoutWindowStatus::Written(crate::layout::LayoutWindowReason::TargetChanged)
+    );
+    assert_eq!(
+        fixture.state.borrow().writes,
+        vec![(id, off_screen)],
+        "the park reached the writer as one plain write"
+    );
+    let events = fixture.state.borrow().events.clone();
+    assert!(
+        events.iter().any(|event| event == "write:5500001"),
+        "the park used the instant port: {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.starts_with("animated-write:")),
+        "no park starts an animation: {events:?}"
+    );
+}
+
+/// An unpack landing (the real window comes back from its offscreen park onto
+/// the visible frame) is instant at the same sink, so the window appears at
+/// the endpoint instead of gliding in across the display edge.
+#[test]
+fn an_unpack_landing_is_instant_whatever_the_pass_intended() {
+    let id = WindowId(5_500_002);
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    fixture.screen = screen;
+    let off_screen = Rect::new(5000.0, 0.0, 400.0, 300.0);
+    let target = Rect::new(100.0, 100.0, 400.0, 300.0);
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(
+        id,
+        LayoutEffect::ParkedRealWindow {
+            offscreen_rect: off_screen,
+        },
+    );
+    {
+        let mut state = fixture.state.borrow_mut();
+        let live = state.windows.get_mut(&id).expect("the window");
+        live.frame = Some(off_screen);
+        live.window.cg_bounds = Some(off_screen);
+    }
+    let mut entry = write_entry(id, Some(off_screen), target);
+    entry.transition.kind = TransitionKind::Animated;
+    fixture.state.borrow_mut().events.clear();
+
+    let (report, begins) = apply_settled_preview_with_transitions(
+        hand_preview(vec![entry]),
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+        &mut InstantPresentation,
+        command_pass(screen, OffscreenCorner::BottomRight),
+    );
+
+    assert!(begins.is_empty(), "an off-screen start never flies a cover");
+    let result = report.window_results.first().expect("the unpack reported");
+    assert_eq!(
+        result.transition.kind,
+        TransitionKind::Instant,
+        "the unpack landing is instant (ADR-0044 §1/§5)"
+    );
+    assert_eq!(fixture.state.borrow().writes, vec![(id, target)]);
+    let events = fixture.state.borrow().events.clone();
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.starts_with("animated-write:")),
+        "the real window appears at the endpoint: {events:?}"
+    );
+}
+
+/// The rule only narrows: a survivor's visible-to-visible refill still gets
+/// the animation the pass and the configuration grant it (ADR-0046 §1).
+#[test]
+fn a_visible_survivor_refill_keeps_its_animation() {
+    let id = WindowId(5_500_003);
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    fixture.screen = screen;
+    let from = Rect::new(0.0, 0.0, 300.0, 400.0);
+    let target = Rect::new(0.0, 0.0, 600.0, 400.0);
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(id, LayoutEffect::PlaceRealWindow(from));
+    {
+        let mut state = fixture.state.borrow_mut();
+        let live = state.windows.get_mut(&id).expect("the window");
+        live.frame = Some(from);
+        live.window.cg_bounds = Some(from);
+    }
+    fixture.state.borrow_mut().events.clear();
+
+    let (report, begins) = apply_settled_preview_with_transitions(
+        hand_preview(vec![write_entry(id, Some(from), target)]),
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+        &mut animated(&BTreeMap::new()),
+        command_pass(screen, OffscreenCorner::BottomRight),
+    );
+
+    assert!(
+        begins.is_empty(),
+        "the direct-write path writes, never flies"
+    );
+    let result = report.window_results.first().expect("the refill reported");
+    assert_eq!(
+        result.transition.kind,
+        TransitionKind::Animated,
+        "an on-screen survivor refill keeps its animation"
+    );
+    assert_eq!(report.writes, 1);
+}
+
+/// The origin is not a permission any more: even the `Background` entry keeps
+/// the instant off-screen rule, and the pure rule ignores the origin entirely.
+#[test]
+fn the_off_screen_rule_does_not_consult_the_pass_origin() {
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let off_screen = Rect::new(5000.0, 0.0, 400.0, 300.0);
+    let visible = Rect::new(100.0, 100.0, 400.0, 300.0);
+    for origin in [
+        PassOrigin::Background,
+        PassOrigin::Command,
+        PassOrigin::Reconcile,
+        PassOrigin::Swap,
+        PassOrigin::DisplayReflow,
+        PassOrigin::WindowGone,
+        PassOrigin::SplitHandleRelease,
+    ] {
+        let facts = crate::PassFacts {
+            origin,
+            screen_bounds: screen,
+            offscreen_corner: OffscreenCorner::BottomRight,
+        };
+        let _ = facts;
+        assert_eq!(
+            write_transition_kind(TransitionKind::Animated, Some(visible), off_screen, screen),
+            TransitionKind::Instant,
+            "park legs ignore the origin ({origin:?})"
+        );
+        assert_eq!(
+            write_transition_kind(TransitionKind::Animated, Some(off_screen), visible, screen),
+            TransitionKind::Instant,
+            "unpack landings ignore the origin ({origin:?})"
+        );
+    }
+}

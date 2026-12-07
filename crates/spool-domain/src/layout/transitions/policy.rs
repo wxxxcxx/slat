@@ -46,6 +46,40 @@ impl FrameTransition {
     }
 }
 
+/// The one rule no pass may override (ADR-0044 §1/§5): a write that touches
+/// off screen is `Instant`, whatever the caller intended.
+///
+/// Two legs are the reason:
+///
+/// - **the park leg** (`to` is the offscreen park rect): the real window leaves
+///   the display, so there is no visible motion to tween — and an application's
+///   tween of that jump would be a visible slide across the display edge;
+/// - **the unpack landing** (`from` is the offscreen park and `to` is visible):
+///   the endpoint identity switch happens after the stand-in flight already
+///   carried the visible motion, so the real window must appear at the endpoint,
+///   never glide in from outside the display.
+///
+/// Every other visible-to-visible leg keeps the caller's policy: the
+/// configuration switches and the window's own size limits are still the only
+/// things that may grant an animation (ADR-0044 §1, ADR-0046 §1). Shared
+/// landings and the transient Maximize passes all run their transition through
+/// this function, so the rule lives in one place instead of once per call site.
+pub fn write_transition_kind(
+    intended: TransitionKind,
+    from: Option<Rect>,
+    to: Rect,
+    screen_bounds: Rect,
+) -> TransitionKind {
+    if intended == TransitionKind::Instant {
+        return TransitionKind::Instant;
+    }
+    let visible = |frame: Rect| crate::frame_is_visible(frame, &[screen_bounds]);
+    if !visible(to) || !from.is_some_and(visible) {
+        return TransitionKind::Instant;
+    }
+    TransitionKind::Animated
+}
+
 /// One running layout animation an external fact interrupted (ticket 06).
 ///
 /// It lives here rather than beside [`LayoutPresentation`] on purpose: that

@@ -75,6 +75,14 @@ impl NativeAnim {
             let resident = resident_proxy || flight.intent == FlightIntent::Resident;
             return self.decide_claim(window_id, from, face, route, resident);
         }
+        // ADR-0044 §1/§5: an effect with no visible face is a pure off-screen
+        // leg (`ParkedRealWindow`). It never animates whatever the pass or the
+        // origin asked for: its write is the instant park, and the visible
+        // motion belongs to the target window's own timeline. This is the one
+        // place the decision body says so, ahead of every branch below.
+        if effect.flight_target().is_none() {
+            return PresentationDecision::Write;
+        }
         // A resident static stand-in (2026-12-04 Amendment) is a stand-in
         // start on par with an in-flight flight: it routes through the same
         // four branches with the same `AnimationStart::StandInFlight` — no

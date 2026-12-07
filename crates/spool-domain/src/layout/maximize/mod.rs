@@ -1,6 +1,8 @@
+mod exit_placements;
 mod geometry;
+mod transition;
 
-use super::containment::{WindowTileState, calculate_offscreen_rect};
+use super::containment::calculate_offscreen_rect;
 use super::effect::{
     LayoutEffect, WriteNote, apply_effect, finish_effect, prepare_effect, write_effect,
 };
@@ -10,163 +12,15 @@ use super::reconcile::{
 };
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
 use super::transitions::{FrameTransition, TransitionKind};
-use crate::WindowLimits;
 use crate::{
-    DiagnosticsReporting, FrameAnimationSpec, LayoutConfig, Rect, StandInPresenter, WindowId,
-    WindowReading, WindowWriting,
+    DiagnosticsReporting, LayoutConfig, Rect, StandInPresenter, WindowId, WindowReading,
+    WindowWriting,
 };
 use std::collections::BTreeMap;
 
+pub use exit_placements::{MaximizeExitPlacement, apply_maximize_exit_placements};
 pub use geometry::{constrained_maximize_target_rect, maximize_target_rect};
-
-/// One window's restored presentation for a Maximize exit.
-///
-/// The caller derives it from engine truth alone: the Window Chain geometry and
-/// the constraints Layout Memory already recorded during a readable pass. That
-/// keeps the exit from waiting for a fresh Accessibility generation, which the
-/// Maximize writes themselves just invalidated.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MaximizeExitPlacement {
-    pub window_id: WindowId,
-    pub state: WindowTileState,
-}
-
-impl MaximizeExitPlacement {
-    /// The frame this placement parks the real window at, or places it at.
-    pub fn frame(&self) -> Rect {
-        self.state.target_frame()
-    }
-
-    /// Whether the real window is meant to be visible after this placement.
-    /// A `SnapshotProxy` parks it offscreen behind a stand-in instead.
-    pub fn is_visible_placement(&self) -> bool {
-        matches!(
-            self.state,
-            WindowTileState::Normal { .. } | WindowTileState::Centered { .. }
-        )
-    }
-}
-
-/// The transition one Maximize write may carry.
-///
-/// Maximize is a transient geometry change, not a structural one: the target
-/// leaves and rejoins the visible frame, while its neighbours park and unpark.
-/// Only the target may keep the application's own tween, and only when the
-/// user's configuration allows animation (ADR-0044 §5), the whole move happens
-/// inside one display, and the target fits the size limits Layout Memory
-/// recorded — the frame conditions `NativeAnim::decide_for_pass` applies to a
-/// settled direct write. Maximize reaches this policy directly instead of
-/// through `NativeAnim` because it never runs a settled pass, and it always
-/// originates from a command, so no `PassOrigin` gate applies. A park, a proxy,
-/// a non-target window, an off-screen leg, or a disabled switch stays `Instant`
-/// so the historical no-flash contract holds (ADR-0041 decision 5).
-fn maximize_transition(
-    config: &LayoutConfig,
-    memory: &LayoutMemory,
-    window_id: WindowId,
-    from: Option<Rect>,
-    to: Rect,
-    screen_bounds: Rect,
-    on_screen_leg: bool,
-) -> FrameTransition {
-    // The one config interpreter (see `FrameAnimationSpec::from_layout_config`):
-    // Maximize asks the same question the engine's presentation choice asks,
-    // so "animation off" cannot mean two different things.
-    let animation_enabled =
-        config.window_frame_animation && FrameAnimationSpec::from_layout_config(config).is_some();
-    // A remembered leg is not proof the window is still there: the user may
-    // have moved it since the last pass. The live frame Layout Memory recorded
-    // is the newer fact, so it must be on screen too.
-    let remembered_live_on_screen = memory
-        .window_facts(window_id)
-        .and_then(|facts| facts.live_frame)
-        .is_none_or(|frame| crate::frame_is_visible(frame, &[screen_bounds]));
-    let within_screen = from.is_some_and(|frame| crate::frame_is_visible(frame, &[screen_bounds]))
-        && crate::frame_is_visible(to, &[screen_bounds])
-        && remembered_live_on_screen;
-    let fits = crate::accommodates(
-        memory
-            .known_limits(window_id)
-            .unwrap_or_else(WindowLimits::unconstrained),
-        to,
-    );
-    if on_screen_leg && animation_enabled && within_screen && fits {
-        FrameTransition {
-            from,
-            to,
-            kind: TransitionKind::Animated,
-        }
-    } else {
-        FrameTransition::instant(from, to)
-    }
-}
-
-/// Apply a Maximize exit plan through the settled prepare/write/finish path
-/// without reading live Accessibility facts.
-///
-/// Accepted writes are recorded in Layout Memory so the next reconcile sees the
-/// restored presentation. A refused write leaves the previous park effect in
-/// place, which is what makes the next dirty reconcile retry it.
-pub fn apply_maximize_exit_placements(
-    target: WindowId,
-    placements: &[MaximizeExitPlacement],
-    screen_bounds: Rect,
-    config: &LayoutConfig,
-    writer: &dyn WindowWriting,
-    diagnostics: &dyn DiagnosticsReporting,
-    standins: &mut dyn StandInPresenter,
-    memory: &mut LayoutMemory,
-) -> LayoutPassReport {
-    let mut report = LayoutPassReport::default();
-    for placement in placements {
-        let window_id = placement.window_id;
-        let effect = LayoutEffect::from_state(&placement.state);
-        let from = memory
-            .last_applied
-            .get(&window_id)
-            .map(|effect| effect.frame());
-        let transition = maximize_transition(
-            config,
-            memory,
-            window_id,
-            from,
-            effect.frame(),
-            screen_bounds,
-            // Only the Maximize target tweens: a neighbour is restored from
-            // its offscreen park, and unparking it across the display edge is
-            // exactly the flash the instant park contract prevents.
-            matches!(effect, LayoutEffect::PlaceRealWindow(_)) && window_id == target,
-        );
-        report.writes += 1;
-        report.written_windows.push(window_id);
-        let result = apply_effect(
-            window_id,
-            WriteNote::whole_frame(None, transition.kind),
-            effect,
-            writer,
-            diagnostics,
-            standins,
-            &mut report,
-        );
-        let status = match result {
-            Ok(()) => {
-                report.accepted_windows.push(window_id);
-                memory.record_applied(window_id, effect);
-                LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged)
-            }
-            Err(error) => LayoutWindowStatus::Rejected {
-                reason: LayoutWindowReason::WriteRefused,
-                error: error.to_string(),
-            },
-        };
-        report.window_results.push(LayoutWindowReport {
-            window_id,
-            transition,
-            status,
-        });
-    }
-    report
-}
+use transition::{cover_visible_frame, maximize_transition};
 
 /// The window facts and ports for one transient Maximize pass.
 pub struct MaximizeLayoutContext<'a> {
@@ -306,28 +160,89 @@ pub fn apply_maximize_layout(
         );
         let already_applied = last_applied == Some(effect);
 
-        // ADR-0023 Amendment §3: a target the entry found behind a stand-in is
-        // restored before it is enlarged. The real window is raised over its
-        // cover and written to the Maximize frame here; the cover lands from
-        // the engine loop's live-fact check, never from a Maximize pass that an
-        // unreadable AX snapshot could delay. The record's flag lives for the
-        // whole mode, so the restore runs only while the target still is not
-        // the remembered placement; afterwards the ordinary in-place branch
-        // reports it settled instead of re-writing an unmoved window.
+        // ADR-0023 Amendment §3, ADR-0044 §1/§5: a target the entry found
+        // behind a stand-in is restored before it is enlarged, as two writes.
+        //
+        // 1. The lift leg ends the park: the real window is raised over its
+        //    cover and written onto the cover's visible face. It stays
+        //    `Instant` — the identity switch is the write the park contract
+        //    keeps instant, and the cover itself lands from the engine loop's
+        //    live-fact check, never from a Maximize pass an unreadable AX
+        //    snapshot could delay.
+        // 2. The enlarge leg then asks for the Maximize frame with the
+        //    animation intent, starting from the visible face the lift just
+        //    put the window on. Nothing waits for a landing in between: the
+        //    second write only needs the first one's frame, which it knows.
+        //
+        // The record's flag lives for the whole mode, so the restore runs only
+        // while the target still is not the remembered placement; afterwards
+        // the ordinary in-place branch reports it settled instead of re-writing
+        // an unmoved window.
         if window_id == target && target_had_cover && !already_applied {
             standins.reveal_real(target);
             prepare_effect(target, effect, standins);
+            let reason = if last_applied.is_some() {
+                LayoutWindowReason::TargetChanged
+            } else {
+                LayoutWindowReason::InitialTarget
+            };
+            let lift_frame = cover_visible_frame(last_applied, target, standins);
+            if let Some(lift) = lift_frame {
+                report.writes += 1;
+                report.written_windows.push(target);
+                let lift_transition = FrameTransition::instant(live_frame, lift);
+                match write_effect(
+                    target,
+                    LayoutEffect::PlaceRealWindow(lift),
+                    WriteNote::whole_frame(None, TransitionKind::Instant),
+                    writer,
+                    diagnostics,
+                    &mut report,
+                ) {
+                    Ok(()) => {
+                        report.accepted_windows.push(target);
+                        memory.record_live_frame(target, lift);
+                        report.window_results.push(LayoutWindowReport {
+                            window_id: target,
+                            transition: lift_transition,
+                            status: LayoutWindowStatus::Written(reason),
+                        });
+                    }
+                    Err(error) => {
+                        // The real window never moved, so the cover stays up
+                        // (fail closed) and the next pass retries the restore.
+                        report.window_results.push(LayoutWindowReport {
+                            window_id: target,
+                            transition: lift_transition,
+                            status: LayoutWindowStatus::Rejected {
+                                reason: LayoutWindowReason::WriteRefused,
+                                error: error.to_string(),
+                            },
+                        });
+                        continue;
+                    }
+                }
+            }
+            let enlarge_from = lift_frame.or(live_frame);
+            let transition = maximize_transition(
+                config,
+                memory,
+                target,
+                enlarge_from,
+                effect.frame(),
+                screen_bounds,
+                true,
+            );
             report.writes += 1;
             report.written_windows.push(target);
-            let result = write_effect(
+            match write_effect(
                 target,
                 effect,
                 WriteNote::whole_frame(None, transition.kind),
                 writer,
                 diagnostics,
                 &mut report,
-            );
-            match result {
+            ) {
                 Ok(()) => {
                     report.accepted_windows.push(target);
                     memory.record_applied(target, effect);
@@ -336,13 +251,7 @@ pub fn apply_maximize_layout(
                     report.window_results.push(LayoutWindowReport {
                         window_id: target,
                         transition,
-                        status: LayoutWindowStatus::Written(if last_applied == Some(effect) {
-                            LayoutWindowReason::GeometryMismatch
-                        } else if last_applied.is_some() {
-                            LayoutWindowReason::TargetChanged
-                        } else {
-                            LayoutWindowReason::InitialTarget
-                        }),
+                        status: LayoutWindowStatus::Written(reason),
                     });
                 }
                 Err(error) => {
