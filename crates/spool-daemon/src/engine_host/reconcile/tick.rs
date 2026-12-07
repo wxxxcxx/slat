@@ -45,6 +45,13 @@ where
         // only on its own clock and a cheap WindowServer read, never on the AX
         // snapshot generation the reconcile below is gated on.
         self.advance_frame_animations(now);
+        // The landing due at the timeline's endpoint is written in this same
+        // tick (Item #167): a covered window's real placement and the cover's
+        // last frame are one motion, so the engine must not leave the cover
+        // sitting on its target until the next boundary. This drain keeps the
+        // queue's rule — one landing per boundary — and the tick simply has a
+        // second boundary after the frames it wrote.
+        self.drain_transition_completions();
         // A tween exemption that outlived its deadline asks this tick for one
         // settle check (Item #145 ticket 3, ADR-0044 Amendment 6): the mark
         // below runs the settled pass, which judges the WindowServer frame and

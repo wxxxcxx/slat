@@ -267,6 +267,12 @@ where
     /// an unreadable AX snapshot cannot keep a stand-in over a maximized
     /// window — and a cover whose target cannot show the real window stays up.
     pending_maximize_standin_settle: BTreeMap<WindowId, StandInWrite>,
+    /// Covered Maximize targets whose cover flies the enlarge (Item #167):
+    /// the real window's landing frame, written when the cover's frame
+    /// timeline reaches it. Present = the cover flight owns the target's
+    /// identity switch; the loop must not settle the cover from live facts
+    /// first.
+    pending_maximize_cover_landings: BTreeMap<WindowId, Rect>,
     maximize_exits: MaximizeExitTriggers,
     /// The Frame Animation timelines (ADR-0046): each in-flight window's
     /// timeline plus the pacing clock. The engine loop advances them; a layout

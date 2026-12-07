@@ -33,7 +33,10 @@ pub use maximize_handoff::{MaximizeHandoffContext, apply_maximize_handoff};
 pub use reconcile::LayoutMemory;
 #[cfg(test)]
 use reconcile::{CLAMPED_RETRY_LIMIT, MismatchProgress};
-pub use report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
+pub use report::{
+    LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
+    StandInCoverFlight,
+};
 #[cfg(test)]
 pub use settled::{SettledDiffAction, SettledPreview, SettledPreviewEntry, preview_settled_layout};
 pub use settled::{apply_settled_layout_with_transitions, apply_settled_preview_with_transitions};

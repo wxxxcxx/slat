@@ -68,6 +68,12 @@ where
             return;
         }
         self.standins.end_stand_in_frame_timeline(window_id);
+        // The cover is on its endpoint. A Maximize cover flight owning this
+        // window hands the identity over in this same tick (Item #167): the
+        // real window is written onto the frame the cover already occupies
+        // and the cover leaves, so the user never sees a cover sitting still
+        // before its window appears.
+        self.land_maximize_cover_flight(window_id);
         // A finished timeline is a landing request: the flight's own landing
         // (or its retirement, for a cover-only flight) is due.
         self.presentation.notify_animation_completed(window_id);
@@ -82,6 +88,9 @@ where
         if self.frame_animator.stand_ins.remove(&window_id).is_some() {
             self.standins.end_stand_in_frame_timeline(window_id);
         }
+        // A stopped cover flight no longer owns an endpoint: its landing is
+        // the interruption class's business from here on (Item #167).
+        self.pending_maximize_cover_landings.remove(&window_id);
     }
 
     /// The cover refused or lost its window mid-timeline: stop owning it, keep
@@ -102,6 +111,9 @@ where
             BTreeMap::new(),
         ));
         self.standins.end_stand_in_frame_timeline(window_id);
+        // The cover no longer owns an endpoint, so its deferred landing must
+        // not fire from a later timeline (Item #167).
+        self.pending_maximize_cover_landings.remove(&window_id);
         // The cover refused or vanished mid-timeline, but the flight's landing
         // still owns the real window: complete it so the landing path runs
         // instead of a flight that waits forever (engineering rule 5).

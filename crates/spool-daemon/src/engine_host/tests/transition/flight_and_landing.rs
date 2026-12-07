@@ -850,3 +850,86 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
             .collect::<Vec<_>>()
     );
 }
+
+/// Item #167: a covered leg's cover flight and the real window's landing are
+/// one timeline. The cover's last frame and the real window's placement write
+/// happen in the same engine tick, at the spec's endpoint — never "the cover
+/// finishes, then the real window appears a boundary later".
+#[test]
+fn a_covered_legs_cover_and_real_landing_end_on_the_same_tick() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let recording = RecordingEngineStandIns::default();
+    let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
+    writer.writes().borrow_mut().clear();
+
+    let id = WindowId(1);
+    let from = desktop_state.borrow().windows[0]
+        .frame
+        .expect("the live frame");
+    let to = current_layout_targets(&host)[&id];
+    seed_stand_in_flight(&mut host, &writer, &mut standins, id, from, to);
+
+    let start = Instant::now();
+    let mut cover_end_tick = None;
+    let mut landing_tick = None;
+    for step in 0..=170 {
+        let now = start + Duration::from_millis(step * 10);
+        // The production loop's order: frames first, then the acking
+        // rebuilt. Keep it here so a lost boundary shows up as a false
+        // assertion, not as a test-side ordering artifact.
+        host.advance_frame_animations(now);
+        if cover_end_tick.is_none() && host.stand_in_frame_animation(id).is_none() {
+            cover_end_tick = Some(step);
+        }
+        let places_before = writer
+            .writes()
+            .borrow()
+            .iter()
+            .filter(|write| write.window_id == id && write.kind.is_place())
+            .count();
+        host.drain_transition_completions();
+        let places_after = writer
+            .writes()
+            .borrow()
+            .iter()
+            .filter(|write| write.window_id == id && write.kind.is_place())
+            .count();
+        if landing_tick.is_none() && places_after > places_before {
+            landing_tick = Some(step);
+        }
+        if landing_tick.is_some() {
+            break;
+        }
+    }
+
+    let cover_end_tick = cover_end_tick.expect("the cover timeline ends");
+    let landing_tick = landing_tick.expect("the cover's endpoint lands the real window");
+    assert_eq!(
+        cover_end_tick, landing_tick,
+        "the cover's last frame and the real window's landing share one tick"
+    );
+    let live = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .find(|live| live.id() == id)
+        .expect("window 1 exists")
+        .frame
+        .expect("the real frame is readable");
+    assert_eq!(live, to, "the landing wrote the cover's endpoint");
+    assert!(
+        !standins.presented_windows().contains(&id),
+        "the identity switch withdraws the cover at the same endpoint"
+    );
+}

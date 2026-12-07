@@ -562,6 +562,8 @@ fn monocle_maximizes_a_floating_standard_target_and_hands_between_layers() {
     assert_eq!(current_view(&host.spaces).floating_layer(), &layer_before);
 }
 
+/// Item #167: a proxied target's Maximize entry enlarges the *cover*; the real
+/// window is written at that timeline's endpoint, the same tick the cover lands.
 #[test]
 fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     let (mut host, world, events) = {
@@ -705,34 +707,42 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
         }
     );
     let frame_events = events.borrow()[baseline..].to_vec();
-    let raise = frame_events
-        .iter()
-        .position(|event| event == "raise:1")
-        .expect("the real target is revealed");
-    let write = frame_events
-        .iter()
-        .position(|event| event == "write:1")
-        .expect("the target frame is written");
     assert!(
-        raise < write,
-        "reveal precedes the frame write: {frame_events:?}"
+        !frame_events.iter().any(|event| event == "raise:1"),
+        "nothing raises the real window over its cover: {frame_events:?}"
+    );
+    assert!(
+        !frame_events.iter().any(|event| event == "write:1"),
+        "the entry pass writes no real frame: the cover flies first: {frame_events:?}"
     );
     assert!(
         !frame_events.iter().any(|event| event == "dismiss:1"),
-        "the stand-in is retained until the next frame: {frame_events:?}"
+        "the stand-in carries the enlarge and stays until its endpoint: {frame_events:?}"
     );
-    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+    // The cover is on the engine timeline, from its proxy face to the
+    // Maximize frame: the visible motion is the cover's, not the window's.
+    let cover_animation = host
+        .stand_in_frame_animation(WindowId(1))
+        .expect("the cover owns the enlarge timeline");
+    assert_eq!(cover_animation.target_frame(), display);
+    assert_ne!(cover_animation.origin_frame(), display);
 
-    host.apply_current_layout();
+    // The cover's timeline endpoint writes the real window and drops the cover.
+    settle_frame_animations(&mut host);
     let later = events.borrow().to_vec();
+    let write = later
+        .iter()
+        .position(|event| event == "write:1")
+        .expect("the endpoint writes the real target frame");
     let dismiss = later
         .iter()
         .position(|event| event == "dismiss:1")
-        .expect("the next frame dismisses the stand-in");
+        .expect("the endpoint dismisses the stand-in");
     assert!(
         write < dismiss,
         "the dismiss follows the accepted write: {later:?}"
     );
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
 
     let exit_baseline = events.borrow().len();
     assert_eq!(
@@ -757,11 +767,11 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     );
 }
 
-/// A stand-in covers a proxied window. On Maximize entry the real window is
-/// revealed and written, but the cover is deliberately kept for one frame. That
-/// dismissal must not wait for another Maximize layout pass: a reconcile can be
-/// gated by an unreadable AX snapshot for seconds, leaving the stand-in on top
-/// of the maximized window.
+/// A stand-in covers a proxied window. On Maximize entry the cover carries the
+/// enlarge, and its endpoint hands the identity over. That endpoint must not
+/// wait for another Maximize layout pass or a reconcile: an unreadable AX
+/// snapshot must not leave the stand-in sitting on its target with the real
+/// window still parked behind it (Item #167).
 #[test]
 fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcile() {
     let standins = RecordingEngineStandIns::default();
@@ -795,6 +805,9 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
+    // A target its own limits cannot fit stays instant (ADR-0044 §5), so the
+    // real window takes the visible frame at once and only the cover waits for
+    // the loop's live-fact settlement.
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
         Some(&display),
@@ -968,16 +981,19 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
         }
     );
     let frame_events = events.borrow()[baseline..].to_vec();
-    let _raise = frame_events
-        .iter()
-        .position(|event| event == "raise:1")
-        .expect("the real target is revealed even when the write will fail");
-    let _write = frame_events
-        .iter()
-        .position(|event| event == "write:1")
-        .expect("the refused frame write is observed");
     assert!(
-        !frame_events.iter().any(|event| event == "dismiss:1"),
-        "a refused frame write must keep the stand-in: {frame_events:?}"
+        !frame_events.iter().any(|event| event == "raise:1"),
+        "nothing raises the real window over its cover: {frame_events:?}"
+    );
+    // The cover flies first; its endpoint write is the one that gets refused.
+    settle_frame_animations(&mut host);
+    let later = events.borrow().to_vec();
+    assert!(
+        !later.iter().any(|event| event == "dismiss:1"),
+        "a refused endpoint landing must keep the cover: {later:?}"
+    );
+    assert!(
+        !later.iter().any(|event| event == "dismiss:1"),
+        "the refused landing leaves the cover in place: {later:?}"
     );
 }
