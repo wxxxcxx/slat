@@ -80,28 +80,32 @@ impl StandInPresenter for SystemStandInPresenter {
         // A timeline of a dismissed stand-in can never land: drop its
         // bookkeeping with the window.
         self.frame_timeline_targets.end(stand_in);
-        // Content goes away and the proxy is retired: the daemon's Space and
-        // rect convergence rebuilds a stand-in from scratch so the new window
-        // binds to the target Space (ADR-0024), and that destroy path stays
-        // exactly as it is today. Switching dismissal to a hide is ticket 07,
-        // which also rewires the wrong-Space rebuild to retire explicitly.
+        self.hide(stand_in);
+    }
+
+    /// Destroy one proxy and its stand-in content. The daemon's wrong-Space
+    /// rebuild re-presents afterwards so the new window binds to the target
+    /// Space: a resident proxy keeps the Space it was first ordered in on,
+    /// and ordering it in again does not rebind it (ADR-0024, which ADR-0038
+    /// §5 keeps as the resident-proxy rule's only exception).
+    fn retire(&mut self, stand_in: StandIn) {
+        self.frame_timeline_targets.end(stand_in);
         self.windows.remove(&stand_in);
         self.proxies.retire(stand_in);
     }
 
     /// Settle a finished presentation from the landing decision.
     ///
-    /// `Hide` orders the resident proxy out and drops its stand-in content but
-    /// keeps the window: the same instance (and window number) is reused the
-    /// next time this window is presented (ADR-0038 §5). `KeepShown` leaves the
-    /// proxy on screen exactly as the last `present` left it. Neither branch
-    /// recreates a window.
+    /// `Hide` orders the resident proxy out and keeps the window (and its
+    /// decoded picture): the same instance is reused the next time this window
+    /// is presented, so a later present without a capture still shows the last
+    /// one (ADR-0038 §5, Item #170). `KeepShown` leaves the proxy on screen
+    /// exactly as the last `present` left it. Neither branch recreates a
+    /// window.
     fn settle(&mut self, stand_in: StandIn, landing: StandInLanding) {
         match landing {
             StandInLanding::Hide => {
-                self.frame_timeline_targets.end(stand_in);
-                self.windows.remove(&stand_in);
-                self.proxies.hide(stand_in);
+                self.dismiss(stand_in);
             }
             StandInLanding::KeepShown => {
                 self.keep_shown(stand_in);

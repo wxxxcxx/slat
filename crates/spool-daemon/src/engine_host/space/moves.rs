@@ -193,7 +193,10 @@ where
             return ContainerMoveOutcome::Failed;
         }
         for window_id in &window_ids {
-            self.standins.dismiss(*window_id);
+            // The container lands in another Space: a resident proxy keeps the
+            // Space it was ordered in on, so the rebuild must retire it
+            // (ADR-0024, ADR-0038 §5).
+            self.standins.retire_standin(*window_id);
         }
         if follow {
             if self

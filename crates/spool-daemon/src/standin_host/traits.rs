@@ -10,6 +10,13 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn stop(&mut self);
     fn drain_events(&mut self);
     fn dismiss_all(&mut self);
+    /// Destroy one proxy window and forget its presentation. Only the paths
+    /// that must drop the platform window call this: the ADR-0024 wrong-Space
+    /// rebuild (a resident proxy cannot be re-bound by ordering it in again)
+    /// and a window that left management. `dismiss` hides and keeps both.
+    fn retire_standin(&mut self, window_id: WindowId) {
+        self.dismiss(window_id);
+    }
     /// Settle a finished presentation from live facts (ADR-0038 §5).
     ///
     /// `Hide` withdraws the cover; `KeepShown` leaves it up because the real

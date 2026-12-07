@@ -267,6 +267,13 @@ fn main() {
         "a repeated present of one capture must not redo engine-loop picture work: {large_repeat:?}"
     );
 
+    // Item #170: dismissal is a hide. The resident proxy keeps its window
+    // number and the picture it decoded, so a cover that comes back before a
+    // fresh capture arrives shows the last image instead of blank glass.
+    let window_number = attributes(&presenter, stand_in, "before dismiss").window_id;
+    let installed_before_dismiss = presenter
+        .snapshot_picture_installed(stand_in)
+        .expect("a presented stand-in");
     presenter.dismiss(stand_in);
     assert!(
         presenter.window_attributes(stand_in).is_none(),
@@ -275,11 +282,38 @@ fn main() {
     assert_eq!(presenter.presented_count(), 0);
     assert_eq!(
         presenter.resident_count(),
-        0,
-        "dismiss still retires the proxy: the visible destroy semantics are unchanged until ticket 07"
+        1,
+        "dismiss hides the resident proxy; only retire drops the window (ADR-0038 §5)"
     );
 
-    // A later presentation still works, and shutdown can retire explicitly.
+    // Re-presenting without a capture reuses the same NSWindow and the decoded
+    // picture of the last capture.
+    presenter.present(stand_in, rect, StandInContent::Snapshot(None));
+    let restored = attributes(&presenter, stand_in, "re-presented without a capture");
+    assert_eq!(
+        restored.window_id, window_number,
+        "dismiss must keep the proxy window number (Item #170)"
+    );
+    assert_eq!(
+        presenter.snapshot_picture_installed(stand_in),
+        Some(installed_before_dismiss),
+        "the dismissed cover keeps its decoded picture"
+    );
+    assert!(
+        restored.band.has_contents,
+        "a snapshot-less present reuses the retained picture: {restored:?}"
+    );
+
+    // Only an explicit retire (wrong-Space rebuild, shutdown) drops the proxy.
+    presenter.retire(stand_in);
+    assert_eq!(presenter.presented_count(), 0);
+    assert_eq!(presenter.resident_count(), 0, "retire drops the proxy");
+    assert!(
+        presenter.window_attributes(stand_in).is_none(),
+        "a retired proxy is gone"
+    );
+
+    // A later presentation still works: it builds a fresh window.
     presenter.present(
         stand_in,
         rect,

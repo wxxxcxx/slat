@@ -400,8 +400,9 @@ where
         }
         self.rule_ledgers.take_move_attempt(window_id);
         // A Snapshot Proxy belongs to the source Space; the stand-in reconcile
-        // rebuilds it in the target Visible Space (ADR-0024).
-        self.standins.dismiss(window_id);
+        // rebuilds it in the target Visible Space, so the source proxy is
+        // retired rather than hidden (ADR-0024).
+        self.standins.retire_standin(window_id);
         self.rule_ledgers.decisions.mark_applied(window_id);
         self.report_rule_decision(window_id, rule, RuleApplication::Applied, None);
         if matches!(

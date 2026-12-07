@@ -214,3 +214,130 @@ fn a_denied_refresh_keeps_the_existing_standin_and_reports_no_new_frame() {
         "a denied refresh must not tear down the stand-in"
     );
 }
+
+/// Item #170: dismissal is a hide, not a destroy. The real window still
+/// exists, so the next present before a fresh capture must show the picture
+/// the dismissed cover had.
+#[test]
+fn dismiss_hides_and_keeps_the_last_screenshot_for_the_next_present() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let dismissed = Rc::new(RefCell::new(Vec::new()));
+    let retired = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        dismissed: dismissed.clone(),
+        retired: retired.clone(),
+        ..Presenter::default()
+    };
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(Rc::new(RefCell::new(Runtime::default()))),
+        Box::new(RecordingWriter::default()),
+    );
+    let window_id = WindowId(80);
+    let rect = Rect::new(0.0, 0.0, 400.0, 200.0);
+    managed.present(
+        window_id,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(4))),
+    );
+
+    managed.dismiss(window_id);
+    managed.present(window_id, rect, StandInContent::Snapshot(None));
+
+    assert_eq!(
+        presented
+            .borrow()
+            .last()
+            .map(|(_, content)| content.clone()),
+        Some(StandInContent::Snapshot(Some(screenshot(4)))),
+        "a present without a fresh capture reuses the dismissed cover's picture"
+    );
+    assert_eq!(dismissed.borrow().as_slice(), &[window_id]);
+    assert!(
+        retired.borrow().is_empty(),
+        "dismiss never destroys the proxy"
+    );
+}
+
+/// Item #170: the ADR-0024 wrong-Space rebuild retires the proxy explicitly,
+/// because a resident window cannot be re-bound to another Space.
+#[test]
+fn a_space_rebuild_retires_the_proxy_instead_of_hiding_it() {
+    let dismissed = Rc::new(RefCell::new(Vec::new()));
+    let retired = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        dismissed: dismissed.clone(),
+        retired: retired.clone(),
+        ..Presenter::default()
+    };
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(Rc::new(RefCell::new(Runtime::default()))),
+        Box::new(RecordingWriter::default()),
+    );
+    let window_id = WindowId(81);
+    managed.present(
+        window_id,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(Some(screenshot(5))),
+    );
+    // The rebuild path captures the content before it retires; that captured
+    // picture is what the new Space's cover re-presents.
+    let kept = managed.standin_content(window_id);
+
+    managed.retire_standin(window_id);
+
+    assert_eq!(
+        kept,
+        Some(StandInContent::Snapshot(Some(screenshot(5)))),
+        "the wrong-Space rebuild keeps the picture it captured before retire"
+    );
+    assert_eq!(retired.borrow().as_slice(), &[window_id]);
+    assert!(
+        dismissed.borrow().is_empty(),
+        "a retire is not a dismiss: the window is destroyed, not hidden"
+    );
+    assert!(
+        EngineStandIns::proxy_inventory(&managed).proxies.is_empty(),
+        "retire drops the resident proxy"
+    );
+}
+
+/// Item #170: only a window that left management loses its picture. A pause
+/// or a Space rebuild keeps it, so the next cover is never blank glass.
+#[test]
+fn a_window_that_leaves_management_retires_and_forgets_its_picture() {
+    let retired = Rc::new(RefCell::new(Vec::new()));
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        retired: retired.clone(),
+        ..Presenter::default()
+    };
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(Rc::new(RefCell::new(Runtime::default()))),
+        Box::new(RecordingWriter::default()),
+    );
+    let window_id = WindowId(82);
+    let rect = Rect::new(0.0, 0.0, 400.0, 200.0);
+    managed.present(
+        window_id,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(6))),
+    );
+
+    managed.retain_presented(&std::collections::BTreeSet::new());
+    managed.present(window_id, rect, StandInContent::Snapshot(None));
+
+    assert_eq!(retired.borrow().as_slice(), &[window_id]);
+    assert_eq!(
+        presented
+            .borrow()
+            .last()
+            .map(|(_, content)| content.clone()),
+        Some(StandInContent::Snapshot(None)),
+        "a window that left management must not reuse its old picture"
+    );
+}

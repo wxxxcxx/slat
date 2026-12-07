@@ -46,7 +46,9 @@ where
             match self.cached_rebuild_projection(window_id, entry.target_space) {
                 Some((rect, snapshot_target)) => {
                     if entry.presented {
-                        self.standins.dismiss(window_id);
+                        // Rebuilding in the target Space must not reuse a
+                        // proxy bound to the source Space (ADR-0024).
+                        self.standins.retire_standin(window_id);
                         entry.presented = false;
                     }
                     self.present_rebuild(window_id, rect, entry.content.clone(), snapshot_target);

@@ -53,6 +53,9 @@ pub(super) struct Presenter {
     /// stale pre-flight rect.
     pub(super) rects: Rc<RefCell<Vec<(WindowId, Rect)>>>,
     pub(super) dismissed: Rc<RefCell<Vec<WindowId>>>,
+    /// Windows whose platform proxy was destroyed (wrong-Space rebuild or
+    /// leaving management), as opposed to merely hidden by `dismiss`.
+    pub(super) retired: Rc<RefCell<Vec<WindowId>>>,
     pub(super) controls_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
     pub(super) controls: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
     /// Resident proxies with their presence. `dismiss` keeps the entry and
@@ -75,6 +78,11 @@ impl StandInPresenter for Presenter {
     fn dismiss(&mut self, stand_in: StandIn) {
         self.dismissed.borrow_mut().push(stand_in);
         self.proxies.borrow_mut().insert(stand_in, false);
+    }
+
+    fn retire(&mut self, stand_in: StandIn) {
+        self.retired.borrow_mut().push(stand_in);
+        self.proxies.borrow_mut().remove(&stand_in);
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {

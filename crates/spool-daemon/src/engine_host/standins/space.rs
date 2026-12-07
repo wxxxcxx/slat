@@ -434,11 +434,11 @@ where
                         entry.rebuilds,
                     )
                 });
-        // Capture the screenshot before dismiss clears it. The snapshot
+        // Capture the screenshot before retiring the proxy. The snapshot
         // registration is not kept: the rebuild recomputes it from Layout
         // Memory, so a target captured here could only go stale.
         let content = self.standin_content_to_keep(window_id);
-        self.standins.dismiss(window_id);
+        self.standins.retire_standin(window_id);
         // The destroyed platform window ended this rect observation round.
         self.standin_space.rect_deviations.remove(&window_id);
         // The rebuild presents a new platform window, so its Space-read
