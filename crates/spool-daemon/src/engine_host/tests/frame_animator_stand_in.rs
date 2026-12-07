@@ -3,9 +3,10 @@
 //! A stand-in is Spool's own `NSWindow`, so it needs no AX write and no end
 //! check: one direct `setFrame` per tick. What the ticket pins is that this
 //! tick is *the same tick* as the real windows' AX frames — same `now`, same
-//! `FrameAnimationSpec`, same write budget, same end — and that every
-//! interruption class stops both sides together (ADR-0046 as amended by
-//! Item #155; ADR-0044 §2's AppKit animation is gone).
+//! `FrameAnimationSpec`, same end; each write path holds its own per-tick
+//! write budget, so the stand-in's writes cannot starve the real window
+//! (Item #167) — and that every interruption class stops both sides together
+//! (ADR-0046 as amended by Item #155; ADR-0044 §2's AppKit animation is gone).
 
 use super::*;
 use spool_domain::{FrameAnimationSpec, frame_write_operations};
@@ -13,8 +14,9 @@ use std::time::{Duration, Instant};
 
 type Host = EngineHost<TestDesktop, TestWriter, TestDiagnostics>;
 
-/// The per-tick write budget both sides share (ADR-0046 Amendment: counted
-/// in write operations, not windows).
+/// The per-tick write budget each write path holds on its own (ADR-0046
+/// Amendment: counted in write operations, not windows; Item #167 split it
+/// between the stand-in side and the real windows).
 const BUDGET: usize = FrameAnimationSpec::LAYOUT_TRANSITION.max_writes_per_frame;
 
 /// A host whose stand-in side records every per-tick frame it is given.
@@ -92,9 +94,12 @@ fn a_real_window_and_a_stand_in_write_on_the_same_tick() {
             "the stand-in writes exactly one frame on tick {step}"
         );
         assert!(
-            real_ops + stand_frames <= BUDGET,
-            "tick {step} spent {} operations, over the shared budget",
-            real_ops + stand_frames
+            real_ops <= BUDGET,
+            "tick {step} spent {real_ops} operations, over the real windows' budget"
+        );
+        assert!(
+            stand_frames <= BUDGET,
+            "tick {step} spent {stand_frames} operations, over the stand-in's budget"
         );
         if real_ops == 1 {
             paired_ticks += 1;
@@ -238,11 +243,11 @@ fn a_gesture_stops_both_sides_without_moving_either() {
     }
 }
 
-/// The write budget counts both kinds: a tick never spends more operations
-/// than the spec allows, and the stand-in (written first) never starves the
-/// real windows behind it.
+/// Each write path holds its own budget (Item #167): neither side spends
+/// more operations in a tick than the spec allows, and the stand-in (written
+/// first) never consumes the real windows' budget — it cannot starve them.
 #[test]
-fn the_frame_budget_is_shared_by_both_write_paths() {
+fn each_write_path_holds_its_own_frame_budget() {
     let (mut host, world, standins) = timeline_host();
     let now = Instant::now();
     let (stand_from, stand_to) = move_segment(100.0);
@@ -275,10 +280,8 @@ fn the_frame_budget_is_shared_by_both_write_paths() {
             "tick {step}: the stand-in is never starved"
         );
         assert!(
-            real_ops + stand_this_tick <= BUDGET,
-            "tick {step}: {} stand-in + {} real operations over the budget",
-            stand_this_tick,
-            real_ops
+            real_ops <= BUDGET,
+            "tick {step}: {real_ops} real operations over the budget"
         );
         stand_frames += stand_this_tick;
         let axes = world.borrow();
@@ -289,7 +292,7 @@ fn the_frame_budget_is_shared_by_both_write_paths() {
     assert_eq!(stand_frames, 8, "the stand-in wrote every tick");
     assert_eq!(
         real_written, real_windows,
-        "the shared budget still lets every real window write: {real_written:?}"
+        "the real windows' budget is not spent by the stand-in: {real_written:?}"
     );
 }
 

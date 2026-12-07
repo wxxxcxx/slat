@@ -145,6 +145,29 @@ pub(crate) fn seed_stand_in_flight(
     from: Rect,
     to: Rect,
 ) {
+    seed_stand_in_flight_at(
+        host,
+        writer,
+        standins,
+        window_id,
+        from,
+        to,
+        std::time::Instant::now(),
+    );
+}
+
+/// The same seed with an explicit timeline start: an exchange test that also
+/// starts a real window's frame animation gives both legs one shared `now`,
+/// the way one layout pass starts them (Item #167).
+pub(crate) fn seed_stand_in_flight_at(
+    host: &mut EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+    writer: &ScriptedWindowWriter,
+    standins: &mut dyn StandInPresenter,
+    window_id: WindowId,
+    from: Rect,
+    to: Rect,
+    now: std::time::Instant,
+) {
     let display = host.target_display().unwrap().visible_frame;
     let corner = host.spaces.config().offscreen_corner;
     standins.present(window_id, from, StandInContent::Snapshot(None));
@@ -182,7 +205,7 @@ pub(crate) fn seed_stand_in_flight(
         from: begin_from,
         to,
     }]);
-    host.fly_pending_stand_in_flights(std::time::Instant::now());
+    host.fly_pending_stand_in_flights(now);
 }
 
 pub(crate) fn host_with_scripted_config(

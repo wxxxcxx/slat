@@ -2,8 +2,9 @@
 //!
 //! Two kinds of timeline share this state and its clock: the real windows'
 //! frame writes (AX, ADR-0046) and the stand-in windows' frame writes (Spool's
-//! own `NSWindow`, Item #155). One tick, one spec, one budget: the stand-in is
-//! never on a separate rhythm.
+//! own `NSWindow`, Item #155). One tick, one spec: each side holds its own
+//! frame write budget, so the stand-in is never on a separate rhythm while its
+//! writes still cannot starve the real window (Item #167).
 //!
 //! Pure data plus the pacing arithmetic — no ports, no writes. The engine host
 //! implementation in the parent module owns the loop that drives this state.
