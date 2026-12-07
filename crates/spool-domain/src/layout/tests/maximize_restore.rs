@@ -15,6 +15,11 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
+    fixture.tree = crate::ContainerTree::new(crate::LayoutConfig {
+        layout_transition_animation: true,
+        layout_transition_duration_ms: 300,
+        ..crate::LayoutConfig::default()
+    });
     let proxy_rect = Rect::new(500.0, 400.0, 640.0, 480.0);
     let offscreen_rect = crate::layout::calculate_offscreen_rect(
         crate::Size::new(640.0, 480.0),
@@ -53,53 +58,54 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
     );
 
     let expected = maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset());
-    assert_eq!(fixture.state.borrow().windows[&id].frame, Some(expected));
-    // Restore, then enlarge: the real frame is raised onto the cover's visible
-    // face first, and only then does the Maximize frame get written. The cover
-    // itself stays for one frame — the same landing check every dismissed
-    // Maximize cover goes through — so the pass reports the dismissal instead
-    // of dropping the cover from here.
-    assert_eq!(fixture.standins.reveals.borrow().as_slice(), [id]);
+    // Item #167: the covered target's visible face is its cover, so the pass
+    // hands the enlarge to a cover flight instead of writing the real window.
+    // Writing it here would expose it past the still-small cover.
+    assert_eq!(
+        fixture.state.borrow().windows[&id].frame,
+        Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
+        "the real window never moves while its cover flies"
+    );
+    assert!(
+        fixture.standins.reveals.borrow().is_empty(),
+        "nothing raises the real window over its cover"
+    );
     assert!(
         fixture.standins.dismissals.borrow().is_empty(),
-        "the cover lands from the engine loop's live-fact check"
+        "the cover leaves at the flight's endpoint, never from this pass"
     );
-    assert_eq!(report.standin_dismissals.as_slice(), [id]);
+    assert!(report.standin_dismissals.is_empty());
+    assert_eq!(
+        report.standin_cover_flights.as_slice(),
+        [crate::StandInCoverFlight {
+            window_id: id,
+            from: proxy_rect,
+            to: expected,
+        }],
+        "the cover flies from its proxy rect to the Maximize target"
+    );
     assert_eq!(
         fixture.state.borrow().events,
-        vec![
-            "read:limits:5400703".to_string(),
-            format!("standin:reveal:{}", id.0),
-            format!("write:{}", id.0),
-            format!("write:{}", id.0),
-        ],
-        "reveal precedes the lift write, and the lift precedes the enlarge"
+        vec!["read:limits:5400703".to_string()],
+        "the pass reads the limits and writes nothing"
     );
-    // Two writes for the target: the instant lift onto the cover's face, then
-    // the enlarge leg. With the animation switches off (this fixture) both
-    // are instant; the animated fixture below pins the enlarge intent.
-    assert_eq!(report.writes, 2, "lift and enlarge are two writes");
-    let lift = report.window_results.first().expect("the lift reported");
-    assert_eq!(lift.window_id, id);
-    assert_eq!(lift.transition.kind, TransitionKind::Instant);
+    // The endpoint write belongs to the cover flight, so the pass books no
+    // write; the endpoint is the same two-leg landing every covered flight
+    // uses (ADR-0021 cover → flight → land).
+    assert_eq!(report.writes, 0, "the cover flight owns the write");
+    let result = report.window_results.first().expect("the target reported");
+    assert_eq!(result.window_id, id);
+    assert_eq!(result.transition.kind, TransitionKind::Instant);
+    assert_eq!(result.transition.from, Some(offscreen_rect));
+    assert_eq!(result.transition.to, expected);
     assert_eq!(
-        lift.transition.to,
-        Rect::new(500.0, 400.0, 640.0, 480.0),
-        "the lift places the real window on the cover's proxy rect"
-    );
-    assert_eq!(
-        lift.status.clone(),
+        result.status.clone(),
         LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged)
     );
-    let enlarge = report.window_results.get(1).expect("the enlarge reported");
-    assert_eq!(enlarge.window_id, id);
-    assert_eq!(enlarge.transition.from, Some(lift.transition.to));
-    assert_eq!(enlarge.transition.to, expected);
-    assert_eq!(
-        enlarge.status.clone(),
-        LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged)
+    assert!(
+        !memory.parks_real_window(id),
+        "the placement replaces the proxy in the record"
     );
-    assert!(!memory.parks_real_window(id));
     assert_eq!(
         memory.last_applied.get(&id),
         Some(&LayoutEffect::PlaceRealWindow(expected))
@@ -195,8 +201,11 @@ fn maximize_entry_restores_a_recorded_proxy_target_and_stops_rewriting_it() {
     );
     let expected = maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset());
     assert_eq!(fixture.state.borrow().windows[&id].frame, Some(expected));
-    assert_eq!(fixture.standins.reveals.borrow().as_slice(), [id]);
+    // No presented cover to read a visible face from: the placement writes the
+    // target directly and the remembered dismissal drops whatever cover is up.
+    assert!(fixture.standins.reveals.borrow().is_empty());
     assert_eq!(first.standin_dismissals.as_slice(), [id]);
+    assert!(first.standin_cover_flights.is_empty());
 
     // A later pass of the same mode must see a restored target, not a window
     // that still owes a restore: the record's flag lives for the whole mode.
@@ -220,7 +229,7 @@ fn maximize_entry_restores_a_recorded_proxy_target_and_stops_rewriting_it() {
         second.writes, 0,
         "an already restored target is not rewritten"
     );
-    assert_eq!(fixture.standins.reveals.borrow().as_slice(), [id]);
+    assert!(fixture.standins.reveals.borrow().is_empty());
     assert_eq!(
         second
             .window_results
@@ -233,11 +242,16 @@ fn maximize_entry_restores_a_recorded_proxy_target_and_stops_rewriting_it() {
 }
 
 #[test]
-fn maximize_entry_keeps_the_cover_when_the_restore_write_is_refused() {
+fn maximize_entry_hands_a_refused_restore_to_the_cover_flight_endpoint() {
     let id = WindowId(5_400_706);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
+    fixture.tree = crate::ContainerTree::new(crate::LayoutConfig {
+        layout_transition_animation: true,
+        layout_transition_duration_ms: 300,
+        ..crate::LayoutConfig::default()
+    });
     fixture.state.borrow_mut().rejected_window = Some(id);
     let offscreen_rect = crate::layout::calculate_offscreen_rect(
         crate::Size::new(640.0, 480.0),
@@ -272,32 +286,31 @@ fn maximize_entry_keeps_the_cover_when_the_restore_write_is_refused() {
         &mut fixture.standins,
     );
 
-    // A refused restore is diagnosed and the cover stays up: the real window
-    // never moved, so nothing may be revealed in its place (fail closed).
-    assert_eq!(report.errors, 1);
-    assert_eq!(
-        report
-            .window_results
-            .first()
-            .map(|result| result.status.clone()),
-        Some(LayoutWindowStatus::Rejected {
-            reason: LayoutWindowReason::WriteRefused,
-            error: "synthetic refusal".to_string(),
-        })
-    );
+    // Item #167: the pass writes nothing for a covered target, so a refusal is
+    // the endpoint landing's outcome, not this pass's. The pass hands the
+    // flight over and the refusal keeps the cover up (fail closed, ADR-0032).
+    assert_eq!(report.errors, 0, "the pass itself wrote nothing to refuse");
     assert!(
         report.standin_dismissals.is_empty(),
-        "the cover is not handed on"
+        "the cover is not handed on before the endpoint"
     );
-    assert!(memory.parks_real_window(id), "the window is still parked");
+    assert_eq!(report.standin_cover_flights.len(), 1);
+    assert_eq!(
+        memory.last_applied.get(&id),
+        Some(&LayoutEffect::PlaceRealWindow(maximize_target_rect(
+            screen,
+            fixture.tree.config.space_padding.largest_inset()
+        ))),
+        "the record hands the placement to the endpoint write"
+    );
 }
 
-/// The Monocle-entry case the ticket names: a target presented by a stand-in
-/// is enlarged with an animation, and the lift that reveals it stays instant.
-/// The two writes are separate report entries, so the daemon's frame timeline
-/// starts from the visible face the lift produced.
+/// The Monocle-entry case the ticket names (Item #167): the cover, not the
+/// real window, carries the enlarge. The pass hands one cover flight from the
+/// cover's proxy rect to the Maximize target; the real window's own transition
+/// stays `Instant` and is written at the flight's endpoint.
 #[test]
-fn maximize_entry_animates_the_enlarge_after_an_instant_lift() {
+fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
     let id = WindowId(5_400_710);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
@@ -349,42 +362,47 @@ fn maximize_entry_animates_the_enlarge_after_an_instant_lift() {
     );
 
     let expected = maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset());
-    let lift = report.window_results.first().expect("the lift reported");
     assert_eq!(
-        lift.transition.kind,
+        report.standin_cover_flights.as_slice(),
+        [crate::StandInCoverFlight {
+            window_id: id,
+            from: proxy_rect,
+            to: expected,
+        }],
+        "the cover flies the enlarge on the engine timeline"
+    );
+    let result = report.window_results.first().expect("the target reported");
+    assert_eq!(
+        result.transition.kind,
         TransitionKind::Instant,
-        "the lift that ends the park is instant (ADR-0044 §5)"
+        "the real window's own write stays the endpoint's instant hand-over"
     );
-    let enlarge = report.window_results.get(1).expect("the enlarge reported");
-    assert_eq!(
-        enlarge.transition.kind,
-        TransitionKind::Animated,
-        "the enlarge starts from the visible face the lift produced"
-    );
-    assert_eq!(enlarge.transition.from, Some(proxy_rect));
-    assert_eq!(enlarge.transition.to, expected);
+    assert_eq!(result.transition.from, Some(offscreen_rect));
+    assert_eq!(result.transition.to, expected);
     let events = fixture.state.borrow().events.clone();
-    assert_eq!(
-        events
+    assert!(
+        !events
             .iter()
-            .filter(|event| event.starts_with("animated-write:"))
-            .cloned()
-            .collect::<Vec<_>>(),
-        vec![format!("animated-write:{}", id.0)],
-        "exactly one animated write: the enlarge: {events:?}"
+            .any(|event| event.starts_with("animated-write:")),
+        "the real window never animates its own enlarge: {events:?}"
     );
-    assert_eq!(fixture.state.borrow().animated_writes.len(), 1);
+    assert_eq!(fixture.state.borrow().animated_writes.len(), 0);
     assert_eq!(
-        report.writes, 2,
-        "lift and enlarge, never one collapsed write"
+        report.writes, 0,
+        "the pass books no write: the cover flight's endpoint owns it"
+    );
+    assert_eq!(
+        fixture.state.borrow().windows[&id].frame,
+        Some(proxy_rect),
+        "the real window keeps its cover's frame until the endpoint"
     );
 }
 
-/// The same entry pass that animates the target's enlarge parks every other
-/// window instantly: the park legs race no visible frame, so the visible
-/// motion is only the target's own timeline.
+/// The same entry pass that hands the target's enlarge to its cover parks every
+/// other window instantly: the park legs race no visible frame, so the visible
+/// motion is only the target's cover flight.
 #[test]
-fn maximize_entry_parks_the_other_windows_instantly_while_the_target_enlarges() {
+fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
     let target = WindowId(5_400_720);
     let neighbour = WindowId(5_400_721);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
@@ -475,17 +493,24 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_target_enlarges() 
         "the neighbour never animates: {events:?}"
     );
     assert!(
-        events
+        !events
             .iter()
             .any(|event| event == &format!("animated-write:{}", target.0)),
-        "the target's enlarge is the pass's animation: {events:?}"
+        "the real target never animates: its cover carries the enlarge: {events:?}"
     );
-    let target_results: Vec<_> = report
+    assert_eq!(
+        report.standin_cover_flights.as_slice(),
+        [crate::StandInCoverFlight {
+            window_id: target,
+            from: proxy_rect,
+            to: maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset()),
+        }],
+        "the target's cover flies to the Maximize frame"
+    );
+    let target_result = report
         .window_results
         .iter()
-        .filter(|result| result.window_id == target)
-        .collect();
-    assert_eq!(target_results.len(), 2, "lift and enlarge");
-    assert_eq!(target_results[0].transition.kind, TransitionKind::Instant);
-    assert_eq!(target_results[1].transition.kind, TransitionKind::Animated);
+        .find(|result| result.window_id == target)
+        .expect("the target reported");
+    assert_eq!(target_result.transition.kind, TransitionKind::Instant);
 }

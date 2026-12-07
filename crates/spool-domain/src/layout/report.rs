@@ -34,6 +34,20 @@ pub struct LayoutWindowReport {
     pub status: LayoutWindowStatus,
 }
 
+/// One covered target whose visible face is its cover for this transition
+/// (Item #167): the stand-in flies from `from` to `to` on the engine's frame
+/// timeline while the real window stays parked behind it, and the timeline's
+/// endpoint hands the identity over (dismiss the cover, show the real window
+/// on `to`). The caller starts the cover's timeline and owns the endpoint.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandInCoverFlight {
+    pub window_id: WindowId,
+    /// The cover's live frame — the transition's visible origin.
+    pub from: Rect,
+    /// Where the real window lands and the cover ends.
+    pub to: Rect,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayoutPassReport {
     pub layouts: HashMap<crate::NodeId, Rect>,
@@ -52,6 +66,10 @@ pub struct LayoutPassReport {
     /// them. The caller dismisses these covers on the next layout pass, after
     /// the real window has had one frame to accept the new geometry.
     pub standin_dismissals: Vec<WindowId>,
+    /// Covered targets whose visible motion belongs to the cover, not to the
+    /// real window behind it (Item #167). The real window is written on the
+    /// cover's timeline endpoint, when the cover already occupies `to`.
+    pub standin_cover_flights: Vec<StandInCoverFlight>,
     /// Windows whose live facts could not be read in this pass. Unlike a
     /// window that was read and found absent, these were never evaluated: the
     /// pass skipped their write. The caller must schedule a retry; the retry

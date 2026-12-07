@@ -1,5 +1,6 @@
 use super::layout::arm_animation_guards;
 use super::*;
+use spool_domain::{FrameTransition, TransitionKind};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(in crate::engine_host) struct MaximizeExitTriggers {
@@ -92,6 +93,15 @@ where
         // An animated Maximize write starts a frame timeline for the engine
         // loop to drive.
         self.register_frame_animations(report, Some(space), false, &BTreeSet::new(), pass_now);
+        // A covered target's visible motion belongs to its cover (Item #167):
+        // the cover flies from its current frame to the Maximize target on the
+        // engine timeline, and its endpoint writes the real window onto that
+        // frame (the pass recorded the placement without writing it).
+        for flight in &report.standin_cover_flights {
+            self.start_stand_in_frame_animation(flight.window_id, flight.from, flight.to, pass_now);
+            self.pending_maximize_cover_landings
+                .insert(flight.window_id, flight.to);
+        }
         // The target's cover is retained for one frame so its real window can
         // accept the new geometry without exposing the desktop. The engine
         // loop owns that settlement (see `settle_pending_maximize_standins`);
@@ -129,6 +139,64 @@ where
                 self.pending_maximize_standin_settle
                     .insert(window_id, write);
             }
+        }
+    }
+
+    /// The endpoint of a Maximize cover flight (Item #167): the cover has
+    /// reached the Maximize target, so the real window behind it is written
+    /// onto that frame through the same two-leg landing every covered flight
+    /// uses, and the cover leaves once the write is accepted. A refusal keeps
+    /// the cover where it is and leaves the convergence to reconcile, exactly
+    /// like a refused transition landing (ADR-0032).
+    pub(in crate::engine_host) fn land_maximize_cover_flight(&mut self, window_id: WindowId) {
+        let Some(target) = self.pending_maximize_cover_landings.remove(&window_id) else {
+            return;
+        };
+        let Some(display) = self.target_display() else {
+            self.report_transition_diagnostic(
+                "maximize cover flight landing deferred: no readable display",
+                vec![window_id],
+            );
+            return;
+        };
+        let Some(space) = self.spaces.window_space(window_id) else {
+            self.report_transition_diagnostic(
+                "maximize cover flight landing deferred: window left every known Space",
+                vec![window_id],
+            );
+            return;
+        };
+        let offscreen_corner = self.spaces.config().offscreen_corner;
+        let landed = self.spaces.land_transition_window(
+            space,
+            window_id,
+            target,
+            display.visible_frame,
+            offscreen_corner,
+            &self.writer,
+            &self.desktop_diagnostics,
+            self.standins.as_mut(),
+        );
+        if landed {
+            // The landing wrote outside a layout pass, so no pass arms its
+            // echo rounds: arm them here with the frame the write asked for.
+            self.echo_ledger.arm_pass_writes(
+                std::time::Instant::now(),
+                &[(
+                    window_id,
+                    FrameTransition {
+                        from: Some(target),
+                        to: target,
+                        kind: TransitionKind::Instant,
+                    },
+                )],
+            );
+            self.report_transition_diagnostic("maximize cover flight landed", vec![window_id]);
+        } else {
+            self.report_transition_diagnostic(
+                "maximize cover flight landing retained until reconcile converges",
+                vec![window_id],
+            );
         }
     }
 

@@ -161,6 +161,10 @@ where
         // reason is gone), so any pending settle is dropped rather than acted
         // on.
         self.pending_maximize_standin_settle.clear();
+        // A cover flight in progress owed its endpoint to this Maximize entry;
+        // the exit re-judges the window, so the deferred landing is dropped
+        // with the timeline that would have fired it (Item #167).
+        self.pending_maximize_cover_landings.clear();
         // Leaving a Maximize re-evaluates every window it restores, so any
         // frame timeline an earlier animated write started is superseded. The
         // exit pass registers its own below.
