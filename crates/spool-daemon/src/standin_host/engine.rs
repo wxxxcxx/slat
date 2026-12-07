@@ -162,7 +162,9 @@ impl EngineStandIns for ManagedStandIns {
         self.snapshot_targets.clear();
         self.active_worker_targets.clear();
         self.visible_windows.clear();
-        self.last_screenshots.clear();
+        // `last_screenshots` survives a dismiss-all on purpose: pause and
+        // Stage Manager keep the windows managed, so resuming a cover reuses
+        // its last picture instead of showing blank glass (Item #170).
         self.transition_resize_parking_suppressed.clear();
     }
 
@@ -171,20 +173,23 @@ impl EngineStandIns for ManagedStandIns {
         // proxy windows out and forgets them so a restart never reuses a
         // window number from the previous daemon run.
         self.dismiss_all();
+        self.last_screenshots.clear();
         self.presenter.retire_all();
     }
 
     fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {
-        let ids = self.presented_rects.keys().copied().collect::<Vec<_>>();
-        for window_id in ids {
+        let managed = self
+            .presented_rects
+            .keys()
+            .chain(self.snapshot_targets.keys())
+            .copied()
+            .collect::<BTreeSet<_>>();
+        for window_id in managed {
             if !keep.contains(&window_id) {
-                self.dismiss(window_id);
-            }
-        }
-        let snapshot_ids = self.snapshot_targets.keys().copied().collect::<Vec<_>>();
-        for window_id in snapshot_ids {
-            if !keep.contains(&window_id) {
-                self.unregister_snapshot(window_id);
+                // No longer managed: drop the platform window and the picture
+                // that belonged to it (Item #170).
+                self.retire(window_id);
+                self.last_screenshots.remove(&window_id);
             }
         }
     }

@@ -10,10 +10,9 @@
 //! — `Hidden` / `Shown` — and the AppKit window configuration every Spool proxy
 //! shares (ADR-0038 §5).
 //!
-//! The stand-in presenter still retires on dismiss: its Space/rect convergence
-//! rebuilds a fresh window so the proxy binds to the target Space (ADR-0024).
-//! `hide` is implemented and tested here; ticket 07 switches dismissal to it
-//! and adds the explicit retire on a wrong-Space rebuild.
+//! The stand-in presenter hides on dismissal: a resident proxy keeps its Space
+//! on dismissal, and the daemon's wrong-Space rebuild `retire`s it explicitly
+//! before presenting in the target Space (ADR-0024, ADR-0038 §5).
 
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
@@ -48,10 +47,6 @@ impl ProxyState {
     }
 
     /// The state produced by hiding a proxy. Hiding is idempotent.
-    ///
-    /// Only the registry tests exercise this until ticket 07 switches
-    /// dismissal from retire to hide.
-    #[allow(dead_code)]
     pub(crate) const fn after_hide(self) -> Self {
         Self::Hidden
     }
@@ -111,9 +106,8 @@ impl ProxyWindow {
 pub(crate) trait Proxy {
     fn state(&self) -> ProxyState;
     fn show(&mut self);
-    /// Order the window out and keep the instance. Ticket 07 makes `dismiss`
-    /// call this instead of `retire`.
-    #[allow(dead_code)]
+    /// Order the window out and keep the instance. This is what `dismiss`
+    /// does; only a wrong-Space rebuild or shutdown `retire`s.
     fn hide(&mut self);
     /// Order the window out and drop the instance.
     fn retire(self);
@@ -186,9 +180,6 @@ impl<P: Proxy> ProxyRegistry<P> {
     }
 
     /// Hides a resident proxy. Idempotent, and false when none exists.
-    ///
-    /// Unused in production until ticket 07; the registry tests pin it.
-    #[allow(dead_code)]
     pub(crate) fn hide(&mut self, id: WindowId) -> bool {
         let Some(proxy) = self.entries.get_mut(&id) else {
             return false;
@@ -197,9 +188,9 @@ impl<P: Proxy> ProxyRegistry<P> {
         true
     }
 
-    /// Orders one proxy out and drops its instance. This is what dismissal
-    /// does today; ticket 07 reuses it for the wrong-Space rebuild that
-    /// ADR-0038 §5 allows.
+    /// Orders one proxy out and drops its instance. Only an explicit retire
+    /// does this: the wrong-Space rebuild ADR-0038 §5 allows, and a window that
+    /// left management. Dismissal hides the instance instead.
     pub(crate) fn retire(&mut self, id: WindowId) -> bool {
         let Some(proxy) = self.entries.remove(&id) else {
             return false;

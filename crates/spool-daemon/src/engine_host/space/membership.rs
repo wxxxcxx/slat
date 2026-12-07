@@ -211,7 +211,8 @@ where
                 .mark_dirty(spool_domain::DirtyReason::WindowVanished);
         }
         for (window_id, target_space, was_floating) in moves {
-            self.standins.dismiss(window_id);
+            // The window changed Space (ADR-0024).
+            self.standins.retire(window_id);
             if was_floating {
                 self.spaces
                     .insert_floating_into_space(target_space, window_id);

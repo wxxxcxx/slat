@@ -30,10 +30,9 @@ pub struct SystemStandInPresenter {
     /// Proxy window shell keyed by managed window id. The registry owns the
     /// `Hidden`/`Shown` state machine and the `show`/`hide`/`retire` API.
     ///
-    /// Until the residency switch (ticket 07) `dismiss` still retires the
-    /// instance: the daemon's Space/rect convergence depends on rebuilding a
-    /// fresh window so it binds to the target Space (ADR-0024). The registry's
-    /// hide/show identity is covered by its own tests and is what 07 flips on.
+    /// Dismissal keeps the instance (`hide`); only the wrong-Space rebuild and
+    /// shutdown `retire`, because a resident window cannot be re-bound to
+    /// another Space by ordering it in (ADR-0024, ADR-0038 §5).
     pub(super) proxies: ProxyRegistry<ProxyWindow>,
     /// Stand-in content (views, badge owner, control layers) for the proxies
     /// that are currently shown.
@@ -236,11 +235,21 @@ impl SystemStandInPresenter {
     }
 
     /// Order every proxy out and drop it. Daemon shutdown calls this after the
-    /// final dismiss pass; runtime dismissal keeps its existing destroy
-    /// semantics until ticket 07.
+    /// final dismiss pass; the runtime paths keep proxies resident (`dismiss`
+    /// hides, `retire` destroys only for the wrong-Space rebuild).
     pub fn retire_all(&mut self) {
         self.windows.clear();
         self.proxies.retire_all();
+    }
+
+    /// Order one resident proxy out, keeping its instance, window number and
+    /// decoded picture. This is dismissal: a later `present` reuses all three,
+    /// so a cover that comes back without a fresh capture still shows the last
+    /// one (ADR-0038 §5, Item #170). Hiding a proxy that was never created is a
+    /// no-op: a failed `present` leaves the daemon bookkeeping ahead of the
+    /// platform, and dismissal must not turn that into a panic.
+    pub(super) fn hide(&mut self, stand_in: StandIn) {
+        self.proxies.hide(stand_in);
     }
 
     pub(super) fn app_kit_rect(&self, rect: Rect) -> Result<NSRect, String> {
@@ -267,12 +276,6 @@ impl SystemStandInPresenter {
         ))
     }
 
-    /// Ensures the resident proxy window and the stand-in content exist.
-    ///
-    /// The proxy is created once and kept until `retire_all`; the content is
-    /// rebuilt whenever a dismissed stand-in is presented again. Creation order
-    /// matches the old create-and-destroy path: window configuration, then
-    /// views, then the content view is installed.
     /// How many snapshot pictures this presenter decoded for one stand-in
     /// (Item #162).
     ///
@@ -285,6 +288,14 @@ impl SystemStandInPresenter {
             .map(|window| window.snapshot_picture.installed())
     }
 
+    /// Ensures the resident proxy window and the stand-in content exist.
+    ///
+    /// The proxy and its content are created once and kept until `retire`
+    /// (wrong-Space rebuild) or `retire_all` (shutdown): a dismissed stand-in
+    /// keeps its views, window number and decoded picture, so a later present
+    /// reuses them instead of starting from blank glass (ADR-0038 §5). Creation
+    /// order matches the old create-and-destroy path: window configuration,
+    /// then views, then the content view is installed.
     pub(super) fn ensure_standin(&mut self, stand_in: StandIn) {
         if !self.proxies.contains(stand_in) {
             let marker = self.marker;

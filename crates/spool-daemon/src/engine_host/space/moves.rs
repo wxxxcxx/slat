@@ -193,7 +193,8 @@ where
             return ContainerMoveOutcome::Failed;
         }
         for window_id in &window_ids {
-            self.standins.dismiss(*window_id);
+            // The container lands in another Space (ADR-0024).
+            self.standins.retire(*window_id);
         }
         if follow {
             if self

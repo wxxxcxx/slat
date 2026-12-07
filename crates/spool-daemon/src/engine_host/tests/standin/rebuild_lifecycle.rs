@@ -120,7 +120,7 @@ fn dismiss_all_and_stop_clear_pending_rebuilds() {
     host.on_tick();
     assert_eq!(
         standins.events.borrow().as_slice(),
-        &["present:1", "dismiss:1"]
+        &["present:1", "retire:1"]
     );
     let presentations_before_pause = standins.presentations.borrow().len();
 
@@ -195,7 +195,7 @@ fn a_window_that_stops_being_a_proxy_drops_its_pending_rebuild() {
     host.on_tick();
     assert_eq!(
         standins.events.borrow().as_slice(),
-        &["present:1", "dismiss:1"]
+        &["present:1", "retire:1"]
     );
     let presentations_before = standins.presentations.borrow().len();
 

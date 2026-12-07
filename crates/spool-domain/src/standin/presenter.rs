@@ -9,6 +9,17 @@ use crate::{Rect, WindowId};
 pub trait StandInPresenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent);
     fn dismiss(&mut self, stand_in: StandIn);
+    /// Destroy the proxy window and forget its instance. Dismissal only hides
+    /// (ADR-0038 §5), so only three paths retire: daemon shutdown, the ADR-0024
+    /// wrong-Space rebuild (a resident window keeps the Space it was ordered in
+    /// on, and re-ordering it in cannot move it to another Space), and a window
+    /// that left management.
+    ///
+    /// Presenters without resident proxy windows fall back to dismissal, which
+    /// was the only destruction path before the resident proxy existed.
+    fn retire(&mut self, stand_in: StandIn) {
+        self.dismiss(stand_in);
+    }
     /// Raise the real window above its stand-in without dismissing the cover.
     /// Maximize uses this to reveal the target before its frame write lands;
     /// the stand-in is dismissed by a later layout/reconcile pass.
@@ -39,7 +50,8 @@ pub trait StandInPresenter {
         None
     }
     /// Order every Spool-owned proxy window out and drop it. Shutdown calls
-    /// this; `dismiss` only hides, so resuming does not rebuild windows.
+    /// this; `dismiss` and `retire` keep every other window resident, so
+    /// resuming does not rebuild windows.
     fn retire_all(&mut self) {}
     /// Every resident proxy, shown or hidden, with its presence and platform
     /// window number (ADR-0038 §5). Presenters without proxy windows answer the

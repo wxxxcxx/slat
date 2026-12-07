@@ -73,6 +73,8 @@ impl StandInPresenter for RecordingEngineStandIns {
         }
     }
 
+    /// Hides: the resident proxy (and its window number) is kept, exactly like
+    /// the platform presenter after Item #170.
     fn dismiss(&mut self, stand_in: StandIn) {
         self.content.borrow_mut().remove(&stand_in);
         self.targets.borrow_mut().remove(&stand_in);
@@ -80,6 +82,19 @@ impl StandInPresenter for RecordingEngineStandIns {
             self.events
                 .borrow_mut()
                 .push(format!("dismiss:{}", stand_in.0));
+        }
+    }
+
+    /// Destroys the proxy (wrong-Space rebuild, window left management). The
+    /// distinct event is what pins the routing: a same-Space dismissal must
+    /// never say `retire` (Item #170).
+    fn retire(&mut self, stand_in: StandIn) {
+        self.content.borrow_mut().remove(&stand_in);
+        self.targets.borrow_mut().remove(&stand_in);
+        if self.presented.borrow_mut().remove(&stand_in).is_some() {
+            self.events
+                .borrow_mut()
+                .push(format!("retire:{}", stand_in.0));
         }
     }
 

@@ -61,8 +61,9 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {
         Vec::new()
     }
-    /// The content a presented stand-in currently shows, captured before
-    /// `dismiss` clears the screenshot cache.
+    /// The content a presented stand-in currently shows. Captured before a
+    /// retire, and still available after a dismiss: dismissal keeps the
+    /// screenshot cache (Item #170).
     fn standin_content(&self, _window_id: WindowId) -> Option<StandInContent> {
         None
     }

@@ -268,7 +268,7 @@ fn a_pending_rebuild_waits_for_the_target_space_and_then_presents_exactly_once()
     host.on_tick();
     assert_eq!(
         standins.events.borrow().as_slice(),
-        &["present:1", "dismiss:1"],
+        &["present:1", "retire:1"],
         "a background target Space must not be rebuilt behind the user's back"
     );
     assert_eq!(standins.presentations.borrow().len(), 1);
@@ -279,7 +279,7 @@ fn a_pending_rebuild_waits_for_the_target_space_and_then_presents_exactly_once()
     host.on_tick();
     assert_eq!(
         standins.events.borrow().as_slice(),
-        &["present:1", "dismiss:1", "present:1"],
+        &["present:1", "retire:1", "present:1"],
         "the target Space becoming visible rebuilds once and only once"
     );
     assert_eq!(standins.presentations.borrow().len(), 2);

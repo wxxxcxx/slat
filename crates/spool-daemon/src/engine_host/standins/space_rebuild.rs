@@ -1,6 +1,6 @@
 use super::space::{
     MAX_REBUILD_FAILURES, MAX_REBUILDS_PER_RECONCILE, MAX_TRANSIENT_SPACE_READ_FAILURES,
-    PendingRebuild,
+    PendingRebuild, StandInMismatch,
 };
 use super::*;
 use spool_domain::{DiagnosticLevel, DirtyReason};
@@ -46,7 +46,9 @@ where
             match self.cached_rebuild_projection(window_id, entry.target_space) {
                 Some((rect, snapshot_target)) => {
                     if entry.presented {
-                        self.standins.dismiss(window_id);
+                        // The target Space rebuild must not reuse the
+                        // proxy bound to the source Space (ADR-0024).
+                        self.standins.retire(window_id);
                         entry.presented = false;
                     }
                     self.present_rebuild(window_id, rect, entry.content.clone(), snapshot_target);
@@ -88,6 +90,23 @@ where
         if budget_exhausted {
             self.scheduler
                 .mark_dirty(DirtyReason::StandinRebuildPending);
+        }
+    }
+
+    /// Take a misplaced stand-in off screen before its rebuild.
+    ///
+    /// A wrong Space needs a new proxy: a resident window keeps the Space it
+    /// was first ordered in on and cannot be re-bound (ADR-0024). A wrong rect
+    /// stays in the same Space, so hiding keeps the resident window (and its
+    /// picture) for the rebuild (Item #170).
+    pub(super) fn dismiss_misplaced_proxy(
+        &mut self,
+        window_id: WindowId,
+        mismatch: StandInMismatch,
+    ) {
+        match mismatch {
+            StandInMismatch::Space => self.standins.retire(window_id),
+            StandInMismatch::Rect => self.standins.dismiss(window_id),
         }
     }
 

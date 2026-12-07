@@ -359,36 +359,73 @@ pub(crate) fn probe_capture_and_standin(
         attributes.has_shadow,
         standin_spaces
     );
+    assert_standin_lifecycle(
+        &mut presenter,
+        helper_window_id,
+        standin_rect,
+        &attributes,
+        screenshot,
+    )?;
+    Ok(())
+}
+
+/// Item #170: dismissal hides the resident proxy, re-presenting reuses the
+/// same window, and only an explicit retire drops it (ADR-0038 §5).
+fn assert_standin_lifecycle(
+    presenter: &mut SystemStandInPresenter,
+    helper_window_id: WindowId,
+    standin_rect: Rect,
+    attributes: &spool_platform::StandInWindowAttributes,
+    screenshot: spool_domain::WindowScreenshot,
+) -> Result<(), ProbeFailure> {
     presenter.dismiss(helper_window_id);
     presenter.dismiss(helper_window_id);
     if presenter.presented_count() != 0 {
         return Err(ProbeFailure::Failed(
-            "stand-in dismissal did not destroy the window exactly once".into(),
+            "stand-in dismissal did not order the window out".into(),
         ));
     }
-    assert_proxy_inventory(&presenter, "dismissed")?;
-    // Recreate the production stand-in and re-read the same attributes. A
-    // one-shot check could pass while later windows silently fall back to the
-    // AppKit default animation behavior.
+    if presenter.resident_count() != 1 {
+        return Err(ProbeFailure::Failed(
+            "stand-in dismissal destroyed the resident proxy".into(),
+        ));
+    }
+    assert_proxy_inventory(presenter, "dismissed")?;
+    // Re-present and re-read the same attributes. A one-shot check could pass
+    // while later windows silently fall back to the AppKit default animation
+    // behavior, and the reused window proves dismiss did not recreate it.
     presenter.present(
         helper_window_id,
         standin_rect,
         StandInContent::Snapshot(Some(screenshot)),
     );
-    assert_proxy_inventory(&presenter, "recreated")?;
-    let recreated = standin_attributes(&presenter, helper_window_id, "recreated")?;
-    if StandInPresentationFields::from(&recreated) != StandInPresentationFields::from(&attributes) {
+    assert_proxy_inventory(presenter, "re-presented")?;
+    let recreated = standin_attributes(presenter, helper_window_id, "re-presented")?;
+    if recreated.window_id != attributes.window_id {
         return Err(ProbeFailure::Failed(format!(
-            "recreated stand-in attributes drifted: before={attributes:?} after={recreated:?}"
+            "a dismiss/present recreated the proxy window: before={} after={}",
+            attributes.window_id.0, recreated.window_id.0
+        )));
+    }
+    if StandInPresentationFields::from(&recreated) != StandInPresentationFields::from(attributes) {
+        return Err(ProbeFailure::Failed(format!(
+            "re-presented stand-in attributes drifted: before={attributes:?} after={recreated:?}"
         )));
     }
     probe_log!(
-        "standin_window_recreated=id:{} animation_behavior:{} has_shadow:{}",
+        "standin_window_reused=id:{} animation_behavior:{} has_shadow:{}",
         recreated.window_id.0,
         recreated.animation_behavior,
         recreated.has_shadow
     );
     presenter.dismiss(helper_window_id);
-    probe_log!("standin_lifecycle=presented,dismissed,idempotent_dismiss,recreated,dismissed");
+    presenter.retire(helper_window_id);
+    if presenter.resident_count() != 0 {
+        return Err(ProbeFailure::Failed(
+            "retire did not drop the resident proxy".into(),
+        ));
+    }
+    assert_proxy_inventory(presenter, "retired")?;
+    probe_log!("standin_lifecycle=presented,dismissed,idempotent_dismiss,reused,dismissed,retired");
     Ok(())
 }

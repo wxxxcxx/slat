@@ -66,8 +66,8 @@ fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_
     );
     assert_eq!(
         standins.events.borrow().as_slice(),
-        &["present:1", "dismiss:1"],
-        "the source Space's proxy is dismissed before any rebuild"
+        &["present:1", "retire:1"],
+        "the source Space's proxy is destroyed before any rebuild"
     );
 
     // Make the target Space visible: the moved window is still too large for
@@ -86,7 +86,7 @@ fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_
 
     assert_eq!(
         standins.events.borrow().as_slice(),
-        &["present:1", "dismiss:1", "present:1"],
+        &["present:1", "retire:1", "present:1"],
         "the proxy is rebuilt in the target Visible Space"
     );
 }

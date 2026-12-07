@@ -206,7 +206,8 @@ where
                 .window_space(*window_id)
                 .is_some_and(|space| space != keep)
             {
-                self.standins.dismiss(*window_id);
+                // Forgotten from its other Space (ADR-0024).
+                self.standins.retire(*window_id);
                 // Forgotten from its other Space: no frame timeline may write
                 // it there.
                 self.forget_frame_animation(*window_id);

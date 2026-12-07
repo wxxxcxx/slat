@@ -68,15 +68,19 @@ impl ManagedStandIns {
         self.next_generation
     }
 
-    /// Drop every fact this wrapper keeps about one presentation. Returns
-    /// whether a stand-in was actually presented and therefore needs the
-    /// presenter to take it off screen.
+    /// Drop every presentation fact this wrapper keeps about one stand-in.
+    /// Returns whether a stand-in was actually presented and therefore needs
+    /// the presenter to take it off screen.
     ///
-    /// Shared by `dismiss` (the object is gone, moved Space, paused or shut
-    /// down) and `settle`'s `Hide` branch (the real window is provably there).
+    /// The last screenshot deliberately survives: the real window still exists,
+    /// so a later present without a fresh capture shows the old one instead of
+    /// blank glass (Item #170). `retain_presented` and a retire-all are the only
+    /// paths that drop it, and only because the window stopped being managed.
+    ///
+    /// Shared by `dismiss`/`retire` (the cover goes away), `settle`'s `Hide`
+    /// branch (the real window is provably there) and `retain_presented`.
     pub(super) fn forget_presentation(&mut self, stand_in: StandIn) -> bool {
         self.unregister_snapshot(stand_in);
-        self.last_screenshots.remove(&stand_in);
         self.visible_windows.remove(&stand_in);
         self.presented_rects.remove(&stand_in).is_some()
     }
