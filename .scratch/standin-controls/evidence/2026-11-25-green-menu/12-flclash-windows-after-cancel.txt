@@ -1,5 +1,0 @@
-id=187584 pid=37879 layer=0 alpha=1.0 onscreen=false bounds=0.0,0.0 1920.0x30.0 owner=FlClash name=
-id=187583 pid=37879 layer=0 alpha=1.0 onscreen=false bounds=0.0,0.0 1920.0x30.0 owner=FlClash name=
-id=187582 pid=37879 layer=0 alpha=1.0 onscreen=false bounds=0.0,0.0 1920.0x30.0 owner=FlClash name=
-id=187580 pid=37879 layer=0 alpha=1.0 onscreen=false bounds=0.0,0.0 1920.0x30.0 owner=FlClash name=
-id=2776 pid=37879 layer=0 alpha=1.0 onscreen=true bounds=1919.0,1048.0 842.0x400.0 owner=FlClash name=FlClash

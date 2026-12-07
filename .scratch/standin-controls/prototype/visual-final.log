@@ -1,9 +1,0 @@
-probe mode=visual pid=77774 windowNumber=187065
-screen=(0.0, 0.0, 1470.0, 956.0)
-AX frame=Optional((475.0, 172.0)) size=Optional((520.0, 372.0))
-AX AXCloseButton=<element enabled=true title= actionError=0 actions=["AXPress"]>
-AX AXMinimizeButton=<element enabled=true title= actionError=0 actions=["AXPress"]>
-AX AXZoomButton=<element enabled=true title= actionError=0 actions=["AXPress", "AXZoomWindow", "AXShowMenu"]>
-AX AXFullScreenButton=<element enabled=true title= actionError=0 actions=["AXPress", "AXZoomWindow", "AXShowMenu"]>
-AX minimized=Optional(false) fullScreen=Optional(false)
-VISUAL: capture window number 187065 now
