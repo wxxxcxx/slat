@@ -60,3 +60,19 @@ item #150 真机（owner：Obsidian 从菜单打开文件时弹出系统打开�
 5. **交接对称**：平铺目标 ↔ 浮动目标之间也是直接交接（只写 A 与 B），其余窗口保持停放；退出时按 `MaximizeState.layer` 把目标窗口放回它原来的层。
 
 一致性：GLOSSARY「Monocle」词条的目标规则描述随之改为「目标可以是本 Space 的平铺窗口或可平铺的标准窗口；非标准窗口冻结布局」。
+
+## Amendment（2026-12-07：受限目标居中，被替身覆盖的目标先还原再放大）
+
+item #164 真机（owner）：① 有最大尺寸限制的窗口（如「系统设置」）进入 Monocle 时不能铺满 `visibleFrame`，会停在偏离中心的位置；② 焦点窗口当前由**替身呈现/park** 时，进入 Monocle 没有把真实窗口还原回来。
+
+裁决：
+
+1. **目标几何改为「限制感知 + 居中」**：进入时读一次目标窗口的 `size_limits`。
+   - 允许铺满 `visibleFrame` → 仍按 ADR-0038 §6 的 ring 内缩矩形（现状不变）；
+   - 不允许 → 目标尺寸按轴取 `min(visibleFrame, limits.max)`，位置在 `visibleFrame` 内**居中**；
+   - limits 读不到 → 退回铺满矩形并出一次有界诊断（不静默改变行为）。
+2. **被覆盖的目标先还原**：进入时若 `MaximizeState` 记录 `target_was_proxy` 或 `target_was_parked`，先按既有 cover/park 还原路径把真实窗口抬到可见位置、撤掉替身，**再**写放大目标；还原写入被拒 → 照常落位放大并出诊断（沿用三类降级）。
+3. **既有「替身覆盖一帧后由引擎 loop 的实时事实检查撤下」的策略不变**（两条既有测试固定了它）；本修订不要求在进入趟内同步撤替身。
+4. 退出路径不变：仍按 `MaximizeState` 记录的 layer 与 return frame 回位。
+
+一致性：GLOSSARY「Monocle」补一句「目标受尺寸限制时按 limits 的最大值居中」。ADR-0038 §6 的 ring 几何仍适用于允许铺满的目标。
