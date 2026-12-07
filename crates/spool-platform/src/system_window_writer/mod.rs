@@ -49,9 +49,18 @@ impl SystemWindowWriter {
         clamping: bool,
         allow_off_space: bool,
         axes: WriteAxes,
+        suppress: bool,
     ) -> Result<(), WindowWriteError> {
         let pid = window_pid(window_id)?;
-        Self::place_frame_for_pid(pid, window_id, frame, clamping, allow_off_space, axes)
+        Self::place_frame_for_pid(
+            pid,
+            window_id,
+            frame,
+            clamping,
+            allow_off_space,
+            axes,
+            suppress,
+        )
     }
 
     /// [`Self::place_frame`] with the owning process already known.
@@ -67,13 +76,9 @@ impl SystemWindowWriter {
         clamping: bool,
         allow_off_space: bool,
         axes: WriteAxes,
+        suppress: bool,
     ) -> Result<(), WindowWriteError> {
         let element = element_for_pid_anywhere(pid, window_id, allow_off_space)?;
-        // Learn once per application whether its `AXEnhancedUserInterface`
-        // can be turned off. The write never waits on the answer: the probe
-        // runs before the protocol only so the capability fact is recorded
-        // beside the first write, and the protocol is the same either way.
-        super::accessibility::probe_enhanced_ui_writable(pid);
         let target = if needs_size_limits(clamping, axes) {
             let limits = SystemDesktop::new()
                 .size_limits(window_id)
@@ -83,9 +88,71 @@ impl SystemWindowWriter {
             frame
         };
 
-        let result = Self::run_protocol(&element, target, axes);
+        // A one-off leg turns the application's own animation off for exactly
+        // this write and reads the landing back; an `Animated` timeline is
+        // already holding the suppression open frame after frame, so it pays
+        // neither the toggle nor the per-frame readback (the timeline's own
+        // end check judges its landing).
+        let result =
+            Self::write_and_verify(pid, window_id, &element, target, axes, suppress, suppress);
         Self::invalidate_snapshot(Self::window_scope(window_id));
         result
+    }
+
+    /// The measure-write-judge sequence of one placement, with the
+    /// application's own animation suppressed when this is a one-off leg.
+    ///
+    /// Suppression is per write here, not per frame: an `Instant` leg has no
+    /// timeline to hold it open, and a timeline-scoped toggle would have to be
+    /// released by a caller that does not exist for a single write.
+    #[allow(clippy::too_many_arguments)]
+    fn write_and_verify(
+        pid: spool_domain::ProcessId,
+        window_id: WindowId,
+        element: &objc2_application_services::AXUIElement,
+        target: Rect,
+        axes: WriteAxes,
+        suppress: bool,
+        verify: bool,
+    ) -> Result<(), WindowWriteError> {
+        let body = || {
+            Self::run_protocol(element, target, axes)?;
+            if verify {
+                Self::judge_landing(window_id, element, target, axes);
+            }
+            Ok(())
+        };
+        if suppress {
+            super::accessibility::with_enhanced_ui_suppressed(pid, body)
+        } else {
+            body()
+        }
+    }
+
+    /// Read the landed frame back and correct the axes that missed, bounded
+    /// by [`frame_protocol::LANDING_VERIFY_ATTEMPTS`].
+    ///
+    /// `Animated` per-frame writes never reach this: at 60 Hz the readback
+    /// would double each frame's Accessibility cost, and the timeline's end
+    /// check is the judge of a landing. A divergent one-off frame is reported
+    /// once and left to the settle path afterwards.
+    fn judge_landing(
+        window_id: WindowId,
+        element: &objc2_application_services::AXUIElement,
+        target: Rect,
+        axes: WriteAxes,
+    ) {
+        let outcome = frame_protocol::verify_landing(
+            target,
+            axes,
+            || super::accessibility::element_frame(element),
+            |deviating| Self::run_protocol(element, target, deviating),
+        );
+        if let Some((observed, attempts)) = outcome
+            && let Some(reporter) = super::accessibility::enhanced_ui_report::installed()
+        {
+            reporter.report_frame_unsettled(window_id, target, observed, attempts);
+        }
     }
 
     /// The pointer path skips readback and clamping for latency.
@@ -94,11 +161,15 @@ impl SystemWindowWriter {
         window_id: WindowId,
         frame: Rect,
         axes: WriteAxes,
+        suppress: bool,
     ) -> Result<(), WindowWriteError> {
         let pid = window_pid(window_id)?;
         let element = element_for_pid(pid, window_id)?;
-        super::accessibility::probe_enhanced_ui_writable(pid);
-        let result = Self::run_protocol(&element, frame, axes);
+        // The pointer path stays readback-free: a drag frame is judged by the
+        // next frame it produces, and a readback here would double the per
+        // sample cost. It still suppresses, because a tweening follow is
+        // exactly the lag the owner reported.
+        let result = Self::write_and_verify(pid, window_id, &element, frame, axes, suppress, false);
         Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
@@ -112,31 +183,39 @@ impl WindowWriting for SystemWindowWriter {
     ///
     /// The intent's fields route the write: on this platform a park is the
     /// same system call as a place — they differ in what the caller records
-    /// afterwards. Every transition kind, `Instant` and `Animated` alike,
-    /// writes the same `size → position → size` protocol with no dependence
-    /// on `AXEnhancedUserInterface` (ADR-0046 §5): that attribute cannot be
-    /// turned off on macOS 27, and the protocol's size-before-and-after
-    /// order is what keeps a large position jump from being swallowed by the
-    /// application's relayout. The interactive flag selects the pointer
-    /// path, which skips clamping and never pays the off-Space fallback scan;
-    /// `Reach::OffSpace` is the bounded locator for background-Space windows.
+    /// afterwards. Every transition kind writes the same `size → position →
+    /// size` protocol; the protocol's size-before-and-after order is what
+    /// keeps a large position jump from being swallowed by the application's
+    /// relayout. What `TransitionKind` selects is the application's own
+    /// animation: an `Instant` leg suppresses `AXEnhancedUserInterface` for
+    /// the duration of this write, while an `Animated` write is one frame of
+    /// a timeline that holds that suppression open itself (Item #166,
+    /// `accessibility::enhanced_ui_guard`). The interactive flag selects the
+    /// pointer path, which skips clamping, the landing readback and never
+    /// pays the off-Space fallback scan; `Reach::OffSpace` is the bounded
+    /// locator for background-Space windows.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         match intent.kind {
             // A park's geometry is always one whole frame: parking never
-            // narrows to a single axis.
+            // narrows to a single axis. A park is one of the one-off legs, so
+            // it suppresses the application's own animation for this write.
             WriteKind::Park { .. } => {
-                self.place_frame(window_id, intent.frame, false, false, WriteAxes::Full)
+                self.place_frame(window_id, intent.frame, false, false, WriteAxes::Full, true)
             }
             WriteKind::Place {
+                transition,
                 reach,
                 clamping,
                 pid,
                 interactive,
                 axes,
-                ..
             } => {
+                // One-off legs suppress around their single write; an
+                // `Animated` write is one frame of a timeline that holds the
+                // suppression open itself (see `accessibility::enhanced_ui_guard`).
+                let suppress = transition == spool_domain::TransitionKind::Instant;
                 if interactive {
-                    return self.place_interactive_frame(window_id, intent.frame, axes);
+                    return self.place_interactive_frame(window_id, intent.frame, axes, suppress);
                 }
                 let allow_off_space = matches!(reach, Reach::OffSpace);
                 match pid {
@@ -147,10 +226,16 @@ impl WindowWriting for SystemWindowWriter {
                         clamping,
                         allow_off_space,
                         axes,
+                        suppress,
                     ),
-                    None => {
-                        self.place_frame(window_id, intent.frame, clamping, allow_off_space, axes)
-                    }
+                    None => self.place_frame(
+                        window_id,
+                        intent.frame,
+                        clamping,
+                        allow_off_space,
+                        axes,
+                        suppress,
+                    ),
                 }
             }
         }
@@ -233,6 +318,28 @@ impl WindowWriting for SystemWindowWriter {
         let result = super::accessibility::press_control_result(&element, "AXFullScreenButton");
         Self::invalidate_snapshot(super::window_snapshot::InvalidationScope::Inventory);
         result
+    }
+
+    /// Hold the target application's own frame animation off for one window's
+    /// animation timeline (Item #166).
+    ///
+    /// The engine opens this when it starts interpolating a window and closes
+    /// it on every exit path, so the attribute is toggled once per timeline
+    /// instead of once per frame. An unresolvable window is a missing fact: the
+    /// timeline still runs, it simply runs with the application's own tween.
+    fn begin_frame_timeline(&self, window_id: WindowId) {
+        let Ok(pid) = window_pid(window_id) else {
+            return;
+        };
+        super::accessibility::begin_enhanced_ui_timeline(pid, window_id);
+    }
+
+    /// Release the hold opened by [`Self::begin_frame_timeline`].
+    fn end_frame_timeline(&self, window_id: WindowId) {
+        let Ok(pid) = window_pid(window_id) else {
+            return;
+        };
+        super::accessibility::end_enhanced_ui_timeline(pid, window_id);
     }
 }
 

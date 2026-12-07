@@ -30,6 +30,12 @@ where
         self.pointer.stop();
         self.stage_manager.stop();
         self.standins.stop();
+        // Every in-flight timeline releases the target application's own
+        // animation before the process leaves: a quit inside an animation must
+        // not leave `AXEnhancedUserInterface` turned off on somebody else's
+        // application (Item #166). Silent on purpose — shutdown is not an
+        // interruption worth one diagnostic per window.
+        self.stop_all_frame_timelines();
         let unrestored = self.graceful_restore();
         if unrestored > 0 {
             let mut fields = BTreeMap::new();

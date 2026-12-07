@@ -41,10 +41,11 @@ pub(in crate::layout) enum Landing {
     /// Commit one ordinary write through the sink (ADR-0044 §1): the
     /// size→pos→size protocol is unchanged — only the write intent differs.
     /// An `Animated` intent (stamped on the entry's transition by the settled
-    /// adapter) leaves the enhanced-UI no-animation guard off so the
-    /// application tweens the frame over its measured bound, and stamps the
+    /// adapter) hands the frames to the engine's timeline, which holds the
+    /// enhanced-UI no-animation guard open for its whole duration so the
+    /// application cannot tween between our frames (Item #166), and stamps the
     /// report's transition kind so the engine host arms the bounded
-    /// reconciliation exemption around the tween (ADR-0044 §4).
+    /// reconciliation exemption around that timeline (ADR-0044 §4).
     Write(Commit),
     /// The live frame already matches the target: no write this pass. The
     /// stand-in settle (prepare + finish) still runs while Layout Memory has

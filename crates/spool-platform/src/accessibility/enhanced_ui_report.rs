@@ -1,4 +1,6 @@
-use spool_domain::{DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProcessId};
+use spool_domain::{
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProcessId, Rect, WindowId,
+};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -12,6 +14,11 @@ pub(crate) const ENHANCED_UI_UNWRITABLE_MESSAGE: &str =
 pub(crate) const ENHANCED_UI_RESTORE_FAILED_MESSAGE: &str =
     "AXEnhancedUserInterface could not be restored after a probe; application animation stays off";
 
+/// Diagnosed once per window: a frame write the application clamped, which
+/// stayed off target through the bounded corrective writes.
+pub(crate) const FRAME_UNSETTLED_MESSAGE: &str =
+    "window frame did not settle after the bounded corrective writes";
+
 /// Where the enhanced-UI diagnostics go, and which applications were already
 /// reported.
 ///
@@ -23,6 +30,7 @@ pub(crate) const ENHANCED_UI_RESTORE_FAILED_MESSAGE: &str =
 pub(crate) struct EnhancedUiReporter {
     diagnostics: Option<Arc<dyn DiagnosticsReporting + Send + Sync>>,
     reported: Mutex<HashSet<(String, ProcessId)>>,
+    reported_windows: Mutex<HashSet<(String, WindowId)>>,
 }
 
 impl std::fmt::Debug for EnhancedUiReporter {
@@ -38,6 +46,7 @@ impl EnhancedUiReporter {
         Self {
             diagnostics,
             reported: Mutex::new(HashSet::new()),
+            reported_windows: Mutex::new(HashSet::new()),
         }
     }
 
@@ -62,6 +71,39 @@ impl EnhancedUiReporter {
             ENHANCED_UI_RESTORE_FAILED_MESSAGE,
             [("reason", reason), ("attempt", "restore")],
         );
+    }
+
+    /// One `Notice` per window whose landed frame stayed off target after the
+    /// bounded corrective writes. Bounded per window, not per write: a window
+    /// that keeps missing does not get a line for every pass.
+    pub(crate) fn report_frame_unsettled(
+        &self,
+        window_id: WindowId,
+        target: Rect,
+        observed: Rect,
+        attempts: u8,
+    ) {
+        let Some(diagnostics) = self.diagnostics.as_ref() else {
+            return;
+        };
+        let mut reported = self
+            .reported_windows
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !reported.insert((FRAME_UNSETTLED_MESSAGE.to_string(), window_id)) {
+            return;
+        }
+        let mut event_fields = BTreeMap::new();
+        event_fields.insert("window".into(), window_id.0.to_string());
+        event_fields.insert("requested".into(), format!("{target:?}"));
+        event_fields.insert("observed".into(), format!("{observed:?}"));
+        event_fields.insert("attempts".into(), attempts.to_string());
+        diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Notice,
+            FRAME_UNSETTLED_MESSAGE,
+            event_fields,
+            BTreeMap::new(),
+        ));
     }
 
     fn report_once(

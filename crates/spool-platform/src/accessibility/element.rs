@@ -1,11 +1,8 @@
 use super::attributes::{boolean_attribute, copy_attribute};
 use super::controls::set_boolean;
-use super::enhanced_ui_report;
 use objc2_application_services::{AXIsProcessTrusted, AXUIElement};
 use objc2_core_foundation::{CFArray, CFRetained, CFType};
-use spool_domain::{ProcessId, ReadError, Rect, WindowWriteError};
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use spool_domain::{ProcessId, ReadError, Rect};
 use std::time::Duration;
 
 pub(super) const MESSAGING_TIMEOUT_SECONDS: f32 = 0.5;
@@ -19,26 +16,6 @@ pub(super) const MESSAGING_TIMEOUT_SECONDS: f32 = 0.5;
 /// fallback press from freezing the caller for half a second; a timeout is
 /// reported as an ineffective control and is never retried.
 pub(super) const CONTROL_BUTTON_MESSAGING_TIMEOUT_SECONDS: f32 = 0.075;
-
-/// Serializes the enhanced-UI probe per application.
-///
-/// `AXEnhancedUserInterface` is a property of one application element, so two
-/// applications' probes are independent: writes reach different applications
-/// from different threads (the Accessibility request still runs on that
-/// application's main thread), and a process-wide lock would serialize work
-/// the system already runs concurrently. An application's probes must stay
-/// serialized, because the probe reads the attribute, turns it off, and
-/// restores it; two overlapping probes would observe each other's temporary
-/// value and could leave the attribute off.
-static ENHANCED_UI_WRITE_LOCKS: Mutex<BTreeMap<ProcessId, Arc<Mutex<()>>>> =
-    Mutex::new(BTreeMap::new());
-
-pub(super) fn enhanced_ui_write_lock(pid: ProcessId) -> Arc<Mutex<()>> {
-    let mut locks = ENHANCED_UI_WRITE_LOCKS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    Arc::clone(locks.entry(pid).or_default())
-}
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AXWindowFacts {
@@ -99,85 +76,6 @@ pub(super) fn bounded_messaging_timeout(timeout: Duration) -> f32 {
     timeout
         .as_secs_f32()
         .clamp(0.001, MESSAGING_TIMEOUT_SECONDS)
-}
-
-/// Learn whether one application lets its `AXEnhancedUserInterface` be
-/// turned off.
-///
-/// A capability fact about the application, not a precondition of any
-/// write: every frame write runs the `size → position → size` protocol
-/// whether or not the attribute can change (ADR-0046 §5). It is still worth
-/// knowing, because an application that keeps the attribute on animates
-/// moves and resizes itself. The first write to an application probes once;
-/// a refused disable is diagnosed once per application and remembered. On
-/// macOS 27 five probed applications all read the attribute as `true` and
-/// settable yet refuse every write with `kAXErrorNotImplemented` (-25208).
-pub(crate) fn probe_enhanced_ui_writable(pid: ProcessId) {
-    let lock = enhanced_ui_write_lock(pid);
-    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    // Another write for this application may have finished the probe while
-    // this one waited on the lock; the fact is per application, so reuse it.
-    if probed_enhanced_ui_pids().contains(&pid) {
-        return;
-    }
-    let application = application_element(pid);
-    check_enhanced_ui(
-        enhanced_ui_report::installed(),
-        pid,
-        || {
-            boolean_attribute(&application, "AXEnhancedUserInterface")
-                .ok()
-                .flatten()
-        },
-        |value| set_boolean(&application, "AXEnhancedUserInterface", value),
-    );
-    probed_enhanced_ui_pids().insert(pid);
-}
-
-/// The applications whose enhanced-UI attribute has been probed. Bounded by
-/// the number of applications written to.
-static PROBED_ENHANCED_UI_PIDS: Mutex<BTreeSet<ProcessId>> = Mutex::new(BTreeSet::new());
-
-fn probed_enhanced_ui_pids() -> std::sync::MutexGuard<'static, BTreeSet<ProcessId>> {
-    PROBED_ENHANCED_UI_PIDS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Turn the application's enhanced-UI attribute off and back on, as a pure
-/// decision over an attribute read, an attribute write and a report sink.
-///
-/// Nothing here may assume the attribute changed. A refused disable is
-/// reported once per application and leaves the attribute as it found it.
-/// A refused restore is reported too, and is the worse of the two: the
-/// attribute did turn off, so the application keeps animating with it off
-/// until it is restored. Success is the write that answered, never a
-/// readback: a readback reports the value the application serves, and an
-/// application that ignores the write still serves `true`, which once read
-/// as a confirmed restore.
-pub(crate) fn check_enhanced_ui(
-    reporter: Option<&enhanced_ui_report::EnhancedUiReporter>,
-    pid: ProcessId,
-    mut read: impl FnMut() -> Option<bool>,
-    mut write: impl FnMut(bool) -> Result<(), WindowWriteError>,
-) {
-    if read() != Some(true) {
-        // Absent, already off, or unreadable: the application does not
-        // animate through it, so there is nothing to turn off or restore.
-        return;
-    }
-    let Some(reporter) = reporter else {
-        // Nothing to report to, and no write depends on the attribute, so
-        // its value is left exactly as the read found it.
-        return;
-    };
-    if let Err(error) = write(false) {
-        reporter.report_unwritable(pid, &error.to_string());
-        return;
-    }
-    if let Err(error) = write(true) {
-        reporter.report_restore_failed(pid, &error.to_string());
-    }
 }
 
 pub(crate) fn set_application_hidden(pid: ProcessId, hidden: bool) -> Result<(), String> {
