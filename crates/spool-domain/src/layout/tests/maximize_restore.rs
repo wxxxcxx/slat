@@ -3,8 +3,8 @@
 
 use super::support::fixture;
 use crate::layout::{
-    LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, TransitionKind,
-    apply_maximize_layout, maximize_target_rect,
+    LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
+    TransitionKind, apply_maximize_layout, maximize_target_rect,
 };
 use crate::{Rect, WindowId, WindowLimits};
 use std::collections::BTreeMap;
@@ -747,5 +747,99 @@ fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_win
     assert!(
         memory.parks_real_window(id),
         "the cover stays as the resident proxy"
+    );
+}
+
+/// Item #164: the exit's restore of a window the Maximize entry parked is the
+/// unpark arm first — move it off the visible area at the landing size, then
+/// place it — so the resize happens where the user cannot see it.
+#[test]
+fn maximize_exit_moves_a_parked_neighbour_off_screen_before_resizing_it() {
+    let target = WindowId(5_400_801);
+    let neighbour = WindowId(5_400_802);
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let mut fixture =
+        super::support::fixture_for(&[target, neighbour], WindowLimits::unconstrained());
+    fixture.screen = screen;
+    let config = fixture.tree.config.clone();
+    let maximized = Rect::new(0.0, 25.0, 1000.0, 750.0);
+    let target_return = Rect::new(100.0, 100.0, 400.0, 300.0);
+    let neighbour_return = Rect::new(500.0, 400.0, 640.0, 480.0);
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(target, LayoutEffect::PlaceRealWindow(maximized));
+    memory.record_applied(
+        neighbour,
+        LayoutEffect::ParkedRealWindow {
+            offscreen_rect: crate::layout::calculate_offscreen_rect(
+                crate::Size::new(640.0, 480.0),
+                screen,
+                config.offscreen_corner,
+            ),
+        },
+    );
+    fixture.state.borrow_mut().intents.clear();
+
+    let placements = [
+        MaximizeExitPlacement {
+            window_id: target,
+            state: crate::WindowTileState::Normal {
+                frame: target_return,
+            },
+        },
+        MaximizeExitPlacement {
+            window_id: neighbour,
+            state: crate::WindowTileState::Normal {
+                frame: neighbour_return,
+            },
+        },
+    ];
+    crate::layout::apply_maximize_exit_placements(
+        target,
+        &placements,
+        screen,
+        &config,
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+    );
+
+    let state = fixture.state.borrow();
+    let legs: Vec<&crate::WriteIntent> = state
+        .intents
+        .iter()
+        .filter(|(window, _)| *window == neighbour)
+        .map(|(_, intent)| intent)
+        .collect();
+    assert_eq!(legs.len(), 2, "an unpark is two legs: park, then place");
+    assert!(
+        matches!(legs[0].kind, crate::WriteKind::Park { .. }),
+        "the first leg is the park that moves the window out"
+    );
+    assert_eq!(
+        legs[0].frame,
+        crate::layout::calculate_offscreen_rect(
+            neighbour_return.size,
+            screen,
+            config.offscreen_corner,
+        ),
+        "the park anchors at the landing size"
+    );
+    assert!(
+        !crate::frame_is_visible(legs[0].frame, &[screen]),
+        "the park rect is off screen, so the resize it precedes is invisible"
+    );
+    assert_eq!(legs[1].frame, neighbour_return);
+    assert_eq!(
+        legs[1].kind,
+        crate::WriteKind::Place {
+            transition: TransitionKind::Instant,
+            reach: crate::Reach::Visible,
+            clamping: false,
+            pid: None,
+            interactive: false,
+            axes: crate::WriteAxes::Full,
+        },
+        "the unpack landing stays Instant"
     );
 }

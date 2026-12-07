@@ -298,6 +298,46 @@ pub(super) fn apply_effect(
     result
 }
 
+/// [`apply_effect`] for a window this engine parked earlier (Item #164).
+///
+/// The unpark arm goes first: the real window is moved off the visible area
+/// (at the landing size's off-screen anchor) and only then placed back on
+/// screen. Writing the placement directly would issue its `size → position →
+/// size` protocol at the parked window's old origin, and macOS pulls a resized
+/// off-screen window back on screen — the visible shrink the owner reported
+/// before the stand-in appears. A refused park arm keeps the cover up, exactly
+/// like a refused placement.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_effect_from_park(
+    window_id: WindowId,
+    intent: WriteNote<'_>,
+    effect: LayoutEffect,
+    park_at: Rect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    report: &mut LayoutPassReport,
+) -> Result<(), WindowWriteError> {
+    prepare_effect(window_id, effect, standins);
+    let result = writer
+        .write(window_id, WriteIntent::park(park_at))
+        .inspect_err(|error| {
+            report_error(
+                diagnostics,
+                "window write refused",
+                window_id,
+                error.to_string(),
+                intent.title,
+                report,
+            );
+        })
+        .and_then(|()| write_effect(window_id, effect, intent, writer, diagnostics, report));
+    if result.is_ok() {
+        finish_effect(window_id, effect, standins);
+    }
+    result
+}
+
 /// The shared diff fields one leaf window contributes to every layout pass
 /// (ADR-0040's one-geometry-two-sinks form, generalized to the settled path):
 /// the from→to transition, whether the target effect differs from the

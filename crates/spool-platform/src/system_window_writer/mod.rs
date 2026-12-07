@@ -6,7 +6,7 @@ use spool_domain::{
 };
 
 use super::SystemDesktop;
-use frame_protocol::run_frame_protocol;
+use frame_protocol::FrameOrder;
 use locators::{element, element_for_pid, element_for_pid_anywhere, window_pid};
 
 mod frame_protocol;
@@ -24,10 +24,12 @@ impl SystemWindowWriter {
         element: &objc2_application_services::AXUIElement,
         frame: Rect,
         axes: WriteAxes,
+        order: FrameOrder,
     ) -> Result<(), WindowWriteError> {
-        run_frame_protocol(
+        frame_protocol::run_protocol(
             frame,
             axes,
+            order,
             |size| super::accessibility::set_size(element, "AXSize", size),
             |origin| super::accessibility::set_position(element, "AXPosition", origin),
         )
@@ -49,6 +51,7 @@ impl SystemWindowWriter {
         clamping: bool,
         allow_off_space: bool,
         axes: WriteAxes,
+        order: FrameOrder,
         suppress: bool,
     ) -> Result<(), WindowWriteError> {
         let pid = window_pid(window_id)?;
@@ -59,6 +62,7 @@ impl SystemWindowWriter {
             clamping,
             allow_off_space,
             axes,
+            order,
             suppress,
         )
     }
@@ -76,6 +80,7 @@ impl SystemWindowWriter {
         clamping: bool,
         allow_off_space: bool,
         axes: WriteAxes,
+        order: FrameOrder,
         suppress: bool,
     ) -> Result<(), WindowWriteError> {
         let element = element_for_pid_anywhere(pid, window_id, allow_off_space)?;
@@ -93,8 +98,9 @@ impl SystemWindowWriter {
         // already holding the suppression open frame after frame, so it pays
         // neither the toggle nor the per-frame readback (the timeline's own
         // end check judges its landing).
-        let result =
-            Self::write_and_verify(pid, window_id, &element, target, axes, suppress, suppress);
+        let result = Self::write_and_verify(
+            pid, window_id, &element, target, axes, order, suppress, suppress,
+        );
         Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
@@ -112,11 +118,12 @@ impl SystemWindowWriter {
         element: &objc2_application_services::AXUIElement,
         target: Rect,
         axes: WriteAxes,
+        order: FrameOrder,
         suppress: bool,
         verify: bool,
     ) -> Result<(), WindowWriteError> {
         let body = || {
-            Self::run_protocol(element, target, axes)?;
+            Self::run_protocol(element, target, axes, order)?;
             if verify {
                 Self::judge_landing(window_id, element, target, axes);
             }
@@ -146,7 +153,7 @@ impl SystemWindowWriter {
             target,
             axes,
             || super::accessibility::element_frame(element),
-            |deviating| Self::run_protocol(element, target, deviating),
+            |deviating| Self::run_protocol(element, target, deviating, FrameOrder::Placement),
         );
         if let Some((observed, attempts)) = outcome
             && let Some(reporter) = super::accessibility::enhanced_ui_report::installed()
@@ -169,7 +176,16 @@ impl SystemWindowWriter {
         // next frame it produces, and a readback here would double the per
         // sample cost. It still suppresses, because a tweening follow is
         // exactly the lag the owner reported.
-        let result = Self::write_and_verify(pid, window_id, &element, frame, axes, suppress, false);
+        let result = Self::write_and_verify(
+            pid,
+            window_id,
+            &element,
+            frame,
+            axes,
+            FrameOrder::Placement,
+            suppress,
+            false,
+        );
         Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
@@ -182,11 +198,14 @@ impl WindowWriting for SystemWindowWriter {
     /// compares the live frame against the recorded effect (ADR-0014 §4).
     ///
     /// The intent's fields route the write: on this platform a park is the
-    /// same system call as a place — they differ in what the caller records
-    /// afterwards. Every transition kind writes the same `size → position →
-    /// size` protocol; the protocol's size-before-and-after order is what
-    /// keeps a large position jump from being swallowed by the application's
-    /// relayout. What `TransitionKind` selects is the application's own
+    /// same system call as a place — they differ in the order the two axes
+    /// are written and in what the caller records afterwards. A placement
+    /// pays `size → position → size`, whose size-before-and-after order keeps
+    /// a large position jump from being swallowed by the application's
+    /// relayout. A park pays the reverse arm, `position → size`: it moves the
+    /// window off the visible area first and only resizes it there, so a
+    /// restore never shows the parked window shrink at its old origin
+    /// (Item #164). What `TransitionKind` selects is the application's own
     /// animation: an `Instant` leg suppresses `AXEnhancedUserInterface` for
     /// the duration of this write, while an `Animated` write is one frame of
     /// a timeline that holds that suppression open itself (Item #166,
@@ -199,9 +218,15 @@ impl WindowWriting for SystemWindowWriter {
             // A park's geometry is always one whole frame: parking never
             // narrows to a single axis. A park is one of the one-off legs, so
             // it suppresses the application's own animation for this write.
-            WriteKind::Park { .. } => {
-                self.place_frame(window_id, intent.frame, false, false, WriteAxes::Full, true)
-            }
+            WriteKind::Park { .. } => self.place_frame(
+                window_id,
+                intent.frame,
+                false,
+                false,
+                WriteAxes::Full,
+                FrameOrder::Park,
+                true,
+            ),
             WriteKind::Place {
                 transition,
                 reach,
@@ -226,6 +251,7 @@ impl WindowWriting for SystemWindowWriter {
                         clamping,
                         allow_off_space,
                         axes,
+                        FrameOrder::Placement,
                         suppress,
                     ),
                     None => self.place_frame(
@@ -234,6 +260,7 @@ impl WindowWriting for SystemWindowWriter {
                         clamping,
                         allow_off_space,
                         axes,
+                        FrameOrder::Placement,
                         suppress,
                     ),
                 }

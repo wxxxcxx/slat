@@ -16,6 +16,10 @@ pub(super) struct DesktopState {
     pub(super) windows: HashMap<WindowId, LiveWindow>,
     pub(super) limits: HashMap<WindowId, WindowLimits>,
     pub(super) writes: Vec<(WindowId, Rect)>,
+    /// Every layout intent in issue order, kind and axes included, so a test
+    /// can assert a window's write *sequence* (Item #164's unpack arm) rather
+    /// than only the frames it landed on.
+    pub(super) intents: Vec<(WindowId, WriteIntent)>,
     pub(super) animated_writes: Vec<(WindowId, Rect)>,
     /// The axes each animated write asked for, in order, so a test can
     /// tell a position-only leg from a size-only or whole-frame one.
@@ -116,6 +120,7 @@ impl WindowWriting for FakeWriter {
     /// Only the instant, visible-path branch honors the rejection fakes.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         let mut state = self.0.borrow_mut();
+        state.intents.push((window_id, intent));
         match intent.kind {
             WriteKind::Place {
                 reach: Reach::OffSpace,
