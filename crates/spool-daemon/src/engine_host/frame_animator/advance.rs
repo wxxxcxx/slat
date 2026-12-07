@@ -32,7 +32,7 @@ where
             self.settle_frame_animations_for_gesture("a gesture owns the frames");
             return;
         }
-        let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+        let spec = self.frame_animation_spec;
         if !self.frame_animator.frame_due(&spec, now) {
             return;
         }

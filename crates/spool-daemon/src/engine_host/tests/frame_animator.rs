@@ -95,9 +95,10 @@ pub(super) fn axes_to(world: &Rc<RefCell<TestWorld>>, window_id: WindowId) -> Ve
         .collect()
 }
 
-/// One 220 ms timeline: many frames, each one moving toward the target, and a
-/// final frame that equals the target exactly. The pass itself writes nothing
-/// for the window (the frames are the engine loop's job).
+/// One configured timeline (`frame_config`: 300 ms): many frames, each one
+/// moving toward the target, and a final frame that equals the target exactly.
+/// The pass itself writes nothing for the window (the frames are the engine
+/// loop's job).
 #[test]
 fn a_layout_transition_writes_frames_and_lands_on_the_target() {
     let (mut host, world) = animated_host();
@@ -128,7 +129,8 @@ fn a_layout_transition_writes_frames_and_lands_on_the_target() {
     let mut previous = from;
     // The landing write gets one extra frame before the end check reads it
     // back, so the timeline ends on the tick after the duration.
-    for step in 0..=26 {
+    let duration_ms = host.frame_animation_spec.duration.as_millis() as u64;
+    for step in 0..=duration_ms / 10 + 6 {
         host.advance_frame_animations(now + Duration::from_millis(step * 10));
         if let Some(frame) = world.borrow().frames.get(&id).copied() {
             if step > 0 {
@@ -151,7 +153,7 @@ fn a_layout_transition_writes_frames_and_lands_on_the_target() {
     );
     assert!(
         writes_to(&world, id) > 2,
-        "a 220 ms transition writes more than one frame"
+        "the configured transition writes more than one frame"
     );
 }
 
@@ -175,7 +177,8 @@ fn an_axis_that_does_not_change_is_never_written() {
         &BTreeSet::new(),
         now,
     );
-    for step in 0..=22 {
+    let duration_ms = host.frame_animation_spec.duration.as_millis() as u64;
+    for step in 0..=duration_ms / 10 + 6 {
         host.advance_frame_animations(now + Duration::from_millis(step * 10));
     }
     assert!(
@@ -445,18 +448,83 @@ fn an_animated_pass_defers_the_write_to_the_timeline() {
     );
 }
 
-/// The timeline the engine runs is the domain's 220 ms spec; the engine loop's
-/// own rate is its frame-rate ceiling.
+/// The timeline the engine runs is the spec its configuration resolves to; the
+/// engine loop's own rate is its frame-rate ceiling.
 #[test]
 fn the_engine_runs_the_domain_frame_spec() {
-    let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
-    assert_eq!(spec.duration, Duration::from_millis(220));
     let (host, _) = animated_host();
+    let spec = host.frame_animation_spec;
+    assert_eq!(
+        spec,
+        FrameAnimationSpec::from_layout_config(&frame_config())
+            .expect("the frame-actor config keeps animation on")
+    );
+    assert_eq!(
+        spec.duration,
+        Duration::from_millis(u64::from(frame_config().layout_transition_duration_ms))
+    );
     assert_eq!(
         host.spaces.config().loop_hz,
         60,
         "the loop rate caps the frame rate"
     );
+}
+
+/// `layoutTransitionDurationMs = 0` is the same "no animation" answer as
+/// `layoutTransitionAnimation = false`: the engine resolves no spec, and even
+/// an `Animated` transition lands in one write instead of interpolating.
+#[test]
+fn a_zero_duration_resolves_to_no_frame_timeline() {
+    let config = LayoutConfig {
+        layout_transition_duration_ms: 0,
+        ..frame_config()
+    };
+    assert!(
+        FrameAnimationSpec::from_layout_config(&config).is_none(),
+        "a zero duration disables animation"
+    );
+    let (mut host, world, _) = host_with_state_and_config(
+        config,
+        Box::new(TestStandIns::default()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    assert_eq!(
+        host.frame_animation_spec,
+        FrameAnimationSpec::DISABLED,
+        "the engine holds the disabled (zero-duration) timeline"
+    );
+
+    let id = WindowId(1);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let to = rect(400.0, 300.0, 600.0, 450.0);
+    let now = Instant::now();
+    let space = host.spaces.current_space();
+    world.borrow_mut().frames.insert(id, from);
+    world.borrow_mut().write_axes.clear();
+    host.register_frame_animations(
+        &animated_report(id, from, to),
+        space,
+        false,
+        &BTreeSet::new(),
+        now,
+    );
+    // The landing write happens on the first due frame; the end check reads it
+    // back on the next one, exactly like a configured timeline.
+    host.advance_frame_animations(now + Duration::from_millis(50));
+    host.advance_frame_animations(now + Duration::from_millis(70));
+    assert!(
+        !host.frame_animator.owns(id),
+        "a disabled timeline ends after its one landing write"
+    );
+    assert_eq!(
+        world.borrow().write_axes.len(),
+        1,
+        "the target lands in one write, not a per-frame interpolation"
+    );
+    assert_eq!(world.borrow().frames.get(&id).copied(), Some(to));
 }
 
 /// A window that leaves management (vanish / minimize / hide / terminate /

@@ -12,8 +12,8 @@ use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, La
 use super::transitions::{FrameTransition, TransitionKind};
 use crate::WindowLimits;
 use crate::{
-    DiagnosticsReporting, LayoutConfig, Rect, StandInPresenter, WindowId, WindowReading,
-    WindowWriting,
+    DiagnosticsReporting, FrameAnimationSpec, LayoutConfig, Rect, StandInPresenter, WindowId,
+    WindowReading, WindowWriting,
 };
 use std::collections::BTreeMap;
 
@@ -69,9 +69,11 @@ fn maximize_transition(
     screen_bounds: Rect,
     on_screen_leg: bool,
 ) -> FrameTransition {
-    let animation_enabled = config.window_frame_animation
-        && config.layout_transition_animation
-        && config.layout_transition_duration_ms > 0;
+    // The one config interpreter (see `FrameAnimationSpec::from_layout_config`):
+    // Maximize asks the same question the engine's presentation choice asks,
+    // so "animation off" cannot mean two different things.
+    let animation_enabled =
+        config.window_frame_animation && FrameAnimationSpec::from_layout_config(config).is_some();
     // A remembered leg is not proof the window is still there: the user may
     // have moved it since the last pass. The live frame Layout Memory recorded
     // is the newer fact, so it must be on screen too.

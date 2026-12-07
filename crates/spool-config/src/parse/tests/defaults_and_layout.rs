@@ -54,7 +54,7 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
     assert_eq!(config.space_stretch_duration_ms, 250);
     assert_eq!(config.key_bindings.len(), 50);
     assert!(config.layout_transition_animation);
-    assert_eq!(config.layout_transition_duration_ms, 500);
+    assert_eq!(config.layout_transition_duration_ms, 700);
     let chords = config
         .key_bindings
         .iter()

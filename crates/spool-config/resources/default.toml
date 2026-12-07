@@ -66,14 +66,14 @@ ratioStep = 0.05
 # restore and proxy reveal always stay instant.
 windowFrameAnimation = true
 
-# Layout transitions (ADR-0044): the total switch for both animation paths.
-# `false` means direct writes lose their animation intent and parked windows
-# land without a flight. When on, a parked window flies its stand-in with one
-# AppKit animation paced by layoutTransitionDurationMs milliseconds
-# (0..1000); 0 turns transitions off and every layout change falls back to
-# instant writes.
+# Layout transitions (ADR-0044, ADR-0046): the total switch for both animation
+# paths. `false` means direct writes lose their animation intent and parked
+# windows land without a flight. When on, one engine-driven timeline moves the
+# window (and its stand-in) over layoutTransitionDurationMs milliseconds
+# (0..1000): swap, rearrange, maximize and Monocle handoff all take that long.
+# 0 is equivalent to `false` — every layout change lands instantly.
 layoutTransitionAnimation = true
-layoutTransitionDurationMs = 500
+layoutTransitionDurationMs = 700
 
 # Space Switch transition. `system` plays macOS's own transition; `stretch`
 # plays a controllable swipe of spaceStretchDurationMs milliseconds (0..1000);

@@ -9,14 +9,11 @@
 //! `Instant` in, this module only answers "which frame, at which rate, with
 //! how many writes".
 
-use crate::{ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE, WriteAxes};
+use crate::{
+    LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LayoutConfig, ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE,
+    WriteAxes,
+};
 use std::time::Duration;
-
-/// The engine-driven layout transition lasts this long. Fixed: the three
-/// existing config keys keep their own meanings (ADR-0046 §2 / ticket 02
-/// brief — `layoutTransitionDurationMs` stays the AppKit stand-in flight
-/// duration), and a per-frame duration is not a new config key.
-pub const FRAME_ANIMATION_DURATION: Duration = Duration::from_millis(220);
 
 /// Slowest allowed frame rate: 30 Hz is the floor where motion still reads as
 /// motion; below it a transition looks like a slideshow.
@@ -63,14 +60,43 @@ pub struct FrameAnimationSpec {
 }
 
 impl FrameAnimationSpec {
-    /// The layout-transition spec the engine uses today (ADR-0046).
-    pub const LAYOUT_TRANSITION: Self = Self {
-        duration: FRAME_ANIMATION_DURATION,
-        min_hz: FRAME_ANIMATION_MIN_HZ,
-        max_hz: FRAME_ANIMATION_MAX_HZ,
-        max_writes_per_frame: FRAME_ANIMATION_MAX_WRITES_PER_FRAME,
-        verify_attempts: FRAME_ANIMATION_VERIFY_ATTEMPTS,
-    };
+    /// The default timeline parameters with `duration` substituted. The only
+    /// config-driven number is the duration (ADR-0046 §2); easing, the rate
+    /// ladder, the write budget and the bounded end check stay presentation
+    /// constants.
+    pub const fn layout_transition(duration: Duration) -> Self {
+        Self {
+            duration,
+            min_hz: FRAME_ANIMATION_MIN_HZ,
+            max_hz: FRAME_ANIMATION_MAX_HZ,
+            max_writes_per_frame: FRAME_ANIMATION_MAX_WRITES_PER_FRAME,
+            verify_attempts: FRAME_ANIMATION_VERIFY_ATTEMPTS,
+        }
+    }
+
+    /// The spec the built-in configuration selects: the default duration.
+    pub const LAYOUT_TRANSITION: Self = Self::layout_transition(Duration::from_millis(
+        LAYOUT_TRANSITION_DURATION_DEFAULT_MS as u64,
+    ));
+
+    /// The timeline a disabled configuration resolves to: zero duration, which
+    /// [`Self::progress`] and [`Self::finished`] already treat as complete.
+    pub const DISABLED: Self = Self::layout_transition(Duration::ZERO);
+
+    /// The layout-transition spec `config` selects, `None` when layout
+    /// animation is off (`layoutTransitionAnimation = false`, or a zero
+    /// `layoutTransitionDurationMs` — the two are equivalent). This is the
+    /// single place a configuration becomes a timeline: the daemon's
+    /// presentation choice and its per-frame driver both read it, so they
+    /// cannot disagree about whether animation exists.
+    pub fn from_layout_config(config: &LayoutConfig) -> Option<Self> {
+        if !config.layout_transition_animation || config.layout_transition_duration_ms == 0 {
+            return None;
+        }
+        Some(Self::layout_transition(Duration::from_millis(u64::from(
+            config.layout_transition_duration_ms,
+        ))))
+    }
 
     /// The eased progress of `elapsed` through the timeline, clamped to
     /// `0.0..=1.0`. An animation whose duration is zero is already finished.

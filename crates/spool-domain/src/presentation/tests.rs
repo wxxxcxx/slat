@@ -247,27 +247,72 @@ fn slot_drag_handle_grip_constants_match_the_top_center_table() {
 // ---- Frame Animation (ADR-0046) -------------------------------------------
 
 use super::{
-    FRAME_ANIMATION_DURATION, FrameAnimationSpec, ease_out_cubic, frame_hz_after,
-    frame_rate_ceiling_hz, frame_write_axes, frame_write_budget, frame_write_operations,
-    interpolate_frame, landing_write_axes,
+    FrameAnimationSpec, ease_out_cubic, frame_hz_after, frame_rate_ceiling_hz, frame_write_axes,
+    frame_write_budget, frame_write_operations, interpolate_frame, landing_write_axes,
 };
-use crate::{Rect, WriteAxes};
+use crate::{
+    LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig, Rect,
+    WriteAxes,
+};
 use std::time::Duration;
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-/// The default spec is the ticket's 220 ms timeline inside 30–120 Hz.
+/// The default spec is the configured 700 ms timeline inside 30–120 Hz.
 #[test]
 fn the_default_spec_is_the_documented_timeline() {
     let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
-    assert_eq!(spec.duration, FRAME_ANIMATION_DURATION);
-    assert_eq!(spec.duration, Duration::from_millis(220));
+    assert_eq!(spec.duration, Duration::from_millis(700));
+    assert_eq!(
+        spec,
+        FrameAnimationSpec::from_layout_config(&LayoutConfig::default())
+            .unwrap_or(FrameAnimationSpec::DISABLED)
+    );
     assert_eq!(spec.min_hz, 30);
     assert_eq!(spec.max_hz, 120);
     assert_eq!(spec.max_writes_per_frame, 2);
     assert_eq!(spec.verify_attempts, 2);
+}
+
+/// The configured duration is the timeline's duration; a zero duration and a
+/// disabled switch resolve to the same "no animation" answer.
+#[test]
+fn the_spec_duration_comes_from_the_layout_config() {
+    let configured = LayoutConfig {
+        layout_transition_duration_ms: 350,
+        ..LayoutConfig::default()
+    };
+    let spec = FrameAnimationSpec::from_layout_config(&configured)
+        .expect("an enabled transition resolves to a spec");
+    assert_eq!(spec.duration, Duration::from_millis(350));
+    assert_eq!(spec.min_hz, FrameAnimationSpec::LAYOUT_TRANSITION.min_hz);
+
+    let zero_duration = LayoutConfig {
+        layout_transition_duration_ms: 0,
+        ..LayoutConfig::default()
+    };
+    assert!(FrameAnimationSpec::from_layout_config(&zero_duration).is_none());
+
+    let switched_off = LayoutConfig {
+        layout_transition_animation: false,
+        // Even a non-zero duration animates nothing when the switch is off.
+        layout_transition_duration_ms: LAYOUT_TRANSITION_DURATION_DEFAULT_MS,
+        ..LayoutConfig::default()
+    };
+    assert!(FrameAnimationSpec::from_layout_config(&switched_off).is_none());
+
+    let maximum = LayoutConfig {
+        layout_transition_duration_ms: LAYOUT_TRANSITION_DURATION_MAX_MS,
+        ..LayoutConfig::default()
+    };
+    assert_eq!(
+        FrameAnimationSpec::from_layout_config(&maximum).map(|spec| spec.duration),
+        Some(Duration::from_millis(u64::from(
+            LAYOUT_TRANSITION_DURATION_MAX_MS
+        )))
+    );
 }
 
 /// Interpolation starts at the source frame, ends exactly at the target, and
