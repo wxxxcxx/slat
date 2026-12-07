@@ -1,12 +1,12 @@
 //! Restoring a Maximize target that entered its mode behind a stand-in or
 //! parked offscreen.
 
-use super::support::fixture;
+use super::support::{Fixture, fixture};
 use crate::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
     TransitionKind, apply_maximize_layout, maximize_target_rect,
 };
-use crate::{Rect, WindowId, WindowLimits};
+use crate::{Rect, StandInContent, StandInPresenter, WindowId, WindowLimits};
 use std::collections::BTreeMap;
 
 #[test]
@@ -602,6 +602,161 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
         "the placement is recorded for the endpoint landing"
     );
     assert!(!memory.parks_real_window(id));
+}
+
+/// The shared Item #170 fixture: the animated screen, the Maximize frame, and
+/// the cover the Monocle entry left on screen (its own registration forgotten
+/// so the exit's capture is what the test sees).
+fn exit_capture_fixture(id: WindowId) -> (Fixture, Rect) {
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    fixture.screen = screen;
+    fixture.tree = crate::ContainerTree::new(crate::LayoutConfig {
+        layout_transition_animation: true,
+        layout_transition_duration_ms: 300,
+        ..crate::LayoutConfig::default()
+    });
+    let maximized = crate::layout::maximize::maximize_target_rect(
+        screen,
+        fixture.tree.config.space_padding.largest_inset(),
+    );
+    fixture
+        .standins
+        .present(id, maximized, StandInContent::Snapshot(None));
+    fixture.standins.snapshot_registrations.borrow_mut().clear();
+    (fixture, maximized)
+}
+
+fn exit_placements_report(
+    fixture: &mut Fixture,
+    memory: &mut LayoutMemory,
+    state: crate::WindowTileState,
+) -> crate::layout::LayoutPassReport {
+    let id = crate::WindowId(5_400_743);
+    let placements = [crate::layout::MaximizeExitPlacement {
+        window_id: id,
+        state,
+    }];
+    let config = fixture.tree.config.clone();
+    crate::layout::apply_maximize_exit_placements(
+        id,
+        &placements,
+        fixture.screen,
+        &config,
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        memory,
+    )
+}
+
+/// Item #170 (H1): a fitting restore has no capture target of its own, so a
+/// cover the Monocle entry left on screen must still register one — otherwise
+/// it keeps showing the stale cached frame or blank glass for the whole flight.
+#[test]
+fn maximize_exit_registers_a_capture_for_a_cover_it_inherits() {
+    let id = WindowId(5_400_743);
+    let (mut fixture, maximized) = exit_capture_fixture(id);
+    let offscreen_rect = crate::layout::calculate_offscreen_rect(
+        maximized.size,
+        fixture.screen,
+        crate::OffscreenCorner::BottomRight,
+    );
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(
+        id,
+        LayoutEffect::SnapshotProxy {
+            proxy_rect: maximized,
+            offscreen_rect,
+            target_aspect_ratio: 4.0 / 3.0,
+            best_capture_size: maximized.size,
+        },
+    );
+    let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
+    let report = exit_placements_report(
+        &mut fixture,
+        &mut memory,
+        crate::WindowTileState::Normal {
+            frame: target_return,
+        },
+    );
+
+    assert_eq!(
+        report.standin_cover_flights.as_slice(),
+        [crate::StandInCoverFlight {
+            window_id: id,
+            from: maximized,
+            to: target_return,
+            lands_real_window: true,
+        }],
+        "the inherited cover carries the restore"
+    );
+    let face_target = crate::SnapshotTarget {
+        target_aspect_ratio: maximized.size.width / maximized.size.height,
+        best_capture_size: maximized.size,
+    };
+    assert_eq!(
+        fixture.standins.snapshot_registrations.borrow().as_slice(),
+        &[(id, face_target)],
+        "the cover is registered for one capture at its live face"
+    );
+}
+
+/// Item #170 (H1): a proxy exit whose cover is already on screen registers a
+/// fresh capture at the proxy's planned geometry without re-presenting it.
+#[test]
+fn maximize_exit_registers_a_capture_for_a_proxy_cover_already_on_screen() {
+    let id = WindowId(5_400_743);
+    let (mut fixture, maximized) = exit_capture_fixture(id);
+    let proxy_rect = Rect::new(100.0, 100.0, 640.0, 480.0);
+    let offscreen_rect = crate::layout::calculate_offscreen_rect(
+        proxy_rect.size,
+        fixture.screen,
+        crate::OffscreenCorner::BottomRight,
+    );
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(id, LayoutEffect::PlaceRealWindow(maximized));
+    let report = exit_placements_report(
+        &mut fixture,
+        &mut memory,
+        crate::WindowTileState::SnapshotProxy {
+            proxy_rect,
+            offscreen_rect,
+            target_aspect_ratio: 4.0 / 3.0,
+            best_capture_size: proxy_rect.size,
+        },
+    );
+
+    assert_eq!(
+        report.standin_cover_flights.as_slice(),
+        [crate::StandInCoverFlight {
+            window_id: id,
+            from: maximized,
+            to: proxy_rect,
+            lands_real_window: false,
+        }],
+        "the resident cover flies to the proxy rect and stays"
+    );
+    let proxy_target = crate::SnapshotTarget {
+        target_aspect_ratio: 4.0 / 3.0,
+        best_capture_size: proxy_rect.size,
+    };
+    assert_eq!(
+        fixture.standins.snapshot_registrations.borrow().as_slice(),
+        &[(id, proxy_target)],
+        "the resident cover is re-registered at the proxy's geometry"
+    );
+    assert_eq!(
+        fixture
+            .standins
+            .presentations
+            .borrow()
+            .iter()
+            .filter(|(stand_in, _, _)| *stand_in == id)
+            .count(),
+        1,
+        "the cover stays where it is instead of being presented again"
+    );
 }
 
 /// Item #167 (exit) rule 1: a real window whose restored frame fits flies

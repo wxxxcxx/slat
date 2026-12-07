@@ -197,6 +197,12 @@ pub(super) struct RecordingStandIns {
     /// Windows whose real frame was raised over its stand-in without the cover
     /// being dismissed yet (the Maximize entry's restore leg).
     pub(super) reveals: RefCell<Vec<WindowId>>,
+    /// The face each shown stand-in window currently occupies. It is the
+    /// platform truth `exit_cover_flight` reads (Item #170 H1).
+    pub(super) shown: RefCell<HashMap<WindowId, Rect>>,
+    /// Every capture registration, in order, so a test can assert which
+    /// geometry the exit's cover asks the worker for (Item #170 H1).
+    pub(super) snapshot_registrations: RefCell<Vec<(WindowId, SnapshotTarget)>>,
 }
 
 impl RecordingStandIns {
@@ -217,6 +223,7 @@ impl RecordingStandIns {
 impl StandInPresenter for RecordingStandIns {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
         self.note(format!("standin:present:{}", stand_in.0));
+        self.shown.borrow_mut().insert(stand_in, rect);
         self.presentations
             .borrow_mut()
             .push((stand_in, rect, content));
@@ -224,7 +231,12 @@ impl StandInPresenter for RecordingStandIns {
 
     fn dismiss(&mut self, stand_in: StandIn) {
         self.note(format!("standin:dismiss:{}", stand_in.0));
+        self.shown.borrow_mut().remove(&stand_in);
         self.dismissals.borrow_mut().push(stand_in);
+    }
+
+    fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<Rect> {
+        self.shown.borrow().get(&stand_in).copied()
     }
 
     fn reveal_real(&mut self, stand_in: StandIn) {
@@ -233,7 +245,9 @@ impl StandInPresenter for RecordingStandIns {
     }
 
     fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
-        let _ = target;
+        self.snapshot_registrations
+            .borrow_mut()
+            .push((stand_in, target));
         self.note(format!("standin:snapshot:{}", stand_in.0));
     }
 }

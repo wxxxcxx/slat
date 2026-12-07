@@ -26,16 +26,27 @@ impl EngineStandIns for ManagedStandIns {
     fn drain_events(&mut self) {
         for event in self.snapshots.drain_events() {
             let window_id = event.window_id();
-            let Some((generation, _)) = self.snapshot_targets.get(&window_id) else {
+            let generation = event.generation();
+            let Some((tracked_generation, _)) = self.snapshot_targets.get(&window_id) else {
                 continue;
             };
-            if *generation != event.generation() {
-                continue;
-            }
-            if !self.visible_windows.contains(&window_id) {
+            if *tracked_generation != generation {
                 continue;
             }
             if let SnapshotWorkerEvent::ResizeRequest { frame, .. } = event {
+                if !self.visible_windows.contains(&window_id) {
+                    // Item #170 H2: the request still gets an answer. The
+                    // worker pins `resize_requested` until it hears back, so a
+                    // silently dropped request stops every later capture and
+                    // the stand-in keeps its stale or missing content until a
+                    // rebuild replaces the worker.
+                    self.snapshots.resize_completed(
+                        window_id,
+                        generation,
+                        ResizeCompletion::Deferred,
+                    );
+                    continue;
+                }
                 if self
                     .transition_resize_parking_suppressed
                     .contains(&window_id)
@@ -60,7 +71,7 @@ impl EngineStandIns for ManagedStandIns {
                     ));
                     self.snapshots.resize_completed(
                         window_id,
-                        *generation,
+                        generation,
                         ResizeCompletion::Deferred,
                     );
                     continue;
@@ -81,7 +92,7 @@ impl EngineStandIns for ManagedStandIns {
                     }
                 };
                 self.snapshots
-                    .resize_completed(window_id, *generation, completion);
+                    .resize_completed(window_id, generation, completion);
                 continue;
             }
             let Some(rect) = self.presented_rects.get(&window_id).copied() else {

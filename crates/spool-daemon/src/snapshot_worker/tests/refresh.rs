@@ -273,3 +273,48 @@ fn finish_resize_captures_immediately_without_post_write_readback() {
     assert!(matches!(event, Some(SnapshotWorkerEvent::Ready { .. })));
     assert_eq!(*capture.captures.borrow(), 1);
 }
+
+/// Item #170 (H2): the engine's answer is what releases the worker. A
+/// `Deferred` completion clears `resize_requested`, so the next refresh
+/// captures instead of staying parked on a request it never hears back from.
+#[test]
+fn a_deferred_completion_releases_the_worker_from_its_resize_request() {
+    let desktop = Desktop {
+        live: live(Rect::new(1919.0, 1079.0, 800.0, 400.0)),
+    };
+    let capture = Shot {
+        outcome: Ok(screenshot()),
+        captures: RefCell::new(0),
+    };
+    let diagnostics = Diagnostics::default();
+    let mut target = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(100.0, 100.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+
+    assert!(matches!(
+        refresh_target(&mut target, &desktop, &capture, &diagnostics),
+        Some(SnapshotWorkerEvent::ResizeRequest { .. })
+    ));
+    assert!(
+        refresh_target(&mut target, &desktop, &capture, &diagnostics).is_none(),
+        "until the engine answers, the worker must not capture"
+    );
+
+    let event = finish_resize(
+        &mut target,
+        ResizeCompletion::Deferred,
+        &capture,
+        &diagnostics,
+    );
+
+    assert!(!target.resize_requested, "the answer releases the request");
+    assert_eq!(
+        *capture.captures.borrow(),
+        1,
+        "the released worker captures instead of starving the stand-in"
+    );
+    assert!(matches!(event, Some(SnapshotWorkerEvent::Ready { .. })));
+}

@@ -1,0 +1,48 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "4dd5494e",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "BLOCKED",
+    "input-monitoring": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "The Monocle exit registers one capture for the cover it flies, even when the restored placement is a fitting real window with no capture target of its own.",
+      "status": "PASS",
+      "detail": "layout::tests::maximize_restore::maximize_exit_registers_a_capture_for_a_cover_it_inherits covers the fitting restore (target derived from the cover's live face); maximize_exit_registers_a_capture_for_a_proxy_cover_already_on_screen covers the proxy restore (planned target, no re-present). Without the fix both registrations are empty (verified red)."
+    },
+    {
+      "check": "A ResizeRequest from a window the visible set no longer holds receives a ResizeCompletion instead of being silently dropped.",
+      "status": "PASS",
+      "detail": "standin_host::tests::resize::a_resize_request_from_an_invisible_window_is_deferred_instead_of_dropped asserts a Deferred completion with no frame write, then a Completed completion once the window is visible again; without the fix the completion list stays empty (verified red)."
+    },
+    {
+      "check": "A Deferred completion releases the worker from resize_requested so the next refresh captures.",
+      "status": "PASS",
+      "detail": "snapshot_worker::tests::refresh::a_deferred_completion_releases_the_worker_from_its_resize_request asserts resize_requested is false after Deferred and that the capture happens instead of being starved."
+    }
+  ],
+  "remaining_boundaries": [
+    "The visible outcome (Monocle in then out leaves every stand-in showing current content, never stale or blank) was not executed on a real desktop: accessibility and input-monitoring are BLOCKED in this environment, and this dispatch forbade real-machine triggering. It is registered as 待人工验收.",
+    "H3 (capture timing inside the Item #164 two-leg restore) and H4 (ScreenCaptureKit 10s SCShareableContent cache) were deliberately left out of this ticket; if the owner's real-machine replay still shows ratio distortion, they need their own ticket.",
+    "H2 reachability is not proven from the live wrapper state machine: every path that removes a window from visible_windows also unregisters its worker, so the answer is a safety net against a ResizeRequest the gate would otherwise drop, not a demonstrated production hang. The deterministic test constructs the gated state through the wrapper's test helper.",
+    "The fitting-restore capture makes the worker issue one ResizeRequest that parks the real window at the cover's face geometry; the real window sits offscreen behind the cover in that shape, so the write is invisible, but no deterministic test runs the real worker loop on the exit path to prove it."
+  ]
+}

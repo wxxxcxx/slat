@@ -339,3 +339,72 @@ fn a_deferred_resize_never_wakes_a_dismissed_standin() {
         "the stale generation is discarded instead of completing after the dismiss"
     );
 }
+
+/// Item #170 (H2): a request from a window the visible set no longer holds
+/// still gets a completion. The worker pins `resize_requested` until it
+/// hears back, so a silently dropped request would stop every later capture
+/// and the stand-in would keep its stale or missing content.
+#[test]
+fn a_resize_request_from_an_invisible_window_is_deferred_instead_of_dropped() {
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let writer = RecordingWriter::default();
+    let writes = writer.writes.clone();
+    let mut managed = managed(
+        Box::new(Presenter::default()),
+        Box::new(runtime.clone()),
+        Box::new(writer),
+    );
+    let window_id = WindowId(60);
+    managed.register_snapshot(
+        window_id,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let generation = managed.generation_for(window_id).unwrap();
+    // The visibility sync rewrote the set without this window while its
+    // worker kept asking for the resize.
+    managed.forget_visible_window_for_test(window_id);
+    let frame = Rect::new(1919.0, 1079.0, 800.0, 400.0);
+    let request = SnapshotWorkerEvent::ResizeRequest {
+        window_id,
+        generation,
+        frame,
+    };
+    runtime.borrow().events.borrow_mut().push(request.clone());
+    managed.drain_events();
+
+    assert!(
+        writes.borrow().is_empty(),
+        "an invisible window's frame is not parked"
+    );
+    assert_eq!(
+        runtime.borrow().resize_results.borrow().as_slice(),
+        &[(window_id, generation, ResizeCompletion::Deferred)],
+        "the request is answered, so the worker can ask again"
+    );
+
+    // The window is visible again: the same generation's next request is
+    // honoured, which is what a permanently stuck worker could never reach.
+    managed.present(
+        window_id,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(None),
+    );
+    runtime.borrow().events.borrow_mut().push(request);
+    managed.drain_events();
+
+    assert_eq!(
+        writes.borrow().as_slice(),
+        &[(std::thread::current().id(), window_id, frame)],
+        "the resumed worker's request is written once it is visible again"
+    );
+    assert_eq!(
+        runtime.borrow().resize_results.borrow().as_slice(),
+        &[
+            (window_id, generation, ResizeCompletion::Deferred),
+            (window_id, generation, ResizeCompletion::Completed),
+        ]
+    );
+}
