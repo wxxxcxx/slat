@@ -125,3 +125,19 @@ item #165（owner：窗口动画时间调长到 700 毫秒）。此前逐帧时�
 4. 本 Amendment 取代 §2「时长是呈现常量、不新增配置键」里关于**时长**的那一句：时长本就属于既有配置键，只是此前没有接上。
 
 一致性：GLOSSARY「Frame Animation」补一句「时长来自 `layoutTransitionDurationMs`，默认 700，0 = 不动画」。
+
+## Amendment（2026-12-07：EUI 抑制按时间线粒度，成功判据是回读）
+
+item #166 真机（owner：交换两个窗口、进入 Monocle 时出现「EUI 效果」，应用自行补间，写入的位置与尺寸不到位）。根因是 #152 票 01 删掉了 `with_enhanced_ui_disabled`：当时测到 `AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface", kCFBooleanFalse)` 返回 `-25208`（`kAXErrorNotImplemented`），就把「调法不通」当成了「机制不可用」，于是整套抑制被移除。诊断事实包 `/tmp/facts-166-eui.md` 证明这个判读是错的：**该属性的写在 macOS 27 上无论落成与否都返回 `-25208`，而属性确实落成**。
+
+裁决：
+
+1. **EUI 在 macOS 27 可以关闭，判定只依据回读。** 写 `false` 后立刻回读 `AXEnhancedUserInterface`：读到 `false` 视为「已关」，读到 `true` 视为「关不掉」。返回码一律不参与判定。每个应用的能力（可抑制 / 不可抑制）只学习一次，不可抑制者只诊断一次、此后不再尝试。
+2. **抑制粒度是时间线，不是每一次写。** 引擎自己插值逐帧写入，因此该属性必须在**整条时间线期间**保持关闭：时间线启动时关一次，在完成 / 被打断 / 被降级 / 进程退出时恢复一次；中间的每一帧不再触碰该属性（60 Hz 逐帧切 GUI 开关会让 Accessibility 往返翻倍，还可能让应用在两次写之间重启补间）。
+3. **`Instant` 腿用一次性包裹**：park、unpack landing、Monocle 抬升这类没有时间线的写，在**当趟**"写前关、写完恢复"，错误路径也恢复。时间线开启期间的一次性写不产生额外 Accessibility 调用（共用同一份每应用状态）。
+4. **落地核对与抑制独立**：一次性写完成后回读窗口实际 frame，只在语义上应改的轴上判定偏离，在有界次数（2 次）内补写；仍未到位则每窗口诊断一次并交回既有 settle 路径。逐帧 `Animated` 写不做逐帧回读，其落点由时间线既有的结束核对负责。
+5. **禁止再出现「学习探针把 EUI 永久留在 false」**：探针要么不写、要么写完立刻恢复；旧实现按返回码判失败且不回滚，是把 UI 动画能力从应用手里拿走而不自知。
+
+实测（6 ms 采样 `CGWindowBounds`，统计不同中间帧数）：EUI=true 时 Chrome 12/11、magpie 13/12、Ghostty 6/11、Orca 12/12 帧（0.07–0.18 s）；EUI=false 时全部 **3 帧**（一步到位），`AXSize` 轴同样受控。
+
+一致性：GLOSSARY 无相关词条需改；ADR-0044 §1 的「park 腿瞬时」在**引擎写入层面**仍成立，但「应用不会补间它」必须靠本节的时间线级 EUI 抑制才真正实现。
