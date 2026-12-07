@@ -1,123 +1,334 @@
-use super::support::RecordedSink;
-use crate::accessibility::element::check_enhanced_ui;
+use crate::accessibility::enhanced_ui_guard::{
+    Capability, EnhancedUiIo, Hold, begin_timeline_with, end_timeline_with, restore, suppress,
+    with_write_suppression_with,
+};
 use crate::accessibility::enhanced_ui_report::{
     ENHANCED_UI_RESTORE_FAILED_MESSAGE, ENHANCED_UI_UNWRITABLE_MESSAGE, EnhancedUiReporter,
 };
-use spool_domain::{DiagnosticLevel, ProcessId, WindowWriteError};
+use crate::accessibility::tests::support::RecordedSink;
+use spool_domain::{ProcessId, WindowId, WindowWriteError};
 use std::cell::RefCell;
 
-/// A scripted application element: what the attribute reads and which writes
-/// it refuses. `-25208 kAXErrorNotImplemented` is what every probed
-/// application returns for this attribute on macOS 27.
+/// A scripted application: the value it serves, which writes it ignores,
+/// and every call it saw. Its writes always answer `-25208`, landed or
+/// not, exactly like the host.
 struct Script {
-    pid: ProcessId,
-    read: Option<bool>,
-    refuse: Vec<bool>,
-    reads: RefCell<usize>,
-    writes: RefCell<Vec<bool>>,
+    value: RefCell<bool>,
+    ignored: Vec<bool>,
+    calls: RefCell<Vec<String>>,
 }
 
 impl Script {
-    fn new(pid: i32, read: Option<bool>, refuse: &[bool]) -> Self {
+    fn new(value: bool, ignored: &[bool]) -> Self {
         Self {
-            pid: ProcessId(pid),
-            read,
-            refuse: refuse.to_vec(),
-            reads: RefCell::new(0),
-            writes: RefCell::new(Vec::new()),
+            value: RefCell::new(value),
+            ignored: ignored.to_vec(),
+            calls: RefCell::new(Vec::new()),
         }
     }
 
-    fn run(&self, reporter: Option<&EnhancedUiReporter>) {
-        check_enhanced_ui(
-            reporter,
-            self.pid,
-            || {
-                *self.reads.borrow_mut() += 1;
-                self.read
-            },
-            |value| {
-                self.writes.borrow_mut().push(value);
-                if self.refuse.contains(&value) {
-                    Err(WindowWriteError::Platform("-25208".into()))
-                } else {
-                    Ok(())
-                }
-            },
-        );
+    fn writes(&self) -> Vec<bool> {
+        self.calls
+            .borrow()
+            .iter()
+            .filter_map(|call| match call.as_str() {
+                "write:false" => Some(false),
+                "write:true" => Some(true),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn reads(&self) -> usize {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|call| call == &"read")
+            .count()
     }
 }
 
-/// The frame write does not depend on this attribute, so a refused disable is
-/// a bounded `Notice` naming the application, not an error that would fail the
-/// write. Turning the attribute off and back on would be pointless here: it
-/// never turned off.
+impl EnhancedUiIo for Script {
+    fn read(&self) -> Option<bool> {
+        self.calls.borrow_mut().push("read".into());
+        Some(*self.value.borrow())
+    }
+
+    fn write(&self, value: bool) -> Result<(), WindowWriteError> {
+        self.calls.borrow_mut().push(format!("write:{value}"));
+        if !self.ignored.contains(&value) {
+            *self.value.borrow_mut() = value;
+        }
+        Err(WindowWriteError::Platform("-25208".into()))
+    }
+}
+
+fn reporter() -> (EnhancedUiReporter, std::sync::Arc<RecordedSink>) {
+    let sink = RecordedSink::sink();
+    (EnhancedUiReporter::new(Some(sink.handle())), sink)
+}
+
+/// `-25208` must never decide anything: the readback says false, so the
+/// suppression is real, restoration follows the scope, and nothing is
+/// reported.
+#[test]
+fn a_landed_write_despite_25208_is_a_suppression() {
+    let (reporter, sink) = reporter();
+    let script = Script::new(true, &[]);
+    let mut hold = Hold::default();
+
+    suppress(ProcessId(92_001), &mut hold, Some(&reporter), &script);
+
+    assert_eq!(script.writes(), vec![false]);
+    assert!(!*script.value.borrow(), "the write landed");
+    assert_eq!(hold.capability, Capability::Suppressible);
+    assert!(hold.active, "the restore is owed");
+    assert!(sink.events().is_empty(), "a landed write is not a failure");
+
+    restore(ProcessId(92_001), &mut hold, Some(&reporter), &script);
+    assert_eq!(script.writes(), vec![false, true]);
+    assert!(*script.value.borrow());
+    assert!(!hold.active, "the restore was paid");
+}
+
+/// An application whose readback stays `true` is learned once: one write,
+/// one bounded Notice, and no Accessibility call at all afterwards.
+#[test]
+fn an_unwritable_application_is_reported_and_then_never_tried_again() {
+    let (reporter, sink) = reporter();
+    let script = Script::new(true, &[false]);
+    let mut hold = Hold::default();
+
+    suppress(ProcessId(92_002), &mut hold, Some(&reporter), &script);
+    assert_eq!(hold.capability, Capability::Unwritable);
+    assert!(!hold.active, "nothing was turned off, so nothing is owed");
+    assert_eq!(
+        sink.lines(ENHANCED_UI_UNWRITABLE_MESSAGE),
+        vec![(spool_domain::DiagnosticLevel::Notice, "92002".into())]
+    );
+
+    let calls_before = script.calls.borrow().len();
+    suppress(ProcessId(92_002), &mut hold, Some(&reporter), &script);
+    assert_eq!(
+        script.calls.borrow().len(),
+        calls_before,
+        "an unwritable application is not probed again"
+    );
+}
+
+/// An application already serving `false` is left alone: nothing was turned
+/// off, so nothing may be turned on at the end.
+#[test]
+fn an_application_already_serving_false_is_not_restored_to_true() {
+    let (reporter, sink) = reporter();
+    let script = Script::new(false, &[]);
+    let mut hold = Hold::default();
+
+    suppress(ProcessId(92_003), &mut hold, Some(&reporter), &script);
+
+    assert!(script.writes().is_empty(), "no write was needed");
+    assert!(!hold.active);
+    assert!(sink.events().is_empty());
+}
+
+/// A restore the application ignores is one Error, and the probe does not
+/// pretend it landed just because the write answered.
+#[test]
+fn a_refused_restore_is_one_error_per_application() {
+    let (reporter, sink) = reporter();
+    let script = Script::new(true, &[true]);
+    let mut hold = Hold::default();
+    suppress(ProcessId(92_004), &mut hold, Some(&reporter), &script);
+    restore(ProcessId(92_004), &mut hold, Some(&reporter), &script);
+    restore(ProcessId(92_004), &mut hold, Some(&reporter), &script);
+
+    assert_eq!(
+        sink.lines(ENHANCED_UI_RESTORE_FAILED_MESSAGE),
+        vec![(spool_domain::DiagnosticLevel::Error, "92004".into())]
+    );
+    assert!(
+        !*script.value.borrow(),
+        "the refused restore left the application's animation off"
+    );
+}
+
+/// The timeline granularity: two windows of one application share one
+/// hold, the second begin costs no Accessibility call, and the attribute
+/// comes back only when the last timeline ends.
+#[test]
+fn two_timelines_share_one_suppression_and_restore_on_the_last_end() {
+    let (reporter, sink) = reporter();
+    let script = Script::new(true, &[]);
+    let first = WindowId(70_001);
+    let second = WindowId(70_002);
+
+    begin_timeline_with(ProcessId(92_005), first, &script, Some(&reporter));
+    let after_first = script.calls.borrow().len();
+    begin_timeline_with(ProcessId(92_005), second, &script, Some(&reporter));
+    begin_timeline_with(ProcessId(92_005), first, &script, Some(&reporter));
+
+    assert_eq!(
+        script.calls.borrow().len(),
+        after_first,
+        "an open hold costs no further Accessibility calls"
+    );
+    end_timeline_with(ProcessId(92_005), first, &script, Some(&reporter));
+    assert!(!*script.value.borrow(), "one timeline still holds it");
+
+    end_timeline_with(ProcessId(92_005), second, &script, Some(&reporter));
+    assert_eq!(script.writes(), vec![false, true]);
+    assert!(
+        *script.value.borrow(),
+        "the last end restores the application"
+    );
+    assert!(sink.events().is_empty());
+}
+
+/// A one-off write inside an open timeline rides the hold: it neither
+/// turns the attribute off again nor restores it after the frame lands.
+#[test]
+fn a_one_off_write_inside_a_timeline_costs_no_extra_accessibility_call() {
+    let (reporter, _sink) = reporter();
+    let script = Script::new(true, &[]);
+    let window = WindowId(70_003);
+    begin_timeline_with(ProcessId(92_006), window, &script, Some(&reporter));
+    let calls_before = script.calls.borrow().len();
+
+    with_write_suppression_with(ProcessId(92_006), &script, Some(&reporter), || {
+        assert!(
+            !*script.value.borrow(),
+            "the frame write runs with the application's animation off"
+        );
+    });
+
+    assert_eq!(script.calls.borrow().len(), calls_before);
+    end_timeline_with(ProcessId(92_006), window, &script, Some(&reporter));
+    assert_eq!(script.writes(), vec![false, true]);
+}
+
+/// A one-off write alone opens and closes its own scope, including when the
+/// enclosed frame write fails: the restore runs either way.
+#[test]
+fn a_one_off_write_restores_after_a_failed_frame_write() {
+    let (reporter, sink) = reporter();
+    let script = Script::new(true, &[]);
+    let outcome: Result<(), WindowWriteError> =
+        with_write_suppression_with(ProcessId(92_007), &script, Some(&reporter), || {
+            Err(WindowWriteError::AccessibilityDenied)
+        });
+
+    assert!(outcome.is_err(), "the frame write's error is unchanged");
+    assert_eq!(script.writes(), vec![false, true]);
+    assert!(*script.value.borrow());
+    assert!(sink.events().is_empty());
+}
+
+/// Without a sink the capability fact is still learned and the attribute
+/// is still restored: diagnostics are optional, the state machine is not.
+#[test]
+fn without_a_reporter_the_suppression_still_wraps_the_write() {
+    let script = Script::new(true, &[false]);
+    let window = WindowId(70_004);
+
+    begin_timeline_with(ProcessId(92_008), window, &script, None);
+    end_timeline_with(ProcessId(92_008), window, &script, None);
+
+    assert_eq!(
+        script.writes(),
+        vec![false],
+        "no restore for a refused write"
+    );
+    assert_eq!(script.reads(), 2, "read, then read back after the write");
+    assert!(*script.value.borrow(), "the script refused the write");
+}
+
+/// A refused disable is the only case that leaves the attribute alone:
+/// the readback stayed `true`, so there is nothing to restore and the fact is
+/// a bounded `Notice`, not an error that would fail the write.
 #[test]
 fn a_refused_disable_is_a_notice_and_the_restore_is_never_attempted() {
-    let diagnostics = RecordedSink::sink();
-    let reporter = EnhancedUiReporter::new(Some(diagnostics.handle()));
-    let script = Script::new(91_101, Some(true), &[false]);
-    script.run(Some(&reporter));
+    let (reporter, sink) = reporter();
+    let script = Script::new(true, &[false]);
+    let mut hold = Hold::default();
+
+    suppress(ProcessId(91_101), &mut hold, Some(&reporter), &script);
+
+    assert_eq!(script.writes(), vec![false], "one write, no restore");
+    assert!(!hold.active, "a disable that never took owes no restore");
     assert_eq!(
-        *script.writes.borrow(),
-        vec![false],
-        "no restore after a disable that never took"
-    );
-    assert_eq!(*script.reads.borrow(), 1);
-    assert_eq!(
-        diagnostics.lines(ENHANCED_UI_UNWRITABLE_MESSAGE),
-        vec![(DiagnosticLevel::Notice, "91101".into())],
+        sink.lines(ENHANCED_UI_UNWRITABLE_MESSAGE),
+        vec![(spool_domain::DiagnosticLevel::Notice, "91101".into())],
         "one bounded Notice naming the application"
     );
 }
 
-/// This host reads the attribute back as `true` after a refused restore, which
-/// once turned that into a confirmed success. The write's own answer decides.
+/// The attribute is turned off and restored around the write. The name predates
+/// Item #166, when the probe judged the AXError; the judgement is the readback
+/// now, because `-25208` describes the write path and not the value (the
+/// migration ledger forbids renaming a test without replacement evidence).
 #[test]
 fn a_writable_attribute_is_turned_off_and_restored_by_the_write_result() {
-    let diagnostics = RecordedSink::sink();
-    let reporter = EnhancedUiReporter::new(Some(diagnostics.handle()));
-    let script = Script::new(91_102, Some(true), &[]);
-    script.run(Some(&reporter));
-    assert_eq!(*script.writes.borrow(), vec![false, true]);
+    let (reporter, sink) = reporter();
+    let script = Script::new(true, &[]);
+    let mut hold = Hold::default();
+
+    suppress(ProcessId(91_102), &mut hold, Some(&reporter), &script);
+    restore(ProcessId(91_102), &mut hold, Some(&reporter), &script);
+
+    assert_eq!(script.writes(), vec![false, true]);
     assert_eq!(
-        *script.reads.borrow(),
-        1,
-        "no readback confirms the restore"
+        script.reads(),
+        3,
+        "read, readback, then the restore readback"
     );
-    assert!(diagnostics.events().is_empty());
+    assert!(sink.events().is_empty(), "a landed pair is not a failure");
 }
 
+/// A restore the application ignores is one `Error` per application.
 #[test]
 fn a_refused_restore_is_an_error_naming_the_application() {
-    let diagnostics = RecordedSink::sink();
-    let reporter = EnhancedUiReporter::new(Some(diagnostics.handle()));
-    let script = Script::new(91_103, Some(true), &[true]);
-    script.run(Some(&reporter));
+    let (reporter, sink) = reporter();
+    let script = Script::new(true, &[true]);
+    let mut hold = Hold::default();
+    suppress(ProcessId(91_103), &mut hold, Some(&reporter), &script);
+    restore(ProcessId(91_103), &mut hold, Some(&reporter), &script);
+
     assert_eq!(
-        diagnostics.lines(ENHANCED_UI_RESTORE_FAILED_MESSAGE),
-        vec![(DiagnosticLevel::Error, "91103".into())]
+        sink.lines(ENHANCED_UI_RESTORE_FAILED_MESSAGE),
+        vec![(spool_domain::DiagnosticLevel::Error, "91103".into())]
     );
 }
 
+/// An absent attribute or one already serving `false` is left alone: nothing
+/// was turned off, so nothing may be turned on afterwards.
 #[test]
 fn an_absent_or_already_off_attribute_is_left_alone() {
-    let diagnostics = RecordedSink::sink();
-    let reporter = EnhancedUiReporter::new(Some(diagnostics.handle()));
-    for (pid, read) in [(91_104, None), (91_105, Some(false))] {
-        let script = Script::new(pid, read, &[false, true]);
-        script.run(Some(&reporter));
-        assert!(script.writes.borrow().is_empty(), "nothing to turn off");
+    let (reporter, sink) = reporter();
+    for (pid, script) in [
+        (91_104, Script::new(false, &[])),
+        (91_105, Script::new(false, &[])),
+    ] {
+        let mut hold = Hold::default();
+        suppress(ProcessId(pid), &mut hold, Some(&reporter), &script);
+        assert!(script.writes().is_empty(), "nothing to turn off");
+        assert!(!hold.active, "nothing is owed");
     }
-    assert!(diagnostics.events().is_empty());
+    assert!(sink.events().is_empty());
 }
 
-/// A host with no installed sink reports nothing, and the probe leaves the
-/// application alone instead of toggling an attribute nobody will learn about.
+/// Without a sink there is no log for the capability fact, but the suppression
+/// still wraps the write: diagnostics are optional, the state machine is not.
 #[test]
 fn an_unhosted_probe_writes_nothing() {
-    let script = Script::new(91_106, Some(true), &[false, true]);
-    script.run(None);
-    assert_eq!(*script.reads.borrow(), 1);
-    assert!(script.writes.borrow().is_empty());
+    let refused = Script::new(true, &[false]);
+    let mut hold = Hold::default();
+    suppress(ProcessId(91_106), &mut hold, None, &refused);
+    assert_eq!(refused.writes(), vec![false], "one attempt, no restore");
+    assert!(!hold.active);
+
+    let landed = Script::new(true, &[]);
+    let mut hold = Hold::default();
+    suppress(ProcessId(91_107), &mut hold, None, &landed);
+    restore(ProcessId(91_107), &mut hold, None, &landed);
+    assert_eq!(landed.writes(), vec![false, true], "the pair still runs");
 }

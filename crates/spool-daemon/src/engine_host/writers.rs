@@ -86,6 +86,16 @@ impl<W: WindowWriting> WindowWriting for FrameAnimatingWriter<'_, W> {
     fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.press_fullscreen_button(window_id)
     }
+
+    /// Forwarded: the timeline scope must reach the adapter, never stop at
+    /// this stack leg (Item #166).
+    fn begin_frame_timeline(&self, window_id: WindowId) {
+        self.inner.begin_frame_timeline(window_id);
+    }
+
+    fn end_frame_timeline(&self, window_id: WindowId) {
+        self.inner.end_frame_timeline(window_id);
+    }
 }
 
 pub(super) struct InteractiveWindowWriter<'a, W>(pub(super) &'a W);
@@ -133,6 +143,14 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.0.minimize(window_id)
+    }
+
+    fn begin_frame_timeline(&self, window_id: WindowId) {
+        self.0.begin_frame_timeline(window_id);
+    }
+
+    fn end_frame_timeline(&self, window_id: WindowId) {
+        self.0.end_frame_timeline(window_id);
     }
 }
 
@@ -201,6 +219,14 @@ impl<W: WindowWriting> WindowWriting for ParkedLandingWriter<'_, W> {
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.minimize(window_id)
+    }
+
+    fn begin_frame_timeline(&self, window_id: WindowId) {
+        self.inner.begin_frame_timeline(window_id);
+    }
+
+    fn end_frame_timeline(&self, window_id: WindowId) {
+        self.inner.end_frame_timeline(window_id);
     }
 }
 

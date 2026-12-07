@@ -197,6 +197,25 @@ pub trait WindowWriting {
     /// Issue one layout write and return.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError>;
 
+    /// Hold the target application's own frame animation off for one window's
+    /// animation timeline (ADR-0046 §5, Item #166).
+    ///
+    /// The engine opens this when it starts interpolating a window and closes
+    /// it on every exit path — completion, interruption, degradation — so the
+    /// application cannot tween a frame between two of ours. It is deliberately
+    /// a *timeline* scope and not a per-write one: a per-frame toggle would
+    /// double each frame's platform round trips. The default is a no-op, which
+    /// is what every writer that does not own a real application element wants
+    /// (the ready-made stand-ins, the scripted fakes, the CLI's own passes).
+    fn begin_frame_timeline(&self, window_id: WindowId) {
+        let _ = window_id;
+    }
+
+    /// Close the timeline scope opened by [`Self::begin_frame_timeline`].
+    fn end_frame_timeline(&self, window_id: WindowId) {
+        let _ = window_id;
+    }
+
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     /// Issue the minimize request through the settable window attribute.

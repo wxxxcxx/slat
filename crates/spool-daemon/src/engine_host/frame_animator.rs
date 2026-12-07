@@ -100,6 +100,11 @@ where
                 fallback_reported: false,
             },
         );
+        // The timeline's suppression opens with its first frame and closes on
+        // every exit path (`end_frame_timeline` below); toggling the
+        // application's own animation per frame would double every frame's
+        // Accessibility round trips (Item #166).
+        self.writer.begin_frame_timeline(window_id);
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(space_id) {
             memory.arm_animation_guard(
                 window_id,
@@ -329,10 +334,14 @@ where
         }
         // The newest target wins: a queued continuation is landed directly
         // instead of the older segment target the degraded timeline was on.
+        // The landing is written while the timeline's suppression is still
+        // held, so it lands instantly, and the hold is released right after
+        // (Item #166).
         let target = animation.queued_target.unwrap_or(animation.to);
         let landing = self
             .writer
             .write(window_id, WriteIntent::place(target, true));
+        self.writer.end_frame_timeline(window_id);
         let Some(repeats) = self.frame_animator.note_degradation(window_id, degradation) else {
             return;
         };
@@ -375,6 +384,9 @@ where
         let Some(animation) = self.frame_animator.animations.remove(&window_id) else {
             return;
         };
+        // The landing has been written and judged by the end check, so the
+        // application may animate its own frames again.
+        self.writer.end_frame_timeline(window_id);
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(animation.space_id) {
             memory.clear_animation_guard(window_id);
         }

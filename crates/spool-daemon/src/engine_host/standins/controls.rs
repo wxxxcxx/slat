@@ -188,6 +188,14 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
     fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.close(window_id)
     }
+
+    fn begin_frame_timeline(&self, window_id: WindowId) {
+        self.inner.begin_frame_timeline(window_id);
+    }
+
+    fn end_frame_timeline(&self, window_id: WindowId) {
+        self.inner.end_frame_timeline(window_id);
+    }
 }
 #[cfg(test)]
 mod tests {

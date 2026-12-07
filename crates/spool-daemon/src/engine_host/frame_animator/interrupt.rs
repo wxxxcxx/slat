@@ -21,8 +21,21 @@ where
         let Some(animation) = self.frame_animator.animations.remove(&window_id) else {
             return;
         };
+        // An interrupted timeline must not leave the application's own
+        // animation turned off (Item #166).
+        self.writer.end_frame_timeline(window_id);
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(animation.space_id) {
             memory.clear_animation_guard(window_id);
+        }
+    }
+
+    /// Release every in-flight timeline without a diagnostic (the shutdown
+    /// path): each target application gets its own frame animation back before
+    /// the process leaves (Item #166).
+    pub(in crate::engine_host) fn stop_all_frame_timelines(&mut self) {
+        let windows: Vec<WindowId> = self.frame_animator.animations.keys().copied().collect();
+        for window_id in windows {
+            self.forget_frame_animation(window_id);
         }
     }
 

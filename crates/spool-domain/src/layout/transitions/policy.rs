@@ -3,9 +3,12 @@ use std::time::Duration;
 
 /// The transition strategy selected for one window frame change.
 ///
-/// `Instant` suppresses the target application's own frame animation (the
-/// enhanced-UI guard). `Animated` leaves the guard off so the application may
-/// interpolate the move/resize. Tiled settled writes select it through
+/// Both kinds suppress the target application's own frame animation — the
+/// enhanced-UI guard — because the engine writes every frame itself; the
+/// difference is the scope, not the guard: `Instant` writes one frame and
+/// restores inside that one write, while `Animated` holds the suppression open
+/// for the whole timeline (ADR-0046 §5, Item #166). Tiled settled writes select
+/// it through
 /// `NativeAnim` when the configuration allows animation and the whole leg stays
 /// on one display, and a Maximize entry/exit selects it through the same three
 /// conditions for its target (ADR-0044 §5). A park, a restore, a proxy, or any

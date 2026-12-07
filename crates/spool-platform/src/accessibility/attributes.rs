@@ -146,7 +146,7 @@ pub(super) fn size_attribute(element: &AXUIElement, name: &str) -> Result<Option
     apply_attribute_read(size_attribute_outcome(element, name))
 }
 
-pub(super) fn frame(element: &AXUIElement) -> Option<Rect> {
+pub(crate) fn frame(element: &AXUIElement) -> Option<Rect> {
     let position = point_attribute(element, "AXPosition").ok().flatten()?;
     let size = size_attribute(element, "AXSize").ok().flatten()?;
     Some(Rect::new(position.x, position.y, size.width, size.height))

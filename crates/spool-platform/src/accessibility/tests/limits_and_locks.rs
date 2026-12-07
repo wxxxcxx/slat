@@ -1,9 +1,10 @@
 use crate::accessibility::AXWindowFacts;
-use crate::accessibility::element::enhanced_ui_write_lock;
+use crate::accessibility::enhanced_ui_guard::hold_for;
 use crate::accessibility::limits::{
     AttributeAvailability, AttributeAvailabilityCache, AttributeRead, apply_attribute_limits,
     combine_window_limits_availability,
 };
+
 use spool_domain::{ProcessId, ReadError, WindowLimits};
 use std::cell::Cell;
 use std::sync::Arc;
@@ -140,15 +141,15 @@ fn window_limits_availability_needs_both_attributes_to_conclude() {
     );
 }
 
-/// `AXEnhancedUserInterface` is a property of one application element, so
-/// two applications must not share a write lock. The registry hands the
-/// same lock back for the same pid, which is what keeps one application's
-/// frame protocol serial.
+/// `AXEnhancedUserInterface` is a property of one application element, so two
+/// applications must not share the state that decides when to toggle it. The
+/// registry hands the same per-application state back for the same pid, which
+/// is what keeps one application's frame protocol serial.
 #[test]
 fn enhanced_ui_write_locks_are_per_application() {
-    let first = enhanced_ui_write_lock(ProcessId(48_001));
-    let same = enhanced_ui_write_lock(ProcessId(48_001));
-    let other = enhanced_ui_write_lock(ProcessId(48_002));
+    let first = hold_for(ProcessId(48_001));
+    let same = hold_for(ProcessId(48_001));
+    let other = hold_for(ProcessId(48_002));
     assert!(
         Arc::ptr_eq(&first, &same),
         "one application keeps one write lock"
@@ -163,7 +164,7 @@ fn enhanced_ui_write_locks_are_per_application() {
 /// the application's lock, so a settled restore cannot block the next one.
 #[test]
 fn dropping_the_write_guard_releases_the_application_lock() {
-    let lock = enhanced_ui_write_lock(ProcessId(48_003));
+    let lock = hold_for(ProcessId(48_003));
     let guard = lock.lock().unwrap();
     let acquired = Arc::new(AtomicBool::new(false));
     let (attempting, observed) = mpsc::channel();
@@ -196,7 +197,7 @@ fn dropping_the_write_guard_releases_the_application_lock() {
 /// are not deadlocked behind a panicking worker.
 #[test]
 fn a_panicking_protocol_releases_the_application_lock() {
-    let lock = enhanced_ui_write_lock(ProcessId(48_004));
+    let lock = hold_for(ProcessId(48_004));
     let panicking = Arc::clone(&lock);
     let outcome = std::thread::spawn(move || {
         let _guard = panicking.lock().unwrap();

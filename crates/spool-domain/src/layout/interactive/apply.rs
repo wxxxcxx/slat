@@ -113,9 +113,9 @@ fn interactive_landing_entry(
                 // — the Split Handle release (ADR-0044 §6) and the Slot Drag
                 // commit are user-driven, on-screen, and their targets fit
                 // the windows' own limits. Stamp the same Animated kind the
-                // settled adapter does so the platform leaves the
-                // enhanced-UI no-animation guard off and the application
-                // tweens instead of hard-jumping. Drag-follow windows are
+                // settled adapter does so the engine's timeline interpolates
+                // the frames with the application's own tween suppressed for
+                // the timeline's duration (Item #166). Drag-follow windows are
                 // written through before the strategy is consulted, so the
                 // follow clock stays instant.
                 transition.kind = TransitionKind::Animated;

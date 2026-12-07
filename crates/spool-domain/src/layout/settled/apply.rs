@@ -117,10 +117,11 @@ fn settled_landing_entry(
                 }),
                 PresentationDecision::WriteAnimated => {
                     // ADR-0044 §1: the same ordinary write with animation
-                    // intent — the platform leaves the enhanced-UI guard off
-                    // so the application tweens, and the stamped transition
-                    // kind arms the bounded reconciliation exemption
-                    // (ADR-0044 §4) in the engine host.
+                    // intent — the engine's own timeline interpolates the
+                    // frames with the application's tween suppressed for the
+                    // timeline's duration (Item #166), and the stamped
+                    // transition kind arms the bounded reconciliation
+                    // exemption (ADR-0044 §4) in the engine host.
                     transition.kind = TransitionKind::Animated;
                     Landing::Write(Commit {
                         reason,
