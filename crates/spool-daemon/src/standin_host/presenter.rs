@@ -29,6 +29,13 @@ impl StandInPresenter for ManagedStandIns {
         }
     }
 
+    fn retire(&mut self, stand_in: StandIn) {
+        // Destroy path: the ADR-0024 wrong-Space rebuild and a window that
+        // left management. The screenshot cache survives for the rebuild.
+        self.forget_presentation(stand_in);
+        self.presenter.retire(stand_in);
+    }
+
     fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
         self.visible_windows.insert(stand_in);
         if self

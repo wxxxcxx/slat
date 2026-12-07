@@ -330,7 +330,7 @@ fn a_rebuild_after_a_display_change_registers_the_target_of_its_own_layout_proje
     host.on_tick();
     assert_eq!(
         standins.events.borrow().as_slice(),
-        &["present:1", "dismiss:1"],
+        &["present:1", "retire:1"],
         "the rebuild is pending while the target Space is hidden"
     );
     let registered_before_display_change = standins.registered.borrow().len();

@@ -211,9 +211,8 @@ where
                 .mark_dirty(spool_domain::DirtyReason::WindowVanished);
         }
         for (window_id, target_space, was_floating) in moves {
-            // The window changed Space: the proxy bound to the source Space is
-            // retired so the target Space builds its own (ADR-0024).
-            self.standins.retire_standin(window_id);
+            // The window changed Space (ADR-0024).
+            self.standins.retire(window_id);
             if was_floating {
                 self.spaces
                     .insert_floating_into_space(target_space, window_id);

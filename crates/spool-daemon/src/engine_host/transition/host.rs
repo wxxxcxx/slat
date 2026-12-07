@@ -247,9 +247,7 @@ where
         // cover with its Space and leaves the real window parked — never a
         // place write at the visible proxy rect.
         let Some(landing) = interruption.landing else {
-            // The window's Space is no longer visible, so the proxy that is
-            // bound there is retired instead of hidden (ADR-0024).
-            self.standins.retire_standin(window_id);
+            self.standins.dismiss(window_id);
             self.standins.unregister_snapshot(window_id);
             self.report_transition_diagnostic_reason(
                 "layout transition cover interrupted; real window stays parked",

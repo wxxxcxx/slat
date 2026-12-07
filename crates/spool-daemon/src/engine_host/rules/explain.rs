@@ -371,9 +371,8 @@ where
 
         report.outcome = if commit_failed { "partial" } else { "moved" }.into();
         self.clear_rule_state(window_id, &mut report);
-        // Undo moved the window back to its source Space: the proxy that
-        // belonged to the Space it came from is retired (ADR-0024).
-        self.standins.retire_standin(window_id);
+        // Undo moved the window back to its source Space (ADR-0024).
+        self.standins.retire(window_id);
         self.scheduler
             .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
         if self.desktop_io_enabled {

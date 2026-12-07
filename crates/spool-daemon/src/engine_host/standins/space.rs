@@ -50,7 +50,7 @@ pub(super) struct PendingRebuild {
 
 /// Which invariant made a stand-in inconsistent with the engine's facts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StandInMismatch {
+pub(super) enum StandInMismatch {
     /// The Spool-owned window sits on a Space the engine does not expect.
     Space,
     /// The Spool-owned window's frame drifted from the cached layout rect.
@@ -434,12 +434,12 @@ where
                         entry.rebuilds,
                     )
                 });
-        // Capture the screenshot before retiring the proxy. The snapshot
+        // Capture the screenshot before the proxy goes away. The snapshot
         // registration is not kept: the rebuild recomputes it from Layout
         // Memory, so a target captured here could only go stale.
         let content = self.standin_content_to_keep(window_id);
-        self.standins.retire_standin(window_id);
-        // The destroyed platform window ended this rect observation round.
+        self.dismiss_misplaced_proxy(window_id, mismatch);
+        // The rebuild ended this rect observation round.
         self.standin_space.rect_deviations.remove(&window_id);
         // The rebuild presents a new platform window, so its Space-read
         // episode also starts from zero.

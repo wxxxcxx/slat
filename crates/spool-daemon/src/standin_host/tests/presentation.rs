@@ -286,7 +286,7 @@ fn a_space_rebuild_retires_the_proxy_instead_of_hiding_it() {
     // picture is what the new Space's cover re-presents.
     let kept = managed.standin_content(window_id);
 
-    managed.retire_standin(window_id);
+    managed.retire(window_id);
 
     assert_eq!(
         kept,

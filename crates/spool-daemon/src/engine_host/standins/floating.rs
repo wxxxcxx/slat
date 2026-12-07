@@ -206,9 +206,8 @@ where
                 .window_space(*window_id)
                 .is_some_and(|space| space != keep)
             {
-                // Forgotten from its other Space: its proxy is bound there,
-                // so it is retired instead of hidden (ADR-0024).
-                self.standins.retire_standin(*window_id);
+                // Forgotten from its other Space (ADR-0024).
+                self.standins.retire(*window_id);
                 // Forgotten from its other Space: no frame timeline may write
                 // it there.
                 self.forget_frame_animation(*window_id);

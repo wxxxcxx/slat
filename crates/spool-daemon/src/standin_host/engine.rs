@@ -177,13 +177,6 @@ impl EngineStandIns for ManagedStandIns {
         self.presenter.retire_all();
     }
 
-    fn retire_standin(&mut self, window_id: WindowId) {
-        // The screenshot stays: a wrong-Space rebuild captures it before the
-        // retire and presents it again in the target Space (Item #170).
-        self.forget_presentation(window_id);
-        self.presenter.retire(window_id);
-    }
-
     fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {
         let managed = self
             .presented_rects
@@ -193,10 +186,10 @@ impl EngineStandIns for ManagedStandIns {
             .collect::<BTreeSet<_>>();
         for window_id in managed {
             if !keep.contains(&window_id) {
-                // No longer managed: drop the platform window and the
-                // picture that belonged to it (Item #170).
-                self.forget_managed_window(window_id);
-                self.presenter.retire(window_id);
+                // No longer managed: drop the platform window and the picture
+                // that belonged to it (Item #170).
+                self.retire(window_id);
+                self.last_screenshots.remove(&window_id);
             }
         }
     }

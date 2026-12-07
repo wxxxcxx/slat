@@ -157,7 +157,7 @@ fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
 
     assert_eq!(
         standins.events.borrow().as_slice(),
-        &["present:1", "dismiss:1", "present:1"],
+        &["present:1", "retire:1", "present:1"],
         "the misplaced stand-in is destroyed and presented again exactly once"
     );
     let presentations = standins.presentations.borrow();
@@ -384,7 +384,7 @@ fn a_window_that_moved_while_pending_rebuilds_in_its_current_space() {
     host.on_tick();
     assert_eq!(
         standins.events.borrow().as_slice(),
-        &["present:1", "dismiss:1"]
+        &["present:1", "retire:1"]
     );
 
     // The real window moves to another Known Space while its rebuild is

@@ -64,7 +64,7 @@ fn late_events_from_an_older_generation_cannot_replace_the_current_snapshot() {
 }
 
 #[test]
-fn dismiss_invalidates_inflight_work_and_destroys_the_stand_in_exactly_once() {
+fn dismiss_invalidates_inflight_work_and_hides_the_stand_in_exactly_once() {
     let presented = Rc::new(RefCell::new(Vec::new()));
     let dismissed = Rc::new(RefCell::new(Vec::new()));
     let presenter = Presenter {

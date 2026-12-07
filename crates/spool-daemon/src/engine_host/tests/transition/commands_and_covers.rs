@@ -43,8 +43,8 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     let events = standins.events.borrow().clone();
     let dismiss_at = events
         .iter()
-        .position(|event| event.as_str() == "dismiss:1")
-        .expect("the misplaced cover is dismissed through the presenter");
+        .position(|event| event.as_str() == "retire:1")
+        .expect("the misplaced cover is retired through the presenter");
     assert!(
         events
             .iter()

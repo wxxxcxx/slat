@@ -10,9 +10,10 @@ pub trait StandInPresenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent);
     fn dismiss(&mut self, stand_in: StandIn);
     /// Destroy the proxy window and forget its instance. Dismissal only hides
-    /// (ADR-0038 §5), so exactly two paths retire: daemon shutdown, and the
-    /// ADR-0024 wrong-Space rebuild — a resident window keeps the Space it was
-    /// ordered in on, and re-ordering it in cannot move it to another Space.
+    /// (ADR-0038 §5), so only three paths retire: daemon shutdown, the ADR-0024
+    /// wrong-Space rebuild (a resident window keeps the Space it was ordered in
+    /// on, and re-ordering it in cannot move it to another Space), and a window
+    /// that left management.
     ///
     /// Presenters without resident proxy windows fall back to dismissal, which
     /// was the only destruction path before the resident proxy existed.

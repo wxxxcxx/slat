@@ -188,9 +188,9 @@ impl<P: Proxy> ProxyRegistry<P> {
         true
     }
 
-    /// Orders one proxy out and drops its instance. This is what dismissal
-    /// does today; ticket 07 reuses it for the wrong-Space rebuild that
-    /// ADR-0038 §5 allows.
+    /// Orders one proxy out and drops its instance. Only an explicit retire
+    /// does this: the wrong-Space rebuild ADR-0038 §5 allows, and a window that
+    /// left management. Dismissal hides the instance instead.
     pub(crate) fn retire(&mut self, id: WindowId) -> bool {
         let Some(proxy) = self.entries.remove(&id) else {
             return false;

@@ -245,12 +245,10 @@ impl SystemStandInPresenter {
     /// Order one resident proxy out, keeping its instance, window number and
     /// decoded picture. This is dismissal: a later `present` reuses all three,
     /// so a cover that comes back without a fresh capture still shows the last
-    /// one (ADR-0038 §5, Item #170).
+    /// one (ADR-0038 §5, Item #170). Hiding a proxy that was never created is a
+    /// no-op: a failed `present` leaves the daemon bookkeeping ahead of the
+    /// platform, and dismissal must not turn that into a panic.
     pub(super) fn hide(&mut self, stand_in: StandIn) {
-        debug_assert!(
-            self.windows.contains_key(&stand_in) || self.proxies.contains(stand_in),
-            "hiding a stand-in this presenter never created"
-        );
         self.proxies.hide(stand_in);
     }
 
@@ -278,14 +276,6 @@ impl SystemStandInPresenter {
         ))
     }
 
-    /// Ensures the resident proxy window and the stand-in content exist.
-    ///
-    /// The proxy and its content are created once and kept until `retire`
-    /// (wrong-Space rebuild) or `retire_all` (shutdown): a dismissed stand-in
-    /// keeps its views, window number and decoded picture, so a later present
-    /// reuses them instead of starting from blank glass (ADR-0038 §5). Creation
-    /// order matches the old create-and-destroy path: window configuration,
-    /// then views, then the content view is installed.
     /// How many snapshot pictures this presenter decoded for one stand-in
     /// (Item #162).
     ///
@@ -298,6 +288,14 @@ impl SystemStandInPresenter {
             .map(|window| window.snapshot_picture.installed())
     }
 
+    /// Ensures the resident proxy window and the stand-in content exist.
+    ///
+    /// The proxy and its content are created once and kept until `retire`
+    /// (wrong-Space rebuild) or `retire_all` (shutdown): a dismissed stand-in
+    /// keeps its views, window number and decoded picture, so a later present
+    /// reuses them instead of starting from blank glass (ADR-0038 §5). Creation
+    /// order matches the old create-and-destroy path: window configuration,
+    /// then views, then the content view is installed.
     pub(super) fn ensure_standin(&mut self, stand_in: StandIn) {
         if !self.proxies.contains(stand_in) {
             let marker = self.marker;
