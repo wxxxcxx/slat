@@ -16,13 +16,44 @@ where
     C: Capture,
     G: DiagnosticsReporting,
 {
-    let live = desktop.live_window(target.window_id).ok().flatten()?;
+    let live = match desktop.live_window(target.window_id) {
+        Ok(Some(live)) => live,
+        Ok(None) => {
+            starved(target, diagnostics, "windowMissing");
+            return None;
+        }
+        Err(_) => {
+            starved(target, diagnostics, "windowReadFailed");
+            return None;
+        }
+    };
     target.title = live.title.clone();
+    // Accessibility can report no frame for a window WindowServer still frames
+    // (the live daemon observed exactly that for one parked window). The park
+    // target only needs an origin, and CoreGraphics bounds carry one, so a
+    // missing AX frame must not starve the stand-in of every capture.
+    let origin = live
+        .frame
+        .map(|frame| frame.origin)
+        .or_else(|| live.window.cg_bounds.map(|bounds| bounds.origin));
+    if live.frame.is_none() {
+        degraded(target, diagnostics, "axFrameMissing");
+    }
     let needs_resize = target
         .resized_ratio
         .is_none_or(|ratio| (ratio - target.target.target_aspect_ratio).abs() > 0.02);
     if needs_resize && !target.resize_requested {
-        let origin = live.frame?.origin;
+        let Some(origin) = origin else {
+            // No geometry fact to park by. A capture only needs the window id,
+            // so take one frame of the window as it is instead of waiting for
+            // a frame fact that may never arrive (ADR-0025 keeps the cue).
+            if target.last_captured_ratio.is_some() {
+                starved(target, diagnostics, "noParkGeometry");
+                return None;
+            }
+            degraded(target, diagnostics, "noParkGeometry");
+            return capture_target(target, capture, diagnostics);
+        };
         target.resize_requested = true;
         return Some(SnapshotWorkerEvent::ResizeRequest {
             window_id: target.window_id,
@@ -36,6 +67,7 @@ where
         });
     }
     if target.resize_requested {
+        starved(target, diagnostics, "resizeInFlight");
         return None;
     }
 
@@ -76,6 +108,7 @@ where
         if target.last_captured_ratio.is_none() {
             return capture_target(target, capture, diagnostics);
         }
+        starved(target, diagnostics, "deferredResize");
         return None;
     }
     target.deferred_reported = false;
@@ -123,20 +156,105 @@ where
             })
         }
         Err(CaptureFailure::Unavailable(reason)) => {
-            if diagnostics.is_enabled(DiagnosticLevel::Debug) {
-                diagnostics.report(DiagnosticEvent::new(
-                    DiagnosticLevel::Debug,
-                    "window capture unavailable",
-                    diagnostic_fields(target.window_id, Some(&reason)),
-                    BTreeMap::new(),
-                ));
-            }
+            // A window that stays uncapturable is the visible symptom of a
+            // blank stand-in, so it must reach the log at a level the file
+            // sink actually writes (Debug is never enabled). Its own throttle
+            // slot keeps an earlier Info record from swallowing it.
+            unavailable(target, diagnostics, &reason);
             Some(SnapshotWorkerEvent::Unavailable {
                 window_id: target.window_id,
                 generation: target.generation,
             })
         }
     }
+}
+
+/// How often one stand-in may restate that its refresh is starved or
+/// degraded. A window whose live facts stay unreadable would otherwise write
+/// a record on every 500 ms tick.
+const STARVATION_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn starved<G>(target: &mut RefreshTarget, diagnostics: &G, reason: &str)
+where
+    G: DiagnosticsReporting,
+{
+    report_throttled(
+        target,
+        diagnostics,
+        ThrottleSlot::Starvation,
+        DiagnosticLevel::Info,
+        reason,
+        "stand-in snapshot starved; retried on the next refresh",
+    );
+}
+
+/// A refresh that captured or parked through a weaker fact than the AX frame.
+fn degraded<G>(target: &mut RefreshTarget, diagnostics: &G, reason: &str)
+where
+    G: DiagnosticsReporting,
+{
+    report_throttled(
+        target,
+        diagnostics,
+        ThrottleSlot::Starvation,
+        DiagnosticLevel::Info,
+        reason,
+        "stand-in snapshot degraded; park uses the remaining geometry fact",
+    );
+}
+
+/// A window ScreenCaptureKit could not produce a frame for.
+fn unavailable<G>(target: &mut RefreshTarget, diagnostics: &G, reason: &str)
+where
+    G: DiagnosticsReporting,
+{
+    report_throttled(
+        target,
+        diagnostics,
+        ThrottleSlot::Unavailable,
+        DiagnosticLevel::Notice,
+        reason,
+        "stand-in window capture unavailable",
+    );
+}
+
+/// Which throttle owns the record. Starvation records are `Info` and say the
+/// refresh did nothing; the `Unavailable` `Notice` says a capture was
+/// attempted and failed. One shared slot would let a just-reported degraded
+/// frame read swallow the Notice for that same window (Item #170 review).
+enum ThrottleSlot {
+    Starvation,
+    Unavailable,
+}
+
+fn report_throttled<G>(
+    target: &mut RefreshTarget,
+    diagnostics: &G,
+    slot: ThrottleSlot,
+    level: DiagnosticLevel,
+    reason: &str,
+    message: &str,
+) where
+    G: DiagnosticsReporting,
+{
+    if !diagnostics.is_enabled(level) {
+        return;
+    }
+    let now = std::time::Instant::now();
+    let last = match slot {
+        ThrottleSlot::Starvation => &mut target.last_starvation_report,
+        ThrottleSlot::Unavailable => &mut target.last_unavailable_report,
+    };
+    if last.is_some_and(|at| now.saturating_duration_since(at) < STARVATION_REPORT_INTERVAL) {
+        return;
+    }
+    *last = Some(now);
+    diagnostics.report(DiagnosticEvent::new(
+        level,
+        message,
+        diagnostic_fields(target.window_id, Some(reason)),
+        BTreeMap::new(),
+    ));
 }
 
 fn report_write_refusal(

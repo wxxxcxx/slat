@@ -220,3 +220,60 @@ fn space_switch_pauses_offscreen_snapshots_without_dismissing_and_resumes_with_f
     );
     assert!(dismissed.borrow().is_empty());
 }
+
+/// Item #170 P3: a `Ready` that lands while no cover is on screen used to be
+/// dropped before the frame was stored, because the `presented_rects` gate
+/// ran ahead of `last_screenshots.insert`. The image is the newest fact about
+/// the window, so a cover presented afterwards must show it, not blank glass.
+#[test]
+fn a_frame_that_lands_before_the_cover_is_presented_shows_when_it_appears() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+    );
+    let window_id = WindowId(62);
+    managed.register_snapshot(
+        window_id,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let generation = managed.generation_for(window_id).unwrap();
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation,
+            screenshot: screenshot(5),
+        });
+
+    managed.drain_events();
+    assert!(
+        presented.borrow().is_empty(),
+        "there is no cover rect to place the frame on yet"
+    );
+
+    managed.present(
+        window_id,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(None),
+    );
+
+    assert_eq!(
+        presented
+            .borrow()
+            .last()
+            .map(|(_, content)| content.clone()),
+        Some(StandInContent::Snapshot(Some(screenshot(5))))
+    );
+}

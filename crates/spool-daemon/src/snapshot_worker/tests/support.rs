@@ -36,6 +36,34 @@ impl WindowReading for Desktop {
     }
 }
 
+pub(super) struct AbsentDesktop;
+
+impl WindowReading for AbsentDesktop {
+    fn windows(
+        &self,
+        _filter: WindowFilterOptions,
+        _display: Option<&spool_domain::DisplayId>,
+    ) -> Result<Vec<Window>, ReadError> {
+        Ok(Vec::new())
+    }
+
+    fn live_window(&self, _window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
+        Ok(None)
+    }
+
+    fn size_limits(&self, _window_id: WindowId) -> Result<spool_domain::WindowLimits, ReadError> {
+        Ok(spool_domain::WindowLimits::unconstrained())
+    }
+
+    fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
+        Ok(None)
+    }
+
+    fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
+        Ok(Vec::new())
+    }
+}
+
 pub(super) struct Shot {
     pub(super) outcome: Result<WindowScreenshot, CaptureFailure>,
     pub(super) captures: RefCell<usize>,
@@ -94,6 +122,24 @@ pub(super) fn screenshot() -> WindowScreenshot {
         pixel_height: 400,
         blur_radius: 0,
     }
+}
+
+/// A window whose Accessibility facts are readable but whose `AXFrame` is
+/// not; WindowServer bounds still describe it (the live daemon observed this
+/// shape for a parked window, `spool status` reported `Frame: unknown`).
+pub(super) fn live_without_ax_frame(bounds: Rect) -> LiveWindow {
+    let mut window = live(bounds);
+    window.frame = None;
+    window
+}
+
+/// A window with no geometry fact at all: neither `AXFrame` nor
+/// CoreGraphics bounds.
+pub(super) fn live_without_any_frame() -> LiveWindow {
+    let mut window = live(Rect::new(0.0, 0.0, 0.0, 0.0));
+    window.frame = None;
+    window.window.cg_bounds = None;
+    window
 }
 
 #[derive(Clone)]
