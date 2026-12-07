@@ -238,11 +238,11 @@ fn a_gesture_stops_both_sides_without_moving_either() {
     }
 }
 
-/// The write budget counts both kinds: a tick never spends more operations
-/// than the spec allows, and the stand-in (written first) never starves the
-/// real windows behind it.
+/// Each write path holds its own budget (Item #167): neither side spends
+/// more operations in a tick than the spec allows, and the stand-in (written
+/// first) never consumes the real windows' budget — it cannot starve them.
 #[test]
-fn the_frame_budget_is_shared_by_both_write_paths() {
+fn each_write_path_holds_its_own_frame_budget() {
     let (mut host, world, standins) = timeline_host();
     let now = Instant::now();
     let (stand_from, stand_to) = move_segment(100.0);
@@ -275,10 +275,8 @@ fn the_frame_budget_is_shared_by_both_write_paths() {
             "tick {step}: the stand-in is never starved"
         );
         assert!(
-            real_ops + stand_this_tick <= BUDGET,
-            "tick {step}: {} stand-in + {} real operations over the budget",
-            stand_this_tick,
-            real_ops
+            real_ops <= BUDGET,
+            "tick {step}: {real_ops} real operations over the budget"
         );
         stand_frames += stand_this_tick;
         let axes = world.borrow();
@@ -289,7 +287,7 @@ fn the_frame_budget_is_shared_by_both_write_paths() {
     assert_eq!(stand_frames, 8, "the stand-in wrote every tick");
     assert_eq!(
         real_written, real_windows,
-        "the shared budget still lets every real window write: {real_written:?}"
+        "the real windows' budget is not spent by the stand-in: {real_written:?}"
     );
 }
 

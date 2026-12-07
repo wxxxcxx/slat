@@ -53,22 +53,28 @@ where
             self.frame_animator.clock.hz,
         );
         let started = Instant::now();
-        let mut operations = 0usize;
+        let mut stand_in_operations = 0usize;
         // The stand-in side of every seam first: it is Spool's own window,
         // written with one direct `setFrame`, and it is what the user sees
-        // while the real window is behind it. It shares this tick's `now`,
-        // spec and budget with the real windows below (Item #155).
+        // while the real window is behind it. It shares this tick's `now` and
+        // spec with the real windows below, but each side holds its own
+        // budget (Item #167): otherwise the stand-in's one write would spend
+        // the real window's whole-frame write and the visible real window
+        // would stand still for the entire cover flight.
         let stand_in_ids: Vec<WindowId> = self.frame_animator.stand_ins.keys().copied().collect();
         for window_id in stand_in_ids {
-            if operations > 0 && operations + 1 > budget {
+            if stand_in_operations > 0 && stand_in_operations + 1 > budget {
                 // Same rule as the real windows: a deferred write waits for
                 // the next frame instead of stacking on this one.
                 break;
             }
             if self.write_stand_in_frame(window_id, &spec, now) {
-                operations += 1;
+                stand_in_operations += 1;
             }
         }
+        // The real windows start their own count from zero for the same
+        // reason: the stand-in writes above never consume their budget.
+        let mut real_operations = 0usize;
         let mut windows_written = 0usize;
         let window_ids: Vec<WindowId> = self.frame_animator.animations.keys().copied().collect();
         let count = window_ids.len();
@@ -82,13 +88,13 @@ where
                 continue;
             };
             let ops = frame_write_operations(axes);
-            if operations > 0 && operations + ops > budget {
+            if real_operations > 0 && real_operations + ops > budget {
                 // Deferred to the next frame: the budget staggers windows,
                 // it never stacks writes on one tick.
                 break;
             }
             if self.write_frame_plan(window_id, frame, axes, now) {
-                operations += ops;
+                real_operations += ops;
                 windows_written += 1;
             }
         }
