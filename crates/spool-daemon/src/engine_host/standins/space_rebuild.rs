@@ -49,25 +49,8 @@ where
                         self.standins.dismiss(window_id);
                         entry.presented = false;
                     }
-                    self.standins
-                        .present(window_id, rect, entry.content.clone());
+                    self.present_rebuild(window_id, rect, entry.content.clone(), snapshot_target);
                     entry.presented = true;
-                    // The rebuild creates a new platform window, which starts
-                    // with no control presentation. Re-push the cluster from
-                    // the capability state the engine already holds so a
-                    // pointer that never moved still sees a live cluster.
-                    self.present_standin_controls(window_id);
-                    // The rect and the target come from one Layout Memory
-                    // projection, so the worker captures a frame with the
-                    // stand-in's proportions. Reusing the target captured when
-                    // the stand-in was dismissed would keep the old capture
-                    // size and stretch the image over the new rect (ADR-0032
-                    // constraint 1). No target means the remembered state is
-                    // not a proxy any more: register nothing and let the next
-                    // layout pass apply its own projection.
-                    if let Some(target) = snapshot_target {
-                        self.standins.register_snapshot(window_id, target);
-                    }
                     rebuilt += 1;
                     // The next Space read verifies this attempt: consistent
                     // clears the entry, misplaced counts one failed rebuild.
@@ -136,6 +119,33 @@ where
             .unwrap_or(StandInContent::Snapshot(None))
     }
 
+    /// Present the cover a rebuild created and wire the capture chain to it.
+    ///
+    /// The rect and the target come from one Layout Memory projection, so the
+    /// worker captures a frame with the stand-in's proportions. Reusing the
+    /// target captured when the stand-in was dismissed would keep the old
+    /// capture size and stretch the image over the new rect (ADR-0032
+    /// constraint 1). No target means the remembered state is not a proxy any
+    /// more: register nothing and let the next layout pass apply its own
+    /// projection.
+    pub(super) fn present_rebuild(
+        &mut self,
+        window_id: WindowId,
+        rect: Rect,
+        content: StandInContent,
+        snapshot_target: Option<SnapshotTarget>,
+    ) {
+        self.standins.present(window_id, rect, content);
+        // The rebuild creates a new platform window, which starts with no
+        // control presentation. Re-push the cluster from the capability state
+        // the engine already holds so a pointer that never moved still sees a
+        // live cluster.
+        self.present_standin_controls(window_id);
+        if let Some(target) = snapshot_target {
+            self.standins.register_snapshot(window_id, target);
+        }
+    }
+
     pub(super) fn abandon_standin_rebuild(
         &mut self,
         window_id: WindowId,
@@ -155,13 +165,13 @@ where
         if let Some((rect, snapshot_target)) =
             self.cached_rebuild_projection(window_id, entry.target_space)
         {
-            self.standins
-                .present(window_id, rect, StandInContent::Snapshot(None));
+            self.present_rebuild(
+                window_id,
+                rect,
+                StandInContent::Snapshot(None),
+                snapshot_target,
+            );
             entry.presented = true;
-            self.present_standin_controls(window_id);
-            if let Some(target) = snapshot_target {
-                self.standins.register_snapshot(window_id, target);
-            }
         }
         let mut fields = self.standin_space_fields(
             window_id,

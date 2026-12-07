@@ -15,6 +15,10 @@ pub(crate) struct RefreshTarget {
     /// (`None` until the first report). One record per interval keeps a window
     /// whose live facts stay unreadable from writing a diagnostic every tick.
     pub(super) last_starvation_report: Option<std::time::Instant>,
+    /// The last time this target reported an uncapturable window. A separate
+    /// slot, so a just-reported degraded frame read cannot swallow the
+    /// `Notice` that says the capture itself failed.
+    pub(super) last_unavailable_report: Option<std::time::Instant>,
     pub(super) title: Option<String>,
 }
 
@@ -51,6 +55,7 @@ impl RefreshTarget {
             resize_requested: false,
             deferred_reported: false,
             last_starvation_report: None,
+            last_unavailable_report: None,
             title: None,
         }
     }

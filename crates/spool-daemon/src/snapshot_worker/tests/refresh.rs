@@ -483,3 +483,110 @@ fn a_window_capture_unavailable_is_reported_at_notice() {
         Some("capture timed out")
     );
 }
+
+/// Item #170 review: the starvation and capture-failure records must not
+/// share one throttle slot. A window whose frame read is degraded is exactly
+/// the window whose capture tends to fail, so one shared slot swallowed the
+/// `Notice` that says the capture failed.
+#[test]
+fn an_unavailable_capture_is_reported_even_after_a_degraded_frame_read() {
+    let desktop = Desktop {
+        live: live_without_any_frame(),
+    };
+    let capture = Shot {
+        outcome: Err(CaptureFailure::Unavailable("capture timed out".into())),
+        captures: RefCell::new(0),
+    };
+    let diagnostics = Diagnostics::default();
+    let mut target = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(100.0, 100.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+
+    // No geometry fact at all: one Info degraded record, then the capture
+    // attempt fails.
+    let event = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+    assert!(matches!(
+        event,
+        Some(SnapshotWorkerEvent::Unavailable { .. })
+    ));
+
+    let events = diagnostics.events.borrow();
+    assert_eq!(events.len(), 2, "one Info and one Notice: {events:?}");
+    assert_eq!(events[0].level, DiagnosticLevel::Info);
+    assert_eq!(events[1].level, DiagnosticLevel::Notice);
+    assert!(events[1].message.contains("unavailable"));
+}
+
+/// Item #170 P2: the two early returns that used to be silent for a whole
+/// episode — an open resize request and a deferral that keeps the captured
+/// ratio — now each leave one Info record.
+#[test]
+fn an_open_resize_request_and_a_deferred_retry_are_diagnosed() {
+    let desktop = Desktop {
+        live: live(Rect::new(1919.0, 1079.0, 800.0, 400.0)),
+    };
+    let capture = Shot {
+        outcome: Ok(screenshot()),
+        captures: RefCell::new(0),
+    };
+
+    let open_diagnostics = Diagnostics::default();
+    let mut open = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(100.0, 100.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+    assert!(matches!(
+        refresh_target(&mut open, &desktop, &capture, &open_diagnostics),
+        Some(SnapshotWorkerEvent::ResizeRequest { .. })
+    ));
+    assert!(refresh_target(&mut open, &desktop, &capture, &open_diagnostics).is_none());
+    assert!(
+        open_diagnostics.events.borrow().iter().any(|event| {
+            event.level == DiagnosticLevel::Info
+                && event.fields.get("reason").map(String::as_str) == Some("resizeInFlight")
+        }),
+        "an unanswered resize request is diagnosed: {:?}",
+        open_diagnostics.events.borrow()
+    );
+
+    // A target that already holds a frame but whose ratio changed: the first
+    // deferral has nothing new to capture, so the refresh stays silent except
+    // for one Info record.
+    let deferred_diagnostics = Diagnostics::default();
+    let mut deferred = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(100.0, 100.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+    deferred.last_captured_ratio = Some(2.0);
+    deferred.resized_ratio = Some(2.0);
+    deferred.target.target_aspect_ratio = 1.0;
+    assert!(matches!(
+        refresh_target(&mut deferred, &desktop, &capture, &deferred_diagnostics),
+        Some(SnapshotWorkerEvent::ResizeRequest { .. })
+    ));
+    assert!(
+        finish_resize(
+            &mut deferred,
+            ResizeCompletion::Deferred,
+            &capture,
+            &deferred_diagnostics
+        )
+        .is_none()
+    );
+    assert_eq!(*capture.captures.borrow(), 0, "no capture while waiting");
+    assert!(
+        deferred_diagnostics.events.borrow().iter().any(|event| {
+            event.level == DiagnosticLevel::Info
+                && event.fields.get("reason").map(String::as_str) == Some("deferredResize")
+        }),
+        "a deferral that keeps the captured ratio is diagnosed: {:?}",
+        deferred_diagnostics.events.borrow()
+    );
+}

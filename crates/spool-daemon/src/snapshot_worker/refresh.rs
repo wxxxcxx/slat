@@ -19,23 +19,11 @@ where
     let live = match desktop.live_window(target.window_id) {
         Ok(Some(live)) => live,
         Ok(None) => {
-            report_starvation(
-                target,
-                diagnostics,
-                DiagnosticLevel::Info,
-                "the window is not in the shared live window facts",
-                "stand-in snapshot starved; retried on the next refresh",
-            );
+            starved(target, diagnostics, "windowMissing");
             return None;
         }
         Err(_) => {
-            report_starvation(
-                target,
-                diagnostics,
-                DiagnosticLevel::Info,
-                "the shared live window facts could not be read",
-                "stand-in snapshot starved; retried on the next refresh",
-            );
+            starved(target, diagnostics, "windowReadFailed");
             return None;
         }
     };
@@ -49,13 +37,7 @@ where
         .map(|frame| frame.origin)
         .or_else(|| live.window.cg_bounds.map(|bounds| bounds.origin));
     if live.frame.is_none() {
-        report_starvation(
-            target,
-            diagnostics,
-            DiagnosticLevel::Info,
-            "Accessibility reported no live frame",
-            "stand-in snapshot degraded; parking by the remaining geometry fact",
-        );
+        degraded(target, diagnostics, "axFrameMissing");
     }
     let needs_resize = target
         .resized_ratio
@@ -66,22 +48,10 @@ where
             // so take one frame of the window as it is instead of waiting for
             // a frame fact that may never arrive (ADR-0025 keeps the cue).
             if target.last_captured_ratio.is_some() {
-                report_starvation(
-                    target,
-                    diagnostics,
-                    DiagnosticLevel::Info,
-                    "no frame or bounds fact to park the real window by",
-                    "stand-in snapshot starved; retried on the next refresh",
-                );
+                starved(target, diagnostics, "noParkGeometry");
                 return None;
             }
-            report_starvation(
-                target,
-                diagnostics,
-                DiagnosticLevel::Info,
-                "no frame or bounds fact; capturing without a resize",
-                "stand-in snapshot captured without a park write",
-            );
+            degraded(target, diagnostics, "noParkGeometry");
             return capture_target(target, capture, diagnostics);
         };
         target.resize_requested = true;
@@ -97,13 +67,7 @@ where
         });
     }
     if target.resize_requested {
-        report_starvation(
-            target,
-            diagnostics,
-            DiagnosticLevel::Info,
-            "a resize request is still open",
-            "stand-in snapshot starved; the capture waits for the resize answer",
-        );
+        starved(target, diagnostics, "resizeInFlight");
         return None;
     }
 
@@ -144,13 +108,7 @@ where
         if target.last_captured_ratio.is_none() {
             return capture_target(target, capture, diagnostics);
         }
-        report_starvation(
-            target,
-            diagnostics,
-            DiagnosticLevel::Info,
-            "a deferred resize keeps the captured ratio",
-            "stand-in snapshot starved; retried when the resize is issued",
-        );
+        starved(target, diagnostics, "deferredResize");
         return None;
     }
     target.deferred_reported = false;
@@ -200,14 +158,9 @@ where
         Err(CaptureFailure::Unavailable(reason)) => {
             // A window that stays uncapturable is the visible symptom of a
             // blank stand-in, so it must reach the log at a level the file
-            // sink actually writes (Debug is never enabled).
-            report_starvation(
-                target,
-                diagnostics,
-                DiagnosticLevel::Notice,
-                &reason,
-                "stand-in window capture unavailable",
-            );
+            // sink actually writes (Debug is never enabled). Its own throttle
+            // slot keeps an earlier Info record from swallowing it.
+            unavailable(target, diagnostics, &reason);
             Some(SnapshotWorkerEvent::Unavailable {
                 window_id: target.window_id,
                 generation: target.generation,
@@ -221,9 +174,63 @@ where
 /// a record on every 500 ms tick.
 const STARVATION_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
-fn report_starvation<G>(
+fn starved<G>(target: &mut RefreshTarget, diagnostics: &G, reason: &str)
+where
+    G: DiagnosticsReporting,
+{
+    report_throttled(
+        target,
+        diagnostics,
+        ThrottleSlot::Starvation,
+        DiagnosticLevel::Info,
+        reason,
+        "stand-in snapshot starved; retried on the next refresh",
+    );
+}
+
+/// A refresh that captured or parked through a weaker fact than the AX frame.
+fn degraded<G>(target: &mut RefreshTarget, diagnostics: &G, reason: &str)
+where
+    G: DiagnosticsReporting,
+{
+    report_throttled(
+        target,
+        diagnostics,
+        ThrottleSlot::Starvation,
+        DiagnosticLevel::Info,
+        reason,
+        "stand-in snapshot degraded; park uses the remaining geometry fact",
+    );
+}
+
+/// A window ScreenCaptureKit could not produce a frame for.
+fn unavailable<G>(target: &mut RefreshTarget, diagnostics: &G, reason: &str)
+where
+    G: DiagnosticsReporting,
+{
+    report_throttled(
+        target,
+        diagnostics,
+        ThrottleSlot::Unavailable,
+        DiagnosticLevel::Notice,
+        reason,
+        "stand-in window capture unavailable",
+    );
+}
+
+/// Which throttle owns the record. Starvation records are `Info` and say the
+/// refresh did nothing; the `Unavailable` `Notice` says a capture was
+/// attempted and failed. One shared slot would let a just-reported degraded
+/// frame read swallow the Notice for that same window (Item #170 review).
+enum ThrottleSlot {
+    Starvation,
+    Unavailable,
+}
+
+fn report_throttled<G>(
     target: &mut RefreshTarget,
     diagnostics: &G,
+    slot: ThrottleSlot,
     level: DiagnosticLevel,
     reason: &str,
     message: &str,
@@ -234,13 +241,14 @@ fn report_starvation<G>(
         return;
     }
     let now = std::time::Instant::now();
-    if target
-        .last_starvation_report
-        .is_some_and(|last| now.saturating_duration_since(last) < STARVATION_REPORT_INTERVAL)
-    {
+    let last = match slot {
+        ThrottleSlot::Starvation => &mut target.last_starvation_report,
+        ThrottleSlot::Unavailable => &mut target.last_unavailable_report,
+    };
+    if last.is_some_and(|at| now.saturating_duration_since(at) < STARVATION_REPORT_INTERVAL) {
         return;
     }
-    target.last_starvation_report = Some(now);
+    *last = Some(now);
     diagnostics.report(DiagnosticEvent::new(
         level,
         message,
