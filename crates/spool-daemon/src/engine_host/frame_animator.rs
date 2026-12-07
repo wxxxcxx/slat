@@ -5,7 +5,8 @@
 //! module owns the per-frame writes:
 //!
 //! - **Absolute-time timeline.** Every animation carries an `Instant` start
-//!   and a [`FrameAnimationSpec`] (220 ms, `ease-out-cubic`). The engine loop
+//!   and a [`FrameAnimationSpec`] (the configured duration, `ease-out-cubic`).
+//!   The engine loop
 //!   passes `now` in; nothing here asks the platform for a clock.
 //! - **Only the changed axes per frame.** [`frame_write_axes`] narrows each
 //!   frame write to the axes that actually moved; a both-axes frame is one
@@ -77,7 +78,7 @@ where
         interactive: bool,
         now: Instant,
     ) {
-        let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+        let spec = self.frame_animation_spec;
         if self.frame_animator.owns(window_id) {
             self.retarget_frame_animation(window_id, to, now);
             return;
@@ -121,7 +122,7 @@ where
     /// from the landing frame ([`Self::complete_frame_animation`]). That
     /// degradation is reported once per segment.
     fn retarget_frame_animation(&mut self, window_id: WindowId, to: Rect, now: Instant) {
-        let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+        let spec = self.frame_animation_spec;
         let Some(animation) = self.frame_animator.animations.get(&window_id).copied() else {
             return;
         };
@@ -256,7 +257,7 @@ where
     /// The end of one timeline: verify the landing, land it instantly when it
     /// missed, release the window's guard, and start the queued continuation.
     pub(super) fn finish_frame_animation(&mut self, window_id: WindowId, now: Instant) {
-        let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
+        let spec = self.frame_animation_spec;
         let Some(animation) = self.frame_animator.animations.get(&window_id).copied() else {
             return;
         };

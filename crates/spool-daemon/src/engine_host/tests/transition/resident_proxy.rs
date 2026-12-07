@@ -506,7 +506,7 @@ fn a_swap_flight_moves_the_whole_target_on_the_shared_timeline() {
         );
         assert_eq!(
             *duration_ms,
-            spool_domain::FRAME_ANIMATION_DURATION.as_millis() as u64,
+            host.frame_animation_spec.duration.as_millis() as u64,
             "the cover moves on the same timeline spec as the real windows"
         );
     }

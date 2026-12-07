@@ -1,4 +1,5 @@
 use super::*;
+use spool_domain::FrameAnimationSpec;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -15,11 +16,14 @@ where
         // runtime never re-reads the config. ADR-0044: the composite runs the
         // dual path — fitting targets write directly with animation intent
         // (the `windowFrameAnimation` grant), parked windows fly their covers
-        // on the same engine timeline (ADR-0046, Item #155).
-        // `layoutTransitionDurationMs` still decides whether the transition
-        // mechanism exists at all; the motion duration is the timeline spec's.
+        // on the same engine timeline (ADR-0046, Item #155). The same
+        // resolution also fixes the timeline's duration, so the two can never
+        // disagree about whether (and how fast) layout animation exists: a
+        // disabled switch or a zero `layoutTransitionDurationMs` resolves to
+        // no spec and to `InstantPresentation`.
+        let frame_animation_spec = FrameAnimationSpec::from_layout_config(&config);
         let presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation> =
-            if config.layout_transition_animation && config.layout_transition_duration_ms > 0 {
+            if frame_animation_spec.is_some() {
                 Box::new(crate::engine_host::transition::CompositePresentation::new(
                     config.window_frame_animation,
                 ))
@@ -86,6 +90,7 @@ where
             split_handle_drag: SplitHandleDrag::default(),
             split_handle_profile_changed: false,
             presentation,
+            frame_animation_spec: frame_animation_spec.unwrap_or(FrameAnimationSpec::DISABLED),
             slot_drag: None,
             slot_drag_hover: None,
             overlay_reveal: OverlayReveal::default(),

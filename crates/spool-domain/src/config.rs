@@ -46,7 +46,7 @@ pub const SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS: u32 = 250;
 /// Inclusive upper bound for `spaceStretchDurationMs`.
 pub const SPACE_STRETCH_DURATION_MAX_MS: u32 = 1000;
 /// The single runtime default for `layoutTransitionDurationMs`.
-pub const LAYOUT_TRANSITION_DURATION_DEFAULT_MS: u32 = 500;
+pub const LAYOUT_TRANSITION_DURATION_DEFAULT_MS: u32 = 700;
 /// Inclusive upper bound for `layoutTransitionDurationMs`; 0 turns transitions off.
 pub const LAYOUT_TRANSITION_DURATION_MAX_MS: u32 = 1000;
 
@@ -361,8 +361,8 @@ pub struct LayoutConfig {
     /// Off means both paths write instantly — direct writes lose their
     /// animation intent and parked windows land without a flight.
     pub layout_transition_animation: bool,
-    /// AppKit animation duration for parked stand-in flights, in
-    /// milliseconds (ADR-0044 §5); 0 disables transitions entirely.
+    /// Engine layout-transition timeline duration, in milliseconds (ADR-0046
+    /// §2 as amended); 0 disables animation exactly like the animation switch.
     pub layout_transition_duration_ms: u32,
     /// Which synthesized transition a Space Switch uses.
     pub space_switch_animation: SpaceSwitchAnimation,
@@ -447,11 +447,11 @@ mod tests {
 
     #[test]
     fn layout_transition_defaults_do_not_drift() {
-        assert_eq!(LAYOUT_TRANSITION_DURATION_DEFAULT_MS, 500);
+        assert_eq!(LAYOUT_TRANSITION_DURATION_DEFAULT_MS, 700);
         assert_eq!(LAYOUT_TRANSITION_DURATION_MAX_MS, 1000);
         let config = LayoutConfig::default();
         assert!(config.layout_transition_animation);
-        assert_eq!(config.layout_transition_duration_ms, 500);
+        assert_eq!(config.layout_transition_duration_ms, 700);
     }
 
     #[test]

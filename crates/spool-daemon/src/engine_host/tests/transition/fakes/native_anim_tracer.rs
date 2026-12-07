@@ -74,7 +74,7 @@ impl StandInPresenter for FlightRecordingStandIns {
         self.flights.borrow_mut().push((
             stand_in,
             target,
-            spool_domain::FRAME_ANIMATION_DURATION.as_millis() as u64,
+            u64::from(pinned_transition_mechanism_config().layout_transition_duration_ms),
         ));
         self.inner.begin_stand_in_frame_timeline(stand_in, target);
     }

@@ -71,19 +71,20 @@ use spool_domain::{
     ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent,
     DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
     DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
-    FloatingMoveOutcome, FocusDirection, FocusOwner, FocusRingPresentationSpec, GeometryOutcome,
-    HotkeyCommand, InteractionPresenting, KeyBinding, KnownSpaces, LayoutConfig, LayoutPassReport,
-    LayoutRatioAction, LayoutWindowStatus, MaximizeLayer, MaximizeOutcome, PauseReason,
-    PointerEventObserving, PointerReading, PointerWriting, ProcessId, Reach, ReconcileGate,
-    ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision, RuleEvaluation, RuleFacts,
-    RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
-    StageManagerObserving, StandInLanding, StandInWrite, SystemEventObserving, TransitionKind,
-    Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, WriteAxes, WriteIntent,
-    WriteKind, backdrop_surfaces, current_space_is_fullscreen, resolve_display_target,
-    resolve_space_target, split_handle_placements,
+    FloatingMoveOutcome, FocusDirection, FocusOwner, FocusRingPresentationSpec, FrameAnimationSpec,
+    GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding, KnownSpaces, LayoutConfig,
+    LayoutPassReport, LayoutRatioAction, LayoutWindowStatus, MaximizeLayer, MaximizeOutcome,
+    PauseReason, PointerEventObserving, PointerReading, PointerWriting, ProcessId, Reach,
+    ReconcileGate, ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision,
+    RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId,
+    SpaceSwitchAnimation, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
+    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInWrite,
+    SystemEventObserving, TransitionKind, Window, WindowClass, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState, WindowWriteError,
+    WindowWriting, WriteAxes, WriteIntent, WriteKind, backdrop_surfaces,
+    current_space_is_fullscreen, resolve_display_target, resolve_space_target,
+    split_handle_placements,
 };
 use standins::SessionPoll;
 use std::cell::RefCell;
@@ -188,6 +189,12 @@ where
     /// resolve a running flight; the stateless strategy keeps its no-op
     /// default.
     presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation>,
+    /// The layout-transition timeline this host runs, resolved once from
+    /// `layoutTransitionDurationMs` / `layoutTransitionAnimation` at
+    /// construction (ADR-0046 §2). A disabled configuration resolves to
+    /// [`FrameAnimationSpec::DISABLED`], whose zero duration is already
+    /// finished, so the per-frame driver never interpolates.
+    frame_animation_spec: FrameAnimationSpec,
     slot_drag: Option<SlotDragState>,
     /// The target window currently under the pointer during a Slot Drag. It is
     /// presentation-only; resolution still comes from the frozen gesture.

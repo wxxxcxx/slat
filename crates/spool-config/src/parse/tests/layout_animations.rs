@@ -48,7 +48,7 @@ fn layout_transition_animation_defaults_on_and_accepts_both_booleans() {
 
 #[test]
 fn layout_transition_duration_accepts_its_whole_range() {
-    assert_eq!(parse("").unwrap().layout_transition_duration_ms, 500);
+    assert_eq!(parse("").unwrap().layout_transition_duration_ms, 700);
     for source in [
         "layoutTransitionDurationMs = 0",
         "layoutTransitionDurationMs = 1000",
