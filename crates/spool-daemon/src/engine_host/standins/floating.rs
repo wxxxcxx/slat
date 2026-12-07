@@ -178,7 +178,11 @@ where
             .flat_map(|(space, _)| {
                 self.spaces
                     .view(*space)
-                    .map(|view| view.window_chain().window_ids())
+                    // `window_ids` is chain + floating layer. Reading only the
+                    // chain dropped a floating window's stand-in from the
+                    // visible set, which unregistered its snapshot worker and
+                    // left the cover without a screenshot (Item #170 P1).
+                    .map(|view| view.window_ids())
                     .unwrap_or_default()
             })
             .collect::<BTreeSet<_>>();

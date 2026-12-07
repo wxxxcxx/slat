@@ -146,11 +146,22 @@ where
         entry.awaiting_verification = false;
         // Keep a visible container: one snapshot-less placeholder, badge
         // included (ADR-0025).
-        if let Some(rect) = self.cached_rebuild_rect(window_id, entry.target_space) {
+        //
+        // The abandoned stand-in keeps its snapshot worker (Item #170 P1):
+        // presenting without registering left a fresh platform window with no
+        // capture chain at all, so it stayed blank glass for the rest of its
+        // life. The target comes from the same Layout Memory projection as the
+        // rect, so the worker captures a frame with the stand-in's proportions.
+        if let Some((rect, snapshot_target)) =
+            self.cached_rebuild_projection(window_id, entry.target_space)
+        {
             self.standins
                 .present(window_id, rect, StandInContent::Snapshot(None));
             entry.presented = true;
             self.present_standin_controls(window_id);
+            if let Some(target) = snapshot_target {
+                self.standins.register_snapshot(window_id, target);
+            }
         }
         let mut fields = self.standin_space_fields(
             window_id,

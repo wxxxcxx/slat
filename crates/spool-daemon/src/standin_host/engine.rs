@@ -95,26 +95,34 @@ impl EngineStandIns for ManagedStandIns {
                     .resize_completed(window_id, generation, completion);
                 continue;
             }
-            let Some(rect) = self.presented_rects.get(&window_id).copied() else {
-                continue;
-            };
+            // A capture can land while no cover is on screen: the worker of a
+            // stand-in whose rebuild has not presented yet, or one whose
+            // cover was dismissed between the resize answer and this frame.
+            // The image is still the newest fact about that window, so it
+            // replaces `last_screenshots` and the next present shows it; only
+            // this frame has no rect to place it on (Item #170 P3).
+            let presented = self.presented_rects.get(&window_id).copied();
             match event {
                 SnapshotWorkerEvent::ResizeRequest { .. } => unreachable!(),
                 SnapshotWorkerEvent::Ready { screenshot, .. } => {
                     self.last_screenshots.insert(window_id, screenshot.clone());
-                    self.presenter.present(
-                        window_id,
-                        rect,
-                        StandInContent::Snapshot(Some(screenshot)),
-                    );
+                    if let Some(rect) = presented {
+                        self.presenter.present(
+                            window_id,
+                            rect,
+                            StandInContent::Snapshot(Some(screenshot)),
+                        );
+                    }
                 }
                 SnapshotWorkerEvent::PermissionDenied { .. }
                 | SnapshotWorkerEvent::Unavailable { .. } => {
                     // A denied or failed capture is "no new snapshot", not a
                     // separate render state: keep the previous frame if there
                     // is one and otherwise leave the backdrop plus badge.
-                    self.presenter
-                        .present(window_id, rect, StandInContent::Snapshot(None));
+                    if let Some(rect) = presented {
+                        self.presenter
+                            .present(window_id, rect, StandInContent::Snapshot(None));
+                    }
                 }
             }
         }

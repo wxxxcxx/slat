@@ -1,7 +1,10 @@
 use super::super::{
     RefreshTarget, ResizeCompletion, SnapshotWorkerEvent, finish_resize, refresh_target,
 };
-use super::support::{Desktop, Diagnostics, Shot, live, screenshot};
+use super::support::{
+    AbsentDesktop, Desktop, Diagnostics, Shot, live, live_without_any_frame, live_without_ax_frame,
+    screenshot,
+};
 use spool_domain::{CaptureFailure, DiagnosticLevel, Rect, Size, WindowId};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -317,4 +320,166 @@ fn a_deferred_completion_releases_the_worker_from_its_resize_request() {
         "the released worker captures instead of starving the stand-in"
     );
     assert!(matches!(event, Some(SnapshotWorkerEvent::Ready { .. })));
+}
+
+/// Item #170 P2: a window whose `AXFrame` is unreadable still has
+/// WindowServer bounds, and the park target only needs an origin. Returning
+/// silently there starved the stand-in of every capture for as long as the
+/// Accessibility read stayed empty.
+#[test]
+fn an_unknown_ax_frame_parks_by_the_bounds_origin_instead_of_starving() {
+    let desktop = Desktop {
+        live: live_without_ax_frame(Rect::new(1919.0, 1079.0, 800.0, 400.0)),
+    };
+    let capture = Shot {
+        outcome: Ok(screenshot()),
+        captures: RefCell::new(0),
+    };
+    let diagnostics = Diagnostics::default();
+    let mut target = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(100.0, 100.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+
+    let event = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+
+    assert!(
+        matches!(
+            event,
+            Some(SnapshotWorkerEvent::ResizeRequest { ref frame, .. })
+                if *frame == Rect::new(1919.0, 1079.0, 800.0, 400.0)
+        ),
+        "the bounds origin parks the window; a missing AX frame is not a reason to skip the capture"
+    );
+    assert!(
+        diagnostics.events.borrow().iter().any(|event| {
+            event.level == DiagnosticLevel::Info
+                && event.fields.get("window").map(String::as_str) == Some("7")
+        }),
+        "the degraded geometry read is recorded instead of staying silent"
+    );
+}
+
+/// Item #170 P2: with no geometry fact at all, the first refresh captures the
+/// frame the window has now (a capture needs only the window id) instead of
+/// returning `None` forever.
+#[test]
+fn a_window_with_no_frame_fact_still_yields_one_capture() {
+    let desktop = Desktop {
+        live: live_without_any_frame(),
+    };
+    let capture = Shot {
+        outcome: Ok(screenshot()),
+        captures: RefCell::new(0),
+    };
+    let diagnostics = Diagnostics::default();
+    let mut target = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(100.0, 100.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+
+    let event = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+    assert!(
+        matches!(
+            event,
+            Some(SnapshotWorkerEvent::Ready { generation: 1, .. })
+        ),
+        "a window with no parkable origin still gets a frame on the stand-in"
+    );
+    assert_eq!(*capture.captures.borrow(), 1);
+
+    let retry = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+    assert!(
+        retry.is_none(),
+        "the frame already on the stand-in is not re-captured every tick"
+    );
+    assert_eq!(*capture.captures.borrow(), 1);
+}
+
+/// Item #170 P2: an unreadable live window left every tick silent. It now
+/// leaves one Info record per interval, so a starved stand-in is diagnosable.
+#[test]
+fn an_unreadable_live_window_is_diagnosed_instead_of_starving_silently() {
+    let capture = Shot {
+        outcome: Ok(screenshot()),
+        captures: RefCell::new(0),
+    };
+    let diagnostics = Diagnostics::default();
+    let mut target = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(100.0, 100.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+
+    assert!(
+        refresh_target(&mut target, &AbsentDesktop, &capture, &diagnostics).is_none(),
+        "a window the live facts do not describe is not captured"
+    );
+    let events = diagnostics.events.borrow();
+    assert_eq!(events.len(), 1, "one starvation record on the first tick");
+    assert_eq!(events[0].level, DiagnosticLevel::Info);
+    assert!(
+        events[0].message.contains("starved"),
+        "the message says why the stand-in stays without a frame: {}",
+        events[0].message
+    );
+    assert_eq!(
+        events[0].fields.get("window").map(String::as_str),
+        Some("7")
+    );
+    drop(events);
+
+    assert!(refresh_target(&mut target, &AbsentDesktop, &capture, &diagnostics).is_none());
+    assert_eq!(
+        diagnostics.events.borrow().len(),
+        1,
+        "a starved target restates itself at most once per minute, not once per tick"
+    );
+    assert_eq!(*capture.captures.borrow(), 0);
+}
+
+/// Item #170 P4: an uncapturable window is the visible blank stand-in. It
+/// reaches the log at a level the file sink writes; `Debug` was never enabled.
+#[test]
+fn a_window_capture_unavailable_is_reported_at_notice() {
+    let capture = Shot {
+        outcome: Err(CaptureFailure::Unavailable("capture timed out".into())),
+        captures: RefCell::new(0),
+    };
+    let diagnostics = Diagnostics::default();
+    let mut target = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(100.0, 100.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+
+    let event = finish_resize(
+        &mut target,
+        ResizeCompletion::Completed,
+        &capture,
+        &diagnostics,
+    );
+    assert!(matches!(
+        event,
+        Some(SnapshotWorkerEvent::Unavailable { generation: 1, .. })
+    ));
+
+    let events = diagnostics.events.borrow();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].level,
+        DiagnosticLevel::Notice,
+        "a window that cannot be captured must be visible in the log"
+    );
+    assert!(events[0].message.contains("unavailable"));
+    assert_eq!(
+        events[0].fields.get("reason").map(String::as_str),
+        Some("capture timed out")
+    );
 }

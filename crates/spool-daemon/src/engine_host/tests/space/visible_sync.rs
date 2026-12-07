@@ -833,3 +833,39 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         "tiling off must restore parked window onscreen: {restored_frame:?}"
     );
 }
+
+/// Item #170 P1: the visible set unregisters a stand-in's snapshot worker for
+/// every window it omits. Reading only the chain dropped the floating layer,
+/// so a floating window's cover lost its capture chain on the next sync.
+#[test]
+fn a_floating_window_stays_visible_to_its_snapshot_worker() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, _world, _diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    assert_eq!(
+        host.spaces.add_floating_window(WindowId(2)),
+        spool_domain::ActiveSpaceOutcome::Applied,
+        "window 2 leaves the chain for the floating layer"
+    );
+    assert!(
+        host.spaces
+            .view(SpaceId(7))
+            .is_some_and(|view| view.floating_layer().contains(WindowId(2))),
+        "the window really is floating"
+    );
+
+    host.sync_standin_visibility(&[(SpaceId(7), single_display_with_spaces(7, 8))]);
+
+    let visible = standins
+        .visible_windows
+        .borrow()
+        .last()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        visible.contains(&WindowId(2)),
+        "a floating window's stand-in keeps its worker: {visible:?}"
+    );
+    assert!(visible.contains(&WindowId(1)), "the chain is still visible");
+}

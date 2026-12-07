@@ -331,6 +331,44 @@ fn a_target_space_visibility_flip_allows_a_new_rebuild_round() {
     );
 }
 
+/// Item #170 P1: an abandoned rebuild re-presents a placeholder. Before this
+/// fix it presented without registering a snapshot worker, so the fresh
+/// platform window had no capture chain and stayed blank glass for the rest
+/// of its life.
+#[test]
+fn an_abandoned_rebuild_keeps_a_snapshot_worker_for_its_placeholder() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, _world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(8)), standins.clone());
+    host.start();
+    for _ in 0..4 {
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+    }
+    assert_eq!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .filter(|event| event.message == "stand-in Space rebuild abandoned")
+            .count(),
+        1,
+        "the window abandons after three failed rebuilds"
+    );
+
+    // `dismiss` drops the registration; the abandon placeholder must restore
+    // it from the same Layout Memory projection as its rect.
+    assert!(
+        standins.targets.borrow().contains_key(&WindowId(1)),
+        "the abandoned placeholder still has a snapshot target: {:?}",
+        standins.registered.borrow()
+    );
+    assert!(
+        standins.presented.borrow().contains_key(&WindowId(1)),
+        "the placeholder is back on screen"
+    );
+}
+
 #[test]
 fn a_window_that_moved_while_pending_rebuilds_in_its_current_space() {
     let standins = RecordingEngineStandIns::default();
