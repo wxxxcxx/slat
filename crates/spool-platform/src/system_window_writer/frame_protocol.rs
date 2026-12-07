@@ -3,35 +3,59 @@
 
 use spool_domain::{Rect, WindowWriteError, WriteAxes};
 
-/// Writes one frame according to `axes`.
+/// Which arrangement of a whole-frame write the caller wants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FrameOrder {
+    /// `size → position → size`: the placement order.
+    Placement,
+    /// `position → size`: the park order (Item #164).
+    Park,
+}
+
+/// Writes one whole frame in the order `order` asks for; single-axis shapes
+/// are the same in both orders.
 ///
-/// [`WriteAxes::Full`] is `size → position → size`. Never reorder it to
-/// `position → size`. macOS clamps every `AXSize` write to what fits on the
-/// display the window is currently on, so a size written after the move is
-/// clamped against the *old* display; the window would land on the new display
-/// with a truncated frame. Writing the size first, moving, and writing the
-/// same size again gives the window its full size on the display it now
-/// occupies. yabai, AeroSpace, Silica, Hammerspoon and Rectangle all use this
-/// order for exactly this reason
+/// [`WriteAxes::Full`] in [`FrameOrder::Placement`] is `size → position →
+/// size`. A placement must never reorder it to a bare `position → size`
+/// (Item #164's park arm is the one deliberate exception): macOS clamps every
+/// `AXSize` write to what fits on the display the window is currently on, so a
+/// size written only after the move is clamped against the *old* display; the
+/// window would land on the new display with a truncated frame. Writing the
+/// size first, moving, and writing the same size again gives the window its
+/// full size on the display it now occupies. yabai, AeroSpace, Silica,
+/// Hammerspoon and Rectangle all use this order for exactly this reason
 /// (`.scratch/wm-research/window-management-comparison.md` §3.1).
 ///
 /// The single-axis shapes exist because macOS drops one of two
 /// `AXSize`→`AXPosition` writes issued back to back: a write that changes only
 /// one axis must not pay for the other axis's system call.
-pub(crate) fn run_frame_protocol(
+pub(crate) fn run_protocol(
     frame: Rect,
     axes: WriteAxes,
-    mut write_size: impl FnMut(spool_domain::Size) -> Result<(), WindowWriteError>,
-    mut write_position: impl FnMut(spool_domain::Point) -> Result<(), WindowWriteError>,
+    order: FrameOrder,
+    write_size: impl FnMut(spool_domain::Size) -> Result<(), WindowWriteError>,
+    write_position: impl FnMut(spool_domain::Point) -> Result<(), WindowWriteError>,
 ) -> Result<(), WindowWriteError> {
-    match axes {
-        WriteAxes::Full => {
+    let (mut write_size, mut write_position) = (write_size, write_position);
+    match (axes, order) {
+        // The park arm moves the window off the visible area first and only
+        // then gives it the landing size there (Item #164). A park's own size
+        // write is a resize: macOS pulls a resized off-screen window back on
+        // screen, so writing the size first is exactly the visible shrink the
+        // owner reported at the old origin. The park endpoint is off screen by
+        // construction, so the move can go first; the placement leg that
+        // follows still pays `size → position → size`.
+        (WriteAxes::Full, FrameOrder::Park) => {
+            write_position(frame.origin)?;
+            write_size(frame.size)
+        }
+        (WriteAxes::Full, FrameOrder::Placement) => {
             write_size(frame.size)?;
             write_position(frame.origin)?;
             write_size(frame.size)
         }
-        WriteAxes::PositionOnly => write_position(frame.origin),
-        WriteAxes::SizeOnly => write_size(frame.size),
+        (WriteAxes::PositionOnly, _) => write_position(frame.origin),
+        (WriteAxes::SizeOnly, _) => write_size(frame.size),
     }
 }
 
@@ -95,7 +119,7 @@ pub(crate) fn verify_landing(
 /// full-protocol tests, so the recorded step shape has one definition.
 #[cfg(test)]
 pub(crate) mod test_support {
-    use super::run_frame_protocol;
+    use super::{FrameOrder, run_protocol};
     use spool_domain::{Point, Rect, Size, WindowWriteError, WriteAxes};
     use std::cell::RefCell;
 
@@ -113,6 +137,24 @@ pub(crate) mod test_support {
         axes: WriteAxes,
         fail_at: Option<usize>,
     ) -> (Vec<FrameWrite>, Result<(), WindowWriteError>) {
+        record_in(frame, axes, FrameOrder::Placement, fail_at)
+    }
+
+    /// [`record`] in the park order: the arm that moves the window off screen
+    /// before it resizes it (Item #164).
+    pub(crate) fn record_park(
+        frame: Rect,
+        fail_at: Option<usize>,
+    ) -> (Vec<FrameWrite>, Result<(), WindowWriteError>) {
+        record_in(frame, WriteAxes::Full, FrameOrder::Park, fail_at)
+    }
+
+    fn record_in(
+        frame: Rect,
+        axes: WriteAxes,
+        order: FrameOrder,
+        fail_at: Option<usize>,
+    ) -> (Vec<FrameWrite>, Result<(), WindowWriteError>) {
         let writes = RefCell::new(Vec::new());
         let write = |step: FrameWrite| {
             let mut writes = writes.borrow_mut();
@@ -124,9 +166,10 @@ pub(crate) mod test_support {
                 Ok(())
             }
         };
-        let result = run_frame_protocol(
+        let result = run_protocol(
             frame,
             axes,
+            order,
             |size| write(FrameWrite::Size(size)),
             |origin| write(FrameWrite::Position(origin)),
         );
@@ -136,8 +179,28 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{FrameWrite, record};
+    use super::test_support::{FrameWrite, record, record_park};
     use spool_domain::{Rect, WriteAxes};
+
+    /// Item #164: the park arm moves the window off the visible area first and
+    /// only resizes it there. The reverse arm is the visible shrink the owner
+    /// reported: macOS pulls a resized off-screen window back on screen, so a
+    /// size written before the move lands at the window's old origin.
+    #[test]
+    fn a_park_moves_the_window_off_screen_before_it_resizes_it() {
+        let frame = Rect::new(1_000.0, 800.0, 900.0, 600.0);
+        let (writes, result) = record_park(frame, None);
+
+        assert!(result.is_ok());
+        assert_eq!(
+            writes,
+            vec![
+                FrameWrite::Position(frame.origin),
+                FrameWrite::Size(frame.size),
+            ],
+            "the park order is position → size, never size → position → size"
+        );
+    }
 
     #[test]
     fn position_only_writes_only_position() {

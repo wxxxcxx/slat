@@ -228,3 +228,9 @@ Item #152（`.scratch/anim-per-frame/spec.md`，owner 2026-12-06 拍板）把本
 5. **相邻 ADR**：ADR-0032（latest-wins、不回滚）保留并被 ADR-0046 收紧为「在飞 retarget 以视觉帧续飞、打断按最新目标落位」；ADR-0041 / 0042 / 0040 的机制补记以 ADR-0044 为准，本次不再二次修订。
 
 一致性：GLOSSARY「Transition Kind」与「Staged Animated Write」（退役）「Tween Settle Check」（改义为动画结束后核对）同步，并新增「Frame Animation（逐帧动画）」；本 ADR §1/§4/§5 中被取代的段落以本条与 ADR-0046 为准。真机观感项（统一时长与缓动、两窗交换同步性、retarget 续飞、打断不回弹、`Instant` 三步落位）在 ADR-0046 登记为 `待人工验收`，本 ADR 不声称真机通过。
+
+## Amendment（2026-12-07：park 腿的写序例外）
+
+§4「组合写位置残差」的「写入协议保持 size→pos→size 不变（永不去序）」原本覆盖全部整帧写。Item #164 的真机报告（还原需要 park 的窗口时，窗口先可见地缩小并跑到左上角，替身之后才出现）证明 park 腿必须反过来：macOS 会把被 resize 的屏外窗口拉回屏幕，第一步 `AXSize` 就落在旧原点。
+
+裁决：**park 腿的整帧写序是 `position → size`**（先移出可见区，再在屏外改尺寸），其余写入（placement、逐帧 `Animated` 帧、tween settle 补轴）仍是 `size → position → size`。写法与理由记在 ADR-0046 的 2026-12-07 Amendment；§1「park 段一律瞬时」与 §3 的身份换手语义不变。

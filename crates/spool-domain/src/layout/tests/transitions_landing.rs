@@ -314,10 +314,23 @@ fn preview_traversal_matches_the_landing_when_a_window_crosses_out_of_a_proxy() 
         &mut memory,
     );
     assert_eq!(report.written_windows, vec![id]);
-    assert_eq!(fixture.state.borrow().writes, vec![(id, frame)]);
+    // Item #164: the unpark arm moves the parked window off screen at the
+    // landing size, then the placement writes the real frame; only then does
+    // the stand-in retreat.
+    let parked_at = crate::layout::calculate_offscreen_rect(
+        frame.size,
+        fixture.screen,
+        fixture.tree.config.offscreen_corner,
+    );
+    assert_eq!(
+        fixture.state.borrow().writes,
+        vec![(id, parked_at), (id, frame)],
+        "the park resize never happens where the user can see it"
+    );
     assert_eq!(
         fixture.state.borrow().events.as_slice(),
         [
+            format!("write:{}", id.0),
             format!("write:{}", id.0),
             format!("standin:dismiss:{}", id.0)
         ],

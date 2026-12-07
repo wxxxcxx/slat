@@ -1,0 +1,52 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "6b0dc6f4",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "BLOCKED",
+    "input-monitoring": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "The park arm writes position before size, so a restore moves the parked window off the visible area before it resizes it.",
+      "status": "PASS",
+      "detail": "system_window_writer::frame_protocol::tests::a_park_moves_the_window_off_screen_before_it_resizes_it asserts the two steps in order; the placement arm keeps size -> position -> size in the_frame_protocol_writes_size_position_size."
+    },
+    {
+      "check": "A Maximize exit restores a parked neighbour as park (off screen) then placement, both Instant.",
+      "status": "PASS",
+      "detail": "layout::tests::maximize_restore::maximize_exit_moves_a_parked_neighbour_off_screen_before_resizing_it asserts the intent sequence, the off-screen park frame at the landing size, and the Instant placement."
+    },
+    {
+      "check": "The settled landing sink unparks a remembered park with the same arm.",
+      "status": "PASS",
+      "detail": "layout::tests::transition_legs::a_settled_unpark_moves_the_window_off_screen_before_resizing_it asserts park then placement and that the park rect is off screen."
+    },
+    {
+      "check": "The cover flight's landing and the settled unpack keep reporting one effect write while issuing two legs.",
+      "status": "PASS",
+      "detail": "layout::tests::transitions_landing::preview_traversal_matches_the_landing_when_a_window_crosses_out_of_a_proxy and transition_legs::an_unpack_landing_is_instant_whatever_the_pass_intended were updated to the two-leg expectation; both transitions stay Instant."
+    }
+  ],
+  "remaining_boundaries": [
+    "The restored Monocle-exit hand-over was not executed on a real desktop: accessibility and input-monitoring are BLOCKED in this environment. The visible outcome (no shrink at the top-left, stand-in animation stays continuous) is registered as 待人工验收 in .scratch/monocle-fixes/issues/03-restore-order-moves-the-parked-window-out-first.md.",
+    "RM-WRITE-001 item 6 (park/restore landing) stays 待人工验收 in docs/agents/real-machine-regression.md.",
+    "The background-Space landing still issues its park leg through the off-Space placement intent, so an off-screen Space's park keeps the placement order; that Space is not visible, so the owner-visible artifact cannot occur there."
+  ]
+}

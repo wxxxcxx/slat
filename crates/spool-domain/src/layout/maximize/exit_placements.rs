@@ -2,7 +2,9 @@
 //! that applies it through the settled prepare/write/finish path.
 
 use super::super::containment::WindowTileState;
-use super::super::effect::{LayoutEffect, WriteNote, apply_effect, write_effect};
+use super::super::effect::{
+    LayoutEffect, WriteNote, apply_effect, apply_effect_from_park, write_effect,
+};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
@@ -149,15 +151,38 @@ pub fn apply_maximize_exit_placements(
         );
         report.writes += 1;
         report.written_windows.push(window_id);
-        let result = apply_effect(
-            window_id,
-            WriteNote::whole_frame(None, transition.kind),
-            effect,
-            writer,
-            diagnostics,
-            standins,
-            &mut report,
-        );
+        let note = WriteNote::whole_frame(None, transition.kind);
+        // A neighbour now on screen was parked by the Maximize entry. Its
+        // restore is the unpark arm first — move it off the visible area at
+        // the landing size, then place it — so the resize happens where the
+        // user cannot see it (Item #164).
+        let unpark = last_applied
+            .is_some_and(LayoutEffect::parks_real_window)
+            .then(|| {
+                super::super::effect::unpark_arm(effect, screen_bounds, config.offscreen_corner)
+            })
+            .flatten();
+        let result = match unpark {
+            Some(park_at) => apply_effect_from_park(
+                window_id,
+                note,
+                effect,
+                park_at,
+                writer,
+                diagnostics,
+                standins,
+                &mut report,
+            ),
+            None => apply_effect(
+                window_id,
+                note,
+                effect,
+                writer,
+                diagnostics,
+                standins,
+                &mut report,
+            ),
+        };
         let status = match result {
             Ok(()) => {
                 report.accepted_windows.push(window_id);

@@ -298,6 +298,81 @@ pub(super) fn apply_effect(
     result
 }
 
+/// Where a restore moves the real window before it resizes it (Item #164).
+///
+/// A window this engine parked comes back through the unpark arm: the real
+/// window leaves the visible area at the landing size's off-screen anchor,
+/// and only then does the placement resize it on screen. Writing the placement
+/// straight at the parked window's old origin issues its first `AXSize` there,
+/// and macOS pulls a resized off-screen window back on screen — the visible
+/// shrink the owner reported before the stand-in appears.
+///
+/// `None` when the effect does not place the real window: a park (or a proxy)
+/// owns the off-screen leg itself and owes no arm.
+pub(super) fn unpark_arm(
+    effect: LayoutEffect,
+    screen_bounds: Rect,
+    corner: crate::OffscreenCorner,
+) -> Option<Rect> {
+    effect.place_real_window().map(|frame| {
+        super::containment::calculate_offscreen_rect(frame.size, screen_bounds, corner)
+    })
+}
+
+/// [`write_effect`] after the unpark arm: the park write, then the placement.
+/// A refused arm is reported once and the placement never runs, so the cover
+/// stays up exactly as it does after a refused placement.
+pub(super) fn write_effect_from_park(
+    window_id: WindowId,
+    intent: WriteNote<'_>,
+    effect: LayoutEffect,
+    park_at: Rect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    report: &mut LayoutPassReport,
+) -> Result<(), WindowWriteError> {
+    writer
+        .write(window_id, WriteIntent::park(park_at))
+        .inspect_err(|error| {
+            report_error(
+                diagnostics,
+                "window write refused",
+                window_id,
+                error.to_string(),
+                intent.title,
+                report,
+            );
+        })
+        .and_then(|()| write_effect(window_id, effect, intent, writer, diagnostics, report))
+}
+
+/// [`apply_effect`] with the unpark arm in front of the placement.
+pub(super) fn apply_effect_from_park(
+    window_id: WindowId,
+    intent: WriteNote<'_>,
+    effect: LayoutEffect,
+    park_at: Rect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    report: &mut LayoutPassReport,
+) -> Result<(), WindowWriteError> {
+    prepare_effect(window_id, effect, standins);
+    let result = write_effect_from_park(
+        window_id,
+        intent,
+        effect,
+        park_at,
+        writer,
+        diagnostics,
+        report,
+    );
+    if result.is_ok() {
+        finish_effect(window_id, effect, standins);
+    }
+    result
+}
+
 /// The shared diff fields one leaf window contributes to every layout pass
 /// (ADR-0040's one-geometry-two-sinks form, generalized to the settled path):
 /// the from→to transition, whether the target effect differs from the

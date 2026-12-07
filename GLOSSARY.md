@@ -236,7 +236,7 @@ _避免_：相交、目标位置未被占据（几何占据判定，owner 已修
 _避免_：应用自播 tween（直写路径不再依赖它，ADR-0046 取代 ADR-0044 的直写半边）、`AXEnhancedUserInterface` 当动画开关（本机恒 `-25208`，不再依赖）、逐 tick 自绘替身（ADR-0044 已退役）
 
 **Transition Kind（过渡形态）**：
-一次布局写入记录的过渡形态，只有两种（ADR-0044 双路径，ADR-0046 修订直写半边）：`Instant` 是无动画的即时变化（单轴变化只写该轴，双轴按 `size → position → size` 三步落位，不再依赖关 EUI）；`Animated` 是**由引擎逐帧插值写到目标**的过渡意图（**Frame Animation**），park 路径的飞行仍由替身 AppKit 动画承载。怎么过渡由呈现决策体（NativeAnim，经 `LayoutPresentation::decide` 契约）单点判定，不存在可插拔的策略 seam；未来动画仍必须扩展同一写入路径，而不是绕过布局写入。
+一次布局写入记录的过渡形态，只有两种（ADR-0044 双路径，ADR-0046 修订直写半边）：`Instant` 是无动画的即时变化（单轴变化只写该轴，双轴按 `size → position → size` 三步落位，不再依赖关 EUI；**park 例外**：park 腿的整帧写序是 `position → size`，先移出可见区再在屏外改尺寸，ADR-0046 2026-12-07 Amendment）；`Animated` 是**由引擎逐帧插值写到目标**的过渡意图（**Frame Animation**），park 路径的飞行仍由替身 AppKit 动画承载。怎么过渡由呈现决策体（NativeAnim，经 `LayoutPresentation::decide` 契约）单点判定，不存在可插拔的策略 seam；未来动画仍必须扩展同一写入路径，而不是绕过布局写入。
 _避免_：窗口动画配置、平台动画开关（后者只作用于 Spool 自有 NSWindow）、Transition Policy（过渡策略——可插拔 seam 已删除，双路径由决策体与写入记录的形态承载）、应用/系统自播 tween（直写路径已改由引擎驱动，ADR-0046）
 
 **Staged Animated Write（分段动画写入）**：

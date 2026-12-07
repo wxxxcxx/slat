@@ -271,7 +271,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
   3. 两窗交换的同步性（两窗同时起步、同时落位，不一个跟一个）；
   4. retarget 从当前视觉位置续飞（见上一条）；
   5. 打断（拖拽/切 Space/关窗）按最新目标落位、不回弹；
-  6. `Instant` 三步协议（`size → position → size`）的真实落位（park/restore/替身落位不出现「position 写成功但没动」）。
+  6. `Instant` 协议的真实落位（placement 仍按 `size → position → size`；park 腿按 `position → size`，先移出可见区再改尺寸，Item #164），park/restore/替身落位不出现「position 写成功但没动」，还原已 park 的窗口时也不出现「窗口先可见地缩小并跑到左上角」。
   三类降级（写被拒、尺寸被 limits 钳制、视觉帧读不到）的停止与落位行为由 host 测试覆盖，
   真机上只需确认诊断 JSONL 有一条 `frame animation degraded` 且动画不卡死。
 

@@ -8,7 +8,9 @@
 //! write sink, and the memory policy. The passes differ only in the
 //! [`CommitPolicy`] they pass and in how they resolve decisions.
 
-use super::effect::{LayoutEffect, WriteNote, apply_effect, finish_effect, prepare_effect};
+use super::effect::{
+    LayoutEffect, WriteNote, apply_effect, apply_effect_from_park, finish_effect, prepare_effect,
+};
 use super::reconcile::{LayoutMemory, report_clamped, report_error, report_frame_mismatch};
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
 use super::transitions::{FrameTransition, cover_and_park};
@@ -288,15 +290,40 @@ pub(in crate::layout) fn land(
                     facts.screen_bounds,
                 );
                 let note = WriteNote::whole_frame(title, transition.kind).with_axes(commit.axes);
-                let result = apply_effect(
-                    window_id,
-                    note,
-                    effect,
-                    writer,
-                    diagnostics,
-                    standins,
-                    &mut report,
-                );
+                // A window this engine parked comes back through the unpark
+                // arm: move it off the visible area at the landing size, then
+                // place it, so the resize is never visible (Item #164).
+                let unpark = memory
+                    .parks_real_window(window_id)
+                    .then(|| {
+                        super::effect::unpark_arm(
+                            effect,
+                            facts.screen_bounds,
+                            facts.offscreen_corner,
+                        )
+                    })
+                    .flatten();
+                let result = match unpark {
+                    Some(park_at) => apply_effect_from_park(
+                        window_id,
+                        note,
+                        effect,
+                        park_at,
+                        writer,
+                        diagnostics,
+                        standins,
+                        &mut report,
+                    ),
+                    None => apply_effect(
+                        window_id,
+                        note,
+                        effect,
+                        writer,
+                        diagnostics,
+                        standins,
+                        &mut report,
+                    ),
+                };
                 let accepted = result.is_ok();
                 let status = match result {
                     Ok(()) => {
@@ -318,8 +345,7 @@ pub(in crate::layout) fn land(
                 // write that would have un-parked the real window behind a
                 // proxy leaves the parked record standing, so the proxy
                 // survives into the next pass.
-                let would_unpark_proxy =
-                    memory.parks_real_window(window_id) && !effect.parks_real_window();
+                let would_unpark_proxy = unpark.is_some();
                 if accepted || (policy.record_on_refuse && !would_unpark_proxy) {
                     memory.record_applied(window_id, effect);
                 }

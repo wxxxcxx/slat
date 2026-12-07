@@ -154,7 +154,18 @@ fn an_unpack_landing_is_instant_whatever_the_pass_intended() {
         TransitionKind::Instant,
         "the unpack landing is instant (ADR-0044 §1/§5)"
     );
-    assert_eq!(fixture.state.borrow().writes, vec![(id, target)]);
+    // Item #164: the landing's park arm moves the window off the visible area
+    // at the target size before the placement brings it on screen.
+    let park_at = crate::layout::calculate_offscreen_rect(
+        target.size,
+        screen,
+        crate::OffscreenCorner::BottomRight,
+    );
+    assert_eq!(
+        fixture.state.borrow().writes,
+        vec![(id, park_at), (id, target)],
+        "the park resize happens off screen, then one placement"
+    );
     let events = fixture.state.borrow().events.clone();
     assert!(
         !events
@@ -240,4 +251,75 @@ fn the_off_screen_rule_does_not_consult_the_pass_origin() {
             "unpack landings ignore the origin ({origin:?})"
         );
     }
+}
+
+/// Item #164: a settled pass that brings a window back from its park writes the
+/// unpark arm first — the park at the landing size's off-screen anchor — and
+/// only then the instant placement. The resize therefore happens off screen,
+/// and the visible process is one placement.
+#[test]
+fn a_settled_unpark_moves_the_window_off_screen_before_resizing_it() {
+    let id = WindowId(5_500_101);
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    fixture.screen = screen;
+    let parked = crate::layout::calculate_offscreen_rect(
+        crate::Size::new(640.0, 480.0),
+        screen,
+        fixture.tree.config.offscreen_corner,
+    );
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(
+        id,
+        LayoutEffect::ParkedRealWindow {
+            offscreen_rect: parked,
+        },
+    );
+    fixture.state.borrow_mut().intents.clear();
+
+    let report = super::support::run(&mut fixture, &mut memory);
+
+    let state = fixture.state.borrow();
+    let legs: Vec<&crate::WriteIntent> = state
+        .intents
+        .iter()
+        .filter(|(window, _)| *window == id)
+        .map(|(_, intent)| intent)
+        .collect();
+    assert_eq!(legs.len(), 2, "the unpark is two legs: park, then place");
+    assert!(
+        matches!(legs[0].kind, crate::WriteKind::Park { .. }),
+        "the first leg moves the window off the visible area"
+    );
+    assert!(
+        !crate::frame_is_visible(legs[0].frame, &[screen]),
+        "the park rect is off screen: {:?}",
+        legs[0].frame
+    );
+    assert_eq!(
+        legs[1].frame, report.window_results[0].transition.to,
+        "the placement carries the layout's target frame"
+    );
+    assert!(
+        crate::frame_is_visible(legs[1].frame, &[screen]),
+        "the placement ends on screen: {:?}",
+        legs[1].frame
+    );
+    assert_eq!(legs[1].frame.size, legs[0].frame.size, "the park sized it");
+    assert_eq!(
+        legs[1].kind,
+        crate::WriteKind::Place {
+            transition: TransitionKind::Instant,
+            reach: crate::Reach::Visible,
+            clamping: false,
+            pid: None,
+            interactive: false,
+            axes: crate::WriteAxes::Full,
+        },
+        "the unpack landing stays Instant"
+    );
+    assert_eq!(
+        report.writes, 1,
+        "one effect write is booked even though it is two legs"
+    );
 }

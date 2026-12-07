@@ -4,7 +4,8 @@ mod transition;
 
 use super::containment::calculate_offscreen_rect;
 use super::effect::{
-    LayoutEffect, WriteNote, apply_effect, finish_effect, prepare_effect, write_effect,
+    LayoutEffect, WriteNote, apply_effect, apply_effect_from_park, finish_effect, prepare_effect,
+    write_effect, write_effect_from_park,
 };
 use super::reconcile::{
     LayoutMemory, MismatchOutcome, MismatchReport, handle_mismatch, in_place, report_error,
@@ -229,14 +230,34 @@ pub fn apply_maximize_layout(
                     // remembered dismissal drops whatever cover is up.
                     report.writes += 1;
                     report.written_windows.push(target);
-                    let result = write_effect(
-                        target,
-                        effect,
-                        WriteNote::whole_frame(None, TransitionKind::Instant),
-                        writer,
-                        diagnostics,
-                        &mut report,
-                    );
+                    let note = WriteNote::whole_frame(None, TransitionKind::Instant);
+                    // The target was behind a cover, so its real window is
+                    // parked: restore it through the unpark arm, never by
+                    // resizing it at the old park origin (Item #164).
+                    let unpark = last_applied
+                        .is_some_and(LayoutEffect::parks_real_window)
+                        .then(|| {
+                            super::effect::unpark_arm(
+                                effect,
+                                screen_bounds,
+                                config.offscreen_corner,
+                            )
+                        })
+                        .flatten();
+                    let result = match unpark {
+                        Some(park_at) => write_effect_from_park(
+                            target,
+                            note,
+                            effect,
+                            park_at,
+                            writer,
+                            diagnostics,
+                            &mut report,
+                        ),
+                        None => {
+                            write_effect(target, effect, note, writer, diagnostics, &mut report)
+                        }
+                    };
                     let status = match result {
                         Ok(()) => {
                             report.accepted_windows.push(target);
@@ -306,15 +327,34 @@ pub fn apply_maximize_layout(
 
         report.writes += 1;
         report.written_windows.push(window_id);
-        let result = apply_effect(
-            window_id,
-            WriteNote::whole_frame(None, transition.kind),
-            effect,
-            writer,
-            diagnostics,
-            standins,
-            &mut report,
-        );
+        let note = WriteNote::whole_frame(None, transition.kind);
+        // A parked neighbour is restored through the unpark arm: off the
+        // visible area at the landing size, then placed (Item #164).
+        let unpark = last_applied
+            .is_some_and(LayoutEffect::parks_real_window)
+            .then(|| super::effect::unpark_arm(effect, screen_bounds, config.offscreen_corner))
+            .flatten();
+        let result = match unpark {
+            Some(park_at) => apply_effect_from_park(
+                window_id,
+                note,
+                effect,
+                park_at,
+                writer,
+                diagnostics,
+                standins,
+                &mut report,
+            ),
+            None => apply_effect(
+                window_id,
+                note,
+                effect,
+                writer,
+                diagnostics,
+                standins,
+                &mut report,
+            ),
+        };
         let accepted = result.is_ok();
         report.window_results.push(LayoutWindowReport {
             window_id,

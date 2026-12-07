@@ -141,3 +141,16 @@ item #166 真机（owner：交换两个窗口、进入 Monocle 时出现「EUI �
 实测（6 ms 采样 `CGWindowBounds`，统计不同中间帧数）：EUI=true 时 Chrome 12/11、magpie 13/12、Ghostty 6/11、Orca 12/12 帧（0.07–0.18 s）；EUI=false 时全部 **3 帧**（一步到位），`AXSize` 轴同样受控。
 
 一致性：GLOSSARY 无相关词条需改；ADR-0044 §1 的「park 腿瞬时」在**引擎写入层面**仍成立，但「应用不会补间它」必须靠本节的时间线级 EUI 抑制才真正实现。
+
+## Amendment（2026-12-07：park 段写序改为 `position → size`）
+
+Item #164 真机（owner：还原需要 park 的窗口时，能看到最大化的窗口突然变小、跑到左上角，之后替身才出现并开始动画；要求「先把窗口移出去，再设置尺寸」）。根因是 §1 的三步协议对 **park 腿** 也先写 `AXSize`：macOS 会把被 resize 的屏外窗口拉回屏幕，于是第一步尺寸写就让窗口在旧原点可见地缩小。
+
+裁决：
+
+1. **park 腿的整帧写序是 `position → size`**。park 的终点按构造就在屏外，移动可以先走；先移出可见区、再在屏外改尺寸，还原过程不可见。park 腿仍是**一次**整帧写（`WriteAxes::Full` 语义不变，只是轴序不同），仍是 `Instant`，ADR-0044 §1/§5 的「park 段瞬时」规则不变。
+2. **placement 腿不变**：`size → position → size` 的三步协议与它规避的跨显示器尺寸钳制理由逐字保留（ADR-0044 §4「永不去序」只被本条缩小到 park 腿）。
+3. **还原趟的第一个写必须是 park 臂**：已 park 的窗口在回到可见帧之前，先写一次落在屏外锚点（锚点尺寸取落位尺寸）的 park 写，再写 placement。裸 placement 会把它的第一次 `AXSize` 留在旧 park 原点，正是 owner 看到的可见缩小。落地在 `LayoutEffect::unpark_arm` / `apply_effect_from_park` 一处，Maximize 进出趟、Monocle 交接与 settled sink 共用。
+4. **回读补写沿用被补写的写序**：park 腿的偏离补写仍按 `position → size`，不走 placement 序。
+
+一致性：GLOSSARY「Transition Kind」补齐 park 例外；`docs/agents/real-machine-regression.md` 的 RM-WRITE-001 观感项 6 改为「park/restore 先移出可见区再改尺寸」并保持 `待人工验收`。ADR-0044 §4 的「永不去序」以本条为准（仅 park 腿例外）。
