@@ -34,6 +34,16 @@ where
             .iter()
             .filter(|result| {
                 let animated = result.transition.kind == spool_domain::TransitionKind::Animated;
+                // A covered target's visible motion belongs to its cover: its
+                // real window is written at the cover's timeline endpoint, so
+                // this exit cannot see that frame yet (Item #167).
+                if report
+                    .standin_cover_flights
+                    .iter()
+                    .any(|flight| flight.window_id == result.window_id)
+                {
+                    return false;
+                }
                 match &result.status {
                     LayoutWindowStatus::Written(_) => !animated,
                     LayoutWindowStatus::Rejected { .. } => {
@@ -201,8 +211,10 @@ where
             arm_animation_guards(&report, memory, pass_now);
         }
         // The exit's animated writes start frame timelines in the Space the
-        // windows were restored into.
+        // windows were restored into; the target's cover flight starts the
+        // stand-in's timeline on the same clock (Item #167).
         self.register_frame_animations(&report, Some(space), false, &BTreeSet::new(), pass_now);
+        self.start_maximize_cover_flights(&report, pass_now);
         // No wait for a new AX generation: the plan already resolved every
         // frame, and WindowServer bounds prove the visible ones landed.
         self.verify_maximize_exit_layout(&report, &display);

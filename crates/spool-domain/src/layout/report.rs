@@ -39,13 +39,23 @@ pub struct LayoutWindowReport {
 /// timeline while the real window stays parked behind it, and the timeline's
 /// endpoint hands the identity over (dismiss the cover, show the real window
 /// on `to`). The caller starts the cover's timeline and owns the endpoint.
+///
+/// On a Maximize exit the endpoint may instead keep the cover: when the
+/// restored frame cannot hold the real window the flight is cover-only, the
+/// real window stays parked and the cover becomes the resident proxy
+/// (`lands_real_window == false`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandInCoverFlight {
     pub window_id: WindowId,
     /// The cover's live frame — the transition's visible origin.
     pub from: Rect,
-    /// Where the real window lands and the cover ends.
+    /// Where the cover ends; the real window lands there too when
+    /// `lands_real_window`.
     pub to: Rect,
+    /// Whether the timeline's endpoint switches identity to the real window
+    /// (`true`) or leaves the cover up as the resident Snapshot Proxy
+    /// (`false`, the target cannot hold the real window).
+    pub lands_real_window: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

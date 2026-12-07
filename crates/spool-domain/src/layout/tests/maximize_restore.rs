@@ -81,6 +81,7 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
             window_id: id,
             from: proxy_rect,
             to: expected,
+            lands_real_window: true,
         }],
         "the cover flies from its proxy rect to the Maximize target"
     );
@@ -368,6 +369,7 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
             window_id: id,
             from: proxy_rect,
             to: expected,
+            lands_real_window: true,
         }],
         "the cover flies the enlarge on the engine timeline"
     );
@@ -504,6 +506,7 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
             window_id: target,
             from: proxy_rect,
             to: maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset()),
+            lands_real_window: true,
         }],
         "the target's cover flies to the Maximize frame"
     );
@@ -513,4 +516,236 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         .find(|result| result.window_id == target)
         .expect("the target reported");
     assert_eq!(target_result.transition.kind, TransitionKind::Instant);
+}
+
+/// Item #167 (exit): the target currently presented by a cover keeps its
+/// visible motion on the cover. The cover flies from the Maximize frame to the
+/// restored container frame and the endpoint writes the real window there, so
+/// the exit never teleports the cover.
+#[test]
+fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
+    let id = WindowId(5_400_740);
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    fixture.screen = screen;
+    fixture.tree = crate::ContainerTree::new(crate::LayoutConfig {
+        layout_transition_animation: true,
+        layout_transition_duration_ms: 300,
+        ..crate::LayoutConfig::default()
+    });
+    let maximized = crate::layout::maximize::maximize_target_rect(
+        screen,
+        fixture.tree.config.space_padding.largest_inset(),
+    );
+    let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
+    let offscreen_rect = crate::layout::calculate_offscreen_rect(
+        maximized.size,
+        screen,
+        crate::OffscreenCorner::BottomRight,
+    );
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(
+        id,
+        LayoutEffect::SnapshotProxy {
+            proxy_rect: maximized,
+            offscreen_rect,
+            target_aspect_ratio: 4.0 / 3.0,
+            best_capture_size: maximized.size,
+        },
+    );
+    fixture.state.borrow_mut().events.clear();
+
+    let placements = [crate::layout::MaximizeExitPlacement {
+        window_id: id,
+        state: crate::WindowTileState::Normal {
+            frame: target_return,
+        },
+    }];
+    let config = fixture.tree.config.clone();
+    let report = crate::layout::apply_maximize_exit_placements(
+        id,
+        &placements,
+        screen,
+        &config,
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+    );
+
+    assert_eq!(
+        report.standin_cover_flights.as_slice(),
+        [crate::StandInCoverFlight {
+            window_id: id,
+            from: maximized,
+            to: target_return,
+            lands_real_window: true,
+        }],
+        "the cover carries the restore and lands on the container frame"
+    );
+    assert_eq!(
+        report.writes, 0,
+        "the pass writes nothing visible: the cover's endpoint owns the write"
+    );
+    assert!(
+        fixture
+            .state
+            .borrow()
+            .events
+            .iter()
+            .all(|event| !event.starts_with("animated-write:")),
+        "the real window never animates its own restore: the cover flies"
+    );
+    assert_eq!(
+        memory.last_applied.get(&id),
+        Some(&LayoutEffect::PlaceRealWindow(target_return)),
+        "the placement is recorded for the endpoint landing"
+    );
+    assert!(!memory.parks_real_window(id));
+}
+
+/// Item #167 (exit) rule 1: a real window whose restored frame fits flies
+/// itself, with the ordinary animated write and no cover involved.
+#[test]
+fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
+    let id = WindowId(5_400_741);
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    fixture.screen = screen;
+    fixture.tree = crate::ContainerTree::new(crate::LayoutConfig {
+        layout_transition_animation: true,
+        layout_transition_duration_ms: 300,
+        ..crate::LayoutConfig::default()
+    });
+    let maximized = crate::layout::maximize::maximize_target_rect(
+        screen,
+        fixture.tree.config.space_padding.largest_inset(),
+    );
+    let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(id, LayoutEffect::PlaceRealWindow(maximized));
+    fixture.state.borrow_mut().events.clear();
+
+    let placements = [crate::layout::MaximizeExitPlacement {
+        window_id: id,
+        state: crate::WindowTileState::Normal {
+            frame: target_return,
+        },
+    }];
+    let config = fixture.tree.config.clone();
+    let report = crate::layout::apply_maximize_exit_placements(
+        id,
+        &placements,
+        screen,
+        &config,
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+    );
+
+    assert!(
+        report.standin_cover_flights.is_empty(),
+        "a visible real window needs no cover to carry the motion"
+    );
+    let result = report.window_results.first().expect("the target reported");
+    assert_eq!(result.transition.kind, TransitionKind::Animated);
+    assert_eq!(result.transition.from, Some(maximized));
+    assert_eq!(result.transition.to, target_return);
+    assert!(
+        fixture
+            .state
+            .borrow()
+            .events
+            .iter()
+            .any(|event| event == &format!("animated-write:{}", id.0)),
+        "the real window flies itself"
+    );
+    assert!(
+        fixture.standins.presentations.borrow().is_empty(),
+        "nothing presents a cover over the flying real window"
+    );
+}
+
+/// Item #167 (exit) rule 2's second clause: when the restored frame cannot
+/// hold the window, the cover substitutes the real window first, then flies to
+/// the proxy rect and stays there. The real window parks behind it instantly.
+#[test]
+fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_window() {
+    let id = WindowId(5_400_742);
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    fixture.screen = screen;
+    fixture.tree = crate::ContainerTree::new(crate::LayoutConfig {
+        layout_transition_animation: true,
+        layout_transition_duration_ms: 300,
+        ..crate::LayoutConfig::default()
+    });
+    let maximized = crate::layout::maximize::maximize_target_rect(
+        screen,
+        fixture.tree.config.space_padding.largest_inset(),
+    );
+    let proxy_rect = Rect::new(100.0, 100.0, 640.0, 480.0);
+    let offscreen_rect = crate::layout::calculate_offscreen_rect(
+        proxy_rect.size,
+        screen,
+        crate::OffscreenCorner::BottomRight,
+    );
+    let mut memory = LayoutMemory::default();
+    memory.record_applied(id, LayoutEffect::PlaceRealWindow(maximized));
+    fixture.state.borrow_mut().events.clear();
+
+    let placements = [crate::layout::MaximizeExitPlacement {
+        window_id: id,
+        state: crate::WindowTileState::SnapshotProxy {
+            proxy_rect,
+            offscreen_rect,
+            target_aspect_ratio: 4.0 / 3.0,
+            best_capture_size: proxy_rect.size,
+        },
+    }];
+    let config = fixture.tree.config.clone();
+    let report = crate::layout::apply_maximize_exit_placements(
+        id,
+        &placements,
+        screen,
+        &config,
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+    );
+
+    assert_eq!(
+        report.standin_cover_flights.as_slice(),
+        [crate::StandInCoverFlight {
+            window_id: id,
+            from: maximized,
+            to: proxy_rect,
+            lands_real_window: false,
+        }],
+        "the cover substitutes the real window at its live frame, then flies"
+    );
+    let presentations = fixture.standins.presentations.borrow();
+    assert_eq!(
+        presentations
+            .first()
+            .map(|(window_id, rect, _)| (*window_id, *rect)),
+        Some((id, maximized)),
+        "the cover appears exactly where the real window is, so nothing jumps"
+    );
+    assert!(
+        fixture
+            .state
+            .borrow()
+            .events
+            .iter()
+            .any(|event| event == &format!("write:{}", id.0)),
+        "the real window parks behind the cover instantly"
+    );
+    assert_eq!(report.writes, 1, "the park is the pass's only write");
+    assert!(
+        memory.parks_real_window(id),
+        "the cover stays as the resident proxy"
+    );
 }

@@ -214,6 +214,7 @@ pub fn apply_maximize_layout(
                         window_id: target,
                         from: face,
                         to: effect.frame(),
+                        lands_real_window: true,
                     });
                     report.window_results.push(LayoutWindowReport {
                         window_id: target,

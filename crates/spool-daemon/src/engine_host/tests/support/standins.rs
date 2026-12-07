@@ -96,6 +96,13 @@ impl StandInPresenter for RecordingEngineStandIns {
         self.registered.borrow_mut().push((stand_in, target));
     }
 
+    /// The platform window's frame, the same fact the domain reads from the
+    /// real presenter. Not a rect-convergence read, so it does not touch
+    /// `frame_reads`.
+    fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<DomainRect> {
+        self.frames.borrow().get(&stand_in).copied()
+    }
+
     fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, _target: DomainRect) {
         self.stand_in_timelines.borrow_mut().insert(stand_in);
     }

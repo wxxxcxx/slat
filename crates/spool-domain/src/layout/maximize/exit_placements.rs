@@ -2,13 +2,18 @@
 //! that applies it through the settled prepare/write/finish path.
 
 use super::super::containment::WindowTileState;
-use super::super::effect::{LayoutEffect, WriteNote, apply_effect};
+use super::super::effect::{LayoutEffect, WriteNote, apply_effect, write_effect};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
+    StandInCoverFlight,
 };
+use super::super::transitions::{FrameTransition, TransitionKind};
 use super::maximize_transition;
-use crate::{DiagnosticsReporting, LayoutConfig, Rect, StandInPresenter, WindowId, WindowWriting};
+use crate::{
+    DiagnosticsReporting, FrameAnimationSpec, LayoutConfig, Rect, StandInContent, StandInPresenter,
+    WindowId, WindowWriting,
+};
 
 /// One window's restored presentation for a Maximize exit.
 ///
@@ -44,6 +49,13 @@ impl MaximizeExitPlacement {
 /// Accepted writes are recorded in Layout Memory so the next reconcile sees the
 /// restored presentation. A refused write leaves the previous park effect in
 /// place, which is what makes the next dirty reconcile retry it.
+///
+/// The target's visible motion is the cover's when it has one (Item #167):
+/// this pass then hands the flight to the caller and calls no `finish_effect`
+/// for it, because the cover must outlive the pass until the timeline's
+/// endpoint (or, on a frame the window cannot occupy, stay as the resident
+/// proxy).
+#[allow(clippy::too_many_arguments)]
 pub fn apply_maximize_exit_placements(
     target: WindowId,
     placements: &[MaximizeExitPlacement],
@@ -58,10 +70,71 @@ pub fn apply_maximize_exit_placements(
     for placement in placements {
         let window_id = placement.window_id;
         let effect = LayoutEffect::from_state(&placement.state);
-        let from = memory
-            .last_applied
-            .get(&window_id)
-            .map(|effect| effect.frame());
+        let last_applied = memory.last_applied.get(&window_id).copied();
+        let from = last_applied.map(|applied| applied.frame());
+        if window_id == target
+            && let Some(flight) = exit_cover_flight(
+                target,
+                effect,
+                last_applied,
+                from,
+                config,
+                screen_bounds,
+                standins,
+            )
+        {
+            let transition = FrameTransition::instant(from, effect.frame());
+            // The cover carries the visible motion: substitute it first when
+            // the real window is what the user can see, then park the real
+            // window behind it (invisible, so `Instant`). The cover is
+            // presented at the live face, not at the effect's `proxy_rect`
+            // the way `prepare_effect` does: presenting at the destination
+            // first would teleport the cover before its flight starts.
+            if let Some(face) = flight.present_at {
+                standins.present(window_id, face, StandInContent::Snapshot(None));
+                if let Some(snapshot) = effect.snapshot_target() {
+                    standins.register_snapshot(window_id, snapshot);
+                }
+            }
+            if matches!(effect, LayoutEffect::SnapshotProxy { .. }) {
+                report.writes += 1;
+                report.written_windows.push(window_id);
+                if let Err(error) = write_effect(
+                    window_id,
+                    effect,
+                    WriteNote::whole_frame(None, TransitionKind::Instant),
+                    writer,
+                    diagnostics,
+                    &mut report,
+                ) {
+                    report.window_results.push(LayoutWindowReport {
+                        window_id,
+                        transition,
+                        status: LayoutWindowStatus::Rejected {
+                            reason: LayoutWindowReason::WriteRefused,
+                            error: error.to_string(),
+                        },
+                    });
+                    continue;
+                }
+                report.accepted_windows.push(window_id);
+            }
+            memory.clear_mismatch(window_id);
+            memory.record_applied(window_id, effect);
+            memory.record_live_frame(window_id, effect.frame());
+            report.standin_cover_flights.push(StandInCoverFlight {
+                window_id,
+                from: flight.from,
+                to: flight.to,
+                lands_real_window: flight.lands_real_window,
+            });
+            report.window_results.push(LayoutWindowReport {
+                window_id,
+                transition,
+                status: LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged),
+            });
+            continue;
+        }
         let transition = maximize_transition(
             config,
             memory,
@@ -103,4 +176,87 @@ pub fn apply_maximize_exit_placements(
         });
     }
     report
+}
+
+/// The cover flight a Maximize exit owes its target (Item #167).
+struct ExitCoverFlight {
+    /// The face to present the cover at before the flight starts, when no
+    /// cover is on screen yet (the real window is).
+    present_at: Option<Rect>,
+    /// The cover's visible origin.
+    from: Rect,
+    /// Where the cover ends.
+    to: Rect,
+    /// Whether the endpoint hands the identity to the real window.
+    lands_real_window: bool,
+}
+
+/// Decide whether the exit's target owes its visible motion to a cover.
+///
+/// The owner's exit rule: the restored frame decides the path. A real window
+/// whose restored frame can hold it flies itself (the ordinary animated
+/// write); a target behind a cover, or one whose restored frame cannot hold
+/// it, is presented by the cover first and the cover flies to the frame.
+/// The accommodation fact is already folded into the placement's state (a
+/// `SnapshotProxy` is the frame the window cannot occupy), so this reads the
+/// presentation the plan resolved rather than re-deriving the predicate.
+fn exit_cover_flight(
+    target: WindowId,
+    effect: LayoutEffect,
+    last_applied: Option<LayoutEffect>,
+    origin_frame: Option<Rect>,
+    config: &LayoutConfig,
+    screen_bounds: Rect,
+    standins: &dyn StandInPresenter,
+) -> Option<ExitCoverFlight> {
+    // The same grant `maximize_transition` reads: "animation off" leaves the
+    // historical instant constellation, cover included.
+    if !(config.window_frame_animation && FrameAnimationSpec::from_layout_config(config).is_some())
+    {
+        return None;
+    }
+    let visible = |frame: Option<Rect>| {
+        frame.filter(|frame| crate::frame_is_visible(*frame, &[screen_bounds]))
+    };
+    // The platform's cover window is the truth about its current face.
+    let cover_face = visible(standins.stand_in_window_frame(target));
+    let real_face = visible(origin_frame);
+    let remembered_proxy = match last_applied {
+        Some(LayoutEffect::SnapshotProxy { proxy_rect, .. }) => Some(proxy_rect),
+        _ => None,
+    };
+    // The cover's current face: the platform's own window, else the rect
+    // Layout Memory still records for it — and only while the real window is
+    // behind it. A visible real window is the face the user sees (rule 1).
+    let cover = cover_face.or_else(|| visible(remembered_proxy).filter(|_| real_face.is_none()));
+    match effect {
+        LayoutEffect::PlaceRealWindow(to) => {
+            // Rule 1: a real window the target can hold flies itself, so this
+            // pass keeps the ordinary transition. Only a cover already on
+            // screen (or one Layout Memory still records) takes the motion
+            // instead (rule 2's first clause).
+            visible(Some(to))?;
+            Some(ExitCoverFlight {
+                present_at: None,
+                from: cover?,
+                to,
+                lands_real_window: true,
+            })
+        }
+        LayoutEffect::SnapshotProxy { proxy_rect, .. } => {
+            // Rule 2: the target cannot hold the window, so the cover is the
+            // only visible surface. Substitute it over the real window when
+            // one is on screen, fly it to the proxy rect and leave it there:
+            // no identity switch on a frame the window cannot occupy.
+            visible(Some(proxy_rect))?;
+            let face = cover.or(real_face)?;
+            Some(ExitCoverFlight {
+                present_at: cover_face.is_none().then_some(face),
+                from: face,
+                to: proxy_rect,
+                lands_real_window: false,
+            })
+        }
+        LayoutEffect::ParkedRealWindow { .. } => None,
+    }
 }

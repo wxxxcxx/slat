@@ -94,14 +94,10 @@ where
         // loop to drive.
         self.register_frame_animations(report, Some(space), false, &BTreeSet::new(), pass_now);
         // A covered target's visible motion belongs to its cover (Item #167):
-        // the cover flies from its current frame to the Maximize target on the
-        // engine timeline, and its endpoint writes the real window onto that
-        // frame (the pass recorded the placement without writing it).
-        for flight in &report.standin_cover_flights {
-            self.start_stand_in_frame_animation(flight.window_id, flight.from, flight.to, pass_now);
-            self.pending_maximize_cover_landings
-                .insert(flight.window_id, flight.to);
-        }
+        // the cover flies on the engine timeline, and its endpoint either
+        // writes the real window onto that frame or leaves the cover up as a
+        // resident proxy.
+        self.start_maximize_cover_flights(report, pass_now);
         // The target's cover is retained for one frame so its real window can
         // accept the new geometry without exposing the desktop. The engine
         // loop owns that settlement (see `settle_pending_maximize_standins`);
@@ -119,6 +115,28 @@ where
                 .insert(*window_id, write);
         }
         self.defer_layout_if_unreadable(report);
+    }
+
+    /// Start the cover timelines a Maximize pass handed over (Item #167).
+    ///
+    /// The cover carries the visible motion. A flight that ends by switching
+    /// identity queues its endpoint in `pending_maximize_cover_landings`, so
+    /// the timeline's completion writes the real window onto the frame the
+    /// cover already occupies. A cover-only flight (an exit whose restored
+    /// frame cannot hold the real window) has no endpoint to land: the cover
+    /// simply stops there as the resident Snapshot Proxy.
+    pub(in crate::engine_host) fn start_maximize_cover_flights(
+        &mut self,
+        report: &LayoutPassReport,
+        pass_now: std::time::Instant,
+    ) {
+        for flight in &report.standin_cover_flights {
+            self.start_stand_in_frame_animation(flight.window_id, flight.from, flight.to, pass_now);
+            if flight.lands_real_window {
+                self.pending_maximize_cover_landings
+                    .insert(flight.window_id, flight.to);
+            }
+        }
     }
 
     /// Settle every Maximize cover the last layout pass deliberately kept for

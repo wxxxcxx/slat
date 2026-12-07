@@ -432,3 +432,209 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
         "exit leaves no residual offscreen park effect"
     );
 }
+
+/// Item #167 (exit): leaving Monocle hands the visible motion to the target's
+/// cover instead of teleporting it. The real window parks instantly behind the
+/// cover, the cover flies from the frame the user sees to the restored slot,
+/// and — because that slot cannot hold the window — it stays there as the
+/// resident proxy with no real-window landing.
+#[test]
+fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
+    let stand_ins = RecordingEngineStandIns::default();
+    let (mut host, world, _) = host_with_state_and_config(
+        LayoutConfig {
+            space_padding: spool_domain::LayoutPadding {
+                top: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            layout_transition_animation: true,
+            layout_transition_duration_ms: 300,
+            ..LayoutConfig::default()
+        },
+        Box::new(stand_ins.clone()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    world.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(1_500.0),
+            min_height: Some(1_200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    let slot = {
+        let tree = current_view(&host.spaces).spine_tree();
+        tree.compute_layout(display)[&tree.find_leaf(WindowId(1)).unwrap().0]
+    };
+    // The cover the entry started is the platform's own window: its frame is
+    // the fact that says the user is looking at a cover, not the real one.
+    stand_ins.frames.borrow_mut().insert(WindowId(1), display);
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+
+    // The cover owns the visible motion: the real window has already parked
+    // behind it, and the timeline runs from the frame the user saw to the slot.
+    let parked = world.borrow().frames[&WindowId(1)];
+    assert!(
+        is_offscreen(parked, &[display]),
+        "the real window parks behind its cover: {parked:?}"
+    );
+    let animation = host
+        .stand_in_frame_animation(WindowId(1))
+        .expect("the cover owns the exit's visible motion");
+    assert_eq!(
+        animation.target_frame(),
+        slot,
+        "the cover flies to the restored slot"
+    );
+    assert_eq!(
+        animation.origin_frame(),
+        display,
+        "the cover starts where the user saw it"
+    );
+
+    // The endpoint keeps the cover: the slot cannot hold the real window, so
+    // there is no identity switch and the park effect stays recorded.
+    settle_frame_animations(&mut host);
+    assert_eq!(
+        stand_ins
+            .stand_in_frames
+            .borrow()
+            .last()
+            .map(|(_, frame)| *frame),
+        Some(slot),
+        "the cover's last frame is the restored slot"
+    );
+    assert!(
+        is_offscreen(world.borrow().frames[&WindowId(1)], &[display]),
+        "no landing writes the real window onto a slot it cannot occupy"
+    );
+    assert!(
+        host.spaces.parks_real_window(WindowId(1)),
+        "the cover stays as the resident proxy"
+    );
+    assert!(
+        !host.frame_animator.owns(WindowId(1)),
+        "the timeline ends with the cover"
+    );
+}
+
+/// Item #167 (exit), the case the owner reported: the Monocle target is
+/// currently presented by a cover. Its restore keeps the visible motion on
+/// that cover and hands the identity over only when the cover has arrived —
+/// write first, dismiss second, exactly like the swap's cover leg.
+#[test]
+fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
+    let stand_ins = RecordingEngineStandIns::default();
+    let events = stand_ins.events.clone();
+    let (mut host, world, _) = host_with_state_and_config(
+        LayoutConfig {
+            space_padding: spool_domain::LayoutPadding {
+                top: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            layout_transition_animation: true,
+            layout_transition_duration_ms: 300,
+            ..LayoutConfig::default()
+        },
+        Box::new(stand_ins.clone()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    world.borrow_mut().events = events.clone();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    let slot = {
+        let tree = current_view(&host.spaces).spine_tree();
+        tree.compute_layout(display)[&tree.find_leaf(WindowId(1)).unwrap().0]
+    };
+    // The target the user is looking at is a cover over the real window: the
+    // platform reports its frame and it is the presented stand-in.
+    stand_ins.frames.borrow_mut().insert(WindowId(1), display);
+    host.standins
+        .present(WindowId(1), display, StandInContent::Snapshot(None));
+    events.borrow_mut().clear();
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    let exit_events = events.borrow().clone();
+    assert!(
+        !exit_events.iter().any(|event| event == "write:1"),
+        "the exit pass writes no real frame: the cover flies first: {exit_events:?}"
+    );
+    assert!(
+        !exit_events.iter().any(|event| event == "dismiss:1"),
+        "the cover stays until its endpoint: {exit_events:?}"
+    );
+    let animation = host
+        .stand_in_frame_animation(WindowId(1))
+        .expect("the cover owns the restore timeline");
+    assert_eq!(animation.origin_frame(), display);
+    assert_eq!(
+        animation.target_frame(),
+        slot,
+        "the cover flies to the restored slot"
+    );
+
+    settle_frame_animations(&mut host);
+    let landed = events.borrow().clone();
+    let write = landed
+        .iter()
+        .position(|event| event == "write:1")
+        .expect("the endpoint writes the real window");
+    let dismiss = landed
+        .iter()
+        .position(|event| event == "dismiss:1")
+        .expect("the endpoint dismisses the cover");
+    assert!(
+        write < dismiss,
+        "the identity switch follows the accepted write: {landed:?}"
+    );
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&slot));
+    assert!(!host.spaces.parks_real_window(WindowId(1)));
+    assert!(!host.frame_animator.owns(WindowId(1)));
+}
