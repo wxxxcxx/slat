@@ -293,16 +293,18 @@ pub(in crate::layout) fn land(
                 // A window this engine parked comes back through the unpark
                 // arm: move it off the visible area at the landing size, then
                 // place it, so the resize is never visible (Item #164).
-                let unpark = memory.parks_real_window(window_id)
-                    && !effect.parks_real_window()
-                    && matches!(effect, LayoutEffect::PlaceRealWindow(_));
-                let result = if unpark {
-                    let park_at = super::containment::calculate_offscreen_rect(
-                        effect.frame().size,
-                        facts.screen_bounds,
-                        facts.offscreen_corner,
-                    );
-                    apply_effect_from_park(
+                let unpark = memory
+                    .parks_real_window(window_id)
+                    .then(|| {
+                        super::effect::unpark_arm(
+                            effect,
+                            facts.screen_bounds,
+                            facts.offscreen_corner,
+                        )
+                    })
+                    .flatten();
+                let result = match unpark {
+                    Some(park_at) => apply_effect_from_park(
                         window_id,
                         note,
                         effect,
@@ -311,9 +313,8 @@ pub(in crate::layout) fn land(
                         diagnostics,
                         standins,
                         &mut report,
-                    )
-                } else {
-                    apply_effect(
+                    ),
+                    None => apply_effect(
                         window_id,
                         note,
                         effect,
@@ -321,7 +322,7 @@ pub(in crate::layout) fn land(
                         diagnostics,
                         standins,
                         &mut report,
-                    )
+                    ),
                 };
                 let accepted = result.is_ok();
                 let status = match result {
@@ -344,7 +345,7 @@ pub(in crate::layout) fn land(
                 // write that would have un-parked the real window behind a
                 // proxy leaves the parked record standing, so the proxy
                 // survives into the next pass.
-                let would_unpark_proxy = unpark;
+                let would_unpark_proxy = unpark.is_some();
                 if accepted || (policy.record_on_refuse && !would_unpark_proxy) {
                     memory.record_applied(window_id, effect);
                 }

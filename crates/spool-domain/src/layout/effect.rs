@@ -298,28 +298,40 @@ pub(super) fn apply_effect(
     result
 }
 
-/// [`apply_effect`] for a window this engine parked earlier (Item #164).
+/// Where a restore moves the real window before it resizes it (Item #164).
 ///
-/// The unpark arm goes first: the real window is moved off the visible area
-/// (at the landing size's off-screen anchor) and only then placed back on
-/// screen. Writing the placement directly would issue its `size → position →
-/// size` protocol at the parked window's old origin, and macOS pulls a resized
-/// off-screen window back on screen — the visible shrink the owner reported
-/// before the stand-in appears. A refused park arm keeps the cover up, exactly
-/// like a refused placement.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn apply_effect_from_park(
+/// A window this engine parked comes back through the unpark arm: the real
+/// window leaves the visible area at the landing size's off-screen anchor,
+/// and only then does the placement resize it on screen. Writing the placement
+/// straight at the parked window's old origin issues its first `AXSize` there,
+/// and macOS pulls a resized off-screen window back on screen — the visible
+/// shrink the owner reported before the stand-in appears.
+///
+/// `None` when the effect does not place the real window: a park (or a proxy)
+/// owns the off-screen leg itself and owes no arm.
+pub(super) fn unpark_arm(
+    effect: LayoutEffect,
+    screen_bounds: Rect,
+    corner: crate::OffscreenCorner,
+) -> Option<Rect> {
+    effect.place_real_window().map(|frame| {
+        super::containment::calculate_offscreen_rect(frame.size, screen_bounds, corner)
+    })
+}
+
+/// [`write_effect`] after the unpark arm: the park write, then the placement.
+/// A refused arm is reported once and the placement never runs, so the cover
+/// stays up exactly as it does after a refused placement.
+pub(super) fn write_effect_from_park(
     window_id: WindowId,
     intent: WriteNote<'_>,
     effect: LayoutEffect,
     park_at: Rect,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
-    standins: &mut dyn StandInPresenter,
     report: &mut LayoutPassReport,
 ) -> Result<(), WindowWriteError> {
-    prepare_effect(window_id, effect, standins);
-    let result = writer
+    writer
         .write(window_id, WriteIntent::park(park_at))
         .inspect_err(|error| {
             report_error(
@@ -331,7 +343,30 @@ pub(super) fn apply_effect_from_park(
                 report,
             );
         })
-        .and_then(|()| write_effect(window_id, effect, intent, writer, diagnostics, report));
+        .and_then(|()| write_effect(window_id, effect, intent, writer, diagnostics, report))
+}
+
+/// [`apply_effect`] with the unpark arm in front of the placement.
+pub(super) fn apply_effect_from_park(
+    window_id: WindowId,
+    intent: WriteNote<'_>,
+    effect: LayoutEffect,
+    park_at: Rect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    report: &mut LayoutPassReport,
+) -> Result<(), WindowWriteError> {
+    prepare_effect(window_id, effect, standins);
+    let result = write_effect_from_park(
+        window_id,
+        intent,
+        effect,
+        park_at,
+        writer,
+        diagnostics,
+        report,
+    );
     if result.is_ok() {
         finish_effect(window_id, effect, standins);
     }

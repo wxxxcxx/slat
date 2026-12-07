@@ -1,7 +1,7 @@
 //! Monocle's direct target handoff (ADR-0023 2026-12-06 Amendment §3).
 
 use super::containment::calculate_offscreen_rect;
-use super::effect::{WriteNote, apply_effect};
+use super::effect::{WriteNote, apply_effect, apply_effect_from_park, unpark_arm};
 use super::maximize::maximize_target_rect;
 use super::reconcile::LayoutMemory;
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
@@ -72,15 +72,34 @@ pub fn apply_maximize_handoff(
         let transition = FrameTransition::instant(from, effect.frame());
         report.writes += 1;
         report.written_windows.push(window_id);
-        let result = apply_effect(
-            window_id,
-            WriteNote::whole_frame(None, TransitionKind::Instant),
-            effect,
-            writer,
-            diagnostics,
-            standins,
-            &mut report,
-        );
+        let note = WriteNote::whole_frame(None, TransitionKind::Instant);
+        // The incoming target starts from its offscreen park: unpark arm first,
+        // so the resize happens off screen (Item #164).
+        let unpark = memory
+            .parks_real_window(window_id)
+            .then(|| unpark_arm(effect, screen_bounds, config.offscreen_corner))
+            .flatten();
+        let result = match unpark {
+            Some(park_at) => apply_effect_from_park(
+                window_id,
+                note,
+                effect,
+                park_at,
+                writer,
+                diagnostics,
+                standins,
+                &mut report,
+            ),
+            None => apply_effect(
+                window_id,
+                note,
+                effect,
+                writer,
+                diagnostics,
+                standins,
+                &mut report,
+            ),
+        };
         let accepted = result.is_ok();
         report.window_results.push(LayoutWindowReport {
             window_id,

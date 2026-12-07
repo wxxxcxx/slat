@@ -6,9 +6,11 @@ use spool_domain::{
 };
 
 use super::SystemDesktop;
+use frame_limits::clamp_frame;
 use frame_protocol::FrameOrder;
 use locators::{element, element_for_pid, element_for_pid_anywhere, window_pid};
 
+mod frame_limits;
 mod frame_protocol;
 mod locators;
 
@@ -125,7 +127,7 @@ impl SystemWindowWriter {
         let body = || {
             Self::run_protocol(element, target, axes, order)?;
             if verify {
-                Self::judge_landing(window_id, element, target, axes);
+                Self::judge_landing(window_id, element, target, axes, order);
             }
             Ok(())
         };
@@ -148,12 +150,14 @@ impl SystemWindowWriter {
         element: &objc2_application_services::AXUIElement,
         target: Rect,
         axes: WriteAxes,
+        order: FrameOrder,
     ) {
         let outcome = frame_protocol::verify_landing(
             target,
             axes,
             || super::accessibility::element_frame(element),
-            |deviating| Self::run_protocol(element, target, deviating, FrameOrder::Placement),
+            // A corrective rewrite keeps the order of the write it corrects.
+            |deviating| Self::run_protocol(element, target, deviating, order),
         );
         if let Some((observed, attempts)) = outcome
             && let Some(reporter) = super::accessibility::enhanced_ui_report::installed()
@@ -376,26 +380,6 @@ const fn needs_size_limits(clamping: bool, axes: WriteAxes) -> bool {
     clamping && !matches!(axes, WriteAxes::PositionOnly)
 }
 
-fn clamp_frame(frame: Rect, limits: WindowLimits) -> Rect {
-    Rect::new(
-        frame.origin.x,
-        frame.origin.y,
-        clamp_axis(frame.size.width, limits.min_width, limits.max_width),
-        clamp_axis(frame.size.height, limits.min_height, limits.max_height),
-    )
-}
-
-fn clamp_axis(value: f64, minimum: Option<f64>, maximum: Option<f64>) -> f64 {
-    let mut value = value;
-    if let Some(minimum) = minimum.filter(|minimum| *minimum > 0.0) {
-        value = value.max(minimum);
-    }
-    if let Some(maximum) = maximum.filter(|maximum| *maximum > 0.0 && *maximum < 50_000.0) {
-        value = value.min(maximum);
-    }
-    value
-}
-
 #[cfg(test)]
 mod tests {
     use super::frame_protocol::test_support::{FrameWrite, record};
@@ -439,23 +423,6 @@ mod tests {
         assert!(super::needs_size_limits(true, WriteAxes::Full));
         assert!(super::needs_size_limits(true, WriteAxes::SizeOnly));
         assert!(!super::needs_size_limits(false, WriteAxes::Full));
-    }
-
-    /// A clamped frame keeps the target origin and clamps only the size.
-    #[test]
-    fn clamping_keeps_the_origin_and_clamps_the_size() {
-        let limits = spool_domain::WindowLimits {
-            min_width: Some(200.0),
-            min_height: Some(150.0),
-            max_width: Some(400.0),
-            max_height: Some(300.0),
-            min_width_known: true,
-            min_height_known: true,
-            max_width_known: true,
-            max_height_known: true,
-        };
-        let clamped = super::clamp_frame(Rect::new(10.0, 20.0, 50.0, 900.0), limits);
-        assert_eq!(clamped, Rect::new(10.0, 20.0, 200.0, 300.0));
     }
 
     /// macOS clamps a size write to what fits on the display the window is

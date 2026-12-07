@@ -1,7 +1,7 @@
 //! The Maximize exit plan: one window's restored presentation and the pass
 //! that applies it through the settled prepare/write/finish path.
 
-use super::super::containment::{WindowTileState, calculate_offscreen_rect};
+use super::super::containment::WindowTileState;
 use super::super::effect::{
     LayoutEffect, WriteNote, apply_effect, apply_effect_from_park, write_effect,
 };
@@ -156,14 +156,14 @@ pub fn apply_maximize_exit_placements(
         // restore is the unpark arm first — move it off the visible area at
         // the landing size, then place it — so the resize happens where the
         // user cannot see it (Item #164).
-        let parked = last_applied.is_some_and(LayoutEffect::parks_real_window);
-        let result = if parked && matches!(effect, LayoutEffect::PlaceRealWindow(_)) {
-            let park_at = calculate_offscreen_rect(
-                effect.frame().size,
-                screen_bounds,
-                config.offscreen_corner,
-            );
-            apply_effect_from_park(
+        let unpark = last_applied
+            .is_some_and(LayoutEffect::parks_real_window)
+            .then(|| {
+                super::super::effect::unpark_arm(effect, screen_bounds, config.offscreen_corner)
+            })
+            .flatten();
+        let result = match unpark {
+            Some(park_at) => apply_effect_from_park(
                 window_id,
                 note,
                 effect,
@@ -172,9 +172,8 @@ pub fn apply_maximize_exit_placements(
                 diagnostics,
                 standins,
                 &mut report,
-            )
-        } else {
-            apply_effect(
+            ),
+            None => apply_effect(
                 window_id,
                 note,
                 effect,
@@ -182,7 +181,7 @@ pub fn apply_maximize_exit_placements(
                 diagnostics,
                 standins,
                 &mut report,
-            )
+            ),
         };
         let status = match result {
             Ok(()) => {
