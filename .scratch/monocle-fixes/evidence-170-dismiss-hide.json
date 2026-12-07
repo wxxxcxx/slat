@@ -1,0 +1,73 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "27c80916",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "BLOCKED",
+    "screen-recording": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "dismiss only hides the platform proxy: the window number and the decoded picture survive, so dismiss -> present without a fresh capture reuses both.",
+      "status": "PASS",
+      "detail": "crates/spool-platform/tests/standin_first_present_band.rs (harness = false, real NSWindow on the AppKit main thread): after dismiss presented_count == 0 and resident_count == 1; the re-presented stand-in reports the same window_id and snapshot_picture_installed is unchanged; band.has_contents stays true from the retained picture. Before the change the same test failed on `dismiss still retires the proxy` (verified red)."
+    },
+    {
+      "check": "Explicit retire drops the proxy and a later present builds a fresh window; retire_all still drops everything.",
+      "status": "PASS",
+      "detail": "Same platform harness: `presenter.retire(stand_in)` leaves presented_count == 0 and resident_count == 0, window_attributes is None, and a following present returns presented_count == 1 / resident_count == 1; retire_all ends at resident_count == 0."
+    },
+    {
+      "check": "The daemon's dismiss keeps last_screenshots, so a re-present that carries Snapshot(None) re-delivers the last screenshot instead of blank glass.",
+      "status": "PASS",
+      "detail": "standin_host::tests::presentation::dismiss_hides_and_keeps_the_last_screenshot_for_the_next_present asserts the presenter receives Snapshot(Some(screenshot(4))) on the present after dismiss, exactly one dismiss and zero retires."
+    },
+    {
+      "check": "The ADR-0024 wrong-Space rebuild retires instead of hiding, and keeps the picture it captured before the retire.",
+      "status": "PASS",
+      "detail": "standin_host::tests::presentation::a_space_rebuild_retires_the_proxy_instead_of_hiding_it: retire_standin records a retire (no dismiss), drops the resident proxy, and standin_content captured before the retire still holds the screenshot. Every Space-change call site now uses retire_standin: engine_host/space/moves.rs, space/membership.rs, rules/moves.rs, rules/explain.rs, standins/floating.rs, standins/space.rs (dismiss_misplaced_standin), standins/space_rebuild.rs, and the two interrupted-transition withdraw paths whose Space left the visible set in transition/host.rs."
+    },
+    {
+      "check": "A window that leaves management (retain_presented) retires and drops its screenshot cache; pause and shutdown do not leak a reused picture across daemons.",
+      "status": "PASS",
+      "detail": "standin_host::tests::presentation::a_window_that_leaves_management_retires_and_forgets_its_picture asserts the retire and that the next Snapshot(None) present delivers None. dismiss_all no longer clears last_screenshots (pause keeps the cover's picture); retire_all clears it explicitly before retiring every proxy."
+    },
+    {
+      "check": "The real-machine probe describes the new lifecycle instead of asserting destroy-on-dismiss.",
+      "status": "COMPILED_NOT_RUN",
+      "detail": "crates/spool-platform/src/bin/spool_system_probe/capture_and_standin.rs now asserts dismiss hides + keeps the window number, re-present reuses it, and retire drops it. The probe is real-machine only and was NOT executed in this dispatch."
+    },
+    {
+      "check": "Only a wrong-Space rebuild retires; a same-Space rect rebuild hides, and nine engine_host tests pin which path each call site takes.",
+      "status": "PASS",
+      "detail": "engine_host::tests::standin::rebuild_lifecycle::a_second_rect_mismatch_dismisses_and_rebuilds_from_the_cached_rect still asserts `dismiss:1` (hide), while the Space-change paths assert `retire:N`: rules::moves, space::standin_and_rebuild (misplaced + moved-while-pending), commands::pending_and_deferred, display::two_display_sync, reconcile::settled_pass, standin::rebuild_lifecycle (pause/follow), transition::commands_and_covers. The recording fake grew a `retire:N` event so a site that hides instead of retiring cannot stay invisible."
+    },
+    {
+      "check": "The destroy path has one name and one documented owner: StandInPresenter::retire.",
+      "status": "PASS",
+      "detail": "EngineStandIns::retire_standin was removed; ManagedStandIns implements StandInPresenter::retire explicitly (forget presentation, keep the screenshot, presenter.retire). Presenters without resident proxies keep the documented default (dismiss), which is why the trait doc no longer claims exactly two retire paths."
+    }
+  ],
+  "remaining_boundaries": [
+    "待人工验收: RM-CAPTURE-001 (stand-in/proxy lifecycle, badge and Space membership) is real-desktop behaviour. This dispatch forbade real-machine triggering, so the accessibility and screen-recording profiles stay BLOCKED and the probe assertions above are compiled, not executed.",
+    "A wrong-Space rebuild retires and re-presents, so one dismiss/rebuild cycle still costs one NSWindow creation plus one picture decode; that is the ADR-0024 exception, not a regression.",
+    "Some engine_host paths call StandInPresenter::dismiss directly through self.standins.as_mut() (transition landing, maximize lifecycle). They now hide too, but they bypass ManagedStandIns bookkeeping; that predates this ticket and is left for a separate slice.",
+    "Review record with both raw reports and the fix log: .scratch/monocle-fixes/review-170-dismiss-hide.md"
+  ]
+}
