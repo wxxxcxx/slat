@@ -276,6 +276,16 @@ pub(in crate::layout) fn land(
                 }
                 report.writes += 1;
                 report.written_windows.push(window_id);
+                // ADR-0044 §1/§5: the shared sink is where the off-screen legs
+                // lose any animation intent a pass granted them — the park
+                // leg and the unpack landing are always `Instant`.
+                let mut transition = transition;
+                transition.kind = super::transitions::write_transition_kind(
+                    transition.kind,
+                    transition.from,
+                    transition.to,
+                    facts.screen_bounds,
+                );
                 let note = WriteNote::whole_frame(title, transition.kind).with_axes(commit.axes);
                 let result = apply_effect(
                     window_id,
