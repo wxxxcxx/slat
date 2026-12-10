@@ -116,17 +116,22 @@ impl InteractionPresenting for SharedInteraction {
 
     fn present_toast(
         &mut self,
-        space: SpaceId,
-        text: &spool_domain::ToastText,
+        display: &spool_domain::DisplayId,
+        display_frame: spool_domain::Rect,
         visible_frame: spool_domain::Rect,
+        text: &spool_domain::ToastText,
         spec: &spool_domain::ToastPresentationSpec,
     ) {
-        // A Toast is the same kind of member: transient pure drawing on the
-        // Floating Overlay, never an input shape and never a visible
-        // decoration of the idle panel (`.scratch/toast/spec.md`).
+        // A Toast lives on its own resident cross-Space window, one per
+        // display: it is not a member of any Space's Overlay and never joins
+        // an input shape (`.scratch/toast-window/spec.md`).
         self.overlay
             .borrow_mut()
-            .present_toast(space, text, visible_frame, spec);
+            .present_toast(display, display_frame, visible_frame, text, spec);
+    }
+
+    fn sync_toast_displays(&mut self, displays: &[(spool_domain::DisplayId, spool_domain::Rect)]) {
+        self.overlay.borrow_mut().sync_toast_displays(displays);
     }
 
     fn set_cursor(&mut self, cursor: PointerCursor) {

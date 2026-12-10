@@ -51,6 +51,10 @@ fn split_handle_windows_stay_out_of_the_application_window_cycle() {
     assert!(interaction.collection_behavior.transient);
     assert!(interaction.collection_behavior.ignores_cycle);
     assert!(!interaction.collection_behavior.can_join_all_spaces);
+    assert!(
+        !interaction.collection_behavior.full_screen_auxiliary,
+        "the Overlay is per-Space: it must not cover another app's full screen"
+    );
 }
 
 #[test]
@@ -136,6 +140,7 @@ fn product_presentation_choices_are_explicit_engine_values() {
     assert_eq!(standin.window_level, PresentationWindowLevel::Normal);
     assert!(standin.collection_behavior.transient);
     assert!(!standin.collection_behavior.can_join_all_spaces);
+    assert!(!standin.collection_behavior.full_screen_auxiliary);
     assert_eq!(standin.corner_radius, 10.0);
     assert_eq!(standin.icon_side_fraction, 0.4);
     assert_eq!(standin.icon_max_side, 48.0);
@@ -155,6 +160,7 @@ fn product_presentation_choices_are_explicit_engine_values() {
     assert!(split.material.is_none());
     assert!(backdrop.collection_behavior.transient);
     assert!(!backdrop.collection_behavior.can_join_all_spaces);
+    assert!(!backdrop.collection_behavior.full_screen_auxiliary);
     assert_eq!(
         backdrop.style(BackdropState::Maximized).window_level,
         PresentationWindowLevel::BelowNormal(1)

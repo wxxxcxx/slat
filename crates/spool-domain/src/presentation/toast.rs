@@ -21,6 +21,7 @@ pub use spec::{
     TOAST_PADDING_Y, TOAST_SHADOW_COLOR, TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY,
     TOAST_SHADOW_RADIUS, TOAST_SLIDE_DISTANCE_RATIO, TOAST_STROKE_COLOR, TOAST_STROKE_WIDTH_OFF,
     TOAST_TOP_INSET, TOAST_WIDTH_RATIO, ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec,
+    ToastWindowPresentationSpec,
 };
 pub use text::{
     TOAST_FLOATING, TOAST_MONOCLE_OFF, TOAST_MONOCLE_ON, TOAST_REASON_STAGE_MANAGER,
@@ -31,7 +32,7 @@ pub use text::{
 #[cfg(test)]
 mod tests {
     use super::super::backdrop::BackdropColor;
-    use super::super::primitives::PresentationColor;
+    use super::super::primitives::{PresentationColor, PresentationWindowLevel};
     use super::*;
     use crate::{Rect, ToastConfig};
 
@@ -262,6 +263,32 @@ mod tests {
         assert_eq!(ToastText::layout_share(1.0), None);
         assert_eq!(ToastText::layout_share(f64::NAN), None);
         assert_eq!(ToastText::layout_share(-0.5), None);
+    }
+
+    #[test]
+    fn the_toast_window_is_a_transient_full_screen_auxiliary_all_spaces_panel() {
+        let window = ToastWindowPresentationSpec::default();
+        assert_eq!(window.window_level, PresentationWindowLevel::Floating);
+        assert!(
+            window.collection_behavior.transient,
+            "hides in Mission Control"
+        );
+        assert!(
+            window.collection_behavior.ignores_cycle,
+            "never enters Cmd+` cycling"
+        );
+        assert!(
+            window.collection_behavior.can_join_all_spaces,
+            "one window serves every Space"
+        );
+        assert!(
+            window.collection_behavior.full_screen_auxiliary,
+            "shows over another app's native full screen"
+        );
+        assert!(
+            window.ignores_mouse_events,
+            "a hint must never swallow a click"
+        );
     }
 
     #[test]

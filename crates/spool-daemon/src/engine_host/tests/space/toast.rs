@@ -30,7 +30,7 @@ fn toast_host(
     (host, world, interaction)
 }
 
-fn toasts(interaction: &RecordingInteraction) -> Vec<(SpaceId, spool_domain::ToastText, Rect)> {
+fn toasts(interaction: &RecordingInteraction) -> Vec<ToastRecord> {
     interaction.toasts.borrow().clone()
 }
 
@@ -62,7 +62,16 @@ fn a_space_switch_landing_announces_the_strip_position_and_length() {
 
     let shown = toasts(&interaction);
     assert_eq!(shown.len(), 1, "exactly one Toast per landing: {shown:?}");
-    assert_eq!(shown[0].0, SpaceId(2), "the Toast belongs to the new Space");
+    assert_eq!(
+        shown[0].0,
+        DisplayId("main".into()),
+        "the Toast belongs to the new Space's owner display"
+    );
+    assert_eq!(
+        shown[0].3,
+        Rect::new(0.0, 0.0, 1000.0, 800.0),
+        "the Toast window is anchored to that display's frame"
+    );
     assert_eq!(
         shown[0].1,
         spool_domain::ToastText::new("2 / 4"),
@@ -149,7 +158,7 @@ fn the_toast_lands_on_the_new_spaces_display_panel() {
 
     let shown = toasts(&interaction);
     assert_eq!(shown.len(), 1, "one Toast per landing: {shown:?}");
-    assert_eq!(shown[0].0, SpaceId(8));
+    assert_eq!(shown[0].0, DisplayId("right".into()));
     assert_eq!(
         shown[0].1,
         spool_domain::ToastText::new("1 / 2"),
@@ -159,6 +168,11 @@ fn the_toast_lands_on_the_new_spaces_display_panel() {
         shown[0].2,
         Rect::new(1000.0, 25.0, 1200.0, 850.0),
         "the Toast is placed against the new Space's own display"
+    );
+    assert_eq!(
+        shown[0].3,
+        Rect::new(1000.0, 0.0, 1200.0, 900.0),
+        "its window is anchored to that display's full frame"
     );
 }
 
@@ -197,5 +211,41 @@ fn an_unadopted_space_switch_draws_nothing() {
     assert!(
         toasts(&interaction).is_empty(),
         "a failed switch landing owes no Toast"
+    );
+}
+
+/// The resident Toast windows follow the display inventory: the refresh path
+/// that already reads displays hands the same list to the Toast presenter, so
+/// a hot-plugged display gets a window without an extra system call.
+#[test]
+fn the_resident_toast_windows_follow_the_display_inventory() {
+    let (mut host, world, interaction) =
+        toast_host(vec![single_display_with_strip(&[1, 2], 1)], SpaceId(1));
+    land_space(&mut host);
+    let synced = interaction.toast_displays.borrow().clone();
+    let last = synced
+        .last()
+        .expect("the refresh path syncs the Toast windows");
+    assert_eq!(
+        last,
+        &vec![(DisplayId("main".into()), Rect::new(0.0, 0.0, 1000.0, 800.0))],
+        "one resident Toast anchor per active display"
+    );
+
+    // A second display joins: the next refresh syncs the new set.
+    {
+        let mut world = world.borrow_mut();
+        world.displays = side_by_side_displays(SpaceId(1), SpaceId(2));
+        world.space = SpaceId(1);
+    }
+    land_space(&mut host);
+    let synced = interaction.toast_displays.borrow().clone();
+    let last = synced
+        .last()
+        .expect("the refresh path syncs the Toast windows");
+    assert_eq!(
+        last.len(),
+        2,
+        "both displays own a resident Toast window: {last:?}"
     );
 }

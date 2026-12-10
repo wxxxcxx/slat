@@ -1,8 +1,8 @@
 //! The Toast scenes: when one is owed, what it says, and which panel draws it.
 //!
-//! The platform draws (a `CATextLayer` fade on the Space's Overlay panel,
-//! `.scratch/toast/spec.md`). This module owns the decisions, so they stay
-//! deterministic facts:
+//! The platform draws (a `CATextLayer` fade on the target display's resident
+//! Toast window, `.scratch/toast-window/spec.md`). This module owns the
+//! decisions, so they stay deterministic facts:
 //!
 //! - the state really changed — a landing, an applied edit, a committed move —
 //!   and a refused or failed command never reaches a presentation call;
@@ -11,12 +11,16 @@
 //! - the scene's own fact is readable: the Space strip's ordinal and length,
 //!   the focused share, the pause reason, the display name.
 //!
-//! A scene names its panel and its anchor display explicitly:
+//! A scene names its anchor display explicitly:
 //!
 //! - global scenes (tiling switch, pause, window layer, ratio preset) draw on
-//!   the current Space's panel, against its owner display;
-//! - the Space-switch scene draws on the new Space's panel;
-//! - the display scene draws on the *target* display's Space.
+//!   the current Space's owner display;
+//! - the Space-switch scene draws on the new Space's owner display;
+//! - the display scene draws on the *target* display.
+//!
+//! The Toast is no longer a member of any Space's Interaction Overlay, so the
+//! contract carries a display id plus that display's full frame and visible
+//! frame instead of a `SpaceId`.
 //!
 //! A failed or rejected command never changes the state it would describe, so
 //! it owes no Toast and never reaches the presentation funnel.
@@ -101,21 +105,39 @@ where
         let Some(text) = ToastText::space(ordinal, total) else {
             return;
         };
-        let visible_frame = display.visible_frame;
-        self.present_toast(space, &text, visible_frame);
+        self.present_toast(display, &text);
+    }
+
+    /// Keep one resident Toast window per active display. Called from the
+    /// refresh paths that already read the display inventory, so this adds no
+    /// system call of its own.
+    pub(in crate::engine_host) fn sync_toast_windows(&mut self, displays: &[DisplayInfo]) {
+        let anchors: Vec<_> = displays
+            .iter()
+            .map(|display| (display.id.clone(), display.frame))
+            .collect();
+        self.interaction.sync_toast_displays(&anchors);
     }
 
     /// The one funnel every scene presents through: the config switch and the
     /// desktop gate live here, so no scene can draw past a disabled Toast.
-    fn present_toast(&mut self, space: SpaceId, text: &ToastText, visible_frame: Rect) {
+    ///
+    /// The anchor is the target display, never a Space: the Toast window is
+    /// independent of every Space's Interaction Overlay.
+    fn present_toast(&mut self, display: &DisplayInfo, text: &ToastText) {
         if !self.desktop_io_enabled {
             return;
         }
         let Some(spec) = ToastPresentationSpec::from_config(&self.spaces.config().toast) else {
             return;
         };
-        self.interaction
-            .present_toast(space, text, visible_frame, &spec);
+        self.interaction.present_toast(
+            &display.id,
+            display.frame,
+            display.visible_frame,
+            text,
+            &spec,
+        );
     }
 
     /// The display that owns `space`, read live. An unreadable inventory is
@@ -132,13 +154,12 @@ where
         spool_domain::owner_display(&displays, space).cloned()
     }
 
-    /// The current Space and the visible frame of its owner display: the panel
-    /// and anchor a global scene draws on. `None` means the engine has no
-    /// Current Space or the display cannot be read.
-    fn current_space_toast_anchor(&mut self) -> Option<(SpaceId, Rect)> {
+    /// The owner display of the current Space: the window and anchor a global
+    /// scene draws on. `None` means the engine has no Current Space or the
+    /// display cannot be read.
+    fn current_space_toast_anchor(&mut self) -> Option<DisplayInfo> {
         let space = self.spaces.current_space()?;
-        let display = self.owner_display_for_space(space)?;
-        Some((space, display.visible_frame))
+        self.owner_display_for_space(space)
     }
 
     /// The tiling switch scene: `TILING ON` / `TILING OFF`.
@@ -159,10 +180,10 @@ where
     /// The boolean-switch shape both switch scenes share: a global scene, so it
     /// draws on the current Space's panel against its owner display.
     fn announce_switch(&mut self, text: ToastText) {
-        let Some((space, visible_frame)) = self.current_space_toast_anchor() else {
+        let Some(display) = self.current_space_toast_anchor() else {
             return;
         };
-        self.present_toast(space, &text, visible_frame);
+        self.present_toast(&display, &text);
     }
 
     /// The window layer scene: `FLOATING` / `TILING`.
@@ -173,10 +194,10 @@ where
         let Some(text) = layer.and_then(ToastText::window_layer) else {
             return;
         };
-        let Some((space, visible_frame)) = self.current_space_toast_anchor() else {
+        let Some(display) = self.current_space_toast_anchor() else {
             return;
         };
-        self.present_toast(space, &text, visible_frame);
+        self.present_toast(&display, &text);
     }
 
     /// The ratio preset scene: the focused window's share after the cycle.
@@ -191,10 +212,10 @@ where
         let Some(text) = ToastText::layout_share(share) else {
             return;
         };
-        let Some((space, visible_frame)) = self.current_space_toast_anchor() else {
+        let Some(display) = self.current_space_toast_anchor() else {
             return;
         };
-        self.present_toast(space, &text, visible_frame);
+        self.present_toast(&display, &text);
     }
 
     /// The Stage Manager pause scene: `TILING PAUSED` over its reason.
@@ -206,11 +227,11 @@ where
         let Some(reason) = self.facts.pause_reason() else {
             return;
         };
-        let Some((space, visible_frame)) = self.current_space_toast_anchor() else {
+        let Some(display) = self.current_space_toast_anchor() else {
             return;
         };
         let text = ToastText::pause(reason);
-        self.present_toast(space, &text, visible_frame);
+        self.present_toast(&display, &text);
     }
 
     /// The display scene: the name of the display an operation landed on.
@@ -222,15 +243,13 @@ where
     pub(in crate::engine_host) fn announce_display_toast(
         &mut self,
         display: &DisplayInfo,
-        space: SpaceId,
         other_display_present: bool,
     ) {
         let display_count = usize::from(other_display_present) + 1;
         let Some(text) = ToastText::display_name(&display.name, display_count) else {
             return;
         };
-        let visible_frame = display.visible_frame;
-        self.present_toast(space, &text, visible_frame);
+        self.present_toast(display, &text);
     }
 }
 

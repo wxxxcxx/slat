@@ -32,8 +32,6 @@ mod split;
 mod surface;
 #[cfg(test)]
 mod tests;
-mod toast;
-mod toast_style;
 mod window;
 
 #[allow(unused_imports)]
@@ -43,5 +41,5 @@ pub(crate) use affinity::{
 pub use facts::{
     OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts, OverlaySplitDividerFacts,
 };
-pub(crate) use panel::place_layer;
+pub(crate) use panel::{engine_layer_frame, place_layer, without_implicit_animations};
 pub(crate) use window::OverlayWindow;

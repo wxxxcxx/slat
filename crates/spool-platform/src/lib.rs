@@ -30,6 +30,7 @@ mod system_observation;
 mod system_stage_manager;
 mod system_standin;
 mod system_window_writer;
+mod toast;
 mod underlay;
 mod window_snapshot;
 mod window_space_worker;
@@ -62,6 +63,7 @@ pub use system_standin::{
     StandInBadgeAttributes, StandInBandAttributes, StandInWindowAttributes, SystemStandInPresenter,
 };
 pub use system_window_writer::SystemWindowWriter;
+pub use toast::ToastWindowFacts;
 pub use underlay::{SystemUnderlay, UnderlayLayerFacts, UnderlayPanelAttributes};
 
 /// Route the hidden one-shot WindowServer worker before any AppKit or CLI startup.

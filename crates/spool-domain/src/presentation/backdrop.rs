@@ -193,6 +193,7 @@ impl Default for BackdropPresentationSpec {
                 transient: true,
                 ignores_cycle: true,
                 can_join_all_spaces: false,
+                full_screen_auxiliary: false,
             },
         }
     }

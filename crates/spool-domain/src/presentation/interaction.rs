@@ -146,6 +146,7 @@ impl Default for InteractionPresentationSpec {
                 // windows and must never become a focus choice.
                 ignores_cycle: true,
                 can_join_all_spaces: false,
+                full_screen_auxiliary: false,
             },
             slot_drag_handle: SlotDragHandlePresentationSpec::default(),
             split_divider: SplitDividerPresentationSpec::default(),

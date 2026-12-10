@@ -150,9 +150,10 @@ pub use presentation::{
     TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY, TOAST_SHADOW_RADIUS, TOAST_SHARE_DECIMALS,
     TOAST_SLIDE_DISTANCE_RATIO, TOAST_STROKE_COLOR, TOAST_STROKE_WIDTH_OFF, TOAST_TILING,
     TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED, TOAST_TOP_INSET, TOAST_WIDTH_RATIO,
-    ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec, ToastText, ease_out_cubic,
-    frame_hz_after, frame_rate_ceiling_hz, frame_write_axes, frame_write_budget,
-    frame_write_operations, interpolate_frame, landing_write_axes, sane_refresh_rate_hz,
+    ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec, ToastText,
+    ToastWindowPresentationSpec, ease_out_cubic, frame_hz_after, frame_rate_ceiling_hz,
+    frame_write_axes, frame_write_budget, frame_write_operations, interpolate_frame,
+    landing_write_axes, sane_refresh_rate_hz,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,

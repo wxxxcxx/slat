@@ -171,6 +171,9 @@ where
                 };
             }
         };
+        // The display inventory is already in hand: keeping one resident Toast
+        // window per display costs no extra system call on this refresh path.
+        self.sync_toast_windows(&displays);
         let visible = self.visible_spaces_from(&displays);
         if visible.is_empty() {
             self.report_error(

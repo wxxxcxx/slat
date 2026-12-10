@@ -8,7 +8,9 @@
 
 use super::super::backdrop::BackdropColor;
 use super::super::focus_ring::FocusRingEasing;
-use super::super::primitives::PresentationColor;
+use super::super::primitives::{
+    PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel,
+};
 use crate::{Rect, TOAST_DEFAULT_DURATION_MS, ToastConfig};
 
 /// The fade's length. The dwell in [`ToastPresentationSpec::duration_ms`]
@@ -62,6 +64,38 @@ pub const TOAST_APPEAR_DURATION_MS: u32 = 180;
 /// slide-in comes from above by this much, the slide-out leaves upward by
 /// the same amount.
 pub const TOAST_SLIDE_DISTANCE_RATIO: f64 = 0.6;
+
+/// The independent Toast window's policy: level, Space affinity and click
+/// behaviour.
+///
+/// A Toast is no longer a member of any Space's Interaction Overlay
+/// (`.scratch/toast-window/spec.md`). Each active display owns one resident
+/// window with these values: `Floating` so it sits above ordinary windows,
+/// transient / cycle-ignoring / all-Spaces / full-screen-auxiliary so it
+/// follows the pointer across desktops, hides in Mission Control and may show
+/// over another app's native full screen, and unconditional click-through so
+/// a hint can never swallow a click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToastWindowPresentationSpec {
+    pub window_level: PresentationWindowLevel,
+    pub collection_behavior: PresentationCollectionBehavior,
+    pub ignores_mouse_events: bool,
+}
+
+impl Default for ToastWindowPresentationSpec {
+    fn default() -> Self {
+        Self {
+            window_level: PresentationWindowLevel::Floating,
+            collection_behavior: PresentationCollectionBehavior {
+                transient: true,
+                ignores_cycle: true,
+                can_join_all_spaces: true,
+                full_screen_auxiliary: true,
+            },
+            ignores_mouse_events: true,
+        }
+    }
+}
 
 /// The container's shadow: one block, whether the plate floats.
 #[derive(Debug, Clone, Copy, PartialEq)]

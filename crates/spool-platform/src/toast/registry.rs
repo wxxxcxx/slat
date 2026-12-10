@@ -1,31 +1,30 @@
-//! The Toast: one transient line of large text on the Overlay panel.
+//! The Toast: one transient line of large text on a display's Toast window.
 //!
-//! [`ToastRegistry`] owns the one Toast an Overlay panel plays. A Toast is a
-//! rounded, shadowed plate built by [`super::toast_style::build_toast`] (the
+//! [`ToastRegistry`] owns the one Toast a display's Toast window plays. A Toast is a
+//! rounded, shadowed plate built by [`super::style::build_toast`] (the
 //! single look entry point); it slides in, holds for the spec's dwell and then
 //! slides out while it fades, through one `CAAnimationGroup`. The animation's
-//! delegate removes the entry and the layer the moment it ends, so the panel is
-//! back to zero Toast layers without any timer of its own (ADR-0038 §2,
-//! `.scratch/toast/spec.md`).
+//! delegate removes the entry and the layer the moment it ends, so the window
+//! is back to zero Toast layers without any timer of its own
+//! (`.scratch/toast-window/spec.md`).
 //!
-//! Two invariants live here and are enforced by the panel that owns this
-//! registry:
+//! Two invariants live here, enforced by the window that owns this registry:
 //!
-//! - A Toast never joins the input shape. It is pure drawing, so a hint in the
-//!   middle of the screen cannot swallow a click.
-//! - A Toast never counts as a visible decoration. `visible_layer_count`
-//!   reports the gesture-driven decorations only; in-flight Toasts are counted
-//!   by `active_toast_count`.
+//! - The whole window ignores mouse events unconditionally: a hint can never
+//!   swallow a click.
+//! - A Toast is pure drawing, never a resident member: `active_toast_count` is
+//!   the only count it contributes, and an idle window is an empty pane.
 //!
-//! At most one Toast is in flight per panel (latest wins): a new Toast replaces
-//! the previous one instead of queueing behind it, so a fast Space switch run
-//! always shows the latest Space and never a backlog.
+//! At most one Toast is in flight per window (latest wins): a new Toast
+//! replaces the previous one instead of queueing behind it, so a fast Space
+//! switch run always shows the latest Space and never a backlog. The presenter
+//! extends that rule across displays.
 //!
-//! Geometry is written through [`super::place_layer`], the module's single
+//! Geometry is written through [`crate::overlay::panel::place_layer`], the one
 //! layer-geometry funnel, so the Toast cannot revive the trailing-layer class
 //! of bug the overlay was built to avoid.
 
-use super::toast_style::build_toast;
+use super::style::build_toast;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -49,7 +48,7 @@ struct Toast {
     _delegate: Option<Retained<ToastDelegate>>,
 }
 
-/// Every Toast one Overlay panel currently plays. There is at most one.
+/// Every Toast one display's Toast window currently plays. At most one.
 ///
 /// The registry is shared (`Rc<RefCell<..>>`) with the animation delegate, so
 /// a fade completion can remove its own entry; the delegate holds a `Weak`
@@ -205,38 +204,6 @@ impl ToastDelegate {
         // SAFETY: `NSObject`'s `init` is the designated initializer for every
         // `NSObject` subclass and returns the same allocated object.
         unsafe { msg_send![super(this), init] }
-    }
-}
-
-/// The panel-facing half: play one Toast and report the in-flight count.
-impl super::window::OverlayWindow {
-    /// Play one Toast on this Space's panel.
-    ///
-    /// The Toast rectangle is the visible frame's top-centre box; the layer
-    /// frame goes through the panel's own conversion funnel, so a Toast can
-    /// never land on a different origin than a decoration.
-    pub(crate) fn play_toast(
-        &mut self,
-        visible_frame: spool_domain::Rect,
-        text: &ToastText,
-        spec: &ToastPresentationSpec,
-    ) -> Result<(), String> {
-        let toast = spec.toast_rect(visible_frame);
-        let frame = self.layer_frame(toast);
-        let font_size = spec.font_size(visible_frame);
-        let shared = Rc::clone(&self.toasts);
-        ToastRegistry::play(&shared, &self.root, frame, font_size, text, spec)
-    }
-
-    /// Retract the in-flight Toast. Global pause, Space retirement and a
-    /// display change use this; the panel stays resident.
-    pub(crate) fn clear_toasts(&mut self) {
-        self.toasts.borrow_mut().clear();
-    }
-
-    /// How many Toasts this panel is playing right now: zero or one.
-    pub(super) fn active_toast_count(&self) -> usize {
-        self.toasts.borrow().active_count()
     }
 }
 

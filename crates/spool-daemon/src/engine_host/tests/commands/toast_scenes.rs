@@ -26,14 +26,18 @@ fn reset_toasts(interaction: &RecordingInteraction) {
     interaction.toasts.borrow_mut().clear();
 }
 
-fn toasts(interaction: &RecordingInteraction) -> Vec<(SpaceId, spool_domain::ToastText, Rect)> {
+fn toasts(interaction: &RecordingInteraction) -> Vec<ToastRecord> {
     interaction.toasts.borrow().clone()
+}
+
+fn primary_of(text: spool_domain::ToastText) -> String {
+    text.primary
 }
 
 fn primaries(interaction: &RecordingInteraction) -> Vec<String> {
     toasts(interaction)
         .into_iter()
-        .map(|(_, text, _)| text.primary)
+        .map(|(_, text, _, _)| primary_of(text))
         .collect()
 }
 
@@ -84,8 +88,18 @@ fn the_tiling_switch_announces_what_it_reached() {
     let shown = toasts(&interaction);
     assert_eq!(
         shown[0].0,
-        SpaceId(7),
-        "a global scene draws on the current Space's panel"
+        DisplayId("main".into()),
+        "a global scene draws on the current Space's owner display"
+    );
+    assert_eq!(
+        shown[0].3,
+        Rect::new(0.0, 0.0, 1000.0, 800.0),
+        "the Toast window is anchored to that display's frame"
+    );
+    assert_eq!(
+        shown[0].2,
+        Rect::new(0.0, 25.0, 1000.0, 750.0),
+        "the Toast box is placed against that display's visible frame"
     );
 }
 
@@ -113,8 +127,8 @@ fn the_monocle_toggle_announces_which_way_the_mode_went() {
     );
     assert_eq!(
         toasts(&interaction)[0].0,
-        SpaceId(7),
-        "a global scene draws on the current Space's panel"
+        DisplayId("main".into()),
+        "a global scene draws on the current Space's owner display"
     );
 
     reset_toasts(&interaction);
@@ -389,8 +403,13 @@ fn a_display_focus_names_the_display_it_landed_on() {
     );
     assert_eq!(
         shown[0].0,
-        SpaceId(8),
-        "the hint draws on the target display's Space"
+        DisplayId("right".into()),
+        "the hint draws on the target display's Toast window"
+    );
+    assert_eq!(
+        shown[0].3,
+        Rect::new(1000.0, 0.0, 1200.0, 900.0),
+        "and is anchored to that display's frame"
     );
     assert_eq!(
         shown[0].2,
@@ -447,7 +466,7 @@ fn a_cross_display_container_move_names_the_target_display() {
     let shown = toasts(&interaction);
     assert_eq!(shown.len(), 1, "one display hint: {shown:?}");
     assert_eq!(shown[0].1, spool_domain::ToastText::new("Right"));
-    assert_eq!(shown[0].0, SpaceId(8));
+    assert_eq!(shown[0].0, DisplayId("right".into()));
 }
 
 #[test]

@@ -61,9 +61,6 @@ impl OverlayWindow {
             // Rings are transient, pure-drawing members: they are never part of
             // `visible_layer_count` (ADR-0038 §2) and are reported separately.
             self.active_focus_ring_count(),
-            // A Toast is the same kind of member: pure drawing, never a visible
-            // decoration, reported on its own counter.
-            self.active_toast_count(),
         )
     }
 

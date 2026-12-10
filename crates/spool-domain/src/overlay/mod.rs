@@ -56,22 +56,29 @@ pub trait InteractionPresenting {
     /// stays the only planned retirement path (the platform still fails closed
     /// by dropping overlays when its private input shape breaks).
     fn clear_interaction_presentation(&mut self) {}
-    /// Presents one Toast on `space`'s Overlay panel: a transient line of text
-    /// that holds for the spec's dwell, fades and removes itself.
+    /// Presents one Toast on `display`'s resident Toast window: a transient
+    /// line of text that holds for the spec's dwell, fades and removes itself.
     ///
     /// Declarative on purpose: the daemon decides whether a Toast is owed and
-    /// produces the text; the presenter only owns "draw it once on this panel
-    /// and remove it when the fade ends". The Toast never joins the input
-    /// shape — a hint must not swallow a click — and it never counts as a
-    /// visible layer of the idle Overlay.
+    /// produces the text; the presenter only owns "draw it once on this
+    /// display's window and remove it when the fade ends". The Toast never
+    /// joins an input shape — a hint must not swallow a click — and it is not
+    /// a member of any Space's Interaction Overlay. A new Toast retracts every
+    /// other display's in-flight Toast (global latest-wins).
     fn present_toast(
         &mut self,
-        _space: SpaceId,
-        _text: &crate::ToastText,
+        _display: &crate::DisplayId,
+        _display_frame: Rect,
         _visible_frame: Rect,
+        _text: &crate::ToastText,
         _spec: &crate::ToastPresentationSpec,
     ) {
     }
+    /// Keeps one resident Toast window per active display: new displays get a
+    /// window, changed frames are updated and vanished displays are ordered
+    /// out. The daemon calls this on the refresh paths that already read the
+    /// display inventory, so no extra system call is added.
+    fn sync_toast_displays(&mut self, _displays: &[(crate::DisplayId, Rect)]) {}
     /// Destroys every interaction window whose Space is not in `spaces`.
     ///
     /// Space switches must pass the Known Space set, never the Visible Space

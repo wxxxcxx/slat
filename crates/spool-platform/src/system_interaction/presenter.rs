@@ -1,11 +1,12 @@
 use super::types::{InteractionWindowAttributes, window_attributes};
 use crate::overlay::{OverlayPanelFacts, OverlayWindow, SpaceAffinity};
+use crate::toast::{ToastPresenter, ToastWindowFacts};
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSCursor;
 use spool_domain::{
     BackdropPresentationSpec, BackdropSurface, DiagnosticEvent, DiagnosticLevel,
     DiagnosticsReporting, InteractionPresentationSpec, PointerCursor, Rect,
-    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, WindowId,
+    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, ToastWindowPresentationSpec, WindowId,
 };
 use std::collections::BTreeMap;
 
@@ -26,6 +27,10 @@ pub struct SystemInteraction {
     /// Whether the input-shape capability concluded "supported" for this
     /// process. A runtime shape failure also turns it off (fail closed).
     pub(super) handles_enabled: bool,
+    /// The independent Toast windows, one resident window per active display
+    /// (`.scratch/toast-window/spec.md`). They are not members of any Space's
+    /// Overlay and never touch its input shape.
+    pub(super) toast_presenter: ToastPresenter,
     /// The last overlay-creation failure. Drawing feedback is not allowed to
     /// fail silently, but it also cannot block the Underlay's bands, so it is
     /// reported on the daemon's `desktop` diagnostics instead of stopping the
@@ -104,6 +109,7 @@ impl SystemInteraction {
             backdrop_presentation,
             diagnostics,
             handles_enabled,
+            toast_presenter: ToastPresenter::new(ToastWindowPresentationSpec::default()),
             last_error: None,
             legacy_split_update_reported: false,
         })
@@ -237,44 +243,77 @@ impl SystemInteraction {
             // A pause is not a focus change: every in-flight ring is retired
             // with the rest of the transient presentation.
             overlay.clear_focus_rings();
-            // A Toast is the same kind of transient: a pause retires it too.
-            overlay.clear_toasts();
+        }
+        // A Toast is the same kind of transient, but it lives on its own
+        // window: a pause retires every in-flight Toast and keeps the resident
+        // Toast windows for the next hint.
+        self.toast_presenter.clear_all();
+    }
+
+    /// Keep one resident Toast window per active display.
+    ///
+    /// The daemon calls this on the refresh paths that already read the
+    /// display inventory, so the Toast windows follow display hot-plug and
+    /// resolution changes without an extra system call of their own.
+    pub fn sync_toast_displays(&mut self, displays: &[(spool_domain::DisplayId, Rect)]) {
+        if let Err(error) = self.toast_presenter.sync_displays(self.marker, displays) {
+            self.report_toast_failure(None, error);
         }
     }
 
-    /// Play one Toast on `space`'s resident Overlay (`.scratch/toast/spec.md`).
+    /// Play one Toast on `display`'s resident Toast window
+    /// (`.scratch/toast-window/spec.md`).
     ///
-    /// The daemon has already decided that a Toast is owed and what it says;
-    /// this only forwards the declarative request. A drawing failure is
-    /// reported once and never turns the panel click-through: a Toast is pure
-    /// decoration, so the fail-closed shape rules of the Slot Drag Handle do
-    /// not apply.
+    /// The daemon has already decided that a Toast is owed, what it says and
+    /// which display it belongs to; this only forwards the declarative
+    /// request. Global latest-wins retires every other display's in-flight
+    /// Toast first. A drawing failure is reported once and never turns the
+    /// window click-through: a Toast is pure decoration, and its window
+    /// ignores mouse events unconditionally.
     pub fn present_toast(
         &mut self,
-        space: SpaceId,
-        text: &spool_domain::ToastText,
+        display: &spool_domain::DisplayId,
+        display_frame: Rect,
         visible_frame: Rect,
+        text: &spool_domain::ToastText,
         spec: &spool_domain::ToastPresentationSpec,
     ) {
-        let Some(overlay) = self.ensure_overlay(space) else {
-            return;
-        };
-        if let Err(error) = overlay.play_toast(visible_frame, text, spec) {
-            self.last_error = Some(error.clone());
-            if let Some(diagnostics) = &self.diagnostics {
-                let mut fields = BTreeMap::new();
-                fields.insert("space".into(), space.0.to_string());
-                fields.insert("reason".into(), error);
-                diagnostics.report(DiagnosticEvent::new(
-                    DiagnosticLevel::Error,
-                    "toast draw failed",
-                    fields,
-                    BTreeMap::new(),
-                ));
+        let result = self.toast_presenter.present_toast(
+            self.marker,
+            display,
+            display_frame,
+            visible_frame,
+            text,
+            spec,
+        );
+        if let Err(error) = result {
+            self.report_toast_failure(Some(display), error);
+        }
+    }
+
+    /// The Toast windows' facts: level, collection behavior bits,
+    /// click-through and the in-flight count, read back from AppKit.
+    pub fn toast_window_facts(&self) -> Vec<ToastWindowFacts> {
+        self.toast_presenter.all_facts()
+    }
+
+    /// Report one Toast failure on the existing `desktop` diagnostics sink.
+    /// A Toast failure never disables the Overlay's handles: the two
+    /// presenters are independent.
+    fn report_toast_failure(&mut self, display: Option<&spool_domain::DisplayId>, error: String) {
+        self.last_error = Some(error.clone());
+        if let Some(diagnostics) = &self.diagnostics {
+            let mut fields = BTreeMap::new();
+            if let Some(display) = display {
+                fields.insert("display".into(), display.0.clone());
             }
-            if let Some(overlay) = self.overlays.get_mut(&space) {
-                overlay.clear_toasts();
-            }
+            fields.insert("reason".into(), error);
+            diagnostics.report(DiagnosticEvent::new(
+                DiagnosticLevel::Error,
+                "toast draw failed",
+                fields,
+                BTreeMap::new(),
+            ));
         }
     }
 

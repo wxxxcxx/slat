@@ -4,7 +4,6 @@ use super::focus_ring::FocusRingRegistry;
 use super::panel::{interaction_panel, place_layer};
 use super::split::SplitMembers;
 use super::surface::{DecorationLayer, estimated_surface_bytes, overlay_decorations};
-use super::toast::ToastRegistry;
 use crate::interaction_input::{InteractionContentView, ShapeState};
 use crate::presentation;
 use crate::slot_grip;
@@ -44,9 +43,6 @@ pub(crate) struct OverlayWindow {
     /// 03). Pure drawing: no ring ever joins the input shape or the visible
     /// decoration count, and each ring removes itself when its fade ends.
     pub(super) focus_rings: std::rc::Rc<std::cell::RefCell<FocusRingRegistry>>,
-    /// The transient Toast this panel is playing (`.scratch/toast/spec.md`):
-    /// pure drawing like the rings, at most one in flight, self-removing.
-    pub(super) toasts: std::rc::Rc<std::cell::RefCell<ToastRegistry>>,
     /// The grip's visual state, shared with the content view's press hook.
     feedback: Rc<SlotGripFeedback>,
     /// Whether the shape capability concluded "supported" for this process.
@@ -122,7 +118,6 @@ impl OverlayWindow {
             slot: None,
             splits: SplitMembers::default(),
             focus_rings: std::rc::Rc::new(std::cell::RefCell::new(FocusRingRegistry::new())),
-            toasts: std::rc::Rc::new(std::cell::RefCell::new(ToastRegistry::new())),
             feedback,
             handles_enabled,
             shape_failure: None,
@@ -169,8 +164,6 @@ impl OverlayWindow {
         // Every ring's geometry was expressed against the old panel frame; a
         // display change retires them instead of drawing one off screen.
         self.clear_focus_rings();
-        // The Toast box uses the old visible frame: retire it, not redraw.
-        self.clear_toasts();
         self.layout_layers();
         let framed = self.framed(&self.presentation);
         self.splits.reposition(self.display_frame, framed);

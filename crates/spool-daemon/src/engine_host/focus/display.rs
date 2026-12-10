@@ -133,7 +133,7 @@ where
         // The focus landed on the target display: the name tells the user
         // which screen now has it (spec scene 6). A native fullscreen target
         // returns above: it has no Spool panel to draw on.
-        self.announce_display_toast(&target_display, target_space, displays.len() > 1);
+        self.announce_display_toast(&target_display, displays.len() > 1);
         DisplayFocusOutcome::Focused
     }
 

@@ -81,5 +81,8 @@ pub(crate) const fn behavior(value: PresentationCollectionBehavior) -> NSWindowC
     if value.can_join_all_spaces {
         raw = raw.union(NSWindowCollectionBehavior::CanJoinAllSpaces);
     }
+    if value.full_screen_auxiliary {
+        raw = raw.union(NSWindowCollectionBehavior::FullScreenAuxiliary);
+    }
     raw
 }

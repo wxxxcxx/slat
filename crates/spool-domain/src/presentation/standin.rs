@@ -29,6 +29,7 @@ impl Default for StandInPresentationSpec {
                 transient: true,
                 ignores_cycle: true,
                 can_join_all_spaces: false,
+                full_screen_auxiliary: false,
             },
             corner_radius: 10.0,
             icon_side_fraction: 0.4,

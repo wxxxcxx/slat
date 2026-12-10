@@ -12,7 +12,7 @@
 //! the group is `fillMode = backwards` so the first rendered frame already shows
 //! the off-screen start instead of the model position.
 
-use super::panel::{place_layer, without_implicit_animations};
+use crate::overlay::{place_layer, without_implicit_animations};
 use crate::presentation;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -418,7 +418,7 @@ mod tests {
 /// of truth next to `ToastPresentationSpec`.
 #[test]
 fn the_plate_style_has_no_platform_magic_numbers() {
-    let production = include_str!("toast_style.rs")
+    let production = include_str!("style.rs")
         .split("#[cfg(test)]")
         .next()
         .expect("split always yields the first part");

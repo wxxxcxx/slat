@@ -47,10 +47,15 @@ pub(crate) struct RecordingInteraction {
     /// Every focus ring this presenter was asked to play: the Space, the
     /// window, the live frame and the corner radius.
     pub(crate) focus_rings: Rc<RefCell<Vec<(SpaceId, WindowId, Rect, f64)>>>,
-    /// Every Toast this presenter was asked to play: the Space, the text and
-    /// the visible frame it is placed against.
-    pub(crate) toasts: Rc<RefCell<Vec<(SpaceId, spool_domain::ToastText, Rect)>>>,
+    /// Every Toast this presenter was asked to play: the target display, the
+    /// text, the visible frame it is placed against and the display's own
+    /// frame.
+    pub(crate) toasts: Rc<RefCell<Vec<ToastRecord>>>,
+    /// Every display set this presenter was asked to keep Toast windows for.
+    pub(crate) toast_displays: Rc<RefCell<Vec<Vec<(DisplayId, Rect)>>>>,
 }
+
+pub(crate) type ToastRecord = (DisplayId, spool_domain::ToastText, Rect, Rect);
 
 pub(crate) type SplitHandleWindowKey = (SpaceId, spool_domain::NodeId, usize);
 
@@ -215,14 +220,22 @@ impl InteractionPresenting for RecordingInteraction {
 
     fn present_toast(
         &mut self,
-        space: SpaceId,
-        text: &spool_domain::ToastText,
+        display: &DisplayId,
+        display_frame: Rect,
         visible_frame: Rect,
+        text: &spool_domain::ToastText,
         _spec: &spool_domain::ToastPresentationSpec,
     ) {
-        self.toasts
-            .borrow_mut()
-            .push((space, text.clone(), visible_frame));
+        self.toasts.borrow_mut().push((
+            display.clone(),
+            text.clone(),
+            visible_frame,
+            display_frame,
+        ));
+    }
+
+    fn sync_toast_displays(&mut self, displays: &[(DisplayId, Rect)]) {
+        self.toast_displays.borrow_mut().push(displays.to_vec());
     }
 
     fn set_cursor(&mut self, cursor: PointerCursor) {

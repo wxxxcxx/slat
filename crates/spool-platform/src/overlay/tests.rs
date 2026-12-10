@@ -27,7 +27,7 @@ fn surface(key: BackdropSurfaceKey, state: BackdropState) -> BackdropSurface {
 /// The files are stripped **before** concatenation: joining them first and
 /// splitting once would truncate at the first file that has tests, silently
 /// dropping every later file from the guard.
-fn module_sources() -> [(&'static str, &'static str); 13] {
+fn module_sources() -> [(&'static str, &'static str); 11] {
     [
         ("affinity", include_str!("affinity.rs")),
         ("divider", include_str!("divider.rs")),
@@ -39,8 +39,6 @@ fn module_sources() -> [(&'static str, &'static str); 13] {
         ("panel", include_str!("panel.rs")),
         ("split", include_str!("split.rs")),
         ("surface", include_str!("surface.rs")),
-        ("toast", include_str!("toast.rs")),
-        ("toast_style", include_str!("toast_style.rs")),
         ("window", include_str!("window.rs")),
     ]
 }
@@ -93,7 +91,6 @@ fn focus_rings_are_counted_separately_from_visible_layers_and_the_shape() {
             None,
             Vec::new(),
             rings,
-            0,
         );
         assert_eq!(
             facts.visible_layer_count, 0,
@@ -156,49 +153,6 @@ fn the_ring_enters_at_full_strength_without_a_first_frame_step() {
         fill_mode < layer_inserted,
         "the fill mode is part of the fade the layer then starts"
     );
-}
-
-/// A Toast is a transient, pure-drawing member like the focus ring
-/// (`.scratch/toast/spec.md`): the idle facts count it separately and never
-/// count it as a visible layer or as part of the input shape.
-#[test]
-fn toasts_are_counted_separately_from_visible_layers_and_the_shape() {
-    use super::facts::{OverlayPanelFacts, OverlayPanelWindowFacts};
-
-    for toasts in [0_usize, 1] {
-        let facts = OverlayPanelFacts::from_parts(
-            OverlayPanelWindowFacts {
-                space: SpaceId(1),
-                number: 0,
-                frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
-                level: 3,
-                is_visible: true,
-                ignores_mouse_events: true,
-            },
-            Vec::new(),
-            None,
-            None,
-            Vec::new(),
-            0,
-            toasts,
-        );
-        assert_eq!(
-            facts.visible_layer_count, 0,
-            "a Toast must never count as a visible layer"
-        );
-        assert_eq!(
-            facts.active_toast_count, toasts,
-            "the panel must report every in-flight Toast"
-        );
-        assert_eq!(
-            facts.active_focus_ring_count, 0,
-            "a Toast is not a focus ring"
-        );
-        assert!(
-            facts.input_shape_rects.is_empty(),
-            "a Toast must never install an input shape"
-        );
-    }
 }
 
 /// A focus ring is a layer, never a decoration: the focus state produces no
@@ -476,7 +430,7 @@ fn the_overlay_installs_a_shape_only_through_its_merged_funnel() {
 /// whole body, so any `borrow_mut()` inside it panics with "RefCell already
 /// borrowed" — the shape that aborted the daemon on the second Toast. The
 /// runtime regression test lives on the layer-free half
-/// (`toast::tests::retiring_an_in_flight_toast_does_not_double_borrow`); this
+/// (`crate::toast::tests::retiring_an_in_flight_toast_does_not_double_borrow`); this
 /// keeps the same shape out of every overlay file, including the ones whose
 /// AppKit panels cannot be built off the main thread. Line-based on purpose:
 /// a borrow moved onto its own line is covered by that runtime test instead.

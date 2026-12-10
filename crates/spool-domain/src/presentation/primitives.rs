@@ -49,4 +49,8 @@ pub struct PresentationCollectionBehavior {
     pub transient: bool,
     pub ignores_cycle: bool,
     pub can_join_all_spaces: bool,
+    /// `NSWindowCollectionBehaviorFullScreenAuxiliary`: the window may show
+    /// over another application's native full-screen Space. False for every
+    /// per-Space window (Overlay, Underlay, Proxy, Stand-in).
+    pub full_screen_auxiliary: bool,
 }
