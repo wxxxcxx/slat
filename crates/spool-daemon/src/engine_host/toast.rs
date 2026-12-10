@@ -4,8 +4,11 @@
 //! Toast window, `.scratch/toast-window/spec.md`). This module owns the
 //! decisions, so they stay deterministic facts:
 //!
-//! - the state really changed — a landing, an applied edit, a committed move —
-//!   and a refused or failed command never reaches a presentation call;
+//! - the state really changed — a landing, an applied edit, a committed move.
+//!   A refused or failed *outcome* scene draws nothing; the one exception is
+//!   the Space-switch intent, which goes out before the gesture is dispatched
+//!   and cannot be recalled when the gesture is then refused. That refusal
+//!   only rolls the dedupe edge back so the next landing still draws;
 //! - `toast.enabled` is on and the engine owns a panel to draw on
 //!   (`desktop_io_enabled`);
 //! - the scene's own fact is readable: the Space strip's ordinal and length,
@@ -23,7 +26,9 @@
 //! frame instead of a `SpaceId`.
 //!
 //! A failed or rejected command never changes the state it would describe, so
-//! it owes no Toast and never reaches the presentation funnel.
+//! an outcome scene owes no Toast. The Space-switch intent is the documented
+//! exception: it is announced ahead of the platform gesture, and a refusal
+//! rolls the edge back instead of retracting the already-drawn hint.
 
 use super::*;
 use spool_domain::{ToastPresentationSpec, ToastText, WindowClass};
@@ -55,6 +60,25 @@ impl SpaceToastEdge {
     pub(in crate::engine_host) fn observe_space(&mut self, space: Option<SpaceId>) {
         self.last_space = Some(space);
     }
+
+    /// Whether the daemon has not observed any Space yet. Startup seeds the
+    /// edge from the adopted Space without drawing, so the first real switch
+    /// is still a landing.
+    pub(in crate::engine_host) fn is_uninitialized(&self) -> bool {
+        self.last_space.is_none()
+    }
+
+    /// The edge before an intent, so a failed switch can put it back. A `None`
+    /// really means "uninitialized", and restoring it keeps that distinction.
+    pub(in crate::engine_host) fn snapshot(&self) -> Option<Option<SpaceId>> {
+        self.last_space
+    }
+
+    /// Undo an optimistic `observe_space` after the switch it announced was
+    /// refused: the next attempt at the same Space must still be a landing.
+    pub(in crate::engine_host) fn restore(&mut self, previous: Option<Option<SpaceId>>) {
+        self.last_space = previous;
+    }
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -63,20 +87,53 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    /// Announce the Space the engine just adopted.
+    /// Seed the Space-Switch edge from the Space the first reconcile adopted.
     ///
-    /// Called right after the reconcile pass that adopts the Space, so the
-    /// Toast describes a state that actually changed. Everything that decides
-    /// *whether* a Toast is owed lives here; the presenter only draws.
-    pub(in crate::engine_host) fn present_space_toast_after_space_change(&mut self) {
-        let space = self.spaces.current_space();
-        if !self.space_toast.is_landing(space) {
-            self.space_toast.observe_space(space);
+    /// Startup is not a switch, so this never draws: it only records the
+    /// starting Space. Without it the first real switch would look like the
+    /// first observation and be swallowed.
+    pub(in crate::engine_host) fn seed_space_toast_if_uninitialized(&mut self) {
+        if !self.space_toast.is_uninitialized() {
             return;
         }
-        // The inventory is read before the landing is recorded: a transient
-        // read failure must not consume it, or the next pass would find the
-        // hint already announced and never draw it.
+        let Some(space) = self.spaces.current_space() else {
+            return;
+        };
+        self.space_toast.observe_space(Some(space));
+    }
+
+    /// Announce the target of a shortcut-initiated switch *before* the system
+    /// gesture is dispatched, so the hint does not wait for the ~250–600ms
+    /// transition readback and the reconcile pass behind it.
+    ///
+    /// The edge is advanced optimistically: the `SpaceChanged` landing for the
+    /// same target then finds itself already announced and stays silent. The
+    /// returned snapshot is what the caller restores when the switch is refused.
+    pub(in crate::engine_host) fn announce_space_switch_intent(
+        &mut self,
+        display: &DisplayInfo,
+        target_space: SpaceId,
+    ) -> Option<Option<SpaceId>> {
+        let previous = match self.space_toast.snapshot() {
+            Some(previous) => Some(previous),
+            // A failed switch before any Space was adopted must roll back to
+            // the Space the engine actually holds, not back to "uninitialized":
+            // uninitialized would swallow the next real landing.
+            None => Some(self.spaces.current_space()),
+        };
+        self.space_toast.observe_space(Some(target_space));
+        self.emit_space_toast_for_display(display, target_space);
+        previous
+    }
+
+    /// Announce a Space switch the system reported (native gesture or keyboard
+    /// shortcut) at the event entry point.
+    ///
+    /// This deliberately reads only the display inventory: the AX window
+    /// snapshot, the layout sync and the settling/dragging gates are all
+    /// irrelevant to a strip position, and waiting for them is what delayed
+    /// the hint past the transition.
+    pub(in crate::engine_host) fn present_space_toast_on_space_changed(&mut self) {
         let displays = match self.desktop.displays() {
             Ok(displays) => displays,
             Err(error) => {
@@ -84,21 +141,33 @@ where
                 return;
             }
         };
-        let Some(space) = space else {
+        // The inventory is in hand: keeping one resident Toast window per
+        // display costs no extra system call on this path.
+        self.sync_toast_windows(&displays);
+        let Some(display) = self.focus_display(&displays) else {
             return;
         };
-        // From here every "no hint" answer is a final one: the landing is
-        // recorded so a later pass with the same Space stays silent.
-        self.space_toast.observe_space(Some(space));
+        let space = display.current_space;
+        let Some(space_id) = space.filter(|space| self.space_toast.is_landing(Some(*space))) else {
+            // Startup's first observation, a target the shortcut path already
+            // announced, or no readable Space: record it and stay silent.
+            self.space_toast.observe_space(space);
+            return;
+        };
+        // The landing is recorded only once its facts are in hand, then drawn.
+        self.space_toast.observe_space(space);
+        self.emit_space_toast_for_display(&display, space_id);
+    }
+
+    /// Draw the Space-strip scene on one display's resident Toast window.
+    ///
+    /// The strip is the display's own Space list, never the cross-display
+    /// Known Spaces order; a one-Space strip, a disabled tiling switch and an
+    /// unreadable ordinal all draw nothing.
+    fn emit_space_toast_for_display(&mut self, display: &DisplayInfo, space: SpaceId) {
         if !self.facts.effective_tiling_enabled() {
             return;
         }
-        // The Toast is placed against the owner display's visible frame: on a
-        // multi-display desktop the new Space may sit on a display that is not
-        // the one the pointer is on.
-        let Some(display) = spool_domain::owner_display(&displays, space) else {
-            return;
-        };
         let Some((ordinal, total)) = spool_domain::space_strip_ordinal(display, space) else {
             return;
         };
@@ -290,6 +359,19 @@ mod tests {
         // A caller that could not read the facts it needs must not consume
         // the landing: the next pass still sees it.
         assert!(edge.is_landing(Some(SpaceId(2))));
+        assert!(edge.is_landing(Some(SpaceId(2))));
+    }
+
+    #[test]
+    fn a_restored_snapshot_keeps_the_landing_owed() {
+        let mut edge = SpaceToastEdge::new();
+        assert!(edge.is_uninitialized());
+        edge.observe_space(Some(SpaceId(1)));
+        let previous = edge.snapshot();
+        edge.observe_space(Some(SpaceId(2)));
+        assert!(!edge.is_landing(Some(SpaceId(2))));
+        edge.restore(previous);
+        assert_eq!(previous, edge.snapshot());
         assert!(edge.is_landing(Some(SpaceId(2))));
     }
 }

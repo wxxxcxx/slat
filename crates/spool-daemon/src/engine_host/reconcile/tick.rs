@@ -107,11 +107,12 @@ where
             let origin = mark.pass_origin();
             let outcome = self.sync_windows(origin);
             self.desktop.commit_window_snapshot();
-            // The pass above is the moment the engine adopted the new Space
-            // (`adopt_space_if_needed` / the post-traversal restore), so the
-            // Space-switch Toast describes a state that really changed
-            // (`.scratch/toast/spec.md`).
-            self.present_space_toast_after_space_change();
+            // The pass above is the moment the engine adopted the Space the
+            // daemon starts on. Startup is not a switch: seed the Space-Switch
+            // edge silently so the first real switch is still a landing
+            // (`.scratch/toast-window/spec.md`). The Toast itself is drawn at
+            // the two event entry points, never here.
+            self.seed_space_toast_if_uninitialized();
             // Monocle's remaining triggers (a Space change, a vanished target,
             // a display topology change and the toggle itself) all converge
             // here, after the pass adopted the Space and its facts. A

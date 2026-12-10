@@ -444,10 +444,26 @@ where
             self.space_switch.in_flight_switch_target = None;
             return SpaceSwitchCommandOutcome::Noop;
         }
+        // The hint goes out before the gesture is dispatched: the platform
+        // switch blocks on its own readback (~250–600ms) and the reconcile
+        // that follows is gated on the AX snapshot, so announcing after it
+        // would put the Toast behind the transition it describes. The edge is
+        // advanced optimistically, so the `SpaceChanged` landing for this
+        // target is already announced and stays silent.
+        let previous_toast_edge =
+            self.announce_space_switch_intent(&resolved.display, resolved.space);
         if let Err(outcome) = self.switch_display_to_space(resolved.space, &resolved.display) {
             // The platform switch is gesture-only on purpose: the private
             // current-Space write is what left two Spaces composited, so
-            // there is no fallback that could paper this failure over.
+            // there is no fallback that could paper this failure over. A
+            // refused switch did not move the user, so put the dedupe edge
+            // back and let the next attempt at this Space be a landing again.
+            // `Superseded` is not a refusal: the gesture was posted and a
+            // newer request owns the visible outcome, so its edge stays at
+            // the newest announced target.
+            if outcome != SpaceSwitchOutcome::Superseded {
+                self.space_toast.restore(previous_toast_edge);
+            }
             return SpaceSwitchCommandOutcome::from(outcome);
         }
         if self.pending_switch_supersedes(resolved.space, &displays, &focus_display.id) {

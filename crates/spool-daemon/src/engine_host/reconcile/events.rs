@@ -67,6 +67,12 @@ where
                 self.cancel_frame_animations("displays changed");
             }
             SystemEvent::SpaceChanged => {
+                // The Space Toast goes out first: it needs only the display
+                // inventory, never the AX window snapshot, the layout sync or
+                // the settling/dragging gates the work below waits on. That
+                // is what makes a native gesture's hint keep up with the
+                // transition (`.scratch/toast-window/spec.md`).
+                self.present_space_toast_on_space_changed();
                 // A landing is the moment the live focus fact is re-judged for
                 // the ring; the tick never reads focus.
                 self.replay_focus_ring_after_space_change();
