@@ -254,7 +254,7 @@ _避免_：应用 tween 末端的回弹（应用补间把帧留在偏离处而�
 `min == max` 的轴（窗口不可能改变尺寸）额外容忍的 8pt。没有它，拖拽产生的 737.2 / 742.8 这类宽度永远落不到"能显示真实窗口"的区间里。
 
 **Clear Tiling Presentation（平铺呈现拆除）**：
-tiling 被关闭（用户 Toggle，或 Stage Manager 启用连带禁用 tiling，ADR-0043 §5）后，对全部瞬态呈现层的统一拆除：取消指针交互、清空替身控件与菜单簿记、清 Slot Drag Handle 的 hover 语境与交互呈现、隐藏替身并清空重建队列、最后清空 Backdrop。是全局模式变更，不是 Space 切换：只清各层的状态与形状，常驻窗口（**Resident Handle Window**、替身实例）保持驻留（ADR-0028），恢复 tiling 后由下一趟布局重新填充。
+tiling 被关闭（用户 Toggle，或 Stage Manager 启用连带禁用 tiling，ADR-0043 §5）后，对全部瞬态呈现层的统一拆除：取消指针交互、清空替身控件与菜单簿记、清 Slot Drag Handle 的 hover 语境与交互呈现、隐藏替身并清空重建队列、最后清空 Backdrop。是全局模式变更，不是 Space 切换：只清各层的状态与形状，常驻窗口（**Resident Handle Window**、替身实例、每块显示器的 **Toast** 窗口）保持驻留（ADR-0028；Toast 窗口的常驻权威是 ADR-0038 的 2026-12-10 Amendment），在途 Toast 图层被清空而 Toast 窗口本身不销毁；恢复 tiling 后由下一趟布局重新填充。
 _避免_：teardown all windows（常驻窗口不销毁）、presentation reset（不是重置呈现配置，是拆除 tiling 相关的瞬态层）
 
 ### 焦点与视觉（Focus）
@@ -309,14 +309,19 @@ _避免_：Focus Backdrop（已退役的常驻焦点底板）、focus band（旧
 光环特效（暗示装饰而非状态提示）
 
 **Toast（瞬态提示）**：
-在所属 Space 的 **Interaction Overlay** 上出现、停留后自动淡出的一次性大字文本，只描述「刚发生了什么」的
+绘制在目标显示器上一块**独立常驻跨 Space** 的 `Floating` 透明窗口里、停留后自动淡出的一次性大字文本，只描述「刚发生了什么」的
 一个状态：Space 条里的位置（`3 / 4`）、Monocle 与平铺开关、暂停原因、当前 share、窗口层级、显示器名。
-它同一 Space 同一时刻至多一条，后发的直接替换在途的那条而不排队；**永不进入 Input Shape**，不吃点击、
-不挡输入，也不是新的事件源。它与 **Focus Ring** 同为 Overlay 的瞬态过渡层、互不依赖可同时在途，且没有热区，
-因此不参与 **Overlay Reveal** 的显现裁决。事件没有真正改变状态时（命令失败或被拒绝）不发。
-见 ADR-0038。
+每块活跃显示器一个常驻窗口，collection behavior 固定为
+`CanJoinAllSpaces | Transient | IgnoresCycle | FullScreenAuxiliary`，整窗无条件点击穿透（`ignoresMouseEvents = true`）：
+窗口策略的唯一真相源是领域层 `ToastWindowPresentationSpec`，实际属性由 `ToastWindowFacts` 从 AppKit 显式回读。
+无 Toast 时窗口保持 ordered-in 的透明空画板，播放只挂载图层并跑既有 Core Animation；跨屏**全局 latest-wins**——
+新提示先把其他显示器在途的那条撤掉，再落在目标显示器 `visibleFrame` 顶部居中。
+它**不再属于 Interaction Overlay**、不以 Space 为键、不走 SpaceAffinity、不参与 Input Shape，也不是新的事件源；
+触发与 reconcile 解耦：spool 快捷键在派发切换手势前就预发（连按保留最新目标、落地不重复、被拒回退），
+系统原生 `SpaceChanged` 在事件入口即发。事件没有真正改变状态时（命令失败或被拒绝）不发。
+见 ADR-0038 的 2026-12-10 Amendment 与 ADR-0039。
 _避免_：OSD、HUD、通知（通用图形物，暗示常驻、可交互或属于系统通知中心）、Focus Ring（环描述焦点变化，
-Toast 描述状态变化）
+Toast 描述状态变化）、Overlay Toast（旧模型，指挂在每个 Space 的 Interaction Overlay 上的提示）
 
 **Split Divider（调比分割线）**：
 从某个 Known Space 的 Window Chain 与 Slot Profile 派生、铺满相邻两个容器**整条公共边**的拖拽控件，拖动它改变该 Space 中相邻容器的比例。
@@ -402,15 +407,18 @@ _避免_：Slot Handle Presenter / Split Divider Presenter（旧单边裁决器�
 
 **Interaction Overlay（交互 overlay）**：
 每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的拖动轮廓、
-Slot Drag Handle、Split Divider，以及两个瞬态过渡成员——**Focus Ring** 的焦点环与 **Toast**；
+Slot Drag Handle、Split Divider，以及一个瞬态过渡成员——**Focus Ring** 的焦点环；
+**Toast** 已升格为每块显示器一个的独立常驻跨 Space 窗口，不再属于 Overlay 的成员（ADR-0038 的
+2026-12-10 Amendment）；
 背景带（drag band、
 `splitResize`、最大化边框）属于 BelowNormal 的 **Underlay panel**（ADR-0038）。ADR-0043 把 Slot
 Drag Handle 因系统性遮挡迁回 Overlay，ADR-0045 又因「旁窗 resize 边缘抢点击 + 线被两侧窗口盖住」
 把 Split Divider 一并迁上 Overlay，并把豁免规则从单例点名改成三条判据；同一块 Overlay 上的
 可交互成员共用一个 `input_shape`，装入的是各成员 `visible_rects` 的并集。
 窗口以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；布局变化只
-增删/移动 `CALayer`，拖动不创建窗口。全局暂停、tiling off 与 Stage Manager 暂停只清空 layer
-与输入形状，窗口保持 ordered-in；只有 Known Space 集合收缩或 daemon 停止才销毁。
+增删/移动 `CALayer`，拖动不创建窗口。全局暂停（Global Pause）、tiling off 与 Stage Manager 暂停只清空 layer
+与输入形状，窗口保持 ordered-in；**Toast** 窗口同属常驻窗口，全局暂停只清空它上面的在途 Toast 图层、
+窗口本身不 `orderOut` 不销毁；只有 Known Space 集合收缩或 daemon 停止才销毁 Overlay，Toast 窗口则随显示器移除或 daemon 退出而退休。
 见 ADR-0028 的阶段 1 修订与 `.scratch/overlay-composition/spec.md`。
 
 **Input Shape（输入形状）**：
@@ -419,7 +427,8 @@ panel 不装形状，永久穿透（ADR-0045）；Interaction Overlay 的形状�
 Slot Drag Handle 显形时的**可见差集**，加上 `Hover`/`Dragging` 的分割线可达像素——无成员显现时
 为空（整窗穿透）。
 并集/差集之外的像素对 WindowServer 透明，点击落到下面的真实窗口；纯绘制层（拖动轮廓、
-最大化边框、**Focus Ring**、**Toast**）永不进入。私有 `SLSSetWindowEventShape` 不可用时所有成员 fail
+最大化边框、**Focus Ring**）永不进入；**Toast** 住在自己的独立窗口上且整窗无条件穿透，不再涉及
+Overlay 的 Input Shape。私有 `SLSSetWindowEventShape` 不可用时所有成员 fail
 closed（不显现、不装形状、不绘制，因为一条不能接收点击的线仍然会盖住窗口）。
 拖动期间形状保持 mouse down 时的
 冻结集（ADR-0029，ADR-0043 §4，ADR-0045 §2）。

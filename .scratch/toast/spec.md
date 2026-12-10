@@ -1,5 +1,7 @@
 # Toast：Interaction Overlay 上的瞬态提示
 
+> **历史文档（superseded，2026-12-10）：** Toast 已升格为每块显示器一个的常驻跨 Space 瞬态窗口，不再挂在 Interaction Overlay 上；当前规格是 [`.scratch/toast-window/spec.md`](../toast-window/spec.md) 与 ADR-0038 的 2026-12-10 Amendment。本文只保留旧方案与历史验收事实。
+
 > **Status:** ready-for-agent
 > **来源：** Item #153（owner 2026-12-06 拍板：叫 Toast，场景 1–6 全上）
 > **前置阅读：** ADR-0038 及其 2026-12-06 Amendment（Overlay 瞬态过渡层、`active_focus_ring_count`、静止态定义）、ADR-0043 / ADR-0045（Overlay 常驻判据与 `input_shape`）、`GLOSSARY.md`（Interaction Overlay / Input Shape / Focus Ring / Overlay Reveal）

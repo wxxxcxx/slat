@@ -137,7 +137,7 @@ owner 2026-11-27 的最终选择是：**最大化窗口不再铺满整个 `visib
 
 ### 术语
 
-实现落地前，以下术语仍按旧模型描述，**后续票必须同步**，本步不改：
+实现落地前，以下术语仍按旧模型描述，**后续票必须同步**，本步不改（以下为 2026-12-10 之前的行号快照，`GLOSSARY.md` 行号现已失效，按词条名定位）：
 
 - `GLOSSARY.md:256-262` **Backdrop Surface**：写着「映射成一个 AppKit 窗口」；目标是一块 Underlay 面板里的 layer。
 - `GLOSSARY.md:329-334` **Interaction Overlay**：写着承载把手与最大化边框；目标只剩瞬态反馈。
@@ -179,7 +179,9 @@ item #150（owner 三轮拍板，决策正文 `.scratch/focus-truth-monocle/spec
 
 一致性：GLOSSARY「Interaction Overlay」「Input Shape」已把焦点环列入 Overlay 成员与纯绘制层，新增「Focus Ring（焦点发光环）」词条；ADR-0029 同日 Amendment 记录 `focus` 状态退役。
 
-## Amendment（2026-12-06：Toast 是 Interaction Overlay 的瞬态过渡层）
+## Amendment（2026-12-06：Toast 是 Interaction Overlay 的瞬态过渡层，已被 2026-12-10 Amendment 取代）
+
+> 本节已被下方 **Amendment（2026-12-10：Toast 升格为每显示器常驻跨 Space 瞬态窗口）** 取代：Toast 不再是 Interaction Overlay 的成员，也不再以 Space 为键挂在面板上。以下裁决仅保留为历史上下文，不再描述当前实现。
 
 item #153（决策正文 `.scratch/toast/spec.md`，owner 拍板六类场景全上）在 Overlay 上新增 **Toast**，修订本文 §1 三层表的 Overlay 成员与 §2 的「静止态」判据。Underlay、Proxy 与三类对象的划分不变。
 
@@ -198,4 +200,28 @@ item #153（决策正文 `.scratch/toast/spec.md`，owner 拍板六类场景全�
 - 提示只描述**已经发生**的状态改变：命令失败或被拒绝、事实读不到时不发 Toast（ADR-0032 的不回滚与「失败必须可见」在这条上并不冲突，前者管状态，后者管诊断）。
 - 真机项随之增加：六类文案的观感与位置、快速连替、跨显示器落在目标屏、不拦截点击、Toast 结束后静止态零可见图层。全部登记为 `待人工验收`。
 
-一致性：GLOSSARY 已新增「Toast（瞬态提示）」词条，并把 Toast 列入「Interaction Overlay」的瞬态成员与「Input Shape」的纯绘制层清单；真机观感项登记在 `docs/agents/real-machine-regression.md` 的 `human-required` case（`RM-VISUAL-005` 至 `RM-VISUAL-007`）。
+一致性（历史口径，已被 2026-12-10 Amendment 取代）：当时 GLOSSARY 新增「Toast（瞬态提示）」词条，并把 Toast 列入「Interaction Overlay」的瞬态成员与「Input Shape」的纯绘制层清单；真机观感项登记在 `docs/agents/real-machine-regression.md` 的 `human-required` case（`RM-VISUAL-005` 至 `RM-VISUAL-007`）。
+
+## Amendment（2026-12-10：Toast 升格为每显示器常驻跨 Space 瞬态窗口）
+
+item #176（决策正文 `.scratch/toast-window/spec.md`，取代 `.scratch/toast/spec.md`）把 Toast 从 Interaction Overlay 里拆出来，改为**每块活跃显示器一个常驻跨 Space 瞬态窗口**，并把 Space 切换的触发点从 reconcile 末尾解耦。Underlay、Interaction Overlay 与 Proxy 三类对象、它们的三层划分与 per-Space 归属一律不变；本文 §1 表与 §2 核心规则「常驻 → 下面，瞬态 → 上面」对它们逐字成立。
+
+裁决：
+
+1. **Toast 不再是 Interaction Overlay 的成员**：它不再以 `SpaceId` 为窗口键、不走 `SpaceAffinity` 状态机、不占 Overlay 的成员名额，Overlay 的可见/常驻图层与 `input_shape` 里都不再出现它。`OverlayPanelFacts` 移除 `active_toast_count`；在途条数改由 Toast 窗口自己的事实快照观察（见第 2 条）。2026-12-06 Amendment 的「Toast 是 Overlay 的瞬态过渡层」「Overlay 事实新增在途 Toast 计数」两条裁决随之作废。
+2. **Toast 窗口策略的唯一真相源是领域层的 `ToastWindowPresentationSpec`**：窗口层级 `Floating`，collection behavior 为 `transient = true`、`ignores_cycle = true`、`can_join_all_spaces = true`、`full_screen_auxiliary = true`，整窗无条件 `ignores_mouse_events = true`。平台层只把这套显式规格映射成 AppKit 原语（borderless non-activating panel、透明、无阴影），不得另行硬编码窗口策略或视觉常量。每块活跃显示器一个常驻窗口：空闲时保持 ordered-in 且零子图层，播放时只挂载子图层并跑既有 Core Animation，显示器插拔或尺寸变化时增删/更新 frame。播放遵循**跨屏全局 latest-wins**：新 Toast 先把其他显示器仍在途的 Toast 撤掉，再落在目标显示器 `visibleFrame` 顶部居中。
+3. **可观测事实**：`ToastWindowFacts` 从 AppKit 显式回读窗口层级、`transient`、`ignores_cycle`、`can_join_all_spaces`、`full_screen_auxiliary` 与 `ignores_mouse_events`，并附带该显示器 frame 与当前在途条数（`ToastRegistry` 计数）。这四项行为位不得从领域 spec 反推——spec 说「加入所有 Space」而窗口只加入了当前 Space，必须能从外部区分。那次把 Toast 窗口送进 Mission Control 的历史事故，根因正是漏掉一个 collection behavior 位（`crates/spool-platform/src/toast/facts.rs` 的文档注释记录了它），因此四个位在确定性测试里逐位断言。诊断沿用既有 `desktop` 分类，不新增诊断分类，也不把该事实暴露到 `spool status` 或 IPC。
+4. **与 ADR-0022 / ADR-0024 / ADR-0028 的 `canJoinAllSpaces` 否决显式对照**：那三份 ADR 否决 `canJoinAllSpaces` 的对象都是**具有 per-Space 归属语义的呈现**——按 Space 绑定的 Split Divider 与 Slot Drag Handle（ADR-0022、ADR-0028），以及靠「首次上屏时的前台 Space」收敛归属的替身（ADR-0024）。它们跨 Space 出现会错位、会把别的桌面污染成同一套几何，所以否决成立。Toast 是无状态的全局瞬态提示：它没有 per-Space 归属、不随 Space 显隐、不参与布局与焦点，跨 Space 显示正是它的需求，因此该否决理由不适用于 Toast。反过来，这次升格不放宽另外三类对象：Underlay、Interaction Overlay 与 Proxy 仍严格维持 `can_join_all_spaces = false`，Space 显隐继续由 macOS 按 collection affinity 管理。
+5. **Space 切换 Toast 的发点从 reconcile 末尾彻底解耦**：
+   - **spool 快捷键切 Space**：目标 Space 与所属显示器解析完成、派发系统切换手势**之前**立即预发 `3 / 4`，并把去重边（记录已发出 Toast 的落地 Space）推进到目标 Space；连按多次由 latest-wins 保留最新目标（ADR-0039）；系统落地通知到达同一目标时按去重边跳过，不重复弹；切换被拒绝、失败或未发生变化时把去重边回退到实际当前 Space，不影响下一次切换。
+   - **系统原生手势/快捷键**：`SpaceChanged` 在事件入口直接按目标显示器的 Space 条发出 Toast，位置在 AX 重注册、shape 刷新、backdrop 提交与 `mark_dirty` 之前；它绕开 AX 快照失效门、reconcile 的布局同步与 `Settling` / `Dragging` 门。
+   - reconcile 只负责首次启动的静默 Space seed；启动首次观察与单 Space 显示器保持静默，不产生 `1 / 1`。原生切换暂不引入私有 `SLSRegisterConnectionNotifyProc`。
+
+后果：
+
+- 「静止态」判据回到只描述 Overlay：无手势、焦点环淡出完毕时 Overlay 零可见图层、零输入形状；Toast 在途与否不再影响 Overlay 的静止态断言，它由 `ToastWindowFacts::active_toast_count` 单独观察。
+- 常驻窗口的全局清理语义：Global Pause、tiling off 与 Stage Manager 暂停清空所有显示器上的在途 Toast 图层，常驻空窗口本身保持驻留，直到显示器移除或 daemon 退出；恢复后下一次提示依旧即时出现，不重新 order-in。
+- Toast 的停留时长、淡出时长、位置、字号、开关与文案属于呈现常量与配置，不由本文裁决；`toast` 配置项完全向后兼容。
+- 真机项：切 Space 过渡动画期间即见、原生全屏 App 上方可见、Mission Control / Exposé 自动隐藏且不被摊开成普通窗口、无条件点击穿透、多显示器落点与跨屏 latest-wins。`RM-VISUAL-005` / `RM-VISUAL-006` 已按此改写判据并登记为 `待人工验收`。
+
+一致性：GLOSSARY 的「Toast（瞬态提示）」「Interaction Overlay」「Input Shape」与「Clear Tiling Presentation」已同步为独立常驻窗口口径；真机手册的 Toast 条目改为「目标显示器的独立常驻跨 Space Toast 窗口」。

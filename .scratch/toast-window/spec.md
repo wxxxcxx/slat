@@ -1,5 +1,8 @@
 # Toast 独立跨 Space 窗口与切 Space 零延迟触发
 
+> **Status:** resolved（确定性实现与文档收口已落地并通过全量门禁；真机项 `RM-VISUAL-005` / `RM-VISUAL-006` 保持 `待人工验收`）
+> **落地记录：** 代码见 `afec1eac`（每显示器常驻跨 Space 窗口）与 `ac89e39`（切 Space 发点解耦）；架构裁决见 ADR-0038 的 2026-12-10 Amendment，术语口径见 `GLOSSARY.md` 的 Toast / Interaction Overlay / Input Shape / Clear Tiling Presentation，真机判据见 `docs/agents/real-machine-regression.md` 的 `RM-VISUAL-005` / `RM-VISUAL-006`。
+
 ## 问题陈述
 
 当前 Toast（瞬态提示）作为图层绘制在每个 Known Space 的 Interaction Overlay 面板上，带来两类问题：
