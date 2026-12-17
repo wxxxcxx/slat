@@ -69,14 +69,15 @@ pub trait WindowSpaceMoving {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WriteIntent {
     /// The frame the window should end up at. For [`WriteKind::Park`] this is
-    /// the off-screen parking rect.
+    /// the off-screen parking rect; for [`WriteKind::Unpark`] it is the
+    /// on-screen target slot the parked window returns to.
     pub frame: Rect,
     pub kind: WriteKind,
 }
 
 impl WriteIntent {
     /// A placement that reaches the window through the ordinary on-screen
-    /// locator and suppresses application animation.
+    /// locator; it never suppresses application animation.
     pub const fn place(frame: Rect, clamping: bool) -> Self {
         Self {
             frame,
@@ -106,7 +107,7 @@ impl WriteIntent {
     pub const fn axes(&self) -> WriteAxes {
         match self.kind {
             WriteKind::Place { axes, .. } => axes,
-            WriteKind::Park { .. } => WriteAxes::Full,
+            WriteKind::Park { .. } | WriteKind::Unpark { .. } => WriteAxes::Full,
         }
     }
 
@@ -128,6 +129,22 @@ impl WriteIntent {
             kind: WriteKind::Park { interactive: false },
         }
     }
+
+    /// An unpark write: move a parked real window back on screen to its target
+    /// slot. Shares the park path's suppression contract.
+    pub const fn unpark_interactive(frame: Rect) -> Self {
+        Self {
+            frame,
+            kind: WriteKind::Unpark { interactive: true },
+        }
+    }
+
+    pub const fn unpark(frame: Rect) -> Self {
+        Self {
+            frame,
+            kind: WriteKind::Unpark { interactive: false },
+        }
+    }
 }
 
 /// The kind of one layout write.
@@ -139,11 +156,16 @@ pub enum WriteKind {
     /// [`WriteKind::Place`]; the platform adapter parks identically either
     /// way, the flag only carries the issuing pass to observers.
     Park { interactive: bool },
+    /// Move a parked real window back on screen to its target slot. The
+    /// platform adapter uses the placement order and suppresses the
+    /// application's own animation like a park does.
+    Unpark { interactive: bool },
     /// Place the window at [`WriteIntent::frame`]. Every former placement
-    /// method variant is a field here.
+    /// method variant is a field here. No `Place` suppresses
+    /// `AXEnhancedUserInterface`; only `Park` and `Unpark` do.
     Place {
-        /// Instant writes enter the adapter's animation-suppression scope;
-        /// `Animated` leaves it off so the application may interpolate.
+        /// The policy's transition intent; `Instant` pays the landing
+        /// readback, `Animated` is one interpolated frame.
         transition: TransitionKind,
         /// Which locator may be used to find the window element.
         reach: Reach,
@@ -196,25 +218,6 @@ pub enum Reach {
 pub trait WindowWriting {
     /// Issue one layout write and return.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError>;
-
-    /// Hold the target application's own frame animation off for one window's
-    /// animation timeline (ADR-0046 §5, Item #166).
-    ///
-    /// The engine opens this when it starts interpolating a window and closes
-    /// it on every exit path — completion, interruption, degradation — so the
-    /// application cannot tween a frame between two of ours. It is deliberately
-    /// a *timeline* scope and not a per-write one: a per-frame toggle would
-    /// double each frame's platform round trips. The default is a no-op, which
-    /// is what every writer that does not own a real application element wants
-    /// (the ready-made stand-ins, the scripted fakes, the CLI's own passes).
-    fn begin_frame_timeline(&self, window_id: WindowId) {
-        let _ = window_id;
-    }
-
-    /// Close the timeline scope opened by [`Self::begin_frame_timeline`].
-    fn end_frame_timeline(&self, window_id: WindowId) {
-        let _ = window_id;
-    }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError>;

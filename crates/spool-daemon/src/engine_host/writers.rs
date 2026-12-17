@@ -90,16 +90,6 @@ impl<W: WindowWriting> WindowWriting for FrameAnimatingWriter<'_, W> {
     fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.press_fullscreen_button(window_id)
     }
-
-    /// Forwarded: the timeline scope must reach the adapter, never stop at
-    /// this stack leg (Item #166).
-    fn begin_frame_timeline(&self, window_id: WindowId) {
-        self.inner.begin_frame_timeline(window_id);
-    }
-
-    fn end_frame_timeline(&self, window_id: WindowId) {
-        self.inner.end_frame_timeline(window_id);
-    }
 }
 
 pub(super) struct InteractiveWindowWriter<'a, W>(pub(super) &'a W);
@@ -133,6 +123,10 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
                 frame: intent.frame,
                 kind: WriteKind::Park { interactive: true },
             },
+            WriteKind::Unpark { .. } => WriteIntent {
+                frame: intent.frame,
+                kind: WriteKind::Unpark { interactive: true },
+            },
         };
         self.0.write(window_id, intent)
     }
@@ -147,14 +141,6 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.0.minimize(window_id)
-    }
-
-    fn begin_frame_timeline(&self, window_id: WindowId) {
-        self.0.begin_frame_timeline(window_id);
-    }
-
-    fn end_frame_timeline(&self, window_id: WindowId) {
-        self.0.end_frame_timeline(window_id);
     }
 }
 
@@ -192,13 +178,11 @@ impl<W: WindowWriting> ParkedLandingWriter<'_, W> {
         );
         self.inner
             .write(window_id, spool_domain::WriteIntent::park(resize_at))?;
-        // The landing is always a whole frame: a narrowed intent that reached
-        // the gesture path would leave the parked window's off-screen resize
-        // or its final placement half-applied.
-        self.inner.write(
-            window_id,
-            spool_domain::WriteIntent::place(frame, false).with_axes(spool_domain::WriteAxes::Full),
-        )
+        // The landing is an unpark: the real window leaves its offscreen park
+        // and lands on the visible target slot with the same suppression
+        // contract as the parking leg.
+        self.inner
+            .write(window_id, spool_domain::WriteIntent::unpark(frame))
     }
 }
 
@@ -207,7 +191,11 @@ impl<W: WindowWriting> WindowWriting for ParkedLandingWriter<'_, W> {
     /// other intent is a passthrough. Park writes stay untouched: the leg that
     /// parks the window is not itself a landing.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
-        if matches!(intent.kind, WriteKind::Place { .. }) && self.parked.contains(&window_id) {
+        if matches!(
+            intent.kind,
+            WriteKind::Place { .. } | WriteKind::Unpark { .. }
+        ) && self.parked.contains(&window_id)
+        {
             return self.place_parked(window_id, intent.frame);
         }
         self.inner.write(window_id, intent)
@@ -223,14 +211,6 @@ impl<W: WindowWriting> WindowWriting for ParkedLandingWriter<'_, W> {
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.minimize(window_id)
-    }
-
-    fn begin_frame_timeline(&self, window_id: WindowId) {
-        self.inner.begin_frame_timeline(window_id);
-    }
-
-    fn end_frame_timeline(&self, window_id: WindowId) {
-        self.inner.end_frame_timeline(window_id);
     }
 }
 
@@ -353,15 +333,10 @@ mod tests {
             WriteAxes::Full,
             "a narrowed intent never reaches the parked landing as-is"
         );
-        assert!(
-            matches!(
-                intents[1].kind,
-                WriteKind::Place {
-                    axes: WriteAxes::Full,
-                    ..
-                }
-            ),
-            "the second leg carries the full-frame protocol"
+        assert_eq!(
+            intents[1].kind,
+            WriteKind::Unpark { interactive: false },
+            "the second leg is an explicit unpark carrying the full frame"
         );
         assert_eq!(intents[1].frame, frame());
     }

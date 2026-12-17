@@ -214,7 +214,43 @@ pub(super) fn write_effect(
     diagnostics: &dyn DiagnosticsReporting,
     report: &mut LayoutPassReport,
 ) -> Result<(), WindowWriteError> {
+    write_effect_with(
+        window_id,
+        effect,
+        intent,
+        writer,
+        diagnostics,
+        report,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_effect_with(
+    window_id: LogicalWindowId,
+    effect: LayoutEffect,
+    intent: WriteNote<'_>,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    report: &mut LayoutPassReport,
+    unpark: bool,
+) -> Result<(), WindowWriteError> {
     match effect {
+        LayoutEffect::PlaceRealWindow(frame) if unpark => writer
+            .write(
+                legacy_logical_to_surface(window_id),
+                WriteIntent::unpark(frame),
+            )
+            .inspect_err(|error| {
+                report_error(
+                    diagnostics,
+                    "window write refused",
+                    window_id,
+                    error.to_string(),
+                    intent.title,
+                    report,
+                );
+            }),
         LayoutEffect::PlaceRealWindow(frame) => {
             // A tiled or Maximize write carries the transition its policy
             // selected (ADR-0044 §5, ADR-0046 §1); every park and proxy below
@@ -350,7 +386,9 @@ pub(super) fn write_effect_from_park(
                 report,
             );
         })
-        .and_then(|()| write_effect(window_id, effect, intent, writer, diagnostics, report))
+        .and_then(|()| {
+            write_effect_with(window_id, effect, intent, writer, diagnostics, report, true)
+        })
 }
 
 /// [`apply_effect`] with the unpark arm in front of the placement.

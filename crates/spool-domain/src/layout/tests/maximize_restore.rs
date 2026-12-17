@@ -987,14 +987,7 @@ fn maximize_exit_moves_a_parked_neighbour_off_screen_before_resizing_it() {
     assert_eq!(legs[1].frame, neighbour_return);
     assert_eq!(
         legs[1].kind,
-        crate::WriteKind::Place {
-            transition: TransitionKind::Instant,
-            reach: crate::Reach::Visible,
-            clamping: false,
-            pid: None,
-            interactive: false,
-            axes: crate::WriteAxes::Full,
-        },
-        "the unpack landing stays Instant"
+        crate::WriteKind::Unpark { interactive: false },
+        "the unpack landing is an explicit unpark, not an ordinary place"
     );
 }

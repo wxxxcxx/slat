@@ -310,15 +310,8 @@ fn a_settled_unpark_moves_the_window_off_screen_before_resizing_it() {
     assert_eq!(legs[1].frame.size, legs[0].frame.size, "the park sized it");
     assert_eq!(
         legs[1].kind,
-        crate::WriteKind::Place {
-            transition: TransitionKind::Instant,
-            reach: crate::Reach::Visible,
-            clamping: false,
-            pid: None,
-            interactive: false,
-            axes: crate::WriteAxes::Full,
-        },
-        "the unpack landing stays Instant"
+        crate::WriteKind::Unpark { interactive: false },
+        "the unpack landing is an explicit unpark, not an ordinary place"
     );
     assert_eq!(
         report.writes, 1,

@@ -82,18 +82,6 @@ impl<W: WindowWriting> WindowWriting for RegistryWriter<'_, W> {
         self.inner.write(surface, intent)
     }
 
-    fn begin_frame_timeline(&self, window_id: WindowId) {
-        if let Some(surface) = self.surface(window_id) {
-            self.inner.begin_frame_timeline(surface);
-        }
-    }
-
-    fn end_frame_timeline(&self, window_id: WindowId) {
-        if let Some(surface) = self.surface(window_id) {
-            self.inner.end_frame_timeline(surface);
-        }
-    }
-
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let Some(surface) = self.surface(window_id) else {
             return Err(WindowWriteError::WindowNotFound(window_id));

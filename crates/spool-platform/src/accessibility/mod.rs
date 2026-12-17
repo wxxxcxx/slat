@@ -22,10 +22,7 @@ pub(crate) use element::{
     application_is_hidden_within, default_messaging_timeout, set_application_hidden,
     window_elements, window_elements_within,
 };
-pub(crate) use enhanced_ui_guard::{
-    begin_timeline as begin_enhanced_ui_timeline, end_timeline as end_enhanced_ui_timeline,
-    with_write_suppression as with_enhanced_ui_suppressed,
-};
+pub(crate) use enhanced_ui_guard::with_write_suppression as with_enhanced_ui_suppressed;
 pub(crate) use enhanced_ui_report::install as install_enhanced_ui_diagnostics;
 pub(crate) use limits::{apply_attribute_limits, window_limits_availability};
 pub(crate) use remote::locate_window_remotely;

@@ -1,12 +1,11 @@
 use crate::accessibility::enhanced_ui_guard::{
-    Capability, EnhancedUiIo, Hold, begin_timeline_with, end_timeline_with, restore, suppress,
-    with_write_suppression_with,
+    Capability, EnhancedUiIo, Hold, restore, suppress, with_write_suppression_with,
 };
 use crate::accessibility::enhanced_ui_report::{
     ENHANCED_UI_RESTORE_FAILED_MESSAGE, ENHANCED_UI_UNWRITABLE_MESSAGE, EnhancedUiReporter,
 };
 use crate::accessibility::tests::support::RecordedSink;
-use spool_domain::{ProcessId, WindowId, WindowWriteError};
+use spool_domain::{ProcessId, WindowWriteError};
 use std::cell::RefCell;
 
 /// A scripted application: the value it serves, which writes it ignores,
@@ -152,57 +151,67 @@ fn a_refused_restore_is_one_error_per_application() {
     );
 }
 
-/// The timeline granularity: two windows of one application share one
-/// hold, the second begin costs no Accessibility call, and the attribute
-/// comes back only when the last timeline ends.
+/// Historical name kept for test identity; concurrent park/unpark scopes share one hold:
+/// inner scope costs no Accessibility call, and the attribute comes back only
+/// when the last scope closes.
 #[test]
 fn two_timelines_share_one_suppression_and_restore_on_the_last_end() {
     let (reporter, sink) = reporter();
     let script = Script::new(true, &[]);
-    let first = WindowId(70_001);
-    let second = WindowId(70_002);
+    let pid = ProcessId(92_005);
 
-    begin_timeline_with(ProcessId(92_005), first, &script, Some(&reporter));
-    let after_first = script.calls.borrow().len();
-    begin_timeline_with(ProcessId(92_005), second, &script, Some(&reporter));
-    begin_timeline_with(ProcessId(92_005), first, &script, Some(&reporter));
-
-    assert_eq!(
-        script.calls.borrow().len(),
-        after_first,
-        "an open hold costs no further Accessibility calls"
-    );
-    end_timeline_with(ProcessId(92_005), first, &script, Some(&reporter));
-    assert!(!*script.value.borrow(), "one timeline still holds it");
-
-    end_timeline_with(ProcessId(92_005), second, &script, Some(&reporter));
+    with_write_suppression_with(pid, &script, Some(&reporter), || {
+        let after_first = script.calls.borrow().len();
+        with_write_suppression_with(pid, &script, Some(&reporter), || {
+            assert_eq!(
+                script.calls.borrow().len(),
+                after_first,
+                "an open hold costs no further Accessibility calls"
+            );
+            assert!(
+                !*script.value.borrow(),
+                "the enclosed write runs with the application's animation off"
+            );
+        });
+        assert_eq!(
+            script.calls.borrow().len(),
+            after_first,
+            "closing an inner scope keeps the outer hold open"
+        );
+        assert!(!*script.value.borrow(), "the outer scope still holds it");
+    });
     assert_eq!(script.writes(), vec![false, true]);
     assert!(
         *script.value.borrow(),
-        "the last end restores the application"
+        "the last close restores the application"
     );
     assert!(sink.events().is_empty());
 }
 
-/// A one-off write inside an open timeline rides the hold: it neither
-/// turns the attribute off again nor restores it after the frame lands.
+/// Historical name kept for test identity; a wrapped write inside an open
+/// park/unpark scope rides the hold: it neither turns the attribute off again
+/// nor restores it when it closes.
 #[test]
 fn a_one_off_write_inside_a_timeline_costs_no_extra_accessibility_call() {
     let (reporter, _sink) = reporter();
     let script = Script::new(true, &[]);
-    let window = WindowId(70_003);
-    begin_timeline_with(ProcessId(92_006), window, &script, Some(&reporter));
-    let calls_before = script.calls.borrow().len();
+    let pid = ProcessId(92_006);
 
-    with_write_suppression_with(ProcessId(92_006), &script, Some(&reporter), || {
-        assert!(
-            !*script.value.borrow(),
-            "the frame write runs with the application's animation off"
+    with_write_suppression_with(pid, &script, Some(&reporter), || {
+        let calls_before = script.calls.borrow().len();
+        with_write_suppression_with(pid, &script, Some(&reporter), || {
+            assert!(
+                !*script.value.borrow(),
+                "the enclosed write runs with the application's animation off"
+            );
+        });
+        assert_eq!(
+            script.calls.borrow().len(),
+            calls_before,
+            "the inner scope costs no Accessibility call"
         );
+        assert!(!*script.value.borrow(), "the outer scope still holds it");
     });
-
-    assert_eq!(script.calls.borrow().len(), calls_before);
-    end_timeline_with(ProcessId(92_006), window, &script, Some(&reporter));
     assert_eq!(script.writes(), vec![false, true]);
 }
 
@@ -228,10 +237,10 @@ fn a_one_off_write_restores_after_a_failed_frame_write() {
 #[test]
 fn without_a_reporter_the_suppression_still_wraps_the_write() {
     let script = Script::new(true, &[false]);
-    let window = WindowId(70_004);
 
-    begin_timeline_with(ProcessId(92_008), window, &script, None);
-    end_timeline_with(ProcessId(92_008), window, &script, None);
+    with_write_suppression_with(ProcessId(92_008), &script, None, || {
+        assert!(*script.value.borrow(), "the script refused the write");
+    });
 
     assert_eq!(
         script.writes(),

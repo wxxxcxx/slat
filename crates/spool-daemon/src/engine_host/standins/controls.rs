@@ -157,7 +157,7 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         if matches!(
             intent.kind,
-            WriteKind::Park { .. } | WriteKind::Place { .. }
+            WriteKind::Park { .. } | WriteKind::Unpark { .. } | WriteKind::Place { .. }
         ) && self
             .pending
             .contains(LogicalWindowId(u64::from(window_id.0)))
@@ -190,14 +190,6 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
     fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.close(window_id)
     }
-
-    fn begin_frame_timeline(&self, window_id: WindowId) {
-        self.inner.begin_frame_timeline(window_id);
-    }
-
-    fn end_frame_timeline(&self, window_id: WindowId) {
-        self.inner.end_frame_timeline(window_id);
-    }
 }
 #[cfg(test)]
 mod tests {
@@ -221,7 +213,9 @@ mod tests {
     impl WindowWriting for RecordingWriter {
         fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
             match intent.kind {
-                WriteKind::Park { .. } => self.parks.borrow_mut().push(window_id),
+                WriteKind::Park { .. } | WriteKind::Unpark { .. } => {
+                    self.parks.borrow_mut().push(window_id)
+                }
                 WriteKind::Place {
                     transition: TransitionKind::Animated,
                     ..

@@ -150,7 +150,7 @@ impl WindowWriting for FakeWriter {
                 state.writes.push((window_id, intent.frame));
                 state.events.push(format!("animated-write:{}", window_id.0));
             }
-            WriteKind::Place { .. } | WriteKind::Park { .. } => {
+            WriteKind::Place { .. } | WriteKind::Park { .. } | WriteKind::Unpark { .. } => {
                 state.writes.push((window_id, intent.frame));
                 state.events.push(format!("write:{}", window_id.0));
                 if state.reject_writes || state.rejected_window == Some(window_id) {

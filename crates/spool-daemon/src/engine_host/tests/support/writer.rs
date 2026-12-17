@@ -4,25 +4,6 @@ use super::*;
 pub(crate) struct TestWriter(pub(crate) Rc<RefCell<TestWorld>>);
 
 impl WindowWriting for TestWriter {
-    /// Records the frame-timeline suppression scopes the engine opens and
-    /// closes (Item #166); the fake has no application to turn anything off
-    /// for.
-    fn begin_frame_timeline(&self, window_id: WindowId) {
-        self.0
-            .borrow_mut()
-            .events
-            .borrow_mut()
-            .push(format!("timeline-open:{}", window_id.0));
-    }
-
-    fn end_frame_timeline(&self, window_id: WindowId) {
-        self.0
-            .borrow_mut()
-            .events
-            .borrow_mut()
-            .push(format!("timeline-close:{}", window_id.0));
-    }
-
     /// Records each layout write the way the production locators distinguish
     /// them: the ordinary locator events as `write:{id}` and refuses a window
     /// the fake session does not list; the animated path events as
@@ -94,7 +75,16 @@ impl WindowWriting for TestWriter {
                 }
                 Ok(())
             }
-            WriteKind::Park { interactive } => {
+            WriteKind::Park { interactive } | WriteKind::Unpark { interactive } => {
+                let label = if matches!(intent.kind, WriteKind::Park { .. }) {
+                    "park"
+                } else {
+                    "unpark"
+                };
+                world
+                    .events
+                    .borrow_mut()
+                    .push(format!("{label}:{}", window_id.0));
                 if interactive {
                     // The old interactive-park path recorded through
                     // `place_interactive`: it counted as an interactive

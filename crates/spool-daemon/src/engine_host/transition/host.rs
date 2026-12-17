@@ -304,20 +304,10 @@ where
         let Some(surface) = self.active_surface(window_id) else {
             return;
         };
-        match self.writer.write(
-            surface,
-            WriteIntent {
-                frame: interruption.origin,
-                kind: WriteKind::Place {
-                    transition: TransitionKind::Instant,
-                    reach: Reach::OffSpace,
-                    clamping: false,
-                    pid: None,
-                    interactive: false,
-                    axes: spool_domain::WriteAxes::Full,
-                },
-            },
-        ) {
+        match self
+            .writer
+            .write(surface, WriteIntent::unpark(interruption.origin))
+        {
             Ok(()) => {
                 self.standins.dismiss(window_id);
                 self.standins.unregister_snapshot(window_id);

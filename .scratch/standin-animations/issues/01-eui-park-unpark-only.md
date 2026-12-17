@@ -28,6 +28,10 @@
 - 本票不修改替身样式或截屏降级（留待 Ticket 02）。
 - 不做真机测试或修改 `.scratch/standin-animations/spec.md`。
 
+## 真机验收
+
+- [ ] 停车/还原（`Park`/`Unpark`）期间真实应用不出现自身变慢动画；普通布局写入与 `Animated` 时间线期间不关闭也不读取 `AXEnhancedUserInterface`（`RM-WRITE-001` / `RM-PERF-003` 相关观察）。待人工验收
+
 ## 验收标准
 
 - [ ] 全仓仅 `WriteKind::Park` 与 `WriteKind::Unpark` 会调用 `with_enhanced_ui_suppressed`；`WriteKind::Place` 永不关闭 EUI。

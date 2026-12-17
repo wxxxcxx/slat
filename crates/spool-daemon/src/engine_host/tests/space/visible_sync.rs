@@ -82,12 +82,14 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
     for window_id in [WindowId(1), WindowId(2)] {
         let off_space: Vec<_> = resolved
             .iter()
-            .filter(|write| write.window_id == window_id && write.kind.is_off_space_place())
+            .filter(|write| {
+                write.window_id == window_id && (write.kind.is_park() || write.kind.is_unpark())
+            })
             .collect();
         assert_eq!(
             off_space.len(),
             2,
-            "two off-Space legs (resize, then place) for {window_id:?}: {resolved:?}"
+            "two park/unpark legs (park, then unpark) for {window_id:?}: {resolved:?}"
         );
         assert_eq!(
             off_space.last().unwrap().frame,

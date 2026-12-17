@@ -68,9 +68,20 @@ fn an_off_space_landing_writes_two_legs_through_the_off_space_locator() {
     let resize_at =
         calculate_offscreen_rect(target.size, screen, crate::OffscreenCorner::BottomRight);
     assert_eq!(
-        fixture.state.borrow().off_space_writes,
+        fixture.state.borrow().writes,
         vec![(id, resize_at), (id, target)],
-        "both legs take the off-Space locator, in the two-phase order"
+        "the landing reaches the off-Space window on both legs"
+    );
+    let intents = fixture.state.borrow().intents.clone();
+    assert!(
+        intents.iter().any(|(window, intent)| *window == id
+            && matches!(intent.kind, crate::WriteKind::Park { .. })),
+        "the park leg is an explicit Park: {intents:?}"
+    );
+    assert!(
+        intents.iter().any(|(window, intent)| *window == id
+            && matches!(intent.kind, crate::WriteKind::Unpark { .. })),
+        "the landing's second leg is an explicit Unpark: {intents:?}"
     );
     assert!(fixture.standins.dismissals.borrow().contains(&id));
     assert_eq!(

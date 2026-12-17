@@ -3,8 +3,7 @@ use super::super::effect::{LayoutEffect, finish_effect};
 use super::super::reconcile::{LayoutMemory, emit_window_error};
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, OffscreenCorner,
-    Reach, Rect, StandInPresenter, TransitionKind, WindowWriting, WriteAxes, WriteIntent,
-    WriteKind, ids::legacy_logical_to_surface,
+    Reach, Rect, StandInPresenter, WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
 };
 use std::collections::BTreeMap;
 
@@ -72,31 +71,10 @@ pub fn land_transition_window_off_space(
     )
 }
 
-/// A placement through the landing's locator, with the animation suppressed:
-/// instant, no clamping, no known pid, and the interactive flag off (the
-/// interactive pass rewrites it at its writer-stack assembly point).
-fn landing_place_intent(frame: Rect, reach: Reach) -> WriteIntent {
-    WriteIntent {
-        frame,
-        kind: WriteKind::Place {
-            transition: TransitionKind::Instant,
-            reach,
-            clamping: false,
-            pid: None,
-            interactive: false,
-            axes: WriteAxes::Full,
-        },
-    }
-}
-
-/// The landing's park leg. On the visible path it is a plain park (the same
-/// instant place the adapter issues for it); a background-Space window goes
-/// through the off-Space locator on both legs.
-fn landing_park_intent(resize_at: Rect, reach: Reach) -> WriteIntent {
-    match reach {
-        Reach::Visible => WriteIntent::park(resize_at),
-        Reach::OffSpace => landing_place_intent(resize_at, reach),
-    }
+/// The landing's park leg: always an explicit `Park`, including for a
+/// background-Space window (the adapter falls back to the off-Space locator).
+fn landing_park_intent(resize_at: Rect, _reach: Reach) -> WriteIntent {
+    WriteIntent::park(resize_at)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -121,7 +99,7 @@ fn land_transition_window_with_reach(
         .and_then(|()| {
             writer.write(
                 legacy_logical_to_surface(window_id),
-                landing_place_intent(target, reach),
+                WriteIntent::unpark(target),
             )
         });
     match result {

@@ -13,14 +13,11 @@
 //! refusal, reports a false failure, and leaves the application's attribute
 //! turned off forever.
 //!
-//! **Two granularities, one state machine.** An `Animated` timeline holds the
-//! suppression open across all its frames ([`begin_timeline`] /
-//! [`end_timeline`]): toggling the attribute every frame would double each
-//! frame's Accessibility round trips and could let the application restart its
-//! own tween between two frames. A one-off `Instant` leg (a park, an unpack
-//! landing, a Monocle lift) wraps its single protocol in
-//! [`with_write_suppression`]. Both feed one per-application [`Hold`], so a
-//! one-off write inside an open timeline costs no Accessibility call at all.
+//! **One granularity: the single write.** Only a park (`WriteKind::Park`) and
+//! its unpark (`WriteKind::Unpark`) wrap their write in
+//! [`with_write_suppression`]. Ordinary placements, including each frame of an
+//! animated timeline, never touch the attribute. Concurrent park/unpark scopes
+//! for one application share a single [`Hold`].
 //!
 //! Only the first `holding → not holding` transition turns the attribute off,
 //! and only the last one restores it. An `Unwritable` capability is learned
@@ -28,8 +25,8 @@
 //! ignores the attribute costs one read for the whole process lifetime.
 
 use objc2_application_services::AXUIElement;
-use spool_domain::{ProcessId, WindowId, WindowWriteError};
-use std::collections::{BTreeMap, BTreeSet};
+use spool_domain::{ProcessId, WindowWriteError};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use super::controls::set_boolean;
@@ -58,16 +55,14 @@ pub(super) struct Hold {
     pub(super) capability: Capability,
     /// We turned the attribute off and still owe the restore.
     pub(super) active: bool,
-    /// Timelines holding the suppression open, one entry per window.
-    timelines: BTreeSet<WindowId>,
-    /// One-off write scopes (`Instant` legs) in progress.
+    /// Park/unpark write scopes in progress.
     writes: usize,
 }
 
 impl Hold {
     /// Whether anything still needs the attribute off.
     pub(super) fn holding(&self) -> bool {
-        self.writes > 0 || !self.timelines.is_empty()
+        self.writes > 0
     }
 }
 
@@ -122,66 +117,10 @@ fn lock_hold(hold: &Arc<Mutex<Hold>>) -> std::sync::MutexGuard<'_, Hold> {
     hold.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Hold the suppression open for one window's animation timeline.
-///
-/// Idempotent per window: a retarget of the same timeline calls this again and
-/// must not open a second scope. The first window to open a timeline turns the
-/// attribute off; a second window of the same application joins the open hold.
-pub(crate) fn begin_timeline(pid: ProcessId, window_id: WindowId) {
-    begin_timeline_in(pid, window_id, &ApplicationIo::new(pid));
-}
-
-/// Release one window's timeline hold, restoring the application when the last
-/// one ends.
-///
-/// Every timeline exit path calls this — a completion, an interruption, a
-/// degradation — so an abandoned animation cannot leave the attribute off.
-pub(crate) fn end_timeline(pid: ProcessId, window_id: WindowId) {
-    end_timeline_in(pid, window_id, &ApplicationIo::new(pid));
-}
-
-/// Run one `Instant` frame write with the application's own animation
+/// Run one park/unpark frame write with the application's own animation
 /// suppressed, restoring it afterwards on every path.
 pub(crate) fn with_write_suppression<T>(pid: ProcessId, run: impl FnOnce() -> T) -> T {
     with_write_suppression_in(pid, &ApplicationIo::new(pid), run)
-}
-
-pub(super) fn begin_timeline_in(pid: ProcessId, window_id: WindowId, io: &dyn EnhancedUiIo) {
-    begin_timeline_with(pid, window_id, io, enhanced_ui_report::installed());
-}
-
-pub(super) fn begin_timeline_with(
-    pid: ProcessId,
-    window_id: WindowId,
-    io: &dyn EnhancedUiIo,
-    reporter: Option<&EnhancedUiReporter>,
-) {
-    let hold = hold_for(pid);
-    let mut state = lock_hold(&hold);
-    let was_holding = state.holding();
-    state.timelines.insert(window_id);
-    if was_holding {
-        return;
-    }
-    suppress(pid, &mut state, reporter, io);
-}
-
-pub(super) fn end_timeline_in(pid: ProcessId, window_id: WindowId, io: &dyn EnhancedUiIo) {
-    end_timeline_with(pid, window_id, io, enhanced_ui_report::installed());
-}
-
-pub(super) fn end_timeline_with(
-    pid: ProcessId,
-    window_id: WindowId,
-    io: &dyn EnhancedUiIo,
-    reporter: Option<&EnhancedUiReporter>,
-) {
-    let hold = hold_for(pid);
-    let mut state = lock_hold(&hold);
-    if !state.timelines.remove(&window_id) || state.holding() {
-        return;
-    }
-    restore(pid, &mut state, reporter, io);
 }
 
 pub(super) fn with_write_suppression_in<T>(

@@ -25,16 +25,16 @@ pub enum ScriptedWriteKind {
 }
 
 impl ScriptedWriteKind {
-    /// A placement through the ordinary on-screen locator. Every former
-    /// `place*` variant recorded as `Place`, whatever its animation intent,
-    /// clamping, pid hint or interactive flag; this predicate keeps that
-    /// meaning while tests can still match the intent fields when needed.
+    /// A desired on-screen placement through the ordinary on-screen locator.
+    /// Covers both an ordinary `Place` and an explicit `Unpark`, so existing
+    /// assertions looking for the landing write keep their meaning while
+    /// tests can still match the intent fields when needed.
     pub fn is_place(&self) -> bool {
         matches!(
             self,
             ScriptedWriteKind::Layout(intent) if matches!(
                 intent.kind,
-                WriteKind::Place { reach: Reach::Visible, .. }
+                WriteKind::Place { reach: Reach::Visible, .. } | WriteKind::Unpark { .. }
             )
         )
     }
@@ -45,6 +45,15 @@ impl ScriptedWriteKind {
         matches!(
             self,
             ScriptedWriteKind::Layout(intent) if matches!(intent.kind, WriteKind::Park { .. })
+        )
+    }
+
+    /// An unpark write: a parked window returns on screen through either
+    /// locator (the adapter falls back to the off-Space one).
+    pub fn is_unpark(&self) -> bool {
+        matches!(
+            self,
+            ScriptedWriteKind::Layout(intent) if matches!(intent.kind, WriteKind::Unpark { .. })
         )
     }
 
