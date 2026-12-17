@@ -120,7 +120,6 @@ impl WindowIdentityRegistry {
         self.by_logical.get(&logical_id)
     }
 
-    #[allow(dead_code)] // consumed by Ticket 03/04 handover and registry unit tests
     pub(crate) fn update_tab_group_hash(
         &mut self,
         logical_id: LogicalWindowId,
@@ -131,10 +130,31 @@ impl WindowIdentityRegistry {
         }
     }
 
+    /// Find the single other logical window of `pid` currently carrying the
+    /// same transient `AXTabGroup` token.
+    ///
+    /// Native tabs share one token across every surface the app presents for
+    /// that tab group. More than one match (or none) is ambiguous, so the
+    /// caller must not merge on it.
+    pub(crate) fn find_unique_by_tab_group(
+        &self,
+        pid: ProcessId,
+        tab_group_hash: u64,
+        exclude_surface: SurfaceId,
+    ) -> Option<LogicalWindowId> {
+        let mut matches = self.by_logical.iter().filter_map(|(logical_id, binding)| {
+            (binding.pid == pid
+                && binding.tab_group_hash == Some(tab_group_hash)
+                && binding.active_surface != exclude_surface)
+                .then_some(*logical_id)
+        });
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    }
+
     /// Move a logical window onto a new active surface, retiring the old one.
     ///
     /// Returns the previous surface when the binding actually moved.
-    #[allow(dead_code)] // consumed by Ticket 03/04 handover and registry unit tests
     pub(crate) fn rebind_surface(
         &mut self,
         logical_id: LogicalWindowId,
@@ -160,7 +180,6 @@ impl WindowIdentityRegistry {
         Some(old_surface)
     }
 
-    #[allow(dead_code)] // consumed by Ticket 03/04 handover and registry unit tests
     pub(crate) fn is_retired_surface(&self, surface: SurfaceId) -> bool {
         self.retired_surfaces.contains_key(&surface)
     }

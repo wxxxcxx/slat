@@ -55,6 +55,7 @@ pub(super) fn live(window_id: u32, has_titlebar: bool) -> LiveWindow {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        tab_group_hash: None,
     }
 }
 

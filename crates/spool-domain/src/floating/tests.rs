@@ -264,6 +264,7 @@ fn facts_projection_copies_only_layer_onscreen_and_subrole() {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        tab_group_hash: None,
     };
     let facts = WindowFacts::from(&live);
     assert_eq!(facts.layer, WindowLayer::Normal);
@@ -293,6 +294,7 @@ fn maximize_parks_standard_windows_and_leaves_auxiliary_panels_visible() {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        tab_group_hash: None,
     };
     assert_eq!(
         maximize_window_disposition(&live),

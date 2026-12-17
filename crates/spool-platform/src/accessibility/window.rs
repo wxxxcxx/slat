@@ -1,6 +1,6 @@
 use super::attributes::{
-    ax_error, boolean_attribute, copy_attribute, frame, is_attribute_settable,
-    size_attribute_outcome, string_attribute, window_id_of,
+    ax_error, boolean_attribute, copy_attribute, direct_tab_group_hash, frame,
+    is_attribute_settable, size_attribute_outcome, string_attribute, window_id_of,
 };
 use super::element::{
     AXWindowFacts, MESSAGING_TIMEOUT_SECONDS, accessibility_granted, application_element,
@@ -150,6 +150,7 @@ pub(crate) fn read_facts(element: &AXUIElement) -> Result<AXWindowFacts, ReadErr
         is_resizable: is_attribute_settable(element, "AXSize")?,
         is_minimized: boolean_attribute(element, "AXMinimized")?.unwrap_or(false),
         is_full_screen: boolean_attribute(element, "AXFullScreen")?.unwrap_or(false),
+        tab_group_hash: direct_tab_group_hash(element),
     })
 }
 
@@ -318,6 +319,7 @@ pub(crate) fn live_window(
         is_minimized: facts.is_some_and(|facts| facts.is_minimized),
         is_full_screen: facts.is_some_and(|facts| facts.is_full_screen),
         is_hidden: hidden,
+        tab_group_hash: facts.and_then(|facts| facts.tab_group_hash),
     }
 }
 

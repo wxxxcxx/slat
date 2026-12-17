@@ -36,6 +36,7 @@ pub(crate) struct AXWindowFacts {
     pub is_resizable: bool,
     pub is_minimized: bool,
     pub is_full_screen: bool,
+    pub tab_group_hash: Option<u64>,
 }
 
 pub(crate) fn accessibility_granted() -> bool {

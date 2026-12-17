@@ -34,6 +34,14 @@ pub struct LiveWindow {
     pub is_minimized: bool,
     pub is_full_screen: bool,
     pub is_hidden: bool,
+    /// Transient token of this window's direct child `AXTabGroup`.
+    ///
+    /// `Some` only when Accessibility exposes exactly one direct `AXTabGroup`
+    /// child at read time; native tab switches on the same app keep the same
+    /// hash while the surface (`CGWindowID`) changes. `None` covers windows
+    /// without tabs, a collapsed tab bar, and unreadable reads — it is never
+    /// proof that no tabs exist.
+    pub tab_group_hash: Option<u64>,
 }
 
 impl LiveWindow {

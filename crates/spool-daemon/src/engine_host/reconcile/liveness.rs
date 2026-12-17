@@ -70,8 +70,13 @@ where
         let dead = managed
             .into_iter()
             .filter(|logical| {
-                self.active_surface(*logical)
-                    .is_none_or(|surface| !alive.contains(&surface))
+                let Some(surface) = self.active_surface(*logical) else {
+                    return true;
+                };
+                if self.identity.is_retired_surface(surface) {
+                    return false;
+                }
+                !alive.contains(&surface)
             })
             .collect::<Vec<_>>();
         if dead.is_empty() {

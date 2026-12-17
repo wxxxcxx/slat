@@ -178,6 +178,7 @@ fn live(window: &Window, frame: Option<Rect>) -> LiveWindow {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        tab_group_hash: None,
     }
 }
 

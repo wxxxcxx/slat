@@ -9,6 +9,7 @@ use spool_domain::{
     WriteAxes, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 /// A Manual Reconcile makes at most this many sync attempts (the first plus
 /// one re-read after an unfinished pass). Each attempt uses the existing
@@ -18,6 +19,7 @@ const MANUAL_RECONCILE_SYNC_ATTEMPTS: usize = 2;
 mod events;
 mod liveness;
 mod manual;
+mod native_tab;
 mod tick;
 
 // The cadence is the only part of this module the engine-loop tests need;
@@ -32,6 +34,12 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn on_window_fact(&mut self, change: WindowFactChange) {
+        // A retired surface is the old side of a native tab handover: any fact
+        // about it belongs to the logical window that already moved on, so it
+        // must never schedule a `WindowGone` eviction or reflow.
+        if self.identity.is_retired_surface(change.window_id()) {
+            return;
+        }
         self.on_standin_control_window_fact(change);
         // An external fact that takes the window away wins over the animation
         // the moment it is known (ticket 06): no further frame is presented
@@ -184,7 +192,12 @@ where
                 return;
             }
         };
+        if self.try_rebind_appeared_tab_surface(&read, space, display.visible_frame, window_id) {
+            return;
+        }
         let logical = self.resolve_surface(window_id, read.live.window.pid);
+        self.identity
+            .update_tab_group_hash(logical, read.live.tab_group_hash);
         // Spool's own windows never enter a chain, and a read without
         // Accessibility facts cannot be classified: the reconcile sees the
         // same facts and keeps the window out until they are readable.

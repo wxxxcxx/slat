@@ -49,6 +49,10 @@ pub(crate) struct RecordingEngineStandIns {
     /// serves both sides of a seam (Item #155).
     pub(crate) stand_in_timelines: Rc<RefCell<BTreeSet<StandIn>>>,
     pub(crate) stand_in_frames: Rc<RefCell<Vec<(StandIn, DomainRect)>>>,
+    /// The surface each logical window's stand-in is currently bound to.
+    pub(crate) surface_bindings: Rc<RefCell<BTreeMap<LogicalWindowId, WindowId>>>,
+    /// Every `rebind_surface` call in order: `(logical, new_surface)`.
+    pub(crate) rebinds: Rc<RefCell<Vec<(LogicalWindowId, WindowId)>>>,
 }
 
 /// Stand-in platform window numbers are derived from the engine window so a
@@ -171,6 +175,18 @@ impl EngineStandIns for RecordingEngineStandIns {
     }
     fn set_visible_windows(&mut self, visible: &BTreeSet<LogicalWindowId>) {
         self.visible_windows.borrow_mut().push(visible.clone());
+    }
+    fn bind_identity(&mut self, logical: LogicalWindowId, surface: WindowId) {
+        self.surface_bindings.borrow_mut().insert(logical, surface);
+    }
+    fn unbind_identity(&mut self, logical: LogicalWindowId) {
+        self.surface_bindings.borrow_mut().remove(&logical);
+    }
+    fn rebind_surface(&mut self, logical: LogicalWindowId, new_surface: WindowId) {
+        self.surface_bindings
+            .borrow_mut()
+            .insert(logical, new_surface);
+        self.rebinds.borrow_mut().push((logical, new_surface));
     }
     fn stand_in_at(&self, point: Point) -> Option<LogicalWindowId> {
         self.rects

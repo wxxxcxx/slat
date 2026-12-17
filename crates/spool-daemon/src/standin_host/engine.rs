@@ -33,6 +33,10 @@ impl EngineStandIns for ManagedStandIns {
         self.logical_by_surface.insert(surface, logical);
     }
 
+    fn rebind_surface(&mut self, logical: LogicalWindowId, new_surface: WindowId) {
+        self.bind_identity(logical, new_surface);
+    }
+
     fn unbind_identity(&mut self, logical: LogicalWindowId) {
         if let Some(surface) = self.surface_by_logical.remove(&logical) {
             self.logical_by_surface.remove(&surface);

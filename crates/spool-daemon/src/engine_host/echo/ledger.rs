@@ -225,6 +225,11 @@ impl EchoLedger {
         }
     }
 
+    /// Drop one surface's armed round because that surface was retired.
+    pub(in crate::engine_host) fn forget_surface(&mut self, window_id: WindowId) {
+        self.rounds.remove(&window_id);
+    }
+
     /// Retire the rounds whose suppression windows have expired.
     pub(in crate::engine_host) fn retain_expired(&mut self, now: Instant) {
         self.rounds.retain(|_, echo| now <= echo.suppress_until);

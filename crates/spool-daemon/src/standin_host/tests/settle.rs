@@ -33,6 +33,7 @@ fn live_window(id: WindowId, frame: Rect) -> LiveWindow {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        tab_group_hash: None,
     }
 }
 

@@ -1,14 +1,47 @@
 use super::element::bounded_messaging_timeout;
 use super::limits::{AttributeRead, apply_attribute_read};
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
-use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CFType};
+use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType};
 use objc2_foundation::{NSPoint, NSSize};
 use spool_domain::{ReadError, Rect, Size, WindowId, WindowWriteError};
+use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::time::Duration;
 
 unsafe extern "C" {
     fn _AXUIElementGetWindow(element: &AXUIElement, window_id: *mut u32) -> AXError;
+    fn CFHash(value: *const c_void) -> usize;
+}
+
+/// Transient token of a window's direct child `AXTabGroup`.
+///
+/// Native tabs attach exactly one `AXTabGroup` as a direct child of the
+/// window's `AXChildren`. Reading more than one (or none) is ambiguous and
+/// yields `None`; a failed read (`-25202` when the tab bar collapsed, for
+/// example) is also `None`, never an error that aborts fact collection.
+pub(crate) fn direct_tab_group_hash(element: &AXUIElement) -> Option<u64> {
+    let children = copy_attribute(element, "AXChildren").ok().flatten()?;
+    let children = children.downcast::<CFArray>().ok()?;
+    let children = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(children) };
+    let mut hash = None;
+    for index in 0..children.len() {
+        let Some(child) = children.get(index) else {
+            continue;
+        };
+        let Ok(child) = child.downcast::<AXUIElement>() else {
+            continue;
+        };
+        let is_tab_group =
+            string_attribute(&child, "AXRole").ok().flatten().as_deref() == Some("AXTabGroup");
+        if !is_tab_group {
+            continue;
+        }
+        if hash.is_some() {
+            return None;
+        }
+        hash = Some(unsafe { CFHash((&*child as *const AXUIElement).cast()) } as u64);
+    }
+    hash
 }
 
 pub(crate) fn perform_action(element: &AXUIElement, action: &str) -> Result<(), WindowWriteError> {

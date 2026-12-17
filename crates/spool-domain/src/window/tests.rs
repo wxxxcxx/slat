@@ -216,6 +216,7 @@ fn live_window_exposes_facts_without_system_handles() {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        tab_group_hash: None,
     };
     assert_eq!(live.id(), WindowId(7));
     assert_eq!(live.app_name(), Some("Synthetic"));
@@ -242,6 +243,7 @@ fn inactive_space_offscreen_window_is_writable_ignoring_on_screen() {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        tab_group_hash: None,
     };
     assert!(!live.is_layout_writable());
     assert!(live.is_layout_writable_ignoring_on_screen());

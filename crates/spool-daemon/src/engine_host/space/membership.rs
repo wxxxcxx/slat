@@ -26,8 +26,63 @@ where
         self.apply_window_rules(display);
         let current_windows =
             self.current_managed_live_windows(current_space, display, inventory)?;
+        let current_surfaces = current_windows
+            .iter()
+            .map(|window| window.id())
+            .collect::<BTreeSet<_>>();
+        let now = Instant::now();
+        // Refresh every already-bound surface's transient tab-group token.
+        // Losing the token (for example the last tab collapsing the tab bar)
+        // only clears it: the logical id and its slot stay exactly as they are.
         for window in &current_windows {
-            self.resolve_surface(window.id(), window.window.pid);
+            if let Some(logical) = self.identity.logical_id_for_surface(window.id()) {
+                self.identity
+                    .update_tab_group_hash(logical, window.tab_group_hash);
+            }
+        }
+        // A new surface carrying a known `(pid, tab_group_hash)` is the same
+        // native tab window showing on its current surface: rebind it before
+        // registering anything so the old off-screen surface's logical id is
+        // reused and no extra slot is inserted. A focus event that arrived
+        // before the inventory may have registered the new surface as its own
+        // unmanaged logical window; the handover folds that registration back
+        // into the managed window instead of treating it as a real new window.
+        let managed_before = self.spaces.managed_window_ids();
+        for window in &current_windows {
+            let bound = self.identity.logical_id_for_surface(window.id());
+            if bound.is_some_and(|logical| managed_before.contains(&logical)) {
+                continue;
+            }
+            let Some(tab_group_hash) = window.tab_group_hash else {
+                continue;
+            };
+            let Some(logical) = self.identity.find_unique_by_tab_group(
+                window.window.pid,
+                tab_group_hash,
+                window.id(),
+            ) else {
+                continue;
+            };
+            if bound == Some(logical) {
+                continue;
+            }
+            let old_off_screen = self
+                .active_surface(logical)
+                .is_none_or(|old| !current_surfaces.contains(&old));
+            if old_off_screen {
+                self.rebind_native_tab_surface(logical, window.id(), Some(tab_group_hash), now);
+            }
+        }
+        for window in &current_windows {
+            if self.identity.is_retired_surface(window.id()) {
+                continue;
+            }
+            if self.identity.logical_id_for_surface(window.id()).is_some() {
+                continue;
+            }
+            let logical = self.resolve_surface(window.id(), window.window.pid);
+            self.identity
+                .update_tab_group_hash(logical, window.tab_group_hash);
         }
         let current_logical = current_windows
             .iter()
@@ -43,6 +98,11 @@ where
             .collect::<Vec<_>>();
         let mut all_open_ids = BTreeSet::new();
         for window in &all_open {
+            // A retired surface is the old side of a native tab handover: it
+            // must never come back as a fresh logical window of its own.
+            if self.identity.is_retired_surface(window.id) {
+                continue;
+            }
             all_open_ids.insert(self.resolve_surface(window.id, window.pid));
         }
         let all_open_live = self
@@ -356,6 +416,9 @@ where
         let initialized = self.spaces.known_spaces();
         if !initialized.is_empty() {
             for window in &all_open {
+                if self.identity.is_retired_surface(window.id) {
+                    continue;
+                }
                 let Some(logical) = self.logical_for_surface(window.id) else {
                     continue;
                 };

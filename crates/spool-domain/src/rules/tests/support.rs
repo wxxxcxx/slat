@@ -80,5 +80,6 @@ pub(super) fn basic_live_window() -> LiveWindow {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        tab_group_hash: None,
     }
 }

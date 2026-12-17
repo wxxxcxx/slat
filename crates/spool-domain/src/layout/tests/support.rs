@@ -361,6 +361,7 @@ pub(super) fn live_window(window_id: LogicalWindowId) -> LiveWindow {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        tab_group_hash: None,
     }
 }
 

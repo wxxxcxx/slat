@@ -59,6 +59,56 @@ where
         }
     }
 
+    /// Move an existing logical window onto a new OS surface after a native
+    /// tab switch. Returns the retired surface when the binding actually moved.
+    ///
+    /// The stand-in stays presented: only its surface association is updated.
+    /// Focus, Monocle, Known Spaces and the Window Chain key on the logical
+    /// id and therefore survive the switch unchanged.
+    pub(in crate::engine_host) fn rebind_native_tab_surface(
+        &mut self,
+        logical_id: LogicalWindowId,
+        new_surface: SurfaceId,
+        tab_group_hash: Option<u64>,
+        now: Instant,
+    ) -> Option<SurfaceId> {
+        // A focus event that arrived before the tab handover may have
+        // registered the new surface as its own logical window. If that id
+        // already owns a slot this is not a tab handover: refuse instead of
+        // leaving two logical windows pointing at one surface.
+        let displaced = self
+            .identity
+            .logical_id_for_surface(new_surface)
+            .filter(|existing| *existing != logical_id);
+        if displaced.is_some_and(|existing| self.spaces.managed_window_ids().contains(&existing)) {
+            return None;
+        }
+        let previous_surface = self.identity.active_surface(logical_id);
+        if let Some(old_surface) = previous_surface
+            && old_surface != new_surface
+        {
+            self.appeared_write_confirmations.remove(&old_surface);
+            self.echo_ledger.forget_surface(old_surface);
+            self.forget_frame_animation(old_surface);
+        }
+        let old = self.identity.rebind_surface(logical_id, new_surface, now);
+        self.identity
+            .update_tab_group_hash(logical_id, tab_group_hash);
+        if let Some(displaced) = displaced {
+            // The focus-only registration never owned a slot; fold it into
+            // the existing logical window and replay focus so the ring and
+            // Monocle follow the new surface.
+            self.forget_closed_identity(displaced);
+            if self.focus_event() == Some(displaced) {
+                self.on_focus_changed(Some(new_surface));
+            }
+        }
+        if old.is_some() {
+            self.standins.rebind_surface(logical_id, new_surface);
+        }
+        old
+    }
+
     /// The active OS surface for a logical window, if still bound.
     pub(in crate::engine_host) fn active_surface(
         &self,

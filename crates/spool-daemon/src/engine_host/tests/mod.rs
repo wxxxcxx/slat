@@ -58,6 +58,7 @@ mod liveness;
 mod maximize;
 mod membership;
 mod misc;
+mod native_tabs;
 mod park;
 mod reconcile;
 mod rules;

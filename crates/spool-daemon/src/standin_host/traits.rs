@@ -12,6 +12,11 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn dismiss_all(&mut self);
     /// Tell the stand-in host the active surface binding for a logical window.
     fn bind_identity(&mut self, _logical: LogicalWindowId, _surface: WindowId) {}
+    /// Move an existing stand-in's surface binding to a new OS surface
+    /// without destroying or rebuilding the presented proxy.
+    fn rebind_surface(&mut self, logical: LogicalWindowId, new_surface: WindowId) {
+        self.bind_identity(logical, new_surface);
+    }
     /// Forget the surface binding for a logical window that left management.
     fn unbind_identity(&mut self, _logical: LogicalWindowId) {}
     /// Settle a finished presentation from live facts (ADR-0038 §5).

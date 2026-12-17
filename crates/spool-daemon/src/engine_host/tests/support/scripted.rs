@@ -22,6 +22,7 @@ pub(crate) fn scripted_window(id: u32) -> LiveWindow {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        tab_group_hash: None,
     }
 }
 
