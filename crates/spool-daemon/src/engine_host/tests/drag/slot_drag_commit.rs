@@ -81,16 +81,16 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
         "the swap's two windows animate: {commit_writes:?}"
     );
     assert!(
-        commit_writes.iter().all(|write| !write.kind.is_park()),
-        "an exchange never parks: {commit_writes:?}"
+        commit_writes.iter().any(|write| write.kind.is_park()),
+        "changed windows park behind Transition covers: {commit_writes:?}"
     );
     assert!(
-        standins.presentations.borrow().is_empty(),
-        "no cover presents on the direct-write commit"
+        !standins.presentations.borrow().is_empty(),
+        "Transition covers present for the swapped windows"
     );
     assert!(
-        host.presentation.is_idle(),
-        "the direct-write commit starts no flight"
+        !host.presentation.is_idle(),
+        "the commit starts stand-in flights"
     );
 
     // The layouts did not change: each window carries into the other's slot.

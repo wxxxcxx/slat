@@ -10,7 +10,6 @@ where
     pub(crate) fn new(config: LayoutConfig, dependencies: EngineHostDependencies<D, W, G>) -> Self {
         let space_switch_animation = config.space_switch_animation;
         let space_stretch_duration_ms = config.space_stretch_duration_ms;
-        let window_frame_animation = config.window_frame_animation;
         // The one presentation decision point (ADR-0042): which strategy
         // `layoutTransitionAnimation` selects, evaluated exactly once —
         // runtime never re-reads the config. ADR-0044: the composite runs the
@@ -24,9 +23,7 @@ where
         let frame_animation_spec = FrameAnimationSpec::from_layout_config(&config);
         let presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation> =
             if frame_animation_spec.is_some() {
-                Box::new(crate::engine_host::transition::CompositePresentation::new(
-                    config.window_frame_animation,
-                ))
+                Box::new(crate::engine_host::transition::CompositePresentation::new())
             } else {
                 Box::new(spool_domain::InstantPresentation)
             };
@@ -118,6 +115,7 @@ where
             restore_runner: None,
             pending_maximize_standin_settle: BTreeMap::new(),
             pending_maximize_cover_landings: BTreeMap::new(),
+            pending_maximize_resident_standins: BTreeSet::new(),
             maximize_exits: MaximizeExitTriggers::default(),
             frame_animator: frame_animator::FrameAnimator::default(),
             parked_rescue: ParkedRescue::default(),
@@ -128,7 +126,6 @@ where
                 space_switch_animation,
                 space_stretch_duration_ms,
             ),
-            window_frame_animation,
             focus_ring,
             space_toast,
             rule_ledgers: RuleLedgers::new(),

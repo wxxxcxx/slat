@@ -157,19 +157,20 @@ fn routing_follows_the_four_branches() {
         ..WindowLimits::unconstrained()
     };
 
-    // Real start, fitting target → direct write (the exchange case).
+    // Real start, fitting target → stand-in flight that lands (Item #196
+    // ticket 03 routed every discrete change through the stand-in).
     assert_eq!(
         animation_route(
             AnimationStart::RealWindow,
             fitting,
             WindowLimits::unconstrained()
         ),
-        AnimationRoute::DirectWrite
+        AnimationRoute::StandInFlightWithLanding
     );
-    // Real start, target violates a known minimum → park path.
+    // Real start, target violates a known minimum → resident stand-in flight.
     assert_eq!(
         animation_route(AnimationStart::RealWindow, too_small, min),
-        AnimationRoute::ParkPath
+        AnimationRoute::StandInFlight
     );
     // Stand-in start, target cannot hold the window: the identity switch
     // waits — no landing.

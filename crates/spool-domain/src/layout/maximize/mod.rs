@@ -17,8 +17,9 @@ use super::report::{
 };
 use super::transitions::{FrameTransition, TransitionKind};
 use crate::{
-    DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, StandInPresenter, WindowReading,
-    WindowWriting, ids::legacy_logical_to_surface,
+    DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, SnapshotTarget, StandInContent,
+    StandInMode, StandInPresenter, WindowReading, WindowWriting, WriteIntent,
+    ids::legacy_logical_to_surface,
 };
 use std::collections::BTreeMap;
 
@@ -145,6 +146,8 @@ pub fn apply_maximize_layout(
     // target it finds proxied. A target parked with no cover needs nothing
     // special: the ordinary placement already unparks it.
     let target_had_cover = record_was_proxy || memory.has_standin_proxy(target);
+    let animation_enabled = config.window_frame_animation
+        && crate::FrameAnimationSpec::from_layout_config(config).is_some();
 
     for (window_id, effect) in effects {
         let live_frame = if window_id == target {
@@ -164,50 +167,33 @@ pub fn apply_maximize_layout(
         );
         let already_applied = last_applied == Some(effect);
 
-        // ADR-0023 Amendment §3, ADR-0044 §1/§5, Item #167: a target the entry
-        // found behind a stand-in enlarges the *cover*, not the real window
-        // behind it. The cover is the visible face, so it flies from its
-        // current frame to the Maximize target on the engine's frame timeline
-        // (the same timeline a swap's cover flight uses); the real window
-        // stays parked behind it and is written onto the target at the
-        // timeline's endpoint, when the cover already occupies that frame —
-        // the identity switch the park contract keeps `Instant`.
-        //
-        // Writing the real window here instead would expose it: the Maximize
-        // target is larger than the container the cover currently occupies,
-        // so the window would stick out past its cover for the whole flight.
-        //
-        // The record's flag lives for the whole mode, so the restore runs only
-        // while the target still is not the remembered placement; afterwards
-        // the ordinary in-place branch reports it settled instead of re-writing
-        // an unmoved window.
-        if window_id == target && target_had_cover && !already_applied {
+        // Item #196 ticket 03: every visible discrete change, including the
+        // Maximize target, is carried by a stand-in flight. A real target
+        // presents a Transition cover and parks first; a target already
+        // behind a resident cover keeps that cover. The real window is written
+        // once at the flight endpoint (`Unpark`).
+        if window_id == target
+            && !already_applied
+            && animation_enabled
+            && crate::frame_is_visible(effect.frame(), &[screen_bounds])
+        {
             let reason = if last_applied.is_some() {
                 LayoutWindowReason::TargetChanged
             } else {
                 LayoutWindowReason::InitialTarget
             };
-            let cover_frame = cover_visible_frame(last_applied, target, standins);
-            // The cover carries the enlarge only when the Maximize policy
-            // would animate this target at all: `layoutTransitionAnimation`
-            // or the duration switch off means the whole entry stays instant
-            // (ADR-0044 §5's "off is really off"). The remembered live frame
-            // the policy reads is the parked window's offscreen rect, so the
-            // visible face here is the cover's — the surface that moves.
-            let animate_cover = cover_frame.is_some_and(|_face| {
-                config.window_frame_animation
-                    && crate::FrameAnimationSpec::from_layout_config(config).is_some()
-                    && crate::frame_is_visible(effect.frame(), &[screen_bounds])
-            });
             let transition = FrameTransition::instant(live_frame, effect.frame());
-            let reason_status = LayoutWindowStatus::Written(reason);
-            match cover_frame {
-                Some(face) if animate_cover => {
-                    // The endpoint write is owned by the caller (the daemon's
-                    // cover flight settles it when the cover reaches `to`),
-                    // so this pass records the placement as applied without
-                    // writing it. Writing here would expose the window past
-                    // its still-small cover for the whole flight.
+            let cover_frame = cover_visible_frame(last_applied, target, standins);
+            let real_face = match last_applied {
+                Some(LayoutEffect::PlaceRealWindow(frame))
+                    if crate::frame_is_visible(frame, &[screen_bounds]) =>
+                {
+                    Some(frame)
+                }
+                _ => None,
+            };
+            if target_had_cover {
+                if let Some(face) = cover_frame {
                     memory.clear_mismatch(target);
                     memory.record_applied(target, effect);
                     memory.record_live_frame(target, effect.frame());
@@ -220,66 +206,123 @@ pub fn apply_maximize_layout(
                     report.window_results.push(LayoutWindowReport {
                         window_id: target,
                         transition,
-                        status: reason_status,
+                        status: LayoutWindowStatus::Written(reason),
                     });
                     continue;
                 }
-                _ => {
-                    // No cover at a readable frame, or the animation switch is
-                    // off: the ordinary placement writes the target and the
-                    // remembered dismissal drops whatever cover is up.
-                    report.writes += 1;
-                    report.written_windows.push(target);
-                    let note = WriteNote::whole_frame(None, TransitionKind::Instant);
-                    // The target was behind a cover, so its real window is
-                    // parked: restore it through the unpark arm, never by
-                    // resizing it at the old park origin (Item #164).
-                    let unpark = last_applied
-                        .is_some_and(LayoutEffect::parks_real_window)
-                        .then(|| {
-                            super::effect::unpark_arm(
-                                effect,
-                                screen_bounds,
-                                config.offscreen_corner,
-                            )
-                        })
-                        .flatten();
-                    let result = match unpark {
-                        Some(park_at) => write_effect_from_park(
-                            target,
-                            note,
-                            effect,
-                            park_at,
-                            writer,
+            } else if let Some(face) = cover_frame.or(real_face) {
+                let ratio = if effect.frame().size.height > 0.0 {
+                    effect.frame().size.width / effect.frame().size.height
+                } else {
+                    1.0
+                };
+                standins.set_mode(target, StandInMode::Transition);
+                standins.present(target, face, StandInContent::Snapshot(None));
+                standins.register_snapshot(
+                    target,
+                    SnapshotTarget {
+                        target_aspect_ratio: ratio,
+                        best_capture_size: effect.frame().size,
+                    },
+                );
+                let park_at =
+                    calculate_offscreen_rect(face.size, screen_bounds, config.offscreen_corner);
+                report.writes += 1;
+                report.written_windows.push(target);
+                match writer.write(
+                    legacy_logical_to_surface(target),
+                    WriteIntent::park(park_at),
+                ) {
+                    Ok(()) => {
+                        report.accepted_windows.push(target);
+                        memory.clear_mismatch(target);
+                        memory.record_applied(target, effect);
+                        memory.record_live_frame(target, effect.frame());
+                        report.standin_cover_flights.push(StandInCoverFlight {
+                            window_id: target,
+                            from: face,
+                            to: effect.frame(),
+                            lands_real_window: true,
+                        });
+                        report.window_results.push(LayoutWindowReport {
+                            window_id: target,
+                            transition,
+                            status: LayoutWindowStatus::Written(reason),
+                        });
+                        continue;
+                    }
+                    Err(error) => {
+                        report_error(
                             diagnostics,
+                            "transition park write refused",
+                            target,
+                            error.to_string(),
+                            None,
                             &mut report,
-                        ),
-                        None => {
-                            write_effect(target, effect, note, writer, diagnostics, &mut report)
-                        }
-                    };
-                    let status = match result {
-                        Ok(()) => {
-                            report.accepted_windows.push(target);
-                            memory.clear_mismatch(target);
-                            memory.record_applied(target, effect);
-                            memory.record_live_frame(target, effect.frame());
-                            report_standin_dismissal(&mut report, target);
-                            reason_status
-                        }
-                        Err(error) => LayoutWindowStatus::Rejected {
-                            reason: LayoutWindowReason::WriteRefused,
-                            error: error.to_string(),
-                        },
-                    };
-                    report.window_results.push(LayoutWindowReport {
-                        window_id: target,
-                        transition,
-                        status,
-                    });
-                    continue;
+                        );
+                        report.window_results.push(LayoutWindowReport {
+                            window_id: target,
+                            transition,
+                            status: LayoutWindowStatus::Rejected {
+                                reason: LayoutWindowReason::WriteRefused,
+                                error: error.to_string(),
+                            },
+                        });
+                        continue;
+                    }
                 }
             }
+        }
+
+        // A covered target with animation disabled (or no readable cover
+        // face) restores through the ordinary instant write; the cover is
+        // retained for one frame and settled from live facts by the loop.
+        if window_id == target && target_had_cover && !already_applied {
+            let reason = if last_applied.is_some() {
+                LayoutWindowReason::TargetChanged
+            } else {
+                LayoutWindowReason::InitialTarget
+            };
+            let transition = FrameTransition::instant(live_frame, effect.frame());
+            report.writes += 1;
+            report.written_windows.push(target);
+            let note = WriteNote::whole_frame(None, TransitionKind::Instant);
+            let unpark = last_applied
+                .is_some_and(LayoutEffect::parks_real_window)
+                .then(|| super::effect::unpark_arm(effect, screen_bounds, config.offscreen_corner))
+                .flatten();
+            let result = match unpark {
+                Some(park_at) => write_effect_from_park(
+                    target,
+                    note,
+                    effect,
+                    park_at,
+                    writer,
+                    diagnostics,
+                    &mut report,
+                ),
+                None => write_effect(target, effect, note, writer, diagnostics, &mut report),
+            };
+            let status = match result {
+                Ok(()) => {
+                    report.accepted_windows.push(target);
+                    memory.clear_mismatch(target);
+                    memory.record_applied(target, effect);
+                    memory.record_live_frame(target, effect.frame());
+                    report_standin_dismissal(&mut report, target);
+                    LayoutWindowStatus::Written(reason)
+                }
+                Err(error) => LayoutWindowStatus::Rejected {
+                    reason: LayoutWindowReason::WriteRefused,
+                    error: error.to_string(),
+                },
+            };
+            report.window_results.push(LayoutWindowReport {
+                window_id: target,
+                transition,
+                status,
+            });
+            continue;
         }
 
         let in_place_now = in_place(effect, live_frame);
@@ -373,6 +416,9 @@ pub fn apply_maximize_layout(
         if accepted {
             memory.record_applied(window_id, effect);
             memory.record_live_frame(window_id, effect.frame());
+            if window_id == target && target_had_cover {
+                report_standin_dismissal(&mut report, target);
+            }
         }
     }
 

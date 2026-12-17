@@ -73,26 +73,6 @@ impl LayoutGeometryEcho {
         )
     }
 
-    /// The animation-intent variant (ticket 02, ADR-0044 §4): the exemption
-    /// window covers the tween's measured upper bound plus margin —
-    /// [`spool_domain::LAYOUT_TRANSITION_ECHO_EXEMPTION`] — and expected
-    /// facts are absorbed without frame judgment for its whole duration.
-    pub(super) fn for_tween_transition(
-        now: Instant,
-        window: WindowId,
-        generation: u64,
-        transition: spool_domain::FrameTransition,
-    ) -> Option<Self> {
-        Self::for_window(
-            now,
-            window,
-            generation,
-            transition,
-            spool_domain::LAYOUT_TRANSITION_ECHO_EXEMPTION,
-            true,
-        )
-    }
-
     fn for_window(
         now: Instant,
         window: WindowId,

@@ -1,4 +1,3 @@
-use super::layout::arm_animation_guards;
 use super::*;
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -33,7 +32,6 @@ where
             .window_results
             .iter()
             .filter(|result| {
-                let animated = result.transition.kind == spool_domain::TransitionKind::Animated;
                 // A covered target's visible motion belongs to its cover: its
                 // real window is written at the cover's timeline endpoint, so
                 // this exit cannot see that frame yet (Item #167).
@@ -45,7 +43,7 @@ where
                     return false;
                 }
                 match &result.status {
-                    LayoutWindowStatus::Written(_) => !animated,
+                    LayoutWindowStatus::Written(_) => true,
                     LayoutWindowStatus::Rejected { .. } => {
                         rejected = true;
                         true
@@ -178,17 +176,16 @@ where
         // the exit re-judges the window, so the deferred landing is dropped
         // with the timeline that would have fired it (Item #167).
         self.pending_maximize_cover_landings.clear();
+        self.pending_maximize_resident_standins.clear();
         // Leaving a Maximize re-evaluates every window it restores, so any
-        // frame timeline an earlier animated write started is superseded. The
-        // exit pass registers its own below.
+        // stand-in timeline an earlier flight started is superseded.
         self.cancel_frame_animations("maximize exit re-judges every window");
 
         let placements = self.maximize_exit_placements(space, &exit, &display);
         let pass_now = std::time::Instant::now();
         let report = {
             let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
-            let frame_writer = writers::FrameAnimatingWriter::new(&registry_writer);
-            let writer = InteractiveWindowWriter(&frame_writer);
+            let writer = InteractiveWindowWriter(&registry_writer);
             let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
             self.spaces.apply_maximize_exit_placements(
                 space,
@@ -210,17 +207,6 @@ where
             })
             .collect::<Vec<_>>();
         self.echo_ledger.arm_pass_writes(pass_now, &writes);
-        // The restored windows carry the same animation intent their Maximize
-        // entry did, so a tweening restore arms the bounded compositor-check
-        // exemption (ADR-0044 §4) before the exit's own bounds readback and the
-        // next reconcile judge the intermediate frames.
-        if let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space)) {
-            arm_animation_guards(&report, memory, pass_now);
-        }
-        // The exit's animated writes start frame timelines in the Space the
-        // windows were restored into; the target's cover flight starts the
-        // stand-in's timeline on the same clock (Item #167).
-        self.register_frame_animations(&report, Some(space), false, &BTreeSet::new(), pass_now);
         self.start_maximize_cover_flights(&report, pass_now);
         // No wait for a new AX generation: the plan already resolved every
         // frame, and WindowServer bounds prove the visible ones landed.

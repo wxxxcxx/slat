@@ -8,7 +8,6 @@
 use super::super::apply::{Commit, CommitPolicy, Landing, LandingEntry, SkipKind, land};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{LayoutPassReport, LayoutWindowReason};
-use super::super::transitions::TransitionKind;
 use super::super::transitions::route_input_limits;
 use super::preview::{InteractivePreview, InteractivePreviewEntry};
 use crate::{
@@ -73,7 +72,7 @@ fn interactive_landing_entry(
     let InteractivePreviewEntry {
         window_id,
         effect,
-        mut transition,
+        transition,
         changed,
         had_previous,
     } = entry;
@@ -107,24 +106,6 @@ fn interactive_landing_entry(
                 mismatch: None,
                 axes: WriteAxes::Full,
             }),
-            PresentationDecision::WriteAnimated => {
-                // ADR-0044 §1: the direct-write path's animation intent. The
-                // interactive pass reaches it exactly like the settled reflow
-                // — the Split Handle release (ADR-0044 §6) and the Slot Drag
-                // commit are user-driven, on-screen, and their targets fit
-                // the windows' own limits. Stamp the same Animated kind the
-                // settled adapter does so the engine's timeline interpolates
-                // the frames with the application's own tween suppressed for
-                // the timeline's duration (Item #166). Drag-follow windows are
-                // written through before the strategy is consulted, so the
-                // follow clock stays instant.
-                transition.kind = TransitionKind::Animated;
-                Landing::Write(Commit {
-                    reason: commit_reason(had_previous),
-                    mismatch: None,
-                    axes: WriteAxes::Full,
-                })
-            }
             PresentationDecision::Hold => Landing::Hold,
             PresentationDecision::Begin { from, running } => Landing::Begin {
                 from,

@@ -1,29 +1,5 @@
 use super::*;
-use spool_domain::LayoutMemory;
 use spool_domain::LogicalWindowId;
-
-/// Arm the ADR-0044 §4 bounded compositor-check exemption for every accepted
-/// animation-intent write a pass reported: the application tweens the frame
-/// over its measured bound, so Fix A's cross-check waits until the window
-/// expires, then judges the settled frame through the existing bounded retry.
-/// The settled direct-write path and the interactive Split Handle release
-/// (ADR-0044 §6) both arm their own pass clock through this one body.
-pub(super) fn arm_animation_guards(
-    report: &LayoutPassReport,
-    memory: &mut LayoutMemory,
-    pass_now: Instant,
-) {
-    for result in &report.window_results {
-        if matches!(result.status, LayoutWindowStatus::Written(_))
-            && result.transition.kind == spool_domain::TransitionKind::Animated
-        {
-            memory.arm_animation_guard(
-                result.window_id,
-                pass_now + spool_domain::LAYOUT_TRANSITION_ECHO_EXEMPTION,
-            );
-        }
-    }
-}
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -110,8 +86,7 @@ where
         // `Animated` placement so the pass only decides the target; the
         // engine loop writes the frames from the report this pass returns.
         let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
-        let frame_writer = writers::FrameAnimatingWriter::new(&registry_writer);
-        let interactive = InteractiveWindowWriter(&frame_writer);
+        let interactive = InteractiveWindowWriter(&registry_writer);
         let grace = standins::ControlGraceWriter::new(&interactive, self.control_grace());
         let parked_surface = registry_ports::encoded_window_set(write_through);
         let writer = ParkedLandingWriter {
@@ -141,21 +116,10 @@ where
                     self.presentation.as_mut(),
                     write_through,
                 );
-                // The same ADR-0044 §4 bounded compositor-check exemption the
-                // settled direct-write path arms: an interactive animated
-                // write (the Split Handle release, ADR-0044 §6) makes the
-                // application tween too, so a settled pass inside the tween
-                // must not judge its mid-flight WindowServer frames.
-                arm_animation_guards(&report, memory, pass_now);
                 (report, begins)
             }
             None => (LayoutPassReport::default(), Vec::new()),
         };
-        // An animated write is a request for the engine's frame timeline, not
-        // a target write; the pass registers it here. A drag-follow window is
-        // written through instantly and never starts a timeline.
-        let space_id = self.spaces.current_space();
-        self.register_frame_animations(&report, space_id, true, write_through, pass_now);
         self.finish_layout_pass(&report, &begins, pass_now);
         #[cfg(debug_assertions)]
         self.report_probe_interactive_layout(&report, begins.len());
@@ -228,11 +192,8 @@ where
             self.apply_maximize_layout_for(display);
             return;
         }
-        // Frame Animation (ADR-0046 §1): same innermost leg as the
-        // interactive pass.
         let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
-        let frame_writer = writers::FrameAnimatingWriter::new(&registry_writer);
-        let writer = standins::ControlGraceWriter::new(&frame_writer, self.control_grace());
+        let writer = standins::ControlGraceWriter::new(&registry_writer, self.control_grace());
         let registry_reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let facts = spool_domain::PassFacts {
             origin,
@@ -258,22 +219,10 @@ where
                     self.presentation.as_mut(),
                     pass_now,
                 );
-                // Ticket 02 (ADR-0044 §4): an animation-intent write arms the
-                // bounded compositor-check exemption — the application tweens
-                // the frame over its measured bound, so Fix A's cross-check
-                // waits until the window expires, then judges the settled
-                // frame through the existing bounded retry. `record_applied`
-                // cleared any earlier deadline during the pass; this arms the
-                // fresh one from the pass's own clock.
-                arm_animation_guards(&report, memory, pass_now);
                 (report, begins)
             }
             None => (LayoutPassReport::default(), Vec::new()),
         };
-        // Register the frame timelines the pass's animated writes asked for.
-        // No window of this pass is written through.
-        let space_id = self.spaces.current_space();
-        self.register_frame_animations(&report, space_id, false, &BTreeSet::new(), pass_now);
         self.finish_layout_pass(&report, &begins, pass_now);
         // The settled pass wrote (or confirmed) window geometry: both the
         // placement and the window stack the handle's visible difference is

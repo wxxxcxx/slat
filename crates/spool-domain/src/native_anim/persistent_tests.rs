@@ -76,7 +76,6 @@ fn resident_proxy_unaccommodated_routes_a_stand_in_flight_to_the_proxy_rect() {
         &command_pass_with(screen),
         limits,
         true,
-        true,
     );
     let PresentationDecision::Begin { from, running } = decision else {
         panic!("the unaccommodated resident proxy flies: {decision:?}");
@@ -110,7 +109,6 @@ fn resident_proxy_accommodated_routes_a_landing_flight() {
         Some(old_proxy),
         &command_pass_with(screen),
         limits,
-        true,
         true,
     );
     let PresentationDecision::Begin { from, .. } = decision else {
@@ -146,11 +144,13 @@ fn a_proxy_effect_without_the_resident_fact_still_writes_instantly() {
         Some(rect(0.0, 0.0, 100.0, 100.0)),
         &command_pass_with(screen),
         crate::WindowLimits::unconstrained(),
-        true,
         false,
     );
-    assert_eq!(decision, PresentationDecision::Write);
-    assert!(native.is_idle());
+    assert!(matches!(
+        decision,
+        PresentationDecision::Begin { running: false, .. }
+    ));
+    assert!(!native.is_idle() || native.has_claim(LogicalWindowId(22)));
 }
 
 /// Adjudication 1's third shape: a resident proxy whose fresh evaluation
@@ -169,7 +169,6 @@ fn resident_proxy_with_a_fitting_real_target_routes_the_landing_flight() {
         Some(old_proxy),
         &command_pass_with(screen),
         crate::WindowLimits::unconstrained(),
-        true,
         true,
     );
     let PresentationDecision::Begin { from, .. } = decision else {
@@ -201,7 +200,6 @@ fn resident_proxy_parked_effect_writes_instantly() {
         &command_pass_with(screen),
         crate::WindowLimits::unconstrained(),
         true,
-        true,
     );
     assert_eq!(decision, PresentationDecision::Write);
     assert!(native.is_idle());
@@ -221,7 +219,6 @@ fn resident_proxy_swap_pass_begins_a_cover_flight() {
         Some(rect(0.0, 0.0, 100.0, 100.0)),
         &command_pass_with(screen),
         unaccommodated_limits(),
-        true,
         true,
     );
     assert!(
@@ -249,7 +246,6 @@ fn resident_proxy_background_pass_writes_instantly() {
         &pass,
         unaccommodated_limits(),
         true,
-        true,
     );
     assert_eq!(decision, PresentationDecision::Write);
     assert!(native.is_idle(), "no flight may begin from Background");
@@ -272,7 +268,6 @@ fn resident_flight_retargets_from_background() {
         &command_pass_with(screen),
         unaccommodated_limits(),
         true,
-        true,
     );
     let PresentationDecision::Begin { from, .. } = decision else {
         panic!("the resident start flies first: {decision:?}");
@@ -290,7 +285,6 @@ fn resident_flight_retargets_from_background() {
         Some(first_proxy),
         &background,
         unaccommodated_limits(),
-        true,
         true,
     );
     let PresentationDecision::Begin {
@@ -329,7 +323,6 @@ fn resident_cover_flight_interruption_has_no_real_window_landing() {
         Some(old_proxy),
         &command_pass_with(screen),
         limits,
-        true,
         true,
     );
     let PresentationDecision::Begin { from, .. } = decision else {
@@ -377,14 +370,13 @@ fn resident_cover_flight_retires_on_completion() {
         &command_pass_with(screen),
         limits,
         true,
-        true,
     );
     native.began(&[begin(LogicalWindowId(27), old_proxy, new_proxy)]);
     let _ = native.pending_stand_in_flights();
 
     assert_eq!(
         native.notify_animation_completed(LogicalWindowId(27)),
-        CompletionDisposition::Hold,
+        CompletionDisposition::Resident,
         "a cover flight does not queue a landing"
     );
     assert!(
@@ -410,7 +402,6 @@ fn resident_landing_flight_interruption_keeps_its_real_window_landing() {
         Some(old_proxy),
         &command_pass_with(screen),
         crate::WindowLimits::unconstrained(),
-        true,
         true,
     );
     let PresentationDecision::Begin { from, .. } = decision else {

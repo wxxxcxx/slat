@@ -31,6 +31,7 @@ pub(crate) fn host_with_stand_in_click_target_and_diagnostics(
 ) {
     let standins = TestStandIns {
         stand_in: Some((LogicalWindowId(1), rect)),
+        ..Default::default()
     };
     let (mut host, world, diagnostics) = host_with_state_and_stand_ins(Box::new(standins));
     if let Some(displays) = displays_override {

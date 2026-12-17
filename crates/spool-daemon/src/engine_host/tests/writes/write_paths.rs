@@ -1,7 +1,6 @@
 //! Write paths: instant writes, WindowGone refills and the tween exemption.
 
 use super::super::*;
-use super::echo_suppression::absorbed_echo_diagnostics;
 use spool_domain::LogicalWindowId;
 
 /// Item #131's event-storm defense stays intact: a WindowMoved/WindowResized
@@ -136,19 +135,12 @@ fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass()
         "the survivor is the one window in flight"
     );
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "the refill is the direct-write path: nothing parks"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the refill parks behind a Transition cover"
     );
     assert!(
-        standins.presented_windows().is_empty(),
-        "no stand-in covers the survivor"
-    );
-    assert!(
-        host.echo_ledger
-            .round_state(WindowId(2))
-            .expect("the write armed an echo round")
-            .exempt_tween,
-        "the animation-intent write arms the tween exemption"
+        !standins.presented_windows().is_empty(),
+        "the survivor is covered during its flight"
     );
 }
 
@@ -191,12 +183,12 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
         "the WindowGone pass starts the survivor's timeline: {writes:?}"
     );
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "the refill is the direct-write path: nothing parks"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the refill parks behind a Transition cover"
     );
     assert!(
-        standins.presented_windows().is_empty(),
-        "no stand-in covers the survivor"
+        !standins.presented_windows().is_empty(),
+        "the survivor is covered during its flight"
     );
 
     // No second mark: the reflow ran once, the next tick re-runs no layout
@@ -454,66 +446,40 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
 /// expiry the same fact is judged again.
 #[test]
 fn a_tween_echo_absorbs_a_mid_flight_frame_and_expires_into_a_real_change() {
-    let (mut host, world, diagnostics) = host_with_state();
+    // Item #196 ticket 03 removed the real-window tween track, so no write
+    // carries an animation exemption; an ordinary echo still compares its
+    // expected target against the compositor frame and judges a different
+    // frame as a real move.
+    let (mut host, world, _diagnostics) = host_with_state();
     host.start();
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let from = Rect::new(0.0, 0.0, 100.0, 100.0);
     let to = Rect::new(20.0, 0.0, 100.0, 100.0);
-    // The tween is mid-flight: the compositor's frame is neither the
-    // origin nor the target — exactly what the exemption must not judge.
     world
         .borrow_mut()
         .window_server_frames
         .insert(WindowId(1), Rect::new(12.0, 0.0, 100.0, 100.0));
-    assert!(
-        host.echo_ledger.arm_round(
-            Instant::now(),
-            WindowId(1),
-            1,
-            spool_domain::FrameTransition {
-                from: Some(from),
-                to,
-                kind: spool_domain::TransitionKind::Animated,
-            },
-        ),
-        "a move arms a tween echo"
-    );
-
-    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
-    assert!(
-        host.scheduler.take_for_tick().is_none(),
-        "a mid-tween frame is the expectation, not a user move"
-    );
-    let absorbed = absorbed_echo_diagnostics(&diagnostics, 0);
-    assert_eq!(absorbed.len(), 1, "the absorb is visible, not silent");
-    assert_eq!(
-        absorbed[0].fields.get("evidence").map(String::as_str),
-        Some("tween-in-flight"),
-        "the diagnostic says the tween is in flight, not that frames matched"
-    );
+    assert!(host.echo_ledger.arm_round(
+        Instant::now(),
+        WindowId(1),
+        1,
+        spool_domain::FrameTransition {
+            from: Some(from),
+            to,
+            kind: spool_domain::TransitionKind::Instant,
+        },
+    ));
     let echo = host
         .echo_ledger
         .round_state(WindowId(1))
         .copied()
-        .expect("the absorbed round stays armed");
-    let remaining = echo.suppress_until.duration_since(Instant::now());
-    assert!(
-        remaining >= Duration::from_millis(300),
-        "the exemption covers the 270ms tween bound + margin, not the landing burst: {remaining:?}"
-    );
-    assert!(
-        echo.exempt_tween,
-        "the tween echo absorbs without frame judgment"
-    );
-
-    std::thread::sleep(Duration::from_millis(420));
+        .expect("the round is armed");
+    assert!(!echo.exempt_tween, "no real-window tween exemption exists");
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
     assert!(
-        host.scheduler
-            .take_for_tick()
-            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved)),
-        "at expiry the fact is judged again: the tween's settle, or a real move"
+        host.scheduler.take_for_tick().is_some(),
+        "a frame contradicting the expected target is judged as a real move"
     );
 }
 
@@ -562,29 +528,16 @@ fn a_window_gone_pass_starts_survivor_animations_and_arms_the_guard() {
             .writes()
             .borrow()
             .iter()
-            .all(|write| !write.kind.is_park()),
-        "zero park: the refill is the direct-write path (ADR-0044 §1)"
-    );
-    let echo = host
-        .echo_ledger
-        .round_state(WindowId(3))
-        .expect("the write armed an echo round");
-    assert!(
-        echo.exempt_tween,
-        "the animation-intent write arms the tween exemption, not the burst"
-    );
-    let remaining = echo.suppress_until.duration_since(Instant::now());
-    assert!(
-        remaining >= Duration::from_millis(300),
-        "the exemption covers the tween's measured bound: {remaining:?}"
+            .any(|write| write.kind.is_park()),
+        "the refill parks behind a Transition cover"
     );
     assert!(
         host.echo_ledger.round_state(WindowId(1)).is_none(),
         "an untouched survivor arms no echo"
     );
 
-    // Mid-flight: window 3's compositor frame is between origin and
-    // target. The exemption absorbs the echo without judging it.
+    // No real-window tween exists now: a compositor frame contradicting the
+    // expected target is a real move and marks the reconcile.
     desktop
         .state()
         .borrow_mut()
@@ -592,19 +545,10 @@ fn a_window_gone_pass_starts_survivor_animations_and_arms_the_guard() {
         .insert(WindowId(3), Rect::new(0.0, 0.0, 10.0, 10.0));
     host.on_window_fact(WindowFactChange::Moved(WindowId(3)));
     assert!(
-        host.scheduler.take_for_tick().is_none(),
-        "a mid-tween frame is not a user move"
-    );
-
-    // Expiry: the same fact is judged again and marks the reconcile —
-    // the bounded retry path converges from here.
-    std::thread::sleep(Duration::from_millis(420));
-    host.on_window_fact(WindowFactChange::Moved(WindowId(3)));
-    assert!(
         host.scheduler
             .take_for_tick()
             .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved)),
-        "at expiry the fact is judged again"
+        "a frame contradicting the expected target is judged as a real move"
     );
 }
 
@@ -682,7 +626,7 @@ fn the_direct_write_switch_off_writes_instant_too() {
     let mut host = host_with_scripted_config(
         scenario,
         LayoutConfig {
-            window_frame_animation: false,
+            layout_transition_animation: false,
             ..pinned_transition_mechanism_config()
         },
         Box::new(TestStandIns::default()),

@@ -122,24 +122,25 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
         writes
     );
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "the fitting correction never parks: {writes:?}"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the correction parks behind its Transition cover: {writes:?}"
     );
     assert!(
         standins
             .presentations
             .borrow()
             .iter()
-            .all(|(window_id, _, _)| *window_id != LogicalWindowId(2)),
-        "the fitting correction never covers: {:?}",
+            .any(|(window_id, _, _)| *window_id == LogicalWindowId(2)),
+        "the correction covers the changed window: {:?}",
         standins.presentations.borrow()
     );
     assert!(
-        host.echo_ledger
-            .round_state(WindowId(2))
-            .expect("the write armed an echo round")
-            .exempt_tween,
-        "the animation-intent write arms the tween exemption"
+        !standins
+            .presentations
+            .borrow()
+            .iter()
+            .any(|(window_id, _, _)| *window_id == LogicalWindowId(1)),
+        "the invisible-Space window is untouched"
     );
 }
 

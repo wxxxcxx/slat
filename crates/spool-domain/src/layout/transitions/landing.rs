@@ -1,4 +1,3 @@
-use super::super::containment::calculate_offscreen_rect;
 use super::super::effect::{LayoutEffect, finish_effect};
 use super::super::reconcile::{LayoutMemory, emit_window_error};
 use crate::{
@@ -71,38 +70,23 @@ pub fn land_transition_window_off_space(
     )
 }
 
-/// The landing's park leg: always an explicit `Park`, including for a
-/// background-Space window (the adapter falls back to the off-Space locator).
-fn landing_park_intent(resize_at: Rect, _reach: Reach) -> WriteIntent {
-    WriteIntent::park(resize_at)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn land_transition_window_with_reach(
     window_id: LogicalWindowId,
     effect: LayoutEffect,
-    screen_bounds: Rect,
-    offscreen_corner: OffscreenCorner,
-    reach: Reach,
+    _screen_bounds: Rect,
+    _offscreen_corner: OffscreenCorner,
+    _reach: Reach,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
 ) -> bool {
     let target = effect.frame();
-    let resize_at = calculate_offscreen_rect(target.size, screen_bounds, offscreen_corner);
-    let result = writer
-        .write(
-            legacy_logical_to_surface(window_id),
-            landing_park_intent(resize_at, reach),
-        )
-        .and_then(|()| {
-            writer.write(
-                legacy_logical_to_surface(window_id),
-                WriteIntent::unpark(target),
-            )
-        });
-    match result {
+    match writer.write(
+        legacy_logical_to_surface(window_id),
+        WriteIntent::unpark(target),
+    ) {
         Ok(()) => {
             finish_effect(window_id, effect, standins);
             memory.record_applied(window_id, effect);

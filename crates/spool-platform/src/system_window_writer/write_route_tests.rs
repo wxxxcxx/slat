@@ -17,9 +17,7 @@ fn only_park_and_unpark_suppress_enhanced_ui() {
     assert!(write_route(&WriteKind::Unpark { interactive: false }).suppress);
     assert!(write_route(&WriteKind::Unpark { interactive: true }).suppress);
     assert!(!write_route(&place(TransitionKind::Instant)).suppress);
-    assert!(!write_route(&place(TransitionKind::Animated)).suppress);
     assert!(write_route(&place(TransitionKind::Instant)).verify);
-    assert!(!write_route(&place(TransitionKind::Animated)).verify);
 }
 
 /// The intent constructors carry the distinguishing kind: a park is not

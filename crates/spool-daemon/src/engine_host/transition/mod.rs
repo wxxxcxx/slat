@@ -32,20 +32,14 @@ pub(super) use super::{EngineDesktop, EngineHost};
 /// legacy timelines (ticket 04).
 pub(crate) struct CompositePresentation {
     native: NativeAnim,
-    /// The `windowFrameAnimation` grant (ADR-0044 §5): the direct-write path
-    /// may ask the system to tween. `false` makes every direct write instant
-    /// too — the park path keeps flying (its gate is `layoutTransitionAnimation`).
-    window_frame_animation: bool,
 }
 
 impl CompositePresentation {
-    /// `window_frame_animation` is the `windowFrameAnimation` config value.
     /// The flight duration is not carried here: the engine host paces the
-    /// AppKit stand-in animations itself (`layoutTransitionDurationMs`).
-    pub(crate) fn new(window_frame_animation: bool) -> Self {
+    /// stand-in animations itself (`layoutTransitionDurationMs`).
+    pub(crate) fn new() -> Self {
         Self {
             native: NativeAnim::default(),
-            window_frame_animation,
         }
     }
 }
@@ -60,15 +54,8 @@ impl LayoutPresentation for CompositePresentation {
         limits: WindowLimits,
         resident_proxy: bool,
     ) -> PresentationDecision {
-        self.native.decide_for_pass(
-            window_id,
-            effect,
-            from,
-            pass,
-            limits,
-            self.window_frame_animation,
-            resident_proxy,
-        )
+        self.native
+            .decide_for_pass(window_id, effect, from, pass, limits, resident_proxy)
     }
 
     /// Route each hand-over to the owner that claimed it in `decide`. A

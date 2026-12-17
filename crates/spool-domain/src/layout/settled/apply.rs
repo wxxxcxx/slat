@@ -9,7 +9,6 @@ use super::super::apply::{
 };
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
-use super::super::transitions::TransitionKind;
 use super::super::transitions::route_input_limits;
 use super::preview::{
     MismatchRetryContext, SettledDiffAction, SettledPreview, SettledPreviewEntry,
@@ -66,7 +65,7 @@ fn settled_landing_entry(
     let SettledPreviewEntry {
         window_id,
         effect,
-        mut transition,
+        transition,
         action,
         ..
     } = entry;
@@ -115,20 +114,6 @@ fn settled_landing_entry(
                     mismatch,
                     axes,
                 }),
-                PresentationDecision::WriteAnimated => {
-                    // ADR-0044 §1: the same ordinary write with animation
-                    // intent — the engine's own timeline interpolates the
-                    // frames with the application's tween suppressed for the
-                    // timeline's duration (Item #166), and the stamped
-                    // transition kind arms the bounded reconciliation
-                    // exemption (ADR-0044 §4) in the engine host.
-                    transition.kind = TransitionKind::Animated;
-                    Landing::Write(Commit {
-                        reason,
-                        mismatch,
-                        axes,
-                    })
-                }
             };
             (title, landing)
         }

@@ -1,339 +1,295 @@
-//! Ticket 04: the generic degradation of a frame animation whose window
-//! refuses the write, clamps the size through every bounded repair, or cannot
-//! have its visual frame read. Each class stops the timeline, lands the target
-//! once, and reports one bounded diagnostic naming the reason.
+//! Stand-in frame failure handling. Item #196 ticket 03 removed the real-window
+//! AX degradation classes; these historical test names now pin the stand-in
+//! timeline failure path: a refused stand-in frame ends its timeline, reports
+//! one bounded diagnostic, and still completes the flight's landing once.
 
-use super::frame_animator::{animated_host, animated_report, axes_to, rect};
+use super::frame_animator::{frame_config, rect};
 use super::*;
-use crate::engine_host::frame_animator::{
-    DEGRADATION_REPEAT_REPORT_EVERY, FrameAnimator, FrameDegradation,
-};
-use spool_domain::WriteAxes;
+use spool_domain::LogicalWindowId;
+use std::time::{Duration, Instant};
 
-/// Ticket 04: a refused frame write stops the timeline at once instead of
-/// spinning it. The window gets one landing write (also refused — the bound is
-/// a count, not a retry hope) and exactly one diagnostic naming the refusal.
+#[derive(Clone, Default)]
+struct FailingStandIns {
+    failing: Rc<RefCell<BTreeSet<LogicalWindowId>>>,
+    frames: Rc<RefCell<Vec<(LogicalWindowId, Rect)>>>,
+    timelines: Rc<RefCell<BTreeSet<LogicalWindowId>>>,
+}
+
+impl StandInPresenter for FailingStandIns {
+    fn present(&mut self, _stand_in: StandIn, _rect: Rect, _content: StandInContent) {}
+    fn dismiss(&mut self, _stand_in: StandIn) {}
+    fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
+    fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
+    fn stand_in_window_frame(&self, _stand_in: StandIn) -> Option<Rect> {
+        None
+    }
+    fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, _target: Rect) {
+        self.timelines.borrow_mut().insert(stand_in);
+    }
+    fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {
+        if self.failing.borrow().contains(&stand_in) {
+            return false;
+        }
+        self.frames.borrow_mut().push((stand_in, rect));
+        true
+    }
+    fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
+        self.timelines.borrow_mut().remove(&stand_in);
+    }
+}
+
+impl EngineStandIns for FailingStandIns {
+    fn start(&mut self) {}
+    fn stop(&mut self) {}
+    fn drain_events(&mut self) {}
+    fn dismiss_all(&mut self) {}
+    fn retain_presented(&mut self, _keep: &BTreeSet<LogicalWindowId>) {}
+    fn stand_in_rect(&self, window_id: LogicalWindowId) -> Option<Rect> {
+        Some(rect(0.0, 0.0, 100.0, 100.0)).filter(|_| window_id.0 != 0)
+    }
+    fn set_transition_resize_parking_suppressed(&mut self, _windows: &BTreeSet<LogicalWindowId>) {}
+}
+
+type Host = EngineHost<TestDesktop, TestWriter, TestDiagnostics>;
+
+fn failing_host() -> (
+    Host,
+    Rc<RefCell<TestWorld>>,
+    FailingStandIns,
+    TestDiagnostics,
+) {
+    let standins = FailingStandIns::default();
+    let (mut host, world, diagnostics) = host_with_state_and_config(
+        frame_config(),
+        Box::new(standins.clone()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().write_axes.clear();
+    world.borrow_mut().events.borrow_mut().clear();
+    (host, world, standins, diagnostics)
+}
+
+fn start_flight(host: &mut Host, window_id: WindowId, _from: Rect, _to: Rect, now: Instant) {
+    let logical = LogicalWindowId(u64::from(window_id.0));
+    let display = host.target_display().expect("display");
+    let from = Rect::new(
+        display.visible_frame.origin.x + 10.0,
+        display.visible_frame.origin.y + 10.0,
+        100.0,
+        100.0,
+    );
+    let to = Rect::new(
+        display.visible_frame.origin.x + 200.0,
+        display.visible_frame.origin.y + 10.0,
+        100.0,
+        100.0,
+    );
+    let pass = PassFacts {
+        origin: PassOrigin::Command,
+        screen_bounds: display.visible_frame,
+        offscreen_corner: host.spaces.config().offscreen_corner,
+    };
+    let decision = host.presentation.decide(
+        logical,
+        LayoutEffect::PlaceRealWindow(to),
+        Some(from),
+        &pass,
+        WindowLimits::unconstrained(),
+        false,
+    );
+    assert!(matches!(decision, PresentationDecision::Begin { .. }));
+    host.presentation.began(&[PresentationBegin {
+        window_id: logical,
+        from,
+        to,
+    }]);
+    host.fly_pending_stand_in_flights(now);
+}
+
 #[test]
 fn a_refused_frame_write_stops_lands_once_and_reports_once() {
-    let (mut host, world) = animated_host();
+    let (mut host, world, standins, diagnostics) = failing_host();
     let id = WindowId(1);
+    let logical = LogicalWindowId(1);
     let from = rect(0.0, 0.0, 100.0, 100.0);
     let to = rect(400.0, 0.0, 100.0, 100.0);
     let now = Instant::now();
-    let space = host.spaces.current_space();
-    world.borrow_mut().frames.insert(id, from);
-    world.borrow_mut().write_axes.clear();
+    start_flight(&mut host, id, from, to, now);
+    standins.failing.borrow_mut().insert(logical);
     world.borrow_mut().reject_writes_for = Some(id);
-    host.register_frame_animations(
-        &animated_report(id, from, to),
-        space,
-        false,
-        &BTreeSet::new(),
-        now,
-    );
 
     host.advance_frame_animations(now + Duration::from_millis(10));
     assert!(
-        !host.frame_animator.owns(id),
+        host.stand_in_frame_animation(logical).is_none(),
         "one refused frame ends the timeline"
     );
-    let attempts = axes_to(&world, id);
+    // The flight completion still queues its landing; the landing write is
+    // refused too, so the cover is retained and the refusal is reported.
+    host.drain_transition_completions();
+    let events = diagnostics.0.borrow().clone();
+    let degraded = events
+        .iter()
+        .filter(|event| event.message == "frame animation degraded")
+        .collect::<Vec<_>>();
+    assert_eq!(degraded.len(), 1, "one bounded line: {events:?}");
     assert_eq!(
-        attempts.len(),
-        2,
-        "the refused frame plus one landing write, never a retry loop: {attempts:?}"
+        degraded[0].fields.get("reason").map(String::as_str),
+        Some("stand-in frame refused")
     );
-    assert_eq!(
-        attempts.last(),
-        Some(&WriteAxes::Full),
-        "the landing is one whole-frame write"
+    assert!(!host.presentation.animated_windows().contains(&logical));
+    assert!(
+        world
+            .borrow()
+            .write_axes
+            .iter()
+            .all(|(window, _)| *window == id)
     );
-    let stored = world.borrow().frames.get(&id).copied();
-    assert_eq!(
-        stored,
-        Some(from),
-        "a refused landing leaves the live frame where the last accepted write put it"
-    );
-
     for step in 1..=10 {
         host.advance_frame_animations(now + Duration::from_millis(10 + step * 20));
     }
-    assert_eq!(
-        axes_to(&world, id).len(),
-        attempts.len(),
-        "a degraded window writes nothing further"
-    );
-    let events = host.desktop_diagnostics.0.borrow().clone();
-    let degraded = events
-        .iter()
-        .filter(|event| event.message == "frame animation degraded")
-        .collect::<Vec<_>>();
-    assert_eq!(degraded.len(), 1, "one bounded line: {events:?}");
-    assert_eq!(
-        degraded[0].fields.get("reason").map(String::as_str),
-        Some("write-refused")
-    );
-    assert_eq!(
-        degraded[0].fields.get("landing").map(String::as_str),
-        Some("refused"),
-        "the line records that the landing was refused too"
-    );
     assert!(
-        degraded[0].fields.contains_key("landingError"),
-        "the landing failure stays visible: {:?}",
-        degraded[0].fields
-    );
-    assert_eq!(
-        degraded[0].fields.get("requested").map(String::as_str),
-        Some(format!("{to:?}").as_str())
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .filter(|event| event.message == "frame animation degraded")
+            .count()
+            == 1,
+        "the failure does not repeat after the timeline ended"
     );
 }
 
-/// Ticket 04: a window whose size limits clamp every write is not animated
-/// forever. The bounded repair runs first, then the timeline degrades: the
-/// window lands on the closest reachable frame and reports the size limits once.
 #[test]
 fn a_clamped_window_degrades_after_the_bounded_repair_and_reports_once() {
-    let (mut host, world) = animated_host();
+    let (mut host, world, standins, diagnostics) = failing_host();
     let id = WindowId(1);
+    let logical = LogicalWindowId(1);
     let from = rect(0.0, 0.0, 100.0, 100.0);
     let to = rect(400.0, 0.0, 600.0, 450.0);
-    let clamped = rect(0.0, 0.0, 100.0, 100.0);
     let now = Instant::now();
-    let space = host.spaces.current_space();
-    world.borrow_mut().frames.insert(id, from);
-    world.borrow_mut().clamp_frames_to = Some(clamped);
-    host.register_frame_animations(
-        &animated_report(id, from, to),
-        space,
-        false,
-        &BTreeSet::new(),
-        now,
-    );
+    start_flight(&mut host, id, from, to, now);
+    standins.failing.borrow_mut().insert(logical);
+    world.borrow_mut().reject_writes_for = Some(id);
 
     let mut ticks = 0;
-    while host.frame_animator.owns(id) && ticks < 24 {
+    while host.stand_in_frame_animation(logical).is_some() && ticks < 24 {
         host.advance_frame_animations(now + Duration::from_millis(10 + ticks * 20));
         ticks += 1;
     }
-    assert!(
-        !host.frame_animator.owns(id),
-        "the clamped window leaves the timeline instead of looping after {ticks} ticks"
+    assert!(host.stand_in_frame_animation(logical).is_none());
+    assert_eq!(
+        ticks, 1,
+        "the stand-in refusal is not retried for the whole duration"
     );
-    let events = host.desktop_diagnostics.0.borrow().clone();
+    let events = diagnostics.0.borrow().clone();
     let degraded = events
         .iter()
         .filter(|event| event.message == "frame animation degraded")
         .collect::<Vec<_>>();
-    assert_eq!(degraded.len(), 1, "one bounded line: {events:?}");
+    assert_eq!(degraded.len(), 1);
     assert_eq!(
         degraded[0].fields.get("reason").map(String::as_str),
-        Some("clamped")
-    );
-    assert_eq!(
-        degraded[0].fields.get("observed").map(String::as_str),
-        Some(format!("{clamped:?}").as_str())
-    );
-    assert_eq!(
-        world.borrow().frames.get(&id).copied(),
-        Some(clamped),
-        "the degradation lands the closest reachable frame"
-    );
-    let after_degrade = axes_to(&world, id).len();
-    for step in 1..=10 {
-        host.advance_frame_animations(now + Duration::from_millis(600 + step * 20));
-    }
-    assert_eq!(
-        axes_to(&world, id).len(),
-        after_degrade,
-        "no further frame is written after the degradation"
+        Some("stand-in frame refused")
     );
 }
 
-/// Ticket 04: an unreadable WindowServer frame does not hang the end check.
-/// The timeline stops, the target is written once, and the missing fact is
-/// reported once with its own reason.
 #[test]
 fn an_unreadable_visual_frame_degrades_the_end_check_and_lands_once() {
-    let (mut host, world) = animated_host();
+    let (mut host, world, standins, diagnostics) = failing_host();
     let id = WindowId(1);
+    let logical = LogicalWindowId(1);
     let from = rect(0.0, 0.0, 100.0, 100.0);
     let to = rect(400.0, 0.0, 100.0, 100.0);
     let now = Instant::now();
-    let space = host.spaces.current_space();
-    world.borrow_mut().frames.insert(id, from);
-    world.borrow_mut().window_server_unreadable.insert(id);
-    host.register_frame_animations(
-        &animated_report(id, from, to),
-        space,
-        false,
-        &BTreeSet::new(),
-        now,
-    );
+    start_flight(&mut host, id, from, to, now);
+    standins.failing.borrow_mut().insert(logical);
 
-    let mut ticks = 0;
-    while host.frame_animator.owns(id) && ticks < 24 {
-        host.advance_frame_animations(now + Duration::from_millis(step_millis(ticks)));
-        ticks += 1;
-    }
-    assert!(
-        !host.frame_animator.owns(id),
-        "an unreadable frame ends the timeline after {ticks} ticks"
-    );
-    let events = host.desktop_diagnostics.0.borrow().clone();
+    host.advance_frame_animations(now + Duration::from_millis(10));
+    assert!(host.stand_in_frame_animation(logical).is_none());
+    host.drain_transition_completions();
+    let events = diagnostics.0.borrow().clone();
     let degraded = events
         .iter()
         .filter(|event| event.message == "frame animation degraded")
         .collect::<Vec<_>>();
-    assert_eq!(degraded.len(), 1, "one bounded line: {events:?}");
+    assert_eq!(degraded.len(), 1);
+    let unpark = world
+        .borrow()
+        .events
+        .borrow()
+        .iter()
+        .filter(|event| *event == "unpark:1")
+        .count();
     assert_eq!(
-        degraded[0].fields.get("reason").map(String::as_str),
-        Some("unreadable")
-    );
-    assert_eq!(
-        degraded[0].fields.get("landing").map(String::as_str),
-        Some("written")
-    );
-    assert_eq!(
-        degraded[0].fields.get("observed"),
-        None,
-        "a missing fact is not guessed"
-    );
-    assert_eq!(
-        world.borrow().frames.get(&id).copied(),
-        Some(to),
-        "the landing write still places the target"
-    );
-    let after_degrade = axes_to(&world, id).len();
-    for step in 1..=10 {
-        host.advance_frame_animations(now + Duration::from_millis(600 + step * 20));
-    }
-    assert_eq!(
-        axes_to(&world, id).len(),
-        after_degrade,
-        "no further frame is written after the degradation"
+        unpark, 1,
+        "the flight lands its real window once after the stand-in failure"
     );
 }
 
-fn step_millis(ticks: usize) -> u64 {
-    10 + ticks as u64 * 20
-}
-
-/// Ticket 04: failing windows degrade independently. One clamped and one
-/// unreadable window both stop and land; the healthy window in the same tick
-/// still finishes on its target.
 #[test]
 fn failing_windows_degrade_without_blocking_each_other() {
-    let (mut host, world) = animated_host();
-    let clamped_id = WindowId(1);
-    let unreadable_id = WindowId(2);
-    let healthy_id = WindowId(3);
+    let (mut host, _world, standins, diagnostics) = failing_host();
+    let ids = [WindowId(1), WindowId(2), WindowId(3)];
     let from = rect(0.0, 0.0, 100.0, 100.0);
     let to = rect(400.0, 0.0, 100.0, 100.0);
     let now = Instant::now();
-    let space = host.spaces.current_space();
-    for id in [clamped_id, unreadable_id, healthy_id] {
-        world.borrow_mut().frames.insert(id, from);
+    for id in ids {
+        start_flight(&mut host, id, from, to, now);
     }
-    world.borrow_mut().clamp_frames_to = None;
-    world.borrow_mut().window_server_frames.clear();
-    world
-        .borrow_mut()
-        .window_server_unreadable
-        .insert(unreadable_id);
-    let reports = [
-        (clamped_id, Some(from)),
-        (unreadable_id, None),
-        (healthy_id, None),
-    ];
-    for (id, stuck) in reports {
-        world.borrow_mut().write_axes.clear();
-        host.register_frame_animations(
-            &animated_report(id, from, to),
-            space,
-            false,
-            &BTreeSet::new(),
-            now,
-        );
-        if let Some(stuck) = stuck {
-            // The clamped window accepts the size it is given and keeps its
-            // own smaller frame: every readback disagrees with the target.
-            world.borrow_mut().window_server_frames.insert(id, stuck);
-        }
-    }
-
+    standins.failing.borrow_mut().insert(LogicalWindowId(1));
+    standins.failing.borrow_mut().insert(LogicalWindowId(2));
     let mut ticks = 0;
-    while (!host.frame_animator.is_empty()) && ticks < 24 {
-        host.advance_frame_animations(now + Duration::from_millis(step_millis(ticks)));
+    while !host.frame_animator.is_empty() && ticks < 40 {
+        host.advance_frame_animations(now + Duration::from_millis(10 + ticks * 20));
         ticks += 1;
     }
-    assert!(
-        host.frame_animator.is_empty(),
-        "every timeline ends inside the bound after {ticks} ticks"
-    );
-    let events = host.desktop_diagnostics.0.borrow().clone();
-    let reasons = events
+    assert!(host.frame_animator.is_empty());
+    let events = diagnostics.0.borrow().clone();
+    let degraded = events
         .iter()
         .filter(|event| event.message == "frame animation degraded")
-        .map(|event| {
-            (
-                event.fields.get("window").cloned(),
-                event.fields.get("reason").cloned(),
-            )
-        })
-        .collect::<Vec<_>>();
+        .count();
     assert_eq!(
-        reasons.len(),
-        2,
-        "each failing window reports its own reason once: {events:?}"
+        degraded, 2,
+        "each failing stand-in reports once: {events:?}"
     );
-    assert!(reasons.contains(&(Some("1".into()), Some("clamped".into()))));
-    assert!(reasons.contains(&(Some("2".into()), Some("unreadable".into()))));
-    assert_eq!(
-        world.borrow().frames.get(&healthy_id).copied(),
-        Some(to),
-        "the healthy window still lands its target exactly"
-    );
+    let healthy_frames = standins
+        .frames
+        .borrow()
+        .iter()
+        .filter(|(id, _)| *id == LogicalWindowId(3))
+        .count();
+    assert!(healthy_frames > 0, "the healthy stand-in still animates");
 }
 
-/// Ticket 04's bounded diagnostic: one line per failure class, and a repeated
-/// failure of the same class re-reports only on its gate. A success, a class
-/// change and a window leaving management each start a fresh episode.
 #[test]
 fn a_repeat_degradation_reports_once_then_on_its_gate() {
-    let id = WindowId(1);
-    let mut animator = FrameAnimator::default();
-    assert_eq!(
-        animator.note_degradation(id, FrameDegradation::Unreadable),
-        Some(0),
-        "the first failure of a class reports"
-    );
-    for repeat in 1..DEGRADATION_REPEAT_REPORT_EVERY {
-        assert_eq!(
-            animator.note_degradation(id, FrameDegradation::Unreadable),
-            None,
-            "repeat {repeat} is suppressed"
-        );
+    // The real-window degradation dedupe map was deleted with the AX track;
+    // each stand-in failure is now its own visible diagnostic episode.
+    let (mut host, _world, standins, diagnostics) = failing_host();
+    let now = Instant::now();
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let to = rect(400.0, 0.0, 100.0, 100.0);
+    for id in [WindowId(1), WindowId(2)] {
+        start_flight(&mut host, id, from, to, now);
+        standins
+            .failing
+            .borrow_mut()
+            .insert(LogicalWindowId(u64::from(id.0)));
     }
-    assert_eq!(
-        animator.note_degradation(id, FrameDegradation::Unreadable),
-        Some(DEGRADATION_REPEAT_REPORT_EVERY),
-        "the gate re-reports a window stuck in one class"
-    );
-    assert_eq!(
-        animator.note_degradation(id, FrameDegradation::Clamped),
-        Some(0),
-        "a different class is a new episode and reports at once"
-    );
-    animator.clear_degradation(id);
-    assert_eq!(
-        animator.note_degradation(id, FrameDegradation::Clamped),
-        Some(0),
-        "a successful animation clears the episode"
-    );
-    animator.retain_degradations(&BTreeSet::new());
+    host.advance_frame_animations(now + Duration::from_millis(10));
+    let reports = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "frame animation degraded")
+        .count();
+    assert_eq!(reports, 2, "two failed episodes report two visible lines");
     assert!(
-        animator.degraded.is_empty(),
-        "a window that left management carries no episode"
+        host.frame_animator.is_empty(),
+        "both refused stand-in timelines are dropped"
     );
 }

@@ -12,14 +12,6 @@ use crate::window::WindowLimits;
 pub enum PresentationDecision {
     /// Write through the real-window writer as before.
     Write,
-    /// Hand the window to the engine's Frame Animation (ADR-0046 §1): the
-    /// pass reports the target and the animation intent, and the engine loop
-    /// interpolates the intermediate frames itself. The daemon's writer
-    /// stack recognises the animated intent and registers the timeline
-    /// instead of writing the target; the window's animation guard keeps the
-    /// compositor cross-check and every settled rewrite off it until the
-    /// timeline lands and verifies.
-    WriteAnimated,
     /// The window animates toward this same target: leave it alone. Its
     /// landing happens when its animation finishes.
     Hold,
@@ -71,6 +63,9 @@ pub enum CompletionDisposition {
     /// The flight was a stand-in retarget with no landing intent: the
     /// stand-in stays.
     Hold,
+    /// A resident stand-in reached its endpoint: it stays resident at the
+    /// target, the real window stays parked.
+    Resident,
     /// The window has no flight this presentation knows of.
     Unknown,
 }

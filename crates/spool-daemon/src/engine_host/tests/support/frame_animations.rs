@@ -22,5 +22,6 @@ where
     let start = Instant::now();
     for step in 0..=170 {
         host.advance_frame_animations(start + Duration::from_millis(step * 10));
+        host.drain_transition_completions();
     }
 }

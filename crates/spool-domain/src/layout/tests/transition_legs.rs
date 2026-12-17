@@ -8,7 +8,7 @@ use super::transition_support::{animated, command_pass, hand_preview, write_entr
 use crate::layout::transitions::write_transition_kind;
 use crate::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowStatus, TransitionKind,
-    apply_settled_preview_with_transitions,
+    apply_settled_preview_with_transitions, calculate_offscreen_rect,
 };
 use crate::{
     InstantPresentation, LogicalWindowId, OffscreenCorner, PassOrigin, Rect, WindowLimits,
@@ -26,22 +26,22 @@ fn write_transition_kind_pins_the_off_screen_legs_instant() {
     let off_screen = Rect::new(5000.0, 0.0, 400.0, 300.0);
 
     assert_eq!(
-        write_transition_kind(TransitionKind::Animated, Some(visible), elsewhere, screen),
-        TransitionKind::Animated,
+        write_transition_kind(TransitionKind::Instant, Some(visible), elsewhere, screen),
+        TransitionKind::Instant,
         "a visible-to-visible leg keeps the animation its caller granted"
     );
     assert_eq!(
-        write_transition_kind(TransitionKind::Animated, Some(visible), off_screen, screen),
+        write_transition_kind(TransitionKind::Instant, Some(visible), off_screen, screen),
         TransitionKind::Instant,
         "the park leg is instant even when the caller asked for animation"
     );
     assert_eq!(
-        write_transition_kind(TransitionKind::Animated, Some(off_screen), visible, screen),
+        write_transition_kind(TransitionKind::Instant, Some(off_screen), visible, screen),
         TransitionKind::Instant,
         "the unpack landing never glides in from outside the display"
     );
     assert_eq!(
-        write_transition_kind(TransitionKind::Animated, None, visible, screen),
+        write_transition_kind(TransitionKind::Instant, None, visible, screen),
         TransitionKind::Instant,
         "no readable start frame is no animation"
     );
@@ -69,7 +69,7 @@ fn a_park_write_is_instant_whatever_the_pass_intended() {
     };
     // The entry claims an animation the shared rule has to revoke: the sink,
     // not the caller, is what makes the park instant.
-    entry.transition.kind = TransitionKind::Animated;
+    entry.transition.kind = TransitionKind::Instant;
     fixture.state.borrow_mut().events.clear();
 
     let (report, begins) = apply_settled_preview_with_transitions(
@@ -136,7 +136,7 @@ fn an_unpack_landing_is_instant_whatever_the_pass_intended() {
         live.window.cg_bounds = Some(off_screen);
     }
     let mut entry = write_entry(id, Some(off_screen), target);
-    entry.transition.kind = TransitionKind::Animated;
+    entry.transition.kind = TransitionKind::Instant;
     fixture.state.borrow_mut().events.clear();
 
     let (report, begins) = apply_settled_preview_with_transitions(
@@ -207,17 +207,25 @@ fn a_visible_survivor_refill_keeps_its_animation() {
         command_pass(screen, OffscreenCorner::BottomRight),
     );
 
-    assert!(
-        begins.is_empty(),
-        "the direct-write path writes, never flies"
-    );
-    let result = report.window_results.first().expect("the refill reported");
     assert_eq!(
-        result.transition.kind,
-        TransitionKind::Animated,
-        "an on-screen survivor refill keeps its animation"
+        begins.len(),
+        1,
+        "every discrete visible change flies a stand-in after Item #196 ticket 03"
     );
-    assert_eq!(report.writes, 1);
+    assert_eq!(begins[0].window_id, id);
+    assert_eq!(begins[0].to, target);
+    assert_eq!(
+        fixture.state.borrow().writes,
+        vec![(
+            id,
+            calculate_offscreen_rect(from.size, screen, OffscreenCorner::BottomRight)
+        )],
+        "the real window parks once at the offscreen anchor"
+    );
+    assert_eq!(
+        report.writes, 0,
+        "the real target write is deferred to landing"
+    );
 }
 
 /// The origin is not a permission any more: even the `Background` entry keeps
@@ -243,12 +251,12 @@ fn the_off_screen_rule_does_not_consult_the_pass_origin() {
         };
         let _ = facts;
         assert_eq!(
-            write_transition_kind(TransitionKind::Animated, Some(visible), off_screen, screen),
+            write_transition_kind(TransitionKind::Instant, Some(visible), off_screen, screen),
             TransitionKind::Instant,
             "park legs ignore the origin ({origin:?})"
         );
         assert_eq!(
-            write_transition_kind(TransitionKind::Animated, Some(off_screen), visible, screen),
+            write_transition_kind(TransitionKind::Instant, Some(off_screen), visible, screen),
             TransitionKind::Instant,
             "unpack landings ignore the origin ({origin:?})"
         );

@@ -105,15 +105,14 @@ pub enum AnimationRoute {
 /// `limits` is the window's own size-limit fact — the accommodation
 /// predicate consults nothing else, not even who occupies the target.
 pub fn animation_route(
-    start: AnimationStart,
+    _start: AnimationStart,
     target: Rect,
     limits: WindowLimits,
 ) -> AnimationRoute {
     let accommodated = crate::layout::accommodates(limits, target);
-    match (start, accommodated) {
-        (AnimationStart::RealWindow, true) => AnimationRoute::DirectWrite,
-        (AnimationStart::RealWindow, false) => AnimationRoute::ParkPath,
-        (AnimationStart::StandInFlight, false) => AnimationRoute::StandInFlight,
-        (AnimationStart::StandInFlight, true) => AnimationRoute::StandInFlightWithLanding,
+    if accommodated {
+        AnimationRoute::StandInFlightWithLanding
+    } else {
+        AnimationRoute::StandInFlight
     }
 }

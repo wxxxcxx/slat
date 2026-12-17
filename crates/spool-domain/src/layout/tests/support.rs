@@ -4,9 +4,8 @@ use crate::{
     ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
     InstantPresentation, LayoutConfig, LayoutPadding, LiveWindow, LogicalWindowId, PassFacts,
     PassOrigin, Point, ProcessId, Reach, ReadError, Rect, SnapshotTarget, StandIn, StandInContent,
-    StandInPresenter, TransitionKind, Window, WindowFilterOptions, WindowId, WindowLayer,
-    WindowLimits, WindowReading, WindowWriteError, WindowWriting, WriteAxes, WriteIntent,
-    WriteKind,
+    StandInPresenter, Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+    WindowReading, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -23,9 +22,6 @@ pub(super) struct DesktopState {
     /// than only the frames it landed on.
     pub(super) intents: Vec<(LogicalWindowId, WriteIntent)>,
     pub(super) animated_writes: Vec<(LogicalWindowId, Rect)>,
-    /// The axes each animated write asked for, in order, so a test can
-    /// tell a position-only leg from a size-only or whole-frame one.
-    pub(super) animated_write_axes: Vec<WriteAxes>,
     /// Writes that went through the bounded off-Space locator, so a test
     /// can tell a background-Space landing from the ordinary one.
     pub(super) off_space_writes: Vec<(LogicalWindowId, Rect)>,
@@ -140,15 +136,6 @@ impl WindowWriting for FakeWriter {
                 if state.reject_writes || state.rejected_window == Some(window_id) {
                     return Err(WindowWriteError::Platform("synthetic refusal".into()));
                 }
-            }
-            WriteKind::Place {
-                transition: TransitionKind::Animated,
-                ..
-            } => {
-                state.animated_writes.push((window_id, intent.frame));
-                state.animated_write_axes.push(intent.axes());
-                state.writes.push((window_id, intent.frame));
-                state.events.push(format!("animated-write:{}", window_id.0));
             }
             WriteKind::Place { .. } | WriteKind::Park { .. } | WriteKind::Unpark { .. } => {
                 state.writes.push((window_id, intent.frame));

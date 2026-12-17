@@ -2,19 +2,18 @@
 //! that applies it through the settled prepare/write/finish path.
 
 use super::super::containment::WindowTileState;
-use super::super::effect::{
-    LayoutEffect, WriteNote, apply_effect, apply_effect_from_park, write_effect,
-};
+use super::super::effect::{LayoutEffect, WriteNote, apply_effect, apply_effect_from_park};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
     StandInCoverFlight,
 };
-use super::super::transitions::{FrameTransition, TransitionKind};
+use super::super::transitions::FrameTransition;
 use super::maximize_transition;
 use crate::{
     DiagnosticsReporting, FrameAnimationSpec, LayoutConfig, LogicalWindowId, Rect, SnapshotTarget,
-    StandInContent, StandInPresenter, WindowWriting,
+    StandInContent, StandInMode, StandInPresenter, WindowWriting, WriteIntent,
+    ids::legacy_logical_to_surface,
 };
 
 /// One window's restored presentation for a Maximize exit.
@@ -93,6 +92,7 @@ pub fn apply_maximize_exit_placements(
             // the way `prepare_effect` does: presenting at the destination
             // first would teleport the cover before its flight starts.
             if let Some(face) = flight.present_at {
+                standins.set_mode(window_id, StandInMode::Transition);
                 standins.present(window_id, face, StandInContent::Snapshot(None));
             }
             // The cover needs one capture of the real window's current content
@@ -101,16 +101,22 @@ pub fn apply_maximize_exit_placements(
             if let Some(snapshot) = flight.capture {
                 standins.register_snapshot(window_id, snapshot);
             }
-            if matches!(effect, LayoutEffect::SnapshotProxy { .. }) {
+            if flight.present_at.is_some() {
+                let park_at = match effect {
+                    LayoutEffect::SnapshotProxy { offscreen_rect, .. } => offscreen_rect,
+                    LayoutEffect::PlaceRealWindow(_) | LayoutEffect::ParkedRealWindow { .. } => {
+                        super::super::containment::calculate_offscreen_rect(
+                            flight.from.size,
+                            screen_bounds,
+                            config.offscreen_corner,
+                        )
+                    }
+                };
                 report.writes += 1;
                 report.written_windows.push(window_id);
-                if let Err(error) = write_effect(
-                    window_id,
-                    effect,
-                    WriteNote::whole_frame(None, TransitionKind::Instant),
-                    writer,
-                    diagnostics,
-                    &mut report,
+                if let Err(error) = writer.write(
+                    legacy_logical_to_surface(window_id),
+                    WriteIntent::park(park_at),
                 ) {
                     report.window_results.push(LayoutWindowReport {
                         window_id,
@@ -240,8 +246,6 @@ fn exit_cover_flight(
     screen_bounds: Rect,
     standins: &dyn StandInPresenter,
 ) -> Option<ExitCoverFlight> {
-    // The same grant `maximize_transition` reads: "animation off" leaves the
-    // historical instant constellation, cover included.
     if !(config.window_frame_animation && FrameAnimationSpec::from_layout_config(config).is_some())
     {
         return None;
@@ -249,38 +253,28 @@ fn exit_cover_flight(
     let visible = |frame: Option<Rect>| {
         frame.filter(|frame| crate::frame_is_visible(*frame, &[screen_bounds]))
     };
-    // The platform's cover window is the truth about its current face.
     let cover_face = visible(standins.stand_in_window_frame(target));
     let real_face = visible(origin_frame);
     let remembered_proxy = match last_applied {
         Some(LayoutEffect::SnapshotProxy { proxy_rect, .. }) => Some(proxy_rect),
         _ => None,
     };
-    // The cover's current face: the platform's own window, else the rect
-    // Layout Memory still records for it — and only while the real window is
-    // behind it. A visible real window is the face the user sees (rule 1).
     let cover = cover_face.or_else(|| visible(remembered_proxy).filter(|_| real_face.is_none()));
-    let capture = exit_snapshot_target(effect, cover_face);
+    let capture = exit_snapshot_target(effect, cover.or(real_face));
     match effect {
         LayoutEffect::PlaceRealWindow(to) => {
-            // Rule 1: a real window the target can hold flies itself, so this
-            // pass keeps the ordinary transition. Only a cover already on
-            // screen (or one Layout Memory still records) takes the motion
-            // instead (rule 2's first clause).
             visible(Some(to))?;
+            let present_at = cover.is_none().then_some(real_face).flatten();
+            let from = cover.or(real_face)?;
             Some(ExitCoverFlight {
-                present_at: None,
+                present_at,
                 capture,
-                from: cover?,
+                from,
                 to,
                 lands_real_window: true,
             })
         }
         LayoutEffect::SnapshotProxy { proxy_rect, .. } => {
-            // Rule 2: the target cannot hold the window, so the cover is the
-            // only visible surface. Substitute it over the real window when
-            // one is on screen, fly it to the proxy rect and leave it there:
-            // no identity switch on a frame the window cannot occupy.
             visible(Some(proxy_rect))?;
             let face = cover.or(real_face)?;
             Some(ExitCoverFlight {

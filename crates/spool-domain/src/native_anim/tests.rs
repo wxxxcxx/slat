@@ -172,17 +172,24 @@ fn hover_flight_completes_without_a_landing_request() {
 
     assert_eq!(
         native.notify_animation_completed(LogicalWindowId(6)),
-        CompletionDisposition::Hold
+        CompletionDisposition::Resident
     );
     assert!(native.advance().is_none());
-    // The next pass re-routes from live facts; the same target holds.
+    // The resident cover retired on completion; a later pass seeing the same
+    // target starts a fresh flight record through the same accommodation route.
     let decision = native.decide(
         LogicalWindowId(6),
         Some(from),
         to,
         AnimationRoute::StandInFlight,
     );
-    assert_eq!(decision, PresentationDecision::Hold);
+    assert_eq!(
+        decision,
+        PresentationDecision::Begin {
+            from,
+            running: false
+        }
+    );
 }
 
 #[test]
@@ -300,32 +307,41 @@ fn completed_hover_lands_when_the_target_fits_again() {
     let from = rect(0.0, 0.0, 100.0, 100.0);
     let to = rect(200.0, 0.0, 100.0, 100.0);
     let mut native = NativeAnim::default();
-    // A stand-in-start flight whose target does not fit ends hover-only:
-    // the stand-in carries the window at the target, no identity switch.
+    // A stand-in-start flight whose target does not fit ends resident: the
+    // stand-in carries the window at the target, no identity switch.
     native.decide(LogicalWindowId(13), None, to, AnimationRoute::StandInFlight);
     native.began(&[begin(LogicalWindowId(13), from, to)]);
     let _ = native.pending_stand_in_flights();
     assert_eq!(
         native.notify_animation_completed(LogicalWindowId(13)),
-        CompletionDisposition::Hold
+        CompletionDisposition::Resident
     );
-
-    // While the container stays blocked, the completed flight holds.
-    let decision = native.decide(LogicalWindowId(13), None, to, AnimationRoute::StandInFlight);
-    assert!(matches!(decision, PresentationDecision::Hold));
     assert!(native.advance().is_none());
 
-    // The blocking window moves away: the fresh route flips to
-    // StandInFlightWithLanding and the completed hover upgrades to a
-    // landing — no AppKit work, the stand-in already sits at the target.
+    // The blocking window moves away: a fresh pass with a fitting route starts
+    // a landing flight from the resident cover toward the same target.
     let decision = native.decide(
         LogicalWindowId(13),
-        None,
+        Some(to),
         to,
         AnimationRoute::StandInFlightWithLanding,
     );
-    assert!(matches!(decision, PresentationDecision::Hold));
-    let tick = native.advance().expect("the upgrade queued the landing");
+    assert_eq!(
+        decision,
+        PresentationDecision::Begin {
+            from: to,
+            running: false
+        }
+    );
+    native.began(&[begin(LogicalWindowId(13), to, to)]);
+    let _ = native.pending_stand_in_flights();
+    assert_eq!(
+        native.notify_animation_completed(LogicalWindowId(13)),
+        CompletionDisposition::Land
+    );
+    let tick = native
+        .advance()
+        .expect("the fitting flight queues a landing");
     assert_eq!(tick.window_id, LogicalWindowId(13));
     assert_eq!(tick.rect, to);
     assert!(tick.finished);

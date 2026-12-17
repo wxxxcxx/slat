@@ -798,30 +798,37 @@ fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
         &mut fixture.standins,
         &mut memory,
     );
-
-    assert!(
-        report.standin_cover_flights.is_empty(),
-        "a visible real window needs no cover to carry the motion"
+    assert_eq!(
+        report.standin_cover_flights.len(),
+        1,
+        "a visible real target flies a Transition cover after Item #196 ticket 03"
     );
+    assert_eq!(report.standin_cover_flights[0].from, maximized);
+    assert_eq!(report.standin_cover_flights[0].to, target_return);
+    assert!(report.standin_cover_flights[0].lands_real_window);
     let result = report.window_results.first().expect("the target reported");
-    assert_eq!(result.transition.kind, TransitionKind::Animated);
     assert_eq!(result.transition.from, Some(maximized));
     assert_eq!(result.transition.to, target_return);
+    let events = fixture.state.borrow().events.clone();
     assert!(
-        fixture
-            .state
-            .borrow()
-            .events
+        events
             .iter()
-            .any(|event| event == &format!("animated-write:{}", id.0)),
-        "the real window flies itself"
+            .any(|event| event == &format!("standin:present:{}", id.0)),
+        "the Transition cover presents at the live face: {events:?}"
     );
     assert!(
-        fixture.standins.presentations.borrow().is_empty(),
-        "nothing presents a cover over the flying real window"
+        events
+            .iter()
+            .any(|event| event == &format!("write:{}", id.0)),
+        "the real window parks behind its cover: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| !event.starts_with("animated-write:")),
+        "no real-window per-frame animation exists: {events:?}"
     );
 }
-
 /// Item #167 (exit) rule 2's second clause: when the restored frame cannot
 /// hold the window, the cover substitutes the real window first, then flies to
 /// the proxy rect and stays there. The real window parks behind it instantly.

@@ -110,21 +110,29 @@ fn the_animated_write_effect_sends_a_whole_frame_intent() {
     crate::layout::effect::write_effect(
         id,
         LayoutEffect::PlaceRealWindow(target),
-        crate::layout::effect::WriteNote::whole_frame(None, TransitionKind::Animated),
+        crate::layout::effect::WriteNote::whole_frame(None, TransitionKind::Instant),
         writer,
         &crate::layout::tests::support::RecordingDiagnostics::default(),
         &mut Default::default(),
     )
     .expect("the fake writer accepts the animated write");
     assert_eq!(
-        state.borrow().animated_write_axes,
-        vec![WriteAxes::Full],
-        "the animated request is a whole-frame intent"
+        state
+            .borrow()
+            .intents
+            .last()
+            .map(|(_, intent)| intent.axes()),
+        Some(WriteAxes::Full),
+        "the placement is a whole-frame intent"
     );
     assert_eq!(
-        state.borrow().animated_writes.len(),
-        1,
-        "the animated write is recorded as one request"
+        state.borrow().writes,
+        vec![(id, target)],
+        "the real write is one ordinary placement"
+    );
+    assert!(
+        state.borrow().animated_writes.is_empty(),
+        "no AX animation track exists"
     );
 }
 

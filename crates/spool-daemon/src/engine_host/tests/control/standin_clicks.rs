@@ -7,6 +7,7 @@ use spool_domain::LogicalWindowId;
 fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
     let standins = TestStandIns {
         stand_in: Some((LogicalWindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
+        ..Default::default()
     };
     let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
     host.start();

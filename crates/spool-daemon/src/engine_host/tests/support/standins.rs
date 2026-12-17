@@ -1,10 +1,20 @@
 use super::*;
-use spool_domain::LogicalWindowId;
+use spool_domain::{LogicalWindowId, StandInMode};
 
 impl StandInPresenter for TestStandIns {
-    fn present(&mut self, _stand_in: StandIn, _rect: DomainRect, _content: StandInContent) {}
-    fn dismiss(&mut self, _stand_in: StandIn) {}
-    fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
+    fn present(&mut self, stand_in: StandIn, rect: DomainRect, _content: StandInContent) {
+        self.presented.borrow_mut().insert(stand_in, rect);
+    }
+    fn dismiss(&mut self, stand_in: StandIn) {
+        self.presented.borrow_mut().remove(&stand_in);
+    }
+    fn register_snapshot(&mut self, stand_in: StandIn, _target: SnapshotTarget) {
+        if !self.presented.borrow().contains_key(&stand_in) {
+            self.presented
+                .borrow_mut()
+                .insert(stand_in, DomainRect::new(0.0, 0.0, 100.0, 100.0));
+        }
+    }
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
 }
 
@@ -13,11 +23,24 @@ impl EngineStandIns for TestStandIns {
     fn stop(&mut self) {}
     fn drain_events(&mut self) {}
     fn dismiss_all(&mut self) {}
-    fn retain_presented(&mut self, _keep: &BTreeSet<LogicalWindowId>) {}
+    fn retain_presented(&mut self, keep: &BTreeSet<LogicalWindowId>) {
+        self.presented
+            .borrow_mut()
+            .retain(|id, _| keep.contains(id));
+    }
+    fn stand_in_rect(&self, window_id: LogicalWindowId) -> Option<DomainRect> {
+        self.presented.borrow().get(&window_id).copied()
+    }
     fn stand_in_at(&self, point: Point) -> Option<LogicalWindowId> {
         self.stand_in
             .filter(|(_, rect)| rect.contains(point))
             .map(|(window_id, _)| window_id)
+            .or_else(|| {
+                self.presented
+                    .borrow()
+                    .iter()
+                    .find_map(|(window_id, rect)| rect.contains(point).then_some(*window_id))
+            })
     }
 }
 
@@ -38,6 +61,8 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) visible_windows: Rc<RefCell<Vec<BTreeSet<LogicalWindowId>>>>,
     pub(crate) rects: Rc<RefCell<BTreeMap<LogicalWindowId, DomainRect>>>,
     pub(crate) control_visibility: Rc<RefCell<Vec<(LogicalWindowId, bool)>>>,
+    /// Every `set_mode` call in order: `(logical, mode)`.
+    pub(crate) modes: Rc<RefCell<Vec<(LogicalWindowId, StandInMode)>>>,
     pub(crate) control_presentations:
         Rc<RefCell<Vec<(LogicalWindowId, StandInControlsPresentation)>>>,
     /// Every `set_transition_resize_parking_suppressed` call, in order: the
@@ -135,6 +160,10 @@ impl StandInPresenter for RecordingEngineStandIns {
 
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
         self.stand_in_timelines.borrow_mut().remove(&stand_in);
+    }
+
+    fn set_mode(&mut self, stand_in: StandIn, mode: StandInMode) {
+        self.modes.borrow_mut().push((stand_in, mode));
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {

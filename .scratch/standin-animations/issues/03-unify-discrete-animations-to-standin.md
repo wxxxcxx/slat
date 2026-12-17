@@ -1,6 +1,6 @@
 # Ticket 03: 删除真实窗口逐帧 AX 动画，全部离散动作收口到替身单轨
 
-- Status: blocked
+- Status: ready-for-human
 - Blocked by: 02-standin-transition-mode-and-blank-fallback
 - Requires: none
 - Evidence: none
@@ -42,3 +42,4 @@
 - [ ] 上述 5 类离散动作全部走替身单轨，且全链路仅 `Park` / `Unpark` 触发 EUI 抑制。
 - [ ] 新增/更新的确定性单测完整覆盖上述场景并通过。
 - [ ] `cargo fmt --check`、`cargo test --workspace`、`./scripts/check`、`./scripts/check-workspace`、`./scripts/check-file-policy` 全绿。
+- [ ] 真机验证（`RM-WRITE-001`、`RM-CAPTURE-001`、`RM-VISUAL-002`、`RM-VISUAL-007`）：待人工验收。

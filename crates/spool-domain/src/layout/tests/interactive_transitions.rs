@@ -283,7 +283,14 @@ fn a_refused_interactive_park_reports_and_defers_to_reconcile() {
         &BTreeSet::new(),
     );
 
-    assert!(begins.is_empty(), "a refused park starts no timeline");
+    assert!(
+        begins.iter().all(|begin| begin.window_id != ids[0]),
+        "a refused park starts no timeline for that window"
+    );
+    assert!(
+        !begins.is_empty(),
+        "the healthy window still begins its flight"
+    );
     let messages: Vec<_> = fixture
         .diagnostics
         .events

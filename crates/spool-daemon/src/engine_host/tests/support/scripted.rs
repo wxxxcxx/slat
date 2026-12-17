@@ -182,11 +182,8 @@ pub(crate) fn seed_stand_in_flight_at(
         screen_bounds: display,
         offscreen_corner: corner,
     };
-    let limits = WindowLimits {
-        min_width: Some(to.size.width + 1.0),
-        min_height: Some(to.size.height + 1.0),
-        ..WindowLimits::unconstrained()
-    };
+    // The target fits, so the unified route takes the landing intent.
+    let limits = WindowLimits::unconstrained();
     let decision = host.presentation.decide(
         legacy_surface_to_logical(window_id),
         LayoutEffect::PlaceRealWindow(to),

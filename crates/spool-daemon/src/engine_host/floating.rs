@@ -234,39 +234,12 @@ where
     ) -> Result<(), WindowWriteError> {
         // A Floating write supersedes any frame timeline an earlier layout
         // write started for this window: the gesture owns its frame from here.
-        self.forget_frame_animation(window_id);
+        self.forget_stand_in_animation_for_surface(window_id);
         self.floating_geometry_settling = true;
         self.scheduler.set_gate(ReconcileGate::Settling, false);
-        // Floating Move has no stand-in, so it is the one path that still
-        // consults `windowFrameAnimation`. The bounded settle readback below
-        // observes the frame the application actually applied.
-        //
-        // A Floating Move has no stand-in, so it is the one direct-write
-        // path that is not a layout pass. It keeps its single whole-frame
-        // animation-intent write (and its synchronous observed-frame contract
-        // for clamp reporting); the engine-driven per-frame timeline covers
-        // the layout passes (ticket 02). A both-axes Floating write therefore
-        // sends the whole-frame `size → position → size` protocol, never a
-        // narrowed per-frame axis write.
-        let result = if self.window_frame_animation {
-            self.writer.write(
-                window_id,
-                WriteIntent {
-                    frame: requested,
-                    kind: WriteKind::Place {
-                        transition: TransitionKind::Animated,
-                        reach: Reach::Visible,
-                        clamping: false,
-                        pid: None,
-                        interactive: false,
-                        axes: spool_domain::WriteAxes::Full,
-                    },
-                },
-            )
-        } else {
-            self.writer
-                .write(window_id, WriteIntent::place(requested, false))
-        };
+        let result = self
+            .writer
+            .write(window_id, WriteIntent::place(requested, false));
         self.scheduler.set_gate(ReconcileGate::Settling, true);
         self.floating_geometry_settling = false;
         result

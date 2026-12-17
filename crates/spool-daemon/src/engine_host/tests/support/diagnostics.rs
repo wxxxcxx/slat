@@ -30,4 +30,5 @@ impl DiagnosticsReporting for TestDiagnostics {
 #[derive(Default)]
 pub(crate) struct TestStandIns {
     pub(crate) stand_in: Option<(LogicalWindowId, Rect)>,
+    pub(crate) presented: Rc<RefCell<BTreeMap<LogicalWindowId, Rect>>>,
 }

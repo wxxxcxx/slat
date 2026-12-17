@@ -166,6 +166,7 @@ impl KnownSpaces {
                 previous_target: handoff.previous_target,
                 previous_return_frame: handoff.previous_return_frame,
                 target: state.target,
+                target_return_frame: handoff.target_return_frame,
                 screen_bounds: handoff.screen_bounds,
                 config: &config,
                 writer,

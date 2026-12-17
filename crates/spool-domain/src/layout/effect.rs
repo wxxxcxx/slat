@@ -4,7 +4,7 @@ use super::report::LayoutPassReport;
 use super::{FrameTransition, TransitionKind};
 use crate::{
     DiagnosticsReporting, LogicalWindowId, Rect, Size, SnapshotTarget, StandInContent,
-    StandInPresenter, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    StandInPresenter, WindowWriteError, WindowWriting, WriteAxes, WriteIntent,
     ids::legacy_logical_to_surface,
 };
 
@@ -183,7 +183,7 @@ pub fn classify_settle_write_axes(expected: Rect, observed: Rect) -> Option<Writ
 #[derive(Debug, Clone, Copy)]
 pub(super) struct WriteNote<'a> {
     pub(super) title: Option<&'a str>,
-    pub(super) kind: TransitionKind,
+    pub(super) _kind: TransitionKind,
     /// The axes an `Instant` write sends. Only a tween settle check narrows
     /// it (ADR-0044 Amendment 6); every other constructor leaves the default
     /// [`WriteAxes::Full`].
@@ -194,7 +194,7 @@ impl<'a> WriteNote<'a> {
     pub(super) fn whole_frame(title: Option<&'a str>, kind: TransitionKind) -> Self {
         Self {
             title,
-            kind,
+            _kind: kind,
             axes: WriteAxes::Full,
         }
     }
@@ -252,55 +252,24 @@ fn write_effect_with(
                 );
             }),
         LayoutEffect::PlaceRealWindow(frame) => {
-            // A tiled or Maximize write carries the transition its policy
-            // selected (ADR-0044 §5, ADR-0046 §1); every park and proxy below
-            // still writes an instant park. The Animated branch is the request
-            // seam: the daemon's writer stack hands the window to the engine's
-            // frame timeline instead of writing a target.
-            let result = match intent.kind {
-                TransitionKind::Instant => {
-                    // A whole-frame write, narrowed only by a tween settle
-                    // check (ADR-0044 Amendment 6).
-                    writer.write(
-                        legacy_logical_to_surface(window_id),
-                        WriteIntent::place(frame, false).with_axes(intent.axes),
-                    )
-                }
-                TransitionKind::Animated => {
-                    // ADR-0046 §1: an animated layout write is a *request* for
-                    // the engine's frame timeline, not a target write. It
-                    // carries the whole frame; the daemon's writer stack hands
-                    // the window to the animator, which decides each frame's
-                    // axes itself. Landing the target here would snap the
-                    // window past every interpolated frame.
-                    writer.write(
-                        legacy_logical_to_surface(window_id),
-                        WriteIntent {
-                            frame,
-                            kind: WriteKind::Place {
-                                transition: TransitionKind::Animated,
-                                reach: crate::Reach::Visible,
-                                clamping: false,
-                                pid: None,
-                                // The interactive pass's writer stack rewrites
-                                // this flag at its assembly point.
-                                interactive: false,
-                                axes: WriteAxes::Full,
-                            },
-                        },
-                    )
-                }
-            };
-            result.inspect_err(|error| {
-                report_error(
-                    diagnostics,
-                    "window write refused",
-                    window_id,
-                    error.to_string(),
-                    intent.title,
-                    report,
-                );
-            })
+            // A whole-frame write, narrowed only by a tween settle check
+            // (ADR-0044 Amendment 6). Real-window writes are always instant:
+            // visible motion is carried by stand-in frame animation.
+            writer
+                .write(
+                    legacy_logical_to_surface(window_id),
+                    WriteIntent::place(frame, false).with_axes(intent.axes),
+                )
+                .inspect_err(|error| {
+                    report_error(
+                        diagnostics,
+                        "window write refused",
+                        window_id,
+                        error.to_string(),
+                        intent.title,
+                        report,
+                    );
+                })
         }
         LayoutEffect::SnapshotProxy { offscreen_rect, .. }
         | LayoutEffect::ParkedRealWindow { offscreen_rect } => writer

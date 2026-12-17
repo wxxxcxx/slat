@@ -6,10 +6,6 @@ pub enum FlightIntent {
     /// Land the real window at the endpoint when the flight completes: the
     /// target container accommodated the window when the flight started.
     Land,
-    /// The flight only moves the stand-in (retarget, or the container could
-    /// not accommodate the window): the next layout pass re-routes from live
-    /// facts.
-    Hover,
     /// A resident Snapshot Proxy's cover-only flight (ADR-0044 §3, 2026-12-04
     /// Amendment): the visible endpoint is the new proxy rect, while the real
     /// window stays at its offscreen park — there is no identity switch to

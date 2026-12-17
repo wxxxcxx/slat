@@ -152,20 +152,20 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
         EngineCommandResult::Inserted { outcome: Ok(_) }
     ));
 
-    // Begin: one direct write per changed window with animation intent; no
-    // park, no cover, no flight (ADR-0044 §1, 2026-12-03 Amendment).
+    // Every changed window parks behind a Transition cover and flies a
+    // stand-in flight (Item #196 ticket 03).
     let writes = writer.writes().borrow().clone();
     assert!(
-        !host.frame_animator.is_empty(),
-        "the insert starts frame timelines: {writes:?}"
+        !host.presentation.is_idle(),
+        "the insert starts stand-in flights: {writes:?}"
     );
     assert!(
-        standins.presentations.borrow().is_empty(),
-        "no stand-in covers a fitting insert"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the insert parks changed windows behind Transition covers"
     );
     assert!(
-        host.presentation.is_idle(),
-        "the direct-write path needs no presentation state"
+        !standins.presentations.borrow().is_empty(),
+        "Transition covers present for the insert"
     );
 
     // The real windows already sit at the post-insert layout targets.
@@ -267,12 +267,12 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
         "the ratio change starts frame timelines"
     );
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "nothing parks on a fitting ratio change: {writes:?}"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the ratio change parks behind Transition covers: {writes:?}"
     );
     assert!(
-        standins.presented_windows().is_empty(),
-        "no stand-in covers a fitting ratio change"
+        !standins.presented_windows().is_empty(),
+        "Transition covers present for the ratio change"
     );
     settle_frame_animations(&mut host);
     let landed = writer.writes().borrow().clone();
@@ -372,12 +372,12 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     let writes = writer.writes().borrow().clone();
     assert!(
         standins.presented_windows().is_empty(),
-        "no cover on a fitting reset: {:?}",
+        "the background reset writes instantly without covers: {:?}",
         standins.presented_windows()
     );
     assert!(
         host.presentation.is_idle(),
-        "the direct-write path starts no flight"
+        "the background reset starts no stand-in flight"
     );
     let direct: BTreeSet<_> = writes
         .iter()
@@ -566,33 +566,15 @@ fn a_refused_restore_keeps_the_preexisting_proxy_cover() {
     );
 }
 
-/// The `windowFrameAnimation` key is redefined, not deprecated (ticket 08):
-/// Floating Move has no stand-in, so it is the one path that still asks the
-/// application to animate.
+/// The `windowFrameAnimation` switch no longer creates an AX animated write:
+/// Floating Move has no stand-in, so its write is always instant and only the
+/// discrete layout actions use the stand-in track.
 #[test]
 fn a_floating_move_keeps_the_application_animation_switch() {
     let (mut host, world, _, id) = host_with_dialog();
     world.borrow_mut().events.borrow_mut().clear();
-
-    host.window_frame_animation = true;
     assert_eq!(
         host.move_floating(FocusDirection::Right),
-        Some(GeometryOutcome::Applied)
-    );
-    assert!(
-        world
-            .borrow()
-            .events
-            .borrow()
-            .iter()
-            .any(|event| event == &format!("animated-write:{id}", id = id.0)),
-        "Floating Move uses the application's animation when the switch is on"
-    );
-
-    host.window_frame_animation = false;
-    world.borrow_mut().events.borrow_mut().clear();
-    assert_eq!(
-        host.move_floating(FocusDirection::Left),
         Some(GeometryOutcome::Applied)
     );
     let events = world.borrow().events.borrow().clone();
@@ -600,13 +582,189 @@ fn a_floating_move_keeps_the_application_animation_switch() {
         events
             .iter()
             .any(|event| event == &format!("write:{}", id.0)),
-        "the switch off makes the Floating Move an instant write"
+        "Floating Move is an instant write: {events:?}"
     );
     assert!(
         !events
             .iter()
             .any(|event| event.starts_with("animated-write:")),
-        "no animated write with the switch off"
+        "no real-window AX animation exists"
+    );
+}
+
+/// Ticket 03 acceptance: a keyboard swap routes both real windows through the
+/// single stand-in track — Transition cover + Park once, stand-in frames, then
+/// one Unpark at the endpoint and a hide-only dismiss.
+#[test]
+fn ticket_03_swap_parks_flys_transition_standins_and_unparks_once() {
+    use spool_domain::StandInMode;
+    let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    settle_frame_animations(&mut host);
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+    standins.modes.borrow_mut().clear();
+    standins.events.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let begin_writes = writer.writes().borrow().clone();
+    assert_eq!(
+        begin_writes.len(),
+        2,
+        "one Park per swapped real window: {begin_writes:?}"
+    );
+    assert!(
+        begin_writes.iter().all(|write| write.kind.is_park()),
+        "the begin writes only Park, never a real Place: {begin_writes:?}"
+    );
+    for window in [1u32, 2] {
+        let logical = LogicalWindowId(u64::from(window));
+        assert!(
+            standins
+                .modes
+                .borrow()
+                .iter()
+                .any(|(id, mode)| *id == logical && *mode == StandInMode::Transition),
+            "the cover starts in Transition style for window {window}"
+        );
+        assert!(
+            standins
+                .presentations
+                .borrow()
+                .iter()
+                .any(|(id, _, content)| *id == logical
+                    && matches!(content, StandInContent::Snapshot(None))),
+            "the Transition cover presents over the live window"
+        );
+        assert!(
+            host.stand_in_frame_animation(logical).is_some(),
+            "the stand-in frame timeline drives window {window}"
+        );
+    }
+
+    writer.writes().borrow_mut().clear();
+    standins.events.borrow_mut().clear();
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.spaces)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.spaces).spine_tree();
+    let mut targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            targets.insert(window, frame);
+        }
+    }
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    assert_eq!(landed.len(), 2, "one Unpark per window: {landed:?}");
+    assert!(
+        landed.iter().all(|write| write.kind.is_unpark()),
+        "landing writes only Unpark: {landed:?}"
+    );
+    for (window_id, target) in &targets {
+        let window = legacy_logical_to_surface(*window_id);
+        let write = landed
+            .iter()
+            .find(|write| write.window_id == window)
+            .expect("each window lands once");
+        assert_eq!(write.frame, Some(*target));
+        let live = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == window)
+            .unwrap()
+            .frame
+            .unwrap();
+        assert_eq!(live, *target);
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "covers hide after Unpark"
+    );
+    assert!(
+        standins
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("retire:")),
+        "landing hides only, never retires: {:?}",
+        standins.events.borrow()
+    );
+}
+
+/// Ticket 03 acceptance: a capture failure (Blank) does not fall back to a
+/// real-window write; the stand-in finishes its animation and the real window
+/// still lands through Unpark.
+#[test]
+fn ticket_03_capture_failure_blank_still_animates_and_unparks() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let mut standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    settle_frame_animations(&mut host);
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let logical = LogicalWindowId(1);
+    let rect = *standins
+        .rects
+        .borrow()
+        .get(&logical)
+        .expect("the cover was presented");
+    // Capture failure clears the picture layer to Blank; the flight keeps going.
+    standins.present(logical, rect, StandInContent::Blank);
+    assert_eq!(
+        standins.standin_content(logical),
+        Some(StandInContent::Blank)
+    );
+    assert!(host.stand_in_frame_animation(logical).is_some());
+
+    writer.writes().borrow_mut().clear();
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    assert!(
+        landed
+            .iter()
+            .any(|write| write.window_id == WindowId(1) && write.kind.is_unpark()),
+        "the blank-cover episode still lands the real window through Unpark: {landed:?}"
+    );
+    assert!(
+        !standins.presented_windows().contains(&logical),
+        "the cover hides after the Unpark landing"
     );
 }
 

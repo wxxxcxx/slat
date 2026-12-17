@@ -128,6 +128,7 @@ fn a_press_on_an_unmanaged_or_own_window_never_closes_the_gate() {
 fn a_stand_in_under_the_pointer_never_arms_a_native_press() {
     let stand_ins = TestStandIns {
         stand_in: Some((LogicalWindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
+        ..Default::default()
     };
     let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(stand_ins));
     world.borrow_mut().displays = vec![DisplayInfo {

@@ -1,22 +1,11 @@
 use crate::{InstantPresentation, LayoutPresentation, LogicalWindowId, Rect};
 use std::time::Duration;
 
-/// The transition strategy selected for one window frame change.
-///
-/// Both kinds suppress the target application's own frame animation — the
-/// enhanced-UI guard — because the engine writes every frame itself; the
-/// difference is the scope, not the guard: `Instant` writes one frame and
-/// restores inside that one write, while `Animated` holds the suppression open
-/// for the whole timeline (ADR-0046 §5, Item #166). Tiled settled writes select
-/// it through
-/// `NativeAnim` when the configuration allows animation and the whole leg stays
-/// on one display, and a Maximize entry/exit selects it through the same three
-/// conditions for its target (ADR-0044 §5). A park, a restore, a proxy, or any
-/// off-screen leg is always `Instant` (ADR-0041 decision 5).
+/// Every real-window layout write is an instant placement; visible motion is
+/// carried by stand-in frame animation instead (Item #196 ticket 03).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransitionKind {
     Instant,
-    Animated,
 }
 
 /// The bounded reconciliation exemption window around an animation-intent
@@ -68,19 +57,12 @@ impl FrameTransition {
 /// landings and the transient Maximize passes all run their transition through
 /// this function, so the rule lives in one place instead of once per call site.
 pub fn write_transition_kind(
-    intended: TransitionKind,
-    from: Option<Rect>,
-    to: Rect,
-    screen_bounds: Rect,
+    _intended: TransitionKind,
+    _from: Option<Rect>,
+    _to: Rect,
+    _screen_bounds: Rect,
 ) -> TransitionKind {
-    if intended == TransitionKind::Instant {
-        return TransitionKind::Instant;
-    }
-    let visible = |frame: Rect| crate::frame_is_visible(frame, &[screen_bounds]);
-    if !visible(to) || !from.is_some_and(visible) {
-        return TransitionKind::Instant;
-    }
-    TransitionKind::Animated
+    TransitionKind::Instant
 }
 
 /// One running layout animation an external fact interrupted (ticket 06).

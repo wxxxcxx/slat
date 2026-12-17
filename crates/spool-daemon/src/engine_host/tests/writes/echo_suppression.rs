@@ -151,7 +151,7 @@ fn a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port() {
     // Both windows start on-screen inside the display. Ticket 08 retired the
     // application's own animation for the tiled path, so even with
     // `windowFrameAnimation` on (the host default) the settled write is instant.
-    assert!(host.window_frame_animation);
+    assert!(host.spaces.config().window_frame_animation);
     let display = host.target_display().expect("a target display");
     let screen = display.visible_frame;
     for id in [WindowId(1), WindowId(2)] {
@@ -216,7 +216,7 @@ fn every_tiled_entry_writes_through_the_instant_port() {
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
-    assert!(host.window_frame_animation);
+    assert!(host.spaces.config().window_frame_animation);
     let display = host.target_display().expect("a target display");
     let screen = display.visible_frame;
     for id in [WindowId(1), WindowId(2)] {
@@ -301,7 +301,7 @@ fn every_tiled_entry_writes_through_the_instant_port() {
 fn a_tiled_write_arms_only_the_instant_echo_burst() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    assert!(host.window_frame_animation);
+    assert!(host.spaces.config().window_frame_animation);
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let display = host.target_display().expect("a target display");

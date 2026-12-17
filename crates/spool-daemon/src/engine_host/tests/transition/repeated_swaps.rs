@@ -187,3 +187,88 @@ fn same_key_mid_flight_chains_zero_steps_from_the_in_flight_target() {
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
 }
+
+/// Ticket 03 acceptance: a second swap mid-flight keeps the real windows in
+/// their park spot (no intermediate Unpark/Park), retargets the stand-ins from
+/// their current half-way frame, and lands each real window exactly once.
+#[test]
+fn ticket_03_mid_flight_swap_keeps_real_windows_parked_until_final_landing() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    settle_frame_animations(&mut host);
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let parked = writer.writes().borrow().clone();
+    assert_eq!(parked.len(), 2);
+    assert!(parked.iter().all(|write| write.kind.is_park()));
+
+    // Second swap before any frame lands: the real windows must stay parked.
+    writer.writes().borrow_mut().clear();
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Left)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert!(
+        writer.writes().borrow().is_empty(),
+        "a running retarget writes no real window: {:?}",
+        writer.writes().borrow()
+    );
+    assert_eq!(
+        host.presentation.animated_windows().len(),
+        2,
+        "both flights are still owned by the presentation"
+    );
+    assert_eq!(
+        standins.presented_windows().len(),
+        2,
+        "both Transition covers stay up across the retarget"
+    );
+
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    assert_eq!(landed.len(), 2, "only the final landing writes: {landed:?}");
+    assert!(
+        landed.iter().all(|write| write.kind.is_unpark()),
+        "each window lands through one Unpark: {landed:?}"
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.spaces)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.spaces).spine_tree();
+    for write in &landed {
+        let logical = legacy_surface_to_logical(write.window_id);
+        let target = layouts
+            .iter()
+            .find_map(|(node_id, frame)| {
+                tree.find_node(*node_id)
+                    .and_then(|node| node.window_id())
+                    .filter(|window| *window == logical)
+                    .map(|_| *frame)
+            })
+            .expect("the window has a slot");
+        assert_eq!(write.frame, Some(target));
+    }
+    let _ = desktop_state;
+}

@@ -2,7 +2,7 @@
 
 use super::super::super::*;
 use crate::test_support_ids::legacy_logical_to_surface;
-use spool_domain::LogicalWindowId;
+use spool_domain::{LogicalWindowId, StandInMode};
 
 /// Recording stand-ins with the stand-in timeline recordings.
 ///
@@ -54,6 +54,10 @@ impl StandInPresenter for FlightRecordingStandIns {
 
     fn dismiss(&mut self, stand_in: StandIn) {
         self.inner.dismiss(stand_in);
+    }
+
+    fn set_mode(&mut self, stand_in: StandIn, mode: StandInMode) {
+        self.inner.set_mode(stand_in, mode);
     }
 
     fn reveal_real(&mut self, stand_in: StandIn) {

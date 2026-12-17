@@ -1,7 +1,7 @@
 use super::support::{apply_interactive_layout, fixture, run};
 use crate::layout::{
-    LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, calculate_offscreen_rect,
-    land_transition_window, land_transition_window_off_space, preview_interactive_layout,
+    LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, land_transition_window,
+    land_transition_window_off_space, preview_interactive_layout,
 };
 use crate::{LogicalWindowId, Rect, StandInContent, WindowLimits};
 
@@ -27,11 +27,20 @@ fn landing_writes_two_legs_then_withdraws_the_cover() {
     );
 
     assert!(landed);
-    let resize_at =
-        calculate_offscreen_rect(target.size, screen, crate::OffscreenCorner::BottomRight);
     assert_eq!(
         fixture.state.borrow().writes,
-        vec![(id, resize_at), (id, target)]
+        vec![(id, target)],
+        "the landing is one instant Unpark placement"
+    );
+    assert!(
+        fixture
+            .state
+            .borrow()
+            .intents
+            .iter()
+            .any(|(window, intent)| *window == id
+                && matches!(intent.kind, crate::WriteKind::Unpark { .. })),
+        "the landing write is an explicit Unpark"
     );
     assert!(fixture.standins.dismissals.borrow().contains(&id));
     assert_eq!(
@@ -65,23 +74,21 @@ fn an_off_space_landing_writes_two_legs_through_the_off_space_locator() {
     );
 
     assert!(landed);
-    let resize_at =
-        calculate_offscreen_rect(target.size, screen, crate::OffscreenCorner::BottomRight);
     assert_eq!(
         fixture.state.borrow().writes,
-        vec![(id, resize_at), (id, target)],
-        "the landing reaches the off-Space window on both legs"
+        vec![(id, target)],
+        "the landing is one instant Unpark placement"
     );
     let intents = fixture.state.borrow().intents.clone();
     assert!(
         intents.iter().any(|(window, intent)| *window == id
-            && matches!(intent.kind, crate::WriteKind::Park { .. })),
-        "the park leg is an explicit Park: {intents:?}"
+            && matches!(intent.kind, crate::WriteKind::Unpark { .. })),
+        "the landing is an explicit Unpark: {intents:?}"
     );
     assert!(
-        intents.iter().any(|(window, intent)| *window == id
-            && matches!(intent.kind, crate::WriteKind::Unpark { .. })),
-        "the landing's second leg is an explicit Unpark: {intents:?}"
+        intents.iter().all(|(window, intent)| *window != id
+            || !matches!(intent.kind, crate::WriteKind::Park { .. })),
+        "the landing no longer issues a pre-park leg: {intents:?}"
     );
     assert!(fixture.standins.dismissals.borrow().contains(&id));
     assert_eq!(

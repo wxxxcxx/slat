@@ -281,6 +281,9 @@ where
     /// identity switch; the loop must not settle the cover from live facts
     /// first.
     pending_maximize_cover_landings: BTreeMap<LogicalWindowId, Rect>,
+    /// Maximize cover flights that end as a resident stand-in: their timeline
+    /// completion switches to Resident mode instead of landing a real window.
+    pending_maximize_resident_standins: BTreeSet<LogicalWindowId>,
     maximize_exits: MaximizeExitTriggers,
     /// The Frame Animation timelines (ADR-0046): each in-flight window's
     /// timeline plus the pacing clock. The engine loop advances them; a layout
@@ -298,11 +301,6 @@ where
     /// SpaceSwitchSequencer`] owns every entry; adding switch state means
     /// extending that struct, not this one.
     space_switch: SpaceSwitchSequencer,
-    /// System-tween permission for the direct-write path (ADR-0044 §5):
-    /// `true` lets fitting layout targets write with animation intent and
-    /// keeps Floating Move animated; `false` makes every direct write
-    /// instant. Park-path flights answer to `layoutTransitionAnimation`.
-    window_frame_animation: bool,
     /// The focus ring's edge bookkeeping and resolved presentation spec
     /// (ticket 03 of the focus-truth-monocle spec).
     focus_ring: focus::FocusRingEdge,

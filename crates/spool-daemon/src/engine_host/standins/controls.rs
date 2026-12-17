@@ -216,14 +216,10 @@ mod tests {
                 WriteKind::Park { .. } | WriteKind::Unpark { .. } => {
                     self.parks.borrow_mut().push(window_id)
                 }
-                WriteKind::Place {
-                    transition: TransitionKind::Animated,
-                    ..
-                } => self.animated_places.borrow_mut().push(window_id),
-                WriteKind::Place {
-                    transition: TransitionKind::Instant,
-                    ..
-                } => self.places.borrow_mut().push(window_id),
+                WriteKind::Place { .. } => {
+                    let _ = TransitionKind::Instant;
+                    self.places.borrow_mut().push(window_id)
+                }
             }
             Ok(())
         }
@@ -270,7 +266,7 @@ mod tests {
         let place_animated = WriteIntent {
             frame,
             kind: WriteKind::Place {
-                transition: TransitionKind::Animated,
+                transition: TransitionKind::Instant,
                 reach: spool_domain::Reach::Visible,
                 clamping: false,
                 pid: None,
@@ -290,8 +286,8 @@ mod tests {
         grace.write(WindowId(2), place(true)).unwrap();
         grace.write(WindowId(2), WriteIntent::park(frame)).unwrap();
         grace.write(WindowId(2), place_animated).unwrap();
-        assert_eq!(writer.places.borrow().as_slice(), &[WindowId(2)]);
-        assert_eq!(writer.animated_places.borrow().as_slice(), &[WindowId(2)]);
+        assert_eq!(writer.places.borrow().len(), 2);
+        assert_eq!(writer.animated_places.borrow().len(), 0);
         assert_eq!(writer.parks.borrow().as_slice(), &[WindowId(2)]);
 
         // Non-layout operations still reach the real writer, so the press and

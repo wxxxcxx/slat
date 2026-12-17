@@ -1,4 +1,3 @@
-use super::layout::arm_animation_guards;
 use super::*;
 use spool_domain::{FrameTransition, TransitionKind};
 
@@ -51,8 +50,7 @@ where
     ) {
         self.settle_pending_maximize_standins();
         let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
-        let frame_writer = writers::FrameAnimatingWriter::new(&registry_writer);
-        let writer = InteractiveWindowWriter(&frame_writer);
+        let writer = InteractiveWindowWriter(&registry_writer);
         let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
         let registry_reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let pass_now = std::time::Instant::now();
@@ -78,7 +76,7 @@ where
     /// arms its own exemption from its own clock.
     pub(in crate::engine_host) fn finish_transient_maximize_pass(
         &mut self,
-        space: spool_domain::SpaceId,
+        _space: spool_domain::SpaceId,
         report: &LayoutPassReport,
         pass_now: std::time::Instant,
     ) {
@@ -92,12 +90,6 @@ where
             })
             .collect::<Vec<_>>();
         self.echo_ledger.arm_pass_writes(pass_now, &writes);
-        if let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space)) {
-            arm_animation_guards(report, memory, pass_now);
-        }
-        // An animated Maximize write starts a frame timeline for the engine
-        // loop to drive.
-        self.register_frame_animations(report, Some(space), false, &BTreeSet::new(), pass_now);
         // A covered target's visible motion belongs to its cover (Item #167):
         // the cover flies on the engine timeline, and its endpoint either
         // writes the real window onto that frame or leaves the cover up as a
@@ -140,6 +132,9 @@ where
             if flight.lands_real_window {
                 self.pending_maximize_cover_landings
                     .insert(flight.window_id, flight.to);
+            } else {
+                self.pending_maximize_resident_standins
+                    .insert(flight.window_id);
             }
         }
     }
@@ -175,6 +170,10 @@ where
         &mut self,
         window_id: LogicalWindowId,
     ) {
+        if self.pending_maximize_resident_standins.remove(&window_id) {
+            self.standins
+                .set_mode(window_id, spool_domain::StandInMode::Resident);
+        }
         let Some(target) = self.pending_maximize_cover_landings.remove(&window_id) else {
             return;
         };

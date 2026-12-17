@@ -141,38 +141,32 @@ fn transition_landing_covers_and_parks_the_unaccommodated_window() {
 
     assert_eq!(
         begins.len(),
-        1,
-        "only the window whose target violates a known minimum parks"
+        2,
+        "both changed windows fly stand-ins after Item #196 ticket 03"
     );
-    let begin = &begins[0];
-    assert_eq!(begin.window_id, ids[0]);
-    assert_eq!(begin.from, from_a);
-    let park_at = calculate_offscreen_rect(from_a.size, screen, OffscreenCorner::BottomRight);
-    assert!(
-        fixture.state.borrow().writes.contains(&(ids[0], park_at)),
-        "the real window parks once at the offscreen anchor"
-    );
-    assert!(
-        fixture
-            .standins
-            .presentations
-            .borrow()
-            .iter()
-            .any(|(window_id, rect, _)| *window_id == ids[0] && *rect == from_a),
-        "the cover presents the window's live rect first"
-    );
-    assert!(
-        fixture.state.borrow().writes.contains(&(ids[1], target_b)),
-        "the accommodated window writes directly"
-    );
-    assert_eq!(report.writes, 1, "one real-window target write this pass");
-    let parked = begins
-        .iter()
-        .map(|begin| (begin.window_id, begin.to))
-        .collect::<Vec<_>>();
-    for (window_id, target) in parked {
+    let park_a = calculate_offscreen_rect(from_a.size, screen, OffscreenCorner::BottomRight);
+    let park_b = calculate_offscreen_rect(from_b.size, screen, OffscreenCorner::BottomRight);
+    let writes = fixture.state.borrow().writes.clone();
+    assert!(writes.contains(&(ids[0], park_a)), "window A parks once");
+    assert!(writes.contains(&(ids[1], park_b)), "window B parks once");
+    for begin in &begins {
         assert!(
-            !fixture.state.borrow().writes.contains(&(window_id, target)),
+            fixture
+                .standins
+                .presentations
+                .borrow()
+                .iter()
+                .any(|(window_id, rect, _)| *window_id == begin.window_id && *rect == begin.from),
+            "the cover presents the window's live rect first"
+        );
+    }
+    assert_eq!(
+        report.writes, 0,
+        "real target writes are deferred to landing"
+    );
+    for begin in &begins {
+        assert!(
+            !writes.contains(&(begin.window_id, begin.to)),
             "the landing defers the real write to the finished timeline"
         );
     }
@@ -372,7 +366,15 @@ fn a_refused_park_reports_and_starts_no_timeline() {
         command_pass(screen, OffscreenCorner::BottomRight),
     );
 
-    assert!(begins.is_empty());
+    assert!(
+        begins.iter().all(|begin| begin.window_id != ids[0]),
+        "the refused park starts no flight for that window"
+    );
+    assert_eq!(
+        begins.len(),
+        1,
+        "the healthy window still begins its flight"
+    );
     assert_eq!(report.errors, 1);
     assert!(
         fixture

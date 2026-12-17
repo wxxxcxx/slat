@@ -4,11 +4,15 @@ use super::containment::calculate_offscreen_rect;
 use super::effect::{WriteNote, apply_effect, apply_effect_from_park, unpark_arm};
 use super::maximize::maximize_target_rect;
 use super::reconcile::LayoutMemory;
-use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
+use super::report::{
+    LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
+    StandInCoverFlight,
+};
 use super::transitions::{FrameTransition, TransitionKind};
 use crate::{
-    DiagnosticsReporting, LayoutConfig, LayoutEffect, LogicalWindowId, Rect, StandInPresenter,
-    WindowWriting,
+    DiagnosticsReporting, FrameAnimationSpec, LayoutConfig, LayoutEffect, LogicalWindowId, Rect,
+    SnapshotTarget, StandInContent, StandInMode, StandInPresenter, WindowWriting, WriteIntent,
+    ids::legacy_logical_to_surface,
 };
 
 /// The facts one Monocle handoff pass needs (ADR-0023 Amendment §3).
@@ -20,6 +24,9 @@ pub struct MaximizeHandoffContext<'a> {
     pub previous_return_frame: Rect,
     /// The tiling window taking over the maximize frame.
     pub target: LogicalWindowId,
+    /// The frame the incoming target returns to in the ordinary layout; the
+    /// stand-in flight starts here before flying to the maximize frame.
+    pub target_return_frame: Rect,
     pub screen_bounds: Rect,
     pub config: &'a LayoutConfig,
     pub writer: &'a dyn WindowWriting,
@@ -43,6 +50,7 @@ pub fn apply_maximize_handoff(
         previous_target,
         previous_return_frame,
         target,
+        target_return_frame,
         screen_bounds,
         config,
         writer,
@@ -54,71 +62,174 @@ pub fn apply_maximize_handoff(
         screen_bounds,
         config.offscreen_corner,
     );
-    let effects = [
-        (
-            previous_target,
-            LayoutEffect::ParkedRealWindow {
-                offscreen_rect: parked_rect,
-            },
-        ),
-        (target, LayoutEffect::PlaceRealWindow(target_rect)),
-    ];
     let mut report = LayoutPassReport::default();
-    for (window_id, effect) in effects {
+    let max_animation = config.window_frame_animation
+        && FrameAnimationSpec::from_layout_config(config).is_some()
+        && crate::frame_is_visible(target_rect, &[screen_bounds]);
+    // Outgoing target has no visible destination: one instant Park.
+    {
+        let effect = LayoutEffect::ParkedRealWindow {
+            offscreen_rect: parked_rect,
+        };
         let from = memory
             .last_applied
-            .get(&window_id)
+            .get(&previous_target)
             .map(|remembered| remembered.frame());
         let transition = FrameTransition::instant(from, effect.frame());
         report.writes += 1;
-        report.written_windows.push(window_id);
+        report.written_windows.push(previous_target);
         let note = WriteNote::whole_frame(None, TransitionKind::Instant);
-        // The incoming target starts from its offscreen park: unpark arm first,
-        // so the resize happens off screen (Item #164).
-        let unpark = memory
-            .parks_real_window(window_id)
-            .then(|| unpark_arm(effect, screen_bounds, config.offscreen_corner))
-            .flatten();
-        let result = match unpark {
-            Some(park_at) => apply_effect_from_park(
-                window_id,
-                note,
-                effect,
-                park_at,
-                writer,
-                diagnostics,
-                standins,
-                &mut report,
-            ),
-            None => apply_effect(
-                window_id,
-                note,
-                effect,
-                writer,
-                diagnostics,
-                standins,
-                &mut report,
-            ),
-        };
+        let result = apply_effect(
+            previous_target,
+            note,
+            effect,
+            writer,
+            diagnostics,
+            standins,
+            &mut report,
+        );
         let accepted = result.is_ok();
-        report.window_results.push(LayoutWindowReport {
-            window_id,
-            transition,
-            status: match result {
-                Ok(()) => {
-                    report.accepted_windows.push(window_id);
-                    LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged)
-                }
-                Err(error) => LayoutWindowStatus::Rejected {
-                    reason: LayoutWindowReason::WriteRefused,
-                    error: error.to_string(),
-                },
+        let status = match result {
+            Ok(()) => {
+                report.accepted_windows.push(previous_target);
+                LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged)
+            }
+            Err(error) => LayoutWindowStatus::Rejected {
+                reason: LayoutWindowReason::WriteRefused,
+                error: error.to_string(),
             },
+        };
+        report.window_results.push(LayoutWindowReport {
+            window_id: previous_target,
+            transition,
+            status,
         });
         if accepted {
-            memory.record_applied(window_id, effect);
-            memory.record_live_frame(window_id, effect.frame());
+            memory.record_applied(previous_target, effect);
+            memory.record_live_frame(previous_target, effect.frame());
         }
+    }
+    // Incoming target flies a stand-in from its return frame to the maximize
+    // frame when animation is enabled; the real window is written once at the
+    // endpoint (`Unpark`). Otherwise the historical instant unpark arm applies.
+    let effect = LayoutEffect::PlaceRealWindow(target_rect);
+    let transition = FrameTransition::instant(
+        memory
+            .last_applied
+            .get(&target)
+            .map(|remembered| remembered.frame()),
+        target_rect,
+    );
+    if max_animation {
+        let face = standins
+            .stand_in_window_frame(target)
+            .filter(|frame| crate::frame_is_visible(*frame, &[screen_bounds]))
+            .unwrap_or(target_return_frame);
+        let already_parked = memory.parks_real_window(target);
+        standins.set_mode(target, StandInMode::Transition);
+        standins.present(target, face, StandInContent::Snapshot(None));
+        let ratio = if target_rect.size.height > 0.0 {
+            target_rect.size.width / target_rect.size.height
+        } else {
+            1.0
+        };
+        standins.register_snapshot(
+            target,
+            SnapshotTarget {
+                target_aspect_ratio: ratio,
+                best_capture_size: target_rect.size,
+            },
+        );
+        let mut park_ok = true;
+        if !already_parked {
+            let park_at =
+                calculate_offscreen_rect(face.size, screen_bounds, config.offscreen_corner);
+            match writer.write(
+                legacy_logical_to_surface(target),
+                WriteIntent::park(park_at),
+            ) {
+                Ok(()) => {
+                    report.writes += 1;
+                    report.written_windows.push(target);
+                    report.accepted_windows.push(target);
+                }
+                Err(error) => {
+                    park_ok = false;
+                    report.window_results.push(LayoutWindowReport {
+                        window_id: target,
+                        transition,
+                        status: LayoutWindowStatus::Rejected {
+                            reason: LayoutWindowReason::WriteRefused,
+                            error: error.to_string(),
+                        },
+                    });
+                }
+            }
+        }
+        if park_ok {
+            memory.clear_mismatch(target);
+            memory.record_applied(target, effect);
+            memory.record_live_frame(target, effect.frame());
+            report.standin_cover_flights.push(StandInCoverFlight {
+                window_id: target,
+                from: face,
+                to: target_rect,
+                lands_real_window: true,
+            });
+            report.window_results.push(LayoutWindowReport {
+                window_id: target,
+                transition,
+                status: LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged),
+            });
+        }
+        return report;
+    }
+    report.writes += 1;
+    report.written_windows.push(target);
+    let note = WriteNote::whole_frame(None, TransitionKind::Instant);
+    let unpark = memory
+        .parks_real_window(target)
+        .then(|| unpark_arm(effect, screen_bounds, config.offscreen_corner))
+        .flatten();
+    let result = match unpark {
+        Some(park_at) => apply_effect_from_park(
+            target,
+            note,
+            effect,
+            park_at,
+            writer,
+            diagnostics,
+            standins,
+            &mut report,
+        ),
+        None => apply_effect(
+            target,
+            note,
+            effect,
+            writer,
+            diagnostics,
+            standins,
+            &mut report,
+        ),
+    };
+    let accepted = result.is_ok();
+    report.window_results.push(LayoutWindowReport {
+        window_id: target,
+        transition,
+        status: match result {
+            Ok(()) => {
+                report.accepted_windows.push(target);
+                LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged)
+            }
+            Err(error) => LayoutWindowStatus::Rejected {
+                reason: LayoutWindowReason::WriteRefused,
+                error: error.to_string(),
+            },
+        },
+    });
+    if accepted {
+        memory.record_applied(target, effect);
+        memory.record_live_frame(target, effect.frame());
     }
     report
 }

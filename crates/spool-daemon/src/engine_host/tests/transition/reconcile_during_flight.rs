@@ -65,21 +65,21 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
         );
     }
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "no park legs on the direct-write path: {writes:?}"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the swap parks behind Transition covers: {writes:?}"
     );
     assert!(
-        recording.presentations.borrow().is_empty(),
-        "no stand-in covers the swap: the exchange fits both windows"
+        !recording.presentations.borrow().is_empty(),
+        "Transition covers present for the swapped windows"
     );
     assert_eq!(
         standins.flights().len(),
-        0,
-        "no AppKit flight: the system tween owns the motion"
+        2,
+        "two stand-in flights carry the swap"
     );
     assert!(
         host.presentation.is_idle(),
-        "the direct-write path needs no presentation state"
+        "the swap flights converge after their landings"
     );
 
     // The post-swap container frames: where the writes land.

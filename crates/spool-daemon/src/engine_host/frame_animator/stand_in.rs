@@ -38,9 +38,18 @@ where
         // this rect is the episode's own bookkeeping and must not re-frame
         // the cover (ADR-0044 §2, 2026-12-04 Amendment adjudication 4).
         self.standins.begin_stand_in_frame_timeline(window_id, to);
+        // A retarget starts from where the stand-in visually is: the
+        // platform's own window frame is the truth; without it the last frame
+        // this timeline wrote is the fallback, then the flight's origin.
         let from = self
             .standins
             .standin_window_frame(window_id)
+            .or_else(|| {
+                self.frame_animator
+                    .stand_ins
+                    .get(&window_id)
+                    .map(|running| running.last_written)
+            })
             .unwrap_or(from);
         if frame_write_axes(from, to).is_none() {
             // Already on the target: nothing to animate, and the landing is
@@ -75,8 +84,14 @@ where
         // before its window appears.
         self.land_maximize_cover_flight(window_id);
         // A finished timeline is a landing request: the flight's own landing
-        // (or its retirement, for a cover-only flight) is due.
-        self.presentation.notify_animation_completed(window_id);
+        // (or its resident completion) is due. A resident endpoint settles in
+        // Resident style; a landing is written by the loop-boundary drain.
+        if self.presentation.notify_animation_completed(window_id)
+            == spool_domain::CompletionDisposition::Resident
+        {
+            self.standins
+                .set_mode(window_id, spool_domain::StandInMode::Resident);
+        }
     }
 
     /// Drop a stand-in's timeline (an interruption class that owes one
@@ -94,6 +109,7 @@ where
         // A stopped cover flight no longer owns an endpoint: its landing is
         // the interruption class's business from here on (Item #167).
         self.pending_maximize_cover_landings.remove(&window_id);
+        self.pending_maximize_resident_standins.remove(&window_id);
     }
 
     /// The cover refused or lost its window mid-timeline: stop owning it, keep
@@ -124,7 +140,12 @@ where
         // The cover refused or vanished mid-timeline, but the flight's landing
         // still owns the real window: complete it so the landing path runs
         // instead of a flight that waits forever (engineering rule 5).
-        self.presentation.notify_animation_completed(window_id);
+        if self.presentation.notify_animation_completed(window_id)
+            == spool_domain::CompletionDisposition::Resident
+        {
+            self.standins
+                .set_mode(window_id, spool_domain::StandInMode::Resident);
+        }
     }
 
     /// Drop every stand-in timeline without landing (the interruption classes

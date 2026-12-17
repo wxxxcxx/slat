@@ -439,17 +439,15 @@ fn a_split_handle_release_lands_the_dual_path_once() {
         "both leaves animate: {release_writes:?}"
     );
     assert!(
-        release_writes.iter().all(|write| !write.kind.is_park()),
-        "a fitting release never parks: {release_writes:?}"
-    );
-
-    assert_eq!(
-        world.recording.presentations.borrow().len(),
-        0,
-        "no stand-in covers a fitting release"
+        release_writes.iter().any(|write| write.kind.is_park()),
+        "the fitting release parks behind Transition covers: {release_writes:?}"
     );
     assert!(
-        world
+        !world.recording.presentations.borrow().is_empty(),
+        "Transition covers present for the release"
+    );
+    assert!(
+        !world
             .recording
             .transition_resize_parking_suppressed
             .borrow()
@@ -457,7 +455,7 @@ fn a_split_handle_release_lands_the_dual_path_once() {
             .cloned()
             .unwrap()
             .is_empty(),
-        "the parking-linkage set stays empty without a parked window"
+        "the parking-linkage set holds the flying windows"
     );
 
     let new_targets = current_layout_targets(&world.host);
@@ -477,7 +475,7 @@ fn a_split_handle_release_lands_the_dual_path_once() {
     }
     assert!(
         world.host.presentation.is_idle(),
-        "the direct-write release starts no flight"
+        "the flights converge after the landings"
     );
 }
 
@@ -568,16 +566,15 @@ fn a_release_landing_a_commanded_swap_direct_writes_both_leaves() {
         "both swapped leaves animate at the release: {release_writes:?}"
     );
     assert!(
-        release_writes.iter().all(|write| !write.kind.is_park()),
-        "an exchange never parks: {release_writes:?}"
-    );
-    assert_eq!(
-        world.recording.presentations.borrow().len(),
-        0,
-        "no cover presents on the direct-write release"
+        release_writes.iter().any(|write| write.kind.is_park()),
+        "the swap release parks behind Transition covers: {release_writes:?}"
     );
     assert!(
-        world
+        !world.recording.presentations.borrow().is_empty(),
+        "Transition covers present for the swap release"
+    );
+    assert!(
+        !world
             .recording
             .transition_resize_parking_suppressed
             .borrow()
@@ -585,7 +582,7 @@ fn a_release_landing_a_commanded_swap_direct_writes_both_leaves() {
             .cloned()
             .unwrap()
             .is_empty(),
-        "the parking-linkage set stays empty"
+        "the parking-linkage set holds the swapped windows"
     );
 
     settle_frame_animations(&mut world.host);
@@ -600,7 +597,7 @@ fn a_release_landing_a_commanded_swap_direct_writes_both_leaves() {
     }
     assert!(
         world.host.presentation.is_idle(),
-        "the direct-write release starts no flight"
+        "the flights converge after the landings"
     );
 }
 

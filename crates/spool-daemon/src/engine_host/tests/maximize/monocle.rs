@@ -584,3 +584,136 @@ fn monocle_enters_a_size_limited_target_centred_on_its_largest_admissible_frame(
         "the pass records the limits it read"
     );
 }
+
+/// Ticket 03 acceptance: Monocle enter, focus handoff and exit all fly the
+/// stand-in track and land through one Unpark, with zero real-window per-frame
+/// AX writes.
+#[test]
+fn ticket_03_monocle_enter_handoff_exit_fly_standin_and_unpark() {
+    use spool_domain::StandInMode;
+    let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    settle_frame_animations(&mut host);
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+    standins.modes.borrow_mut().clear();
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    let maximize_rect = spool_domain::maximize_target_rect(
+        display,
+        host.spaces.config().space_padding.largest_inset(),
+    );
+    assert!(
+        standins
+            .modes
+            .borrow()
+            .iter()
+            .any(|(id, mode)| *id == LogicalWindowId(1) && *mode == StandInMode::Transition),
+        "Monocle enter starts the target cover in Transition style"
+    );
+    assert!(
+        host.stand_in_frame_animation(LogicalWindowId(1)).is_some(),
+        "Monocle enter flies a stand-in frame timeline"
+    );
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|write| write.kind.is_park()),
+        "real windows park behind covers on entry"
+    );
+    writer.writes().borrow_mut().clear();
+    settle_frame_animations(&mut host);
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|write| { write.window_id == WindowId(1) && write.kind.is_unpark() }),
+        "Monocle entry lands the real target through one Unpark"
+    );
+    assert_eq!(desktop_state.borrow().windows[0].frame, Some(maximize_rect));
+
+    // Focus handoff: window 2 takes the maximize frame via a stand-in flight.
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+    standins.modes.borrow_mut().clear();
+    scripted_focus(&desktop, Some(WindowId(2)));
+    host.note_focus_event(Some(WindowId(2)));
+    host.on_system_event(SystemEvent::FocusChanged(Some(WindowId(2))));
+    host.evaluate_monocle_for_current_space();
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(LogicalWindowId(2)),
+        "handoff target moved to window 2"
+    );
+    assert!(
+        standins
+            .modes
+            .borrow()
+            .iter()
+            .any(|(id, mode)| *id == LogicalWindowId(2) && *mode == StandInMode::Transition)
+            || standins
+                .presentations
+                .borrow()
+                .iter()
+                .any(|(id, _, _)| *id == LogicalWindowId(2)),
+        "Monocle handoff presents the incoming target cover"
+    );
+    settle_frame_animations(&mut host);
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|write| write.window_id == WindowId(2) && write.kind.is_unpark()),
+        "Monocle handoff lands the incoming real window through Unpark"
+    );
+    assert_eq!(desktop_state.borrow().windows[1].frame, Some(maximize_rect));
+
+    // Exit restores the focused target through its own stand-in flight.
+    writer.writes().borrow_mut().clear();
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    settle_frame_animations(&mut host);
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|write| write.window_id == WindowId(2) && write.kind.is_unpark()),
+        "Monocle exit restores the target through Unpark"
+    );
+    assert!(host.presentation.is_idle());
+    assert!(
+        standins
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("retire:")),
+        "Monocle flights hide only, never retire covers"
+    );
+}

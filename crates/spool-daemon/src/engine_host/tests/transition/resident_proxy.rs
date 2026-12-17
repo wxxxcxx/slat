@@ -530,3 +530,262 @@ fn a_swap_flight_moves_the_whole_target_on_the_shared_timeline() {
         "the covers present once at begin; the engine's tick owns every frame after"
     );
 }
+
+/// Ticket 03 acceptance: swapping a real window with a resident proxy parks
+/// only the real window, keeps the resident proxy in Resident style (no
+/// re-present), lands the fitting window with Unpark, and leaves the resident
+/// proxy covering its parked real window.
+#[test]
+fn ticket_03_swap_between_real_and_resident_skips_resident_park_and_keeps_resident() {
+    use spool_domain::StandInMode;
+    let scenario = scripted_scenario(&[1, 2]);
+    let state = scenario.desktop.state();
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    // Window 2's minimum forbids every slot: it starts as a resident proxy.
+    state.borrow_mut().limits.insert(
+        WindowId(2),
+        spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(4000.0, 4000.0)), None),
+    );
+    let recording = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(recording.clone()),
+    );
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    settle_frame_animations(&mut host);
+    assert!(
+        recording.presented_windows().contains(&LogicalWindowId(2)),
+        "precondition: window 2 is a resident proxy"
+    );
+    writer.writes().borrow_mut().clear();
+    recording.modes.borrow_mut().clear();
+    recording.presentations.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let begin_writes = writer.writes().borrow().clone();
+    assert!(
+        begin_writes
+            .iter()
+            .any(|write| write.window_id == WindowId(1) && write.kind.is_park()),
+        "the real window parks behind its Transition cover: {begin_writes:?}"
+    );
+    assert!(
+        begin_writes
+            .iter()
+            .all(|write| write.window_id != WindowId(2) || !write.kind.is_park()),
+        "the resident proxy skips Park: {begin_writes:?}"
+    );
+    assert!(
+        recording
+            .modes
+            .borrow()
+            .iter()
+            .any(|(id, mode)| *id == LogicalWindowId(1) && *mode == StandInMode::Transition),
+        "the real window starts in Transition style"
+    );
+    assert!(
+        recording
+            .modes
+            .borrow()
+            .iter()
+            .all(|(id, mode)| *id != LogicalWindowId(2) || *mode == StandInMode::Resident),
+        "the resident proxy keeps Resident style: {:?}",
+        recording.modes.borrow()
+    );
+    assert!(
+        recording
+            .presentations
+            .borrow()
+            .iter()
+            .all(|(id, _, _)| *id != LogicalWindowId(2)),
+        "the resident proxy is not re-presented (no teleport): {:?}",
+        recording.presentations.borrow()
+    );
+
+    writer.writes().borrow_mut().clear();
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    assert!(
+        landed
+            .iter()
+            .any(|write| write.window_id == WindowId(1) && write.kind.is_unpark()),
+        "the fitting window lands through Unpark: {landed:?}"
+    );
+    assert!(
+        landed.iter().all(|write| write.window_id != WindowId(2)),
+        "the resident real window stays parked, never Unparked: {landed:?}"
+    );
+    assert!(
+        !recording.presented_windows().contains(&LogicalWindowId(1)),
+        "the landed window hides its cover"
+    );
+    assert!(
+        recording.presented_windows().contains(&LogicalWindowId(2)),
+        "the resident proxy stays presented"
+    );
+}
+
+/// Ticket 03 acceptance: two resident proxies swap with no Park and no
+/// Unpark; only their Resident stand-ins fly and they stay resident.
+#[test]
+fn ticket_03_resident_swap_skips_park_and_stays_resident() {
+    use spool_domain::StandInMode;
+    let (scenario, _state, recording) = proxy_scenario();
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
+    writer.writes().borrow_mut().clear();
+    recording.modes.borrow_mut().clear();
+    recording.presentations.borrow_mut().clear();
+    recording.events.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert!(
+        writer.writes().borrow().is_empty(),
+        "resident proxies skip every Park/Place write: {:?}",
+        writer.writes().borrow()
+    );
+    assert_eq!(standins.flights().len(), 2, "both Resident covers fly");
+    assert!(
+        recording
+            .modes
+            .borrow()
+            .iter()
+            .all(|(_, mode)| *mode == StandInMode::Resident),
+        "resident covers keep Resident style: {:?}",
+        recording.modes.borrow()
+    );
+    assert!(
+        recording.presentations.borrow().is_empty(),
+        "resident covers are not re-presented"
+    );
+
+    settle_frame_animations(&mut host);
+    assert!(
+        writer.writes().borrow().is_empty(),
+        "resident completion never Unparks a real window: {:?}",
+        writer.writes().borrow()
+    );
+    assert!(host.presentation.is_idle());
+    assert_eq!(recording.presented_windows().len(), 2);
+    assert!(
+        recording
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("dismiss:") && !event.starts_with("retire:")),
+        "resident completion hides/retires nothing: {:?}",
+        recording.events.borrow()
+    );
+}
+
+/// Ticket 03 acceptance: a swap whose target cannot hold the real window ends
+/// as a Resident stand-in (no Unpark, no retire); the fitting other window
+/// still lands through Unpark.
+#[test]
+fn ticket_03_swap_unaccommodated_target_stays_resident_without_unpark() {
+    use spool_domain::StandInMode;
+    let scenario = scripted_scenario(&[1, 2]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let recording = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(recording.clone()),
+    );
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    settle_frame_animations(&mut host);
+    let too_small = spool_domain::WindowLimits {
+        min_width: Some(4000.0),
+        min_height: Some(4000.0),
+        min_width_known: true,
+        min_height_known: true,
+        ..spool_domain::WindowLimits::unconstrained()
+    };
+    desktop
+        .state()
+        .borrow_mut()
+        .limits
+        .insert(WindowId(1), too_small);
+    writer.writes().borrow_mut().clear();
+    recording.modes.borrow_mut().clear();
+    recording.presentations.borrow_mut().clear();
+    recording.events.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert!(
+        recording
+            .modes
+            .borrow()
+            .iter()
+            .any(|(id, mode)| *id == LogicalWindowId(1) && *mode == StandInMode::Transition),
+        "the real window starts behind its Transition cover"
+    );
+    writer.writes().borrow_mut().clear();
+    settle_frame_animations(&mut host);
+    let landed = writer.writes().borrow().clone();
+    assert!(
+        landed
+            .iter()
+            .any(|write| write.window_id == WindowId(2) && write.kind.is_unpark()),
+        "the fitting window lands through Unpark: {landed:?}"
+    );
+    assert!(
+        landed.iter().all(|write| write.window_id != WindowId(1)),
+        "the unaccommodated window stays parked, never Unparked: {landed:?}"
+    );
+    assert!(
+        recording
+            .modes
+            .borrow()
+            .iter()
+            .any(|(id, mode)| *id == LogicalWindowId(1) && *mode == StandInMode::Resident),
+        "the unaccommodated endpoint switches to Resident style: {:?}",
+        recording.modes.borrow()
+    );
+    assert!(
+        recording.presented_windows().contains(&LogicalWindowId(1)),
+        "the Resident cover stays presented"
+    );
+    assert!(
+        recording
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("retire:")),
+        "the cover is never retired: {:?}",
+        recording.events.borrow()
+    );
+}

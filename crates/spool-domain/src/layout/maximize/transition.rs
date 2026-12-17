@@ -3,10 +3,8 @@
 
 use super::super::effect::LayoutEffect;
 use super::super::reconcile::LayoutMemory;
-use super::super::transitions::{FrameTransition, TransitionKind, write_transition_kind};
-use crate::{
-    FrameAnimationSpec, LayoutConfig, LogicalWindowId, Rect, StandInPresenter, WindowLimits,
-};
+use super::super::transitions::FrameTransition;
+use crate::{LayoutConfig, LogicalWindowId, Rect, StandInPresenter};
 
 /// The transition one Maximize write may carry.
 ///
@@ -22,45 +20,15 @@ use crate::{
 /// a non-target window, an off-screen leg, or a disabled switch stays `Instant`
 /// so the historical no-flash contract holds (ADR-0041 decision 5).
 pub(super) fn maximize_transition(
-    config: &LayoutConfig,
-    memory: &LayoutMemory,
-    window_id: LogicalWindowId,
+    _config: &LayoutConfig,
+    _memory: &LayoutMemory,
+    _window_id: LogicalWindowId,
     from: Option<Rect>,
     to: Rect,
-    screen_bounds: Rect,
-    on_screen_leg: bool,
+    _screen_bounds: Rect,
+    _on_screen_leg: bool,
 ) -> FrameTransition {
-    // The one config interpreter (see `FrameAnimationSpec::from_layout_config`):
-    // Maximize asks the same question the engine's presentation choice asks,
-    // so "animation off" cannot mean two different things (Item #165).
-    let animation_enabled =
-        config.window_frame_animation && FrameAnimationSpec::from_layout_config(config).is_some();
-    // A remembered leg is not proof the window is still there: the user may
-    // have moved it since the last pass. The live frame Layout Memory recorded
-    // is the newer fact, so it must be on screen too.
-    let remembered_live_on_screen = memory
-        .window_facts(window_id)
-        .and_then(|facts| facts.live_frame)
-        .is_none_or(|frame| crate::frame_is_visible(frame, &[screen_bounds]));
-    let fits = crate::accommodates(
-        memory
-            .known_limits(window_id)
-            .unwrap_or_else(WindowLimits::unconstrained),
-        to,
-    );
-    let intended = if on_screen_leg && animation_enabled && remembered_live_on_screen && fits {
-        TransitionKind::Animated
-    } else {
-        TransitionKind::Instant
-    };
-    // The shared off-screen rule (ADR-0044 §1/§5): a park leg and an unpack
-    // landing are `Instant` however this policy answered, so a park can never
-    // tween across the display edge.
-    FrameTransition {
-        from,
-        to,
-        kind: write_transition_kind(intended, from, to, screen_bounds),
-    }
+    FrameTransition::instant(from, to)
 }
 
 /// The visible face a covered Maximize target currently occupies: the

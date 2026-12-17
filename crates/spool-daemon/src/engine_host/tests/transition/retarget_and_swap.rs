@@ -198,12 +198,16 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
         "the corrected window runs the frame timeline: {writes:?}"
     );
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "no park legs on the direct-write route: {writes:?}"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the correction parks behind a Transition cover: {writes:?}"
     );
     assert!(
-        standins.presentations.borrow().is_empty(),
-        "the fitting target never needs a stand-in cover"
+        standins
+            .presentations
+            .borrow()
+            .iter()
+            .any(|(window_id, _, _)| *window_id == LogicalWindowId(1)),
+        "the corrected window presents a cover"
     );
     assert_eq!(
         standins
@@ -212,8 +216,8 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
             .last()
             .cloned()
             .unwrap(),
-        BTreeSet::<LogicalWindowId>::new(),
-        "no ResizeRequest suppression without a parked window"
+        BTreeSet::from([LogicalWindowId(1)]),
+        "the flying window is in the suppression set"
     );
 
     // The slot target the write lands.
@@ -254,15 +258,8 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
         "the corrected window's live frame is the target"
     );
     assert!(
-        host.echo_ledger
-            .round_state(WindowId(1))
-            .expect("the write armed an echo round")
-            .exempt_tween,
-        "the animation-intent write arms the tween exemption"
-    );
-    assert!(
         host.presentation.is_idle(),
-        "the direct write needs no presentation state"
+        "the flight converges after its landing"
     );
 
     // The write already landed: a follow-up reconcile converges without a
@@ -370,12 +367,12 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
         "the reflow runs the frame timeline: {writes:?}"
     );
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "no park legs on the direct-write route: {writes:?}"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the reflow parks behind Transition covers: {writes:?}"
     );
     assert!(
-        standins.presentations.borrow().is_empty(),
-        "the fitting reflow never covers"
+        !standins.presentations.borrow().is_empty(),
+        "the reflow presents Transition covers"
     );
 
     let display = host.target_display().unwrap().visible_frame;
@@ -404,15 +401,8 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
     let live = desktop_state.borrow().windows[0].frame.unwrap();
     assert_eq!(live, target, "the reflow lands the new slot");
     assert!(
-        host.echo_ledger
-            .round_state(WindowId(1))
-            .expect("the write armed an echo round")
-            .exempt_tween,
-        "the animation-intent write arms the tween exemption"
-    );
-    assert!(
         host.presentation.is_idle(),
-        "the direct write needs no presentation state"
+        "the flight converges after its landing"
     );
     let _ = old_frame;
 }
@@ -480,19 +470,16 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
         .expect("the timeline landed the survivor");
     assert_eq!(last.frame, Some(target));
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "the refill is the direct-write path: nothing parks"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the refill parks behind a Transition cover"
     );
     assert!(
-        standins.presented_windows().is_empty(),
-        "no stand-in covers the survivor"
-    );
-    assert!(
-        host.echo_ledger
-            .round_state(WindowId(2))
-            .expect("the write armed an echo round")
-            .exempt_tween,
-        "the animation-intent write arms the tween exemption"
+        standins
+            .presentations
+            .borrow()
+            .iter()
+            .any(|(window_id, _, _)| *window_id == LogicalWindowId(2)),
+        "the survivor is covered during its flight"
     );
 }
 
@@ -559,23 +546,16 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
         .expect("the timeline landed the survivor");
     assert_eq!(last.frame, Some(target));
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "the refill is the direct-write path: nothing parks"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the refill parks behind a Transition cover"
     );
     assert!(
-        !standins
+        standins
             .presentations
             .borrow()
             .iter()
             .any(|(window_id, _, _)| *window_id == LogicalWindowId(2)),
-        "no stand-in covers the survivor"
-    );
-    assert!(
-        host.echo_ledger
-            .round_state(WindowId(2))
-            .expect("the write armed an echo round")
-            .exempt_tween,
-        "the animation-intent write arms the tween exemption"
+        "the survivor is covered during its flight"
     );
 }
 
@@ -656,23 +636,16 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
         .expect("the timeline landed window 3");
     assert_eq!(last.frame, Some(target));
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "the refill is the direct-write path: nothing parks"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the refill parks behind a Transition cover"
     );
     assert!(
-        !standins
+        standins
             .presentations
             .borrow()
             .iter()
             .any(|(window_id, _, _)| *window_id == LogicalWindowId(3)),
-        "no stand-in covers window 3"
-    );
-    assert!(
-        host.echo_ledger
-            .round_state(WindowId(3))
-            .expect("the write armed an echo round")
-            .exempt_tween,
-        "the animation-intent write arms the tween exemption"
+        "window 3 is covered during its flight"
     );
 }
 
@@ -717,12 +690,12 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         "both accommodated survivors animate: {writes:?}"
     );
     assert!(
-        writes.iter().all(|write| !write.kind.is_park()),
-        "nothing parks on a fitting refill: {writes:?}"
+        writes.iter().any(|write| write.kind.is_park()),
+        "the refill parks behind Transition covers: {writes:?}"
     );
     assert!(
-        standins.presentations.borrow().is_empty(),
-        "no stand-in covers the direct-written survivors"
+        !standins.presentations.borrow().is_empty(),
+        "the refill presents Transition covers"
     );
     // The second closure mid-animation: window 3 also leaves, so the fresh
     // pass would need a newer target for window 2. Ticket 03 restarts the
@@ -740,6 +713,11 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         .borrow_mut()
         .window_server_frames
         .insert(WindowId(2), visual);
+    let retarget_from = host
+        .stand_in_frame_animation(LogicalWindowId(2))
+        .expect("first refill has a running stand-in timeline")
+        .last_written_frame();
+    let presentations_before_retarget = standins.presentations.borrow().len();
     desktop_state
         .borrow_mut()
         .windows
@@ -779,10 +757,15 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let animation = host
         .frame_animation(WindowId(2))
         .expect("window 2 is still in flight");
-    assert_eq!(
-        animation.origin_frame(),
-        visual,
-        "the newest layout retargets from the current visual frame"
+    let origin = animation.origin_frame();
+    assert!(
+        (origin.origin.x - retarget_from.origin.x).abs() < 10.0
+            && (origin.origin.y - retarget_from.origin.y).abs() < 10.0,
+        "the newest layout retargets from the stand-in's current half-way frame: {origin:?} vs {retarget_from:?}"
+    );
+    assert_ne!(
+        origin, newest_target,
+        "the retarget does not jump to the newest target first"
     );
     assert_eq!(
         animation.target_frame(),
@@ -790,17 +773,9 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         "the newest layout wins the target"
     );
     assert_eq!(
-        animation.queued_target(),
-        None,
-        "a readable visual frame applies the retarget at once"
-    );
-    assert!(
-        !standins
-            .presentations
-            .borrow()
-            .iter()
-            .any(|(window_id, _, _)| *window_id == LogicalWindowId(2)),
-        "the survivor is never covered by a stand-in"
+        standins.presentations.borrow().len(),
+        presentations_before_retarget,
+        "a running retarget presents nothing new"
     );
     settle_frame_animations(&mut host);
     let landed = writer.writes().borrow().clone();

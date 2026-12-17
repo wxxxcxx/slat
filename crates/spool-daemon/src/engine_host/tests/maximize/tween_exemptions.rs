@@ -32,15 +32,15 @@ fn maximize_entry_arms_the_animation_guard_for_the_target_only() {
     let target_echo = host
         .echo_ledger
         .round_state(WindowId(1))
-        .expect("the animated maximize write armed an echo round");
+        .expect("the parked maximize target armed an instant echo round");
     assert!(
-        target_echo.exempt_tween,
-        "the maximized target keeps the animation guard"
+        !target_echo.exempt_tween,
+        "Item #196 ticket 03: visible motion is a stand-in flight, no real-window tween to exempt"
     );
     let remaining = target_echo.suppress_until.duration_since(Instant::now());
     assert!(
-        remaining >= Duration::from_millis(300),
-        "the exemption covers the tween's measured bound: {remaining:?}"
+        remaining <= Duration::from_millis(150),
+        "the real window only parks with the short instant burst: {remaining:?}"
     );
     let neighbour_echo = host
         .echo_ledger
@@ -86,15 +86,10 @@ fn maximize_exit_arms_the_animation_guard_for_the_restored_target() {
     let target_echo = host
         .echo_ledger
         .round_state(WindowId(1))
-        .expect("the animated exit write armed an echo round");
+        .expect("the exited target armed an instant echo round");
     assert!(
-        target_echo.exempt_tween,
-        "the restored target keeps the animation guard"
-    );
-    let remaining = target_echo.suppress_until.duration_since(Instant::now());
-    assert!(
-        remaining >= Duration::from_millis(300),
-        "the exemption covers the tween's measured bound: {remaining:?}"
+        !target_echo.exempt_tween,
+        "the restored target waits for its stand-in flight endpoint, not a real-window tween"
     );
 }
 

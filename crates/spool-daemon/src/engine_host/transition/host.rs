@@ -173,17 +173,13 @@ where
     /// Cancels every running transition without landing. The covers stay;
     /// the reconcile convergence path owns them from here.
     pub(crate) fn cancel_running_transitions(&mut self, reason: &str) {
-        // The frame timelines are layout writes, not stand-in identity state:
-        // they are dropped whether or not a flight is in flight, and the
-        // cancel covers both sides of every seam.
-        self.cancel_frame_animations(reason);
+        self.cancel_stand_in_frame_animations(reason);
         if self.presentation.is_idle() {
+            self.standins
+                .set_transition_resize_parking_suppressed(&BTreeSet::new());
             return;
         }
         let windows = self.presentation.animated_windows();
-        for window in &windows {
-            self.standins.end_stand_in_frame_timeline(*window);
-        }
         self.presentation.abandon_all();
         self.standins
             .set_transition_resize_parking_suppressed(&BTreeSet::new());
@@ -405,7 +401,7 @@ where
         self.report_transition_diagnostic_reason(message, windows.into_iter().collect(), "");
     }
 
-    fn report_transition_diagnostic_reason(
+    pub(in crate::engine_host) fn report_transition_diagnostic_reason(
         &self,
         message: &str,
         windows: BTreeSet<LogicalWindowId>,

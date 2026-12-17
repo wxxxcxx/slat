@@ -185,7 +185,37 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         &mut fixture.standins,
     );
 
-    assert_eq!(fixture.state.borrow().windows[&ids[0]].frame, Some(screen));
+    let target_park = crate::layout::calculate_offscreen_rect(
+        target_from.size,
+        screen,
+        crate::OffscreenCorner::BottomRight,
+    );
+    assert_eq!(
+        fixture.state.borrow().windows[&ids[0]].frame,
+        Some(target_park),
+        "the real target parks behind its Transition cover"
+    );
+    assert_eq!(report.standin_cover_flights.len(), 1);
+    assert_eq!(
+        report.standin_cover_flights[0],
+        crate::StandInCoverFlight {
+            window_id: ids[0],
+            from: target_from,
+            to: screen,
+            lands_real_window: true,
+        }
+    );
+    let initial_events = fixture.state.borrow().events.clone();
+    assert!(
+        initial_events
+            .iter()
+            .any(|event| event == "standin:present:5400001"),
+        "target cover presents first: {initial_events:?}"
+    );
+    assert_eq!(
+        fixture.state.borrow().windows[&ids[0]].frame,
+        Some(target_park)
+    );
     let other_size = fixture.state.borrow().windows[&ids[1]]
         .frame
         .expect("other window had a frame")
@@ -208,7 +238,7 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         .iter()
         .find(|result| result.window_id == ids[0])
         .expect("the target reported");
-    assert_eq!(target_result.transition.kind, TransitionKind::Animated);
+    assert_eq!(target_result.transition.kind, TransitionKind::Instant);
     assert_eq!(target_result.transition.from, Some(target_from));
     assert_eq!(target_result.transition.to, screen);
     let parked_result = report
@@ -220,15 +250,21 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
     let events = fixture.state.borrow().events.clone();
     let target = events
         .iter()
-        .position(|event| event == "animated-write:5400001")
-        .expect("maximize target written first, animated");
+        .position(|event| event == "write:5400001")
+        .expect("maximize target parks behind its cover");
     let park = events
         .iter()
         .position(|event| event == "write:5400002")
         .expect("non-target parked instantly");
     assert!(
         target < park,
-        "target owns visible frame before parking others: {events:?}"
+        "target parks behind its cover before parking others: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| !event.starts_with("animated-write:")),
+        "no real-window per-frame animation exists"
     );
     assert_eq!(
         parked_return_frames.get(&ids[1]).copied(),
@@ -424,7 +460,7 @@ fn maximize_exit_animates_the_restored_target_and_keeps_parked_neighbours_instan
         .iter()
         .find(|result| result.window_id == ids[0])
         .expect("restored target reported");
-    assert_eq!(target.transition.kind, TransitionKind::Animated);
+    assert_eq!(target.transition.kind, TransitionKind::Instant);
     assert_eq!(target.transition.from, Some(maximized));
     assert_eq!(target.transition.to, target_return);
     let neighbour = report
@@ -435,13 +471,27 @@ fn maximize_exit_animates_the_restored_target_and_keeps_parked_neighbours_instan
     assert_eq!(neighbour.transition.kind, TransitionKind::Instant);
     let events = fixture.state.borrow().events.clone();
     assert!(
-        events.iter().any(|event| event == "animated-write:5400001"),
-        "the restored target keeps its tween: {events:?}"
+        events
+            .iter()
+            .any(|event| event == "standin:present:5400001"),
+        "the restored target flies a Transition cover: {events:?}"
+    );
+    assert!(
+        events.iter().any(|event| event == "write:5400001"),
+        "the restored target's real window parks behind its cover: {events:?}"
     );
     assert!(
         events.iter().any(|event| event == "write:5400002"),
         "the restored neighbour writes instantly: {events:?}"
     );
+    assert!(
+        events
+            .iter()
+            .all(|event| !event.starts_with("animated-write:")),
+        "no real-window per-frame animation exists: {events:?}"
+    );
+    assert_eq!(report.standin_cover_flights.len(), 1);
+    assert!(report.standin_cover_flights[0].lands_real_window);
 }
 
 /// The same exit plan with either animation switch off falls back to the
@@ -599,7 +649,7 @@ fn maximize_exit_keeps_a_neighbour_instant_even_when_its_remembered_leg_is_visib
             .iter()
             .find(|result| result.window_id == ids[0])
             .map(|result| result.transition.kind),
-        Some(TransitionKind::Animated)
+        Some(TransitionKind::Instant)
     );
     assert_eq!(
         report

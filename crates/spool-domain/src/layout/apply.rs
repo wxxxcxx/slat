@@ -191,19 +191,12 @@ pub(in crate::layout) fn land(
                 // window (ticket 07 semantics). A running timeline re-targets
                 // from the stand-in's current rect without parking again —
                 // the real window is already offscreen.
-                let to = effect.frame();
+                let to = effect.flight_target().unwrap_or_else(|| effect.frame());
                 if running {
-                    // The running begin carries the effect's visible face —
-                    // the same target `decide` wrote into its claim. A
-                    // `SnapshotProxy`'s `frame()` is the offscreen park, and
-                    // a begin carrying it would not match the claim: the
-                    // composite host drops such a begin as a stale aborted-
-                    // pass claim, silently losing the mid-flight retarget
-                    // (ADR-0032 latest-wins, item #138b review finding 2).
                     begins.push(PresentationBegin {
                         window_id,
                         from,
-                        to: effect.flight_target().unwrap_or(to),
+                        to,
                     });
                     if skipped_report {
                         skip_entry(
@@ -217,21 +210,17 @@ pub(in crate::layout) fn land(
                     }
                     continue;
                 }
-                // A resident proxy's flight (ADR-0044 §1, 2026-12-04
-                // Amendment) starts from a cover that is already up: no
-                // `cover_and_park` — its present would teleport the proxy
-                // and cancel the very flight this pass just decided
-                // (adjudication 4). Its begin carries the flight target (the
-                // visible face), not the effect's offscreen park frame.
+                // A resident proxy's flight starts from a cover that is
+                // already up: no present, no park. Its begin carries the
+                // visible face.
                 if memory.has_standin_proxy(window_id) {
-                    let flight_to = effect.flight_target().unwrap_or(to);
                     super::transitions::resident_proxy_begin(
                         window_id,
                         effect,
                         PresentationBegin {
                             window_id,
                             from,
-                            to: flight_to,
+                            to,
                         },
                         title,
                         transition,
@@ -244,16 +233,18 @@ pub(in crate::layout) fn land(
                     );
                     continue;
                 }
-                match cover_and_park(window_id, from, to, &facts, writer, standins) {
-                    Ok(()) => begins.push(PresentationBegin {
-                        window_id,
-                        from,
-                        to,
-                    }),
+                match cover_and_park(window_id, from, effect, &facts, writer, standins) {
+                    Ok(()) => {
+                        if effect.parks_real_window() {
+                            memory.record_applied(window_id, effect);
+                        }
+                        begins.push(PresentationBegin {
+                            window_id,
+                            from,
+                            to,
+                        });
+                    }
                     Err(error) => {
-                        // The cover stays over the window where it is; no
-                        // timeline starts, and the next reconcile converges
-                        // the container.
                         report_error(
                             diagnostics,
                             "transition park write refused",
@@ -279,9 +270,6 @@ pub(in crate::layout) fn land(
                 }
                 report.writes += 1;
                 report.written_windows.push(window_id);
-                // ADR-0044 §1/§5: the shared sink is where the off-screen legs
-                // lose any animation intent a pass granted them — the park
-                // leg and the unpack landing are always `Instant`.
                 let mut transition = transition;
                 transition.kind = super::transitions::write_transition_kind(
                     transition.kind,

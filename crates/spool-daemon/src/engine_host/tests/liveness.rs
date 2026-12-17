@@ -8,7 +8,6 @@
 
 use super::*;
 use crate::engine_host::reconcile::LIVENESS_POLL_INTERVAL;
-use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// Everything below runs on the `TestDesktop` world unless it needs the
@@ -37,25 +36,6 @@ fn mark_dead_with_inventory_caught_up(world: &Rc<RefCell<TestWorld>>, window_id:
     world.cg_inventory_readable = true;
     world.window_server_dead.insert(window_id);
     world.windows.retain(|live| live.id() != window_id);
-}
-
-/// One written, animated both-axes result: the pass report a staged size leg
-/// is registered from.
-fn animated_report(window_id: WindowId, from: Rect, to: Rect) -> spool_domain::LayoutPassReport {
-    spool_domain::LayoutPassReport {
-        window_results: vec![spool_domain::LayoutWindowReport {
-            window_id: legacy_surface_to_logical(window_id),
-            transition: spool_domain::FrameTransition {
-                from: Some(from),
-                to,
-                kind: spool_domain::TransitionKind::Animated,
-            },
-            status: spool_domain::LayoutWindowStatus::Written(
-                spool_domain::LayoutWindowReason::TargetChanged,
-            ),
-        }],
-        ..spool_domain::LayoutPassReport::default()
-    }
 }
 
 /// `start()` builds the initial tree; its own pass must not be mistaken for
@@ -243,9 +223,12 @@ fn the_survivors_refill_through_a_window_gone_pass() {
         world.write_axes
     );
     assert!(
-        world.write_axes.is_empty(),
-        "the pass itself writes no frame: {:?}",
-        world.write_axes
+        world
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("placeholder")),
+        "the pass writes no per-frame AX target"
     );
     // One survivor means exactly one running timeline for the freed space.
     assert_eq!(
@@ -341,14 +324,13 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
         standins.presented_windows().contains(&LogicalWindowId(1)),
         "the fixture presents a cover for the dead window"
     );
-    // The dead window is still in flight on a frame animation.
-    let space = host.spaces.current_space();
-    let report = animated_report(
-        WindowId(1),
+    // The dead window is still in flight on a stand-in frame animation.
+    host.start_stand_in_frame_animation(
+        LogicalWindowId(1),
         Rect::new(0.0, 0.0, 100.0, 100.0),
         Rect::new(200.0, 200.0, 300.0, 400.0),
+        Instant::now(),
     );
-    host.register_frame_animations(&report, space, false, &BTreeSet::new(), Instant::now());
     assert!(
         host.frame_animator.owns(WindowId(1)),
         "the fixture starts a frame animation for the dead window"

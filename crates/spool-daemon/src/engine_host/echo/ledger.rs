@@ -127,11 +127,7 @@ impl EchoLedger {
         generation: u64,
         transition: spool_domain::FrameTransition,
     ) -> bool {
-        let echo = if transition.kind == spool_domain::TransitionKind::Animated {
-            LayoutGeometryEcho::for_tween_transition(now, window_id, generation, transition)
-        } else {
-            LayoutGeometryEcho::for_transition(now, window_id, generation, transition)
-        };
+        let echo = LayoutGeometryEcho::for_transition(now, window_id, generation, transition);
         match echo {
             Some(echo) => {
                 self.rounds.insert(window_id, echo);

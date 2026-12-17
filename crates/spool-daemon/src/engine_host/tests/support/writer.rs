@@ -23,7 +23,8 @@ impl WindowWriting for TestWriter {
                 interactive,
                 axes: _,
             } => {
-                let animated = transition == TransitionKind::Animated;
+                let animated = false;
+                let _ = transition;
                 if reach == Reach::OffSpace {
                     world.writes += 1;
                     world.off_space_writes.push(window_id);

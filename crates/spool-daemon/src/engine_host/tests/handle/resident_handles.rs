@@ -430,6 +430,7 @@ fn a_slot_drag_handle_press_reads_windowserver_bounds_without_waiting_for_ax() {
 fn a_stand_in_space_refusal_does_not_swallow_a_slot_drag_handle_press() {
     let standins = TestStandIns {
         stand_in: Some((LogicalWindowId(1), Rect::new(0.0, 25.0, 1000.0, 750.0))),
+        ..Default::default()
     };
     let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
     host.start();
