@@ -18,7 +18,12 @@ pub(super) fn begin(window_id: LogicalWindowId, from: Rect, to: Rect) -> Present
 
 fn park_flight_to(window_id: LogicalWindowId, from: Rect, to: Rect) -> NativeAnim {
     let mut native = NativeAnim::default();
-    native.decide(window_id, Some(from), to, AnimationRoute::ParkPath);
+    native.decide(
+        window_id,
+        Some(from),
+        to,
+        AnimationRoute::StandInFlightWithLanding,
+    );
     native.began(&[begin(window_id, from, to)]);
     native
 }
@@ -63,11 +68,21 @@ fn same_target_pass_holds_while_flying_and_after_completion() {
     let mut native = park_flight_to(LogicalWindowId(2), from, to);
     let _ = native.pending_stand_in_flights();
 
-    let decision = native.decide(LogicalWindowId(2), Some(from), to, AnimationRoute::ParkPath);
+    let decision = native.decide(
+        LogicalWindowId(2),
+        Some(from),
+        to,
+        AnimationRoute::StandInFlightWithLanding,
+    );
     assert_eq!(decision, PresentationDecision::Hold);
 
     let _ = native.notify_animation_completed(LogicalWindowId(2));
-    let decision = native.decide(LogicalWindowId(2), Some(from), to, AnimationRoute::ParkPath);
+    let decision = native.decide(
+        LogicalWindowId(2),
+        Some(from),
+        to,
+        AnimationRoute::StandInFlightWithLanding,
+    );
     assert_eq!(decision, PresentationDecision::Hold);
 }
 
@@ -83,7 +98,7 @@ fn different_target_retargets_from_the_current_flight_target() {
         LogicalWindowId(3),
         Some(from),
         second,
-        AnimationRoute::ParkPath,
+        AnimationRoute::StandInFlightWithLanding,
     );
     assert_eq!(
         decision,
@@ -124,7 +139,12 @@ fn refused_landing_drops_the_flight_and_the_next_pass_reroutes_fresh() {
     native.notify_landing_outcome(LogicalWindowId(4), false);
     assert!(native.flight(LogicalWindowId(4)).is_none());
     assert!(native.is_idle());
-    let decision = native.decide(LogicalWindowId(4), Some(from), to, AnimationRoute::ParkPath);
+    let decision = native.decide(
+        LogicalWindowId(4),
+        Some(from),
+        to,
+        AnimationRoute::StandInFlightWithLanding,
+    );
     assert_eq!(
         decision,
         PresentationDecision::Begin {
@@ -145,7 +165,7 @@ fn interrupt_returns_the_episode_origin_and_newest_target() {
         LogicalWindowId(5),
         Some(from),
         second,
-        AnimationRoute::ParkPath,
+        AnimationRoute::StandInFlightWithLanding,
     );
     native.began(&[begin(LogicalWindowId(5), first, second)]);
 
@@ -220,19 +240,6 @@ fn abandon_removes_flight_and_queued_landing() {
 }
 
 #[test]
-fn direct_write_route_writes_without_touching_flight_state() {
-    let mut native = NativeAnim::default();
-    let decision = native.decide(
-        LogicalWindowId(9),
-        Some(rect(0.0, 0.0, 100.0, 100.0)),
-        rect(10.0, 10.0, 100.0, 100.0),
-        AnimationRoute::DirectWrite,
-    );
-    assert_eq!(decision, PresentationDecision::Write);
-    assert!(native.is_idle());
-}
-
-#[test]
 fn landing_queue_serializes_two_completions() {
     let from = rect(0.0, 0.0, 100.0, 100.0);
     let to_a = rect(200.0, 0.0, 100.0, 100.0);
@@ -242,13 +249,13 @@ fn landing_queue_serializes_two_completions() {
         LogicalWindowId(10),
         Some(from),
         to_a,
-        AnimationRoute::ParkPath,
+        AnimationRoute::StandInFlightWithLanding,
     );
     native.decide(
         LogicalWindowId(11),
         Some(from),
         to_b,
-        AnimationRoute::ParkPath,
+        AnimationRoute::StandInFlightWithLanding,
     );
     native.began(&[
         begin(LogicalWindowId(10), from, to_a),
@@ -284,7 +291,7 @@ fn retarget_drops_the_stale_landing_request() {
         LogicalWindowId(12),
         Some(from),
         to_b,
-        AnimationRoute::ParkPath,
+        AnimationRoute::StandInFlightWithLanding,
     );
     assert!(matches!(decision, PresentationDecision::Begin { .. }));
     native.began(&[begin(LogicalWindowId(12), to_a, to_b)]);

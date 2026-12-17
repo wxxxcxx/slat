@@ -79,8 +79,8 @@ fn the_interactive_transition_landing_retargets_running_flights_and_defers_the_w
 
 /// The interactive landing's follow hand-off: windows the pointer gesture
 /// owns (its parked covers) are written through the caller's writer — a
-/// `ParkedLandingWriter` two-leg landing in production — and never begin
-/// a second animation on top of their follow covers (ADR-0040, decision 5).
+/// follow-write landing in production — and never begin a second animation
+/// on top of their follow covers (ADR-0040, decision 5).
 #[test]
 fn the_interactive_transition_landing_writes_follow_windows_through() {
     let ids = [LogicalWindowId(5_200_120), LogicalWindowId(5_200_121)];

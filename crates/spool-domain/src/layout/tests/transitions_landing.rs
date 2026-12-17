@@ -5,21 +5,18 @@ use crate::layout::{
 };
 use crate::{LogicalWindowId, Rect, StandInContent, WindowLimits};
 
-/// The finished timeline's landing: resize offscreen, one placement, then
-/// the cover leaves — the same two legs the drag landing issues.
+/// The finished timeline's landing: one instant `Unpark` placement, then the
+/// cover leaves (ADR-0021: write first, cover second).
 #[test]
-fn landing_writes_two_legs_then_withdraws_the_cover() {
+fn landing_writes_one_unpark_then_withdraws_the_cover() {
     let id = LogicalWindowId(5_200_094);
     let target = Rect::new(200.0, 100.0, 300.0, 200.0);
-    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
 
     let landed = land_transition_window(
         id,
         LayoutEffect::PlaceRealWindow(target),
-        screen,
-        crate::OffscreenCorner::BottomRight,
         &fixture.writer,
         &fixture.diagnostics,
         &mut fixture.standins,
@@ -50,23 +47,20 @@ fn landing_writes_two_legs_then_withdraws_the_cover() {
 }
 
 /// A landing for a window whose Space is no longer visible (ticket 06)
-/// issues the same two legs through the off-Space locator: `AXWindows`
-/// does not list a background Space's windows, so the ordinary legs could
-/// not reach it. The cover still leaves after the write (ADR-0021 order)
+/// issues the same single `Unpark` landing through the off-Space locator:
+/// `AXWindows` does not list a background Space's windows, so the ordinary
+/// entry could not reach it. The cover still leaves after the write (ADR-0021 order)
 /// and the remembered effect records the target.
 #[test]
-fn an_off_space_landing_writes_two_legs_through_the_off_space_locator() {
+fn an_off_space_landing_writes_one_unpark_through_the_off_space_locator() {
     let id = LogicalWindowId(5_200_096);
     let target = Rect::new(200.0, 100.0, 300.0, 200.0);
-    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
 
     let landed = land_transition_window_off_space(
         id,
         LayoutEffect::PlaceRealWindow(target),
-        screen,
-        crate::OffscreenCorner::BottomRight,
         &fixture.writer,
         &fixture.diagnostics,
         &mut fixture.standins,
@@ -104,7 +98,6 @@ fn an_off_space_landing_writes_two_legs_through_the_off_space_locator() {
 fn a_refused_landing_retains_the_cover_with_diagnostics() {
     let id = LogicalWindowId(5_200_095);
     let target = Rect::new(200.0, 100.0, 300.0, 200.0);
-    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     fixture.state.borrow_mut().reject_writes = true;
@@ -112,8 +105,6 @@ fn a_refused_landing_retains_the_cover_with_diagnostics() {
     let landed = land_transition_window(
         id,
         LayoutEffect::PlaceRealWindow(target),
-        screen,
-        crate::OffscreenCorner::BottomRight,
         &fixture.writer,
         &fixture.diagnostics,
         &mut fixture.standins,
@@ -149,7 +140,6 @@ fn a_refused_landing_retains_the_cover_with_diagnostics() {
 fn a_refused_off_space_landing_retains_the_cover_with_diagnostics() {
     let id = LogicalWindowId(5_200_094);
     let target = Rect::new(200.0, 100.0, 300.0, 200.0);
-    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     fixture.state.borrow_mut().reject_writes = true;
@@ -157,8 +147,6 @@ fn a_refused_off_space_landing_retains_the_cover_with_diagnostics() {
     let landed = land_transition_window_off_space(
         id,
         LayoutEffect::PlaceRealWindow(target),
-        screen,
-        crate::OffscreenCorner::BottomRight,
         &fixture.writer,
         &fixture.diagnostics,
         &mut fixture.standins,

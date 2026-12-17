@@ -126,7 +126,6 @@ pub(super) fn prepare_effect(
     standins: &mut dyn StandInPresenter,
 ) {
     match effect {
-        LayoutEffect::PlaceRealWindow(_) => {}
         LayoutEffect::SnapshotProxy { proxy_rect, .. } => {
             // Cover first, then park: the user must never see an empty
             // container or the real window jump across the display.
@@ -135,10 +134,7 @@ pub(super) fn prepare_effect(
                 standins.register_snapshot(window_id, target);
             }
         }
-        LayoutEffect::ParkedRealWindow { .. } => {
-            standins.dismiss(window_id);
-            standins.unregister_snapshot(window_id);
-        }
+        LayoutEffect::PlaceRealWindow(_) | LayoutEffect::ParkedRealWindow { .. } => {}
     }
 }
 
@@ -147,7 +143,11 @@ pub(super) fn finish_effect(
     effect: LayoutEffect,
     standins: &mut dyn StandInPresenter,
 ) {
-    if matches!(effect, LayoutEffect::PlaceRealWindow(_)) {
+    // Write first, cover second (ADR-0021): a placed window dismisses the
+    // cover it landed under, and a parked window dismisses the cover only
+    // after its park write succeeded — never before, which would expose the
+    // real window.
+    if !matches!(effect, LayoutEffect::SnapshotProxy { .. }) {
         standins.dismiss(window_id);
         standins.unregister_snapshot(window_id);
     }

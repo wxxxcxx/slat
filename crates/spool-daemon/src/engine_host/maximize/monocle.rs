@@ -315,9 +315,8 @@ where
             .retain(|_, pending| pending.space != space);
         self.settle_pending_maximize_standins();
         let pass_now = std::time::Instant::now();
-        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
-        let writer = InteractiveWindowWriter(&registry_writer);
-        let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
+        let writer =
+            interactive_control_grace_writer(&self.writer, &self.identity, self.control_grace());
         let Some(report) = self.spaces.apply_monocle_handoff(
             &handoff,
             &writer,

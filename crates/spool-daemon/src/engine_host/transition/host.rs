@@ -97,7 +97,7 @@ where
             if !tick.finished {
                 continue;
             }
-            let Some(display) = self.target_display() else {
+            let Some(_display) = self.target_display() else {
                 // No readable display: the landing cannot prove an on-screen
                 // rect. Drop the flight; the cover stays and reconcile
                 // converges (ADR-0032: no rollback to the pre-animation frame).
@@ -112,16 +112,12 @@ where
                 retained.push(tick.window_id);
                 continue;
             };
-            let offscreen_corner = self.spaces.config().offscreen_corner;
-            let registry_writer =
-                super::super::registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+            let registry = super::super::writers::registry_writer(&self.writer, &self.identity);
             let landed_ok = self.spaces.land_transition_window(
                 space,
                 tick.window_id,
                 tick.rect,
-                display.visible_frame,
-                offscreen_corner,
-                &registry_writer,
+                &registry,
                 &self.desktop_diagnostics,
                 self.standins.as_mut(),
             );
@@ -262,19 +258,16 @@ where
         // A readable Space and display are the only things the landing needs;
         // without both the target is genuinely unavailable and the fallback
         // below applies.
-        if let (Some(space), Some(display)) = (self.spaces.window_space(window_id), display) {
+        if let (Some(space), Some(_display)) = (self.spaces.window_space(window_id), display) {
             // The window's Space just left the visible set, so `AXWindows` no
-            // longer lists it: the landing takes the off-Space locator on both
-            // legs. Same two-leg landing, same ADR-0021 cover order.
-            let registry_writer =
-                super::super::registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+            // longer lists it: the landing takes the off-Space entry point.
+            // Same single-`Unpark` landing, same ADR-0021 cover order.
+            let registry = super::super::writers::registry_writer(&self.writer, &self.identity);
             if self.spaces.land_transition_window_off_space(
                 space,
                 window_id,
                 landing,
-                display.visible_frame,
-                self.spaces.config().offscreen_corner,
-                &registry_writer,
+                &registry,
                 &self.desktop_diagnostics,
                 self.standins.as_mut(),
             ) {

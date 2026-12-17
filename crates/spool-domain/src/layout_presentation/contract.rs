@@ -60,9 +60,6 @@ pub struct StandInFlight {
 pub enum CompletionDisposition {
     /// The flight carried a landing intent: the endpoint switches identity.
     Land,
-    /// The flight was a stand-in retarget with no landing intent: the
-    /// stand-in stays.
-    Hold,
     /// A resident stand-in reached its endpoint: it stays resident at the
     /// target, the real window stays parked.
     Resident,

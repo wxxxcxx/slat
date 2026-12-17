@@ -124,9 +124,12 @@ impl LayoutPresentation for ScriptedPresentation {
 pub(super) fn animated(flights: &BTreeMap<LogicalWindowId, Rect>) -> ScriptedPresentation {
     let mut native = NativeAnim::default();
     for (window_id, target) in flights {
-        let PresentationDecision::Begin { from, .. } =
-            native.decide(*window_id, Some(*target), *target, AnimationRoute::ParkPath)
-        else {
+        let PresentationDecision::Begin { from, .. } = native.decide(
+            *window_id,
+            Some(*target),
+            *target,
+            AnimationRoute::StandInFlightWithLanding,
+        ) else {
             panic!("seeding a fresh flight always begins");
         };
         native.began(&[PresentationBegin {

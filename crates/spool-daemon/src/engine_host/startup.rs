@@ -1,4 +1,5 @@
 use super::registry_ports;
+use super::writers::registry_writer;
 use super::{EngineHost, GracefulRestoreRunner, restore_settle_delay};
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, ReadError,
@@ -81,7 +82,7 @@ where
         // pins one across its writes: a pinned generation would answer the
         // readback with the frames from before the windows were moved.
         let reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
-        let writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+        let writer = registry_writer(&self.writer, &self.identity);
         RestoreService::new(&reader, &reader, &writer, &self.desktop_diagnostics)
             .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
             .try_orphan_rescue(|window_id| self.spaces.parks_real_window(window_id))
@@ -119,7 +120,7 @@ where
         }
         // See `rescue`: restore owns the snapshot reads around its own writes.
         let reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
-        let writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+        let writer = registry_writer(&self.writer, &self.identity);
         RestoreService::new(&reader, &reader, &writer, &self.desktop_diagnostics)
             .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
             .graceful_restore(&managed, &parked)
@@ -181,7 +182,7 @@ where
             return managed.len() + parked.len();
         };
         let reader = registry_ports::RegistryReader::new(&self.desktop, identity);
-        let writer = registry_ports::RegistryWriter::new(&self.writer, identity);
+        let writer = registry_writer(&self.writer, identity);
         spool_domain::ParallelRestoreService::new(&reader, &reader, &writer, &self.diagnostics)
             .with_policy(self.attempts, self.settle)
             .graceful_restore(managed, parked)

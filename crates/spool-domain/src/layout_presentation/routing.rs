@@ -73,42 +73,22 @@ pub struct PassFacts {
     pub offscreen_corner: crate::OffscreenCorner,
 }
 
-/// Where an animation would start from (ADR-0044 §1's two rows).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnimationStart {
-    /// The real window is on screen at the effect's `from` frame.
-    RealWindow,
-    /// The real window is parked and a stand-in already carries the motion;
-    /// the flight retargets from wherever the stand-in is now.
-    StandInFlight,
-}
-
-/// Which of the ADR-0044 §1 four branches one changed window takes.
+/// Which of the ADR-0044 §1 accommodation branches one changed window takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimationRoute {
-    /// Real start, accommodated: one ordinary write; the system tweens it
-    /// (the direct-write path).
-    DirectWrite,
-    /// Real start, not accommodated: stand-in covers first, the real window
-    /// parks, the stand-in carries the motion and lands at the endpoint.
-    ParkPath,
-    /// Stand-in start, not accommodated: the stand-in flies to the target
-    /// and stays stand-in — no identity switch while the target cannot hold
-    /// the window's known limits.
+    /// The target cannot hold the window's known limits: the stand-in flies to
+    /// the target and stays stand-in — no identity switch while the target
+    /// cannot hold the window.
     StandInFlight,
-    /// Stand-in start, accommodated: the stand-in flies and the endpoint
-    /// switches identity (the two-phase landing) once the size matches.
+    /// The target fits: the stand-in flies and the endpoint switches identity
+    /// (the two-phase landing) once the size matches.
     StandInFlightWithLanding,
 }
 
-/// Route one changed window through the ADR-0044 §1 four branches. Pure:
-/// `limits` is the window's own size-limit fact — the accommodation
-/// predicate consults nothing else, not even who occupies the target.
-pub fn animation_route(
-    _start: AnimationStart,
-    target: Rect,
-    limits: WindowLimits,
-) -> AnimationRoute {
+/// Route one changed window by the ADR-0044 §1 accommodation predicate. Pure:
+/// `limits` is the window's own size-limit fact — the predicate consults
+/// nothing else, not even who occupies the target.
+pub fn animation_route(target: Rect, limits: WindowLimits) -> AnimationRoute {
     let accommodated = crate::layout::accommodates(limits, target);
     if accommodated {
         AnimationRoute::StandInFlightWithLanding

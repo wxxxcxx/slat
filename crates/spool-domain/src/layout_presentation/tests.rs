@@ -148,7 +148,7 @@ fn accommodation_asks_the_windows_own_limits_and_nothing_else() {
 /// the park path; a stand-in start keeps flying when the target does not
 /// fit, and lands once it does.
 #[test]
-fn routing_follows_the_four_branches() {
+fn routing_follows_the_accommodation_branches() {
     let fitting = Rect::new(400.0, 0.0, 400.0, 300.0);
     let too_small = Rect::new(0.0, 0.0, 100.0, 50.0);
     let min = WindowLimits {
@@ -157,34 +157,16 @@ fn routing_follows_the_four_branches() {
         ..WindowLimits::unconstrained()
     };
 
-    // Real start, fitting target → stand-in flight that lands (Item #196
-    // ticket 03 routed every discrete change through the stand-in).
+    // Fitting target → stand-in flight that lands (Item #196 ticket 03 routed
+    // every discrete change through the stand-in).
     assert_eq!(
-        animation_route(
-            AnimationStart::RealWindow,
-            fitting,
-            WindowLimits::unconstrained()
-        ),
+        animation_route(fitting, WindowLimits::unconstrained()),
         AnimationRoute::StandInFlightWithLanding
     );
-    // Real start, target violates a known minimum → resident stand-in flight.
+    // Target violates a known minimum → resident stand-in flight: the
+    // identity switch waits, no landing.
     assert_eq!(
-        animation_route(AnimationStart::RealWindow, too_small, min),
+        animation_route(too_small, min),
         AnimationRoute::StandInFlight
-    );
-    // Stand-in start, target cannot hold the window: the identity switch
-    // waits — no landing.
-    assert_eq!(
-        animation_route(AnimationStart::StandInFlight, too_small, min),
-        AnimationRoute::StandInFlight
-    );
-    // Stand-in start, target fits: the endpoint switches identity.
-    assert_eq!(
-        animation_route(
-            AnimationStart::StandInFlight,
-            fitting,
-            WindowLimits::unconstrained()
-        ),
-        AnimationRoute::StandInFlightWithLanding
     );
 }

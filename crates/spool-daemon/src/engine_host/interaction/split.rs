@@ -25,8 +25,8 @@
 
 use super::*;
 use spool_domain::{
-    FrameTransition, Rect, SlotProfile, SnapshotTarget, StandInContent, StandInMode,
-    TransitionKind, WindowLimits, WriteIntent, accommodates, calculate_offscreen_rect,
+    FrameTransition, Rect, SlotProfile, StandInContent, StandInMode, TransitionKind, WindowLimits,
+    WriteIntent, accommodates, calculate_offscreen_rect, cover_transition,
 };
 
 /// One dragged cascade window covered by the Split Handle drag.
@@ -124,23 +124,11 @@ where
                 covered.push(entry);
                 continue;
             }
-            let aspect = if entry.original_rect.size.height > 0.0 {
-                entry.original_rect.size.width / entry.original_rect.size.height
-            } else {
-                1.0
-            };
-            self.standins.set_mode(window_id, StandInMode::Transition);
-            self.standins.present(
+            cover_transition(
                 window_id,
                 entry.original_rect,
-                StandInContent::Snapshot(None),
-            );
-            self.standins.register_snapshot(
-                window_id,
-                SnapshotTarget {
-                    target_aspect_ratio: aspect,
-                    best_capture_size: entry.original_rect.size,
-                },
+                entry.original_rect,
+                self.standins.as_mut(),
             );
             if let Some(surface) = self.active_surface(window_id) {
                 let park_at = calculate_offscreen_rect(
@@ -233,17 +221,13 @@ where
                 .unwrap_or(entry.original_rect);
             let limits = self.split_handle_follow_limits(window_id);
             if accommodates(limits, target) {
-                let registry_writer = crate::engine_host::registry_ports::RegistryWriter::new(
-                    &self.writer,
-                    &self.identity,
-                );
+                let registry =
+                    crate::engine_host::writers::registry_writer(&self.writer, &self.identity);
                 let landed = self.spaces.land_transition_window(
                     follow.space,
                     window_id,
                     target,
-                    display.visible_frame,
-                    offscreen_corner,
-                    &registry_writer,
+                    &registry,
                     &self.desktop_diagnostics,
                     self.standins.as_mut(),
                 );

@@ -1,14 +1,10 @@
 //! The transition one Maximize write may carry, and the visible face a covered
 //! target currently occupies.
 
-use super::super::containment::calculate_offscreen_rect;
 use super::super::effect::LayoutEffect;
 use super::super::reconcile::LayoutMemory;
 use super::super::transitions::FrameTransition;
-use crate::{
-    LayoutConfig, LogicalWindowId, Rect, SnapshotTarget, StandInContent, StandInMode,
-    StandInPresenter,
-};
+use crate::{LayoutConfig, LogicalWindowId, Rect, StandInPresenter};
 
 /// The transition one Maximize write may carry.
 ///
@@ -48,31 +44,4 @@ pub(super) fn cover_visible_frame(
         Some(LayoutEffect::SnapshotProxy { proxy_rect, .. }) => Some(proxy_rect),
         _ => standins.stand_in_window_frame(window_id),
     }
-}
-
-/// Present the target's Transition cover and return the offscreen frame the
-/// real target must park at. Shared by the entry cover and park paths.
-pub(super) fn prepare_target_cover(
-    target: LogicalWindowId,
-    face: Rect,
-    effect_frame: Rect,
-    screen_bounds: Rect,
-    config: &LayoutConfig,
-    standins: &mut dyn StandInPresenter,
-) -> Rect {
-    let ratio = if effect_frame.size.height > 0.0 {
-        effect_frame.size.width / effect_frame.size.height
-    } else {
-        1.0
-    };
-    standins.set_mode(target, StandInMode::Transition);
-    standins.present(target, face, StandInContent::Snapshot(None));
-    standins.register_snapshot(
-        target,
-        SnapshotTarget {
-            target_aspect_ratio: ratio,
-            best_capture_size: effect_frame.size,
-        },
-    );
-    calculate_offscreen_rect(face.size, screen_bounds, config.offscreen_corner)
 }

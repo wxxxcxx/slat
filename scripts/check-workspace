@@ -150,6 +150,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-domain/src/layout/settled/mod.rs"),
     Path("crates/spool-domain/src/layout/settled/pass.rs"),
     Path("crates/spool-domain/src/layout/settled/preview.rs"),
+    Path("crates/spool-domain/src/layout/transitions/cover.rs"),
     Path("crates/spool-domain/src/layout/transitions/landing.rs"),
     Path("crates/spool-domain/src/layout/transitions/mod.rs"),
     Path("crates/spool-domain/src/layout/transitions/policy.rs"),

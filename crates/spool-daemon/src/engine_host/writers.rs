@@ -25,9 +25,9 @@ pub(crate) trait GracefulRestoreRunner {
     fn restore(&self, managed: &[LogicalWindowId], parked: &[LogicalWindowId]) -> usize;
 }
 
-pub(super) struct InteractiveWindowWriter<'a, W>(pub(super) &'a W);
+pub(super) struct InteractiveWindowWriter<W>(pub(super) W);
 
-impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
+impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<W> {
     /// The interactive pass's assembly-point policy: every placement this
     /// pass issues goes through the adapter's interactive path, which skips
     /// clamping and never pays the off-Space fallback scan. The pass rewrites
@@ -77,74 +77,36 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
     }
 }
 
-/// The drag landing's writer for windows the gesture parked offscreen (ticket 08).
-///
-/// A gesture-parked window's remembered frame still names its pre-drag
-/// on-screen rect — ticket 07's MouseDown park is a raw write that does not
-/// touch `LayoutMemory`. This wrapper rewrites every place-family write for
-/// those windows into two legs: first a `park` write resizes the window at its
-/// offscreen anchor, then one instant placement carries the final frame. The
-/// visible process is a single placement: no native move/resize animation, and
-/// no "old size at the new position" intermediate state (ADR-0040 addendum).
-/// Ticket 08 keeps the two legs even though the tiled policy is now always
-/// `Instant`: the offscreen resize is what releases the gesture cover without
-/// a size jump.
-pub(super) struct ParkedLandingWriter<'a, W> {
-    pub(super) inner: &'a W,
-    /// Windows the gesture parked offscreen (ticket 07 covers with a
-    /// `parked_from`). An empty set makes the wrapper a pure passthrough.
-    pub(super) parked: &'a BTreeSet<WindowId>,
-    pub(super) visible_frame: Rect,
-    pub(super) offscreen_corner: spool_domain::OffscreenCorner,
+/// The plain registry writer: logical domain ids translated to platform
+/// surfaces by the identity registry.
+pub(super) fn registry_writer<'a, W: WindowWriting>(
+    writer: &'a W,
+    identity: &'a WindowIdentityRegistry,
+) -> registry_ports::RegistryWriter<'a, W> {
+    registry_ports::RegistryWriter::new(writer, identity)
 }
 
-impl<W: WindowWriting> ParkedLandingWriter<'_, W> {
-    /// The two-leg placement: resize offscreen, then one placement that brings
-    /// the window back with the final frame. A refused resize leaves the
-    /// window parked and reports the refusal — the placement never runs, so
-    /// the cover stays up (ADR-0021) and the next reconcile converges.
-    fn place_parked(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        let resize_at = spool_domain::calculate_offscreen_rect(
-            frame.size,
-            self.visible_frame,
-            self.offscreen_corner,
-        );
-        self.inner
-            .write(window_id, spool_domain::WriteIntent::park(resize_at))?;
-        // The landing is an unpark: the real window leaves its offscreen park
-        // and lands on the visible target slot with the same suppression
-        // contract as the parking leg.
-        self.inner
-            .write(window_id, spool_domain::WriteIntent::unpark(frame))
-    }
+/// The settled/interactive writer chain without the interactive-path flag:
+/// registry translation followed by the control grace seam.
+pub(super) fn control_grace_writer<'a, W: WindowWriting>(
+    writer: &'a W,
+    identity: &'a WindowIdentityRegistry,
+    grace: ControlGrace,
+) -> standins::ControlGraceWriter<registry_ports::RegistryWriter<'a, W>> {
+    standins::ControlGraceWriter::new(registry_writer(writer, identity), grace)
 }
 
-impl<W: WindowWriting> WindowWriting for ParkedLandingWriter<'_, W> {
-    /// A parked window's placement is rewritten into the two-leg write; every
-    /// other intent is a passthrough. Park writes stay untouched: the leg that
-    /// parks the window is not itself a landing.
-    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
-        if matches!(
-            intent.kind,
-            WriteKind::Place { .. } | WriteKind::Unpark { .. }
-        ) && self.parked.contains(&window_id)
-        {
-            return self.place_parked(window_id, intent.frame);
-        }
-        self.inner.write(window_id, intent)
-    }
-
-    fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        self.inner.raise(window_id)
-    }
-
-    fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        self.inner.activate(window_id)
-    }
-
-    fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        self.inner.minimize(window_id)
-    }
+/// The interactive pass's full writer chain: registry translation, the
+/// interactive-path flag rewrite, then the control grace seam.
+pub(super) fn interactive_control_grace_writer<'a, W: WindowWriting>(
+    writer: &'a W,
+    identity: &'a WindowIdentityRegistry,
+    grace: ControlGrace,
+) -> standins::ControlGraceWriter<InteractiveWindowWriter<registry_ports::RegistryWriter<'a, W>>> {
+    standins::ControlGraceWriter::new(
+        InteractiveWindowWriter(registry_writer(writer, identity)),
+        grace,
+    )
 }
 
 impl<T> EngineDesktop for T where
@@ -159,10 +121,9 @@ impl<T> EngineDesktop for T where
 
 #[cfg(test)]
 mod tests {
-    use super::{InteractiveWindowWriter, ParkedLandingWriter};
+    use super::InteractiveWindowWriter;
     use spool_domain::{
-        OffscreenCorner, Rect, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent,
-        WriteKind,
+        Rect, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
     };
     use std::cell::RefCell;
 
@@ -235,42 +196,5 @@ mod tests {
             )),
             "the assembly point still forces the interactive path"
         );
-    }
-
-    #[test]
-    fn the_parked_landing_always_writes_a_full_frame() {
-        let inner = RecordingWriter::default();
-        let parked: std::collections::BTreeSet<WindowId> = [WindowId(1)].into_iter().collect();
-        let writer = ParkedLandingWriter {
-            inner: &inner,
-            parked: &parked,
-            visible_frame: frame(),
-            offscreen_corner: OffscreenCorner::Right,
-        };
-
-        writer
-            .write(
-                WindowId(1),
-                WriteIntent::place(frame(), false).with_axes(WriteAxes::PositionOnly),
-            )
-            .unwrap();
-
-        let intents = inner.intents.borrow();
-        assert_eq!(intents.len(), 2, "the landing is still two legs");
-        assert!(
-            matches!(intents[0].kind, WriteKind::Park { .. }),
-            "the first leg resizes the window at its off-screen anchor"
-        );
-        assert_eq!(
-            intents[1].axes(),
-            WriteAxes::Full,
-            "a narrowed intent never reaches the parked landing as-is"
-        );
-        assert_eq!(
-            intents[1].kind,
-            WriteKind::Unpark { interactive: false },
-            "the second leg is an explicit unpark carrying the full frame"
-        );
-        assert_eq!(intents[1].frame, frame());
     }
 }

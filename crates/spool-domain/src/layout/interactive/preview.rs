@@ -106,8 +106,8 @@ pub fn preview_interactive_layout(
 /// the command-entry landing whose changed windows may begin transition
 /// timelines — the Slot Drag MouseUp swap's path. `write_through` names the
 /// windows whose presentation the pointer gesture already owns (its follow
-/// covers), which are written through the caller's writer — a `ParkedLandingWriter`
-/// when the gesture parked them — and never begin a second animation.
+/// covers), which are written through the caller's writer — the follow-write
+/// adapter when the gesture parked them — and never begin a second animation.
 // The pass signature plus the strategy and the follow-write set; the settled
 // pass carries the same list plus one parameter (restore.rs precedent).
 #[allow(clippy::too_many_arguments)]

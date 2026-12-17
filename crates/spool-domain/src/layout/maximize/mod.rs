@@ -15,10 +15,13 @@ use super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
     StandInCoverFlight,
 };
-use super::transitions::{FrameTransition, TransitionKind};
+use super::transitions::{
+    FrameTransition, TransitionKind, cover_transition, park_at_for_effect, report_park_refused,
+    write_park,
+};
 use crate::{
     DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, StandInPresenter, WindowReading,
-    WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
+    WindowWriting, ids::legacy_logical_to_surface,
 };
 use std::collections::BTreeMap;
 
@@ -155,8 +158,7 @@ pub fn apply_maximize_layout(
     // target it finds proxied. A target parked with no cover needs nothing
     // special: the ordinary placement already unparks it.
     let target_had_cover = record_was_proxy || memory.has_standin_proxy(target);
-    let animation_enabled = config.window_frame_animation
-        && crate::FrameAnimationSpec::from_layout_config(config).is_some();
+    let animation_enabled = crate::is_layout_animation_enabled(config);
     let mut pending_target_park: Option<PendingTargetPark> = None;
     let mut pending_target_flight: Option<(Rect, Rect)> = None;
 
@@ -245,14 +247,9 @@ pub fn apply_maximize_layout(
                 cover_frame.or(real_face)
             };
             if let Some(face) = park_face {
-                let park_at = transition::prepare_target_cover(
-                    target,
-                    face,
-                    effect.frame(),
-                    screen_bounds,
-                    config,
-                    standins,
-                );
+                cover_transition(target, face, effect.frame(), standins);
+                let park_at =
+                    park_at_for_effect(effect, face.size, screen_bounds, config.offscreen_corner);
                 pending_target_park = Some(PendingTargetPark {
                     face,
                     park_at,
@@ -378,17 +375,6 @@ pub fn apply_maximize_layout(
                 standins,
                 &mut report,
             ),
-            None if matches!(effect, LayoutEffect::ParkedRealWindow { .. }) => {
-                // Park first, then hide any cover the neighbour still holds:
-                // dismissing before the write would expose its real window.
-                let result =
-                    write_effect(window_id, effect, note, writer, diagnostics, &mut report);
-                if result.is_ok() {
-                    standins.dismiss(window_id);
-                    standins.unregister_snapshot(window_id);
-                }
-                result
-            }
             None => apply_effect(
                 window_id,
                 note,
@@ -426,10 +412,7 @@ pub fn apply_maximize_layout(
     if let Some(pending) = pending_target_park {
         report.writes += 1;
         report.written_windows.push(target);
-        match writer.write(
-            legacy_logical_to_surface(target),
-            WriteIntent::park(pending.park_at),
-        ) {
+        match write_park(target, pending.park_at, writer) {
             Ok(()) => {
                 report.accepted_windows.push(target);
                 memory.clear_mismatch(target);
@@ -448,14 +431,7 @@ pub fn apply_maximize_layout(
                 });
             }
             Err(error) => {
-                report_error(
-                    diagnostics,
-                    "transition park write refused",
-                    target,
-                    error.to_string(),
-                    None,
-                    &mut report,
-                );
+                report_park_refused(target, &error, diagnostics, &mut report);
                 report.window_results.push(LayoutWindowReport {
                     window_id: target,
                     transition: pending.transition,

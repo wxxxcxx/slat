@@ -8,12 +8,14 @@ use super::super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
     StandInCoverFlight,
 };
-use super::super::transitions::FrameTransition;
+use super::super::transitions::{
+    FrameTransition, cover_transition_parts, park_at_for_effect, report_park_refused,
+    snapshot_target_for, write_park,
+};
 use super::maximize_transition;
 use crate::{
-    DiagnosticsReporting, FrameAnimationSpec, LayoutConfig, LogicalWindowId, Rect, SnapshotTarget,
-    StandInContent, StandInMode, StandInPresenter, WindowWriting, WriteIntent,
-    ids::legacy_logical_to_surface,
+    DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, SnapshotTarget, StandInPresenter,
+    WindowWriting,
 };
 
 /// One window's restored presentation for a Maximize exit.
@@ -116,33 +118,21 @@ pub fn apply_maximize_exit_placements(
             // presented at the live face, not at the effect's `proxy_rect`
             // the way `prepare_effect` does: presenting at the destination
             // first would teleport the cover before its flight starts.
-            if let Some(face) = flight.present_at {
-                standins.set_mode(window_id, StandInMode::Transition);
-                standins.present(window_id, face, StandInContent::Snapshot(None));
-            }
             // The cover needs one capture of the real window's current content
             // (Item #170 H1): without it the presenter falls back to the stale
             // `last_screenshots` frame or blank glass for the whole flight.
-            if let Some(snapshot) = flight.capture {
-                standins.register_snapshot(window_id, snapshot);
-            }
+            cover_transition_parts(window_id, flight.present_at, flight.capture, standins);
             if flight.present_at.is_some() {
-                let park_at = match effect {
-                    LayoutEffect::SnapshotProxy { offscreen_rect, .. } => offscreen_rect,
-                    LayoutEffect::PlaceRealWindow(_) | LayoutEffect::ParkedRealWindow { .. } => {
-                        super::super::containment::calculate_offscreen_rect(
-                            flight.from.size,
-                            screen_bounds,
-                            config.offscreen_corner,
-                        )
-                    }
-                };
+                let park_at = park_at_for_effect(
+                    effect,
+                    flight.from.size,
+                    screen_bounds,
+                    config.offscreen_corner,
+                );
                 report.writes += 1;
                 report.written_windows.push(window_id);
-                if let Err(error) = writer.write(
-                    legacy_logical_to_surface(window_id),
-                    WriteIntent::park(park_at),
-                ) {
+                if let Err(error) = write_park(window_id, park_at, writer) {
+                    report_park_refused(window_id, &error, diagnostics, &mut report);
                     report.window_results.push(LayoutWindowReport {
                         window_id,
                         transition,
@@ -271,8 +261,7 @@ fn exit_cover_flight(
     screen_bounds: Rect,
     standins: &dyn StandInPresenter,
 ) -> Option<ExitCoverFlight> {
-    if !(config.window_frame_animation && FrameAnimationSpec::from_layout_config(config).is_some())
-    {
+    if !crate::is_layout_animation_enabled(config) {
         return None;
     }
     let visible = |frame: Option<Rect>| {
@@ -324,14 +313,7 @@ fn exit_cover_flight(
 /// window's current content under the flying cover instead of a stale frame
 /// or blank glass.
 fn exit_snapshot_target(effect: LayoutEffect, face: Option<Rect>) -> Option<SnapshotTarget> {
-    effect.snapshot_target().or_else(|| {
-        face.map(|face| SnapshotTarget {
-            target_aspect_ratio: if face.size.height > 0.0 {
-                face.size.width / face.size.height
-            } else {
-                1.0
-            },
-            best_capture_size: face.size,
-        })
-    })
+    effect
+        .snapshot_target()
+        .or_else(|| face.map(snapshot_target_for))
 }

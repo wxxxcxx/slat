@@ -85,16 +85,8 @@ where
         // Frame Animation (ADR-0046 §1): the innermost leg swallows an
         // `Animated` placement so the pass only decides the target; the
         // engine loop writes the frames from the report this pass returns.
-        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
-        let interactive = InteractiveWindowWriter(&registry_writer);
-        let grace = standins::ControlGraceWriter::new(&interactive, self.control_grace());
-        let parked_surface = registry_ports::encoded_window_set(write_through);
-        let writer = ParkedLandingWriter {
-            inner: &grace,
-            parked: &parked_surface,
-            visible_frame: display.visible_frame,
-            offscreen_corner: self.spaces.config().offscreen_corner,
-        };
+        let writer =
+            interactive_control_grace_writer(&self.writer, &self.identity, self.control_grace());
         let facts = spool_domain::PassFacts {
             origin,
             screen_bounds: display.visible_frame,
@@ -192,8 +184,7 @@ where
             self.apply_maximize_layout_for(display);
             return;
         }
-        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
-        let writer = standins::ControlGraceWriter::new(&registry_writer, self.control_grace());
+        let writer = control_grace_writer(&self.writer, &self.identity, self.control_grace());
         let registry_reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let facts = spool_domain::PassFacts {
             origin,

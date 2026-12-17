@@ -259,3 +259,40 @@ pub trait WindowWriting {
         ))
     }
 }
+
+/// Borrowed writers are writers themselves, so the engine's writer-chain
+/// wrappers can own their inner writer by value while call sites keep
+/// borrowing the platform adapter.
+impl<W: WindowWriting + ?Sized> WindowWriting for &W {
+    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        (**self).write(window_id, intent)
+    }
+
+    fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        (**self).raise(window_id)
+    }
+
+    fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        (**self).activate(window_id)
+    }
+
+    fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        (**self).minimize(window_id)
+    }
+
+    fn press_minimize_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        (**self).press_minimize_button(window_id)
+    }
+
+    fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        (**self).close(window_id)
+    }
+
+    fn enter_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        (**self).enter_fullscreen(window_id)
+    }
+
+    fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        (**self).press_fullscreen_button(window_id)
+    }
+}

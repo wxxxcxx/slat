@@ -1,8 +1,8 @@
 use super::types::{FlightIntent, FlightPhase, FlightState};
 use crate::layout::LayoutEffect;
 use crate::layout_presentation::{
-    AnimationRoute, AnimationStart, CompletionDisposition, PassFacts, PresentationBegin,
-    PresentationDecision, StandInFlight, animation_route,
+    AnimationRoute, CompletionDisposition, PassFacts, PresentationBegin, PresentationDecision,
+    StandInFlight, animation_route,
 };
 use crate::restore::frame_is_visible;
 use crate::{AnimationTick, LogicalWindowId, Rect, TransitionInterruption, WindowLimits};
@@ -44,7 +44,7 @@ impl NativeAnim {
     ) -> PresentationDecision {
         if let Some(_flight) = self.flight(window_id) {
             let face = effect.flight_target().unwrap_or_else(|| effect.frame());
-            let route = animation_route(AnimationStart::StandInFlight, face, limits);
+            let route = animation_route(face, limits);
             return self.decide_claim(window_id, from, face, route);
         }
         // An effect with no visible face is a pure off-screen leg
@@ -66,7 +66,7 @@ impl NativeAnim {
         if !on_screen(face) {
             return PresentationDecision::Write;
         }
-        let route = animation_route(AnimationStart::StandInFlight, face, limits);
+        let route = animation_route(face, limits);
         self.decide_claim(window_id, from.or(Some(face)), face, route)
     }
 
@@ -122,23 +122,16 @@ impl NativeAnim {
                 running: true,
             };
         }
-        match route {
-            AnimationRoute::DirectWrite => PresentationDecision::Write,
-            AnimationRoute::ParkPath
-            | AnimationRoute::StandInFlight
-            | AnimationRoute::StandInFlightWithLanding => {
-                self.claims.insert(
-                    window_id,
-                    Claim {
-                        target: to,
-                        intent: intent_for(route),
-                    },
-                );
-                PresentationDecision::Begin {
-                    from: transition_from.unwrap_or(to),
-                    running: false,
-                }
-            }
+        self.claims.insert(
+            window_id,
+            Claim {
+                target: to,
+                intent: intent_for(route),
+            },
+        );
+        PresentationDecision::Begin {
+            from: transition_from.unwrap_or(to),
+            running: false,
         }
     }
 
@@ -290,9 +283,7 @@ impl NativeAnim {
 
 fn intent_for(route: AnimationRoute) -> FlightIntent {
     match route {
-        AnimationRoute::ParkPath
-        | AnimationRoute::StandInFlightWithLanding
-        | AnimationRoute::DirectWrite => FlightIntent::Land,
+        AnimationRoute::StandInFlightWithLanding => FlightIntent::Land,
         AnimationRoute::StandInFlight => FlightIntent::Resident,
     }
 }

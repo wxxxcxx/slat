@@ -54,9 +54,8 @@ where
         self.pending_maximize_exit_siblings
             .retain(|_, pending| pending.space != space);
         self.settle_pending_maximize_standins();
-        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
-        let writer = InteractiveWindowWriter(&registry_writer);
-        let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
+        let writer =
+            interactive_control_grace_writer(&self.writer, &self.identity, self.control_grace());
         let registry_reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let pass_now = std::time::Instant::now();
         let report = self.spaces.apply_maximize_layout_in_space(
@@ -188,7 +187,7 @@ where
             }
             return;
         };
-        let Some(display) = self.target_display() else {
+        let Some(_display) = self.target_display() else {
             self.report_transition_diagnostic(
                 "maximize cover flight landing deferred: no readable display",
                 vec![window_id],
@@ -204,15 +203,12 @@ where
             self.settle_pending_maximize_exit_siblings(window_id);
             return;
         };
-        let offscreen_corner = self.spaces.config().offscreen_corner;
-        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+        let registry = registry_writer(&self.writer, &self.identity);
         let landed = self.spaces.land_transition_window(
             space,
             window_id,
             target,
-            display.visible_frame,
-            offscreen_corner,
-            &registry_writer,
+            &registry,
             &self.desktop_diagnostics,
             self.standins.as_mut(),
         );
@@ -276,9 +272,8 @@ where
             );
             return;
         };
-        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
-        let writer = InteractiveWindowWriter(&registry_writer);
-        let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
+        let writer =
+            interactive_control_grace_writer(&self.writer, &self.identity, self.control_grace());
         let report = self.spaces.apply_maximize_exit_placements(
             pending.space,
             target,

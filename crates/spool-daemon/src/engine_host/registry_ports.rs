@@ -21,12 +21,6 @@ fn encode(logical: LogicalWindowId) -> Option<WindowId> {
     u32::try_from(logical.0).ok().map(WindowId)
 }
 
-pub(in crate::engine_host) fn encoded_window_set(
-    logical: &BTreeSet<LogicalWindowId>,
-) -> BTreeSet<WindowId> {
-    logical.iter().filter_map(|id| encode(*id)).collect()
-}
-
 fn encode_window(mut window: Window, identity: &WindowIdentityRegistry) -> Option<Window> {
     if let Some(logical) = identity.logical_id_for_surface(window.id) {
         window.id = encode(logical)?;

@@ -1,82 +1,24 @@
 use super::super::effect::{LayoutEffect, finish_effect};
 use super::super::reconcile::{LayoutMemory, emit_window_error};
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, OffscreenCorner,
-    Reach, Rect, StandInPresenter, WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, StandInPresenter,
+    WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
 };
 use std::collections::BTreeMap;
 
-/// Land one finished transition timeline: the two-leg write — resize at the
-/// offscreen anchor, then one placement (ticket 08 semantics, the same legs
-/// `ParkedLandingWriter` issues on the drag path) — followed by the stand-in
-/// withdrawal (ADR-0021: write first, cover second).
+/// Land one finished transition timeline: one `Unpark` placement at the
+/// target frame, followed by the stand-in withdrawal (ADR-0021: write first,
+/// cover second).
 ///
 /// Returns whether the write landed. A refusal keeps the cover up — it is the
 /// only surface over the container — and leaves the remembered effect
 /// untouched, so the next reconcile converges; the refusal and the retained
 /// cover are both diagnosed, never silent (engineering rule 5).
-// The two-leg landing's facts: window, effect, geometry, and the three
-// ports it needs (restore.rs precedent).
-#[allow(clippy::too_many_arguments)]
+// The landing's facts: window, effect, and the ports it needs (restore.rs
+// precedent).
 pub fn land_transition_window(
     window_id: LogicalWindowId,
     effect: LayoutEffect,
-    screen_bounds: Rect,
-    offscreen_corner: OffscreenCorner,
-    writer: &dyn WindowWriting,
-    diagnostics: &dyn DiagnosticsReporting,
-    standins: &mut dyn StandInPresenter,
-    memory: &mut LayoutMemory,
-) -> bool {
-    land_transition_window_with_reach(
-        window_id,
-        effect,
-        screen_bounds,
-        offscreen_corner,
-        Reach::Visible,
-        writer,
-        diagnostics,
-        standins,
-        memory,
-    )
-}
-
-/// [`land_transition_window`] for a window whose Space is no longer visible
-/// (ticket 06): `AXWindows` does not list a background Space's windows, so
-/// both legs go through the bounded off-Space locator. Everything else — the
-/// two-leg order, the remembered effect, the cover-first withdrawal — is the
-/// same landing, not a second mechanism.
-#[allow(clippy::too_many_arguments)]
-pub fn land_transition_window_off_space(
-    window_id: LogicalWindowId,
-    effect: LayoutEffect,
-    screen_bounds: Rect,
-    offscreen_corner: OffscreenCorner,
-    writer: &dyn WindowWriting,
-    diagnostics: &dyn DiagnosticsReporting,
-    standins: &mut dyn StandInPresenter,
-    memory: &mut LayoutMemory,
-) -> bool {
-    land_transition_window_with_reach(
-        window_id,
-        effect,
-        screen_bounds,
-        offscreen_corner,
-        Reach::OffSpace,
-        writer,
-        diagnostics,
-        standins,
-        memory,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn land_transition_window_with_reach(
-    window_id: LogicalWindowId,
-    effect: LayoutEffect,
-    _screen_bounds: Rect,
-    _offscreen_corner: OffscreenCorner,
-    _reach: Reach,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
@@ -111,4 +53,18 @@ fn land_transition_window_with_reach(
             false
         }
     }
+}
+
+/// [`land_transition_window`] for a window whose Space is no longer visible
+/// (ticket 06): the same single `Unpark` landing and cover-first withdrawal,
+/// reached through the caller's off-Space-capable writer.
+pub fn land_transition_window_off_space(
+    window_id: LogicalWindowId,
+    effect: LayoutEffect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+) -> bool {
+    land_transition_window(window_id, effect, writer, diagnostics, standins, memory)
 }

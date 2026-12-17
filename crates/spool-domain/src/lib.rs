@@ -99,14 +99,14 @@ pub use layout::{
     accommodates, apply_interactive_layout_with_presentation, apply_maximize_exit_placements,
     apply_maximize_handoff, apply_maximize_layout, apply_settled_layout_with_transitions,
     apply_settled_preview_with_transitions, calculate_offscreen_rect, classify_settle_write_axes,
-    constrained_maximize_target_rect, evaluate_window_state, evaluate_window_state_with_frame,
-    land_transition_window, land_transition_window_off_space, maximize_target_rect,
-    planned_window_write, preview_interactive_layout, rectangles_within_tolerance,
+    constrained_maximize_target_rect, cover_transition, evaluate_window_state,
+    evaluate_window_state_with_frame, land_transition_window, land_transition_window_off_space,
+    maximize_target_rect, planned_window_write, preview_interactive_layout,
+    rectangles_within_tolerance,
 };
 pub use layout_presentation::{
-    AnimationRoute, AnimationStart, AnimationTick, CompletionDisposition, InstantPresentation,
-    LayoutPresentation, PassFacts, PassOrigin, PresentationBegin, PresentationDecision,
-    StandInFlight, animation_route,
+    AnimationRoute, AnimationTick, CompletionDisposition, InstantPresentation, LayoutPresentation,
+    PassFacts, PassOrigin, PresentationBegin, PresentationDecision, StandInFlight, animation_route,
 };
 pub use native_anim::{FlightIntent, FlightPhase, FlightState, NativeAnim};
 pub use navigation::{
@@ -153,7 +153,7 @@ pub use presentation::{
     ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec, ToastText,
     ToastWindowPresentationSpec, ease_out_cubic, frame_hz_after, frame_rate_ceiling_hz,
     frame_write_axes, frame_write_budget, frame_write_operations, interpolate_frame,
-    landing_write_axes, sane_refresh_rate_hz,
+    is_layout_animation_enabled, landing_write_axes, sane_refresh_rate_hz,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,

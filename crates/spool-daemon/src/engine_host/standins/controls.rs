@@ -137,18 +137,18 @@ pub(super) fn is_wired(control: StandInControl) -> bool {
 
 /// Writer wrapper that drops layout writes for windows under a control action
 /// grace period. Every other window keeps its normal settled/interactive path.
-pub(in crate::engine_host) struct ControlGraceWriter<'a, W> {
-    inner: &'a W,
+pub(in crate::engine_host) struct ControlGraceWriter<W> {
+    inner: W,
     pending: ControlGrace,
 }
 
-impl<'a, W> ControlGraceWriter<'a, W> {
-    pub(in crate::engine_host) fn new(inner: &'a W, pending: ControlGrace) -> Self {
+impl<W> ControlGraceWriter<W> {
+    pub(in crate::engine_host) fn new(inner: W, pending: ControlGrace) -> Self {
         Self { inner, pending }
     }
 }
 
-impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
+impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
     /// Layout writes for a window under a control action grace period are
     /// dropped silently — the action itself decides that window's next frame,
     /// so a placement racing the action would fight it. Every other intent is

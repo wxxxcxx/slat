@@ -188,9 +188,11 @@ where
         let placements = self.maximize_exit_placements(space, &exit, &display);
         let pass_now = std::time::Instant::now();
         let report = {
-            let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
-            let writer = InteractiveWindowWriter(&registry_writer);
-            let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
+            let writer = interactive_control_grace_writer(
+                &self.writer,
+                &self.identity,
+                self.control_grace(),
+            );
             self.spaces.apply_maximize_exit_placements(
                 space,
                 exit.target,

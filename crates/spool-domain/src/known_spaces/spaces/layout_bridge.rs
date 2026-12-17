@@ -51,17 +51,15 @@ impl KnownSpaces {
     }
 
     /// Land one finished transition timeline in the named Known Space. The
-    /// window's remembered effect records the target only when the two-leg
-    /// write lands; a refusal leaves the cover up for reconcile to converge.
+    /// window's remembered effect records the target only when the single
+    /// `Unpark` write lands; a refusal leaves the cover up for reconcile to
+    /// converge.
     // Mirrors the domain landing's parameter list (restore.rs precedent).
-    #[allow(clippy::too_many_arguments)]
     pub fn land_transition_window(
         &mut self,
         space: SpaceId,
         window_id: LogicalWindowId,
         target: Rect,
-        screen_bounds: Rect,
-        offscreen_corner: crate::OffscreenCorner,
         writer: &dyn WindowWriting,
         diagnostics: &dyn DiagnosticsReporting,
         standins: &mut dyn StandInPresenter,
@@ -72,8 +70,6 @@ impl KnownSpaces {
         crate::land_transition_window(
             window_id,
             crate::LayoutEffect::PlaceRealWindow(target),
-            screen_bounds,
-            offscreen_corner,
             writer,
             diagnostics,
             standins,
@@ -82,16 +78,14 @@ impl KnownSpaces {
     }
 
     /// [`Self::land_transition_window`] for a window whose Space is no longer
-    /// visible (ticket 06): the same landing through the off-Space locator.
+    /// visible (ticket 06): the same single-`Unpark` landing through an
+    /// off-Space-capable writer.
     // Mirrors the domain landing's parameter list (restore.rs precedent).
-    #[allow(clippy::too_many_arguments)]
     pub fn land_transition_window_off_space(
         &mut self,
         space: SpaceId,
         window_id: LogicalWindowId,
         target: Rect,
-        screen_bounds: Rect,
-        offscreen_corner: crate::OffscreenCorner,
         writer: &dyn WindowWriting,
         diagnostics: &dyn DiagnosticsReporting,
         standins: &mut dyn StandInPresenter,
@@ -102,8 +96,6 @@ impl KnownSpaces {
         crate::land_transition_window_off_space(
             window_id,
             crate::LayoutEffect::PlaceRealWindow(target),
-            screen_bounds,
-            offscreen_corner,
             writer,
             diagnostics,
             standins,

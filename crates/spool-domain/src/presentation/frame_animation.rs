@@ -49,6 +49,13 @@ pub const FRAME_ANIMATION_DOWNSHIFT_AFTER: u32 = 2;
 /// Consecutive frames with headroom before the rate climbs one rung.
 pub const FRAME_ANIMATION_UPSHIFT_AFTER: u32 = 4;
 
+/// Whether the configuration enables layout animation at all: both the
+/// window-frame animation switch and a non-zero transition timeline spec must
+/// be present. The single predicate every layout path consults.
+pub fn is_layout_animation_enabled(config: &LayoutConfig) -> bool {
+    config.window_frame_animation && FrameAnimationSpec::from_layout_config(config).is_some()
+}
+
 /// The frame-animation parameters one layout transition runs with.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameAnimationSpec {
