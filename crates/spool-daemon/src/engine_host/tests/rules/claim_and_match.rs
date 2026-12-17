@@ -1,7 +1,7 @@
 //! Which rule claims a window, and how unreadable facts defer that decision.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 #[test]
@@ -531,7 +531,7 @@ fn a_background_space_window_never_gets_a_decision_or_first_seen_claim() {
     );
     assert_eq!(
         host.rule_ledgers.first_window_for(shared_pid),
-        Some(WindowId(3)),
+        Some(LogicalWindowId(3)),
         "the background window never claims first-seen only to make the visible one miss"
     );
     assert_eq!(managed_layers(&host, WindowId(3)), (false, true));

@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -10,6 +9,7 @@ where
     pub(in crate::engine_host) fn dump_window(
         &self,
         space: SpaceId,
+        logical: LogicalWindowId,
         window_id: WindowId,
         placement: DumpWindowPlacement<'_>,
         visible_spaces: Option<&BTreeSet<SpaceId>>,
@@ -26,15 +26,13 @@ where
             owner_rule,
         } = placement;
         let cached = self.desktop.recent_window_snapshot(window_id);
-        let parked_frame = memory.parked_frame(legacy_surface_to_logical(window_id));
-        let standin = memory.has_standin_proxy(legacy_surface_to_logical(window_id));
+        let parked_frame = memory.parked_frame(logical);
+        let standin = memory.has_standin_proxy(logical);
         let focused = match focus_owner {
-            FocusOwner::Tiling(owner) | FocusOwner::Floating(owner) => {
-                *owner == legacy_surface_to_logical(window_id)
-            }
+            FocusOwner::Tiling(owner) | FocusOwner::Floating(owner) => *owner == logical,
             FocusOwner::None => false,
         };
-        let onscreen = (standin || !memory.parks_real_window(legacy_surface_to_logical(window_id)))
+        let onscreen = (standin || !memory.parks_real_window(logical))
             && cached.as_ref().is_some_and(|snapshot| {
                 snapshot.is_on_screen && !snapshot.is_minimized && !snapshot.is_hidden
             });
@@ -62,11 +60,7 @@ where
             .slot_profile_for_space(space)
             .map(|profile| profile.ratios().to_vec())
             .unwrap_or_default();
-        let (rule, rule_application, rule_detail) = match self
-            .rule_ledgers
-            .decisions
-            .get(legacy_surface_to_logical(window_id))
-        {
+        let (rule, rule_application, rule_detail) = match self.rule_ledgers.decisions.get(logical) {
             None => (None, None, None),
             Some(RuleDecision::NoMatch) => (None, Some("noMatch".to_owned()), None),
             Some(RuleDecision::NotAdopted) => (None, Some("notAdopted".to_owned()), None),
@@ -85,7 +79,7 @@ where
                 detail.clone(),
             ),
         };
-        let rule_source = self.rule_source_label(window_id);
+        let rule_source = self.rule_source_label(logical);
 
         spool_ipc::DumpWindow {
             window_id: window_id.0,
@@ -102,7 +96,7 @@ where
             pid: cached.as_ref().map(|snapshot| snapshot.pid.0),
             title: cached.as_ref().and_then(|snapshot| snapshot.title.clone()),
             layout: layout.map(dump_rect),
-            real: if memory.parks_real_window(legacy_surface_to_logical(window_id)) {
+            real: if memory.parks_real_window(logical) {
                 parked_frame.or_else(|| cached.as_ref().and_then(|snapshot| snapshot.frame))
             } else {
                 real_bounds
@@ -111,7 +105,7 @@ where
             }
             .map(dump_rect),
             parked_frame: parked_frame.map(dump_rect),
-            parked: memory.parks_real_window(legacy_surface_to_logical(window_id)),
+            parked: memory.parks_real_window(logical),
             standin,
             onscreen,
             facts_age: cached.as_ref().map(|snapshot| spool_ipc::DumpFactAge {

@@ -16,7 +16,7 @@ fn three_failed_rebuilds_abandon_the_window_with_a_snapshotless_placeholder() {
         blur_radius: 0,
     };
     standins.content.borrow_mut().insert(
-        WindowId(1),
+        LogicalWindowId(1),
         StandInContent::Snapshot(Some(screenshot.clone())),
     );
 
@@ -234,7 +234,7 @@ fn a_rect_mismatch_rewrites_the_standin_frame_once_and_never_dismisses() {
     let expected = expected_standin_rect(&standins);
     // The platform clamped the stand-in beyond the layout tolerance.
     standins.frames.borrow_mut().insert(
-        WindowId(1),
+        LogicalWindowId(1),
         DomainRect::new(
             expected.origin.x,
             expected.origin.y,
@@ -275,7 +275,7 @@ fn a_rect_mismatch_rewrites_the_standin_frame_once_and_never_dismisses() {
     );
     assert_eq!(
         standins.frame_reads.borrow().as_slice(),
-        &[WindowId(1)],
+        &[LogicalWindowId(1)],
         "rect convergence reads the Spool-owned stand-in frame exactly once"
     );
 
@@ -302,11 +302,11 @@ fn a_second_rect_mismatch_dismisses_and_rebuilds_from_the_cached_rect() {
         blur_radius: 0,
     };
     standins.content.borrow_mut().insert(
-        WindowId(1),
+        LogicalWindowId(1),
         StandInContent::Snapshot(Some(screenshot.clone())),
     );
     standins.frames.borrow_mut().insert(
-        WindowId(1),
+        LogicalWindowId(1),
         DomainRect::new(
             expected.origin.x + 30.0,
             expected.origin.y + 30.0,
@@ -340,7 +340,7 @@ fn a_second_rect_mismatch_dismisses_and_rebuilds_from_the_cached_rect() {
     let (rebuilt_window, rebuilt_rect, rebuilt_content) = presentations
         .last()
         .expect("the pending rebuild presents the stand-in again");
-    assert_eq!(*rebuilt_window, WindowId(1));
+    assert_eq!(*rebuilt_window, LogicalWindowId(1));
     assert_eq!(
         *rebuilt_rect, expected,
         "the rebuild uses the cached interaction rect"
@@ -380,7 +380,7 @@ fn a_persistently_clamped_rect_abandons_after_three_failed_rebuilds() {
     // AppKit rejects the frame on every rebuild: without the 3-strike bound
     // this would rewrite and destroy forever.
     standins.frames.borrow_mut().insert(
-        WindowId(1),
+        LogicalWindowId(1),
         DomainRect::new(
             expected.origin.x,
             expected.origin.y,
@@ -465,7 +465,7 @@ fn a_rebuilt_standin_reuses_the_capabilities_already_read_for_its_window() {
     let rect = *standins
         .rects
         .borrow()
-        .get(&WindowId(1))
+        .get(&LogicalWindowId(1))
         .expect("the proxied window starts covered");
     let point = Point::new(rect.origin.x + 10.0, rect.origin.y + 10.0);
     host.update_standin_control_hover(point);
@@ -483,7 +483,7 @@ fn a_rebuilt_standin_reuses_the_capabilities_already_read_for_its_window() {
     // The presented frame drifts from the remembered layout rect: the first
     // reconcile rewrites it, the second destroys and re-presents the stand-in.
     standins.frames.borrow_mut().insert(
-        WindowId(1),
+        LogicalWindowId(1),
         DomainRect::new(
             rect.origin.x + 40.0,
             rect.origin.y,
@@ -510,7 +510,7 @@ fn a_rebuilt_standin_reuses_the_capabilities_already_read_for_its_window() {
         "the re-presented stand-in re-pushes its cluster instead of leaving the new platform window blank"
     );
     let (window, presentation) = presentations.last().expect("a post-rebuild presentation");
-    assert_eq!(*window, WindowId(1));
+    assert_eq!(*window, LogicalWindowId(1));
     assert!(
         presentation.controls.iter().all(|state| state.enabled),
         "the rebuild keeps the capabilities the engine already read, got {:?}",
@@ -518,7 +518,7 @@ fn a_rebuilt_standin_reuses_the_capabilities_already_read_for_its_window() {
     );
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), true)),
+        Some((LogicalWindowId(1), true)),
         "the pointer never left, so the rebuilt cluster stays revealed"
     );
 }
@@ -535,7 +535,12 @@ fn a_closed_window_dismisses_its_standin() {
         },
     );
     host.sync_windows(spool_domain::PassOrigin::Background);
-    assert!(standins.presented.borrow().contains_key(&WindowId(1)));
+    assert!(
+        standins
+            .presented
+            .borrow()
+            .contains_key(&LogicalWindowId(1))
+    );
 
     world
         .borrow_mut()
@@ -545,7 +550,10 @@ fn a_closed_window_dismisses_its_standin() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
-        !standins.presented.borrow().contains_key(&WindowId(1)),
+        !standins
+            .presented
+            .borrow()
+            .contains_key(&LogicalWindowId(1)),
         "membership reconcile dismisses the cover after the close landed"
     );
 }
@@ -581,7 +589,7 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
     host.update_standin_control_hover(minimize_control_center());
     assert!(host.begin_standin_control_press(minimize_control_center()));
     assert!(host.finish_standin_control_press(minimize_control_center()));
-    assert!(host.controls_are_pending_for(WindowId(1)));
+    assert!(host.controls_are_pending_for(LogicalWindowId(1)));
 
     world.borrow_mut().limits.insert(
         WindowId(1),
@@ -595,7 +603,7 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
     host.on_window_fact(WindowFactChange::Minimized(WindowId(1)));
 
     assert!(
-        !host.controls_are_pending_for(WindowId(1)),
+        !host.controls_are_pending_for(LogicalWindowId(1)),
         "the Minimized fact ends the grace period"
     );
     assert!(
@@ -605,7 +613,10 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
 
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert!(
-        !standins.presented.borrow().contains_key(&WindowId(1)),
+        !standins
+            .presented
+            .borrow()
+            .contains_key(&LogicalWindowId(1)),
         "membership reconcile removes the minimized window and dismisses its stand-in"
     );
     assert!(
@@ -622,7 +633,10 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
-        standins.presented.borrow().contains_key(&WindowId(1)),
+        standins
+            .presented
+            .borrow()
+            .contains_key(&LogicalWindowId(1)),
         "restoring re-adds the window and the layout builds its stand-in again"
     );
     assert!(

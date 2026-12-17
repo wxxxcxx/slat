@@ -1,8 +1,5 @@
 use super::layout::arm_animation_guards;
 use super::*;
-use crate::identity_bridge::{
-    legacy_logical_to_surface, legacy_surface_to_logical, surface_pass_writes,
-};
 use spool_domain::{FrameTransition, TransitionKind};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -53,14 +50,16 @@ where
         display: &DisplayInfo,
     ) {
         self.settle_pending_maximize_standins();
-        let frame_writer = writers::FrameAnimatingWriter::new(&self.writer);
+        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+        let frame_writer = writers::FrameAnimatingWriter::new(&registry_writer);
         let writer = InteractiveWindowWriter(&frame_writer);
         let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
+        let registry_reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let pass_now = std::time::Instant::now();
         let report = self.spaces.apply_maximize_layout_in_space(
             space,
             display.visible_frame,
-            &self.desktop,
+            &registry_reader,
             &writer,
             &self.desktop_diagnostics,
             self.standins.as_mut(),
@@ -87,10 +86,12 @@ where
             .window_results
             .iter()
             .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
-            .map(|result| (result.window_id, result.transition))
+            .filter_map(|result| {
+                self.active_surface(result.window_id)
+                    .map(|surface| (surface, result.transition))
+            })
             .collect::<Vec<_>>();
-        self.echo_ledger
-            .arm_pass_writes(pass_now, &surface_pass_writes(&writes));
+        self.echo_ledger.arm_pass_writes(pass_now, &writes);
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space)) {
             arm_animation_guards(report, memory, pass_now);
         }
@@ -116,7 +117,7 @@ where
                     StandInWrite::from_layout_status(&result.status)
                 });
             self.pending_maximize_standin_settle
-                .insert(legacy_logical_to_surface(*window_id), write);
+                .insert(*window_id, write);
         }
         self.defer_layout_if_unreadable(report);
     }
@@ -135,15 +136,10 @@ where
         pass_now: std::time::Instant,
     ) {
         for flight in &report.standin_cover_flights {
-            self.start_stand_in_frame_animation(
-                legacy_logical_to_surface(flight.window_id),
-                flight.from,
-                flight.to,
-                pass_now,
-            );
+            self.start_stand_in_frame_animation(flight.window_id, flight.from, flight.to, pass_now);
             if flight.lands_real_window {
                 self.pending_maximize_cover_landings
-                    .insert(legacy_logical_to_surface(flight.window_id), flight.to);
+                    .insert(flight.window_id, flight.to);
             }
         }
     }
@@ -175,60 +171,60 @@ where
     /// uses, and the cover leaves once the write is accepted. A refusal keeps
     /// the cover where it is and leaves the convergence to reconcile, exactly
     /// like a refused transition landing (ADR-0032).
-    pub(in crate::engine_host) fn land_maximize_cover_flight(&mut self, window_id: WindowId) {
+    pub(in crate::engine_host) fn land_maximize_cover_flight(
+        &mut self,
+        window_id: LogicalWindowId,
+    ) {
         let Some(target) = self.pending_maximize_cover_landings.remove(&window_id) else {
             return;
         };
         let Some(display) = self.target_display() else {
             self.report_transition_diagnostic(
                 "maximize cover flight landing deferred: no readable display",
-                vec![legacy_surface_to_logical(window_id)],
+                vec![window_id],
             );
             return;
         };
-        let Some(space) = self
-            .spaces
-            .window_space(legacy_surface_to_logical(window_id))
-        else {
+        let Some(space) = self.spaces.window_space(window_id) else {
             self.report_transition_diagnostic(
                 "maximize cover flight landing deferred: window left every known Space",
-                vec![legacy_surface_to_logical(window_id)],
+                vec![window_id],
             );
             return;
         };
         let offscreen_corner = self.spaces.config().offscreen_corner;
+        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
         let landed = self.spaces.land_transition_window(
             space,
-            legacy_surface_to_logical(window_id),
+            window_id,
             target,
             display.visible_frame,
             offscreen_corner,
-            &self.writer,
+            &registry_writer,
             &self.desktop_diagnostics,
             self.standins.as_mut(),
         );
         if landed {
             // The landing wrote outside a layout pass, so no pass arms its
             // echo rounds: arm them here with the frame the write asked for.
-            self.echo_ledger.arm_pass_writes(
-                std::time::Instant::now(),
-                &[(
-                    window_id,
-                    FrameTransition {
-                        from: Some(target),
-                        to: target,
-                        kind: TransitionKind::Instant,
-                    },
-                )],
-            );
-            self.report_transition_diagnostic(
-                "maximize cover flight landed",
-                vec![legacy_surface_to_logical(window_id)],
-            );
+            if let Some(surface) = self.active_surface(window_id) {
+                self.echo_ledger.arm_pass_writes(
+                    std::time::Instant::now(),
+                    &[(
+                        surface,
+                        FrameTransition {
+                            from: Some(target),
+                            to: target,
+                            kind: TransitionKind::Instant,
+                        },
+                    )],
+                );
+            }
+            self.report_transition_diagnostic("maximize cover flight landed", vec![window_id]);
         } else {
             self.report_transition_diagnostic(
                 "maximize cover flight landing retained until reconcile converges",
-                vec![legacy_surface_to_logical(window_id)],
+                vec![window_id],
             );
         }
     }
@@ -261,13 +257,13 @@ where
         // Evaluate a tiled window against its slot with the constraints known
         // before Maximize began. Unknown constraints stay unconstrained: exit
         // must not invent a proxy from a frame it has not read.
-        let tiled_state = |window_id: WindowId| -> Option<spool_domain::WindowTileState> {
+        let tiled_state = |window_id: LogicalWindowId| -> Option<spool_domain::WindowTileState> {
             let tree = tree.as_ref()?;
             let layouts = layouts.as_ref()?;
-            let (node_id, _) = tree.find_leaf(legacy_surface_to_logical(window_id))?;
+            let (node_id, _) = tree.find_leaf(window_id)?;
             let container = layouts.get(&node_id).copied()?;
             let limits = memory
-                .and_then(|memory| memory.known_limits(legacy_surface_to_logical(window_id)))
+                .and_then(|memory| memory.known_limits(window_id))
                 .unwrap_or_else(spool_domain::WindowLimits::unconstrained);
             Some(spool_domain::evaluate_window_state_with_frame(
                 limits,
@@ -278,13 +274,13 @@ where
             ))
         };
         let resolve_tiled =
-            |window_id: WindowId, recorded: Option<WindowTileState>, fallback: Rect| {
+            |window_id: LogicalWindowId, recorded: Option<WindowTileState>, fallback: Rect| {
                 // Known constraints decide the presentation outright. Only an
                 // unknown constraint set falls back to the recorded proxy: it
                 // must not expose a window that was parked because it did not
                 // fit, when the exit cannot prove that it now does.
                 let constraints_known = memory
-                    .and_then(|memory| memory.known_limits(legacy_surface_to_logical(window_id)))
+                    .and_then(|memory| memory.known_limits(window_id))
                     .is_some_and(|limits| {
                         limits.min_width_known
                             && limits.min_height_known
@@ -302,7 +298,7 @@ where
 
         let target_state = match exit.layer {
             MaximizeLayer::Tiling => resolve_tiled(
-                legacy_logical_to_surface(exit.target),
+                exit.target,
                 exit.target_return_state.clone(),
                 exit.target_return_frame,
             ),
@@ -327,9 +323,10 @@ where
             // user put it in. But a window that really carries an offscreen
             // park effect must come back even if its AX subrole has changed
             // since, otherwise exit would leave it hidden offscreen.
-            if self.window_reads_as_passed_through(legacy_logical_to_surface(*window_id))
-                && !self.spaces.parks_real_window(*window_id)
-            {
+            let passed_through = self
+                .active_surface(*window_id)
+                .is_some_and(|surface| self.window_reads_as_passed_through(surface));
+            if passed_through && !self.spaces.parks_real_window(*window_id) {
                 continue;
             }
             let recorded = exit.parked_return_states.get(window_id).cloned();
@@ -339,7 +336,7 @@ where
                 // write itself. Its restore frame is the one the record kept.
                 WindowTileState::Normal { frame: *frame }
             } else {
-                resolve_tiled(legacy_logical_to_surface(*window_id), recorded, *frame)
+                resolve_tiled(*window_id, recorded, *frame)
             };
             placements.push(spool_domain::MaximizeExitPlacement {
                 window_id: *window_id,

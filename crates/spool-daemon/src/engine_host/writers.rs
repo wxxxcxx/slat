@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity::WindowIdentityRegistry;
 
 pub(crate) trait EngineDesktop:
     WindowReading
@@ -18,7 +19,10 @@ pub(crate) trait EngineDesktop:
 /// host itself only knows this seam, so the shutdown lifecycle is identical in
 /// both cases.
 pub(crate) trait GracefulRestoreRunner {
-    fn restore(&self, managed: &[WindowId], parked: &[WindowId]) -> usize;
+    /// Give the runner the identity snapshot the shutdown pass translates
+    /// through. Runners that read no ports keep the default no-op.
+    fn bind_identity(&mut self, _identity: WindowIdentityRegistry) {}
+    fn restore(&self, managed: &[LogicalWindowId], parked: &[LogicalWindowId]) -> usize;
 }
 
 /// The Frame Animation leg of the writer stack (ADR-0046 §1).

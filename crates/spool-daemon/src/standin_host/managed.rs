@@ -1,11 +1,18 @@
+//! Main-thread owner of stand-in windows and background snapshot generations.
+
 use super::runtime::SnapshotRuntime;
 use crate::engine_host::ControlGrace;
-use crate::identity_bridge::legacy_logical_to_surface;
 use spool_domain::{
-    DiagnosticsReporting, DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn, StandInPresenter,
-    WindowId, WindowReading, WindowWriting,
+    DiagnosticsReporting, DisplayAndSpaceReading, LogicalWindowId, Rect, SnapshotTarget, StandIn,
+    StandInPresenter, WindowId, WindowReading, WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Convert the platform presenter's `LogicalWindowId` encoding of a platform
+/// window number back to the surface handle the engine uses.
+pub(super) fn platform_window_number(number: LogicalWindowId) -> Option<WindowId> {
+    u32::try_from(number.0).ok().map(WindowId)
+}
 
 pub(crate) struct ManagedStandIns {
     pub(super) presenter: Box<dyn StandInPresenter>,
@@ -16,11 +23,15 @@ pub(crate) struct ManagedStandIns {
     pub(super) window_reading: Box<dyn WindowReading>,
     /// Display and Space facts for the landing decision.
     pub(super) display_reading: Box<dyn DisplayAndSpaceReading>,
-    pub(super) presented_rects: BTreeMap<WindowId, Rect>,
-    pub(super) snapshot_targets: BTreeMap<WindowId, (u64, SnapshotTarget)>,
-    pub(super) active_worker_targets: BTreeSet<WindowId>,
-    pub(super) visible_windows: BTreeSet<WindowId>,
-    pub(super) last_screenshots: BTreeMap<WindowId, spool_domain::WindowScreenshot>,
+    pub(super) presented_rects: BTreeMap<LogicalWindowId, Rect>,
+    pub(super) snapshot_targets: BTreeMap<LogicalWindowId, (u64, SnapshotTarget)>,
+    pub(super) active_worker_targets: BTreeSet<LogicalWindowId>,
+    pub(super) visible_windows: BTreeSet<LogicalWindowId>,
+    pub(super) last_screenshots: BTreeMap<LogicalWindowId, spool_domain::WindowScreenshot>,
+    /// The active surface each logical window is presented on, pushed by the
+    /// engine's identity registry at registration and removal.
+    pub(super) surface_by_logical: BTreeMap<LogicalWindowId, WindowId>,
+    pub(super) logical_by_surface: BTreeMap<WindowId, LogicalWindowId>,
     pub(super) next_generation: u64,
     /// Windows whose stand-in must not order front while a control action's
     /// grace period is open. Their rects and screenshots are still tracked so
@@ -30,7 +41,7 @@ pub(crate) struct ManagedStandIns {
     /// The same suppression for windows a layout transition animates
     /// (ADR-0041): the timeline's per-tick drift must not park the parked
     /// real window mid-animation. A separate owner from the drag set.
-    pub(super) transition_resize_parking_suppressed: BTreeSet<WindowId>,
+    pub(super) transition_resize_parking_suppressed: BTreeSet<LogicalWindowId>,
     /// The `standin-space` diagnostic sink for suppressed parking and other
     /// presentation decisions this wrapper makes on the engine's behalf.
     pub(super) diagnostics: Box<dyn DiagnosticsReporting>,
@@ -57,6 +68,8 @@ impl ManagedStandIns {
             active_worker_targets: BTreeSet::new(),
             visible_windows: BTreeSet::new(),
             last_screenshots: BTreeMap::new(),
+            surface_by_logical: BTreeMap::new(),
+            logical_by_surface: BTreeMap::new(),
             next_generation: 0,
             control_grace: ControlGrace::empty(),
             transition_resize_parking_suppressed: BTreeSet::new(),
@@ -67,6 +80,34 @@ impl ManagedStandIns {
     pub(super) fn next_generation(&mut self) -> u64 {
         self.next_generation = self.next_generation.wrapping_add(1).max(1);
         self.next_generation
+    }
+
+    pub(super) fn surface_for(&self, logical: LogicalWindowId) -> Option<WindowId> {
+        if let Some(surface) = self.surface_by_logical.get(&logical).copied() {
+            return Some(surface);
+        }
+        #[cfg(test)]
+        {
+            u32::try_from(logical.0).ok().map(WindowId)
+        }
+        #[cfg(not(test))]
+        {
+            None
+        }
+    }
+
+    pub(super) fn logical_for(&self, surface: WindowId) -> Option<LogicalWindowId> {
+        if let Some(logical) = self.logical_by_surface.get(&surface).copied() {
+            return Some(logical);
+        }
+        #[cfg(test)]
+        {
+            Some(LogicalWindowId(u64::from(surface.0)))
+        }
+        #[cfg(not(test))]
+        {
+            None
+        }
     }
 
     /// Drop every presentation fact this wrapper keeps about one stand-in.
@@ -82,21 +123,20 @@ impl ManagedStandIns {
     /// branch (the real window is provably there) and `retain_presented`.
     pub(super) fn forget_presentation(&mut self, stand_in: StandIn) -> bool {
         self.unregister_snapshot(stand_in);
-        let surface = legacy_logical_to_surface(stand_in);
-        self.visible_windows.remove(&surface);
-        self.presented_rects.remove(&surface).is_some()
+        self.visible_windows.remove(&stand_in);
+        self.presented_rects.remove(&stand_in).is_some()
     }
 
     /// Drop one window from the visible set without the worker bookkeeping a
     /// visibility sync also rewrites. Tests use it to reproduce the window a
     /// sync omits while its worker is still asking for a resize (Item #170).
     #[cfg(test)]
-    pub(super) fn forget_visible_window_for_test(&mut self, window_id: WindowId) {
+    pub(super) fn forget_visible_window_for_test(&mut self, window_id: LogicalWindowId) {
         self.visible_windows.remove(&window_id);
     }
 
     #[cfg(test)]
-    pub(super) fn generation_for(&self, window_id: WindowId) -> Option<u64> {
+    pub(super) fn generation_for(&self, window_id: LogicalWindowId) -> Option<u64> {
         self.snapshot_targets
             .get(&window_id)
             .map(|(generation, _)| *generation)

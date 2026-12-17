@@ -1,7 +1,7 @@
 //! Manual reconcile: convergence, retries and readback inside one request.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// Ticket 05's event-storm defense: a reconcile with no geometry change calls
@@ -78,7 +78,7 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
             .presentations
             .borrow()
             .iter()
-            .all(|(window_id, _, _)| *window_id != WindowId(2)),
+            .all(|(window_id, _, _)| *window_id != LogicalWindowId(2)),
         "an invisible Space's window gets no stand-in action: {:?}",
         standins.presentations.borrow()
     );
@@ -130,7 +130,7 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
             .presentations
             .borrow()
             .iter()
-            .all(|(window_id, _, _)| *window_id != WindowId(2)),
+            .all(|(window_id, _, _)| *window_id != LogicalWindowId(2)),
         "the fitting correction never covers: {:?}",
         standins.presentations.borrow()
     );

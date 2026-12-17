@@ -1,7 +1,7 @@
 //! Moving a tiled container to another display and following it there.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 pub(crate) fn assert_tiled_window_on_display(

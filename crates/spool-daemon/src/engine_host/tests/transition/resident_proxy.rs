@@ -1,7 +1,8 @@
 //! Persistent Snapshot Proxy swap/ratio flights and their landings.
 
 use super::super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
+use spool_domain::LogicalWindowId;
 
 fn proxy_scenario() -> (
     ScriptedScenario,
@@ -48,7 +49,7 @@ fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
     // resident covers, two parked real windows, no flight yet.
     assert_eq!(
         recording.presented_windows(),
-        vec![WindowId(1), WindowId(2)],
+        vec![LogicalWindowId(1), LogicalWindowId(2)],
         "both leaves run resident proxy covers after the first pass"
     );
     let parked_after_start: Vec<_> = writer
@@ -297,7 +298,9 @@ fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
             "the real window {window_id:?} landed through the two-phase write"
         );
         assert!(
-            !recording.presented_windows().contains(&window_id),
+            !recording
+                .presented_windows()
+                .contains(&legacy_surface_to_logical(window_id)),
             "the cover withdrew after the landing (window {window_id:?})"
         );
     }

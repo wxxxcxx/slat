@@ -191,13 +191,13 @@ fn stage_manager_pause_hides_the_cluster() {
     host.update_standin_control_hover(Point::new(10.0, 10.0));
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), true))
+        Some((LogicalWindowId(1), true))
     );
 
     host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
 
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), false))
+        Some((LogicalWindowId(1), false))
     );
 }

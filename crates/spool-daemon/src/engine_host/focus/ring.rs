@@ -19,7 +19,6 @@
 //! being effectively on: a paused engine owns no panel to draw on.
 
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::FocusRingPresentationSpec;
 
 /// The daemon's focus-ring state: the resolved spec and the Space the engine
@@ -56,9 +55,9 @@ impl FocusRingEdge {
     /// managed window plays even though the unmanaged window drew nothing.
     pub(in crate::engine_host) fn observe_event(
         &self,
-        previous: Option<Option<WindowId>>,
-        focused: Option<WindowId>,
-    ) -> Option<WindowId> {
+        previous: Option<Option<LogicalWindowId>>,
+        focused: Option<LogicalWindowId>,
+    ) -> Option<LogicalWindowId> {
         let window = focused?;
         if previous == Some(focused) {
             return None;
@@ -85,6 +84,7 @@ where
     /// Judge one system focus event and, if it names a managed window with
     /// a readable presented surface, play one ring for it.
     pub(in crate::engine_host) fn on_focus_changed(&mut self, focused: Option<WindowId>) {
+        let focused = focused.map(|surface| self.resolve_surface_unowned(surface));
         let previous = self.focus_guard.note_focus_event(focused);
         // The cluster's colour matrix follows focus: the stand-in that gains
         // focus turns coloured, the one that loses it greys out (or hides when
@@ -120,10 +120,11 @@ where
         // because only `FocusChanged` writes that. An unreadable read is not
         // evidence of a change, so this landing judges nothing.
         let focused = match self.desktop.focused_window_now() {
-            Ok(Some(live)) => Some(live.id()),
+            Ok(Some(live)) => Some(live),
             Ok(None) => None,
             Err(_) => return,
-        };
+        }
+        .map(|live| self.resolve_surface(live.id(), live.window.pid));
         let previous = self
             .focus_guard
             .has_focus_event()
@@ -136,7 +137,7 @@ where
 
     /// Play one ring around `window` if this engine can name its Space, its
     /// presented surface and its corner radius.
-    fn play_focus_ring_for(&mut self, window: WindowId) {
+    fn play_focus_ring_for(&mut self, window: LogicalWindowId) {
         if !self.desktop_io_enabled || !self.facts.effective_tiling_enabled() {
             return;
         }
@@ -147,15 +148,11 @@ where
         // Space the engine happens to consider current: on a multi-display
         // desktop the focused window can sit in another visible Space that
         // still has its resident Overlay panel.
-        let Some(space) = self.spaces.window_space(legacy_surface_to_logical(window)) else {
+        let Some(space) = self.spaces.window_space(window) else {
             return;
         };
         let managed = self.spaces.view(space).is_some_and(|view| {
-            view.window_chain()
-                .contains(legacy_surface_to_logical(window))
-                || view
-                    .floating_layer()
-                    .contains(legacy_surface_to_logical(window))
+            view.window_chain().contains(window) || view.floating_layer().contains(window)
         });
         if !managed {
             return;
@@ -173,14 +170,20 @@ where
             // parked while covered, so falling back would draw the ring at an
             // off-screen rectangle: fail closed instead.
             None if self.standins.presented_windows().contains(&window) => return,
-            None => match self.desktop.window_server_frame(window) {
+            None => match self
+                .active_surface(window)
+                .and_then(|surface| self.desktop.window_server_frame(surface))
+            {
                 Some(live) => live,
                 None => return,
             },
         };
         let corner_radius = self.spaces.config().window_corner_radius;
+        let Some(surface) = self.active_surface(window) else {
+            return;
+        };
         self.interaction
-            .play_focus_ring(space, window, frame, corner_radius, &spec);
+            .play_focus_ring(space, surface, frame, corner_radius, &spec);
     }
 }
 
@@ -200,11 +203,11 @@ mod tests {
     fn the_same_window_does_not_play_twice() {
         let player = edge(true);
         assert_eq!(
-            player.observe_event(None, Some(WindowId(1))),
-            Some(WindowId(1))
+            player.observe_event(None, Some(LogicalWindowId(1))),
+            Some(LogicalWindowId(1))
         );
         assert_eq!(
-            player.observe_event(Some(Some(WindowId(1))), Some(WindowId(1))),
+            player.observe_event(Some(Some(LogicalWindowId(1))), Some(LogicalWindowId(1))),
             None,
             "an internal click that refocuses the same window must not replay"
         );
@@ -214,12 +217,12 @@ mod tests {
     fn leaving_and_returning_plays_again() {
         let player = edge(true);
         assert_eq!(
-            player.observe_event(Some(Some(WindowId(1))), Some(WindowId(2))),
-            Some(WindowId(2))
+            player.observe_event(Some(Some(LogicalWindowId(1))), Some(LogicalWindowId(2))),
+            Some(LogicalWindowId(2))
         );
         assert_eq!(
-            player.observe_event(Some(Some(WindowId(2))), Some(WindowId(1))),
-            Some(WindowId(1)),
+            player.observe_event(Some(Some(LogicalWindowId(2))), Some(LogicalWindowId(1))),
+            Some(LogicalWindowId(1)),
             "focus returning to a window is a new focus event"
         );
     }
@@ -229,19 +232,22 @@ mod tests {
         let player = edge(true);
         assert_eq!(player.observe_event(None, None), None);
         assert_eq!(
-            player.observe_event(Some(None), Some(WindowId(4))),
-            Some(WindowId(4)),
+            player.observe_event(Some(None), Some(LogicalWindowId(4))),
+            Some(LogicalWindowId(4)),
             "the previous event named no window, so this is an edge"
         );
-        assert_eq!(player.observe_event(Some(Some(WindowId(4))), None), None);
+        assert_eq!(
+            player.observe_event(Some(Some(LogicalWindowId(4))), None),
+            None
+        );
     }
 
     #[test]
     fn a_disabled_ring_plays_nothing() {
         let player = edge(false);
-        assert_eq!(player.observe_event(None, Some(WindowId(1))), None);
+        assert_eq!(player.observe_event(None, Some(LogicalWindowId(1))), None);
         assert_eq!(
-            player.observe_event(Some(Some(WindowId(1))), Some(WindowId(2))),
+            player.observe_event(Some(Some(LogicalWindowId(1))), Some(LogicalWindowId(2))),
             None
         );
     }

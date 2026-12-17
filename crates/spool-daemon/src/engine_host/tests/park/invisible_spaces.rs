@@ -1,7 +1,7 @@
 //! Windows on invisible Spaces: adoption, parking, hiding and minimization.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// A window on a Space no display shows is left to macOS: no chain, no
@@ -193,7 +193,7 @@ fn an_appeared_window_that_cannot_fit_is_covered_before_it_is_parked() {
     let presented = presentations
         .borrow()
         .iter()
-        .find(|(window, _, _)| *window == window_id)
+        .find(|(window, _, _)| *window == legacy_surface_to_logical(window_id))
         .cloned();
     let (_, cover_rect, _) =
         presented.expect("the Slot is covered before the real window is parked");
@@ -205,7 +205,7 @@ fn an_appeared_window_that_cannot_fit_is_covered_before_it_is_parked() {
         registered
             .borrow()
             .iter()
-            .any(|(window, _)| *window == window_id),
+            .any(|(window, _)| *window == legacy_surface_to_logical(window_id)),
         "the cover is registered for a snapshot, as a settled pass would"
     );
     // Cover first, park second: a park before the cover would expose the Slot.
@@ -213,7 +213,7 @@ fn an_appeared_window_that_cannot_fit_is_covered_before_it_is_parked() {
         presentations
             .borrow()
             .iter()
-            .any(|(window, _, _)| *window == window_id),
+            .any(|(window, _, _)| *window == legacy_surface_to_logical(window_id)),
         "the cover was presented in the same call as the park"
     );
 }

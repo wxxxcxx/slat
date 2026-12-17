@@ -1,7 +1,6 @@
 //! Directional focus-display neighbours, failure fallbacks and Space invariants.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 #[test]
@@ -169,10 +168,7 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
             .map(|space| {
                 (
                     space,
-                    host.spaces.focus_owner_for_space(
-                        space,
-                        host.focus_event().map(legacy_surface_to_logical),
-                    ),
+                    host.spaces.focus_owner_for_space(space, host.focus_event()),
                 )
             })
             .collect::<Vec<_>>();
@@ -201,10 +197,7 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
                 .into_iter()
                 .map(|space| (
                     space,
-                    host.spaces.focus_owner_for_space(
-                        space,
-                        host.focus_event().map(legacy_surface_to_logical)
-                    )
+                    host.spaces.focus_owner_for_space(space, host.focus_event())
                 ))
                 .collect::<Vec<_>>(),
             remembered_focus

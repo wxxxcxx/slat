@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -9,7 +8,7 @@ where
 {
     /// The daemon's last focus event. Consumers that need a durable focus fact
     /// take this; commands take a live read instead.
-    pub(in crate::engine_host) fn focus_event(&self) -> Option<WindowId> {
+    pub(in crate::engine_host) fn focus_event(&self) -> Option<LogicalWindowId> {
         self.focus_guard.focus_event()
     }
 
@@ -17,8 +16,7 @@ where
     /// focus event. Continuous consumers (layout passes, facts snapshots, the
     /// ring edge, Maximize follow, dump) read this; commands never do.
     pub(in crate::engine_host) fn focus_owner(&self) -> FocusOwner {
-        self.spaces
-            .focus_owner(self.focus_event().map(legacy_surface_to_logical))
+        self.spaces.focus_owner(self.focus_event())
     }
 
     pub(in crate::engine_host) fn focused_container_id(&self) -> Option<ContainerId> {
@@ -89,14 +87,13 @@ where
         container_id: ContainerId,
     ) -> Option<WindowId> {
         match container_id {
-            ContainerId::Floating(window_id) => Some(legacy_logical_to_surface(window_id)),
+            ContainerId::Floating(window_id) => self.active_surface(window_id),
             ContainerId::Tiling(node_id) => {
                 let tree = self.spaces.tree_for_space(space)?;
                 let node = tree.find_node(node_id)?;
                 let leaf_id = tree.descend_focused(node);
-                tree.find_node(leaf_id)?
-                    .window_id()
-                    .map(legacy_logical_to_surface)
+                let window_id = tree.find_node(leaf_id)?.window_id()?;
+                self.active_surface(window_id)
             }
         }
     }
@@ -143,10 +140,7 @@ where
         let Some(window_id) = self.focus_event() else {
             return;
         };
-        let Some(space) = self
-            .spaces
-            .window_space(legacy_surface_to_logical(window_id))
-        else {
+        let Some(space) = self.spaces.window_space(window_id) else {
             return;
         };
         if !visible_space_ids.contains(&space) {
@@ -161,7 +155,7 @@ where
     pub(in crate::engine_host) fn point_engine_at_focused_space(
         &mut self,
         space: spool_domain::SpaceId,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         source: &'static str,
     ) {
         if let Ok(displays) = self.desktop.displays()
@@ -177,7 +171,9 @@ where
             self.spaces.ensure_space(space);
             self.spaces.switch_space(space);
         }
-        self.report_focus_adopted(source, window_id);
+        if let Some(surface) = self.active_surface(window_id) {
+            self.report_focus_adopted(source, surface);
+        }
         self.present_backdrop();
     }
 
@@ -244,8 +240,10 @@ where
         reconciled: Vec<spool_domain::LiveWindowReconcileOutcome>,
     ) {
         for outcome in reconciled {
-            if outcome.restored_slot.is_some() {
-                self.activate_window(legacy_logical_to_surface(outcome.window_id));
+            if outcome.restored_slot.is_some()
+                && let Some(surface) = self.active_surface(outcome.window_id)
+            {
+                self.activate_window(surface);
             }
         }
     }
@@ -257,13 +255,74 @@ where
             .map(|view| view.floating_layer().raise_sequence().to_vec())
             .unwrap_or_default();
         for window_id in order {
-            if let Err(error) = self.writer.raise(legacy_logical_to_surface(window_id)) {
+            let Some(surface) = self.active_surface(window_id) else {
+                continue;
+            };
+            if let Err(error) = self.writer.raise(surface) {
                 self.report_window_error(
                     "floating window raise refused",
-                    legacy_logical_to_surface(window_id),
+                    surface,
                     error.to_string(),
                 );
             }
         }
+    }
+    /// The Focus Owner a command acts on: one live read of the system focus,
+    /// resolved against the current Space's layers.
+    ///
+    /// Returns `None` and reports one bounded diagnostic when the read fails,
+    /// names no window, or names a window this Space does not manage. There is
+    /// deliberately no fallback: acting on a remembered window after the user
+    /// switched Apps is the bug this whole ticket removes.
+    pub(in crate::engine_host) fn resolve_command_focus(
+        &mut self,
+        command: &EngineCommand,
+    ) -> Option<FocusOwner> {
+        let window_id = match self.live_focused_window_id() {
+            Ok(Some(window_id)) => window_id,
+            Ok(None) => return self.refuse_command_focus("the system reported no focused window"),
+            Err(error) => return self.refuse_command_focus(&error.to_string()),
+        };
+        let logical = self.resolve_surface_unowned(window_id);
+        let owner = self
+            .spaces
+            .current_view()
+            .map(|view| {
+                if view.window_chain().contains(logical) {
+                    FocusOwner::Tiling(logical)
+                } else if view.floating_layer().contains(logical) {
+                    FocusOwner::Floating(logical)
+                } else {
+                    FocusOwner::None
+                }
+            })
+            .unwrap_or(FocusOwner::None);
+        if owner == FocusOwner::None {
+            // The toggle chord is how a user adopts a window a rule marked
+            // `ignore`; that window is unmanaged exactly until this command
+            // runs, so it is the one unmanaged focus a command may act on.
+            let adopts_ignored = matches!(command, EngineCommand::ToggleFloating)
+                && self.spaces.rule_class_override(logical)
+                    == Some(spool_domain::WindowClass::Ignored);
+            if adopts_ignored {
+                self.focus_guard.note_command_focus_read();
+                return Some(FocusOwner::None);
+            }
+            return self.refuse_command_focus(
+                "the focused window is not managed in the current Known Space",
+            );
+        }
+        self.focus_guard.note_command_focus_read();
+        Some(owner)
+    }
+
+    fn refuse_command_focus(&mut self, reason: &str) -> Option<FocusOwner> {
+        if let Some(reason) = self
+            .focus_guard
+            .note_command_focus_refusal(reason.to_string())
+        {
+            self.report_error(COMMAND_FOCUS_REFUSED_MESSAGE, reason);
+        }
+        None
     }
 }

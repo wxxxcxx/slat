@@ -9,7 +9,6 @@
 //! removes.
 
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -25,8 +24,11 @@ where
         // An interrupted timeline must not leave the application's own
         // animation turned off (Item #166).
         self.writer.end_frame_timeline(window_id);
-        if let Some(memory) = self.spaces.layout_memory_mut_for_space(animation.space_id) {
-            memory.clear_animation_guard(legacy_surface_to_logical(window_id));
+        if let (Some(logical), Some(memory)) = (
+            self.logical_for_surface(window_id),
+            self.spaces.layout_memory_mut_for_space(animation.space_id),
+        ) {
+            memory.clear_animation_guard(logical);
         }
     }
 
@@ -84,17 +86,16 @@ where
         if self.frame_animator.is_empty() {
             return;
         }
-        let windows: BTreeSet<WindowId> = self
-            .frame_animator
-            .animations
-            .keys()
-            .copied()
-            .chain(self.frame_animator.stand_ins.keys().copied())
-            .collect();
+        let mut windows: BTreeSet<LogicalWindowId> =
+            self.frame_animator.stand_ins.keys().copied().collect();
+        for surface in self.frame_animator.animations.keys().copied() {
+            if let Some(logical) = self.logical_for_surface(surface) {
+                windows.insert(logical);
+            }
+        }
         self.cancel_frame_animations(reason);
         for window_id in windows {
-            self.presentation
-                .notify_animation_completed(legacy_surface_to_logical(window_id));
+            self.presentation.notify_animation_completed(window_id);
         }
     }
 
@@ -136,7 +137,7 @@ where
     /// management (`keep` is the set the reconcile still manages).
     pub(in crate::engine_host) fn retain_frame_animations_for_kept_windows(
         &mut self,
-        keep: &BTreeSet<WindowId>,
+        keep: &BTreeSet<LogicalWindowId>,
     ) {
         self.retain_stand_in_animations_for_kept_windows(keep);
         let dropped: Vec<WindowId> = self
@@ -144,7 +145,11 @@ where
             .animations
             .keys()
             .copied()
-            .filter(|window_id| !keep.contains(window_id))
+            .filter(|surface| {
+                !self
+                    .logical_for_surface(*surface)
+                    .is_some_and(|logical| keep.contains(&logical))
+            })
             .collect();
         for window_id in dropped {
             self.forget_frame_animation(window_id);
@@ -152,6 +157,10 @@ where
         // A window that left management forgets its degradation episode too,
         // so a later window reusing the same id cannot inherit a stale dedupe
         // entry.
-        self.frame_animator.retain_degradations(keep);
+        let surface_keep = keep
+            .iter()
+            .filter_map(|logical| self.active_surface(*logical))
+            .collect();
+        self.frame_animator.retain_degradations(&surface_keep);
     }
 }

@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 
 /// Whether two container identities describe the same layer membership.
 ///
@@ -26,19 +25,18 @@ where
         rule: &RuleRef,
         displays: &[DisplayInfo],
     ) -> Option<DisplayInfo> {
+        let logical = self.resolve_surface_unowned(window_id);
         // A dispatched move already took the window off the visible Space and
         // the readback is the only remaining fact; re-checking writability
         // there would veto the rule for the state its own write produced.
-        let in_flight = self.rule_move_in_flight(window_id);
+        let in_flight = self.rule_move_in_flight(logical);
         let live = match self.desktop.live_window(window_id) {
             Ok(Some(live)) => live,
             Ok(None) => {
                 // The window vanished; a decision for a window that no longer
                 // exists has no action to apply (retain_open normally drops it).
-                self.rule_ledgers
-                    .decisions
-                    .remove(legacy_surface_to_logical(window_id));
-                self.rule_ledgers.take_move_attempt(window_id);
+                self.rule_ledgers.decisions.remove(logical);
+                self.rule_ledgers.take_move_attempt(logical);
                 return None;
             }
             Err(_) if in_flight => {
@@ -61,7 +59,7 @@ where
                 // because AX briefly reports the window as unwritable.
                 if live.is_full_screen {
                     self.rule_ledgers
-                        .open_move_attempt(window_id)
+                        .open_move_attempt(logical)
                         .deferred_fullscreen = true;
                 }
                 self.defer_rule_action(window_id, rule, RULE_WINDOW_NOT_WRITABLE);
@@ -81,7 +79,7 @@ where
         // Before a container exists, the origin recorded at Defer time is the
         // only way to notice that the user moved the window while the action
         // waited (ADR-0032).
-        if let Some(attempt) = self.rule_ledgers.move_attempt(window_id)
+        if let Some(attempt) = self.rule_ledgers.move_attempt(logical)
             && let Some(origin) = attempt.source_space
             && let Ok(Some(spaces)) = self.desktop.spaces_of_window(window_id)
             && !spaces.is_empty()
@@ -112,7 +110,7 @@ where
                     .iter()
                     .find(|space| visible_spaces.contains(space))
                     .copied();
-                if let Some(attempt) = self.rule_ledgers.move_attempt_mut(window_id) {
+                if let Some(attempt) = self.rule_ledgers.move_attempt_mut(logical) {
                     attempt.source_space = landed;
                     attempt.container = None;
                     attempt.deferred_fullscreen = false;
@@ -124,10 +122,7 @@ where
                 return None;
             }
         }
-        let Some((source_space, container)) = self
-            .spaces
-            .window_container_id(legacy_surface_to_logical(window_id))
-        else {
+        let Some((source_space, container)) = self.spaces.window_container_id(logical) else {
             // No classification has given this window a container yet. That is
             // still a failed tick, so it spends the bounded retry instead of
             // leaving the decision Pending forever.
@@ -149,7 +144,7 @@ where
         let (target_space, target_display) = if in_flight {
             let Some(target_space) = self
                 .rule_ledgers
-                .move_attempt(window_id)
+                .move_attempt(logical)
                 .and_then(|attempt| attempt.target_space)
             else {
                 self.spend_rule_move_attempt(window_id, rule, "the dispatched target is missing");
@@ -194,11 +189,11 @@ where
         // Same Space: a `slot` reorder (or a redundant `space` target) needs
         // no platform write and no membership readback.
         if target_space == source_space {
-            self.rule_ledgers.take_move_attempt(window_id);
+            self.rule_ledgers.take_move_attempt(logical);
             if let Some(slot) = rule.action.slot()
                 && self
                     .spaces
-                    .insert_window_at_slot(target_space, legacy_surface_to_logical(window_id), slot)
+                    .insert_window_at_slot(target_space, logical, slot)
                     .is_none()
             {
                 self.fail_rule_action(
@@ -208,14 +203,12 @@ where
                 );
                 return None;
             }
-            self.rule_ledgers
-                .decisions
-                .mark_applied(legacy_surface_to_logical(window_id));
+            self.rule_ledgers.decisions.mark_applied(logical);
             self.report_rule_decision(window_id, rule, RuleApplication::Applied, None);
             return Some(target_display);
         }
 
-        let attempt = match self.rule_ledgers.move_attempt(window_id) {
+        let attempt = match self.rule_ledgers.move_attempt(logical) {
             Some(attempt) if attempt.source_space.is_some() => {
                 // Once the platform write is dispatched, the engine source is
                 // the Space the write started from and must still match. A
@@ -313,7 +306,7 @@ where
             {
                 WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate => {
                     self.rule_ledgers.set_move_attempt(
-                        window_id,
+                        logical,
                         RuleMoveAttempt {
                             source_space: Some(source_space),
                             container: Some(container),
@@ -324,7 +317,7 @@ where
                         },
                     );
                     self.rule_ledgers.decisions.mark_pending(
-                        legacy_surface_to_logical(window_id),
+                        logical,
                         Some("waiting for Space membership readback".into()),
                     );
                     self.scheduler
@@ -350,8 +343,9 @@ where
     /// [`RULE_MOVE_MAX_ATTEMPTS`] the action is terminally `Failed` with the
     /// window left where the platform kept it (Q9).
     fn spend_rule_move_attempt(&mut self, window_id: WindowId, rule: &RuleRef, reason: &str) {
+        let logical = self.resolve_surface_unowned(window_id);
         let attempts = {
-            let attempt = self.rule_ledgers.open_move_attempt(window_id);
+            let attempt = self.rule_ledgers.open_move_attempt(logical);
             attempt.attempts = attempt.attempts.saturating_add(1);
             attempt.attempts
         };
@@ -363,10 +357,9 @@ where
             );
             return;
         }
-        self.rule_ledgers.decisions.mark_pending(
-            legacy_surface_to_logical(window_id),
-            Some(reason.to_owned()),
-        );
+        self.rule_ledgers
+            .decisions
+            .mark_pending(logical, Some(reason.to_owned()));
         self.scheduler
             .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
     }
@@ -394,14 +387,11 @@ where
             );
             return;
         }
+        let logical = self.resolve_surface_unowned(window_id);
         if let Some(slot) = rule.action.slot()
             && self
                 .spaces
-                .insert_window_at_slot(
-                    commit.target_space,
-                    legacy_surface_to_logical(window_id),
-                    slot,
-                )
+                .insert_window_at_slot(commit.target_space, logical, slot)
                 .is_none()
         {
             self.fail_rule_action(
@@ -411,12 +401,10 @@ where
             );
             return;
         }
-        self.rule_ledgers.take_move_attempt(window_id);
+        self.rule_ledgers.take_move_attempt(logical);
         // The proxy belonged to the source Space (ADR-0024).
-        self.standins.retire(legacy_surface_to_logical(window_id));
-        self.rule_ledgers
-            .decisions
-            .mark_applied(legacy_surface_to_logical(window_id));
+        self.standins.retire(logical);
+        self.rule_ledgers.decisions.mark_applied(logical);
         self.report_rule_decision(window_id, rule, RuleApplication::Applied, None);
         if matches!(
             rule.action,
@@ -445,10 +433,7 @@ where
         target_display: &DisplayInfo,
     ) -> Result<(), spool_domain::ContainerSpaceMoveRejection> {
         self.spaces.ensure_space(target_space);
-        let target_focus = self.spaces.focus_in_space(
-            target_space,
-            self.focus_event().map(legacy_surface_to_logical),
-        );
+        let target_focus = self.spaces.focus_in_space(target_space, self.focus_event());
         match self.spaces.move_container_to_space(
             source_space,
             target_space,
@@ -465,7 +450,7 @@ where
     /// Whether a dispatched rule move is waiting for membership readback. The
     /// membership reconciler must leave such a window in its source Space
     /// until the rule commits or its bounded retry fails.
-    pub(in crate::engine_host) fn rule_move_in_flight(&self, window_id: WindowId) -> bool {
-        self.rule_ledgers.move_in_flight(window_id)
+    pub(in crate::engine_host) fn rule_move_in_flight(&self, logical: LogicalWindowId) -> bool {
+        self.rule_ledgers.move_in_flight(logical)
     }
 }

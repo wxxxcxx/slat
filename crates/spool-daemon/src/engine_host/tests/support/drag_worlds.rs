@@ -2,6 +2,7 @@
 //! the stand-in click target, and the refused-click checks.
 
 use super::*;
+use spool_domain::LogicalWindowId;
 
 /// A host whose only stand-in covers `rect`, with the two-window drag tree
 /// imported and the frame-zero activation log cleared. `displays_override` is
@@ -29,7 +30,7 @@ pub(crate) fn host_with_stand_in_click_target_and_diagnostics(
     TestDiagnostics,
 ) {
     let standins = TestStandIns {
-        stand_in: Some((WindowId(1), rect)),
+        stand_in: Some((LogicalWindowId(1), rect)),
     };
     let (mut host, world, diagnostics) = host_with_state_and_stand_ins(Box::new(standins));
     if let Some(displays) = displays_override {

@@ -1,5 +1,4 @@
 use super::managed::ManagedStandIns;
-use crate::identity_bridge::legacy_logical_to_surface;
 use spool_domain::{
     LogicalWindowId, Rect, SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation,
     StandInPresenter,
@@ -7,20 +6,19 @@ use spool_domain::{
 
 impl StandInPresenter for ManagedStandIns {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
-        let surface = legacy_logical_to_surface(stand_in);
-        self.visible_windows.insert(surface);
-        let already_presented = self.presented_rects.insert(surface, rect).is_some();
+        self.visible_windows.insert(stand_in);
+        let already_presented = self.presented_rects.insert(stand_in, rect).is_some();
         let effective_content = match content {
             StandInContent::Snapshot(Some(screenshot)) => {
-                self.last_screenshots.insert(surface, screenshot.clone());
+                self.last_screenshots.insert(stand_in, screenshot.clone());
                 StandInContent::Snapshot(Some(screenshot))
             }
             StandInContent::Snapshot(None) if !already_presented => {
-                StandInContent::Snapshot(self.last_screenshots.get(&surface).cloned())
+                StandInContent::Snapshot(self.last_screenshots.get(&stand_in).cloned())
             }
             other => other,
         };
-        if !self.control_grace.contains(surface) {
+        if !self.control_grace.contains(stand_in) {
             self.presenter.present(stand_in, rect, effective_content);
         }
     }
@@ -39,35 +37,40 @@ impl StandInPresenter for ManagedStandIns {
     }
 
     fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
-        let surface = legacy_logical_to_surface(stand_in);
-        self.visible_windows.insert(surface);
+        let Some(surface) = self.surface_for(stand_in) else {
+            return;
+        };
+        self.visible_windows.insert(stand_in);
         if self
             .snapshot_targets
-            .get(&surface)
+            .get(&stand_in)
             .is_some_and(|(_, existing)| *existing == target)
-            && self.active_worker_targets.contains(&surface)
+            && self.active_worker_targets.contains(&stand_in)
         {
             return;
         }
         let generation = self.next_generation();
-        self.snapshot_targets.insert(surface, (generation, target));
-        self.active_worker_targets.insert(surface);
+        self.snapshot_targets.insert(stand_in, (generation, target));
+        self.active_worker_targets.insert(stand_in);
         self.snapshots.register(surface, generation, target);
     }
 
     fn unregister_snapshot(&mut self, stand_in: StandIn) {
-        let surface = legacy_logical_to_surface(stand_in);
-        if self.snapshot_targets.remove(&surface).is_some() {
+        if self.snapshot_targets.remove(&stand_in).is_some() {
             self.next_generation();
-            if self.active_worker_targets.remove(&surface) {
+            if self.active_worker_targets.remove(&stand_in)
+                && let Some(surface) = self.surface_for(stand_in)
+            {
                 self.snapshots.unregister(surface);
             }
         }
     }
 
     fn reveal_real(&mut self, stand_in: StandIn) {
-        let surface = legacy_logical_to_surface(stand_in);
-        if self.presented_rects.contains_key(&surface) {
+        let Some(surface) = self.surface_for(stand_in) else {
+            return;
+        };
+        if self.presented_rects.contains_key(&stand_in) {
             let _ = self.writer.raise(surface);
         }
     }
@@ -97,8 +100,7 @@ impl StandInPresenter for ManagedStandIns {
         // platform's endpoint branch would otherwise see a rect the timeline
         // does not want and re-frame the cover away from the frame the next
         // tick writes (ADR-0044 §2, 2026-12-04 Amendment; review finding 1).
-        self.presented_rects
-            .insert(legacy_logical_to_surface(stand_in), target);
+        self.presented_rects.insert(stand_in, target);
     }
 
     fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {

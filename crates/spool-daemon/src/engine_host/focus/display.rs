@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -115,8 +114,9 @@ where
         self.spaces.ensure_space(target_space);
         self.spaces.switch_space(target_space);
         for window_id in &vanished_windows {
-            self.spaces
-                .remove_from_space(target_space, legacy_surface_to_logical(*window_id));
+            if let Some(logical) = self.logical_for_surface(*window_id) {
+                self.spaces.remove_from_space(target_space, logical);
+            }
         }
         let live_candidates = candidates
             .iter()
@@ -180,6 +180,7 @@ where
         // entry-point window the system never focused.
         let focused_spaces = self
             .focus_event()
+            .and_then(|logical| self.active_surface(logical))
             .and_then(|window_id| self.desktop.spaces_of_window(window_id).ok().flatten());
         // One chain, in the spec §3.5 order: the focused window's live Space,
         // the last focus display, the system active display, the inventory
@@ -200,19 +201,19 @@ where
         candidates: &[spool_domain::LiveWindow],
     ) {
         self.apply_window_rules(display);
-        self.forget_windows_from_other_spaces_and_dismiss(
-            &candidates
-                .iter()
-                .map(spool_domain::LiveWindow::id)
-                .collect::<Vec<_>>(),
-            space,
-        );
-        let focus = self
-            .spaces
-            .focus_in_space(space, self.focus_event().map(legacy_surface_to_logical));
+        let logical_candidates = candidates
+            .iter()
+            .map(|live| self.resolve_surface(live.id(), live.window.pid))
+            .collect::<Vec<_>>();
+        self.forget_windows_from_other_spaces_and_dismiss(&logical_candidates, space);
+        let focus = self.spaces.focus_in_space(space, self.focus_event());
+        let encoded = candidates
+            .iter()
+            .filter_map(|live| self.encoded_live_window(live))
+            .collect::<Vec<_>>();
         let reconciled = self.facts.reconcile_live_windows(
             &mut self.spaces,
-            candidates,
+            &encoded,
             display.visible_frame,
             focus,
         );

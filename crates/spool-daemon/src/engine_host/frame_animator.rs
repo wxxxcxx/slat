@@ -36,7 +36,6 @@
 //! target starts a new segment from its landing frame; that degradation is
 //! reported once per segment.
 
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 mod advance;
 mod interrupt;
 mod stand_in;
@@ -107,11 +106,11 @@ where
         // application's own animation per frame would double every frame's
         // Accessibility round trips (Item #166).
         self.writer.begin_frame_timeline(window_id);
-        if let Some(memory) = self.spaces.layout_memory_mut_for_space(space_id) {
-            memory.arm_animation_guard(
-                legacy_surface_to_logical(window_id),
-                now + spec.duration + FRAME_ANIMATION_GUARD_MARGIN,
-            );
+        if let (Some(logical), Some(memory)) = (
+            self.logical_for_surface(window_id),
+            self.spaces.layout_memory_mut_for_space(space_id),
+        ) {
+            memory.arm_animation_guard(logical, now + spec.duration + FRAME_ANIMATION_GUARD_MARGIN);
         }
     }
 
@@ -176,11 +175,11 @@ where
                 fallback_reported: false,
             },
         );
-        if let Some(memory) = self.spaces.layout_memory_mut_for_space(animation.space_id) {
-            memory.arm_animation_guard(
-                legacy_surface_to_logical(window_id),
-                now + spec.duration + FRAME_ANIMATION_GUARD_MARGIN,
-            );
+        if let (Some(logical), Some(memory)) = (
+            self.logical_for_surface(window_id),
+            self.spaces.layout_memory_mut_for_space(animation.space_id),
+        ) {
+            memory.arm_animation_guard(logical, now + spec.duration + FRAME_ANIMATION_GUARD_MARGIN);
         }
     }
 
@@ -201,18 +200,21 @@ where
     ) {
         let grace = self.control_grace();
         for result in &report.window_results {
-            let window_id = result.window_id;
+            let logical = result.window_id;
+            let Some(surface) = self.active_surface(logical) else {
+                continue;
+            };
             match &result.status {
                 LayoutWindowStatus::Written(_) => {
                     if result.transition.kind != TransitionKind::Animated
-                        || excluded.contains(&window_id)
-                        || grace.contains(legacy_logical_to_surface(window_id))
+                        || excluded.contains(&logical)
+                        || grace.contains(logical)
                     {
                         continue;
                     }
                     match result.transition.from {
                         Some(from) => self.start_frame_animation(
-                            legacy_logical_to_surface(window_id),
+                            surface,
                             from,
                             result.transition.to,
                             space_id,
@@ -222,15 +224,14 @@ where
                         // No readable start frame: the interpolation has no
                         // origin, so the target lands in one write instead.
                         None => {
-                            let _ = self.writer.write(
-                                legacy_logical_to_surface(window_id),
-                                WriteIntent::place(result.transition.to, false),
-                            );
+                            let _ = self
+                                .writer
+                                .write(surface, WriteIntent::place(result.transition.to, false));
                         }
                     }
                 }
                 LayoutWindowStatus::Rejected { .. } => {
-                    self.forget_frame_animation(legacy_logical_to_surface(window_id));
+                    self.forget_frame_animation(surface);
                 }
                 // A guarded window's pass reports `AlreadyAtTarget` for its
                 // in-flight frame. If that entry carries a *newer* target,
@@ -238,29 +239,22 @@ where
                 // other skip drops the timeline: the window is gone,
                 // unreadable or clamped and the existing paths own it again.
                 LayoutWindowStatus::Skipped(reason) => {
-                    if !self
-                        .frame_animator
-                        .owns(legacy_logical_to_surface(window_id))
-                    {
+                    if !self.frame_animator.owns(surface) {
                         continue;
                     }
                     if matches!(reason, LayoutWindowReason::AlreadyAtTarget) {
-                        let newer = self
-                            .frame_animator
-                            .animations
-                            .get(&legacy_logical_to_surface(window_id))
-                            .is_some_and(|animation| {
-                                !frames_agree(animation.to, result.transition.to)
-                            });
+                        let newer =
+                            self.frame_animator
+                                .animations
+                                .get(&surface)
+                                .is_some_and(|animation| {
+                                    !frames_agree(animation.to, result.transition.to)
+                                });
                         if newer {
-                            self.retarget_frame_animation(
-                                legacy_logical_to_surface(window_id),
-                                result.transition.to,
-                                pass_now,
-                            );
+                            self.retarget_frame_animation(surface, result.transition.to, pass_now);
                         }
                     } else {
-                        self.forget_frame_animation(legacy_logical_to_surface(window_id));
+                        self.forget_frame_animation(surface);
                     }
                 }
             }
@@ -339,8 +333,11 @@ where
         let Some(animation) = self.frame_animator.animations.remove(&window_id) else {
             return;
         };
-        if let Some(memory) = self.spaces.layout_memory_mut_for_space(animation.space_id) {
-            memory.clear_animation_guard(legacy_surface_to_logical(window_id));
+        if let (Some(logical), Some(memory)) = (
+            self.logical_for_surface(window_id),
+            self.spaces.layout_memory_mut_for_space(animation.space_id),
+        ) {
+            memory.clear_animation_guard(logical);
         }
         // The newest target wins: a queued continuation is landed directly
         // instead of the older segment target the degraded timeline was on.
@@ -397,8 +394,11 @@ where
         // The landing has been written and judged by the end check, so the
         // application may animate its own frames again.
         self.writer.end_frame_timeline(window_id);
-        if let Some(memory) = self.spaces.layout_memory_mut_for_space(animation.space_id) {
-            memory.clear_animation_guard(legacy_surface_to_logical(window_id));
+        if let (Some(logical), Some(memory)) = (
+            self.logical_for_surface(window_id),
+            self.spaces.layout_memory_mut_for_space(animation.space_id),
+        ) {
+            memory.clear_animation_guard(logical);
         }
         if let Some(next) = animation.queued_target
             && frame_write_axes(animation.to, next).is_some()

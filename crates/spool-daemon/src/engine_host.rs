@@ -15,12 +15,14 @@ mod execute;
 mod floating;
 mod focus;
 mod frame_animator;
+mod identity_access;
 mod interaction;
 mod layout;
 mod maximize;
 mod overlay_reveal;
 mod presentation;
 mod reconcile;
+mod registry_ports;
 mod rules;
 mod shutdown;
 mod space;
@@ -73,12 +75,12 @@ use spool_domain::{
     DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
     FloatingMoveOutcome, FocusDirection, FocusOwner, FocusRingPresentationSpec, FrameAnimationSpec,
     GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding, KnownSpaces, LayoutConfig,
-    LayoutPassReport, LayoutRatioAction, LayoutWindowStatus, MaximizeLayer, MaximizeOutcome,
-    PauseReason, PointerEventObserving, PointerReading, PointerWriting, ProcessId, Reach,
-    ReconcileGate, ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision,
+    LayoutPassReport, LayoutRatioAction, LayoutWindowStatus, LogicalWindowId, MaximizeLayer,
+    MaximizeOutcome, PauseReason, PointerEventObserving, PointerReading, PointerWriting, ProcessId,
+    Reach, ReconcileGate, ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision,
     RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId,
     SpaceSwitchAnimation, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
-    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInWrite,
+    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInWrite, SurfaceId,
     SystemEventObserving, TransitionKind, Window, WindowClass, WindowFactChange,
     WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
     WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState, WindowWriteError,
@@ -152,6 +154,9 @@ where
 {
     facts: EngineFacts,
     spaces: KnownSpaces,
+    /// The single translator between OS surface identity and logical window
+    /// identity. Every conversion in the daemon goes through this registry.
+    pub(crate) identity: crate::identity::WindowIdentityRegistry,
     /// The last focus event, the Focus Owner's display, and the per-episode
     /// memos that keep focus diagnostics and retries bounded.
     /// [`focus::guard::FocusGuard`] owns every entry; adding focus-episode
@@ -198,7 +203,7 @@ where
     slot_drag: Option<SlotDragState>,
     /// The target window currently under the pointer during a Slot Drag. It is
     /// presentation-only; resolution still comes from the frozen gesture.
-    slot_drag_hover: Option<WindowId>,
+    slot_drag_hover: Option<LogicalWindowId>,
     /// The session-window poll's memo: last poll time and last observed
     /// window set. [`standins::session_poll::SessionPoll`] owns the cadence
     /// and the change detection.
@@ -223,7 +228,7 @@ where
     /// Resolved from the WindowServer hit-test order when the pointer crosses
     /// into another Slot, and kept across a leave so the exit debounce runs
     /// where the handle already is.
-    slot_handle_hovered: Option<WindowId>,
+    slot_handle_hovered: Option<LogicalWindowId>,
     /// Which producer holds the drag gate closed. Every gesture closes the
     /// gate through [`Self::set_drag_producer`], so the scheduler's gate opens
     /// only once every producer has released its half.
@@ -266,13 +271,13 @@ where
     /// settles them from live facts before the next tick's reconcile gate, so
     /// an unreadable AX snapshot cannot keep a stand-in over a maximized
     /// window — and a cover whose target cannot show the real window stays up.
-    pending_maximize_standin_settle: BTreeMap<WindowId, StandInWrite>,
+    pending_maximize_standin_settle: BTreeMap<LogicalWindowId, StandInWrite>,
     /// Covered Maximize targets whose cover flies the enlarge (Item #167):
     /// the real window's landing frame, written when the cover's frame
     /// timeline reaches it. Present = the cover flight owns the target's
     /// identity switch; the loop must not settle the cover from live facts
     /// first.
-    pending_maximize_cover_landings: BTreeMap<WindowId, Rect>,
+    pending_maximize_cover_landings: BTreeMap<LogicalWindowId, Rect>,
     maximize_exits: MaximizeExitTriggers,
     /// The Frame Animation timelines (ADR-0046): each in-flight window's
     /// timeline plus the pacing clock. The engine loop advances them; a layout

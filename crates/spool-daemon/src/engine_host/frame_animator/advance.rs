@@ -7,7 +7,6 @@
 //! finish / cancel) lives in the parent module.
 
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -62,7 +61,8 @@ where
         // budget (Item #167): otherwise the stand-in's one write would spend
         // the real window's whole-frame write and the visible real window
         // would stand still for the entire cover flight.
-        let stand_in_ids: Vec<WindowId> = self.frame_animator.stand_ins.keys().copied().collect();
+        let stand_in_ids: Vec<LogicalWindowId> =
+            self.frame_animator.stand_ins.keys().copied().collect();
         for window_id in stand_in_ids {
             if stand_in_operations > 0 && stand_in_operations + 1 > budget {
                 // Same rule as the real windows: a deferred write waits for
@@ -141,7 +141,7 @@ where
     /// exact target the real window lands on, so the seam ends together.
     fn write_stand_in_frame(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         spec: &FrameAnimationSpec,
         now: Instant,
     ) -> bool {
@@ -174,10 +174,7 @@ where
             }
             return false;
         }
-        if !self
-            .standins
-            .set_stand_in_frame(legacy_surface_to_logical(window_id), frame)
-        {
+        if !self.standins.set_stand_in_frame(window_id, frame) {
             self.degrade_stand_in_frame_animation(window_id, animation.to);
             return false;
         }

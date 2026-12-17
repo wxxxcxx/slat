@@ -1,5 +1,5 @@
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use std::time::Duration;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -9,6 +9,8 @@ where
 {
     pub(crate) fn on_tick(&mut self) {
         let now = std::time::Instant::now();
+        self.identity
+            .purge_expired_retired(now, Duration::from_secs(5));
         self.echo_ledger.retain_expired(now);
         // AppKit completion callbacks land on the main run loop between
         // engine iterations; their mailbox is drained on the same boundary
@@ -163,39 +165,35 @@ where
         focused: spool_domain::LiveWindow,
         source: &'static str,
     ) {
+        let logical = self.resolve_surface(focused.id(), focused.window.pid);
         // A focus fact naming a Floating Layer window raises the layer that
         // window belongs to, whichever Space the engine currently models.
-        let floating_focused = self.spaces.current_view().is_some_and(|view| {
-            view.floating_layer()
-                .contains(legacy_surface_to_logical(focused.id()))
-        }) || self
+        let floating_focused = self
             .spaces
-            .window_space(legacy_surface_to_logical(focused.id()))
-            .and_then(|space| self.spaces.view(space))
-            .is_some_and(|view| {
-                view.floating_layer()
-                    .contains(legacy_surface_to_logical(focused.id()))
-            });
+            .current_view()
+            .is_some_and(|view| view.floating_layer().contains(logical))
+            || self
+                .spaces
+                .window_space(logical)
+                .and_then(|space| self.spaces.view(space))
+                .is_some_and(|view| view.floating_layer().contains(logical));
         if floating_focused {
             self.raise_floating_windows();
             self.present_backdrop();
             return;
         }
-        let Some(space) = self
-            .spaces
-            .window_space(legacy_surface_to_logical(focused.id()))
-        else {
+        let Some(space) = self.spaces.window_space(logical) else {
             return;
         };
-        let in_current = self.spaces.current_view().is_some_and(|view| {
-            view.window_chain()
-                .contains(legacy_surface_to_logical(focused.id()))
-        });
+        let in_current = self
+            .spaces
+            .current_view()
+            .is_some_and(|view| view.window_chain().contains(logical));
         if !in_current
-            && !self.spaces.view(space).is_some_and(|view| {
-                view.window_chain()
-                    .contains(legacy_surface_to_logical(focused.id()))
-            })
+            && !self
+                .spaces
+                .view(space)
+                .is_some_and(|view| view.window_chain().contains(logical))
         {
             return;
         }
@@ -210,6 +208,6 @@ where
             }
             None => return,
         }
-        self.point_engine_at_focused_space(space, focused.id(), source);
+        self.point_engine_at_focused_space(space, logical, source);
     }
 }

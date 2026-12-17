@@ -1,5 +1,5 @@
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use spool_domain::LogicalWindowId;
 
 impl StandInPresenter for TestStandIns {
     fn present(&mut self, _stand_in: StandIn, _rect: DomainRect, _content: StandInContent) {}
@@ -13,8 +13,8 @@ impl EngineStandIns for TestStandIns {
     fn stop(&mut self) {}
     fn drain_events(&mut self) {}
     fn dismiss_all(&mut self) {}
-    fn retain_presented(&mut self, _keep: &BTreeSet<WindowId>) {}
-    fn stand_in_at(&self, point: Point) -> Option<WindowId> {
+    fn retain_presented(&mut self, _keep: &BTreeSet<LogicalWindowId>) {}
+    fn stand_in_at(&self, point: Point) -> Option<LogicalWindowId> {
         self.stand_in
             .filter(|(_, rect)| rect.contains(point))
             .map(|(window_id, _)| window_id)
@@ -25,24 +25,25 @@ impl EngineStandIns for TestStandIns {
 pub(crate) struct RecordingEngineStandIns {
     pub(crate) events: Rc<RefCell<Vec<String>>>,
     /// Engine window id → the platform window number Spool owns for its stand-in.
-    pub(crate) presented: Rc<RefCell<BTreeMap<WindowId, WindowId>>>,
-    pub(crate) presentations: Rc<RefCell<Vec<(WindowId, DomainRect, StandInContent)>>>,
-    pub(crate) content: Rc<RefCell<BTreeMap<WindowId, StandInContent>>>,
-    pub(crate) targets: Rc<RefCell<BTreeMap<WindowId, SnapshotTarget>>>,
-    pub(crate) registered: Rc<RefCell<Vec<(WindowId, SnapshotTarget)>>>,
-    pub(crate) frame_reads: Rc<RefCell<Vec<WindowId>>>,
+    pub(crate) presented: Rc<RefCell<BTreeMap<LogicalWindowId, WindowId>>>,
+    pub(crate) presentations: Rc<RefCell<Vec<(LogicalWindowId, DomainRect, StandInContent)>>>,
+    pub(crate) content: Rc<RefCell<BTreeMap<LogicalWindowId, StandInContent>>>,
+    pub(crate) targets: Rc<RefCell<BTreeMap<LogicalWindowId, SnapshotTarget>>>,
+    pub(crate) registered: Rc<RefCell<Vec<(LogicalWindowId, SnapshotTarget)>>>,
+    pub(crate) frame_reads: Rc<RefCell<Vec<LogicalWindowId>>>,
     /// Injected Spool-owned platform window frames. A window absent here has
     /// no frame fact, so rect convergence skips it rather than guessing.
-    pub(crate) frames: Rc<RefCell<BTreeMap<WindowId, DomainRect>>>,
+    pub(crate) frames: Rc<RefCell<BTreeMap<LogicalWindowId, DomainRect>>>,
     pub(crate) dismiss_all_calls: Rc<RefCell<usize>>,
-    pub(crate) visible_windows: Rc<RefCell<Vec<BTreeSet<WindowId>>>>,
-    pub(crate) rects: Rc<RefCell<BTreeMap<WindowId, DomainRect>>>,
-    pub(crate) control_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
-    pub(crate) control_presentations: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
+    pub(crate) visible_windows: Rc<RefCell<Vec<BTreeSet<LogicalWindowId>>>>,
+    pub(crate) rects: Rc<RefCell<BTreeMap<LogicalWindowId, DomainRect>>>,
+    pub(crate) control_visibility: Rc<RefCell<Vec<(LogicalWindowId, bool)>>>,
+    pub(crate) control_presentations:
+        Rc<RefCell<Vec<(LogicalWindowId, StandInControlsPresentation)>>>,
     /// Every `set_transition_resize_parking_suppressed` call, in order: the
     /// transition timeline arms it while windows animate and restores it when
     /// they finish (ticket 02).
-    pub(crate) transition_resize_parking_suppressed: Rc<RefCell<Vec<BTreeSet<WindowId>>>>,
+    pub(crate) transition_resize_parking_suppressed: Rc<RefCell<Vec<BTreeSet<LogicalWindowId>>>>,
     /// The stand-ins whose frame timeline the engine currently owns, and every
     /// per-tick frame it wrote to them (`set_stand_in_frame`). One timeline
     /// serves both sides of a seam (Item #155).
@@ -58,23 +59,14 @@ pub(crate) fn standin_window_number(stand_in: StandIn) -> WindowId {
 
 impl StandInPresenter for RecordingEngineStandIns {
     fn present(&mut self, stand_in: StandIn, rect: DomainRect, content: StandInContent) {
-        self.presentations.borrow_mut().push((
-            legacy_logical_to_surface(stand_in),
-            rect,
-            content.clone(),
-        ));
-        self.content
+        self.presentations
             .borrow_mut()
-            .insert(legacy_logical_to_surface(stand_in), content);
-        self.rects
-            .borrow_mut()
-            .insert(legacy_logical_to_surface(stand_in), rect);
+            .push((stand_in, rect, content.clone()));
+        self.content.borrow_mut().insert(stand_in, content);
+        self.rects.borrow_mut().insert(stand_in, rect);
         let mut presented = self.presented.borrow_mut();
         if presented
-            .insert(
-                legacy_logical_to_surface(stand_in),
-                standin_window_number(stand_in),
-            )
+            .insert(stand_in, standin_window_number(stand_in))
             .is_none()
         {
             self.events
@@ -86,18 +78,9 @@ impl StandInPresenter for RecordingEngineStandIns {
     /// Hides: the resident proxy (and its window number) is kept, exactly like
     /// the platform presenter after Item #170.
     fn dismiss(&mut self, stand_in: StandIn) {
-        self.content
-            .borrow_mut()
-            .remove(&legacy_logical_to_surface(stand_in));
-        self.targets
-            .borrow_mut()
-            .remove(&legacy_logical_to_surface(stand_in));
-        if self
-            .presented
-            .borrow_mut()
-            .remove(&legacy_logical_to_surface(stand_in))
-            .is_some()
-        {
+        self.content.borrow_mut().remove(&stand_in);
+        self.targets.borrow_mut().remove(&stand_in);
+        if self.presented.borrow_mut().remove(&stand_in).is_some() {
             self.events
                 .borrow_mut()
                 .push(format!("dismiss:{}", stand_in.0));
@@ -108,18 +91,9 @@ impl StandInPresenter for RecordingEngineStandIns {
     /// distinct event is what pins the routing: a same-Space dismissal must
     /// never say `retire` (Item #170).
     fn retire(&mut self, stand_in: StandIn) {
-        self.content
-            .borrow_mut()
-            .remove(&legacy_logical_to_surface(stand_in));
-        self.targets
-            .borrow_mut()
-            .remove(&legacy_logical_to_surface(stand_in));
-        if self
-            .presented
-            .borrow_mut()
-            .remove(&legacy_logical_to_surface(stand_in))
-            .is_some()
-        {
+        self.content.borrow_mut().remove(&stand_in);
+        self.targets.borrow_mut().remove(&stand_in);
+        if self.presented.borrow_mut().remove(&stand_in).is_some() {
             self.events
                 .borrow_mut()
                 .push(format!("retire:{}", stand_in.0));
@@ -127,11 +101,7 @@ impl StandInPresenter for RecordingEngineStandIns {
     }
 
     fn reveal_real(&mut self, stand_in: StandIn) {
-        if self
-            .presented
-            .borrow()
-            .contains_key(&legacy_logical_to_surface(stand_in))
-        {
+        if self.presented.borrow().contains_key(&stand_in) {
             self.events
                 .borrow_mut()
                 .push(format!("raise:{}", stand_in.0));
@@ -139,22 +109,15 @@ impl StandInPresenter for RecordingEngineStandIns {
     }
 
     fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
-        self.targets
-            .borrow_mut()
-            .insert(legacy_logical_to_surface(stand_in), target);
-        self.registered
-            .borrow_mut()
-            .push((legacy_logical_to_surface(stand_in), target));
+        self.targets.borrow_mut().insert(stand_in, target);
+        self.registered.borrow_mut().push((stand_in, target));
     }
 
     /// The platform window's frame, the same fact the domain reads from the
     /// real presenter. Not a rect-convergence read, so it does not touch
     /// `frame_reads`.
     fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<DomainRect> {
-        self.frames
-            .borrow()
-            .get(&legacy_logical_to_surface(stand_in))
-            .copied()
+        self.frames.borrow().get(&stand_in).copied()
     }
 
     fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, _target: DomainRect) {
@@ -173,13 +136,13 @@ impl StandInPresenter for RecordingEngineStandIns {
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
         self.control_visibility
             .borrow_mut()
-            .push((legacy_logical_to_surface(stand_in), visible));
+            .push((stand_in, visible));
     }
 
     fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
         self.control_presentations
             .borrow_mut()
-            .push((legacy_logical_to_surface(stand_in), controls));
+            .push((stand_in, controls));
     }
 }
 
@@ -191,10 +154,10 @@ impl EngineStandIns for RecordingEngineStandIns {
         *self.dismiss_all_calls.borrow_mut() += 1;
         let ids = self.presented.borrow().keys().copied().collect::<Vec<_>>();
         for window_id in ids {
-            self.dismiss(legacy_surface_to_logical(window_id));
+            self.dismiss(window_id);
         }
     }
-    fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {
+    fn retain_presented(&mut self, keep: &BTreeSet<LogicalWindowId>) {
         let remove = self
             .presented
             .borrow()
@@ -203,46 +166,46 @@ impl EngineStandIns for RecordingEngineStandIns {
             .filter(|window_id| !keep.contains(window_id))
             .collect::<Vec<_>>();
         for window_id in remove {
-            self.dismiss(legacy_surface_to_logical(window_id));
+            self.dismiss(window_id);
         }
     }
-    fn set_visible_windows(&mut self, visible: &BTreeSet<WindowId>) {
+    fn set_visible_windows(&mut self, visible: &BTreeSet<LogicalWindowId>) {
         self.visible_windows.borrow_mut().push(visible.clone());
     }
-    fn stand_in_at(&self, point: Point) -> Option<WindowId> {
+    fn stand_in_at(&self, point: Point) -> Option<LogicalWindowId> {
         self.rects
             .borrow()
             .iter()
             .find_map(|(window_id, rect)| rect.contains(point).then_some(*window_id))
     }
-    fn stand_in_rect(&self, window_id: WindowId) -> Option<DomainRect> {
+    fn stand_in_rect(&self, window_id: LogicalWindowId) -> Option<DomainRect> {
         self.rects.borrow().get(&window_id).copied()
     }
-    fn standin_window_number(&self, window_id: WindowId) -> Option<WindowId> {
+    fn standin_window_number(&self, window_id: LogicalWindowId) -> Option<WindowId> {
         self.presented.borrow().get(&window_id).copied()
     }
-    fn presented_windows(&self) -> Vec<WindowId> {
+    fn presented_windows(&self) -> Vec<LogicalWindowId> {
         self.presented.borrow().keys().copied().collect()
     }
-    fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<WindowId>) {
+    fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<LogicalWindowId>) {
         self.transition_resize_parking_suppressed
             .borrow_mut()
             .push(windows.clone());
     }
-    fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {
+    fn presented_standins(&self) -> Vec<(LogicalWindowId, WindowId)> {
         self.presented
             .borrow()
             .iter()
             .map(|(window_id, number)| (*window_id, *number))
             .collect()
     }
-    fn standin_content(&self, window_id: WindowId) -> Option<StandInContent> {
+    fn standin_content(&self, window_id: LogicalWindowId) -> Option<StandInContent> {
         self.content.borrow().get(&window_id).cloned()
     }
-    fn standin_snapshot_target(&self, window_id: WindowId) -> Option<SnapshotTarget> {
+    fn standin_snapshot_target(&self, window_id: LogicalWindowId) -> Option<SnapshotTarget> {
         self.targets.borrow().get(&window_id).copied()
     }
-    fn standin_window_frame(&self, window_id: WindowId) -> Option<DomainRect> {
+    fn standin_window_frame(&self, window_id: LogicalWindowId) -> Option<DomainRect> {
         self.frame_reads.borrow_mut().push(window_id);
         self.frames.borrow().get(&window_id).copied()
     }

@@ -1,7 +1,7 @@
 //! Toggling between tiled and floating, chain geometry and restored floats.
 
 use super::super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
 use spool_domain::LogicalWindowId;
 
 /// Item #131 Fix C's scope: a floating member's removal reflows nothing —

@@ -1,7 +1,7 @@
 //! Misplaced stand-ins, pending rebuild rounds and Space-change surface gating.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// §4.2 says "insert after the target focus". The generic tiling-insert path
@@ -153,13 +153,13 @@ fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
         blur_radius: 0,
     };
     standins.content.borrow_mut().insert(
-        WindowId(1),
+        LogicalWindowId(1),
         StandInContent::Snapshot(Some(screenshot.clone())),
     );
     let target = *standins
         .targets
         .borrow()
-        .get(&WindowId(1))
+        .get(&LogicalWindowId(1))
         .expect("the proxy registered a snapshot target");
     let writes_before = world.borrow().writes;
     let live_reads_before = world.borrow().live_read_ids.len();
@@ -176,7 +176,7 @@ fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
     let original_rect = presentations[0].1;
     let (rebuilt_window, rebuilt_rect, rebuilt_content) =
         presentations.last().expect("a rebuild present");
-    assert_eq!(*rebuilt_window, WindowId(1));
+    assert_eq!(*rebuilt_window, LogicalWindowId(1));
     assert_eq!(
         *rebuilt_rect, original_rect,
         "the rebuild reuses the layout rect Spool already remembers instead of a live frame"
@@ -188,7 +188,7 @@ fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
     );
     assert_eq!(
         standins.registered.borrow().last(),
-        Some(&(WindowId(1), target)),
+        Some(&(LogicalWindowId(1), target)),
         "the rebuild re-registers the target of the unchanged layout projection"
     );
     assert_eq!(
@@ -371,12 +371,15 @@ fn an_abandoned_rebuild_keeps_a_snapshot_worker_for_its_placeholder() {
     // `dismiss` drops the registration; the abandon placeholder must restore
     // it from the same Layout Memory projection as its rect.
     assert!(
-        standins.targets.borrow().contains_key(&WindowId(1)),
+        standins.targets.borrow().contains_key(&LogicalWindowId(1)),
         "the abandoned placeholder still has a snapshot target: {:?}",
         standins.registered.borrow()
     );
     assert!(
-        standins.presented.borrow().contains_key(&WindowId(1)),
+        standins
+            .presented
+            .borrow()
+            .contains_key(&LogicalWindowId(1)),
         "the placeholder is back on screen"
     );
 }

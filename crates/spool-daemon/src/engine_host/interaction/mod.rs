@@ -3,11 +3,10 @@ use super::DragGateProducer;
 use super::EngineDesktop;
 use super::EngineHost;
 use super::NativePress;
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LayoutPassReport,
-    PointerCursor, PointerEvent, SlotDragState, SlotDragTarget, SpaceId, WindowLayer,
-    WindowWriting, split_handle_at, split_handle_placements,
+    LogicalWindowId, PointerCursor, PointerEvent, SlotDragState, SlotDragTarget, SpaceId,
+    WindowLayer, WindowWriting, split_handle_at, split_handle_placements,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -170,7 +169,9 @@ where
             }
             // The click activates the window; when the system reports the new
             // focus, `FocusChanged` carries it, so nothing is recorded here.
-            self.activate_in_visible_space(window_id, ActivationSpaceOrigin::Pointer);
+            if let Some(surface) = self.active_surface(window_id) {
+                self.activate_in_visible_space(surface, ActivationSpaceOrigin::Pointer);
+            }
             self.present_backdrop();
             return;
         }
@@ -233,11 +234,10 @@ where
         if self.standins.stand_in_at(point).is_some() {
             return;
         }
-        if !self
-            .spaces
-            .managed_window_ids()
-            .contains(&legacy_surface_to_logical(hit.id))
-        {
+        let Some(hit_logical) = self.logical_for_surface(hit.id) else {
+            return;
+        };
+        if !self.spaces.managed_window_ids().contains(&hit_logical) {
             return;
         }
         let Some(space) = self
@@ -292,18 +292,21 @@ where
     /// unreadable cases, where the guard cannot decide at all, stay `Error`.
     pub(super) fn stand_in_is_in_pointer_space(
         &mut self,
-        window_id: spool_domain::WindowId,
+        window_id: LogicalWindowId,
         point: spool_domain::Point,
         displays: &[spool_domain::DisplayInfo],
     ) -> bool {
+        let Some(surface) = self.active_surface(window_id) else {
+            return false;
+        };
         let Some(space) = self.visible_space_under_pointer(point, displays) else {
             self.report_activation_space_refusal(
-                window_id,
+                surface,
                 "pointer Space is unreadable: no display Space and no active Space".into(),
             );
             return false;
         };
-        match self.desktop.spaces_of_window(window_id) {
+        match self.desktop.spaces_of_window(surface) {
             Ok(Some(spaces)) if spaces.contains(&space) => true,
             Ok(Some(spaces)) => {
                 self.note_pointer_space_refusal(
@@ -318,13 +321,13 @@ where
             }
             Ok(None) => {
                 self.report_activation_space_refusal(
-                    window_id,
+                    surface,
                     "live Space membership is unavailable".into(),
                 );
                 false
             }
             Err(error) => {
-                self.report_activation_space_refusal(window_id, error.to_string());
+                self.report_activation_space_refusal(surface, error.to_string());
                 false
             }
         }
@@ -334,7 +337,7 @@ where
     /// moving the pointer over a stand-in is not an activation attempt.
     pub(super) fn stand_in_is_in_pointer_space_quiet(
         &self,
-        window_id: spool_domain::WindowId,
+        window_id: LogicalWindowId,
         point: spool_domain::Point,
     ) -> bool {
         let Ok(displays) = self.desktop.displays() else {
@@ -343,8 +346,11 @@ where
         let Some(space) = self.visible_space_under_pointer(point, &displays) else {
             return false;
         };
+        let Some(surface) = self.active_surface(window_id) else {
+            return false;
+        };
         matches!(
-            self.desktop.spaces_of_window(window_id),
+            self.desktop.spaces_of_window(surface),
             Ok(Some(spaces)) if spaces.contains(&space)
         )
     }

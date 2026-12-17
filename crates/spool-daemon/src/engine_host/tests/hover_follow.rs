@@ -1,7 +1,7 @@
 //! Ticket 142: the Slot Drag Handle follows the pointer, not the focus owner.
 
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// The handle bar of a Slot from the engine's own placement, so the test never
@@ -33,7 +33,7 @@ fn placement_of(
         space,
         &view.spine_tree(),
         Some(legacy_surface_to_logical(window_id)),
-        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        view.focus_owner(host.focus_event()),
         display.visible_frame,
         spool_domain::InteractionPresentationSpec::default(),
     )
@@ -163,7 +163,7 @@ fn a_gesture_from_a_non_focused_slots_bar_swaps_that_window() {
         "the drop exchanges the hovered window with the one under the pointer"
     );
     assert_eq!(
-        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        view.focus_owner(host.focus_event()),
         FocusOwner::Tiling(LogicalWindowId(1)),
         "a hover-started gesture never moves focus"
     );
@@ -195,7 +195,7 @@ fn a_floating_window_under_the_pointer_takes_the_handle_away_at_once() {
     });
     assert_eq!(
         host.slot_handle_hovered(),
-        Some(WindowId(1)),
+        Some(LogicalWindowId(1)),
         "the pointer starts on a tiled Slot"
     );
 
@@ -244,7 +244,7 @@ fn the_empty_desktop_keeps_the_target_for_the_exit_debounce() {
         origin: PointerOrigin::Global,
         point: slot_content_center(&tiled),
     });
-    assert_eq!(host.slot_handle_hovered(), Some(WindowId(2)));
+    assert_eq!(host.slot_handle_hovered(), Some(LogicalWindowId(2)));
 
     world.borrow_mut().hit_test_order.clear();
     host.on_pointer_event(PointerEvent::MouseMoved {
@@ -253,7 +253,7 @@ fn the_empty_desktop_keeps_the_target_for_the_exit_debounce() {
     });
     assert_eq!(
         host.slot_handle_hovered(),
-        Some(WindowId(2)),
+        Some(LogicalWindowId(2)),
         "the exit debounce runs on the Slot the pointer just left"
     );
 }

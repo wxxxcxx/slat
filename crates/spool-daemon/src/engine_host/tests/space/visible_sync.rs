@@ -1,7 +1,7 @@
 //! Visible-Space handle sync and stand-in carry-over across Space switches.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// Ticket 06: when the user leaves the animated Space, the transition is
@@ -740,7 +740,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     assert_eq!(events.borrow().as_slice(), &["present:1"]);
     assert_eq!(
         visible_history.borrow().last(),
-        Some(&BTreeSet::from([first]))
+        Some(&BTreeSet::from([legacy_surface_to_logical(first)]))
     );
 
     // Switch to Space 8: WindowServer clears is_on_screen on Space 7 and sets it on Space 8.
@@ -759,7 +759,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     );
     assert_eq!(
         visible_history.borrow().last(),
-        Some(&BTreeSet::from([second]))
+        Some(&BTreeSet::from([legacy_surface_to_logical(second)]))
     );
     assert!(
         host.spaces
@@ -778,7 +778,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     assert_eq!(events.borrow().as_slice(), &["present:1", "present:2"]);
     assert_eq!(
         visible_history.borrow().last(),
-        Some(&BTreeSet::from([first]))
+        Some(&BTreeSet::from([legacy_surface_to_logical(first)]))
     );
 
     // 1) Vanish real window on inactive Space 8 -> dismisses stand-in 2.
@@ -869,8 +869,11 @@ fn a_floating_window_stays_visible_to_its_snapshot_worker() {
         .cloned()
         .unwrap_or_default();
     assert!(
-        visible.contains(&WindowId(2)),
+        visible.contains(&LogicalWindowId(2)),
         "a floating window's stand-in keeps its worker: {visible:?}"
     );
-    assert!(visible.contains(&WindowId(1)), "the chain is still visible");
+    assert!(
+        visible.contains(&LogicalWindowId(1)),
+        "the chain is still visible"
+    );
 }

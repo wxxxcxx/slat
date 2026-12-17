@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical, logical_vec};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -21,15 +20,13 @@ where
             self.spaces.ensure_space(space);
             self.spaces.switch_space(space);
         }
-        self.facts.retile(
-            &mut self.spaces,
-            &[
-                legacy_surface_to_logical(WindowId(1)),
-                legacy_surface_to_logical(WindowId(2)),
-                legacy_surface_to_logical(WindowId(3)),
-            ],
-            display.visible_frame,
-        );
+        let seeded = [
+            self.resolve_surface_unowned(WindowId(1)),
+            self.resolve_surface_unowned(WindowId(2)),
+            self.resolve_surface_unowned(WindowId(3)),
+        ];
+        self.facts
+            .retile(&mut self.spaces, &seeded, display.visible_frame);
         self.present_backdrop();
         let placements = self
             .spaces
@@ -51,7 +48,7 @@ where
             .spaces
             .current_view()
             .and_then(|view| view.window_chain().window_ids().first().copied());
-        self.install_e2e_focus_answer(focused.map(legacy_logical_to_surface));
+        self.install_e2e_focus_answer(focused.and_then(|logical| self.active_surface(logical)));
     }
 
     #[cfg(debug_assertions)]
@@ -64,19 +61,16 @@ where
             self.spaces.ensure_space(space);
             self.spaces.switch_space(space);
         }
-        self.spaces.retile(
-            &[
-                legacy_surface_to_logical(WindowId(1)),
-                legacy_surface_to_logical(WindowId(2)),
-            ],
-            display.visible_frame,
-        );
-        self.spaces
-            .add_floating_window(legacy_surface_to_logical(WindowId(101)));
-        self.spaces
-            .add_floating_window(legacy_surface_to_logical(WindowId(102)));
-        self.spaces
-            .focus_floating_window(legacy_surface_to_logical(WindowId(102)));
+        let tiling = [
+            self.resolve_surface_unowned(WindowId(1)),
+            self.resolve_surface_unowned(WindowId(2)),
+        ];
+        self.spaces.retile(&tiling, display.visible_frame);
+        let floating_101 = self.resolve_surface_unowned(WindowId(101));
+        let floating_102 = self.resolve_surface_unowned(WindowId(102));
+        self.spaces.add_floating_window(floating_101);
+        self.spaces.add_floating_window(floating_102);
+        self.spaces.focus_floating_window(floating_102);
         self.present_backdrop();
         // Same fixture rule as the focus tree: the fake desktop reports the
         // floating window the seed just touched as most recently used.
@@ -85,7 +79,7 @@ where
                 .entry_point()
                 .or_else(|| view.window_chain().window_ids().first().copied())
         });
-        self.install_e2e_focus_answer(focused.map(legacy_logical_to_surface));
+        self.install_e2e_focus_answer(focused.and_then(|logical| self.active_surface(logical)));
     }
 
     /// Start answering the live focus read from `window_id` instead of from the
@@ -166,15 +160,16 @@ where
         // unreadable keeps the historical chain seed: ADR-0032 says a failed
         // read is not a decision, and the reconcile corrects it once readable.
         let (tiling, floating) = self.split_seed_windows_by_tiling_eligibility(window_ids);
-        self.facts.insert_dwindle(
-            &mut self.spaces,
-            &logical_vec(&tiling),
-            display.visible_frame,
-        );
+        let tiling_logical = tiling
+            .iter()
+            .map(|window_id| self.resolve_surface_unowned(*window_id))
+            .collect::<Vec<_>>();
+        self.facts
+            .insert_dwindle(&mut self.spaces, &tiling_logical, display.visible_frame);
         if let Some(space) = self.spaces.current_space() {
             for window_id in floating {
-                self.spaces
-                    .insert_floating_into_space(space, legacy_surface_to_logical(window_id));
+                let logical = self.resolve_surface_unowned(window_id);
+                self.spaces.insert_floating_into_space(space, logical);
             }
         }
     }
@@ -220,16 +215,13 @@ where
         // Slot to a window that can never be tiled.
         let (tiling, floating) = self.split_seed_windows_by_tiling_eligibility(&[window_id]);
         for window_id in tiling {
-            self.spaces.insert_into_space(
-                space,
-                legacy_surface_to_logical(window_id),
-                display.visible_frame,
-                FocusOwner::None,
-            );
+            let logical = self.resolve_surface_unowned(window_id);
+            self.spaces
+                .insert_into_space(space, logical, display.visible_frame, FocusOwner::None);
         }
         for window_id in floating {
-            self.spaces
-                .insert_floating_into_space(space, legacy_surface_to_logical(window_id));
+            let logical = self.resolve_surface_unowned(window_id);
+            self.spaces.insert_floating_into_space(space, logical);
         }
     }
 

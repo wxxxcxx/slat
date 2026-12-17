@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, surface_vec};
 
 /// Result of dispatching a Space move and waiting for live membership.
 ///
@@ -75,7 +74,7 @@ where
         };
         self.move_focused_container_to_resolved_space(
             container_id,
-            legacy_logical_to_surface(moving_window_id),
+            moving_window_id,
             source_space,
             resolved,
             focus_display,
@@ -133,7 +132,7 @@ where
         };
         self.move_focused_container_to_resolved_space(
             container_id,
-            legacy_logical_to_surface(moving_window_id),
+            moving_window_id,
             source_space,
             spool_domain::ResolvedSpaceTarget {
                 display: target_display,
@@ -147,7 +146,7 @@ where
     fn move_focused_container_to_resolved_space(
         &mut self,
         container_id: ContainerId,
-        moving_window_id: WindowId,
+        moving_window_id: LogicalWindowId,
         source_space: spool_domain::SpaceId,
         target: spool_domain::ResolvedSpaceTarget,
         source_display: DisplayInfo,
@@ -162,11 +161,12 @@ where
         if window_ids.is_empty() {
             return ContainerMoveOutcome::Failed;
         }
-        let readback = self.dispatch_space_move_and_readback(
-            &surface_vec(&window_ids),
-            Some(source_space),
-            target.space,
-        );
+        let surfaces = window_ids
+            .iter()
+            .filter_map(|logical| self.active_surface(*logical))
+            .collect::<Vec<_>>();
+        let readback =
+            self.dispatch_space_move_and_readback(&surfaces, Some(source_space), target.space);
         match readback.dispatch {
             WindowSpaceMoveOutcome::Unsupported => return ContainerMoveOutcome::Unsupported,
             WindowSpaceMoveOutcome::Failed => return ContainerMoveOutcome::Failed,
@@ -209,18 +209,22 @@ where
                     .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
                 return ContainerMoveOutcome::MovedFollowFailed;
             }
+            let Some(surface) = self.active_surface(moving_window_id) else {
+                self.restore_follow_source(source_space, &source_display);
+                return ContainerMoveOutcome::MovedFollowFailed;
+            };
             if !self.verify_window_in_confirmed_space(
-                moving_window_id,
+                surface,
                 target.space,
                 "followed container activation refused",
             ) {
                 self.restore_follow_source(source_space, &source_display);
                 return ContainerMoveOutcome::MovedFollowFailed;
             }
-            if let Err(error) = self.writer.activate(moving_window_id) {
+            if let Err(error) = self.writer.activate(surface) {
                 self.report_window_error(
                     "followed container activation refused",
-                    moving_window_id,
+                    surface,
                     error.to_string(),
                 );
                 self.restore_follow_source(source_space, &source_display);

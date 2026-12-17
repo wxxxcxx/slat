@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{DirtyReason, Point};
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -9,7 +8,7 @@ where
     G: DiagnosticsReporting,
 {
     #[cfg(test)]
-    pub(in crate::engine_host) fn controls_are_pending_for(&self, window: WindowId) -> bool {
+    pub(in crate::engine_host) fn controls_are_pending_for(&self, window: LogicalWindowId) -> bool {
         self.controls.is_pending(window)
     }
 
@@ -90,8 +89,7 @@ where
             windows.push(hovered);
         }
         for window in windows {
-            self.standins
-                .set_controls_visible(legacy_surface_to_logical(window), false);
+            self.standins.set_controls_visible(window, false);
         }
     }
 

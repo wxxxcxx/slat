@@ -1,7 +1,7 @@
 //! Leaving Maximize: restoring parked neighbours under readback pressure.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// Maximize's own writes invalidate the AX snapshot. The exit cannot wait for
@@ -171,7 +171,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
     assert!(
         presented
             .iter()
-            .any(|(window_id, rect, _)| *window_id == WindowId(1)
+            .any(|(window_id, rect, _)| *window_id == LogicalWindowId(1)
                 && spool_domain::rectangles_within_tolerance(slot, *rect)),
         "the cover takes the slot the real window cannot occupy"
     );
@@ -492,7 +492,10 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
     };
     // The cover the entry started is the platform's own window: its frame is
     // the fact that says the user is looking at a cover, not the real one.
-    stand_ins.frames.borrow_mut().insert(WindowId(1), display);
+    stand_ins
+        .frames
+        .borrow_mut()
+        .insert(LogicalWindowId(1), display);
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -509,7 +512,7 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
         "the real window parks behind its cover: {parked:?}"
     );
     let animation = host
-        .stand_in_frame_animation(WindowId(1))
+        .stand_in_frame_animation(LogicalWindowId(1))
         .expect("the cover owns the exit's visible motion");
     assert_eq!(
         animation.target_frame(),
@@ -595,7 +598,10 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
     };
     // The target the user is looking at is a cover over the real window: the
     // platform reports its frame and it is the presented stand-in.
-    stand_ins.frames.borrow_mut().insert(WindowId(1), display);
+    stand_ins
+        .frames
+        .borrow_mut()
+        .insert(LogicalWindowId(1), display);
     host.standins
         .present(LogicalWindowId(1), display, StandInContent::Snapshot(None));
     events.borrow_mut().clear();
@@ -616,7 +622,7 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
         "the cover stays until its endpoint: {exit_events:?}"
     );
     let animation = host
-        .stand_in_frame_animation(WindowId(1))
+        .stand_in_frame_animation(LogicalWindowId(1))
         .expect("the cover owns the restore timeline");
     assert_eq!(animation.origin_frame(), display);
     assert_eq!(

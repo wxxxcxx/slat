@@ -67,7 +67,10 @@ fn a_ring_on_a_presented_window_traces_the_stand_in_frame() {
         .borrow_mut()
         .window_server_frames
         .insert(WindowId(2), parked);
-    standins.frames.borrow_mut().insert(WindowId(2), presented);
+    standins
+        .frames
+        .borrow_mut()
+        .insert(LogicalWindowId(2), presented);
 
     host.on_system_event(SystemEvent::FocusChanged(Some(WindowId(2))));
 
@@ -77,7 +80,7 @@ fn a_ring_on_a_presented_window_traces_the_stand_in_frame() {
         "the ring must trace the presented stand-in surface, not the parked real window"
     );
     assert!(
-        standins.frame_reads.borrow().contains(&WindowId(2)),
+        standins.frame_reads.borrow().contains(&LogicalWindowId(2)),
         "the ring asks the stand-in host before the WindowServer"
     );
 }
@@ -100,7 +103,7 @@ fn a_ring_without_a_presented_stand_in_uses_the_window_server_frame() {
         "without a presented stand-in the WindowServer frame is the surface"
     );
     assert!(
-        standins.frame_reads.borrow().contains(&WindowId(2)),
+        standins.frame_reads.borrow().contains(&LogicalWindowId(2)),
         "the fallback still asks the stand-in host first"
     );
 }
@@ -153,7 +156,10 @@ fn a_ring_plays_on_the_space_that_owns_the_window() {
         .borrow_mut()
         .window_server_frames
         .insert(WindowId(1), Rect::new(-40_000.0, -40_000.0, 300.0, 200.0));
-    standins.frames.borrow_mut().insert(WindowId(1), presented);
+    standins
+        .frames
+        .borrow_mut()
+        .insert(LogicalWindowId(1), presented);
 
     host.on_system_event(SystemEvent::FocusChanged(Some(WindowId(1))));
 

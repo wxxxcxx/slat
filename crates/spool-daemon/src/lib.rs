@@ -7,7 +7,21 @@ mod debug_seam;
 mod engine_host;
 mod engine_loop;
 mod hotkey_router;
-mod identity_bridge;
+mod identity;
+#[cfg(test)]
+pub(crate) mod test_support_ids {
+    //! Test-fixture helpers for constructing logical ids. Production code
+    //! translates exclusively through `WindowIdentityRegistry`.
+    use spool_domain::{LogicalWindowId, WindowId};
+
+    pub(crate) fn legacy_surface_to_logical(id: WindowId) -> LogicalWindowId {
+        LogicalWindowId(u64::from(id.0))
+    }
+
+    pub(crate) fn legacy_logical_to_surface(id: LogicalWindowId) -> WindowId {
+        WindowId(u32::try_from(id.0).unwrap_or(u32::MAX))
+    }
+}
 mod level_dispatch;
 mod lifecycle;
 mod profile_store;

@@ -290,7 +290,7 @@ fn rules_undo_does_not_need_a_session_decision() {
     // Simulate a daemon restart: the Decision ledger is empty, the window is
     // still on another Space.
     host.rule_ledgers.decisions.remove(LogicalWindowId(2));
-    host.rule_ledgers.take_move_attempt(WindowId(2));
+    host.rule_ledgers.take_move_attempt(LogicalWindowId(2));
     desktop.state().borrow_mut().move_applies_membership = true;
 
     let report = host.undo_rule_window(WindowId(2));

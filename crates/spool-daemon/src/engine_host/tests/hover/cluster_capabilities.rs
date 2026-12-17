@@ -67,7 +67,7 @@ fn hovering_a_standin_reveals_the_cluster_and_leaving_hides_it() {
 
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), true))
+        Some((LogicalWindowId(1), true))
     );
     let presentation = standins
         .control_presentations
@@ -75,7 +75,7 @@ fn hovering_a_standin_reveals_the_cluster_and_leaving_hides_it() {
         .last()
         .cloned()
         .expect("hover presents the controls");
-    assert_eq!(presentation.0, WindowId(1));
+    assert_eq!(presentation.0, LogicalWindowId(1));
     assert_eq!(
         presentation.1.controls,
         vec![
@@ -99,7 +99,7 @@ fn hovering_a_standin_reveals_the_cluster_and_leaving_hides_it() {
     host.update_standin_control_hover(Point::new(700.0, 700.0));
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), false))
+        Some((LogicalWindowId(1), false))
     );
 }
 
@@ -123,7 +123,7 @@ fn a_space_return_reuses_the_known_capabilities_instead_of_drawing_a_dead_cluste
         .last()
         .cloned()
         .expect("the hovered cluster is presented");
-    assert_eq!(presentation.0, WindowId(1));
+    assert_eq!(presentation.0, LogicalWindowId(1));
     assert!(
         presentation.1.controls.iter().all(|state| state.enabled),
         "a stand-in whose capabilities were already read keeps its live cluster, got {:?}",
@@ -174,7 +174,7 @@ fn a_cluster_with_no_capability_read_yet_is_never_drawn_dead() {
     );
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), false)),
+        Some((LogicalWindowId(1), false)),
         "nothing is revealed until the window's capabilities are known"
     );
     assert!(
@@ -195,7 +195,7 @@ fn a_cluster_with_no_capability_read_yet_is_never_drawn_dead() {
     assert!(presentation.1.controls.iter().all(|state| state.enabled));
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), true))
+        Some((LogicalWindowId(1), true))
     );
 }
 
@@ -212,7 +212,7 @@ fn hover_reveals_the_cluster_without_waiting_for_a_window_snapshot_generation() 
     host.update_standin_control_hover(close_control_center());
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), false)),
+        Some((LogicalWindowId(1), false)),
         "nothing is revealed before the window's capabilities are known"
     );
 
@@ -220,7 +220,7 @@ fn hover_reveals_the_cluster_without_waiting_for_a_window_snapshot_generation() 
 
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), true)),
+        Some((LogicalWindowId(1), true)),
         "the hovered window takes its capability read at the engine-loop boundary, \
          so the reveal no longer waits for a snapshot-gated reconcile"
     );
@@ -271,7 +271,7 @@ fn clicking_the_red_light_dispatches_close_once_after_revealing_the_window() {
     assert_eq!(world.borrow().activated, vec![WindowId(1)]);
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), false)),
+        Some((LogicalWindowId(1), false)),
         "the cluster hides as soon as the action is dispatched"
     );
 }
@@ -320,16 +320,19 @@ fn clicking_the_green_control_enters_fullscreen_once_after_revealing_the_window(
     assert_eq!(world.borrow().activated, vec![WindowId(1)]);
     assert_eq!(world.borrow().interactive_writes, 1);
     assert!(
-        host.control_grace().contains(WindowId(1)),
+        host.control_grace().contains(LogicalWindowId(1)),
         "the action holds layout writes for its window"
     );
     assert!(
-        standins.presented.borrow().contains_key(&WindowId(1)),
+        standins
+            .presented
+            .borrow()
+            .contains_key(&LogicalWindowId(1)),
         "the stand-in stays presented until a fact dismisses it"
     );
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), false)),
+        Some((LogicalWindowId(1), false)),
         "the cluster hides as soon as the action is dispatched"
     );
 }

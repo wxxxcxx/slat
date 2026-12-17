@@ -11,7 +11,7 @@
 //! - either switch off starts no timeline at all.
 
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::{
     FrameAnimationSpec, FrameTransition, LayoutPassReport, LayoutWindowReason, LayoutWindowStatus,
     TransitionKind, WriteAxes,

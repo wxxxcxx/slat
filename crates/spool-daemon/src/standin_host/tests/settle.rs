@@ -1,6 +1,7 @@
 use super::super::{EngineStandIns, ManagedStandIns};
 use super::support::{Presenter, RecordingDiagnostics, RecordingWriter, Runtime, screenshot};
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 use spool_domain::{
     LiveWindow, Point, ProcessId, Rect, SpaceId, StandInContent, StandInLanding, StandInPresenter,
     StandInWrite, Window, WindowId, WindowLayer,
@@ -77,14 +78,21 @@ fn settle_hides_the_cover_only_when_every_live_fact_says_the_window_is_there() {
         StandInContent::Snapshot(Some(screenshot(5))),
     );
     assert_eq!(
-        EngineStandIns::settle(&mut managed, window_id, StandInWrite::Written),
+        EngineStandIns::settle(
+            &mut managed,
+            legacy_surface_to_logical(window_id),
+            StandInWrite::Written
+        ),
         StandInLanding::Hide,
         "a visible, unminimized, unclipped window at the target lets the cover go"
     );
 
     assert_eq!(*dismissed.borrow(), vec![window_id]);
     assert_eq!(events.borrow().len(), 1, "settle-hide never re-presents");
-    assert_eq!(managed.standin_content(window_id), None);
+    assert_eq!(
+        managed.standin_content(legacy_surface_to_logical(window_id)),
+        None
+    );
     assert!(managed.presented_windows().is_empty());
 }
 
@@ -178,7 +186,7 @@ fn settle_keeps_the_cover_when_any_live_fact_says_the_window_cannot_be_shown() {
         );
 
         assert_eq!(
-            EngineStandIns::settle(&mut managed, window_id, write),
+            EngineStandIns::settle(&mut managed, legacy_surface_to_logical(window_id), write),
             StandInLanding::KeepShown,
             "`{name}` must keep the cover up"
         );
@@ -192,11 +200,14 @@ fn settle_keeps_the_cover_when_any_live_fact_says_the_window_cannot_be_shown() {
             "`{name}`: keeping the cover must not re-present (rebuild) it"
         );
         assert_eq!(
-            managed.standin_content(window_id),
+            managed.standin_content(legacy_surface_to_logical(window_id)),
             Some(StandInContent::Snapshot(Some(screenshot(6)))),
             "`{name}`: the cached cover content stays available"
         );
-        assert_eq!(managed.presented_windows(), vec![window_id]);
+        assert_eq!(
+            managed.presented_windows(),
+            vec![legacy_surface_to_logical(window_id)]
+        );
     }
 }
 
@@ -216,7 +227,11 @@ fn a_target_the_live_window_does_not_occupy_keeps_the_cover() {
     );
 
     assert_eq!(
-        EngineStandIns::settle(&mut managed, window_id, StandInWrite::Written),
+        EngineStandIns::settle(
+            &mut managed,
+            legacy_surface_to_logical(window_id),
+            StandInWrite::Written
+        ),
         StandInLanding::KeepShown
     );
     assert!(dismissed.borrow().is_empty());
@@ -228,7 +243,11 @@ fn settling_a_window_that_is_not_presented_is_a_no_op() {
     let (mut managed, dismissed, events) = settle_fixture(&desktop, Presenter::default());
 
     assert_eq!(
-        EngineStandIns::settle(&mut managed, WindowId(83), StandInWrite::Written),
+        EngineStandIns::settle(
+            &mut managed,
+            legacy_surface_to_logical(WindowId(83)),
+            StandInWrite::Written
+        ),
         StandInLanding::Hide,
         "nothing is on screen, so there is nothing left to keep"
     );
@@ -255,25 +274,38 @@ fn a_hidden_proxy_is_resident_but_present_nowhere_else() {
         COVER,
         StandInContent::Snapshot(Some(screenshot(7))),
     );
-    let rect = managed.stand_in_rect(window_id).expect("presented rect");
-    assert_eq!(managed.presented_windows(), vec![window_id]);
+    let rect = managed
+        .stand_in_rect(legacy_surface_to_logical(window_id))
+        .expect("presented rect");
+    assert_eq!(
+        managed.presented_windows(),
+        vec![legacy_surface_to_logical(window_id)]
+    );
     assert_eq!(
         managed.stand_in_at(Point::new(rect.origin.x + 1.0, rect.origin.y + 1.0)),
-        Some(window_id)
+        Some(legacy_surface_to_logical(window_id))
     );
     assert_eq!(EngineStandIns::proxy_inventory(&managed).shown, 1);
 
     // Settling by live facts hides the proxy but keeps it resident; the
     // fake presenter models that by clearing presence, not existence.
     assert_eq!(
-        EngineStandIns::settle(&mut managed, window_id, StandInWrite::Written),
+        EngineStandIns::settle(
+            &mut managed,
+            legacy_surface_to_logical(window_id),
+            StandInWrite::Written
+        ),
         StandInLanding::Hide
     );
     assert!(proxies.borrow().contains_key(&window_id));
 
     assert!(managed.presented_windows().is_empty());
     assert!(managed.presented_standins().is_empty());
-    assert!(managed.stand_in_rect(window_id).is_none());
+    assert!(
+        managed
+            .stand_in_rect(legacy_surface_to_logical(window_id))
+            .is_none()
+    );
     assert_eq!(
         managed.stand_in_at(Point::new(rect.origin.x + 1.0, rect.origin.y + 1.0)),
         None,
@@ -292,7 +324,7 @@ fn a_hidden_proxy_is_resident_but_present_nowhere_else() {
 
     // The Space reconciliation set is `presented_standins`, which is empty:
     // a hidden proxy is never rebuilt or re-bound from here.
-    let reconciliation: BTreeSet<WindowId> = managed
+    let reconciliation: BTreeSet<LogicalWindowId> = managed
         .presented_standins()
         .into_iter()
         .map(|(window_id, _)| window_id)

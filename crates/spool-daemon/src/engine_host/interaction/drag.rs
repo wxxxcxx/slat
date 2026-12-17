@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical, surface_vec};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -41,7 +40,7 @@ where
             (
                 view.spine_tree(),
                 view.layout_memory().clone(),
-                view.focus_owner(self.focus_event().map(legacy_surface_to_logical)),
+                view.focus_owner(self.focus_event()),
                 view.slot_profile().clone(),
                 view.floating_layer().order().to_vec(),
             )
@@ -64,7 +63,7 @@ where
         let Some(handle) = SlotDragState::handle_placement_for(
             space,
             &tree,
-            hovered.map(legacy_surface_to_logical),
+            hovered,
             focus_owner,
             display.visible_frame,
             presentation,
@@ -81,7 +80,7 @@ where
             return None;
         }
         let Some(windows_front_to_back) =
-            self.slot_drag_windows_front_to_back(&display, &surface_vec(&floating_ids), &memory)
+            self.slot_drag_windows_front_to_back(&display, &floating_ids, &memory)
         else {
             if debug {
                 self.debug_pointer_stage("inventory-unreadable", origin, point, Some(space));
@@ -103,7 +102,7 @@ where
                 tree: &tree,
                 memory: &memory,
                 focus_owner,
-                hovered_source: hovered.map(legacy_surface_to_logical),
+                hovered_source: hovered,
                 profile: &profile,
                 screen_bounds: display.visible_frame,
                 presentation,
@@ -115,7 +114,7 @@ where
     fn slot_drag_windows_front_to_back(
         &mut self,
         display: &spool_domain::DisplayInfo,
-        floating_ids: &[spool_domain::WindowId],
+        floating_ids: &[spool_domain::LogicalWindowId],
         memory: &spool_domain::LayoutMemory,
     ) -> Option<Vec<spool_domain::SlotDragWindowRect>> {
         // A mouse-down is not a reconcile pass, so no snapshot generation is
@@ -157,8 +156,9 @@ where
             .into_iter()
             .filter(|window| window.layer == WindowLayer::Normal)
             .filter_map(|window| {
+                let logical = self.resolve_surface_unowned(window.id);
                 Some(spool_domain::SlotDragWindowRect {
-                    window_id: legacy_surface_to_logical(window.id),
+                    window_id: logical,
                     rect: window.cg_bounds?,
                 })
             })
@@ -167,17 +167,14 @@ where
         // omitted one, retain its cached interaction rect and place it in front
         // of the tiled targets rather than silently allowing a drop through it.
         for window_id in floating_ids {
-            if windows
-                .iter()
-                .any(|window| window.window_id == legacy_surface_to_logical(*window_id))
-            {
+            if windows.iter().any(|window| window.window_id == *window_id) {
                 continue;
             }
-            if let Some(rect) = memory.interaction_rect(legacy_surface_to_logical(*window_id)) {
+            if let Some(rect) = memory.interaction_rect(*window_id) {
                 windows.insert(
                     0,
                     spool_domain::SlotDragWindowRect {
-                        window_id: legacy_surface_to_logical(*window_id),
+                        window_id: *window_id,
                         rect,
                     },
                 );
@@ -213,8 +210,8 @@ where
                     .slot_drag
                     .as_ref()
                     .and_then(|slot_drag| slot_drag.window_at(point));
-                if self.slot_drag_hover != hover.map(legacy_logical_to_surface) {
-                    self.slot_drag_hover = hover.map(legacy_logical_to_surface);
+                if self.slot_drag_hover != hover {
+                    self.slot_drag_hover = hover;
                     self.present_backdrop();
                 }
             }
@@ -375,8 +372,8 @@ where
         SlotDragState::handle_placement_for(
             space,
             &tree,
-            self.slot_handle_hovered().map(legacy_surface_to_logical),
-            view.focus_owner(self.focus_event().map(legacy_surface_to_logical)),
+            self.slot_handle_hovered(),
+            view.focus_owner(self.focus_event()),
             display.visible_frame,
             InteractionPresentationSpec::default(),
         )

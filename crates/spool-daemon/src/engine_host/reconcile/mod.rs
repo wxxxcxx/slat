@@ -2,11 +2,11 @@ use self::manual::fact_kind;
 use super::EngineDesktop;
 use super::{APPEARED_WRITE_CONFIRM_DELAY, ParkedRescue, describe_rect, frames_close};
 use super::{EngineHost, MaximizeExitAttempt};
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, ManualReconcileOutcome,
-    PauseReason, PlannedWindowWrite, Reach, SpaceId, SystemEvent, TransitionKind, WindowClass,
-    WindowFactChange, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, LogicalWindowId,
+    ManualReconcileOutcome, PauseReason, PlannedWindowWrite, Reach, SpaceId, SystemEvent,
+    TransitionKind, WindowClass, WindowFactChange, WindowId, WindowWriteError, WindowWriting,
+    WriteAxes, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,12 +39,16 @@ where
         // for the reconcile convergence path to dismiss.
         match change {
             WindowFactChange::Vanished(window_id) => {
-                self.cancel_transition_for_external_fact(window_id, "window vanished");
+                if let Some(logical) = self.logical_for_surface(window_id) {
+                    self.cancel_transition_for_external_fact(logical, "window vanished");
+                }
                 // The window is gone: its frame timeline must not write it.
                 self.forget_frame_animation(window_id);
             }
             WindowFactChange::Minimized(window_id) => {
-                self.cancel_transition_for_external_fact(window_id, "window minimized");
+                if let Some(logical) = self.logical_for_surface(window_id) {
+                    self.cancel_transition_for_external_fact(logical, "window minimized");
+                }
                 self.forget_frame_animation(window_id);
             }
             _ => {}
@@ -56,7 +60,8 @@ where
                 | WindowFactChange::Vanished(_)
         ) && (matches!(change, WindowFactChange::Appeared(_))
             || self.slot_drag.as_ref().is_some_and(|drag| {
-                drag.tracks_window(legacy_surface_to_logical(change.window_id()))
+                self.logical_for_surface(change.window_id())
+                    .is_some_and(|logical| drag.tracks_window(logical))
             }))
         {
             self.cancel_slot_drag();
@@ -179,6 +184,7 @@ where
                 return;
             }
         };
+        let logical = self.resolve_surface(window_id, read.live.window.pid);
         // Spool's own windows never enter a chain, and a read without
         // Accessibility facts cannot be classified: the reconcile sees the
         // same facts and keeps the window out until they are readable.
@@ -192,13 +198,16 @@ where
         // rule's floating/ignore verdict must never be pre-empted by a tiled
         // write. Evaluating them here keeps the order the reconcile uses; a
         // policy that could not answer defers the whole window to the pass.
-        if !self.evaluate_appeared_window_rules(window_id, space, &read.live) {
+        if !self.evaluate_appeared_window_rules(logical, space, &read.live) {
             return;
         }
         let focus = self.focus_owner();
+        let Some(encoded) = self.encoded_live_window(&read.live) else {
+            return;
+        };
         let Some(class) = self.spaces.reconcile_live_window_in_space(
             space,
-            &read.live,
+            &encoded,
             display.visible_frame,
             focus,
         ) else {
@@ -211,7 +220,7 @@ where
         }
         let Some(planned) = self.spaces.planned_window_write(
             space,
-            legacy_surface_to_logical(window_id),
+            logical,
             read.limits,
             read.live.frame,
             display.visible_frame,
@@ -224,13 +233,9 @@ where
         // real window jump across the display. This is `prepare_effect`'s order
         // for the same `SnapshotProxy` state.
         if let Some((proxy, target)) = planned.cover() {
-            self.standins.present(
-                legacy_surface_to_logical(window_id),
-                proxy,
-                spool_domain::StandInContent::Snapshot(None),
-            );
             self.standins
-                .register_snapshot(legacy_surface_to_logical(window_id), target);
+                .present(logical, proxy, spool_domain::StandInContent::Snapshot(None));
+            self.standins.register_snapshot(logical, target);
         }
         // The owning process came from the same WindowServer record the read
         // used; passing it keeps the writer from enumerating the whole session
@@ -281,9 +286,8 @@ where
                 // The cover is already up, so a refused park must take it back
                 // down: the settled pass will decide the window again.
                 if planned.cover().is_some() {
-                    self.standins.dismiss(legacy_surface_to_logical(window_id));
-                    self.standins
-                        .unregister_snapshot(legacy_surface_to_logical(window_id));
+                    self.standins.dismiss(logical);
+                    self.standins.unregister_snapshot(logical);
                 }
                 self.report_appeared_window_deferred(window_id, "write refused", error.to_string());
             }
@@ -302,7 +306,7 @@ where
     /// pre-empt a decision the pass still owes, so the window is left to it.
     fn evaluate_appeared_window_rules(
         &mut self,
-        window_id: WindowId,
+        logical: LogicalWindowId,
         visible_space: spool_domain::SpaceId,
         live: &spool_domain::LiveWindow,
     ) -> bool {
@@ -324,10 +328,7 @@ where
         self.evaluate_rule_for_window(live, Some(visible_space));
         // An unresolved rule (a required fact unreadable) records no decision.
         // The fast path must not guess one from a write.
-        self.rule_ledgers
-            .decisions
-            .get(legacy_surface_to_logical(window_id))
-            .is_some()
+        self.rule_ledgers.decisions.get(logical).is_some()
     }
 
     /// Which Visible Space the appeared window belongs to, decided exactly like

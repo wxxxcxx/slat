@@ -10,7 +10,6 @@
 
 use super::lifecycle::MaximizeExitAttempt;
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -131,7 +130,7 @@ where
             self.monocle_focus_fact(space),
         ) {
             spool_domain::MonocleDecision::Maximize(target) => {
-                self.monocle_maximize_target(space, legacy_logical_to_surface(target));
+                self.monocle_maximize_target(space, target);
             }
             // Target := none. The mode stays on: the next tiling focus
             // maximizes again without another press. The focus itself caused
@@ -159,22 +158,26 @@ where
         let Some(focused) = self.focus_event() else {
             return MonocleFocusFact::Unknown;
         };
-        if self.spaces.view(space).is_some_and(|view| {
-            view.window_chain()
-                .contains(legacy_surface_to_logical(focused))
-        }) {
-            return MonocleFocusFact::Tiled(legacy_surface_to_logical(focused));
+        if self
+            .spaces
+            .view(space)
+            .is_some_and(|view| view.window_chain().contains(focused))
+        {
+            return MonocleFocusFact::Tiled(focused);
         }
         // Everything outside the chain is classified from its own live facts:
         // a non-standard window freezes the layout whatever layer it sits in.
-        let live = match self.desktop.live_window(focused) {
+        let Some(surface) = self.active_surface(focused) else {
+            return MonocleFocusFact::Unknown;
+        };
+        let live = match self.desktop.live_window(surface) {
             Ok(Some(live)) => live,
             Ok(None) | Err(_) => return MonocleFocusFact::Unknown,
         };
         if spool_domain::is_non_standard_window(&live) {
             return MonocleFocusFact::NonStandard;
         }
-        if let Some(other) = self.spaces.window_space(legacy_surface_to_logical(focused))
+        if let Some(other) = self.spaces.window_space(focused)
             && other != space
         {
             return MonocleFocusFact::OtherSpace;
@@ -185,21 +188,19 @@ where
         if live.frame.is_none() || !live.is_layout_writable_ignoring_on_screen() {
             return MonocleFocusFact::Unmaximizable;
         }
-        MonocleFocusFact::FloatingStandard(legacy_surface_to_logical(focused))
+        MonocleFocusFact::FloatingStandard(focused)
     }
 
     /// Bring `space`'s active maximize to `target`: a handoff when one window
     /// already holds the frame, an entry when it does not.
-    fn monocle_maximize_target(&mut self, space: spool_domain::SpaceId, target: WindowId) {
+    fn monocle_maximize_target(&mut self, space: spool_domain::SpaceId, target: LogicalWindowId) {
         match self
             .spaces
             .maximize_for_space(space)
             .map(|state| state.target)
         {
-            Some(previous) if previous == legacy_surface_to_logical(target) => {}
-            Some(previous) => {
-                self.monocle_handoff(space, legacy_logical_to_surface(previous), target)
-            }
+            Some(previous) if previous == target => {}
+            Some(previous) => self.monocle_handoff(space, previous, target),
             None => self.enter_maximize_for(space, target),
         }
     }
@@ -209,11 +210,14 @@ where
     /// Every reason this could not complete is reported through the existing
     /// window diagnostics and leaves the Space without a target; the next
     /// evaluation retries instead of guessing a frame.
-    fn enter_maximize_for(&mut self, space: spool_domain::SpaceId, target: WindowId) {
+    fn enter_maximize_for(&mut self, space: spool_domain::SpaceId, target: LogicalWindowId) {
+        let Some(target_surface) = self.active_surface(target) else {
+            return;
+        };
         let Some(display) = self.display_for_space(space) else {
             self.report_window_error(
                 "maximize entry without display facts",
-                target,
+                target_surface,
                 "the display inventory named no display for this Space".into(),
             );
             return;
@@ -230,31 +234,25 @@ where
         let container_frame = self.container_frame_in_space(space, target, &display);
         let live_frame = self
             .desktop
-            .live_window(target)
+            .live_window(target_surface)
             .ok()
             .flatten()
             .and_then(|live| live.frame);
-        let remembered_frame =
-            memory.and_then(|memory| memory.interaction_rect(legacy_surface_to_logical(target)));
+        let remembered_frame = memory.and_then(|memory| memory.interaction_rect(target));
         let Some(target_return_frame) = container_frame.or(live_frame).or(remembered_frame) else {
             self.report_window_error(
                 "maximize target frame unreadable",
-                target,
+                target_surface,
                 "the Space has no container geometry for the window".into(),
             );
             return;
         };
         let window_ids = self.spaces.window_ids_for_space(space);
         let mut parked_return_frames = std::collections::BTreeMap::new();
-        for window_id in window_ids
-            .iter()
-            .filter(|window_id| **window_id != legacy_surface_to_logical(target))
-        {
+        for window_id in window_ids.iter().filter(|window_id| **window_id != target) {
             let live = self
-                .desktop
-                .live_window(legacy_logical_to_surface(*window_id))
-                .ok()
-                .flatten();
+                .active_surface(*window_id)
+                .and_then(|surface| self.desktop.live_window(surface).ok().flatten());
             if live.as_ref().is_some_and(|live| {
                 spool_domain::maximize_window_disposition(live)
                     == spool_domain::MaximizeWindowDisposition::LeaveVisible
@@ -270,12 +268,7 @@ where
         }
         if self
             .spaces
-            .start_maximize_in_space(
-                space,
-                legacy_surface_to_logical(target),
-                target_return_frame,
-                parked_return_frames,
-            )
+            .start_maximize_in_space(space, target, target_return_frame, parked_return_frames)
             .is_none()
         {
             return;
@@ -284,7 +277,7 @@ where
         self.apply_maximize_layout_in_space(space, &display);
         self.sync_standin_visibility_from_current_displays();
         self.retain_managed_standins();
-        self.activate_window(target);
+        self.activate_window(target_surface);
         self.raise_floating_windows();
         // The maximized window covers the Space's container geometry: retract
         // the tiled Split Handles now instead of waiting for the next reconcile,
@@ -298,13 +291,16 @@ where
     fn monocle_handoff(
         &mut self,
         space: spool_domain::SpaceId,
-        previous: WindowId,
-        target: WindowId,
+        previous: LogicalWindowId,
+        target: LogicalWindowId,
     ) {
+        let Some(target_surface) = self.active_surface(target) else {
+            return;
+        };
         let Some(display) = self.display_for_space(space) else {
             self.report_window_error(
                 "monocle handoff without display facts",
-                target,
+                target_surface,
                 "the display inventory named no display for this Space".into(),
             );
             return;
@@ -314,7 +310,8 @@ where
         };
         self.settle_pending_maximize_standins();
         let pass_now = std::time::Instant::now();
-        let frame_writer = writers::FrameAnimatingWriter::new(&self.writer);
+        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+        let frame_writer = writers::FrameAnimatingWriter::new(&registry_writer);
         let writer = InteractiveWindowWriter(&frame_writer);
         let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
         let Some(report) = self.spaces.apply_monocle_handoff(
@@ -328,7 +325,7 @@ where
         self.finish_transient_maximize_pass(space, &report, pass_now);
         self.sync_standin_visibility_from_current_displays();
         self.retain_managed_standins();
-        self.activate_window(target);
+        self.activate_window(target_surface);
         self.present_split_handles_for_space(space, &display);
         self.present_backdrop();
     }
@@ -339,22 +336,22 @@ where
     fn monocle_handoff_facts(
         &mut self,
         space: spool_domain::SpaceId,
-        previous: WindowId,
-        target: WindowId,
+        previous: LogicalWindowId,
+        target: LogicalWindowId,
         display: &DisplayInfo,
     ) -> Option<spool_domain::MonocleHandoff> {
+        let target_surface = self.active_surface(target)?;
+        let previous_surface = self.active_surface(previous)?;
         // The incoming target may be a Floating Layer window the current entry
         // already parked, so its ordinary frame is the recorded return frame
         // before the live read, which would name the offscreen park.
-        let parked_target_frame = self.spaces.maximize_for_space(space).and_then(|state| {
-            state
-                .parked_return_frames
-                .get(&legacy_surface_to_logical(target))
-                .copied()
-        });
+        let parked_target_frame = self
+            .spaces
+            .maximize_for_space(space)
+            .and_then(|state| state.parked_return_frames.get(&target).copied());
         let live_target_frame = self
             .desktop
-            .live_window(target)
+            .live_window(target_surface)
             .ok()
             .flatten()
             .and_then(|live| live.frame);
@@ -365,7 +362,7 @@ where
         else {
             self.report_window_error(
                 "monocle handoff target has no return frame",
-                target,
+                target_surface,
                 "the Space has no container geometry for the window".into(),
             );
             return None;
@@ -380,16 +377,16 @@ where
         let Some(previous_return_frame) = previous_return_frame else {
             self.report_window_error(
                 "monocle handoff has no frame for the outgoing window",
-                previous,
+                previous_surface,
                 "the maximize record holds no return frame".into(),
             );
             return None;
         };
         Some(spool_domain::MonocleHandoff {
             space,
-            previous_target: legacy_surface_to_logical(previous),
+            previous_target: previous,
             previous_return_frame,
-            target: legacy_surface_to_logical(target),
+            target,
             target_return_frame,
             screen_bounds: display.visible_frame,
         })
@@ -400,11 +397,11 @@ where
     fn container_frame_in_space(
         &self,
         space: spool_domain::SpaceId,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         display: &DisplayInfo,
     ) -> Option<Rect> {
         let tree = self.spaces.tree_for_space(space)?;
-        let (node_id, _) = tree.find_leaf(legacy_surface_to_logical(window_id))?;
+        let (node_id, _) = tree.find_leaf(window_id)?;
         tree.compute_layout(display.visible_frame)
             .get(&node_id)
             .copied()

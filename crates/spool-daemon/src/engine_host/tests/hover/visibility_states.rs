@@ -1,6 +1,7 @@
 //! The control cluster's visibility and colour matrix: hover, focus, rest.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 /// The last control presentation the engine handed to the platform.
 fn last_presentation(standins: &RecordingEngineStandIns) -> StandInControlsPresentation {
@@ -13,7 +14,7 @@ fn last_presentation(standins: &RecordingEngineStandIns) -> StandInControlsPrese
 }
 
 /// The last visibility the engine handed to the platform.
-fn last_visibility(standins: &RecordingEngineStandIns) -> Option<(WindowId, bool)> {
+fn last_visibility(standins: &RecordingEngineStandIns) -> Option<(LogicalWindowId, bool)> {
     standins.control_visibility.borrow().last().copied()
 }
 
@@ -25,27 +26,33 @@ fn controls_hide_at_rest_and_show_grey_on_hover_and_colour_on_focus() {
     // Rest: neither hovered nor focused. The cluster and its title band are
     // fully hidden, exactly like a window nobody is interacting with.
     host.refresh_standin_control_visibility();
-    assert_eq!(last_visibility(&standins), Some((WindowId(1), false)));
+    assert_eq!(
+        last_visibility(&standins),
+        Some((LogicalWindowId(1), false))
+    );
 
     // Hover: visible, but grey because the stand-in is not the focused window.
     host.update_standin_control_hover(Point::new(390.0, 290.0));
-    assert_eq!(last_visibility(&standins), Some((WindowId(1), true)));
+    assert_eq!(last_visibility(&standins), Some((LogicalWindowId(1), true)));
     assert!(!last_presentation(&standins).focused);
 
     // Focus: visible and coloured.
     host.on_focus_changed(Some(WindowId(1)));
-    assert_eq!(last_visibility(&standins), Some((WindowId(1), true)));
+    assert_eq!(last_visibility(&standins), Some((LogicalWindowId(1), true)));
     assert!(last_presentation(&standins).focused);
 
     // Leaving the pointer while focused keeps the cluster (grey would be
     // pointless here: focus still owns the colour).
     host.update_standin_control_hover(Point::new(900.0, 700.0));
-    assert_eq!(last_visibility(&standins), Some((WindowId(1), true)));
+    assert_eq!(last_visibility(&standins), Some((LogicalWindowId(1), true)));
     assert!(last_presentation(&standins).focused);
 
     // Losing focus hides it again, because the pointer is elsewhere.
     host.on_focus_changed(Some(WindowId(2)));
-    assert_eq!(last_visibility(&standins), Some((WindowId(1), false)));
+    assert_eq!(
+        last_visibility(&standins),
+        Some((LogicalWindowId(1), false))
+    );
 }
 
 #[test]
@@ -59,6 +66,6 @@ fn a_focused_standin_greys_out_as_soon_as_another_window_takes_focus() {
     // three colours must drop back to the inactive grey.
     host.update_standin_control_hover(fullscreen_control_center());
     host.on_focus_changed(Some(WindowId(2)));
-    assert_eq!(last_visibility(&standins), Some((WindowId(1), true)));
+    assert_eq!(last_visibility(&standins), Some((LogicalWindowId(1), true)));
     assert!(!last_presentation(&standins).focused);
 }

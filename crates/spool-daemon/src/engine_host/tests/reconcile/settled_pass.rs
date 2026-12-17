@@ -1,7 +1,7 @@
 //! What the settled pass after a reconcile writes, evicts and rebuilds.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 #[test]
@@ -334,7 +334,7 @@ fn rects_differing_exactly_at_the_tolerance_boundary_stay_untouched() {
     // 1pt of origin drift and exactly 2pt on each size dimension is inside the
     // tolerances, so the stand-in counts as consistent.
     standins.frames.borrow_mut().insert(
-        WindowId(1),
+        LogicalWindowId(1),
         DomainRect::new(
             expected.origin.x + 1.0,
             expected.origin.y - 1.0,

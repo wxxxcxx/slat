@@ -1,8 +1,5 @@
 use super::layout::arm_animation_guards;
 use super::*;
-use crate::identity_bridge::{
-    legacy_logical_to_surface, legacy_surface_to_logical, surface_pass_writes,
-};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -77,7 +74,10 @@ where
         for (window_id, frame) in expected {
             let actual = windows
                 .iter()
-                .find(|window| window.id == legacy_logical_to_surface(window_id))
+                .find(|window| {
+                    self.active_surface(window_id)
+                        .is_some_and(|surface| window.id == surface)
+                })
                 .and_then(|window| window.cg_bounds);
             if !actual
                 .is_some_and(|actual| spool_domain::rectangles_within_tolerance(frame, actual))
@@ -186,7 +186,8 @@ where
         let placements = self.maximize_exit_placements(space, &exit, &display);
         let pass_now = std::time::Instant::now();
         let report = {
-            let frame_writer = writers::FrameAnimatingWriter::new(&self.writer);
+            let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+            let frame_writer = writers::FrameAnimatingWriter::new(&registry_writer);
             let writer = InteractiveWindowWriter(&frame_writer);
             let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
             self.spaces.apply_maximize_exit_placements(
@@ -203,10 +204,12 @@ where
             .window_results
             .iter()
             .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
-            .map(|result| (result.window_id, result.transition))
+            .filter_map(|result| {
+                self.active_surface(result.window_id)
+                    .map(|surface| (surface, result.transition))
+            })
             .collect::<Vec<_>>();
-        self.echo_ledger
-            .arm_pass_writes(pass_now, &surface_pass_writes(&writes));
+        self.echo_ledger.arm_pass_writes(pass_now, &writes);
         // The restored windows carry the same animation intent their Maximize
         // entry did, so a tweening restore arms the bounded compositor-check
         // exemption (ADR-0044 §4) before the exit's own bounds readback and the
@@ -234,9 +237,12 @@ where
                 .spaces
                 .contains_window_in_space(space, exit.target)
                 .then_some(exit.target)
-                .or_else(|| self.focused_window_id().map(legacy_surface_to_logical));
-            if let Some(window_id) = focus_target {
-                self.activate_window(legacy_logical_to_surface(window_id));
+                .or_else(|| {
+                    self.focused_window_id()
+                        .and_then(|surface| self.logical_for_surface(surface))
+                });
+            if let Some(surface) = focus_target.and_then(|logical| self.active_surface(logical)) {
+                self.activate_window(surface);
             }
         }
         if self.focus_owner().is_floating() {

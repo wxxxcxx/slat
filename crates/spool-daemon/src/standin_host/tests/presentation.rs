@@ -1,7 +1,7 @@
 use super::super::EngineStandIns;
 use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
-use crate::identity_bridge::legacy_surface_to_logical;
 use crate::snapshot_worker::SnapshotWorkerEvent;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::{
     Rect, Size, SnapshotTarget, StandInContent, StandInControl, StandInControlState,
     StandInControlsPresentation, StandInPresenter, WindowId,
@@ -31,21 +31,30 @@ fn a_presented_standin_reports_its_platform_window_and_captured_presentation() {
 
     assert_eq!(
         managed.presented_standins(),
-        vec![(window_id, WindowId(1_070))],
+        vec![(legacy_surface_to_logical(window_id), WindowId(1_070))],
         "the engine window maps to the platform window Spool owns"
     );
     assert_eq!(
-        managed.standin_content(window_id),
+        managed.standin_content(legacy_surface_to_logical(window_id)),
         Some(StandInContent::Snapshot(Some(screenshot(4)))),
         "the last screenshot is capturable before dismiss clears it"
     );
-    assert_eq!(managed.standin_snapshot_target(window_id), Some(target));
+    assert_eq!(
+        managed.standin_snapshot_target(legacy_surface_to_logical(window_id)),
+        Some(target)
+    );
 
     managed.dismiss(legacy_surface_to_logical(window_id));
 
     assert!(managed.presented_standins().is_empty());
-    assert_eq!(managed.standin_content(window_id), None);
-    assert_eq!(managed.standin_snapshot_target(window_id), None);
+    assert_eq!(
+        managed.standin_content(legacy_surface_to_logical(window_id)),
+        None
+    );
+    assert_eq!(
+        managed.standin_snapshot_target(legacy_surface_to_logical(window_id)),
+        None
+    );
 }
 
 #[test]
@@ -123,7 +132,9 @@ fn permission_denial_degrades_in_place_and_a_later_frame_restores_snapshot_conte
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let generation = managed.generation_for(window_id).unwrap();
+    let generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
     runtime.borrow().events.borrow_mut().extend([
         SnapshotWorkerEvent::PermissionDenied {
             window_id,
@@ -181,7 +192,9 @@ fn a_denied_refresh_keeps_the_existing_standin_and_reports_no_new_frame() {
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let generation = managed.generation_for(window_id).unwrap();
+    let generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
     runtime
         .borrow()
         .events
@@ -289,7 +302,7 @@ fn a_space_rebuild_retires_the_proxy_instead_of_hiding_it() {
     );
     // The rebuild path captures the content before it retires; that captured
     // picture is what the new Space's cover re-presents.
-    let kept = managed.standin_content(window_id);
+    let kept = managed.standin_content(legacy_surface_to_logical(window_id));
 
     managed.retire(legacy_surface_to_logical(window_id));
 

@@ -3,7 +3,6 @@ use super::space::{
     PendingRebuild, StandInMismatch,
 };
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{DiagnosticLevel, DirtyReason};
 use spool_domain::{SnapshotTarget, StandInContent};
 
@@ -49,7 +48,7 @@ where
                     if entry.presented {
                         // The target Space rebuild must not reuse the
                         // proxy bound to the source Space (ADR-0024).
-                        self.standins.retire(legacy_surface_to_logical(window_id));
+                        self.standins.retire(window_id);
                         entry.presented = false;
                     }
                     self.present_rebuild(window_id, rect, entry.content.clone(), snapshot_target);
@@ -102,19 +101,23 @@ where
     /// picture) for the rebuild (Item #170).
     pub(super) fn dismiss_misplaced_proxy(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         mismatch: StandInMismatch,
     ) {
         match mismatch {
-            StandInMismatch::Space => self.standins.retire(legacy_surface_to_logical(window_id)),
-            StandInMismatch::Rect => self.standins.dismiss(legacy_surface_to_logical(window_id)),
+            StandInMismatch::Space => self.standins.retire(window_id),
+            StandInMismatch::Rect => self.standins.dismiss(window_id),
         }
     }
 
-    pub(super) fn cached_rebuild_rect(&self, window_id: WindowId, space: SpaceId) -> Option<Rect> {
+    pub(super) fn cached_rebuild_rect(
+        &self,
+        window_id: LogicalWindowId,
+        space: SpaceId,
+    ) -> Option<Rect> {
         self.spaces
             .layout_memory_for_space(space)
-            .and_then(|memory| memory.interaction_rect(legacy_surface_to_logical(window_id)))
+            .and_then(|memory| memory.interaction_rect(window_id))
     }
 
     /// The rect and snapshot target a rebuild re-presents, read once from the
@@ -123,20 +126,17 @@ where
     /// state is no longer a snapshot proxy.
     pub(super) fn cached_rebuild_projection(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         space: SpaceId,
     ) -> Option<(Rect, Option<SnapshotTarget>)> {
         let memory = self.spaces.layout_memory_for_space(space)?;
-        let rect = memory.interaction_rect(legacy_surface_to_logical(window_id))?;
-        Some((
-            rect,
-            memory.projected_snapshot_target(legacy_surface_to_logical(window_id)),
-        ))
+        let rect = memory.interaction_rect(window_id)?;
+        Some((rect, memory.projected_snapshot_target(window_id)))
     }
 
     /// The content a frame rewrite or rebuild keeps: the last screenshot if
     /// one arrived, otherwise the snapshot-less placeholder (ADR-0025).
-    pub(super) fn standin_content_to_keep(&self, window_id: WindowId) -> StandInContent {
+    pub(super) fn standin_content_to_keep(&self, window_id: LogicalWindowId) -> StandInContent {
         self.standins
             .standin_content(window_id)
             .unwrap_or(StandInContent::Snapshot(None))
@@ -153,27 +153,25 @@ where
     /// projection.
     pub(super) fn present_rebuild(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         rect: Rect,
         content: StandInContent,
         snapshot_target: Option<SnapshotTarget>,
     ) {
-        self.standins
-            .present(legacy_surface_to_logical(window_id), rect, content);
+        self.standins.present(window_id, rect, content);
         // The rebuild creates a new platform window, which starts with no
         // control presentation. Re-push the cluster from the capability state
         // the engine already holds so a pointer that never moved still sees a
         // live cluster.
         self.present_standin_controls(window_id);
         if let Some(target) = snapshot_target {
-            self.standins
-                .register_snapshot(legacy_surface_to_logical(window_id), target);
+            self.standins.register_snapshot(window_id, target);
         }
     }
 
     pub(super) fn abandon_standin_rebuild(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         entry: &mut PendingRebuild,
         reason: &str,
     ) {
@@ -226,7 +224,7 @@ where
     /// the count.
     pub(super) fn report_standin_space_read_failure(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         standin_window: WindowId,
         expected_space: SpaceId,
         reason: &str,
@@ -265,9 +263,9 @@ where
     /// skipped. The exemption is deliberate (the AppKit animation owns the
     /// rect), so it must be filterable by message and window, in the same
     /// shape as the transition and drag suppression diagnostics.
-    pub(super) fn report_standin_rect_exemption(&self, window_id: WindowId) {
+    pub(super) fn report_standin_rect_exemption(&self, window_id: LogicalWindowId) {
         let mut fields = BTreeMap::new();
-        fields.insert("windows".into(), window_id.0.to_string());
+        fields.insert("windows".into(), self.window_label(window_id).to_string());
         fields.insert(
             "reason".into(),
             "the AppKit animation owns the animating cover's rect until landing".into(),
@@ -281,7 +279,7 @@ where
 
     pub(super) fn standin_space_fields(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         expected_space: SpaceId,
         actual_spaces: &[SpaceId],
         standin_window: WindowId,
@@ -294,7 +292,7 @@ where
             .collect::<Vec<_>>()
             .join(",");
         BTreeMap::from([
-            ("window".into(), window_id.0.to_string()),
+            ("window".into(), self.window_label(window_id).to_string()),
             ("expectedSpace".into(), expected_space.0.to_string()),
             ("actualSpaces".into(), actual),
             ("standinWindow".into(), standin_window.0.to_string()),

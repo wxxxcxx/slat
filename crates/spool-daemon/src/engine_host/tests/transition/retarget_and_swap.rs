@@ -1,7 +1,7 @@
 //! Mid-flight retargets, swaps and the survivors that reflow around them.
 
 use super::super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
 use spool_domain::LogicalWindowId;
 
 /// A second command while a park-path flight runs retargets the running
@@ -212,7 +212,7 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
             .last()
             .cloned()
             .unwrap(),
-        BTreeSet::<WindowId>::new(),
+        BTreeSet::<LogicalWindowId>::new(),
         "no ResizeRequest suppression without a parked window"
     );
 
@@ -567,7 +567,7 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
             .presentations
             .borrow()
             .iter()
-            .any(|(window_id, _, _)| *window_id == WindowId(2)),
+            .any(|(window_id, _, _)| *window_id == LogicalWindowId(2)),
         "no stand-in covers the survivor"
     );
     assert!(
@@ -664,7 +664,7 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
             .presentations
             .borrow()
             .iter()
-            .any(|(window_id, _, _)| *window_id == WindowId(3)),
+            .any(|(window_id, _, _)| *window_id == LogicalWindowId(3)),
         "no stand-in covers window 3"
     );
     assert!(
@@ -799,7 +799,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
             .presentations
             .borrow()
             .iter()
-            .any(|(window_id, _, _)| *window_id == WindowId(2)),
+            .any(|(window_id, _, _)| *window_id == LogicalWindowId(2)),
         "the survivor is never covered by a stand-in"
     );
     settle_frame_animations(&mut host);
@@ -926,7 +926,7 @@ fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
             .transition_resize_parking_suppressed
             .borrow()
             .iter()
-            .all(|windows| !windows.contains(&WindowId(2))),
+            .all(|windows| !windows.contains(&LogicalWindowId(2))),
         "a parked rescue never joins the animating set"
     );
     assert!(
@@ -934,7 +934,7 @@ fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
             .presentations
             .borrow()
             .iter()
-            .all(|(window_id, _, _)| *window_id != WindowId(2)),
+            .all(|(window_id, _, _)| *window_id != LogicalWindowId(2)),
         "and gets no transition cover: {:?}",
         standins.presentations.borrow()
     );

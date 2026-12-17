@@ -7,8 +7,8 @@
 
 use super::super::EngineStandIns;
 use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
-use crate::identity_bridge::legacy_surface_to_logical;
 use crate::snapshot_worker::SnapshotWorkerEvent;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::{Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId};
 use std::cell::RefCell;
 use std::rc::Rc;

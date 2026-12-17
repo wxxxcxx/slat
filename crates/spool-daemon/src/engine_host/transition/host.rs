@@ -1,8 +1,4 @@
 use super::*;
-use crate::identity_bridge::{
-    legacy_logical_to_surface, legacy_surface_to_logical, surface_pass_writes, surface_set,
-};
-use spool_domain::WindowId;
 use std::time::Instant;
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -22,11 +18,7 @@ where
     /// re-routes from live facts exactly like a refused landing.
     pub(in crate::engine_host) fn fly_pending_stand_in_flights(&mut self, now: Instant) {
         for flight in self.presentation.pending_stand_in_flights() {
-            if self
-                .standins
-                .stand_in_rect(legacy_logical_to_surface(flight.window_id))
-                .is_none()
-            {
+            if self.standins.stand_in_rect(flight.window_id).is_none() {
                 self.report_transition_diagnostic(
                     "stand-in flight failed to start; re-routing on the next pass",
                     vec![flight.window_id],
@@ -34,12 +26,7 @@ where
                 self.presentation.abandon(flight.window_id);
                 continue;
             }
-            self.start_stand_in_frame_animation(
-                legacy_logical_to_surface(flight.window_id),
-                flight.from,
-                flight.target,
-                now,
-            );
+            self.start_stand_in_frame_animation(flight.window_id, flight.from, flight.target, now);
         }
     }
 
@@ -64,17 +51,18 @@ where
         }
         self.fly_pending_stand_in_flights(pass_now);
         self.standins
-            .set_transition_resize_parking_suppressed(&surface_set(
-                &self.presentation.animated_windows(),
-            ));
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         let writes = report
             .window_results
             .iter()
             .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
-            .map(|result| (result.window_id, result.transition))
+            .filter_map(|result| {
+                self.active_surface(result.window_id)
+                    .map(|surface| (surface, result.transition))
+            })
             .collect::<Vec<_>>();
         self.echo_ledger
-            .arm_pass_writes(std::time::Instant::now(), &surface_pass_writes(&writes));
+            .arm_pass_writes(std::time::Instant::now(), &writes);
     }
 
     /// The loop-boundary drain (ADR-0044 §2/§3): tiling-off cancel, one
@@ -125,13 +113,15 @@ where
                 continue;
             };
             let offscreen_corner = self.spaces.config().offscreen_corner;
+            let registry_writer =
+                super::super::registry_ports::RegistryWriter::new(&self.writer, &self.identity);
             let landed_ok = self.spaces.land_transition_window(
                 space,
                 tick.window_id,
                 tick.rect,
                 display.visible_frame,
                 offscreen_corner,
-                &self.writer,
+                &registry_writer,
                 &self.desktop_diagnostics,
                 self.standins.as_mut(),
             );
@@ -146,27 +136,27 @@ where
             }
         }
         self.standins
-            .set_transition_resize_parking_suppressed(&surface_set(
-                &self.presentation.animated_windows(),
-            ));
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         if !landed.is_empty() {
             // The landing wrote outside a layout pass, so no pass arms its
             // echo rounds: arm them here with the frame the write asked for.
             let writes = landed
                 .iter()
-                .map(|(window_id, target)| {
-                    (
-                        *window_id,
-                        FrameTransition {
-                            from: Some(*target),
-                            to: *target,
-                            kind: TransitionKind::Instant,
-                        },
-                    )
+                .filter_map(|(window_id, target)| {
+                    self.active_surface(*window_id).map(|surface| {
+                        (
+                            surface,
+                            FrameTransition {
+                                from: Some(*target),
+                                to: *target,
+                                kind: TransitionKind::Instant,
+                            },
+                        )
+                    })
                 })
                 .collect::<Vec<_>>();
             self.echo_ledger
-                .arm_pass_writes(std::time::Instant::now(), &surface_pass_writes(&writes));
+                .arm_pass_writes(std::time::Instant::now(), &writes);
             self.report_transition_diagnostic(
                 "layout transitions landed",
                 landed.iter().map(|(window_id, _)| *window_id).collect(),
@@ -229,15 +219,13 @@ where
         let display = self.target_display();
         for window_id in interrupted {
             self.finalize_interrupted_transition(
-                legacy_logical_to_surface(window_id),
+                window_id,
                 "space no longer visible",
                 display.as_ref(),
             );
         }
         self.standins
-            .set_transition_resize_parking_suppressed(&surface_set(
-                &self.presentation.animated_windows(),
-            ));
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
     }
 
     /// One interrupted transition: land on the newest target (ADR-0032: newer
@@ -250,19 +238,15 @@ where
     /// mutually exclusive.
     fn finalize_interrupted_transition(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         reason: &str,
         display: Option<&DisplayInfo>,
     ) {
-        let Some(interruption) = self
-            .presentation
-            .interrupt(legacy_surface_to_logical(window_id))
-        else {
+        let Some(interruption) = self.presentation.interrupt(window_id) else {
             return;
         };
         self.forget_stand_in_frame_animation(window_id);
-        self.standins
-            .end_stand_in_frame_timeline(legacy_surface_to_logical(window_id));
+        self.standins.end_stand_in_frame_timeline(window_id);
         // A resident cover-only flight has no real-window landing frame
         // (ADR-0044 §3 two-frame separation): its visible endpoint is the
         // proxy rect, while the real window already sits at the offscreen
@@ -270,12 +254,11 @@ where
         // cover with its Space and leaves the real window parked — never a
         // place write at the visible proxy rect.
         let Some(landing) = interruption.landing else {
-            self.standins.dismiss(legacy_surface_to_logical(window_id));
-            self.standins
-                .unregister_snapshot(legacy_surface_to_logical(window_id));
+            self.standins.dismiss(window_id);
+            self.standins.unregister_snapshot(window_id);
             self.report_transition_diagnostic_reason(
                 "layout transition cover interrupted; real window stays parked",
-                BTreeSet::from([legacy_surface_to_logical(window_id)]),
+                BTreeSet::from([window_id]),
                 reason,
             );
             return;
@@ -283,27 +266,25 @@ where
         // A readable Space and display are the only things the landing needs;
         // without both the target is genuinely unavailable and the fallback
         // below applies.
-        if let (Some(space), Some(display)) = (
-            self.spaces
-                .window_space(legacy_surface_to_logical(window_id)),
-            display,
-        ) {
+        if let (Some(space), Some(display)) = (self.spaces.window_space(window_id), display) {
             // The window's Space just left the visible set, so `AXWindows` no
             // longer lists it: the landing takes the off-Space locator on both
             // legs. Same two-leg landing, same ADR-0021 cover order.
+            let registry_writer =
+                super::super::registry_ports::RegistryWriter::new(&self.writer, &self.identity);
             if self.spaces.land_transition_window_off_space(
                 space,
-                legacy_surface_to_logical(window_id),
+                window_id,
                 landing,
                 display.visible_frame,
                 self.spaces.config().offscreen_corner,
-                &self.writer,
+                &registry_writer,
                 &self.desktop_diagnostics,
                 self.standins.as_mut(),
             ) {
                 self.report_transition_diagnostic_reason(
                     "layout transition landed at its newest target",
-                    BTreeSet::from([legacy_surface_to_logical(window_id)]),
+                    BTreeSet::from([window_id]),
                     reason,
                 );
             } else {
@@ -314,14 +295,17 @@ where
                 // stays and reconcile converges.
                 self.report_transition_diagnostic_reason(
                     "layout transition landing retained until reconcile converges",
-                    BTreeSet::from([legacy_surface_to_logical(window_id)]),
+                    BTreeSet::from([window_id]),
                     reason,
                 );
             }
             return;
         }
+        let Some(surface) = self.active_surface(window_id) else {
+            return;
+        };
         match self.writer.write(
-            window_id,
+            surface,
             WriteIntent {
                 frame: interruption.origin,
                 kind: WriteKind::Place {
@@ -335,18 +319,17 @@ where
             },
         ) {
             Ok(()) => {
-                self.standins.dismiss(legacy_surface_to_logical(window_id));
-                self.standins
-                    .unregister_snapshot(legacy_surface_to_logical(window_id));
+                self.standins.dismiss(window_id);
+                self.standins.unregister_snapshot(window_id);
                 self.report_transition_diagnostic_reason(
                     "layout transition restored its pre-animation frame",
-                    BTreeSet::from([legacy_surface_to_logical(window_id)]),
+                    BTreeSet::from([window_id]),
                     reason,
                 );
             }
             Err(error) => {
                 let mut fields = BTreeMap::new();
-                fields.insert("window".into(), window_id.0.to_string());
+                fields.insert("window".into(), self.window_label(window_id).to_string());
                 fields.insert("reason".into(), reason.into());
                 fields.insert("detail".into(), error.to_string());
                 fields.insert("fallback".into(), "reconcile".into());
@@ -358,7 +341,7 @@ where
                 ));
                 self.report_transition_diagnostic_reason(
                     "layout transition landing retained until reconcile converges",
-                    BTreeSet::from([legacy_surface_to_logical(window_id)]),
+                    BTreeSet::from([window_id]),
                     reason,
                 );
             }
@@ -371,24 +354,18 @@ where
     /// convergence path dismisses it. Never silent.
     pub(in crate::engine_host) fn cancel_transition_for_external_fact(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         reason: &str,
     ) {
-        if self
-            .presentation
-            .interrupt(legacy_surface_to_logical(window_id))
-            .is_none()
-        {
+        if self.presentation.interrupt(window_id).is_none() {
             return;
         }
         self.forget_stand_in_frame_animation(window_id);
         self.standins
-            .set_transition_resize_parking_suppressed(&surface_set(
-                &self.presentation.animated_windows(),
-            ));
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         self.report_transition_diagnostic_reason(
             "layout transition cancelled",
-            BTreeSet::from([legacy_surface_to_logical(window_id)]),
+            BTreeSet::from([window_id]),
             reason,
         );
     }
@@ -418,13 +395,11 @@ where
             return;
         }
         for window in &cancelled {
-            self.forget_stand_in_frame_animation(legacy_logical_to_surface(*window));
+            self.forget_stand_in_frame_animation(*window);
             self.standins.end_stand_in_frame_timeline(*window);
         }
         self.standins
-            .set_transition_resize_parking_suppressed(&surface_set(
-                &self.presentation.animated_windows(),
-            ));
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         self.report_transition_diagnostic_reason(
             "layout transition cancelled",
             cancelled,
@@ -454,7 +429,7 @@ where
             "windows".into(),
             windows
                 .iter()
-                .map(|window_id| legacy_logical_to_surface(*window_id).0.to_string())
+                .map(|window_id| self.window_label(*window_id).to_string())
                 .collect::<Vec<_>>()
                 .join(","),
         );

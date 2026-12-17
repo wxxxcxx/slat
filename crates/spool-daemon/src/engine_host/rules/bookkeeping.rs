@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// How many reconcile ticks a dispatched rule move waits for membership
@@ -126,12 +125,12 @@ where
         let mut outside_layer_scope = 0usize;
         for window in windows {
             let window_id = window.id;
-            self.rule_ledgers.arm_startup_window(window_id);
+            let logical = self.resolve_surface(window_id, window.pid);
+            self.rule_ledgers.arm_startup_window(logical);
             if !self.rule_set.adopt_existing {
-                self.rule_ledgers.decisions.insert(
-                    legacy_surface_to_logical(window_id),
-                    RuleDecision::NotAdopted,
-                );
+                self.rule_ledgers
+                    .decisions
+                    .insert(logical, RuleDecision::NotAdopted);
                 not_adopted += 1;
                 continue;
             }
@@ -146,13 +145,12 @@ where
             match self.desktop.spaces_of_window(window_id) {
                 Ok(Some(spaces)) => {
                     if spaces.iter().any(|space| visible_spaces.contains(space)) {
-                        self.rule_ledgers.mark_startup_adoptable(window_id);
+                        self.rule_ledgers.mark_startup_adoptable(logical);
                         evaluated += 1;
                     } else {
-                        self.rule_ledgers.decisions.insert(
-                            legacy_surface_to_logical(window_id),
-                            RuleDecision::NotAdopted,
-                        );
+                        self.rule_ledgers
+                            .decisions
+                            .insert(logical, RuleDecision::NotAdopted);
                         not_adopted += 1;
                     }
                 }
@@ -267,19 +265,15 @@ where
         visible_space: Option<SpaceId>,
     ) {
         let window_id = live.id();
-        if let Some(decision) = self
-            .rule_ledgers
-            .decisions
-            .get(legacy_surface_to_logical(window_id))
-            .cloned()
-        {
+        let logical = self.resolve_surface(window_id, live.window.pid);
+        if let Some(decision) = self.rule_ledgers.decisions.get(logical).cloned() {
             self.retry_deferred_rule_action(window_id, &decision, live);
             return;
         }
-        if !self.startup_window_may_be_evaluated(window_id) {
+        if !self.startup_window_may_be_evaluated(logical) {
             return;
         }
-        let first_window = self.note_first_window_observed(live.window.pid, window_id);
+        let first_window = self.note_first_window_observed(live.window.pid, logical);
         let bundle_id = match self.desktop.application_bundle_id(live.window.pid) {
             Ok(bundle_id) => FactValue::Known(bundle_id),
             Err(_) => FactValue::Unknown,
@@ -289,7 +283,7 @@ where
             RuleEvaluation::NoMatch => {
                 self.rule_ledgers
                     .decisions
-                    .insert(legacy_surface_to_logical(window_id), RuleDecision::NoMatch);
+                    .insert(logical, RuleDecision::NoMatch);
             }
             // A required fact could not be read: no decision this pass; a
             // later readable pass evaluates again.
@@ -311,10 +305,10 @@ where
                 // Spool never exits full screen or wakes the window to apply
                 // them (Q16).
                 if rule.action.is_move() && !live.is_layout_writable() {
-                    self.remember_rule_move_origin(window_id, visible_space);
+                    self.remember_rule_move_origin(logical, visible_space);
                     if live.is_full_screen {
                         self.rule_ledgers
-                            .open_move_attempt(window_id)
+                            .open_move_attempt(logical)
                             .deferred_fullscreen = true;
                     }
                     self.defer_rule_action(window_id, &rule, RULE_WINDOW_NOT_WRITABLE);
@@ -332,10 +326,10 @@ where
     /// Space. A readable non-visible membership becomes terminal `NotAdopted`;
     /// an unreadable one records nothing and waits, so a minimized window on a
     /// hidden Space can never slip into adoption later (ADR-0032/ADR-0034).
-    fn startup_window_may_be_evaluated(&mut self, window_id: WindowId) -> bool {
+    fn startup_window_may_be_evaluated(&mut self, logical: LogicalWindowId) -> bool {
         if matches!(
             self.rule_ledgers
-                .startup_gate(self.rule_set.adopt_existing, window_id),
+                .startup_gate(self.rule_set.adopt_existing, logical),
             StartupGate::Admit
         ) {
             return true;
@@ -343,16 +337,18 @@ where
         let Some(visible) = self.current_visible_spaces() else {
             return false;
         };
-        match self.desktop.spaces_of_window(window_id) {
+        let Some(surface) = self.active_surface(logical) else {
+            return false;
+        };
+        match self.desktop.spaces_of_window(surface) {
             Ok(Some(spaces)) if spaces.iter().any(|space| visible.contains(space)) => {
-                self.rule_ledgers.mark_startup_adoptable(window_id);
+                self.rule_ledgers.mark_startup_adoptable(logical);
                 true
             }
             Ok(Some(_)) => {
-                self.rule_ledgers.decisions.insert(
-                    legacy_surface_to_logical(window_id),
-                    RuleDecision::NotAdopted,
-                );
+                self.rule_ledgers
+                    .decisions
+                    .insert(logical, RuleDecision::NotAdopted);
                 false
             }
             Ok(None) | Err(_) => false,

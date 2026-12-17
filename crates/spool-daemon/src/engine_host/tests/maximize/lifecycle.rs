@@ -1,7 +1,7 @@
 //! Maximize across close, hide, graceful restore and daemon restart.
 
 use super::super::*;
-use crate::identity_bridge::legacy_logical_to_surface;
+use crate::test_support_ids::legacy_logical_to_surface;
 use spool_domain::LogicalWindowId;
 
 #[test]

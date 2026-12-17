@@ -2,7 +2,7 @@
 //! runtimes, and window writers.
 
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
 use spool_domain::LogicalWindowId;
 
 /// The platform-side presenter recorder. It stands in for

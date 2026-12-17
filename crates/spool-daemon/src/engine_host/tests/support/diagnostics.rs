@@ -1,4 +1,5 @@
 use super::*;
+use spool_domain::LogicalWindowId;
 
 impl Default for TestDiagnostics {
     fn default() -> Self {
@@ -28,5 +29,5 @@ impl DiagnosticsReporting for TestDiagnostics {
 
 #[derive(Default)]
 pub(crate) struct TestStandIns {
-    pub(crate) stand_in: Option<(WindowId, Rect)>,
+    pub(crate) stand_in: Option<(LogicalWindowId, Rect)>,
 }

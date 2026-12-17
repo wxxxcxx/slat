@@ -1,7 +1,7 @@
 //! Reconcile passes that arrive before, during and after a running flight.
 
 use super::super::*;
-use crate::identity_bridge::legacy_logical_to_surface;
+use crate::test_support_ids::legacy_logical_to_surface;
 use spool_domain::LogicalWindowId;
 
 /// The keyboard swap under the ADR-0044 2026-12-03 Amendment (item #138):
@@ -253,7 +253,7 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
     standins.present(LogicalWindowId(1), landed, StandInContent::Snapshot(None));
     let before_reconcile = recording.presentations.borrow().len();
     recording.frames.borrow_mut().insert(
-        WindowId(1),
+        LogicalWindowId(1),
         DomainRect::new(
             landed.origin.x,
             landed.origin.y,
@@ -273,7 +273,7 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
     );
     assert_eq!(
         presentations[before_reconcile].0,
-        WindowId(1),
+        LogicalWindowId(1),
         "the rewrite names the drifted stand-in's window"
     );
     assert_eq!(

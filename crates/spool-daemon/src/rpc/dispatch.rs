@@ -9,7 +9,6 @@ use super::payload::{
 };
 use super::status::{DaemonStatusSnapshot, status_payload};
 use crate::engine_host::{EngineHost, FileDiagnostics};
-use crate::identity_bridge::legacy_surface_to_logical;
 use serde_json::json;
 use spool_ipc::{EngineLoopStatus, RPCMethod, RPCRequest, RPCResponse};
 use spool_platform::HotkeyStartReport;
@@ -305,10 +304,18 @@ fn dispatch_layout(request: &RPCRequest, engine: &mut ProductionEngine) -> RPCRe
                 deferred,
             );
         }
-        LayoutRequest::InsertWindow { window_id, slot } => spool_domain::EngineCommand::Insert {
-            window_id: legacy_surface_to_logical(window_id),
-            slot,
-        },
+        LayoutRequest::InsertWindow { window_id, slot } => {
+            let Some(logical) = engine.identity.logical_id_for_surface(window_id) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    format!("window #{} is not a known logical window", window_id.0),
+                );
+            };
+            spool_domain::EngineCommand::Insert {
+                window_id: logical,
+                slot,
+            }
+        }
         LayoutRequest::InsertFocused(edge) => spool_domain::EngineCommand::InsertFocused(edge),
         LayoutRequest::ProfileSet { slot, ratio } => {
             spool_domain::EngineCommand::SetSlotProfileRatio { slot, ratio }

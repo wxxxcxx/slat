@@ -16,9 +16,9 @@
 //! delay expired, and could still be pressed.
 
 use crate::engine_host::EngineHost;
-use crate::identity_bridge::legacy_logical_to_surface;
 use spool_domain::{
-    DiagnosticsReporting, InteractionPresentationSpec, Point, ProcessId, WindowId, WindowWriting,
+    DiagnosticsReporting, InteractionPresentationSpec, LogicalWindowId, Point, ProcessId,
+    WindowWriting,
 };
 
 /// What the pointer resolved to on this event.
@@ -34,7 +34,7 @@ enum HoverTarget {
     /// window, a foreign window, a stand-in. Nothing may hang over it, so the
     /// previous target is dropped at once.
     ForeignWindow,
-    Hovered(WindowId),
+    Hovered(LogicalWindowId),
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -118,7 +118,7 @@ where
             &windows,
             own_process,
         ) {
-            return HoverTarget::Hovered(legacy_logical_to_surface(window_id));
+            return HoverTarget::Hovered(window_id);
         }
         // No tiled Slot: tell "the pointer is over nothing of ours" (the bar
         // may stay for the exit debounce) from "the pointer is over a window
@@ -142,7 +142,7 @@ where
 
     /// The tiled Slot the handle currently follows, when the pointer resolved
     /// one. `None` falls back to the focused Slot.
-    pub(in crate::engine_host) const fn slot_handle_hovered(&self) -> Option<WindowId> {
+    pub(in crate::engine_host) const fn slot_handle_hovered(&self) -> Option<LogicalWindowId> {
         self.slot_handle_hovered
     }
 }

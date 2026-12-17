@@ -1,8 +1,7 @@
 use crate::engine_host::ControlGrace;
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{
-    ProxyInventory, Rect, SnapshotTarget, StandInContent, StandInLanding, StandInPresenter,
-    StandInWrite, WindowId,
+    LogicalWindowId, ProxyInventory, Rect, SnapshotTarget, StandInContent, StandInLanding,
+    StandInPresenter, StandInWrite, WindowId,
 };
 use std::collections::BTreeSet;
 
@@ -11,35 +10,39 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn stop(&mut self);
     fn drain_events(&mut self);
     fn dismiss_all(&mut self);
+    /// Tell the stand-in host the active surface binding for a logical window.
+    fn bind_identity(&mut self, _logical: LogicalWindowId, _surface: WindowId) {}
+    /// Forget the surface binding for a logical window that left management.
+    fn unbind_identity(&mut self, _logical: LogicalWindowId) {}
     /// Settle a finished presentation from live facts (ADR-0038 §5).
     ///
     /// `Hide` withdraws the cover; `KeepShown` leaves it up because the real
     /// window cannot be shown at the target (or that cannot be proven). The
     /// returned landing lets the caller retry a `KeepShown` on a later pass.
     /// Presenters without fact ports fall back to dismissal.
-    fn settle(&mut self, window_id: WindowId, _write: StandInWrite) -> StandInLanding {
-        self.dismiss(legacy_surface_to_logical(window_id));
+    fn settle(&mut self, window_id: LogicalWindowId, _write: StandInWrite) -> StandInLanding {
+        self.dismiss(window_id);
         StandInLanding::Hide
     }
     /// Destroy the platform proxy windows after the shutdown pass has hidden
     /// them. Pause/Stage Manager paths keep using `dismiss_all` (hide only).
     fn retire_all(&mut self) {}
-    fn retain_presented(&mut self, keep: &BTreeSet<WindowId>);
-    fn set_visible_windows(&mut self, _visible: &BTreeSet<WindowId>) {}
-    fn stand_in_at(&self, _point: spool_domain::Point) -> Option<WindowId> {
+    fn retain_presented(&mut self, keep: &BTreeSet<LogicalWindowId>);
+    fn set_visible_windows(&mut self, _visible: &BTreeSet<LogicalWindowId>) {}
+    fn stand_in_at(&self, _point: spool_domain::Point) -> Option<LogicalWindowId> {
         None
     }
     /// The presented rect of one stand-in, used for control layout and reveal.
-    fn stand_in_rect(&self, _window_id: WindowId) -> Option<Rect> {
+    fn stand_in_rect(&self, _window_id: LogicalWindowId) -> Option<Rect> {
         None
     }
     /// The Spool-owned platform window number for one presented stand-in, for
     /// the z-order guard before dispatching a control action.
-    fn standin_window_number(&self, _window_id: WindowId) -> Option<WindowId> {
+    fn standin_window_number(&self, _window_id: LogicalWindowId) -> Option<WindowId> {
         None
     }
     /// Every presented stand-in, so capability probing can visit them.
-    fn presented_windows(&self) -> Vec<WindowId> {
+    fn presented_windows(&self) -> Vec<LogicalWindowId> {
         Vec::new()
     }
     /// Bind the live handle to the Control Action Grace fact. Called once at
@@ -55,28 +58,28 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     /// "AppKit animation in flight". The two sets are
     /// independent owners — ending one presentation never lifts the other's
     /// suppression. Passing an empty set restores the linkage.
-    fn set_transition_resize_parking_suppressed(&mut self, _windows: &BTreeSet<WindowId>) {}
-    /// Every presented stand-in as `(engine window id, Spool-owned platform
+    fn set_transition_resize_parking_suppressed(&mut self, _windows: &BTreeSet<LogicalWindowId>) {}
+    /// Every presented stand-in as `(logical window id, Spool-owned platform
     /// window number)`. Space reconciliation reads the platform window's actual
     /// Spaces from this number; stand-ins without a platform window are absent.
-    fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {
+    fn presented_standins(&self) -> Vec<(LogicalWindowId, WindowId)> {
         Vec::new()
     }
     /// The content a presented stand-in currently shows. Captured before a
     /// retire, and still available after a dismiss: dismissal keeps the
     /// screenshot cache (Item #170).
-    fn standin_content(&self, _window_id: WindowId) -> Option<StandInContent> {
+    fn standin_content(&self, _window_id: LogicalWindowId) -> Option<StandInContent> {
         None
     }
     /// The snapshot target registered for a presented stand-in, so a rebuild
     /// can resume background capture.
-    fn standin_snapshot_target(&self, _window_id: WindowId) -> Option<SnapshotTarget> {
+    fn standin_snapshot_target(&self, _window_id: LogicalWindowId) -> Option<SnapshotTarget> {
         None
     }
     /// The frame of the Spool-owned platform window for one presented stand-in.
     /// Rect mismatch convergence (standin-space/02) and the focus ring read
     /// this; Space reconciliation itself needs only the window number.
-    fn standin_window_frame(&self, _window_id: WindowId) -> Option<Rect> {
+    fn standin_window_frame(&self, _window_id: LogicalWindowId) -> Option<Rect> {
         None
     }
     /// Every resident proxy, shown or hidden, with its presence and platform

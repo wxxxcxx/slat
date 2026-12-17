@@ -6,8 +6,8 @@
 //! capabilities are probed at engine-loop boundaries and cached per window.
 
 use spool_domain::{
-    StandInControl, StandInControlCapabilities, StandInControlsPresentationSpec, WindowId,
-    WindowWriteError, WindowWriting, WriteIntent, WriteKind,
+    LogicalWindowId, StandInControl, StandInControlCapabilities, StandInControlsPresentationSpec,
+    WindowId, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,7 +19,7 @@ use super::control_grace::ControlGrace;
 /// screen runs a longer animation and a Space transition, so it gets more room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine_host) struct PressedControl {
-    pub(super) window: WindowId,
+    pub(super) window: LogicalWindowId,
     pub(super) control: StandInControl,
 }
 
@@ -34,28 +34,28 @@ pub(super) const MAX_CAPABILITY_READS_PER_RECONCILE: usize = 2;
 /// Everything the engine remembers about stand-in controls.
 pub(in crate::engine_host) struct StandInControlsState {
     pub(super) spec: StandInControlsPresentationSpec,
-    pub(super) hovered: Option<WindowId>,
+    pub(super) hovered: Option<LogicalWindowId>,
     pub(super) hovered_control: Option<StandInControl>,
     pub(super) pressed: Option<PressedControl>,
     /// The last capability read per window. This is the drawable truth: an
     /// invalidation marks the entry stale instead of deleting it, so a
     /// re-presented stand-in can draw its real cluster while the confirming
     /// read is still pending.
-    pub(super) capabilities: BTreeMap<WindowId, StandInControlCapabilities>,
+    pub(super) capabilities: BTreeMap<LogicalWindowId, StandInControlCapabilities>,
     /// Windows whose entry above must be confirmed at the next reconcile
     /// boundary (a window fact arrived, or the Space/display inventory
     /// changed). The last known value stays drawable until that read lands.
-    pub(super) stale_capabilities: BTreeSet<WindowId>,
+    pub(super) stale_capabilities: BTreeSet<LogicalWindowId>,
     /// The Control Action Grace fact: which window may still be touched by
     /// its control action. Shared by handle with the stand-in host and the
     /// writers; this state is the sole owner.
     pub(super) pending: ControlGrace,
     /// Capability reads that failed, so each window is diagnosed once rather
     /// than on every reconcile.
-    pub(super) reported_read_failures: BTreeSet<WindowId>,
+    pub(super) reported_read_failures: BTreeSet<LogicalWindowId>,
     /// Windows whose z-order inventory read failed, so the fail-open decision
     /// is diagnosed once per window rather than on every press.
-    pub(super) reported_z_order_failures: BTreeSet<WindowId>,
+    pub(super) reported_z_order_failures: BTreeSet<LogicalWindowId>,
     /// Windows whose Space membership made the z-order guard fail open -- a
     /// candidate occluder's membership, or the pointer's Visible Space itself.
     /// Keyed by platform window number so each decision is diagnosed once
@@ -93,7 +93,7 @@ impl StandInControlsState {
         self.pressed
     }
 
-    pub(in crate::engine_host) fn is_pending(&self, window: WindowId) -> bool {
+    pub(in crate::engine_host) fn is_pending(&self, window: LogicalWindowId) -> bool {
         self.pending.contains(window)
     }
 
@@ -105,21 +105,21 @@ impl StandInControlsState {
 
     pub(in crate::engine_host) fn capabilities(
         &self,
-        window: WindowId,
+        window: LogicalWindowId,
     ) -> Option<StandInControlCapabilities> {
         self.capabilities.get(&window).copied()
     }
 
     /// Whether at least one capability read has landed for this window. Until
     /// then the cluster has no honest state to draw.
-    pub(super) fn knows_capabilities(&self, window: WindowId) -> bool {
+    pub(super) fn knows_capabilities(&self, window: LogicalWindowId) -> bool {
         self.capabilities.contains_key(&window)
     }
 
     /// Keep the last known value drawable and have the next reconcile confirm
     /// it. Used where the window inventory moved but the windows themselves
     /// did not, so their Accessibility capabilities cannot have changed.
-    pub(super) fn mark_capabilities_stale(&mut self, window: WindowId) {
+    pub(super) fn mark_capabilities_stale(&mut self, window: LogicalWindowId) {
         if self.capabilities.contains_key(&window) {
             self.stale_capabilities.insert(window);
         }
@@ -158,7 +158,9 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
         if matches!(
             intent.kind,
             WriteKind::Park { .. } | WriteKind::Place { .. }
-        ) && self.pending.contains(window_id)
+        ) && self
+            .pending
+            .contains(LogicalWindowId(u64::from(window_id.0)))
         {
             return Ok(());
         }
@@ -202,8 +204,8 @@ mod tests {
     use super::super::control_grace::{ControlGrace, PendingControlAction};
     use super::ControlGraceWriter;
     use spool_domain::{
-        Rect, StandInControlAction, TransitionKind, WindowId, WindowWriteError, WindowWriting,
-        WriteAxes, WriteIntent, WriteKind,
+        LogicalWindowId, Rect, StandInControlAction, TransitionKind, WindowId, WindowWriteError,
+        WindowWriting, WriteAxes, WriteIntent, WriteKind,
     };
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
@@ -251,7 +253,7 @@ mod tests {
         let writer = RecordingWriter::default();
         let pending = ControlGrace::empty();
         pending.insert(
-            WindowId(1),
+            LogicalWindowId(1),
             PendingControlAction {
                 action: StandInControlAction::Close,
                 deadline: Instant::now() + Duration::from_secs(1),

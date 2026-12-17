@@ -67,7 +67,8 @@ where
             // is aggregated per window and pointer Space instead of one Error
             // per click.
             (ActivationSpaceOrigin::Pointer, Some(pointer_space)) => {
-                self.note_pointer_space_refusal(window_id, pointer_space, reason);
+                let logical = self.identity.resolve_or_register(window_id, ProcessId(0));
+                self.note_pointer_space_refusal(logical, pointer_space, reason);
             }
             _ => self.report_activation_space_refusal(window_id, reason),
         }
@@ -149,7 +150,7 @@ where
     /// refused in a different Space, or the host stops.
     pub(super) fn note_pointer_space_refusal(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         space: SpaceId,
         reason: String,
     ) {
@@ -172,11 +173,14 @@ where
 
     fn report_pointer_space_refusal_episode(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         entry: &PointerSpaceRefusal,
     ) {
         let mut fields = BTreeMap::new();
-        fields.insert("window".into(), window_id.0.to_string());
+        let reported = self
+            .active_surface(window_id)
+            .map_or(window_id.0, |surface| u64::from(surface.0));
+        fields.insert("window".into(), reported.to_string());
         fields.insert("pointerSpace".into(), entry.space.0.to_string());
         fields.insert("count".into(), entry.count.to_string());
         fields.insert("reason".into(), entry.reason.clone());

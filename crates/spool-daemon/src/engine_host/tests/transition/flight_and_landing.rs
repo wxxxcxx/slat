@@ -1,7 +1,7 @@
 //! Parked flights, cancellations, refused landings and their terminal states.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// The live frame and in-screen flight target for the first two managed
@@ -67,7 +67,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     host.drain_transition_completions();
 
     assert!(
-        standins.presented_windows().contains(&WindowId(1)),
+        standins.presented_windows().contains(&LogicalWindowId(1)),
         "the refused window's cover is retained"
     );
     let messages: Vec<String> = host
@@ -122,7 +122,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
         });
     assert_eq!(retry.frame, Some(targets[&WindowId(1)]));
     assert!(
-        !standins.presented_windows().contains(&WindowId(1)),
+        !standins.presented_windows().contains(&LogicalWindowId(1)),
         "the cover leaves once reconcile converges"
     );
     let live = desktop_state
@@ -225,7 +225,7 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
         .retain(|window| window.id() != WindowId(1));
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        !standins.presented_windows().contains(&WindowId(1)),
+        !standins.presented_windows().contains(&LogicalWindowId(1)),
         "no cover residue after the reconcile: {:?}",
         standins.presented_windows()
     );
@@ -325,7 +325,7 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
         "a minimized window is no longer laid out"
     );
     assert!(
-        !standins.presented_windows().contains(&WindowId(1)),
+        !standins.presented_windows().contains(&LogicalWindowId(1)),
         "no mid-frame cover residue after the reconcile: {:?}",
         standins.presented_windows()
     );
@@ -569,7 +569,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
         .presentations
         .borrow()
         .iter()
-        .find(|(window_id, _, _)| *window_id == WindowId(1))
+        .find(|(window_id, _, _)| *window_id == LogicalWindowId(1))
         .map(|(_, rect, _)| *rect)
         .expect("the seeded cover shows the pre-flight frame");
     // The window leaves every Known Space without a per-window fact: the
@@ -608,7 +608,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
         "the restored window no longer animates"
     );
     assert!(
-        !standins.presented_windows().contains(&WindowId(1)),
+        !standins.presented_windows().contains(&LogicalWindowId(1)),
         "the cover leaves after the restore write"
     );
     let events = diagnostics.events();
@@ -685,7 +685,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
         "the refused window's timeline is dropped, not left animating"
     );
     assert!(
-        standins.presented_windows().contains(&WindowId(1)),
+        standins.presented_windows().contains(&LogicalWindowId(1)),
         "the refused window's cover is retained for reconcile: {:?}",
         standins.presented_windows()
     );
@@ -909,7 +909,11 @@ fn a_covered_legs_cover_and_real_landing_end_on_the_same_tick() {
         // rebuilt. Keep it here so a lost boundary shows up as a false
         // assertion, not as a test-side ordering artifact.
         host.advance_frame_animations(now);
-        if cover_end_tick.is_none() && host.stand_in_frame_animation(id).is_none() {
+        if cover_end_tick.is_none()
+            && host
+                .stand_in_frame_animation(crate::test_support_ids::legacy_surface_to_logical(id))
+                .is_none()
+        {
             cover_end_tick = Some(step);
         }
         let places_before = writer
@@ -949,7 +953,9 @@ fn a_covered_legs_cover_and_real_landing_end_on_the_same_tick() {
         .expect("the real frame is readable");
     assert_eq!(live, to, "the landing wrote the cover's endpoint");
     assert!(
-        !standins.presented_windows().contains(&id),
+        !standins
+            .presented_windows()
+            .contains(&crate::test_support_ids::legacy_surface_to_logical(id)),
         "the identity switch withdraws the cover at the same endpoint"
     );
 }

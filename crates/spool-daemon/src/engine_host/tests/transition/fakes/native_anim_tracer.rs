@@ -1,7 +1,8 @@
 //! Recording stand-ins for the engine's stand-in frame timelines (Item #155).
 
 use super::super::super::*;
-use crate::identity_bridge::legacy_logical_to_surface;
+use crate::test_support_ids::legacy_logical_to_surface;
+use spool_domain::LogicalWindowId;
 
 /// Recording stand-ins with the stand-in timeline recordings.
 ///
@@ -112,47 +113,47 @@ impl EngineStandIns for FlightRecordingStandIns {
         self.inner.dismiss_all();
     }
 
-    fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {
+    fn retain_presented(&mut self, keep: &BTreeSet<LogicalWindowId>) {
         self.inner.retain_presented(keep);
     }
 
-    fn set_visible_windows(&mut self, visible: &BTreeSet<WindowId>) {
+    fn set_visible_windows(&mut self, visible: &BTreeSet<LogicalWindowId>) {
         self.inner.set_visible_windows(visible);
     }
 
-    fn stand_in_at(&self, point: Point) -> Option<WindowId> {
+    fn stand_in_at(&self, point: Point) -> Option<LogicalWindowId> {
         self.inner.stand_in_at(point)
     }
 
-    fn stand_in_rect(&self, window_id: WindowId) -> Option<DomainRect> {
+    fn stand_in_rect(&self, window_id: LogicalWindowId) -> Option<DomainRect> {
         self.inner.stand_in_rect(window_id)
     }
 
-    fn standin_window_number(&self, window_id: WindowId) -> Option<WindowId> {
+    fn standin_window_number(&self, window_id: LogicalWindowId) -> Option<WindowId> {
         self.inner.standin_window_number(window_id)
     }
 
-    fn presented_windows(&self) -> Vec<WindowId> {
+    fn presented_windows(&self) -> Vec<LogicalWindowId> {
         self.inner.presented_windows()
     }
 
-    fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<WindowId>) {
+    fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<LogicalWindowId>) {
         self.inner.set_transition_resize_parking_suppressed(windows);
     }
 
-    fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {
+    fn presented_standins(&self) -> Vec<(LogicalWindowId, WindowId)> {
         self.inner.presented_standins()
     }
 
-    fn standin_content(&self, window_id: WindowId) -> Option<StandInContent> {
+    fn standin_content(&self, window_id: LogicalWindowId) -> Option<StandInContent> {
         self.inner.standin_content(window_id)
     }
 
-    fn standin_snapshot_target(&self, window_id: WindowId) -> Option<SnapshotTarget> {
+    fn standin_snapshot_target(&self, window_id: LogicalWindowId) -> Option<SnapshotTarget> {
         self.inner.standin_snapshot_target(window_id)
     }
 
-    fn standin_window_frame(&self, window_id: WindowId) -> Option<DomainRect> {
+    fn standin_window_frame(&self, window_id: LogicalWindowId) -> Option<DomainRect> {
         self.inner.standin_window_frame(window_id)
     }
 }

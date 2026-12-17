@@ -1,6 +1,6 @@
 use super::super::{ManagedStandIns, SnapshotRuntime};
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
+use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
 use spool_domain::LogicalWindowId;
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProxyFacts, ProxyInventory, Rect,

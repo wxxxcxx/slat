@@ -1,8 +1,8 @@
+use super::registry_ports;
 use super::{EngineHost, GracefulRestoreRunner, restore_settle_delay};
-use crate::identity_bridge::{logical_vec, surface_vec};
 use spool_domain::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ReadError, RescueOutcome,
-    RestoreService, WindowWriting,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, ReadError,
+    RescueOutcome, RestoreService, WindowFilterOptions, WindowWriting,
 };
 use std::collections::BTreeMap;
 
@@ -76,17 +76,29 @@ where
         if !self.desktop_io_enabled {
             return Ok(RescueOutcome::new(0, 0, 0, 0));
         }
+        self.register_inventory_windows();
         // The restore service waits for a fresh snapshot per read and never
         // pins one across its writes: a pinned generation would answer the
         // readback with the frames from before the windows were moved.
-        RestoreService::new(
-            &self.desktop,
-            &self.desktop,
-            &self.writer,
-            &self.desktop_diagnostics,
-        )
-        .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
-        .try_orphan_rescue(|window_id| self.spaces.parks_real_window(window_id))
+        let reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
+        let writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+        RestoreService::new(&reader, &reader, &writer, &self.desktop_diagnostics)
+            .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
+            .try_orphan_rescue(|window_id| self.spaces.parks_real_window(window_id))
+    }
+
+    /// Register every window in the current inventory so the restore adapters
+    /// can translate its surface ids to logical ids.
+    fn register_inventory_windows(&mut self) {
+        let Ok(windows) = self
+            .desktop
+            .windows(WindowFilterOptions::anywhere_any_window(), None)
+        else {
+            return;
+        };
+        for window in windows {
+            self.resolve_surface(window.id, window.pid);
+        }
     }
 
     pub(crate) fn rescue(&mut self) -> RescueOutcome {
@@ -98,20 +110,19 @@ where
         if !self.desktop_io_enabled {
             return 0;
         }
+        self.register_inventory_windows();
         let managed = self.spaces.managed_window_ids();
         let parked = self.spaces.parked_window_ids();
-        if let Some(runner) = self.restore_runner.as_ref() {
-            return runner.restore(&surface_vec(&managed), &surface_vec(&parked));
+        if let Some(runner) = self.restore_runner.as_mut() {
+            runner.bind_identity(self.identity.clone());
+            return runner.restore(&managed, &parked);
         }
         // See `rescue`: restore owns the snapshot reads around its own writes.
-        RestoreService::new(
-            &self.desktop,
-            &self.desktop,
-            &self.writer,
-            &self.desktop_diagnostics,
-        )
-        .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
-        .graceful_restore(&managed, &parked)
+        let reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
+        let writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+        RestoreService::new(&reader, &reader, &writer, &self.desktop_diagnostics)
+            .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
+            .graceful_restore(&managed, &parked)
     }
 }
 
@@ -135,6 +146,7 @@ where
             diagnostics: self.desktop_diagnostics.clone(),
             attempts: spool_domain::RESTORE_ATTEMPTS,
             settle: restore_settle_delay(),
+            identity: None,
         }));
     }
 }
@@ -145,6 +157,7 @@ struct ParallelRestoreRunner<D, W, G> {
     diagnostics: G,
     attempts: usize,
     settle: std::time::Duration,
+    identity: Option<crate::identity::WindowIdentityRegistry>,
 }
 
 impl<D, W, G> GracefulRestoreRunner for ParallelRestoreRunner<D, W, G>
@@ -153,18 +166,24 @@ where
     W: WindowWriting + Sync,
     G: DiagnosticsReporting + Sync,
 {
-    fn restore(
-        &self,
-        managed: &[spool_domain::WindowId],
-        parked: &[spool_domain::WindowId],
-    ) -> usize {
-        spool_domain::ParallelRestoreService::new(
-            &self.desktop,
-            &self.desktop,
-            &self.writer,
-            &self.diagnostics,
-        )
-        .with_policy(self.attempts, self.settle)
-        .graceful_restore(&logical_vec(managed), &logical_vec(parked))
+    fn bind_identity(&mut self, identity: crate::identity::WindowIdentityRegistry) {
+        self.identity = Some(identity);
+    }
+
+    fn restore(&self, managed: &[LogicalWindowId], parked: &[LogicalWindowId]) -> usize {
+        let Some(identity) = self.identity.as_ref() else {
+            self.diagnostics.report(DiagnosticEvent::new(
+                DiagnosticLevel::Error,
+                "parallel restore has no identity binding",
+                BTreeMap::new(),
+                BTreeMap::new(),
+            ));
+            return managed.len() + parked.len();
+        };
+        let reader = registry_ports::RegistryReader::new(&self.desktop, identity);
+        let writer = registry_ports::RegistryWriter::new(&self.writer, identity);
+        spool_domain::ParallelRestoreService::new(&reader, &reader, &writer, &self.diagnostics)
+            .with_policy(self.attempts, self.settle)
+            .graceful_restore(managed, parked)
     }
 }

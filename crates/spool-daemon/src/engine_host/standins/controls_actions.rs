@@ -1,6 +1,5 @@
 use super::controls::MAX_CAPABILITY_READS_PER_RECONCILE;
 use super::*;
-use crate::identity_bridge::surface_vec;
 use spool_domain::{DirtyReason, ReadError, StandInControlAction, WindowControlState};
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -98,8 +97,11 @@ where
     /// Read one window's control capabilities and apply the result: store them
     /// and re-present the cluster, or forget what was read when the window is
     /// no longer readable.
-    fn read_standin_control_capabilities(&mut self, window: WindowId) {
-        match self.desktop.control_capabilities(window) {
+    fn read_standin_control_capabilities(&mut self, window: LogicalWindowId) {
+        let Some(surface) = self.active_surface(window) else {
+            return;
+        };
+        match self.desktop.control_capabilities(surface) {
             Ok(Some(capabilities)) => {
                 self.controls.capabilities.insert(window, capabilities);
                 self.controls.stale_capabilities.remove(&window);
@@ -146,7 +148,7 @@ where
             Err(error) => {
                 if self.controls.reported_read_failures.insert(window) {
                     let mut fields = BTreeMap::new();
-                    fields.insert("window".into(), window.0.to_string());
+                    fields.insert("window".into(), surface.0.to_string());
                     fields.insert("reason".into(), error.to_string());
                     self.desktop_diagnostics.report(DiagnosticEvent::new(
                         spool_domain::DiagnosticLevel::Info,
@@ -168,7 +170,9 @@ where
         &mut self,
         change: WindowFactChange,
     ) {
-        let window = change.window_id();
+        let Some(window) = self.logical_for_surface(change.window_id()) else {
+            return;
+        };
         if matches!(change, WindowFactChange::Vanished(_)) {
             self.controls.capabilities.remove(&window);
             self.controls.stale_capabilities.remove(&window);
@@ -200,7 +204,7 @@ where
     #[cfg(test)]
     pub(in crate::engine_host) fn set_standin_control_grace_deadline(
         &mut self,
-        window: WindowId,
+        window: LogicalWindowId,
         deadline: Instant,
     ) {
         self.controls.pending.set_deadline(window, deadline);
@@ -211,7 +215,7 @@ where
     #[cfg(test)]
     pub(in crate::engine_host) fn set_standin_control_fallback_deadline(
         &mut self,
-        window: WindowId,
+        window: LogicalWindowId,
         at: Instant,
     ) {
         self.controls.pending.set_fallback_deadline(window, at);
@@ -230,8 +234,12 @@ where
         let due = self.controls.pending.due_fallbacks(now);
         for (window, action, fallback) in due {
             let control = action.control();
+            let Some(surface) = self.active_surface(window) else {
+                self.clear_control_grace(window);
+                continue;
+            };
             if fallback.write_accepted {
-                match self.desktop.control_state(window) {
+                match self.desktop.control_state(surface) {
                     Ok(Some(state)) if control_is_settled(action, state) => {
                         // The end state is already there even though its event
                         // did not reach the engine; nothing left to confirm.
@@ -257,8 +265,8 @@ where
                 }
             }
             let result = match action {
-                StandInControlAction::Minimize => self.writer.press_minimize_button(window),
-                StandInControlAction::Fullscreen => self.writer.press_fullscreen_button(window),
+                StandInControlAction::Minimize => self.writer.press_minimize_button(surface),
+                StandInControlAction::Fullscreen => self.writer.press_fullscreen_button(surface),
                 StandInControlAction::Close => unreachable!("close has no button fallback"),
             };
             match result {
@@ -308,16 +316,13 @@ where
     /// left the layout means the move into its FullscreenApp Space landed.
     pub(in crate::engine_host) fn confirm_fullscreen_grace_after_space_change(&mut self) {
         let layout = self.spaces.tiling_window_ids();
-        let confirmed = self
-            .controls
-            .pending
-            .fullscreen_windows_not_in(&surface_vec(&layout));
+        let confirmed = self.controls.pending.fullscreen_windows_not_in(&layout);
         for window in confirmed {
             self.clear_control_grace(window);
         }
     }
 
-    fn clear_control_grace(&mut self, window: WindowId) {
+    fn clear_control_grace(&mut self, window: LogicalWindowId) {
         if self.controls.pending.remove(window).is_some() {
             self.scheduler.mark_dirty(DirtyReason::ControlActionGrace);
         }

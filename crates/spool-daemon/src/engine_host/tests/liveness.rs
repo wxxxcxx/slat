@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::engine_host::reconcile::LIVENESS_POLL_INTERVAL;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// Everything below runs on the `TestDesktop` world unless it needs the
@@ -338,7 +338,7 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
         spool_domain::StandInContent::Snapshot(None),
     );
     assert!(
-        standins.presented_windows().contains(&WindowId(1)),
+        standins.presented_windows().contains(&LogicalWindowId(1)),
         "the fixture presents a cover for the dead window"
     );
     // The dead window is still in flight on a frame animation.
@@ -363,7 +363,7 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
             .contains(&LogicalWindowId(1))
     );
     assert!(
-        !standins.presented_windows().contains(&WindowId(1)),
+        !standins.presented_windows().contains(&LogicalWindowId(1)),
         "the cover of an evicted window is dismissed: {:?}",
         standins.presented_windows()
     );

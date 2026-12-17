@@ -1,7 +1,7 @@
 //! Slot Drag commits: swaps, outline surfaces and mid-animation retargets.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// The Slot Drag MouseUp commit (interaction.rs's swap + interactive layout)
@@ -415,7 +415,7 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     );
     assert_eq!(view.slot_profile(), &profile);
     assert_eq!(
-        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        view.focus_owner(host.focus_event()),
         FocusOwner::Tiling(LogicalWindowId(1))
     );
     assert_eq!(
@@ -564,7 +564,7 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
     let view = current_view(&host.spaces);
     let chain_before = view.window_chain().window_ids();
     let profile_before = view.slot_profile().clone();
-    let focus_before = view.focus_owner(host.focus_event().map(legacy_surface_to_logical));
+    let focus_before = view.focus_owner(host.focus_event());
     let frames_before = world.borrow().frames.clone();
     let writes_before = world.borrow().interactive_writes;
     let regular_writes_before = world.borrow().writes;
@@ -595,10 +595,7 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
     let view = current_view(&host.spaces);
     assert_eq!(view.window_chain().window_ids(), chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
-    assert_eq!(
-        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
-        focus_before
-    );
+    assert_eq!(view.focus_owner(host.focus_event()), focus_before);
     assert_eq!(world.borrow().frames, frames_before);
     assert_eq!(world.borrow().interactive_writes, writes_before);
     assert_eq!(world.borrow().writes, regular_writes_before);

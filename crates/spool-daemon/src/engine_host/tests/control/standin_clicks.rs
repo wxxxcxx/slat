@@ -6,7 +6,7 @@ use spool_domain::LogicalWindowId;
 #[test]
 fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
     let standins = TestStandIns {
-        stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
+        stand_in: Some((LogicalWindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
     };
     let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
     host.start();
@@ -217,11 +217,14 @@ fn a_resize_deferred_by_a_control_action_grace_is_written_once_the_grace_ends() 
     assert!(host.begin_standin_control_press(minimize_control_center()));
     assert!(host.finish_standin_control_press(minimize_control_center()));
     assert!(
-        host.controls_are_pending_for(WindowId(1)),
+        host.controls_are_pending_for(LogicalWindowId(1)),
         "the minimize action owns the window until a fact or the timeout ends it"
     );
 
-    host.set_standin_control_grace_deadline(WindowId(1), Instant::now() + Duration::from_secs(60));
+    host.set_standin_control_grace_deadline(
+        LogicalWindowId(1),
+        Instant::now() + Duration::from_secs(60),
+    );
     let frame = DomainRect::new(1919.0, 1079.0, 800.0, 400.0);
     let generation = runtime
         .borrow()
@@ -247,13 +250,13 @@ fn a_resize_deferred_by_a_control_action_grace_is_written_once_the_grace_ends() 
         "the grace period keeps the real window's frame untouched"
     );
 
-    host.set_standin_control_grace_deadline(WindowId(1), Instant::now());
+    host.set_standin_control_grace_deadline(LogicalWindowId(1), Instant::now());
     // Drain the same two boundary steps `on_tick` runs, without the unrelated
     // reconcile: this fixture's window is not a layout Snapshot Proxy, so a
     // full sync would dismiss the stand-in for reasons outside this ticket.
     host.expire_standin_control_actions();
     assert!(
-        !host.controls_are_pending_for(WindowId(1)),
+        !host.controls_are_pending_for(LogicalWindowId(1)),
         "the grace expires when no fact confirmed the action"
     );
     host.standins.drain_events();

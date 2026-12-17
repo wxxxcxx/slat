@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 /// Who asked for a Window Activation. Neither path may move the user's Space:
 /// directional commands treat an invisible target as "no window found", and a
@@ -125,7 +124,7 @@ where
         let toggle_floating_restore = if matches!(command, EngineCommand::ToggleFloating) {
             self.spaces.current_view().and_then(|view| {
                 if view
-                    .focus_owner(self.focus_event().map(legacy_surface_to_logical))
+                    .focus_owner(self.focus_event())
                     .floating_window_id()
                     .is_some()
                 {
@@ -174,9 +173,12 @@ where
                 if self.desktop_io_enabled {
                     let fallback = self.target_display().map(|display| display.visible_frame);
                     for (window_id, restore_rect) in toggle_parked_restore {
+                        let Some(surface) = self.active_surface(window_id) else {
+                            continue;
+                        };
                         if let Some(rect) = restore_rect.or(fallback) {
                             let _ = self.writer.write(
-                                legacy_logical_to_surface(window_id),
+                                surface,
                                 WriteIntent {
                                     frame: rect,
                                     kind: WriteKind::Place {
@@ -202,11 +204,12 @@ where
                 if layer == spool_domain::WindowClass::Floating
                     && self.desktop_io_enabled
                     && let Some((window_id, restore_rect)) = toggle_floating_restore
+                    && let Some(surface) = self.active_surface(window_id)
                     && let Some(rect) = restore_rect
                         .or_else(|| self.target_display().map(|display| display.visible_frame))
                 {
                     let _ = self.writer.write(
-                        legacy_logical_to_surface(window_id),
+                        surface,
                         WriteIntent {
                             frame: rect,
                             kind: WriteKind::Place {
@@ -236,13 +239,16 @@ where
                     (WindowClass::Tiled, Some(window_id)) => FocusOwner::Tiling(window_id),
                     _ => FocusOwner::None,
                 };
-                self.present_adopted_focus(toggled.map(legacy_logical_to_surface), owner);
+                self.present_adopted_focus(
+                    toggled.and_then(|window_id| self.active_surface(window_id)),
+                    owner,
+                );
                 // The e2e fake desktop reports the window this command just
                 // activated; desktop IO being off is exactly why nothing else
                 // would.
                 #[cfg(debug_assertions)]
                 if let Some(window_id) = toggled {
-                    self.note_e2e_live_focus(Some(legacy_logical_to_surface(window_id)));
+                    self.note_e2e_live_focus(self.active_surface(window_id));
                 }
                 // The layer really changed: `Some(layer)` is the toggle's own
                 // outcome, never a guess.
@@ -263,12 +269,17 @@ where
                         spool_domain::FocusCommand::Floating | spool_domain::FocusCommand::Tiling
                     );
                 if apply_focus {
-                    let surface_focus = focused_window.map(legacy_logical_to_surface);
-                    self.present_adopted_focus(surface_focus, owner);
+                    let surface_focus = focused_window;
+                    self.present_adopted_focus(
+                        surface_focus.and_then(|logical| self.active_surface(logical)),
+                        owner,
+                    );
                     // Same fixture rule as the seed: a focus command that moved
                     // the focus is the one that tells the fake desktop.
                     #[cfg(debug_assertions)]
-                    self.note_e2e_live_focus(surface_focus);
+                    self.note_e2e_live_focus(
+                        surface_focus.and_then(|logical| self.active_surface(logical)),
+                    );
                 }
             }
             EngineCommandResult::Swapped { outcome } => {
@@ -297,67 +308,6 @@ where
             EngineCommandResult::Paused { .. } => {}
         }
         result
-    }
-
-    /// The Focus Owner a command acts on: one live read of the system focus,
-    /// resolved against the current Space's layers.
-    ///
-    /// Returns `None` and reports one bounded diagnostic when the read fails,
-    /// names no window, or names a window this Space does not manage. There is
-    /// deliberately no fallback: acting on a remembered window after the user
-    /// switched Apps is the bug this whole ticket removes.
-    pub(in crate::engine_host) fn resolve_command_focus(
-        &mut self,
-        command: &EngineCommand,
-    ) -> Option<FocusOwner> {
-        let window_id = match self.live_focused_window_id() {
-            Ok(Some(window_id)) => window_id,
-            Ok(None) => return self.refuse_command_focus("the system reported no focused window"),
-            Err(error) => return self.refuse_command_focus(&error.to_string()),
-        };
-        let owner = self
-            .spaces
-            .current_view()
-            .map(|view| {
-                let logical = legacy_surface_to_logical(window_id);
-                if view.window_chain().contains(logical) {
-                    FocusOwner::Tiling(logical)
-                } else if view.floating_layer().contains(logical) {
-                    FocusOwner::Floating(logical)
-                } else {
-                    FocusOwner::None
-                }
-            })
-            .unwrap_or(FocusOwner::None);
-        if owner == FocusOwner::None {
-            // The toggle chord is how a user adopts a window a rule marked
-            // `ignore`; that window is unmanaged exactly until this command
-            // runs, so it is the one unmanaged focus a command may act on.
-            let adopts_ignored = matches!(command, EngineCommand::ToggleFloating)
-                && self
-                    .spaces
-                    .rule_class_override(legacy_surface_to_logical(window_id))
-                    == Some(spool_domain::WindowClass::Ignored);
-            if adopts_ignored {
-                self.focus_guard.note_command_focus_read();
-                return Some(FocusOwner::None);
-            }
-            return self.refuse_command_focus(
-                "the focused window is not managed in the current Known Space",
-            );
-        }
-        self.focus_guard.note_command_focus_read();
-        Some(owner)
-    }
-
-    fn refuse_command_focus(&mut self, reason: &str) -> Option<FocusOwner> {
-        if let Some(reason) = self
-            .focus_guard
-            .note_command_focus_refusal(reason.to_string())
-        {
-            self.report_error(COMMAND_FOCUS_REFUSED_MESSAGE, reason);
-        }
-        None
     }
 
     /// The no-op result a refused focus command reports. It names no window

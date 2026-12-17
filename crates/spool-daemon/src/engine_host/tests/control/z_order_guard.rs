@@ -1,7 +1,6 @@
 //! The z-order guard that decides whether a stand-in click may land.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// ADR-0038 accepted that a handle pixel covered by a normal window is
@@ -176,7 +175,7 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
     system_focused(&world, Some(WindowId(1)));
     host.note_focus_event(Some(WindowId(1)));
     assert_eq!(
-        current_view(&host.spaces).focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        current_view(&host.spaces).focus_owner(host.focus_event()),
         FocusOwner::Tiling(LogicalWindowId(1)),
         "the swap keeps focus following the dragged content"
     );

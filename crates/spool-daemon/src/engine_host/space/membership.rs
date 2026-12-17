@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical, surface_vec};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -27,11 +26,14 @@ where
         self.apply_window_rules(display);
         let current_windows =
             self.current_managed_live_windows(current_space, display, inventory)?;
-        let current_ids = current_windows
+        for window in &current_windows {
+            self.resolve_surface(window.id(), window.window.pid);
+        }
+        let current_logical = current_windows
             .iter()
-            .map(spool_domain::LiveWindow::id)
-            .map(legacy_surface_to_logical)
-            .collect::<BTreeSet<_>>();
+            .filter_map(|window| self.logical_for_surface(window.id()))
+            .collect::<Vec<_>>();
+        let current_ids = current_logical.iter().copied().collect::<BTreeSet<_>>();
         let all_open = self
             .desktop
             .windows(WindowFilterOptions::all(), None)
@@ -39,17 +41,21 @@ where
             .into_iter()
             .filter(crate::debug_seam::system_probe_allows_window)
             .collect::<Vec<_>>();
-        let all_open_ids = all_open
-            .iter()
-            .map(|window| legacy_surface_to_logical(window.id))
-            .collect::<BTreeSet<_>>();
+        let mut all_open_ids = BTreeSet::new();
+        for window in &all_open {
+            all_open_ids.insert(self.resolve_surface(window.id, window.pid));
+        }
         let all_open_live = self
             .desktop
             .live_windows(&all_open.iter().map(|window| window.id).collect::<Vec<_>>())
             .into_iter()
-            .map(|(window_id, read)| (legacy_surface_to_logical(window_id), read))
+            .filter_map(|(window_id, read)| {
+                self.logical_for_surface(window_id)
+                    .map(|logical| (logical, read))
+            })
             .collect::<HashMap<_, _>>();
 
+        let managed_before_all = self.spaces.managed_window_ids();
         let managed_before = self
             .spaces
             .current_space()
@@ -61,20 +67,17 @@ where
         // A window that is now current cannot linger in another Known Space,
         // in that Space's Window Chain or in its Floating Layer. Forget the
         // whole batch after snapshotting each Space's original slots.
-        self.forget_windows_from_other_spaces_and_dismiss(
-            &current_windows
-                .iter()
-                .map(spool_domain::LiveWindow::id)
-                .collect::<Vec<_>>(),
-            current_space,
-        );
-        let focus = self.spaces.focus_in_space(
-            current_space,
-            self.focus_event().map(legacy_surface_to_logical),
-        );
+        self.forget_windows_from_other_spaces_and_dismiss(&current_logical, current_space);
+        let focus = self
+            .spaces
+            .focus_in_space(current_space, self.focus_event());
+        let encoded = current_windows
+            .iter()
+            .filter_map(|live| self.encoded_live_window(live))
+            .collect::<Vec<_>>();
         let reconciled = self.facts.reconcile_live_windows(
             &mut self.spaces,
-            &current_windows,
+            &encoded,
             display.visible_frame,
             focus,
         );
@@ -104,16 +107,23 @@ where
             // its bounded retry fails. Without this, the pass that observes
             // the platform move would strip the window from its source Space
             // before the rule can commit the engine side (ADR-0013).
-            if self.rule_move_in_flight(legacy_logical_to_surface(window_id)) {
+            if self.rule_move_in_flight(window_id) {
                 continue;
             }
             readable_missing.push(window_id);
         }
+        let readable_surfaces = readable_missing
+            .iter()
+            .filter_map(|logical| self.active_surface(*logical))
+            .collect::<Vec<_>>();
         let mut missing_live = self
             .desktop
-            .live_windows(&surface_vec(&readable_missing))
+            .live_windows(&readable_surfaces)
             .into_iter()
-            .map(|(window_id, read)| (legacy_surface_to_logical(window_id), read))
+            .filter_map(|(window_id, read)| {
+                self.logical_for_surface(window_id)
+                    .map(|logical| (logical, read))
+            })
             .collect::<HashMap<_, _>>();
         // Item #131 Fix C: which of this Space's tiling members the pass is
         // about to remove. The chain shrinks here, so the survivors' slots
@@ -131,11 +141,13 @@ where
             let live = match missing_live.remove(&window_id) {
                 Some(Ok(live)) => live,
                 Some(Err(error)) => {
-                    self.report_window_error(
-                        "window fact unreadable",
-                        legacy_logical_to_surface(window_id),
-                        error.to_string(),
-                    );
+                    if let Some(surface) = self.active_surface(window_id) {
+                        self.report_window_error(
+                            "window fact unreadable",
+                            surface,
+                            error.to_string(),
+                        );
+                    }
                     continue;
                 }
                 None => continue,
@@ -148,10 +160,11 @@ where
                 removals.push(window_id);
                 continue;
             }
-            match self
-                .desktop
-                .spaces_of_window(legacy_logical_to_surface(window_id))
-            {
+            let Some(surface) = self.active_surface(window_id) else {
+                removals.push(window_id);
+                continue;
+            };
+            match self.desktop.spaces_of_window(surface) {
                 Ok(Some(spaces))
                     if spool_domain::visible_space_for_window(inventory, &spaces)
                         == Some(current_space) => {}
@@ -182,11 +195,13 @@ where
                     removals.push(window_id);
                 }
                 Err(error) => {
-                    self.report_window_error(
-                        "window Space membership unreadable",
-                        legacy_logical_to_surface(window_id),
-                        error.to_string(),
-                    );
+                    if let Some(surface) = self.active_surface(window_id) {
+                        self.report_window_error(
+                            "window Space membership unreadable",
+                            surface,
+                            error.to_string(),
+                        );
+                    }
                 }
             }
         }
@@ -230,10 +245,9 @@ where
                 let bounds = spool_domain::owner_display(inventory, target_space)
                     .map(|owner| owner.visible_frame)
                     .unwrap_or(display.visible_frame);
-                let target_focus = self.spaces.focus_owner_for_space(
-                    target_space,
-                    self.focus_event().map(legacy_surface_to_logical),
-                );
+                let target_focus = self
+                    .spaces
+                    .focus_owner_for_space(target_space, self.focus_event());
                 self.spaces
                     .insert_into_space(target_space, window_id, bounds, target_focus);
             }
@@ -251,7 +265,7 @@ where
                     removals.push(window_id);
                     continue;
                 }
-                if self.rule_move_in_flight(legacy_logical_to_surface(window_id)) {
+                if self.rule_move_in_flight(window_id) {
                     continue;
                 }
                 match all_open_live.get(&window_id) {
@@ -266,11 +280,13 @@ where
                         continue;
                     }
                     Some(Err(error)) => {
-                        self.report_window_error(
-                            "window fact unreadable",
-                            legacy_logical_to_surface(window_id),
-                            error.to_string(),
-                        );
+                        if let Some(surface) = self.active_surface(window_id) {
+                            self.report_window_error(
+                                "window fact unreadable",
+                                surface,
+                                error.to_string(),
+                            );
+                        }
                         continue;
                     }
                     Some(Ok(None)) => {
@@ -279,10 +295,11 @@ where
                     }
                     Some(Ok(Some(_))) | None => {}
                 }
-                match self
-                    .desktop
-                    .spaces_of_window(legacy_logical_to_surface(window_id))
-                {
+                let Some(surface) = self.active_surface(window_id) else {
+                    removals.push(window_id);
+                    continue;
+                };
+                match self.desktop.spaces_of_window(surface) {
                     Ok(Some(spaces)) => {
                         let visible_target =
                             spool_domain::visible_space_for_window(inventory, &spaces);
@@ -313,11 +330,13 @@ where
                         removals.push(window_id);
                     }
                     Err(error) => {
-                        self.report_window_error(
-                            "window Space membership unreadable",
-                            legacy_logical_to_surface(window_id),
-                            error.to_string(),
-                        );
+                        if let Some(surface) = self.active_surface(window_id) {
+                            self.report_window_error(
+                                "window Space membership unreadable",
+                                surface,
+                                error.to_string(),
+                            );
+                        }
                     }
                 }
             }
@@ -337,8 +356,10 @@ where
         let initialized = self.spaces.known_spaces();
         if !initialized.is_empty() {
             for window in &all_open {
-                let Some(Ok(Some(live))) = all_open_live.get(&legacy_surface_to_logical(window.id))
-                else {
+                let Some(logical) = self.logical_for_surface(window.id) else {
+                    continue;
+                };
+                let Some(Ok(Some(live))) = all_open_live.get(&logical) else {
                     continue;
                 };
                 if !live.is_layout_writable() {
@@ -347,11 +368,10 @@ where
                 // A rule-ignored window is deliberately unmanaged. This
                 // membership pass runs outside the current Space's reconcile
                 // and would otherwise re-insert it into the Chain.
-                if self
-                    .spaces
-                    .rule_class_override(legacy_surface_to_logical(window.id))
-                    == Some(WindowClass::Ignored)
-                {
+                let Some(logical) = self.logical_for_surface(window.id) else {
+                    continue;
+                };
+                if self.spaces.rule_class_override(logical) == Some(WindowClass::Ignored) {
                     continue;
                 }
                 if !live.is_standard_window() || !live.is_resizable {
@@ -365,36 +385,30 @@ where
                     initialized.contains(space)
                         && visible_target.is_none_or(|target| target == *space)
                 }) {
-                    if self.spaces.contains_window_in_space(
-                        target_space,
-                        legacy_surface_to_logical(window.id),
-                    ) {
+                    if self.spaces.contains_window_in_space(target_space, logical) {
                         continue;
                     }
-                    if self
-                        .spaces
-                        .is_floating_container(legacy_surface_to_logical(window.id))
-                    {
-                        self.spaces.insert_floating_into_space(
-                            target_space,
-                            legacy_surface_to_logical(window.id),
-                        );
+                    if self.spaces.is_floating_container(logical) {
+                        self.spaces
+                            .insert_floating_into_space(target_space, logical);
                         continue;
                     }
                     let bounds = spool_domain::owner_display(inventory, target_space)
                         .map(|owner| owner.visible_frame)
                         .unwrap_or(display.visible_frame);
-                    let target_focus = self.spaces.focus_owner_for_space(
-                        target_space,
-                        self.focus_event().map(legacy_surface_to_logical),
-                    );
-                    self.spaces.insert_into_space(
-                        target_space,
-                        legacy_surface_to_logical(window.id),
-                        bounds,
-                        target_focus,
-                    );
+                    let target_focus = self
+                        .spaces
+                        .focus_owner_for_space(target_space, self.focus_event());
+                    self.spaces
+                        .insert_into_space(target_space, logical, bounds, target_focus);
                 }
+            }
+        }
+
+        let managed_now = self.spaces.managed_window_ids();
+        for logical in managed_before_all {
+            if !managed_now.contains(&logical) && !all_open_ids.contains(&logical) {
+                self.forget_closed_identity(logical);
             }
         }
 
@@ -405,7 +419,11 @@ where
         // and against the engine roster as well as the inventory.
         self.retain_rule_ledgers(&all_open_ids);
         let managed_ids = self.spaces.managed_window_ids();
-        self.observe_managed_applications(&surface_vec(&managed_ids));
+        let managed_surfaces = managed_ids
+            .iter()
+            .filter_map(|logical| self.active_surface(*logical))
+            .collect::<Vec<_>>();
+        self.observe_managed_applications(&managed_surfaces);
         Ok(layout_deferred)
     }
 }

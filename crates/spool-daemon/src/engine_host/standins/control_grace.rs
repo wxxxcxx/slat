@@ -5,7 +5,7 @@
 //! shared handle cloned into the stand-in host and the writers. There is no
 //! pushed copy and no sync step.
 
-use spool_domain::{StandInControlAction, WindowId};
+use spool_domain::{LogicalWindowId, StandInControlAction};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -44,7 +44,7 @@ pub(in crate::engine_host) struct PendingControlAction {
 /// diverge between them.
 #[derive(Clone)]
 pub(crate) struct ControlGrace {
-    pending: Rc<RefCell<BTreeMap<WindowId, PendingControlAction>>>,
+    pending: Rc<RefCell<BTreeMap<LogicalWindowId, PendingControlAction>>>,
 }
 
 impl ControlGrace {
@@ -57,7 +57,7 @@ impl ControlGrace {
     /// Whether the window is under a Control Action Grace period. The
     /// presentation side (the stand-in host and [`ControlGraceWriter`]) only
     /// ever asks this; it cannot mutate the fact.
-    pub(crate) fn contains(&self, window: WindowId) -> bool {
+    pub(crate) fn contains(&self, window: LogicalWindowId) -> bool {
         self.pending.borrow().contains_key(&window)
     }
 
@@ -68,15 +68,25 @@ impl ControlGrace {
 
     /// Admit a window into its grace period. Owner operation: only the
     /// stand-in controls modules use this.
-    pub(in crate::engine_host) fn insert(&self, window: WindowId, action: PendingControlAction) {
+    pub(in crate::engine_host) fn insert(
+        &self,
+        window: LogicalWindowId,
+        action: PendingControlAction,
+    ) {
         self.pending.borrow_mut().insert(window, action);
     }
 
-    pub(in crate::engine_host) fn remove(&self, window: WindowId) -> Option<PendingControlAction> {
+    pub(in crate::engine_host) fn remove(
+        &self,
+        window: LogicalWindowId,
+    ) -> Option<PendingControlAction> {
         self.pending.borrow_mut().remove(&window)
     }
 
-    pub(in crate::engine_host) fn get(&self, window: WindowId) -> Option<PendingControlAction> {
+    pub(in crate::engine_host) fn get(
+        &self,
+        window: LogicalWindowId,
+    ) -> Option<PendingControlAction> {
         self.pending.borrow().get(&window).copied()
     }
 
@@ -85,7 +95,11 @@ impl ControlGrace {
     }
 
     /// Set (or replace) the button fallback of a pending action.
-    pub(in crate::engine_host) fn set_fallback(&self, window: WindowId, fallback: ControlFallback) {
+    pub(in crate::engine_host) fn set_fallback(
+        &self,
+        window: LogicalWindowId,
+        fallback: ControlFallback,
+    ) {
         if let Some(pending) = self.pending.borrow_mut().get_mut(&window) {
             pending.fallback = Some(fallback);
         }
@@ -93,7 +107,7 @@ impl ControlGrace {
 
     /// Record that a pending action's button fallback has run, so it runs at
     /// most once.
-    pub(in crate::engine_host) fn mark_fallback_attempted(&self, window: WindowId) {
+    pub(in crate::engine_host) fn mark_fallback_attempted(&self, window: LogicalWindowId) {
         if let Some(fallback) = self
             .pending
             .borrow_mut()
@@ -109,7 +123,7 @@ impl ControlGrace {
     pub(in crate::engine_host) fn due_fallbacks(
         &self,
         now: Instant,
-    ) -> Vec<(WindowId, StandInControlAction, ControlFallback)> {
+    ) -> Vec<(LogicalWindowId, StandInControlAction, ControlFallback)> {
         self.pending
             .borrow()
             .iter()
@@ -128,8 +142,8 @@ impl ControlGrace {
     /// the given layout — the second fullscreen confirmation set.
     pub(in crate::engine_host) fn fullscreen_windows_not_in(
         &self,
-        layout: &[WindowId],
-    ) -> Vec<WindowId> {
+        layout: &[LogicalWindowId],
+    ) -> Vec<LogicalWindowId> {
         self.pending
             .borrow()
             .iter()
@@ -142,7 +156,7 @@ impl ControlGrace {
 
     /// Forget every window that is no longer presented, so a departed window
     /// does not hold a grace period forever.
-    pub(in crate::engine_host) fn retain_presented(&self, presented: &BTreeSet<WindowId>) {
+    pub(in crate::engine_host) fn retain_presented(&self, presented: &BTreeSet<LogicalWindowId>) {
         self.pending
             .borrow_mut()
             .retain(|window, _| presented.contains(window));
@@ -152,7 +166,7 @@ impl ControlGrace {
     pub(in crate::engine_host) fn expired(
         &self,
         now: Instant,
-    ) -> Vec<(WindowId, StandInControlAction)> {
+    ) -> Vec<(LogicalWindowId, StandInControlAction)> {
         self.pending
             .borrow()
             .iter()
@@ -164,7 +178,7 @@ impl ControlGrace {
     /// Pin the action deadline so an engine test can reach the confirmation
     /// without waiting the production delay.
     #[cfg(test)]
-    pub(in crate::engine_host) fn set_deadline(&self, window: WindowId, deadline: Instant) {
+    pub(in crate::engine_host) fn set_deadline(&self, window: LogicalWindowId, deadline: Instant) {
         if let Some(pending) = self.pending.borrow_mut().get_mut(&window) {
             pending.deadline = deadline;
         }
@@ -173,7 +187,11 @@ impl ControlGrace {
     /// Pin the fallback deadline so an engine test can reach the engine-side
     /// confirmation without waiting the production delay.
     #[cfg(test)]
-    pub(in crate::engine_host) fn set_fallback_deadline(&self, window: WindowId, at: Instant) {
+    pub(in crate::engine_host) fn set_fallback_deadline(
+        &self,
+        window: LogicalWindowId,
+        at: Instant,
+    ) {
         if let Some(fallback) = self
             .pending
             .borrow_mut()
@@ -187,7 +205,7 @@ impl ControlGrace {
     /// Stand-in host tests seed the fact directly: they construct the
     /// presentation side without the engine around it.
     #[cfg(test)]
-    pub(crate) fn test_seed(&self, window: WindowId) {
+    pub(crate) fn test_seed(&self, window: LogicalWindowId) {
         self.insert(
             window,
             PendingControlAction {

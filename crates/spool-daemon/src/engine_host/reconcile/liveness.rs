@@ -16,7 +16,6 @@
 //! without evicting anything and the AX inventory stays the only judge.
 
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical, surface_vec};
 use std::time::{Duration, Instant};
 
 /// How often the WindowServer is asked whether every managed window still
@@ -57,7 +56,11 @@ where
         }
         // A failed batch read says nothing about which windows exist. Keep the
         // accessibility inventory as the only judge until the next interval.
-        let Ok(alive_windows) = self.desktop.window_server_windows(&surface_vec(&managed)) else {
+        let managed_surfaces = managed
+            .iter()
+            .filter_map(|logical| self.active_surface(*logical))
+            .collect::<Vec<_>>();
+        let Ok(alive_windows) = self.desktop.window_server_windows(&managed_surfaces) else {
             return;
         };
         let alive = alive_windows
@@ -66,13 +69,16 @@ where
             .collect::<BTreeSet<WindowId>>();
         let dead = managed
             .into_iter()
-            .filter(|window_id| !alive.contains(&legacy_logical_to_surface(*window_id)))
+            .filter(|logical| {
+                self.active_surface(*logical)
+                    .is_none_or(|surface| !alive.contains(&surface))
+            })
             .collect::<Vec<_>>();
         if dead.is_empty() {
             return;
         }
         for window_id in &dead {
-            self.evict_dead_window(legacy_logical_to_surface(*window_id));
+            self.evict_dead_window(*window_id);
         }
         // Covers and frame timelines for a window the tree no longer holds
         // must go in the same tick: nothing else will visit them (ticket 06).
@@ -88,13 +94,9 @@ where
     /// the window is touched here: the covers, frame timelines and animations
     /// fall to [`Self::retain_managed_standins`] once the whole batch is
     /// evicted.
-    fn evict_dead_window(&mut self, window_id: WindowId) {
-        if let Some(space) = self
-            .spaces
-            .window_space(legacy_surface_to_logical(window_id))
-        {
-            self.spaces
-                .remove_from_space(space, legacy_surface_to_logical(window_id));
+    fn evict_dead_window(&mut self, logical: LogicalWindowId) {
+        if let Some(space) = self.spaces.window_space(logical) {
+            self.spaces.remove_from_space(space, logical);
         }
     }
 }

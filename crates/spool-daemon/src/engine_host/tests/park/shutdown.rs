@@ -1,7 +1,6 @@
 //! Shutdown restore and the grace period before a window counts as vanished.
 
 use super::super::*;
-use crate::identity_bridge::surface_vec;
 use spool_domain::LogicalWindowId;
 
 #[test]
@@ -63,12 +62,12 @@ fn the_vanished_fact_clears_the_grace_period() {
     host.update_standin_control_hover(close_control_center());
     assert!(host.begin_standin_control_press(close_control_center()));
     assert!(host.finish_standin_control_press(close_control_center()));
-    assert!(host.controls_are_pending_for(WindowId(1)));
+    assert!(host.controls_are_pending_for(LogicalWindowId(1)));
 
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
 
     assert!(
-        !host.controls_are_pending_for(WindowId(1)),
+        !host.controls_are_pending_for(LogicalWindowId(1)),
         "the confirming fact ends the grace period without waiting for the timeout"
     );
 }
@@ -88,10 +87,11 @@ fn shutdown_restore_dispatches_to_the_installed_runner() {
     let parked = host.spaces.parked_window_ids();
     assert_eq!(parked, vec![LogicalWindowId(1)]);
 
-    type RestoreCalls = std::sync::Arc<std::sync::Mutex<Vec<(Vec<WindowId>, Vec<WindowId>)>>>;
+    type RestoreCalls =
+        std::sync::Arc<std::sync::Mutex<Vec<(Vec<LogicalWindowId>, Vec<LogicalWindowId>)>>>;
     struct RecordingRunner(RestoreCalls);
     impl GracefulRestoreRunner for RecordingRunner {
-        fn restore(&self, managed: &[WindowId], parked: &[WindowId]) -> usize {
+        fn restore(&self, managed: &[LogicalWindowId], parked: &[LogicalWindowId]) -> usize {
             self.0
                 .lock()
                 .unwrap()
@@ -112,7 +112,7 @@ fn shutdown_restore_dispatches_to_the_installed_runner() {
     );
     assert_eq!(
         calls.lock().unwrap().as_slice(),
-        &[(surface_vec(&managed), surface_vec(&parked))],
+        &[(managed, parked)],
         "the runner receives the engine's managed and parked projections"
     );
 }

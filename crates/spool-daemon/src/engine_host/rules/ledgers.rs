@@ -1,6 +1,4 @@
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
-
 use spool_domain::{LogicalWindowId, RuleDecisionLedger};
 
 /// One bounded move-retry episode (Q9). Copied out of the ledger for reads;
@@ -61,7 +59,7 @@ pub(in crate::engine_host) struct RuleLedgers {
     /// window that later becomes ignored still counts (Q15). Deliberately
     /// never retained: a pid's first observation survives the window that
     /// made it.
-    first_window_by_pid: BTreeMap<ProcessId, WindowId>,
+    first_window_by_pid: BTreeMap<ProcessId, LogicalWindowId>,
     /// Whether windows that existed when the daemon started have been marked
     /// as not adopted. With `adoptExisting = false` they never enter the rule
     /// pipeline; the baseline supplies their terminal decisions.
@@ -71,17 +69,17 @@ pub(in crate::engine_host) struct RuleLedgers {
     /// This is not a Decision: `dump`/`explain` use it to label a rule
     /// verdict as `startup` or `new`. The startup adoption boundary itself
     /// lives in the `NotAdopted` decisions and [`Self::startup_adoptable`].
-    startup_windows: BTreeSet<WindowId>,
+    startup_windows: BTreeSet<LogicalWindowId>,
     /// Startup windows whose live Space membership proved a currently visible
     /// Space during the baseline. A startup window missing from this set had
     /// an unreadable membership then; it may only be adopted after a later
     /// readable pass proves the same visibility.
-    startup_adoptable: BTreeSet<WindowId>,
+    startup_adoptable: BTreeSet<LogicalWindowId>,
     /// One move episode per window: the Space the engine held it in when the
     /// platform move was dispatched, how many readback ticks it has waited,
     /// and whether the platform write already happened. Bounded retry turns a
     /// membership that never confirms into a terminal `Failed` (Q9).
-    move_attempts: BTreeMap<WindowId, RuleMoveAttempt>,
+    move_attempts: BTreeMap<LogicalWindowId, RuleMoveAttempt>,
 }
 
 impl RuleLedgers {
@@ -113,18 +111,18 @@ impl RuleLedgers {
     }
 
     /// Record a window as present when the daemon started.
-    pub(in crate::engine_host) fn arm_startup_window(&mut self, window_id: WindowId) {
+    pub(in crate::engine_host) fn arm_startup_window(&mut self, window_id: LogicalWindowId) {
         self.startup_windows.insert(window_id);
     }
 
     /// Whether the window existed when the daemon started (Rule Source).
-    pub(in crate::engine_host) fn is_startup_window(&self, window_id: WindowId) -> bool {
+    pub(in crate::engine_host) fn is_startup_window(&self, window_id: LogicalWindowId) -> bool {
         self.startup_windows.contains(&window_id)
     }
 
     /// Record that a readable pass proved the startup window sits on a
     /// currently visible Space, clearing it for rule evaluation.
-    pub(in crate::engine_host) fn mark_startup_adoptable(&mut self, window_id: WindowId) {
+    pub(in crate::engine_host) fn mark_startup_adoptable(&mut self, window_id: LogicalWindowId) {
         self.startup_adoptable.insert(window_id);
     }
 
@@ -133,7 +131,7 @@ impl RuleLedgers {
     pub(in crate::engine_host) fn startup_gate(
         &self,
         adopt_existing: bool,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
     ) -> StartupGate {
         if !adopt_existing
             || !self.startup_windows.contains(&window_id)
@@ -149,7 +147,7 @@ impl RuleLedgers {
     pub(in crate::engine_host) fn note_first_window(
         &mut self,
         pid: ProcessId,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
     ) -> bool {
         let first = *self.first_window_by_pid.entry(pid).or_insert(window_id);
         first == window_id
@@ -157,7 +155,10 @@ impl RuleLedgers {
 
     /// The pid's first observed window, if any. Explain reads this without
     /// recording: an unobserved pid is "unknown", not a guess.
-    pub(in crate::engine_host) fn first_window_for(&self, pid: ProcessId) -> Option<WindowId> {
+    pub(in crate::engine_host) fn first_window_for(
+        &self,
+        pid: ProcessId,
+    ) -> Option<LogicalWindowId> {
         self.first_window_by_pid.get(&pid).copied()
     }
 
@@ -165,7 +166,7 @@ impl RuleLedgers {
     /// absent. Mutations land through the returned handle.
     pub(in crate::engine_host) fn open_move_attempt(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
     ) -> &mut RuleMoveAttempt {
         self.move_attempts.entry(window_id).or_default()
     }
@@ -173,7 +174,7 @@ impl RuleLedgers {
     /// The window's move episode, if one is open.
     pub(in crate::engine_host) fn move_attempt(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
     ) -> Option<RuleMoveAttempt> {
         self.move_attempts.get(&window_id).copied()
     }
@@ -181,7 +182,7 @@ impl RuleLedgers {
     /// Mutate the open move episode without creating one.
     pub(in crate::engine_host) fn move_attempt_mut(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
     ) -> Option<&mut RuleMoveAttempt> {
         self.move_attempts.get_mut(&window_id)
     }
@@ -189,7 +190,7 @@ impl RuleLedgers {
     /// Record a freshly dispatched move episode.
     pub(in crate::engine_host) fn set_move_attempt(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         attempt: RuleMoveAttempt,
     ) {
         self.move_attempts.insert(window_id, attempt);
@@ -198,7 +199,7 @@ impl RuleLedgers {
     /// Close the window's move episode, returning it if one was open.
     pub(in crate::engine_host) fn take_move_attempt(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
     ) -> Option<RuleMoveAttempt> {
         self.move_attempts.remove(&window_id)
     }
@@ -206,7 +207,7 @@ impl RuleLedgers {
     /// Whether a dispatched rule move is waiting for membership readback. The
     /// membership reconciler must leave such a window in its source Space
     /// until the rule commits or its bounded retry fails.
-    pub(in crate::engine_host) fn move_in_flight(&self, window_id: WindowId) -> bool {
+    pub(in crate::engine_host) fn move_in_flight(&self, window_id: LogicalWindowId) -> bool {
         self.move_attempts
             .get(&window_id)
             .is_some_and(|attempt| attempt.dispatched)
@@ -220,10 +221,10 @@ impl RuleLedgers {
     pub(in crate::engine_host) fn retain_open(&mut self, open: &BTreeSet<LogicalWindowId>) {
         self.decisions.retain_open(open);
         self.startup_windows
-            .retain(|window_id| open.contains(&legacy_surface_to_logical(*window_id)));
+            .retain(|window_id| open.contains(window_id));
         self.startup_adoptable
-            .retain(|window_id| open.contains(&legacy_surface_to_logical(*window_id)));
+            .retain(|window_id| open.contains(window_id));
         self.move_attempts
-            .retain(|window_id, _| open.contains(&legacy_surface_to_logical(*window_id)));
+            .retain(|window_id, _| open.contains(window_id));
     }
 }

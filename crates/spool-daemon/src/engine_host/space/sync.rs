@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 
 /// One visible-Space sync. `visible` is `None` when the Space inventory itself
 /// could not be read.
@@ -462,20 +461,22 @@ where
                 return false;
             }
         };
-        self.forget_windows_from_other_spaces_and_dismiss(
-            &live_windows
-                .iter()
-                .map(spool_domain::LiveWindow::id)
-                .collect::<Vec<_>>(),
-            active_space,
-        );
-        let focus = self.spaces.focus_in_space(
-            active_space,
-            self.focus_event().map(legacy_surface_to_logical),
-        );
+        for window in &live_windows {
+            self.resolve_surface(window.id(), window.window.pid);
+        }
+        let logical = live_windows
+            .iter()
+            .filter_map(|window| self.logical_for_surface(window.id()))
+            .collect::<Vec<_>>();
+        self.forget_windows_from_other_spaces_and_dismiss(&logical, active_space);
+        let focus = self.spaces.focus_in_space(active_space, self.focus_event());
+        let encoded = live_windows
+            .iter()
+            .filter_map(|live| self.encoded_live_window(live))
+            .collect::<Vec<_>>();
         let reconciled = self.facts.reconcile_live_windows(
             &mut self.spaces,
-            &live_windows,
+            &encoded,
             display.visible_frame,
             focus,
         );

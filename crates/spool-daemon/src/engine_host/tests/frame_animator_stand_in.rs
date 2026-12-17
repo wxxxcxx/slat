@@ -69,9 +69,9 @@ fn a_real_window_and_a_stand_in_write_on_the_same_tick() {
         &BTreeSet::new(),
         now,
     );
-    host.start_stand_in_frame_animation(WindowId(2), stand_from, stand_to, now);
+    host.start_stand_in_frame_animation(LogicalWindowId(2), stand_from, stand_to, now);
     let stand_in_timeline = host
-        .stand_in_frame_animation(WindowId(2))
+        .stand_in_frame_animation(LogicalWindowId(2))
         .expect("the stand-in timeline is on the shared animator");
     let real_timeline = host
         .frame_animation(WindowId(1))
@@ -129,7 +129,7 @@ fn the_seam_ends_on_the_same_frame_in_the_same_tick() {
         &BTreeSet::new(),
         now,
     );
-    host.start_stand_in_frame_animation(WindowId(2), stand_from, stand_to, now);
+    host.start_stand_in_frame_animation(LogicalWindowId(2), stand_from, stand_to, now);
 
     // One pair per tick: how many stand-in frames and how many real write
     // operations this tick spent. The seam's claim is that both sides move on
@@ -153,7 +153,7 @@ fn the_seam_ends_on_the_same_frame_in_the_same_tick() {
             "tick {step}: the same frames, the same count"
         );
         if host.frame_animation(WindowId(1)).is_none()
-            && host.stand_in_frame_animation(WindowId(2)).is_none()
+            && host.stand_in_frame_animation(LogicalWindowId(2)).is_none()
         {
             break;
         }
@@ -167,7 +167,7 @@ fn the_seam_ends_on_the_same_frame_in_the_same_tick() {
     );
     assert!(
         host.frame_animation(WindowId(1)).is_none()
-            && host.stand_in_frame_animation(WindowId(2)).is_none(),
+            && host.stand_in_frame_animation(LogicalWindowId(2)).is_none(),
         "both timelines end together"
     );
     let frames = standins.stand_in_frames.borrow().clone();
@@ -201,7 +201,7 @@ fn a_gesture_stops_both_sides_without_moving_either() {
         &BTreeSet::new(),
         now,
     );
-    host.start_stand_in_frame_animation(WindowId(2), stand_from, stand_to, now);
+    host.start_stand_in_frame_animation(LogicalWindowId(2), stand_from, stand_to, now);
     for step in 1..=3 {
         host.advance_frame_animations(now + Duration::from_millis(step * 20));
     }
@@ -220,7 +220,7 @@ fn a_gesture_stops_both_sides_without_moving_either() {
     host.settle_frame_animations_for_gesture("a gesture owns the frames");
     assert!(
         host.frame_animation(WindowId(1)).is_none()
-            && host.stand_in_frame_animation(WindowId(2)).is_none(),
+            && host.stand_in_frame_animation(LogicalWindowId(2)).is_none(),
         "the gesture stop drops both sides of the seam"
     );
     let writes_after = world.borrow().write_axes.len();
@@ -252,7 +252,7 @@ fn each_write_path_holds_its_own_frame_budget() {
     let (mut host, world, standins) = timeline_host();
     let now = Instant::now();
     let (stand_from, stand_to) = move_segment(100.0);
-    host.start_stand_in_frame_animation(WindowId(1), stand_from, stand_to, now);
+    host.start_stand_in_frame_animation(LogicalWindowId(1), stand_from, stand_to, now);
     let mut real_windows = BTreeSet::new();
     for index in 0..2 {
         let window_id = WindowId(index + 2);
@@ -336,7 +336,7 @@ fn animation_off_starts_no_stand_in_timeline() {
         "with the frame animation off the write is instant, not a flight"
     );
     assert!(
-        host.stand_in_frame_animation(WindowId(1)).is_none(),
+        host.stand_in_frame_animation(LogicalWindowId(1)).is_none(),
         "no stand-in timeline exists"
     );
     host.advance_frame_animations(Instant::now() + Duration::from_millis(500));

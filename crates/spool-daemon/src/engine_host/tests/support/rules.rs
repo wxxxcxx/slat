@@ -2,7 +2,7 @@
 //! application-state readers.
 
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 
 // ---- Window rules -------------------------------------------------------
 

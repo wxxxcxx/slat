@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
     pub(in crate::engine_host) slot: Option<usize>,
@@ -19,13 +18,14 @@ pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
 fn container_json(
     node: &spool_domain::ContainerNode,
     focus_owner: FocusOwner,
+    resolve_surface: &impl Fn(LogicalWindowId) -> Option<u32>,
 ) -> serde_json::Value {
     let container_id = ContainerId::tiling(node.id()).to_string();
     match node {
         spool_domain::ContainerNode::Leaf { window_id, .. } => serde_json::json!({
             "containerId": container_id,
             "kind": "leaf",
-            "windowId": window_id.0.to_string(),
+            "windowId": resolve_surface(*window_id).map(|id| id.to_string()),
             "focused": focus_owner == FocusOwner::Tiling(*window_id),
         }),
         spool_domain::ContainerNode::Split {
@@ -43,7 +43,7 @@ fn container_json(
             "ratios": ratios,
             "focused": false,
             "children": children.iter().map(|child| {
-                container_json(child, focus_owner)
+                container_json(child, focus_owner, resolve_surface)
             }).collect::<Vec<_>>(),
         }),
     }
@@ -94,20 +94,21 @@ where
                 let owner = spool_domain::owner_display(&displays, space);
                 let tree = self.spaces.tree_for_space(space);
                 let floating = self.spaces.floating_layer_for_space(space);
-                let focus_owner = self
-                    .spaces
-                    .focus_in_space(space, self.focus_event().map(legacy_surface_to_logical));
+                let focus_owner = self.spaces.focus_in_space(space, self.focus_event());
+                let resolve_surface = |logical: LogicalWindowId| {
+                    self.active_surface(logical).map(|surface| surface.0)
+                };
                 serde_json::json!({
                     "spaceId": space.0.to_string(),
                     "displayId": owner.map(|display| display.id.0.clone()).unwrap_or_default(),
                     "current": self.spaces.current_space() == Some(space),
                     "tree": tree.as_ref().and_then(|tree| tree.root()).map(|root| {
-                        container_json(root, focus_owner)
+                        container_json(root, focus_owner, &resolve_surface)
                     }),
                     "floating": floating.map(|layer| layer.order().iter().map(|window_id| {
                         serde_json::json!({
                             "containerId": ContainerId::floating(*window_id).to_string(),
-                            "windowId": window_id.0.to_string(),
+                            "windowId": resolve_surface(*window_id).map(|id| id.to_string()),
                             "focused": focus_owner == FocusOwner::Floating(*window_id),
                         })
                     }).collect::<Vec<_>>()).unwrap_or_default(),
@@ -288,9 +289,7 @@ where
             ),
             None => (None, None, false),
         };
-        let focus_owner = self
-            .spaces
-            .focus_in_space(space, self.focus_event().map(legacy_surface_to_logical));
+        let focus_owner = self.spaces.focus_in_space(space, self.focus_event());
         let view = self.spaces.view(space);
         let mut windows = Vec::new();
 
@@ -302,40 +301,44 @@ where
             let layouts = owner.map(|(display, _)| tree.compute_layout(display.visible_frame));
             let chain = view.window_chain();
             for (slot, entry) in chain.entries().iter().enumerate() {
+                let Some(surface) = self.active_surface(entry.window_id) else {
+                    continue;
+                };
                 let node_id = tree
                     .root()
                     .and_then(|root| root.find_leaf(entry.window_id))
                     .map(|(node_id, _)| node_id);
-                windows.push(
-                    self.dump_window(
-                        space,
-                        legacy_logical_to_surface(entry.window_id),
-                        DumpWindowPlacement {
-                            slot: Some(slot),
-                            layer: spool_ipc::DumpLayer::Tiling,
-                            layout: node_id.and_then(|node_id| {
-                                layouts
-                                    .as_ref()
-                                    .and_then(|layouts| layouts.get(&node_id).copied())
-                            }),
-                            real_bounds: window_bounds
-                                .get(&legacy_logical_to_surface(entry.window_id))
-                                .copied(),
-                            memory: view.layout_memory(),
-                            focus_owner: &focus_owner,
-                            display_id: display_id.as_deref(),
-                            owner_rule,
-                        },
-                        visible_spaces,
-                        unreadable_membership,
-                    ),
-                );
+                windows.push(self.dump_window(
+                    space,
+                    entry.window_id,
+                    surface,
+                    DumpWindowPlacement {
+                        slot: Some(slot),
+                        layer: spool_ipc::DumpLayer::Tiling,
+                        layout: node_id.and_then(|node_id| {
+                            layouts
+                                .as_ref()
+                                .and_then(|layouts| layouts.get(&node_id).copied())
+                        }),
+                        real_bounds: window_bounds.get(&surface).copied(),
+                        memory: view.layout_memory(),
+                        focus_owner: &focus_owner,
+                        display_id: display_id.as_deref(),
+                        owner_rule,
+                    },
+                    visible_spaces,
+                    unreadable_membership,
+                ));
             }
             for window_id in view.floating_layer().order() {
+                let Some(surface) = self.active_surface(*window_id) else {
+                    continue;
+                };
                 windows.push(
                     self.dump_window(
                         space,
-                        legacy_logical_to_surface(*window_id),
+                        *window_id,
+                        surface,
                         DumpWindowPlacement {
                             slot: None,
                             layer: spool_ipc::DumpLayer::Floating,
@@ -351,9 +354,7 @@ where
                                     } => proxy_rect,
                                 },
                             ),
-                            real_bounds: window_bounds
-                                .get(&legacy_logical_to_surface(*window_id))
-                                .copied(),
+                            real_bounds: window_bounds.get(&surface).copied(),
                             memory: view.layout_memory(),
                             focus_owner: &focus_owner,
                             display_id: display_id.as_deref(),
@@ -384,7 +385,10 @@ where
     ///
     /// `None` when window rules are off (disabled or no rules configured):
     /// there is no verdict whose origin could be labelled.
-    pub(in crate::engine_host) fn rule_source_label(&self, window_id: WindowId) -> Option<String> {
+    pub(in crate::engine_host) fn rule_source_label(
+        &self,
+        window_id: LogicalWindowId,
+    ) -> Option<String> {
         if !self.rule_set.enabled || self.rule_set.rules.is_empty() {
             return None;
         }

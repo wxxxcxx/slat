@@ -35,7 +35,7 @@ pub(in crate::engine_host) struct FocusGuard {
     /// "no window owns system focus" event. `SystemEvent::FocusChanged` is its
     /// only writer: commands never store focus and every command re-reads the
     /// system instead.
-    last_focus_event: Option<Option<WindowId>>,
+    last_focus_event: Option<Option<LogicalWindowId>>,
     /// The display the Focus Owner lives on.
     pub(in crate::engine_host) focus_display_id: Option<DisplayId>,
     /// The last `(focused_space, current_space)` pair whose AX focus was
@@ -44,7 +44,8 @@ pub(in crate::engine_host) struct FocusGuard {
     /// Pointer clicks the Space guard refused because the stand-in under the
     /// pointer belongs to another Space, folded into one episode per window
     /// and pointer Space.
-    pub(in crate::engine_host) pointer_space_refusals: BTreeMap<WindowId, PointerSpaceRefusal>,
+    pub(in crate::engine_host) pointer_space_refusals:
+        BTreeMap<LogicalWindowId, PointerSpaceRefusal>,
     /// How many extra reconciles the current unreadable-focus episode has
     /// scheduled. Reset by a readable fact.
     pub(in crate::engine_host) focus_read_retries: u8,
@@ -64,14 +65,14 @@ impl FocusGuard {
     /// something this engine decided.
     pub(in crate::engine_host) fn note_focus_event(
         &mut self,
-        focused: Option<WindowId>,
-    ) -> Option<Option<WindowId>> {
+        focused: Option<LogicalWindowId>,
+    ) -> Option<Option<LogicalWindowId>> {
         self.last_focus_event.replace(focused)
     }
 
     /// The last focus event as a window id. A reported "no focused window"
     /// event resolves to `None` like the absence of any event.
-    pub(in crate::engine_host) fn focus_event(&self) -> Option<WindowId> {
+    pub(in crate::engine_host) fn focus_event(&self) -> Option<LogicalWindowId> {
         self.last_focus_event.flatten()
     }
 
@@ -151,10 +152,10 @@ impl FocusGuard {
     /// next refused in a different Space).
     pub(in crate::engine_host) fn note_pointer_space_refusal(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         space: SpaceId,
         reason: String,
-    ) -> Option<(WindowId, PointerSpaceRefusal)> {
+    ) -> Option<(LogicalWindowId, PointerSpaceRefusal)> {
         let same_episode = self
             .pointer_space_refusals
             .get(&window_id)
@@ -182,7 +183,7 @@ impl FocusGuard {
     /// Called when the user's Space changes and when the host stops.
     pub(in crate::engine_host) fn drain_pointer_space_refusals(
         &mut self,
-    ) -> Vec<(WindowId, PointerSpaceRefusal)> {
+    ) -> Vec<(LogicalWindowId, PointerSpaceRefusal)> {
         std::mem::take(&mut self.pointer_space_refusals)
             .into_iter()
             .collect()

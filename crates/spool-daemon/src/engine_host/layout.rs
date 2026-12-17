@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::surface_set;
 use spool_domain::LayoutMemory;
 use spool_domain::LogicalWindowId;
 
@@ -110,10 +109,11 @@ where
         // Frame Animation (ADR-0046 §1): the innermost leg swallows an
         // `Animated` placement so the pass only decides the target; the
         // engine loop writes the frames from the report this pass returns.
-        let frame_writer = writers::FrameAnimatingWriter::new(&self.writer);
+        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+        let frame_writer = writers::FrameAnimatingWriter::new(&registry_writer);
         let interactive = InteractiveWindowWriter(&frame_writer);
         let grace = standins::ControlGraceWriter::new(&interactive, self.control_grace());
-        let parked_surface = surface_set(write_through);
+        let parked_surface = registry_ports::encoded_window_set(write_through);
         let writer = ParkedLandingWriter {
             inner: &grace,
             parked: &parked_surface,
@@ -230,8 +230,10 @@ where
         }
         // Frame Animation (ADR-0046 §1): same innermost leg as the
         // interactive pass.
-        let frame_writer = writers::FrameAnimatingWriter::new(&self.writer);
+        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+        let frame_writer = writers::FrameAnimatingWriter::new(&registry_writer);
         let writer = standins::ControlGraceWriter::new(&frame_writer, self.control_grace());
+        let registry_reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let facts = spool_domain::PassFacts {
             origin,
             screen_bounds: display.visible_frame,
@@ -248,7 +250,7 @@ where
                 let (report, begins) = spool_domain::apply_settled_layout_with_transitions(
                     &tree,
                     facts,
-                    &self.desktop,
+                    &registry_reader,
                     &writer,
                     &self.desktop_diagnostics,
                     self.standins.as_mut(),

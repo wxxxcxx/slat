@@ -1,7 +1,6 @@
 //! Slot Drag cancellations caused by lifecycle and visible Space changes.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 #[test]
@@ -291,7 +290,7 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
     let view = current_view(&host.spaces);
     let chain_before = view.window_chain().window_ids();
     let profile_before = view.slot_profile().clone();
-    let focus_before = view.focus_owner(host.focus_event().map(legacy_surface_to_logical));
+    let focus_before = view.focus_owner(host.focus_event());
     let frames_before = world.borrow().frames.clone();
     let writes_before = world.borrow().interactive_writes;
     let handle = slot_drag_handle(&host);
@@ -354,10 +353,7 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
     let view = current_view(&host.spaces);
     assert_eq!(view.window_chain().window_ids(), chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
-    assert_eq!(
-        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
-        focus_before
-    );
+    assert_eq!(view.focus_owner(host.focus_event()), focus_before);
     assert_eq!(world.borrow().frames, frames_before);
     assert_eq!(world.borrow().interactive_writes, writes_before);
     assert!(host.scheduler.take_for_tick().is_none());

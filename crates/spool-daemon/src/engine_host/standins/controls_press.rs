@@ -1,6 +1,5 @@
 use super::controls::{PressedControl, is_wired};
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{
     Point, StandInControl, StandInControlCapabilities, StandInControlState,
     StandInControlsPresentation, contains_point, standin_control_cluster,
@@ -63,7 +62,11 @@ where
     /// The activation Space rule applied to a control action. Reads the display
     /// inventory (never Accessibility) and reports the existing activation
     /// refusal when the stand-in is outside the pointer's Visible Space.
-    pub(super) fn standin_control_space_allows(&mut self, window: WindowId, point: Point) -> bool {
+    pub(super) fn standin_control_space_allows(
+        &mut self,
+        window: LogicalWindowId,
+        point: Point,
+    ) -> bool {
         let Ok(displays) = self.desktop.displays() else {
             return false;
         };
@@ -106,7 +109,7 @@ where
     pub(super) fn standin_control_at(
         &self,
         point: Point,
-        window: WindowId,
+        window: LogicalWindowId,
     ) -> Option<StandInControl> {
         let rect = self.standins.stand_in_rect(window)?;
         let controls = self.drawn_control_list(window);
@@ -128,7 +131,7 @@ where
         capabilities.is_some_and(|capabilities| capabilities.availability(control).is_actionable())
     }
 
-    pub(super) fn drawn_control_list(&self, window: WindowId) -> Vec<StandInControl> {
+    pub(super) fn drawn_control_list(&self, window: LogicalWindowId) -> Vec<StandInControl> {
         if self.controls.accessibility_denied {
             return Vec::new();
         }
@@ -146,7 +149,10 @@ where
             .collect()
     }
 
-    pub(super) fn controls_presentation(&self, window: WindowId) -> StandInControlsPresentation {
+    pub(super) fn controls_presentation(
+        &self,
+        window: LogicalWindowId,
+    ) -> StandInControlsPresentation {
         let capabilities = self.controls.capabilities(window);
         let controls = self
             .drawn_control_list(window)
@@ -170,7 +176,7 @@ where
         }
     }
 
-    pub(in crate::engine_host) fn present_standin_controls(&mut self, window: WindowId) {
+    pub(in crate::engine_host) fn present_standin_controls(&mut self, window: LogicalWindowId) {
         if !self.controls.enabled() {
             return;
         }
@@ -185,15 +191,12 @@ where
             // No capability read has landed for this window. Drawing now would
             // paint every button disabled until the read completes, so the
             // cluster stays hidden and the read reveals it live.
-            self.standins
-                .set_controls_visible(legacy_surface_to_logical(window), false);
+            self.standins.set_controls_visible(window, false);
             return;
         }
         let presentation = self.controls_presentation(window);
-        self.standins
-            .set_controls_visible(legacy_surface_to_logical(window), visible);
-        self.standins
-            .present_controls(legacy_surface_to_logical(window), presentation);
+        self.standins.set_controls_visible(window, visible);
+        self.standins.present_controls(window, presentation);
     }
 
     /// Whether the WindowServer would hand a press at `point` to the stand-in.
@@ -212,7 +215,11 @@ where
     /// never a blocker however early it appears in the list. See
     /// [`window_can_own_a_press`] for why Spool's click-through overlays never
     /// count and [`window_is_above_target`] for the ordering rule.
-    pub(super) fn standin_control_z_order_ok(&mut self, window: WindowId, point: Point) -> bool {
+    pub(super) fn standin_control_z_order_ok(
+        &mut self,
+        window: LogicalWindowId,
+        point: Point,
+    ) -> bool {
         let Some(platform_window) = self.standins.standin_window_number(window) else {
             return false;
         };
@@ -231,7 +238,7 @@ where
                 // residual risk is a click the user aimed at a covering window.
                 if self.controls.reported_z_order_failures.insert(window) {
                     let mut fields = BTreeMap::new();
-                    fields.insert("window".into(), window.0.to_string());
+                    fields.insert("window".into(), self.window_label(window).to_string());
                     fields.insert("reason".into(), error.to_string());
                     self.desktop_diagnostics.report(DiagnosticEvent::new(
                         spool_domain::DiagnosticLevel::Notice,

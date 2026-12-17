@@ -2,7 +2,7 @@
 
 use super::super::*;
 use super::flight_and_landing::seed_two_flights;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
 use spool_domain::LogicalWindowId;
 
 /// Ticket 06 / ADR-0024: a transition cover is an ordinary stand-in to the
@@ -31,7 +31,7 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     // fact, so both flights are still in flight when it arrives.
     seed_two_flights(&mut host, &writer, &mut standins, &desktop);
     assert!(
-        standins.presented_windows().contains(&WindowId(1)),
+        standins.presented_windows().contains(&LogicalWindowId(1)),
         "precondition: the transition cover is up"
     );
     desktop
@@ -545,7 +545,7 @@ fn a_refused_restore_keeps_the_preexisting_proxy_cover() {
 
     assert_eq!(
         standins.presented_windows(),
-        vec![WindowId(1), WindowId(2)],
+        vec![LogicalWindowId(1), LogicalWindowId(2)],
         "the refused restore keeps its cover; the sibling landed into the proxy state"
     );
     assert!(

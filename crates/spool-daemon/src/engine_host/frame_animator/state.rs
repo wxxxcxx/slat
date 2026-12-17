@@ -10,8 +10,8 @@
 //! implementation in the parent module owns the loop that drives this state.
 
 use spool_domain::{
-    DiagnosticLevel, FRAME_ANIMATION_DEFAULT_HZ, FrameAnimationSpec, ORIGIN_TOLERANCE, Rect,
-    SIZE_TOLERANCE, SpaceId, WindowId, frame_hz_after,
+    DiagnosticLevel, FRAME_ANIMATION_DEFAULT_HZ, FrameAnimationSpec, LogicalWindowId,
+    ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE, SpaceId, WindowId, frame_hz_after,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -188,7 +188,7 @@ pub(in crate::engine_host) struct FrameAnimator {
     /// The stand-in frame timelines, keyed by the engine window each one
     /// covers. They share `clock` with the real windows: one tick writes both
     /// sides of a seam.
-    pub(super) stand_ins: BTreeMap<WindowId, StandInFrameAnimation>,
+    pub(super) stand_ins: BTreeMap<LogicalWindowId, StandInFrameAnimation>,
     pub(super) clock: FrameClock,
     /// The last degradation per window. A window whose timeline keeps failing
     /// reports its first failure of a class; the landing and the stop still

@@ -1,5 +1,5 @@
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
 use spool_domain::LogicalWindowId;
 
 /// Slide one scripted window off its solved frame, so a layout pass that sees
@@ -257,7 +257,7 @@ pub(crate) fn layout_truth_snapshot(
     (
         view.window_chain().window_ids(),
         view.slot_profile().ratios().to_vec(),
-        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        view.focus_owner(host.focus_event()),
         view.floating_layer().order().to_vec(),
         view.floating_layer().recency().to_vec(),
     )

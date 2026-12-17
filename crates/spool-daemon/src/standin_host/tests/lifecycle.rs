@@ -1,7 +1,7 @@
 use super::super::EngineStandIns;
 use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
-use crate::identity_bridge::legacy_surface_to_logical;
 use crate::snapshot_worker::SnapshotWorkerEvent;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::{Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -34,7 +34,9 @@ fn late_events_from_an_older_generation_cannot_replace_the_current_snapshot() {
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let first_generation = managed.generation_for(window_id).unwrap();
+    let first_generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
     managed.register_snapshot(
         legacy_surface_to_logical(window_id),
         SnapshotTarget {
@@ -42,7 +44,9 @@ fn late_events_from_an_older_generation_cannot_replace_the_current_snapshot() {
             best_capture_size: Size::new(500.0, 500.0),
         },
     );
-    let second_generation = managed.generation_for(window_id).unwrap();
+    let second_generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
     assert!(second_generation > first_generation);
 
     runtime.borrow().events.borrow_mut().extend([
@@ -92,7 +96,9 @@ fn dismiss_invalidates_inflight_work_and_hides_the_stand_in_exactly_once() {
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let generation = managed.generation_for(window_id).unwrap();
+    let generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
 
     managed.dismiss(legacy_surface_to_logical(window_id));
     managed.dismiss(legacy_surface_to_logical(window_id));
@@ -147,7 +153,9 @@ fn space_switch_pauses_offscreen_snapshots_without_dismissing_and_resumes_with_f
         StandInContent::Snapshot(None),
     );
     managed.register_snapshot(legacy_surface_to_logical(window_id), target);
-    let initial_gen = managed.generation_for(window_id).unwrap();
+    let initial_gen = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
     runtime
         .borrow()
         .events
@@ -190,8 +198,12 @@ fn space_switch_pauses_offscreen_snapshots_without_dismissing_and_resumes_with_f
     // Switch back to Space: existing stand-in keeps previous frame
     // immediately, worker re-registers with a fresh generation, and the new
     // screenshot replaces the previous frame.
-    managed.set_visible_windows(&std::collections::BTreeSet::from([window_id]));
-    let resumed_gen = managed.generation_for(window_id).unwrap();
+    managed.set_visible_windows(&std::collections::BTreeSet::from([
+        legacy_surface_to_logical(window_id),
+    ]));
+    let resumed_gen = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
     assert!(resumed_gen > initial_gen);
     assert_eq!(runtime.borrow().registrations.borrow().len(), 2);
     assert!(dismissed.borrow().is_empty());
@@ -255,7 +267,9 @@ fn a_frame_that_lands_before_the_cover_is_presented_shows_when_it_appears() {
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let generation = managed.generation_for(window_id).unwrap();
+    let generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
     runtime
         .borrow()
         .events

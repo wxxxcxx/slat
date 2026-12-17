@@ -1,7 +1,7 @@
 //! System focus adoption on another visible display.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 
 #[test]
 fn system_focus_can_adopt_a_window_on_another_visible_display() {

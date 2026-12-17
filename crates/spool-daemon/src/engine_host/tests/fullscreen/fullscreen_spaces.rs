@@ -71,11 +71,11 @@ fn an_unconfirmed_fullscreen_clears_on_timeout_and_is_an_error() {
     host.update_standin_control_hover(fullscreen_control_center());
     assert!(host.begin_standin_control_press(fullscreen_control_center()));
     assert!(host.finish_standin_control_press(fullscreen_control_center()));
-    assert!(host.controls_are_pending_for(WindowId(1)));
+    assert!(host.controls_are_pending_for(LogicalWindowId(1)));
 
     host.expire_standin_control_actions();
 
-    assert!(!host.controls_are_pending_for(WindowId(1)));
+    assert!(!host.controls_are_pending_for(LogicalWindowId(1)));
     assert!(host.control_grace().is_empty());
     assert!(
         diagnostics.0.borrow().iter().any(|event| {
@@ -95,7 +95,7 @@ fn the_is_full_screen_fact_confirms_and_clears_the_grace() {
     host.update_standin_control_hover(fullscreen_control_center());
     assert!(host.begin_standin_control_press(fullscreen_control_center()));
     assert!(host.finish_standin_control_press(fullscreen_control_center()));
-    assert!(host.controls_are_pending_for(WindowId(1)));
+    assert!(host.controls_are_pending_for(LogicalWindowId(1)));
 
     world.borrow_mut().control_capabilities.insert(
         WindowId(1),
@@ -113,7 +113,7 @@ fn the_is_full_screen_fact_confirms_and_clears_the_grace() {
         "the fact invalidated the capability cache and the reconcile re-read it"
     );
     assert!(
-        !host.controls_are_pending_for(WindowId(1)),
+        !host.controls_are_pending_for(LogicalWindowId(1)),
         "is_full_screen is the fullscreen confirmation"
     );
     assert!(host.control_grace().is_empty());
@@ -134,7 +134,7 @@ fn fullscreen_removes_the_window_and_dismisses_the_standin_then_the_exit_rebuild
     host.update_standin_control_hover(fullscreen_control_center());
     assert!(host.begin_standin_control_press(fullscreen_control_center()));
     assert!(host.finish_standin_control_press(fullscreen_control_center()));
-    assert!(host.controls_are_pending_for(WindowId(1)));
+    assert!(host.controls_are_pending_for(LogicalWindowId(1)));
 
     world.borrow_mut().windows[0].is_full_screen = true;
     host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
@@ -148,11 +148,14 @@ fn fullscreen_removes_the_window_and_dismisses_the_standin_then_the_exit_rebuild
         "a full-screen window is no longer layout writable"
     );
     assert!(
-        !standins.presented.borrow().contains_key(&WindowId(1)),
+        !standins
+            .presented
+            .borrow()
+            .contains_key(&LogicalWindowId(1)),
         "membership reconcile dismisses the stand-in of the full-screen window"
     );
     assert!(
-        !host.controls_are_pending_for(WindowId(1)),
+        !host.controls_are_pending_for(LogicalWindowId(1)),
         "the dismissed stand-in also ends the grace period"
     );
 
@@ -162,7 +165,10 @@ fn fullscreen_removes_the_window_and_dismisses_the_standin_then_the_exit_rebuild
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
-        standins.presented.borrow().contains_key(&WindowId(1)),
+        standins
+            .presented
+            .borrow()
+            .contains_key(&LogicalWindowId(1)),
         "leaving full screen re-adds the window and rebuilds its stand-in"
     );
     assert!(

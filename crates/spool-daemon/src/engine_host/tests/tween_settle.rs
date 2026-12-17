@@ -7,7 +7,7 @@
 //! - a frame that keeps missing runs out through the bounded clamp retry.
 
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::WriteAxes;
 
 type Host = EngineHost<TestDesktop, TestWriter, TestDiagnostics>;

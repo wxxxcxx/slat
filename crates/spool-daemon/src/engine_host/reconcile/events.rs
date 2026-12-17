@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -147,14 +146,15 @@ where
             };
             // A floating toggle, rule decision or removal makes the stored
             // tiled target stale; the reconcile owns the window from there.
-            if self
-                .spaces
-                .tree_for_space(confirmation.space)
-                .is_none_or(|tree| {
-                    tree.find_leaf(legacy_surface_to_logical(window_id))
-                        .is_none()
+            let in_tree = self
+                .logical_for_surface(window_id)
+                .and_then(|logical| {
+                    self.spaces
+                        .tree_for_space(confirmation.space)
+                        .map(|tree| tree.find_leaf(logical).is_some())
                 })
-            {
+                .unwrap_or(false);
+            if !in_tree {
                 self.appeared_write_confirmations.remove(&window_id);
                 continue;
             }

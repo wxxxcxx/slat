@@ -3,8 +3,8 @@ use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, screenshot,
 };
 use crate::engine_host::ControlGrace;
-use crate::identity_bridge::legacy_surface_to_logical;
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::{
     DiagnosticLevel, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
 };
@@ -34,7 +34,9 @@ fn resize_requests_are_written_on_the_calling_engine_loop_thread() {
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let generation = managed.generation_for(window_id).unwrap();
+    let generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
     runtime
         .borrow()
         .events
@@ -82,8 +84,10 @@ fn a_resize_request_during_a_control_actions_grace_is_deferred_and_retried_after
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let generation = managed.generation_for(window_id).unwrap();
-    grace.test_seed(window_id);
+    let generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
+    grace.test_seed(legacy_surface_to_logical(window_id));
     let frame = Rect::new(1919.0, 1079.0, 800.0, 400.0);
     let request = SnapshotWorkerEvent::ResizeRequest {
         window_id,
@@ -150,8 +154,12 @@ fn a_resize_request_under_a_layout_transition_is_suppressed_until_the_animation_
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let generation = managed.generation_for(window_id).unwrap();
-    managed.set_transition_resize_parking_suppressed(&BTreeSet::from([window_id]));
+    let generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
+    managed.set_transition_resize_parking_suppressed(&BTreeSet::from([legacy_surface_to_logical(
+        window_id,
+    )]));
     let request = SnapshotWorkerEvent::ResizeRequest {
         window_id,
         generation,
@@ -235,8 +243,12 @@ fn a_suppressed_transition_standin_still_receives_one_old_ratio_frame() {
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let generation = managed.generation_for(window_id).unwrap();
-    managed.set_transition_resize_parking_suppressed(&BTreeSet::from([window_id]));
+    let generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
+    managed.set_transition_resize_parking_suppressed(&BTreeSet::from([legacy_surface_to_logical(
+        window_id,
+    )]));
 
     let request = SnapshotWorkerEvent::ResizeRequest {
         window_id,
@@ -311,8 +323,10 @@ fn a_deferred_resize_never_wakes_a_dismissed_standin() {
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let generation = managed.generation_for(window_id).unwrap();
-    grace.test_seed(window_id);
+    let generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
+    grace.test_seed(legacy_surface_to_logical(window_id));
     let request = SnapshotWorkerEvent::ResizeRequest {
         window_id,
         generation,
@@ -363,10 +377,12 @@ fn a_resize_request_from_an_invisible_window_is_deferred_instead_of_dropped() {
             best_capture_size: Size::new(800.0, 400.0),
         },
     );
-    let generation = managed.generation_for(window_id).unwrap();
+    let generation = managed
+        .generation_for(legacy_surface_to_logical(window_id))
+        .unwrap();
     // The visibility sync rewrote the set without this window while its
     // worker kept asking for the resize.
-    managed.forget_visible_window_for_test(window_id);
+    managed.forget_visible_window_for_test(legacy_surface_to_logical(window_id));
     let frame = Rect::new(1919.0, 1079.0, 800.0, 400.0);
     let request = SnapshotWorkerEvent::ResizeRequest {
         window_id,

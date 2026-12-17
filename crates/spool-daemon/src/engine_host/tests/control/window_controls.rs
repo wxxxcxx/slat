@@ -1,7 +1,8 @@
 //! Minimize and close controls, their capabilities and their timeouts.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn a_disabled_or_missing_close_button_never_dispatches_close() {
@@ -101,12 +102,12 @@ fn clicking_the_minimize_control_minimizes_without_moving_the_real_window() {
         "no frame write may accompany the minimize"
     );
     assert!(
-        host.control_grace().contains(WindowId(1)),
+        host.control_grace().contains(LogicalWindowId(1)),
         "the action holds layout writes for its window"
     );
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), false)),
+        Some((LogicalWindowId(1), false)),
         "the cluster hides as soon as the action is dispatched"
     );
 }
@@ -181,7 +182,7 @@ fn a_minimize_write_returns_without_activating_or_pressing() {
             .any(|event| event.starts_with("press-minimize:")),
         "the pointer path must not press the title-bar button"
     );
-    assert!(host.controls_are_pending_for(WindowId(1)));
+    assert!(host.controls_are_pending_for(LogicalWindowId(1)));
 }
 
 #[test]
@@ -242,11 +243,11 @@ fn a_late_minimize_fact_confirms_without_pressing() {
     // The end state is already there even though its event never reached the
     // engine before the fallback deadline.
     world.borrow_mut().windows[0].is_minimized = true;
-    host.set_standin_control_fallback_deadline(WindowId(1), Instant::now());
+    host.set_standin_control_fallback_deadline(LogicalWindowId(1), Instant::now());
     host.confirm_pending_control_actions();
 
     assert!(
-        !host.controls_are_pending_for(WindowId(1)),
+        !host.controls_are_pending_for(LogicalWindowId(1)),
         "the direct state read confirms the action"
     );
     assert!(
@@ -269,7 +270,7 @@ fn an_absent_minimize_fact_presses_once_and_is_diagnosed() {
     assert!(host.begin_standin_control_press(minimize_control_center()));
     assert!(host.finish_standin_control_press(minimize_control_center()));
 
-    host.set_standin_control_fallback_deadline(WindowId(1), Instant::now());
+    host.set_standin_control_fallback_deadline(LogicalWindowId(1), Instant::now());
     host.confirm_pending_control_actions();
     host.confirm_pending_control_actions();
 
@@ -313,7 +314,7 @@ fn a_timed_out_button_is_diagnosed_once_and_does_not_block() {
     assert!(host.begin_standin_control_press(minimize_control_center()));
     assert!(host.finish_standin_control_press(minimize_control_center()));
 
-    host.set_standin_control_fallback_deadline(WindowId(1), Instant::now());
+    host.set_standin_control_fallback_deadline(LogicalWindowId(1), Instant::now());
     host.confirm_pending_control_actions();
     host.confirm_pending_control_actions();
 

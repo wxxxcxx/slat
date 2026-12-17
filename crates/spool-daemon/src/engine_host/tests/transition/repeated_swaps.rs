@@ -1,7 +1,7 @@
 //! Rapid repeated swaps and same-key mid-flight chaining.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 /// Rapid repeated swaps inside one animation — keyboard repeat / 连按: every
@@ -85,7 +85,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
             .last()
             .cloned()
             .unwrap(),
-        BTreeSet::from([WindowId(1), WindowId(2)])
+        BTreeSet::from([LogicalWindowId(1), LogicalWindowId(2)])
     );
 
     // Final layout: what the last command's landing must write.

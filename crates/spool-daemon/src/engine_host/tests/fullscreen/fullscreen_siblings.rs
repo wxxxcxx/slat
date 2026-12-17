@@ -1,7 +1,7 @@
 //! A fullscreen display and the tiled sibling that shares the engine.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 
 /// Checkbox 1 + 2: a window on the fullscreen Space joins no chain and no
 /// floating layer, and the sibling display's own window is still adopted and

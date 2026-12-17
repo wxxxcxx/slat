@@ -96,7 +96,13 @@ fn a_stand_in_leg_never_starves_the_real_windows_frames_in_an_exchange() {
             real_endpoint_step = Some(step);
         }
         host.drain_transition_completions();
-        if cover_end_step.is_none() && host.stand_in_frame_animation(covered).is_none() {
+        if cover_end_step.is_none()
+            && host
+                .stand_in_frame_animation(crate::test_support_ids::legacy_surface_to_logical(
+                    covered,
+                ))
+                .is_none()
+        {
             cover_end_step = Some(step);
         }
         if cover_end_step.is_some() && real_endpoint_step.is_some() {

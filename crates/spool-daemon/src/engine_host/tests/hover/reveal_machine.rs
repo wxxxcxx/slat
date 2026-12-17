@@ -32,7 +32,7 @@ fn losing_the_pointer_space_hides_a_visible_cluster() {
     host.update_standin_control_hover(close_control_center());
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), true))
+        Some((LogicalWindowId(1), true))
     );
 
     // A Space switch clears hover immediately; the next pointer move over the
@@ -40,7 +40,7 @@ fn losing_the_pointer_space_hides_a_visible_cluster() {
     host.on_system_event(SystemEvent::SpaceChanged);
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), false))
+        Some((LogicalWindowId(1), false))
     );
     world
         .borrow_mut()
@@ -49,7 +49,7 @@ fn losing_the_pointer_space_hides_a_visible_cluster() {
     host.update_standin_control_hover(close_control_center());
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
-        Some((WindowId(1), false))
+        Some((LogicalWindowId(1), false))
     );
 }
 

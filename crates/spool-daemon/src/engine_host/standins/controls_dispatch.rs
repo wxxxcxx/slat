@@ -55,13 +55,20 @@ where
 {
     /// A reveal write from the grace path itself must bypass the suppression
     /// wrapper; this is the low-level writer call.
-    pub(super) fn dispatch_standin_control(&mut self, window: WindowId, control: StandInControl) {
+    pub(super) fn dispatch_standin_control(
+        &mut self,
+        window: LogicalWindowId,
+        control: StandInControl,
+    ) {
         let Some(capabilities) = self.controls.capabilities(window) else {
             return;
         };
         if !capabilities.availability(control).is_actionable() {
             return;
         }
+        let Some(surface) = self.active_surface(window) else {
+            return;
+        };
         let action = match control {
             StandInControl::Close => StandInControlAction::Close,
             StandInControl::Minimize => StandInControlAction::Minimize,
@@ -69,7 +76,7 @@ where
         };
         // The action owns this window's next frame: a frame timeline an
         // animated layout write started must not land behind the action.
-        self.forget_frame_animation(window);
+        self.forget_frame_animation(surface);
         self.controls.pending.insert(
             window,
             PendingControlAction {
@@ -109,7 +116,7 @@ where
                 .map(|target| centered_reveal(rect, target.best_capture_size))
                 .unwrap_or(rect);
             if let Err(error) = self.writer.write(
-                window,
+                surface,
                 WriteIntent {
                     frame: target,
                     kind: WriteKind::Place {
@@ -125,11 +132,11 @@ where
                 self.report_control_write_error(window, control, "reveal", &error);
             }
         }
-        if let Err(error) = self.writer.activate(window) {
+        if let Err(error) = self.writer.activate(surface) {
             self.report_control_write_error(window, control, "activate", &error);
         }
         match control {
-            StandInControl::Close => match self.writer.close(window) {
+            StandInControl::Close => match self.writer.close(surface) {
                 Ok(()) => self.report_control_press(window, control),
                 Err(error) => self.report_control_write_error(window, control, "press", &error),
             },
@@ -138,7 +145,7 @@ where
             // the cover never disappears before the real window is visible.
             // The write only issues the request; the confirmation and the
             // bounded button fallback ride later engine-loop ticks.
-            StandInControl::Fullscreen => match self.writer.enter_fullscreen(window) {
+            StandInControl::Fullscreen => match self.writer.enter_fullscreen(surface) {
                 Ok(()) => {
                     self.schedule_control_fallback(window, true);
                     self.report_control_action(
@@ -167,9 +174,12 @@ where
     /// if the fact never arrives. The window is never activated: activation is
     /// not part of minimizing and AXRaise/AXMain on a minimized window is what
     /// used to restore it again.
-    pub(super) fn dispatch_minimize(&mut self, window: WindowId) {
+    pub(super) fn dispatch_minimize(&mut self, window: LogicalWindowId) {
         let control = StandInControl::Minimize;
-        match self.writer.minimize(window) {
+        let Some(surface) = self.active_surface(window) else {
+            return;
+        };
+        match self.writer.minimize(surface) {
             Ok(()) => {
                 self.schedule_control_fallback(window, true);
                 self.report_control_action(
@@ -196,7 +206,11 @@ where
     /// `write_accepted` decides whether the engine waits for the fact before
     /// pressing. A refused write has nothing to wait for, so its fallback is
     /// due on the next tick.
-    pub(super) fn schedule_control_fallback(&mut self, window: WindowId, write_accepted: bool) {
+    pub(super) fn schedule_control_fallback(
+        &mut self,
+        window: LogicalWindowId,
+        write_accepted: bool,
+    ) {
         let Some(pending) = self.controls.pending.get(window) else {
             return;
         };
@@ -218,7 +232,7 @@ where
         );
     }
 
-    pub(super) fn report_control_press(&self, window: WindowId, control: StandInControl) {
+    pub(super) fn report_control_press(&self, window: LogicalWindowId, control: StandInControl) {
         self.report_control_action(
             spool_domain::DiagnosticLevel::Notice,
             window,
@@ -231,13 +245,13 @@ where
 
     pub(super) fn report_control_write_error(
         &self,
-        window: WindowId,
+        window: LogicalWindowId,
         control: StandInControl,
         action: &str,
         error: &WindowWriteError,
     ) {
         let mut fields = BTreeMap::new();
-        fields.insert("window".into(), window.0.to_string());
+        fields.insert("window".into(), self.window_label(window).to_string());
         fields.insert("control".into(), control.as_str().into());
         fields.insert("action".into(), action.into());
         fields.insert("outcome".into(), "failed".into());
@@ -253,14 +267,14 @@ where
     pub(super) fn report_control_action(
         &self,
         level: spool_domain::DiagnosticLevel,
-        window: WindowId,
+        window: LogicalWindowId,
         control: StandInControl,
         action: &str,
         outcome: &str,
         reason: &str,
     ) {
         let mut fields = BTreeMap::new();
-        fields.insert("window".into(), window.0.to_string());
+        fields.insert("window".into(), self.window_label(window).to_string());
         fields.insert("control".into(), control.as_str().into());
         fields.insert("action".into(), action.into());
         fields.insert("outcome".into(), outcome.into());

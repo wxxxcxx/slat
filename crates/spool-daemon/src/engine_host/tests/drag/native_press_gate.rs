@@ -1,6 +1,7 @@
 //! The native press gate, its manual reconcile overrides and gate ordering.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn manual_reconcile_queues_behind_a_gate_and_disabled_does_no_work() {
@@ -126,7 +127,7 @@ fn a_press_on_an_unmanaged_or_own_window_never_closes_the_gate() {
 #[test]
 fn a_stand_in_under_the_pointer_never_arms_a_native_press() {
     let stand_ins = TestStandIns {
-        stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
+        stand_in: Some((LogicalWindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
     };
     let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(stand_ins));
     world.borrow_mut().displays = vec![DisplayInfo {

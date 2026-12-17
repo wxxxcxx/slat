@@ -1,7 +1,7 @@
 //! Parking windows that appear or change focus while Maximize is active.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 #[test]

@@ -1,7 +1,7 @@
 //! Building the Window Chain at startup from membership and snapshot order.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 #[test]

@@ -6,10 +6,9 @@
 //! Space is visible (ADR-0024).
 
 use super::EngineHost;
-use crate::identity_bridge::{legacy_surface_to_logical, surface_set};
 use spool_domain::{
-    DiagnosticLevel, DisplayInfo, SpaceId, StandInContent, WindowId, WindowWriting,
-    rectangles_within_tolerance,
+    DiagnosticLevel, DisplayInfo, LogicalWindowId, SpaceId, StandInContent, WindowId,
+    WindowWriting, rectangles_within_tolerance,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -99,7 +98,7 @@ impl RectObservation {
 /// Presentation-layer state for misplaced stand-ins. Never persisted.
 #[derive(Debug, Default)]
 pub(crate) struct StandInSpaceReconciler {
-    pub(super) pending: BTreeMap<WindowId, PendingRebuild>,
+    pub(super) pending: BTreeMap<LogicalWindowId, PendingRebuild>,
     /// Consecutive rect mismatches per presented stand-in. This is a separate
     /// counter from `PendingRebuild::rebuilds`: the first observation rewrites
     /// the frame, the second escalates to destroy-and-rebuild, and a frame
@@ -107,20 +106,20 @@ pub(crate) struct StandInSpaceReconciler {
     /// observation target, so the rebuilt platform window starts at zero.
     /// The 3-strike rebuild failure counter still bounds a window that stays
     /// clamped after every rebuild.
-    pub(super) rect_deviations: BTreeMap<WindowId, u32>,
+    pub(super) rect_deviations: BTreeMap<LogicalWindowId, u32>,
     /// Consecutive reconciles that could not read a presented stand-in's Space,
     /// keyed by the real window. The first read after a present regularly
     /// misses because the platform has not listed the Spool-owned window yet,
     /// so a few generations are expected and only bound the escalation; a
     /// readable membership resets the count.
-    pub(super) space_read_failures: BTreeMap<WindowId, u32>,
+    pub(super) space_read_failures: BTreeMap<LogicalWindowId, u32>,
     /// Animating covers whose rect-convergence exemption has already been
     /// announced this animation episode. The exemption repeats on every
     /// reconcile until the landing, but the diagnostic must not: one Notice per
     /// window per episode, matching the "no per-tick diagnostic flood" rule the
     /// drag and transition diagnostics follow. Entries are pruned once the
     /// window is no longer animated, so a later transition announces again.
-    pub(super) rect_exemptions_reported: BTreeSet<WindowId>,
+    pub(super) rect_exemptions_reported: BTreeSet<LogicalWindowId>,
 }
 
 impl StandInSpaceReconciler {
@@ -165,7 +164,7 @@ where
         // snapshot proxy: a window that became Normal/Centered in the layout
         // memory no longer needs (and must not get) a stand-in.
         self.standin_space.pending.retain(|window_id, entry| {
-            let logical = legacy_surface_to_logical(*window_id);
+            let logical = *window_id;
             let Some(space) = self.spaces.window_space(logical) else {
                 return false;
             };
@@ -191,30 +190,25 @@ where
         // which is correct again by then. Without an animation this set is
         // empty, so the instant path keeps converging exactly as before.
         let animated = self.presentation.animated_windows();
-        let anim_surface = surface_set(&animated);
         let presented = self.standins.presented_standins();
         for (window_id, standin_window) in &presented {
-            self.check_standin_space(*window_id, *standin_window, &visible_spaces, &anim_surface);
+            self.check_standin_space(*window_id, *standin_window, &visible_spaces, &animated);
         }
         // A stand-in that is gone has no frame to converge; forget its count so
         // a later presentation starts a new observation. An animating cover's
         // count is dropped too: its divergence is the animation delta, not a
         // drift episode, and convergence after landing starts from zero.
-        let presented_ids: BTreeSet<WindowId> =
+        let presented_ids: BTreeSet<LogicalWindowId> =
             presented.iter().map(|(window_id, _)| *window_id).collect();
         self.standin_space.rect_deviations.retain(|window_id, _| {
-            !animated.contains(&legacy_surface_to_logical(*window_id))
-                && presented_ids.contains(window_id)
+            !animated.contains(window_id) && presented_ids.contains(window_id)
         });
         // The exemption Notice is episode-scoped too: keep the mark only while
         // the window still animates and is presented, so the next transition
         // announces its own exemption instead of inheriting this one.
         self.standin_space
             .rect_exemptions_reported
-            .retain(|window_id| {
-                presented_ids.contains(window_id)
-                    && animated.contains(&legacy_surface_to_logical(*window_id))
-            });
+            .retain(|window_id| presented_ids.contains(window_id) && animated.contains(window_id));
         // Same rule for the Space-read episode: a window whose stand-in is no
         // longer presented starts from zero when one is presented again.
         self.standin_space
@@ -228,12 +222,12 @@ where
 
     fn check_standin_space(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         standin_window: WindowId,
         visible_spaces: &BTreeSet<SpaceId>,
-        animated: &BTreeSet<WindowId>,
+        animated: &BTreeSet<LogicalWindowId>,
     ) {
-        let logical = legacy_surface_to_logical(window_id);
+        let logical = window_id;
         let Some(expected_space) = self.spaces.window_space(logical) else {
             // No Known Space owns the real window any more: the existing
             // retain/vanish paths decide what happens to the stand-in.
@@ -316,12 +310,12 @@ where
     /// Spool's own facts, so the real application window is never read.
     fn check_standin_rect(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         standin_window: WindowId,
         expected_space: SpaceId,
         actual_spaces: &[SpaceId],
         visible_spaces: &BTreeSet<SpaceId>,
-        animated: &BTreeSet<WindowId>,
+        animated: &BTreeSet<LogicalWindowId>,
     ) -> RectObservation {
         if animated.contains(&window_id) {
             // The transition timeline presents this cover's rect every tick;
@@ -370,8 +364,7 @@ where
             // pending rebuild keeps its verification state: if the rewrite
             // does not converge, the next dismissal counts a failed rebuild.
             let content = self.standin_content_to_keep(window_id);
-            self.standins
-                .present(legacy_surface_to_logical(window_id), expected_rect, content);
+            self.standins.present(window_id, expected_rect, content);
             // The platform re-lays out the controls view with the new size;
             // re-push the cluster so its buttons sit on the right geometry and
             // keep the capabilities already read instead of starting blank.
@@ -412,7 +405,7 @@ where
 
     fn dismiss_misplaced_standin(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         standin_window: WindowId,
         expected_space: SpaceId,
         actual_spaces: Vec<SpaceId>,

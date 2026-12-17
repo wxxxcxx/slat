@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 /// Why a rule's Space target has no answer yet.
 #[derive(Debug)]
@@ -39,17 +38,16 @@ where
             // classifier reads; `apply_rule_action` did not run on the pass
             // that only recorded Deferred.
             self.apply_action_class_override(window_id, rule.action);
-            self.rule_ledgers
-                .decisions
-                .mark_pending(legacy_surface_to_logical(window_id), None);
+            let logical = self.resolve_surface_unowned(window_id);
+            self.rule_ledgers.decisions.mark_pending(logical, None);
         }
     }
 
     /// Record the class a move action owes the classifier, if any.
     fn apply_action_class_override(&mut self, window_id: WindowId, action: RuleAction) {
         if let Some(class) = RuleFacts::action_override(action) {
-            self.spaces
-                .set_rule_class_override(legacy_surface_to_logical(window_id), class);
+            let logical = self.resolve_surface_unowned(window_id);
+            self.spaces.set_rule_class_override(logical, class);
         }
     }
 
@@ -66,14 +64,15 @@ where
         rule: RuleRef,
         visible_space: Option<SpaceId>,
     ) {
+        let logical = self.resolve_surface_unowned(window_id);
         self.apply_action_class_override(window_id, rule.action);
         if rule.action.is_move() {
             // The Visible Space the rule was decided in is the origin every
             // later tick compares against: a user move during Deferred must
             // win, while a Space transition's leaving Space must not.
-            self.remember_rule_move_origin(window_id, visible_space);
+            self.remember_rule_move_origin(logical, visible_space);
             self.rule_ledgers.decisions.insert(
-                legacy_surface_to_logical(window_id),
+                logical,
                 RuleDecision::Matched {
                     rule,
                     application: RuleApplication::Pending,
@@ -83,7 +82,7 @@ where
             return;
         }
         self.rule_ledgers.decisions.insert(
-            legacy_surface_to_logical(window_id),
+            logical,
             RuleDecision::Matched {
                 rule: rule.clone(),
                 application: RuleApplication::Applied,
@@ -100,21 +99,21 @@ where
     /// notice that the user moved the window in the meantime (ADR-0032).
     pub(in crate::engine_host) fn remember_rule_move_origin(
         &mut self,
-        window_id: WindowId,
+        logical: LogicalWindowId,
         visible_space: Option<SpaceId>,
     ) {
         if self
             .rule_ledgers
-            .move_attempt(window_id)
+            .move_attempt(logical)
             .is_some_and(|attempt| attempt.source_space.is_some())
         {
             return;
         }
         let container = self
             .spaces
-            .window_container_id(legacy_surface_to_logical(window_id))
+            .window_container_id(logical)
             .map(|(_, container)| container);
-        let attempt = self.rule_ledgers.open_move_attempt(window_id);
+        let attempt = self.rule_ledgers.open_move_attempt(logical);
         if attempt.source_space.is_none() {
             attempt.source_space = visible_space;
         }
@@ -161,8 +160,9 @@ where
         rule: &RuleRef,
         detail: &str,
     ) {
+        let logical = self.resolve_surface_unowned(window_id);
         let already_deferred = matches!(
-            self.rule_ledgers.decisions.get(legacy_surface_to_logical(window_id)),
+            self.rule_ledgers.decisions.get(logical),
             Some(RuleDecision::Matched {
                 application: RuleApplication::Deferred,
                 detail: Some(current),
@@ -170,7 +170,7 @@ where
             }) if current == detail
         );
         self.rule_ledgers.decisions.insert(
-            legacy_surface_to_logical(window_id),
+            logical,
             RuleDecision::Matched {
                 rule: rule.clone(),
                 application: RuleApplication::Deferred,
@@ -192,14 +192,12 @@ where
         rule: &RuleRef,
         detail: &str,
     ) {
+        let logical = self.resolve_surface_unowned(window_id);
         if RuleFacts::action_override(rule.action).is_some() {
-            self.spaces
-                .clear_rule_class_override(legacy_surface_to_logical(window_id));
+            self.spaces.clear_rule_class_override(logical);
         }
-        self.rule_ledgers
-            .decisions
-            .mark_failed(legacy_surface_to_logical(window_id), detail);
-        self.rule_ledgers.take_move_attempt(window_id);
+        self.rule_ledgers.decisions.mark_failed(logical, detail);
+        self.rule_ledgers.take_move_attempt(logical);
         self.report_rule_decision(window_id, rule, RuleApplication::Failed, Some(detail));
     }
 
@@ -210,14 +208,12 @@ where
         window_id: WindowId,
         rule: &RuleRef,
     ) {
+        let logical = self.resolve_surface_unowned(window_id);
         if RuleFacts::action_override(rule.action).is_some() {
-            self.spaces
-                .clear_rule_class_override(legacy_surface_to_logical(window_id));
+            self.spaces.clear_rule_class_override(logical);
         }
-        self.rule_ledgers
-            .decisions
-            .mark_user_overridden(legacy_surface_to_logical(window_id));
-        self.rule_ledgers.take_move_attempt(window_id);
+        self.rule_ledgers.decisions.mark_user_overridden(logical);
+        self.rule_ledgers.take_move_attempt(logical);
     }
 
     /// Dispatch every matched move action after classification.
@@ -251,8 +247,10 @@ where
 
         let mut moved_displays: Vec<DisplayInfo> = Vec::new();
         for (window_id, rule) in pending {
-            if let Some(display) =
-                self.apply_pending_rule_move(legacy_logical_to_surface(window_id), &rule, displays)
+            let Some(surface) = self.active_surface(window_id) else {
+                continue;
+            };
+            if let Some(display) = self.apply_pending_rule_move(surface, &rule, displays)
                 && !moved_displays.iter().any(|known| known.id == display.id)
             {
                 moved_displays.push(display);
@@ -435,9 +433,9 @@ where
     pub(in crate::engine_host) fn note_first_window_observed(
         &mut self,
         pid: ProcessId,
-        window_id: WindowId,
+        logical: LogicalWindowId,
     ) -> bool {
-        self.rule_ledgers.note_first_window(pid, window_id)
+        self.rule_ledgers.note_first_window(pid, logical)
     }
 
     /// The user toggled a window a rule had marked `ignore`.
@@ -452,7 +450,7 @@ where
             return None;
         }
         let window_id = self.live_focused_window_id().ok().flatten()?;
-        let logical = legacy_surface_to_logical(window_id);
+        let logical = self.resolve_surface_unowned(window_id);
         let ignored_by_rule = matches!(
             self.rule_ledgers.decisions.get(logical),
             Some(RuleDecision::Matched { rule, .. }) if rule.action == RuleAction::Ignore

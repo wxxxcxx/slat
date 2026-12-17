@@ -201,11 +201,11 @@ fn an_unconfirmed_action_clears_on_timeout_and_is_diagnosed() {
     host.update_standin_control_hover(close_control_center());
     assert!(host.begin_standin_control_press(close_control_center()));
     assert!(host.finish_standin_control_press(close_control_center()));
-    assert!(host.controls_are_pending_for(WindowId(1)));
+    assert!(host.controls_are_pending_for(LogicalWindowId(1)));
 
     host.expire_standin_control_actions();
 
-    assert!(!host.controls_are_pending_for(WindowId(1)));
+    assert!(!host.controls_are_pending_for(LogicalWindowId(1)));
     assert!(
         diagnostics
             .0
@@ -225,11 +225,11 @@ fn an_unconfirmed_minimize_clears_on_timeout_and_is_diagnosed_as_a_notice() {
     host.update_standin_control_hover(minimize_control_center());
     assert!(host.begin_standin_control_press(minimize_control_center()));
     assert!(host.finish_standin_control_press(minimize_control_center()));
-    assert!(host.controls_are_pending_for(WindowId(1)));
+    assert!(host.controls_are_pending_for(LogicalWindowId(1)));
 
     host.expire_standin_control_actions();
 
-    assert!(!host.controls_are_pending_for(WindowId(1)));
+    assert!(!host.controls_are_pending_for(LogicalWindowId(1)));
     assert!(host.control_grace().is_empty());
     assert!(
         diagnostics.0.borrow().iter().any(|event| {

@@ -1,9 +1,8 @@
 //! Entering Maximize: hotkey, press routing, target kinds and tween exemptions.
 
 use super::super::*;
-use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
 use spool_domain::LogicalWindowId;
-
 #[test]
 fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise() {
     let (mut host, world, _) = host_with_state();
@@ -723,7 +722,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     // The cover is on the engine timeline, from its proxy face to the
     // Maximize frame: the visible motion is the cover's, not the window's.
     let cover_animation = host
-        .stand_in_frame_animation(WindowId(1))
+        .stand_in_frame_animation(LogicalWindowId(1))
         .expect("the cover owns the enlarge timeline");
     assert_eq!(cover_animation.target_frame(), display);
     assert_ne!(cover_animation.origin_frame(), display);
@@ -828,8 +827,9 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
         "the engine loop dismisses the cover without a reconcile: {:?}",
         events.borrow()
     );
+    let presented = standins.presented.borrow();
     assert!(
-        !standins.presented.borrow().contains_key(&WindowId(1)),
+        !presented.contains_key(&LogicalWindowId(1)),
         "the stand-in is gone"
     );
     assert_eq!(

@@ -1,7 +1,7 @@
 //! Two-display sync: replugging, owner frames, rebuilds and rule display fallback.
 
 use super::super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
+use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 #[test]
@@ -317,7 +317,7 @@ fn a_rebuild_after_a_display_change_registers_the_target_of_its_own_layout_proje
     let stale_target = *standins
         .targets
         .borrow()
-        .get(&WindowId(1))
+        .get(&LogicalWindowId(1))
         .expect("the initial layout registered a snapshot target");
     let stale_rect = expected_standin_rect(&standins);
 
@@ -355,7 +355,7 @@ fn a_rebuild_after_a_display_change_registers_the_target_of_its_own_layout_proje
     let (rebuilt_window, rebuilt_rect, _) = presentations
         .last()
         .expect("the pending rebuild presents the stand-in again");
-    assert_eq!(*rebuilt_window, WindowId(1));
+    assert_eq!(*rebuilt_window, LogicalWindowId(1));
     assert_ne!(
         *rebuilt_rect, stale_rect,
         "the display change moved the proxy rect"

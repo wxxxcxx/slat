@@ -447,7 +447,7 @@ fn a_deferred_window_that_becomes_writable_in_the_rule_target_space_is_applied()
             detail: None,
         },
     );
-    host.remember_rule_move_origin(WindowId(1), Some(SpaceId(1)));
+    host.remember_rule_move_origin(LogicalWindowId(1), Some(SpaceId(1)));
 
     // The window becomes writable already in the rule's target Space: the app
     // or the WindowServer restored it there, not this rule's dispatch.

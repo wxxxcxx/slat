@@ -1,5 +1,4 @@
 use super::*;
-use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -37,6 +36,7 @@ where
     /// scenarios that do not drive events need to say what the last event was.
     #[cfg(test)]
     pub(crate) fn note_focus_event(&mut self, focused: Option<WindowId>) {
+        let focused = focused.map(|surface| self.resolve_surface_unowned(surface));
         self.focus_guard.note_focus_event(focused);
     }
 
@@ -44,6 +44,7 @@ where
     #[cfg(test)]
     pub(crate) fn focus_event_for_test(&self) -> Option<WindowId> {
         self.focus_event()
+            .and_then(|logical| self.active_surface(logical))
     }
 
     #[cfg(test)]
@@ -91,8 +92,9 @@ where
     pub(crate) fn system_focused_managed_window(&self) -> Option<WindowId> {
         let space = self.spaces.current_space()?;
         let window_id = self.live_focused_window_id().ok()??;
+        let logical = self.logical_for_surface(window_id)?;
         self.spaces
-            .contains_window_in_space(space, legacy_surface_to_logical(window_id))
+            .contains_window_in_space(space, logical)
             .then_some(window_id)
     }
 
