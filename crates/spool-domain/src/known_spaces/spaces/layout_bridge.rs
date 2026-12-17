@@ -17,6 +17,9 @@ pub struct MonocleHandoff {
     pub previous_return_frame: Rect,
     pub target: LogicalWindowId,
     pub target_return_frame: Rect,
+    /// The target's live frame when the handoff was decided, used to verify
+    /// it is really parked offscreen. `None` when the read failed.
+    pub target_live_frame: Option<Rect>,
     pub screen_bounds: Rect,
 }
 
@@ -167,6 +170,7 @@ impl KnownSpaces {
                 previous_return_frame: handoff.previous_return_frame,
                 target: state.target,
                 target_return_frame: handoff.target_return_frame,
+                target_live_frame: handoff.target_live_frame,
                 screen_bounds: handoff.screen_bounds,
                 config: &config,
                 writer,

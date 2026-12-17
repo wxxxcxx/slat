@@ -1,9 +1,6 @@
 use super::control_grace::{ControlFallback, PendingControlAction};
 use super::*;
-use spool_domain::{
-    Reach, StandInControl, StandInControlAction, TransitionKind, WindowWriteError, WriteAxes,
-    WriteIntent, WriteKind,
-};
+use spool_domain::{StandInControl, StandInControlAction, WindowWriteError, WriteIntent};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -115,20 +112,10 @@ where
                 .standin_snapshot_target(window)
                 .map(|target| centered_reveal(rect, target.best_capture_size))
                 .unwrap_or(rect);
-            if let Err(error) = self.writer.write(
-                surface,
-                WriteIntent {
-                    frame: target,
-                    kind: WriteKind::Place {
-                        transition: TransitionKind::Instant,
-                        reach: Reach::Visible,
-                        clamping: false,
-                        pid: None,
-                        interactive: true,
-                        axes: WriteAxes::Full,
-                    },
-                },
-            ) {
+            if let Err(error) = self
+                .writer
+                .write(surface, WriteIntent::unpark_interactive(target))
+            {
                 self.report_control_write_error(window, control, "reveal", &error);
             }
         }

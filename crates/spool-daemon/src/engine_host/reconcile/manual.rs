@@ -157,45 +157,18 @@ where
         ));
     }
 
-    /// One parked frame write. A window of a background Space is absent from
-    /// `AXWindows`, so the ordinary attempt's `WindowNotFound` falls back to
-    /// the bounded off-Space locator the restore path uses.
+    /// One parked frame write through `WriteKind::Park`, which suppresses
+    /// `AXEnhancedUserInterface` and allows the bounded off-Space locator for
+    /// a background-Space window.
     fn write_reanchored_park(
         &self,
         window_id: WindowId,
         target: spool_domain::Rect,
     ) -> Result<(), WindowWriteError> {
-        match self.writer.write(
-            window_id,
-            WriteIntent {
-                frame: target,
-                kind: WriteKind::Place {
-                    transition: TransitionKind::Instant,
-                    reach: Reach::Visible,
-                    clamping: false,
-                    pid: None,
-                    interactive: false,
-                    axes: WriteAxes::Full,
-                },
-            },
-        ) {
-            Ok(()) => Ok(()),
-            Err(WindowWriteError::WindowNotFound(_)) => self.writer.write(
-                window_id,
-                WriteIntent {
-                    frame: target,
-                    kind: WriteKind::Place {
-                        transition: TransitionKind::Instant,
-                        reach: Reach::OffSpace,
-                        clamping: false,
-                        pid: None,
-                        interactive: false,
-                        axes: WriteAxes::Full,
-                    },
-                },
-            ),
-            Err(error) => Err(error),
-        }
+        // Item #196: re-anchoring a parked window is a Park write, so the
+        // platform suppresses AXEnhancedUserInterface for it. Park already
+        // allows the bounded off-Space locator for a background-Space window.
+        self.writer.write(window_id, WriteIntent::park(target))
     }
 
     /// Run the lifecycle exits a display topology change left pending, limited

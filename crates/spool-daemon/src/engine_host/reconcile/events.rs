@@ -189,8 +189,9 @@ where
                     .mark_dirty(spool_domain::DirtyReason::WindowAppeared);
                 continue;
             }
-            match self.writer.write(
-                window_id,
+            let intent = if confirmation.is_park {
+                WriteIntent::park(confirmation.target)
+            } else {
                 WriteIntent {
                     frame: confirmation.target,
                     kind: WriteKind::Place {
@@ -201,8 +202,9 @@ where
                         interactive: false,
                         axes: WriteAxes::Full,
                     },
-                },
-            ) {
+                }
+            };
+            match self.writer.write(window_id, intent) {
                 Ok(()) => {
                     self.echo_ledger.arm_appeared_window(
                         std::time::Instant::now(),

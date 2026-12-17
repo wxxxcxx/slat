@@ -289,6 +289,7 @@ where
                         pid,
                         space,
                         target: planned.frame(),
+                        is_park: planned.cover().is_some(),
                         due: std::time::Instant::now() + super::APPEARED_WRITE_CONFIRM_DELAY,
                         remaining: super::APPEARED_WRITE_CONFIRM_ATTEMPTS,
                     },

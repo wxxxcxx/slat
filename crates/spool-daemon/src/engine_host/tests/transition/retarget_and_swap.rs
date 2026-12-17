@@ -892,8 +892,8 @@ fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
             .writes()
             .borrow()
             .iter()
-            .any(|write| { write.window_id == WindowId(2) && write.kind.is_place() }),
-        "the rescue writes directly, never through a timeline: {:?}",
+            .any(|write| { write.window_id == WindowId(2) && write.kind.is_park() }),
+        "the rescue parks directly, never through a timeline: {:?}",
         writer.writes().borrow()
     );
     assert!(

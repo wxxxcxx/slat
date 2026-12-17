@@ -210,10 +210,12 @@ impl WindowWriting for SystemWindowWriter {
     /// (Item #164). Only `Park` and `Unpark` suppress
     /// `AXEnhancedUserInterface` for the duration of their write; every
     /// `Place`, whether `Instant` or `Animated`, leaves the attribute alone
-    /// (Item #196 ticket 01, `accessibility::enhanced_ui_guard`). The
-    /// interactive flag selects the pointer path, which skips clamping, the
-    /// landing readback and never pays the off-Space fallback scan;
-    /// `Reach::OffSpace` is the bounded locator for background-Space windows.
+    /// (Item #196 ticket 01, `accessibility::enhanced_ui_guard`). For `Place`,
+    /// the interactive flag selects the pointer path, which skips clamping,
+    /// the landing readback and never pays the off-Space fallback scan;
+    /// `Park` and `Unpark` always take the full placement path with the
+    /// bounded off-Space locator. `Reach::OffSpace` is the bounded locator for
+    /// background-Space placements.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         let route = write_route(&intent.kind);
         match intent.kind {
@@ -234,26 +236,16 @@ impl WindowWriting for SystemWindowWriter {
             // An unpark lands a parked window back on its target slot: the
             // placement order, off-Space fallback allowed, and the same
             // suppression contract as the park it undoes.
-            WriteKind::Unpark { interactive } => {
-                if interactive {
-                    return self.place_interactive_frame(
-                        window_id,
-                        intent.frame,
-                        WriteAxes::Full,
-                        route.suppress,
-                    );
-                }
-                self.place_frame(
-                    window_id,
-                    intent.frame,
-                    false,
-                    true,
-                    WriteAxes::Full,
-                    FrameOrder::Placement,
-                    route.suppress,
-                    route.verify,
-                )
-            }
+            WriteKind::Unpark { .. } => self.place_frame(
+                window_id,
+                intent.frame,
+                false,
+                true,
+                WriteAxes::Full,
+                FrameOrder::Placement,
+                route.suppress,
+                route.verify,
+            ),
             WriteKind::Place {
                 transition: _,
                 reach,

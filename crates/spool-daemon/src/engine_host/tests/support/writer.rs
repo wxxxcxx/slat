@@ -77,11 +77,8 @@ impl WindowWriting for TestWriter {
                 Ok(())
             }
             WriteKind::Park { interactive } | WriteKind::Unpark { interactive } => {
-                let label = if matches!(intent.kind, WriteKind::Park { .. }) {
-                    "park"
-                } else {
-                    "unpark"
-                };
+                let unpark = matches!(intent.kind, WriteKind::Unpark { .. });
+                let label = if unpark { "unpark" } else { "park" };
                 world
                     .events
                     .borrow_mut()
@@ -109,7 +106,21 @@ impl WindowWriting for TestWriter {
                     .borrow_mut()
                     .push(format!("write:{}", window_id.0));
                 if world.unlisted_windows.contains(&window_id) {
-                    return Err(WindowWriteError::WindowNotFound(window_id));
+                    if !unpark {
+                        return Err(WindowWriteError::WindowNotFound(window_id));
+                    }
+                    // Production Unpark allows the bounded off-Space locator.
+                    world.off_space_writes.push(window_id);
+                    world
+                        .events
+                        .borrow_mut()
+                        .push(format!("off-space-write:{}", window_id.0));
+                    if world.unlocatable_windows.contains(&window_id) {
+                        return Err(WindowWriteError::Platform(format!(
+                            "window #{0} could not be located through AXWindows or the off-Space AX token",
+                            window_id.0
+                        )));
+                    }
                 }
                 if world.reject_writes_for == Some(window_id) {
                     return Err(WindowWriteError::Platform("synthetic refusal".into()));

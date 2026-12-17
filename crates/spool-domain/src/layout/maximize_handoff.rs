@@ -27,6 +27,8 @@ pub struct MaximizeHandoffContext<'a> {
     /// The frame the incoming target returns to in the ordinary layout; the
     /// stand-in flight starts here before flying to the maximize frame.
     pub target_return_frame: Rect,
+    /// The incoming target's live frame at decision time; `None` if unreadable.
+    pub target_live_frame: Option<Rect>,
     pub screen_bounds: Rect,
     pub config: &'a LayoutConfig,
     pub writer: &'a dyn WindowWriting,
@@ -51,6 +53,7 @@ pub fn apply_maximize_handoff(
         previous_return_frame,
         target,
         target_return_frame,
+        target_live_frame,
         screen_bounds,
         config,
         writer,
@@ -63,6 +66,8 @@ pub fn apply_maximize_handoff(
         config.offscreen_corner,
     );
     let mut report = LayoutPassReport::default();
+    let target_really_on_screen =
+        target_live_frame.is_some_and(|frame| crate::frame_is_visible(frame, &[screen_bounds]));
     let max_animation = config.window_frame_animation
         && FrameAnimationSpec::from_layout_config(config).is_some()
         && crate::frame_is_visible(target_rect, &[screen_bounds]);
@@ -100,7 +105,9 @@ pub fn apply_maximize_handoff(
             .stand_in_window_frame(target)
             .filter(|frame| crate::frame_is_visible(*frame, &[screen_bounds]))
             .unwrap_or(target_return_frame);
-        let already_parked = memory.parks_real_window(target);
+        // Memory alone is not proof: the real target must also be offscreen
+        // (or unreadable). A visible live frame always deserves a Park write.
+        let already_parked = memory.parks_real_window(target) && !target_really_on_screen;
         standins.set_mode(target, StandInMode::Transition);
         standins.present(target, face, StandInContent::Snapshot(None));
         let ratio = if target_rect.size.height > 0.0 {
@@ -171,8 +178,7 @@ pub fn apply_maximize_handoff(
     report.writes += 1;
     report.written_windows.push(target);
     let note = WriteNote::whole_frame(None, TransitionKind::Instant);
-    let unpark = memory
-        .parks_real_window(target)
+    let unpark = (memory.parks_real_window(target) || target_really_on_screen)
         .then(|| unpark_arm(effect, screen_bounds, config.offscreen_corner))
         .flatten();
     let result = match unpark {

@@ -17,6 +17,8 @@ pub(super) struct AppearedWriteConfirmation {
     pub(super) pid: ProcessId,
     pub(super) space: SpaceId,
     pub(super) target: Rect,
+    /// The fast-path write was a Cover park, not a Place.
+    pub(super) is_park: bool,
     pub(super) due: Instant,
     pub(super) remaining: u8,
 }

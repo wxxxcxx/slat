@@ -177,20 +177,7 @@ where
                             continue;
                         };
                         if let Some(rect) = restore_rect.or(fallback) {
-                            let _ = self.writer.write(
-                                surface,
-                                WriteIntent {
-                                    frame: rect,
-                                    kind: WriteKind::Place {
-                                        transition: TransitionKind::Instant,
-                                        reach: Reach::Visible,
-                                        clamping: true,
-                                        pid: None,
-                                        interactive: false,
-                                        axes: WriteAxes::Full,
-                                    },
-                                },
-                            );
+                            let _ = self.writer.write(surface, WriteIntent::unpark(rect));
                         }
                     }
                 }
@@ -208,20 +195,7 @@ where
                     && let Some(rect) = restore_rect
                         .or_else(|| self.target_display().map(|display| display.visible_frame))
                 {
-                    let _ = self.writer.write(
-                        surface,
-                        WriteIntent {
-                            frame: rect,
-                            kind: WriteKind::Place {
-                                transition: TransitionKind::Instant,
-                                reach: Reach::Visible,
-                                clamping: true,
-                                pid: None,
-                                interactive: false,
-                                axes: WriteAxes::Full,
-                            },
-                        },
-                    );
+                    let _ = self.writer.write(surface, WriteIntent::unpark(rect));
                 }
                 self.apply_reflow_layout();
                 self.retain_managed_standins();

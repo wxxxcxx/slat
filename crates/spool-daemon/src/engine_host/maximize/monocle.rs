@@ -392,6 +392,7 @@ where
             previous_return_frame,
             target,
             target_return_frame,
+            target_live_frame: live_target_frame,
             screen_bounds: display.visible_frame,
         })
     }

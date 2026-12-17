@@ -7,7 +7,7 @@ use crate::engine_host::EngineDesktop;
 use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
-fn press_monocle_on<D, W, G>(
+pub(super) fn press_monocle_on<D, W, G>(
     host: &mut EngineHost<D, W, G>,
     world: &Rc<RefCell<TestWorld>>,
     window: WindowId,
@@ -720,7 +720,7 @@ fn ticket_03_monocle_enter_handoff_exit_fly_standin_and_unpark() {
 
 /// Item #196: an animated Monocle host whose stand-in events share one ordered
 /// timeline with the writer's park/unpark events.
-fn animated_monocle_host() -> (
+pub(super) fn animated_monocle_host() -> (
     EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     Rc<RefCell<TestWorld>>,
     RecordingEngineStandIns,

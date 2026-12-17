@@ -9,6 +9,11 @@ use crate::layout::{
 use crate::{LogicalWindowId, Rect, StandInContent, StandInPresenter, WindowLimits};
 use std::collections::BTreeMap;
 
+fn set_live_frame(fixture: &Fixture, id: LogicalWindowId, frame: Rect) {
+    let mut state = fixture.state.borrow_mut();
+    state.windows.get_mut(&id).unwrap().frame = Some(frame);
+}
+
 #[test]
 fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_check() {
     let id = LogicalWindowId(5_400_703);
@@ -26,6 +31,7 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
         screen,
         crate::OffscreenCorner::BottomRight,
     );
+    set_live_frame(&fixture, id, offscreen_rect);
     let mut memory = LayoutMemory::default();
     memory.record_applied(
         id,
@@ -63,8 +69,8 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
     // Writing it here would expose it past the still-small cover.
     assert_eq!(
         fixture.state.borrow().windows[&id].frame,
-        Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
-        "the real window never moves while its cover flies"
+        Some(offscreen_rect),
+        "the real window stays parked while its cover flies"
     );
     assert!(
         fixture.standins.reveals.borrow().is_empty(),
@@ -87,8 +93,7 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
     );
     assert_eq!(
         fixture.state.borrow().events,
-        vec!["read:limits:5400703".to_string()],
-        "the pass reads the limits and writes nothing"
+        ["read:limits:5400703", "read:frame:5400703"].map(str::to_owned)
     );
     // The endpoint write belongs to the cover flight, so the pass books no
     // write; the endpoint is the same two-leg landing every covered flight
@@ -327,12 +332,7 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
         screen,
         crate::OffscreenCorner::BottomRight,
     );
-    {
-        let mut state = fixture.state.borrow_mut();
-        let live = state.windows.get_mut(&id).expect("the target window");
-        live.frame = Some(proxy_rect);
-        live.window.cg_bounds = Some(proxy_rect);
-    }
+    set_live_frame(&fixture, id, offscreen_rect);
     let mut memory = LayoutMemory::default();
     memory.record_applied(
         id,
@@ -395,8 +395,8 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
     );
     assert_eq!(
         fixture.state.borrow().windows[&id].frame,
-        Some(proxy_rect),
-        "the real window keeps its cover's frame until the endpoint"
+        Some(offscreen_rect),
+        "the real window stays parked offscreen until the endpoint"
     );
 }
 

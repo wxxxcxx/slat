@@ -229,17 +229,34 @@ where
     fn write_floating_frame(
         &mut self,
         window_id: WindowId,
-        _before: Rect,
+        before: Rect,
         requested: Rect,
     ) -> Result<(), WindowWriteError> {
         // A Floating write supersedes any frame timeline an earlier layout
         // write started for this window: the gesture owns its frame from here.
         self.forget_stand_in_animation_for_surface(window_id);
+        // Item #196: resizing or moving a Floating window while it is parked
+        // offscreen is a Park write (EUI suppressed); an on-screen move or
+        // resize stays an ordinary Place and never turns EUI off.
+        let screens = self
+            .desktop
+            .displays()
+            .map(|displays| {
+                displays
+                    .into_iter()
+                    .map(|display| display.visible_frame)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let parked = !screens.is_empty() && !spool_domain::frame_is_visible(before, &screens);
+        let intent = if parked {
+            WriteIntent::park(requested)
+        } else {
+            WriteIntent::place(requested, false)
+        };
         self.floating_geometry_settling = true;
         self.scheduler.set_gate(ReconcileGate::Settling, false);
-        let result = self
-            .writer
-            .write(window_id, WriteIntent::place(requested, false));
+        let result = self.writer.write(window_id, intent);
         self.scheduler.set_gate(ReconcileGate::Settling, true);
         self.floating_geometry_settling = false;
         result

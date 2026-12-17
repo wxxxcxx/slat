@@ -17,9 +17,8 @@ use super::report::{
 };
 use super::transitions::{FrameTransition, TransitionKind};
 use crate::{
-    DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, SnapshotTarget, StandInContent,
-    StandInMode, StandInPresenter, WindowReading, WindowWriting, WriteIntent,
-    ids::legacy_logical_to_surface,
+    DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, StandInPresenter, WindowReading,
+    WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
 };
 use std::collections::BTreeMap;
 
@@ -195,6 +194,24 @@ pub fn apply_maximize_layout(
                 LayoutWindowReason::InitialTarget
             };
             let transition = FrameTransition::instant(live_frame, effect.frame());
+            // Item #196: the live frame is the target's on-screen truth even
+            // when Layout Memory is empty or holds a stale cover/park.
+            let target_live_frame = match desktop.live_window(legacy_logical_to_surface(target)) {
+                Ok(Some(live)) => live.frame,
+                Ok(None) => None,
+                Err(error) => {
+                    report_error(
+                        diagnostics,
+                        "window facts unreadable",
+                        target,
+                        error.to_string(),
+                        None,
+                        &mut report,
+                    );
+                    report.unreadable_windows.push(target);
+                    None
+                }
+            };
             let cover_frame = cover_visible_frame(last_applied, target, standins);
             let real_face = match last_applied {
                 Some(LayoutEffect::PlaceRealWindow(frame))
@@ -202,38 +219,40 @@ pub fn apply_maximize_layout(
                 {
                     Some(frame)
                 }
-                _ => None,
+                _ => target_live_frame
+                    .filter(|frame| crate::frame_is_visible(*frame, &[screen_bounds])),
             };
-            if target_had_cover {
-                if let Some(face) = cover_frame {
-                    memory.clear_mismatch(target);
-                    memory.record_applied(target, effect);
-                    memory.record_live_frame(target, effect.frame());
-                    pending_target_flight = Some((face, effect.frame()));
-                    report.window_results.push(LayoutWindowReport {
-                        window_id: target,
-                        transition,
-                        status: LayoutWindowStatus::Written(reason),
-                    });
-                    continue;
+            let target_really_on_screen = target_live_frame
+                .is_some_and(|frame| crate::frame_is_visible(frame, &[screen_bounds]));
+            let park_face = if target_had_cover {
+                match cover_frame {
+                    Some(face) if !target_really_on_screen => {
+                        memory.clear_mismatch(target);
+                        memory.record_applied(target, effect);
+                        memory.record_live_frame(target, effect.frame());
+                        pending_target_flight = Some((face, effect.frame()));
+                        report.window_results.push(LayoutWindowReport {
+                            window_id: target,
+                            transition,
+                            status: LayoutWindowStatus::Written(reason),
+                        });
+                        continue;
+                    }
+                    Some(face) => Some(face),
+                    None => real_face,
                 }
-            } else if let Some(face) = cover_frame.or(real_face) {
-                let ratio = if effect.frame().size.height > 0.0 {
-                    effect.frame().size.width / effect.frame().size.height
-                } else {
-                    1.0
-                };
-                standins.set_mode(target, StandInMode::Transition);
-                standins.present(target, face, StandInContent::Snapshot(None));
-                standins.register_snapshot(
+            } else {
+                cover_frame.or(real_face)
+            };
+            if let Some(face) = park_face {
+                let park_at = transition::prepare_target_cover(
                     target,
-                    SnapshotTarget {
-                        target_aspect_ratio: ratio,
-                        best_capture_size: effect.frame().size,
-                    },
+                    face,
+                    effect.frame(),
+                    screen_bounds,
+                    config,
+                    standins,
                 );
-                let park_at =
-                    calculate_offscreen_rect(face.size, screen_bounds, config.offscreen_corner);
                 pending_target_park = Some(PendingTargetPark {
                     face,
                     park_at,

@@ -388,3 +388,98 @@ fn an_application_that_undoes_the_fast_path_write_is_reasserted_and_then_hands_o
         "an application that keeps rejecting its target must be diagnosed"
     );
 }
+
+#[test]
+fn a_covered_appeared_window_confirmation_reasserts_with_a_park() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    let default_frame = Rect::new(250.0, 180.0, 720.0, 520.0);
+    add_appeared_window(&world, window_id, default_frame, vec![SpaceId(7)]);
+    world.borrow_mut().limits.insert(
+        window_id,
+        WindowLimits {
+            min_width: Some(900.0),
+            min_height: Some(700.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+    assert!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "park:3"),
+        "the covered appearance parks the real window"
+    );
+
+    // The application restores its default frame without posting a fact.
+    world.borrow_mut().frames.insert(window_id, default_frame);
+    if let Some(live) = world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|live| live.id() == window_id)
+    {
+        live.frame = Some(default_frame);
+    }
+    world.borrow_mut().events.borrow_mut().clear();
+    host.confirm_appeared_writes(std::time::Instant::now() + Duration::from_secs(1));
+
+    assert!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "park:3"),
+        "a Cover confirmation reasserts through Park so EUI stays suppressed: {:?}",
+        world.borrow().events.borrow()
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    assert!(
+        !spool_domain::frame_is_visible(world.borrow().frames[&window_id], &[display]),
+        "the confirmation puts the real window back off screen"
+    );
+}
+
+#[test]
+fn an_onscreen_layout_correction_stays_a_place_without_eui_suppression() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    let display = host.target_display().unwrap().visible_frame;
+    let displaced = Rect::new(30.0, 50.0, 200.0, 150.0);
+    assert!(spool_domain::frame_is_visible(displaced, &[display]));
+    world.borrow_mut().frames.insert(WindowId(1), displaced);
+    if let Some(live) = world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|live| live.id() == WindowId(1))
+    {
+        live.frame = Some(displaced);
+    }
+    world.borrow_mut().events.borrow_mut().clear();
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    host.on_tick();
+
+    let events = world.borrow().events.borrow().clone();
+    assert!(
+        events.iter().any(|event| event == "write:1"),
+        "the on-screen correction writes the window: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| event != "park:1" && event != "unpark:1"),
+        "an on-screen Place must not suppress EUI: {events:?}"
+    );
+}

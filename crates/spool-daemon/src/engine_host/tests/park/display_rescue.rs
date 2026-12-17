@@ -217,3 +217,23 @@ fn a_parked_rescue_that_cannot_read_the_display_inventory_retries_and_reports_on
     );
     assert_ne!(world.borrow().frames[&WindowId(2)], parked);
 }
+
+#[test]
+fn reanchored_park_write_is_a_park_for_eui_suppression() {
+    let (mut host, world, _) = host_with_a_window_parked_on_the_secondary_display();
+    world.borrow_mut().displays.remove(1);
+    world.borrow_mut().events.borrow_mut().clear();
+
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    let events = world.borrow().events.borrow().clone();
+    assert!(
+        events.iter().any(|event| event == "park:2"),
+        "re-anchoring a parked frame emits Park, not Place: {events:?}"
+    );
+    assert!(
+        events.iter().all(|event| event != "unpark:2"),
+        "a parked re-anchor never unparks: {events:?}"
+    );
+}

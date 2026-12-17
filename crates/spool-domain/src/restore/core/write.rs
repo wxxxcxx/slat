@@ -21,8 +21,21 @@ impl<'a> RestoreCore<'a> {
         diagnostics: &dyn DiagnosticsReporting,
     ) -> bool {
         let mut last_refusal: Option<WindowWriteError> = None;
+        // Item #196: a restore of a parked/offscreen window is an Unpark so
+        // the platform suppresses the application's own animation. A visible
+        // window keeps the ordinary Place contract.
+        let current_frame = self
+            .desktop
+            .window_server_frame(legacy_logical_to_surface(window_id))
+            .or_else(|| {
+                self.fresh_live_window(window_id)
+                    .ok()
+                    .flatten()
+                    .and_then(|window| window.frame)
+            });
+        let unpark = current_frame.is_none_or(|frame| !frame_is_visible(frame, screens));
         for attempt in 0..self.attempts {
-            if let Err(error) = self.write_frame(window_id, target, on_visible_space) {
+            if let Err(error) = self.write_frame(window_id, target, on_visible_space, unpark) {
                 last_refusal = Some(error);
             }
             if self.window_landed(window_id, screens) {
@@ -84,7 +97,12 @@ impl<'a> RestoreCore<'a> {
         window_id: LogicalWindowId,
         target: Rect,
         on_visible_space: bool,
+        unpark: bool,
     ) -> Result<(), WindowWriteError> {
+        let surface = legacy_logical_to_surface(window_id);
+        if unpark {
+            return self.writer.write(surface, WriteIntent::unpark(target));
+        }
         let place = |reach| WriteIntent {
             frame: target,
             kind: WriteKind::Place {
@@ -97,17 +115,12 @@ impl<'a> RestoreCore<'a> {
             },
         };
         if !on_visible_space {
-            return self
-                .writer
-                .write(legacy_logical_to_surface(window_id), place(Reach::OffSpace));
+            return self.writer.write(surface, place(Reach::OffSpace));
         }
-        match self
-            .writer
-            .write(legacy_logical_to_surface(window_id), place(Reach::Visible))
-        {
-            Err(WindowWriteError::WindowNotFound(_)) => self
-                .writer
-                .write(legacy_logical_to_surface(window_id), place(Reach::OffSpace)),
+        match self.writer.write(surface, place(Reach::Visible)) {
+            Err(WindowWriteError::WindowNotFound(_)) => {
+                self.writer.write(surface, place(Reach::OffSpace))
+            }
             other => other,
         }
     }

@@ -314,8 +314,8 @@ fn clicking_the_green_control_enters_fullscreen_once_after_revealing_the_window(
     );
     assert_eq!(
         world.borrow().events.borrow().as_slice(),
-        &["write:1", "activate:1", "fullscreen:1"],
-        "reveal-first: place the real window, activate it, then press"
+        &["unpark:1", "write:1", "activate:1", "fullscreen:1"],
+        "reveal-first: unpark the real window, activate it, then press"
     );
     assert_eq!(world.borrow().activated, vec![WindowId(1)]);
     assert_eq!(world.borrow().interactive_writes, 1);

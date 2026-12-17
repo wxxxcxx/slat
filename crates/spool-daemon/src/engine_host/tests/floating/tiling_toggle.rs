@@ -353,6 +353,15 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
         }
     );
     assert!(!host.spaces.parks_real_window(LogicalWindowId(1)));
+    assert!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "unpark:1"),
+        "restoring a parked window to floating emits Unpark so EUI is suppressed"
+    );
     assert_eq!(
         standins.events.borrow().as_slice(),
         &["present:1", "dismiss:1"]
