@@ -4,6 +4,7 @@ use super::routing::PassFacts;
 use crate::geometry::Rect;
 use crate::ids::LogicalWindowId;
 use crate::layout::LayoutEffect;
+use crate::native_anim::FlightIntent;
 use crate::window::WindowLimits;
 
 /// How one changed window of a settled pass is presented (the
@@ -119,6 +120,18 @@ pub trait LayoutPresentation {
 
     /// Drop every animation without landing.
     fn abandon_all(&mut self);
+
+    /// Enqueue a cover flight directly from a Maximize/Monocle layout pass:
+    /// the cover travels `from` → `target` and its endpoint switches identity
+    /// (`Land`) or stays resident (`Resident`). Default: no animation state.
+    fn begin_cover_flight(
+        &mut self,
+        _window_id: LogicalWindowId,
+        _from: Rect,
+        _target: Rect,
+        _intent: FlightIntent,
+    ) {
+    }
 
     /// The stand-in frame timelines queued but not yet started: the engine
     /// host starts each between the pass and the next loop boundary, on the

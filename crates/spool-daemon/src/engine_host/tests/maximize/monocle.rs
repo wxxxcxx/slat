@@ -943,3 +943,58 @@ fn monocle_reentry_discards_an_interrupted_exit_sibling_restore() {
         world.borrow().events.borrow()
     );
 }
+
+#[test]
+fn monocle_cover_flight_is_owned_by_the_presentation_state_machine() {
+    let (mut host, world, _) = animated_monocle_host();
+    host.start();
+    press_monocle_on(&mut host, &world, WindowId(1));
+    let target = legacy_surface_to_logical(WindowId(1));
+    assert!(
+        host.presentation.animated_windows().contains(&target),
+        "the Monocle cover flight lives in NativeAnim"
+    );
+    assert!(!host.presentation.is_idle());
+
+    settle_frame_animations(&mut host);
+
+    assert!(!host.presentation.animated_windows().contains(&target));
+    assert!(
+        host.presentation.is_idle(),
+        "the presentation is idle once the cover flight completes"
+    );
+}
+
+#[test]
+fn monocle_exit_siblings_restore_inside_the_landing_drain() {
+    let (mut host, world, _) = animated_monocle_host();
+    host.start();
+    press_monocle_on(&mut host, &world, WindowId(1));
+    settle_frame_animations(&mut host);
+    world.borrow_mut().events.borrow_mut().clear();
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    host.advance_frame_animations(std::time::Instant::now() + std::time::Duration::from_secs(10));
+    let before_drain = world.borrow().events.borrow().clone();
+    assert!(
+        !before_drain
+            .iter()
+            .any(|event| event == "unpark:1" || event == "unpark:2"),
+        "neither the target nor the sibling restores before the drain: {before_drain:?}"
+    );
+
+    host.drain_transition_completions();
+
+    let events = world.borrow().events.borrow().clone();
+    let unpark_target = event_position(&events, "unpark:1");
+    let unpark_sibling = event_position(&events, "unpark:2");
+    assert!(
+        unpark_target < unpark_sibling,
+        "target Unpark precedes the sibling restore: {events:?}"
+    );
+}

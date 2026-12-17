@@ -63,7 +63,6 @@ use standins::StandInControlsState;
 use standins::StandInSpaceReconciler;
 use writers::{
     EngineDesktop, GracefulRestoreRunner, control_grace_writer, interactive_control_grace_writer,
-    registry_writer,
 };
 
 use crate::debug_seam::e2e_empty_desktop;
@@ -291,15 +290,6 @@ where
     /// an unreadable AX snapshot cannot keep a stand-in over a maximized
     /// window — and a cover whose target cannot show the real window stays up.
     pending_maximize_standin_settle: BTreeMap<LogicalWindowId, StandInWrite>,
-    /// Covered Maximize targets whose cover flies the enlarge (Item #167):
-    /// the real window's landing frame, written when the cover's frame
-    /// timeline reaches it. Present = the cover flight owns the target's
-    /// identity switch; the loop must not settle the cover from live facts
-    /// first.
-    pending_maximize_cover_landings: BTreeMap<LogicalWindowId, Rect>,
-    /// Maximize cover flights that end as a resident stand-in: their timeline
-    /// completion switches to Resident mode instead of landing a real window.
-    pending_maximize_resident_standins: BTreeSet<LogicalWindowId>,
     /// Neighbours an animated Maximize exit deferred until its target's cover
     /// flight lands (Item #196), keyed by the target that owns the endpoint.
     pending_maximize_exit_siblings: BTreeMap<LogicalWindowId, PendingMaximizeExitSiblings>,

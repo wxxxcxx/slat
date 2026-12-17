@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use spool_domain::{
     AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel, DisplayInfo,
-    FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
+    FlightIntent, FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
     LayoutPresentation, LayoutWindowStatus, LogicalWindowId, NativeAnim, PassFacts,
     PresentationBegin, PresentationDecision, Rect, SpaceId, StandInFlight, TransitionInterruption,
     TransitionKind, WindowLimits, WindowWriting, WriteIntent,
@@ -105,6 +105,17 @@ impl LayoutPresentation for CompositePresentation {
 
     fn pending_stand_in_flights(&mut self) -> Vec<StandInFlight> {
         self.native.pending_stand_in_flights()
+    }
+
+    fn begin_cover_flight(
+        &mut self,
+        window_id: LogicalWindowId,
+        from: Rect,
+        target: Rect,
+        intent: FlightIntent,
+    ) {
+        self.native
+            .begin_cover_flight(window_id, from, target, intent);
     }
 
     fn notify_animation_completed(&mut self, window_id: LogicalWindowId) -> CompletionDisposition {

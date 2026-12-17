@@ -161,6 +161,29 @@ impl NativeAnim {
         }
     }
 
+    /// Enqueue one cover flight directly (Maximize/Monocle cover path):
+    /// drop any pending landing and claim for the window, then start a fresh
+    /// queued flight from `from` to `target` with the given endpoint intent.
+    pub fn begin_cover_flight(
+        &mut self,
+        window_id: LogicalWindowId,
+        from: Rect,
+        target: Rect,
+        intent: FlightIntent,
+    ) {
+        self.landing_queue.retain(|id| *id != window_id);
+        self.claims.remove(&window_id);
+        self.flights.insert(
+            window_id,
+            FlightState {
+                origin: from,
+                target,
+                intent,
+                phase: FlightPhase::Queued,
+            },
+        );
+    }
+
     /// Drain queued flights for the engine loop boundary to hand to the
     /// platform.
     pub fn pending_stand_in_flights(&mut self) -> Vec<StandInFlight> {

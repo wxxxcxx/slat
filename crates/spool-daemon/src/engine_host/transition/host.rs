@@ -24,6 +24,7 @@ where
                     vec![flight.window_id],
                 );
                 self.presentation.abandon(flight.window_id);
+                self.settle_pending_maximize_exit_siblings(flight.window_id);
                 continue;
             }
             self.start_stand_in_frame_animation(flight.window_id, flight.from, flight.target, now);
@@ -103,6 +104,7 @@ where
                 // converges (ADR-0032: no rollback to the pre-animation frame).
                 self.presentation.abandon(tick.window_id);
                 retained.push(tick.window_id);
+                self.settle_pending_maximize_exit_siblings(tick.window_id);
                 continue;
             };
             let Some(space) = self.spaces.window_space(tick.window_id) else {
@@ -110,6 +112,7 @@ where
                 // facts won, the flight goes without a landing.
                 self.presentation.abandon(tick.window_id);
                 retained.push(tick.window_id);
+                self.settle_pending_maximize_exit_siblings(tick.window_id);
                 continue;
             };
             let registry = super::super::writers::registry_writer(&self.writer, &self.identity);
@@ -130,6 +133,10 @@ where
                     .notify_landing_outcome(tick.window_id, false);
                 retained.push(tick.window_id);
             }
+            // The target's landing is the deferred Maximize exit sibling
+            // restore's endpoint: settle the siblings only after the target
+            // has landed (or its landing was refused and retained).
+            self.settle_pending_maximize_exit_siblings(tick.window_id);
         }
         self.standins
             .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());

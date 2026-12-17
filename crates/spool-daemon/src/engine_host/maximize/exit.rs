@@ -176,16 +176,16 @@ where
         // reason is gone), so any pending settle is dropped rather than acted
         // on.
         self.pending_maximize_standin_settle.clear();
-        // A cover flight in progress owed its endpoint to this Maximize entry;
-        // the exit re-judges the window, so the deferred landing is dropped
-        // with the timeline that would have fired it (Item #167).
-        self.pending_maximize_cover_landings.clear();
-        self.pending_maximize_resident_standins.clear();
         // Leaving a Maximize re-evaluates every window it restores, so any
         // stand-in timeline an earlier flight started is superseded.
         self.cancel_frame_animations("maximize exit re-judges every window");
 
         let placements = self.maximize_exit_placements(space, &exit, &display);
+        // The exit re-judges these windows, so an earlier cover flight's
+        // endpoint is dropped with the timeline that would have fired it.
+        for placement in &placements {
+            self.presentation.abandon(placement.window_id);
+        }
         let pass_now = std::time::Instant::now();
         let report = {
             let writer = interactive_control_grace_writer(
