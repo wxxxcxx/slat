@@ -1,7 +1,6 @@
 //! What a Split Handle gesture shows and writes, including the release dual path.
 
 use super::super::*;
-use crate::test_support_ids::legacy_logical_to_surface;
 use spool_domain::LogicalWindowId;
 
 #[test]
@@ -106,10 +105,9 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     );
 }
 
-/// Ticket 07 / Q9: a Split Handle drag takes over only its own cascade. A
-/// window outside it keeps animating while the gesture runs, and its landing
-/// touches no covered window — follow and transition clocks coexist on one
-/// Space without geometric interference.
+/// The gesture takes over only its own cascade: a window outside it keeps
+/// its stand-in flight running, while the cascade windows switch to the
+/// gesture-owned follow and land on MouseUp without any mid-drag Unpark.
 #[test]
 fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -127,10 +125,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
 
-    // Seed one park-path flight per window through the real decision body
-    // (the amended predicate routes only limit-violating targets to the
-    // park path): the flying set is what the gesture must leave alone
-    // (ADR-0044 §6).
+    // Seed one park-path flight per window through the real decision body.
     let mut targets = BTreeMap::new();
     for index in 0..3 {
         let window_id = WindowId(index + 1);
@@ -203,8 +198,8 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     });
     assert_eq!(
         host.presentation.animated_windows(),
-        BTreeSet::from([LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]),
-        "ADR-0044 §6: the gesture takes nothing over — every flight keeps running"
+        outside,
+        "the gesture takes over only its cascade; the outside flight keeps running"
     );
 
     let presentations_before_drag = standins.presentations.borrow().len();
@@ -217,30 +212,35 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     assert_eq!(
         &standins.presentations.borrow()[presentations_before_drag..],
         &[][..],
-        "a drag tick presents nothing: the follow clock is retired"
+        "a drag tick presents nothing: it only writes stand-in frames"
     );
     assert_eq!(
         writer.writes().borrow().len(),
         writes_before_tick,
-        "a drag tick writes nothing"
+        "a drag tick writes no real window"
+    );
+    assert!(
+        standins
+            .stand_in_frames
+            .borrow()
+            .iter()
+            .any(|(id, _)| *id == LogicalWindowId(2)),
+        "the cascade stand-ins follow the drag"
     );
 
-    // The flights complete while the gesture is live: the completion
-    // mailbox is engine work, not gesture work, so drains inside the drag
-    // land them — alone, on their own newest targets, without any write
-    // from the gesture itself (two clocks, one Space, no interference).
-    // One landing per boundary, so drain until idle.
+    // The outside flight keeps its native timeline and finishes after the
+    // gesture releases; the gesture itself lands only the cascade.
+    let drag_point = Point::new(point.x, point.y + 10.0);
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: drag_point,
+    });
+    settle_frame_animations(&mut host);
     while !host.presentation.is_idle() {
         host.drain_transition_completions();
     }
     let writes = writer.writes().borrow().clone();
     let landed = &writes[writes_before_tick..];
-    let landing_writes: BTreeSet<WindowId> = landed.iter().map(|write| write.window_id).collect();
-    assert_eq!(
-        landing_writes,
-        BTreeSet::from([WindowId(1), WindowId(2), WindowId(3)]),
-        "only the flights' own landings wrote: {landed:?}"
-    );
     let place = landed
         .iter()
         .find(|write| write.window_id == WindowId(1) && write.kind.is_place())
@@ -249,6 +249,12 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
         place.frame,
         Some(targets[&WindowId(1)]),
         "the outside window lands on the layout target it was flying toward"
+    );
+    assert!(
+        landed
+            .iter()
+            .any(|write| write.window_id == WindowId(2) && write.kind.is_unpark()),
+        "the cascade releases through Unpark: {landed:?}"
     );
 }
 
@@ -387,26 +393,56 @@ impl ReleaseWorld {
     }
 }
 
-/// MouseDown arms the gesture without a single write or present; drag
-/// ticks keep that invariant while the ratio follows the pointer.
+/// MouseDown covers the dragged cascade with Transition stand-ins and parks
+/// the real windows offscreen; each drag tick writes only the stand-in frame,
+/// with zero real-window writes.
 #[test]
-fn a_split_handle_drag_takes_no_windows_and_presents_nothing_until_release() {
+fn a_split_handle_drag_covers_and_parks_then_follows_with_stand_in_frames() {
     let mut world = release_world();
     let baseline_ratio = world.ratio();
-    world.arm_and_drag(-40.0);
-
+    world.host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: world.handle_centre,
+    });
     assert!(
         world.host.split_handle_drag.is_active(),
         "the gesture armed at MouseDown"
     );
+    let begin_writes = world.writer.writes().borrow().clone();
+    assert_eq!(begin_writes.len(), 2, "both cascade windows park once");
     assert!(
-        world.writer.writes().borrow().is_empty(),
-        "MouseDown writes nothing: {writes:?}",
-        writes = world.writer.writes().borrow()
+        begin_writes.iter().all(|write| write.kind.is_park()),
+        "MouseDown writes only Park: {begin_writes:?}"
+    );
+    assert_eq!(
+        world.recording.presentations.borrow().len(),
+        2,
+        "both cascade windows present a Transition cover"
     );
     assert!(
-        world.standins.inner.presentations.borrow().is_empty(),
-        "MouseDown presents no cover: the follow clock is retired"
+        world
+            .recording
+            .modes
+            .borrow()
+            .iter()
+            .all(|(_, mode)| *mode == spool_domain::StandInMode::Transition),
+        "covers start in Transition style"
+    );
+
+    world.host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: world.dragged(-40.0),
+    });
+    assert_eq!(
+        world.writer.writes().borrow().len(),
+        2,
+        "a drag tick writes no real window"
+    );
+    assert_eq!(
+        world.recording.stand_in_frames.borrow().len(),
+        2,
+        "each cascade window receives one stand-in frame per tick"
     );
     assert!(
         world.ratio() != baseline_ratio,
@@ -416,17 +452,11 @@ fn a_split_handle_drag_takes_no_windows_and_presents_nothing_until_release() {
     );
 }
 
-/// The release commit routes each changed leaf through the ADR-0044 §1
-/// dual path: under the amended predicate (item #138) every release
-/// target holds its leaf's own limits — a slot-drag exchange or ratio
-/// change never parks — so both leaves direct-write once with the
-/// interactive writer's animation intent, in the same pass, and no
-/// stand-in presents (ADR-0044 §1, 2026-12-03 Amendment).
+/// The release settles each covered window once: a fitting target writes one
+/// `Unpark` onto the dragged geometry and hides the stand-in (no retire).
 #[test]
-fn a_split_handle_release_lands_the_dual_path_once() {
+fn a_split_handle_release_unparks_each_fitting_stand_in_once() {
     let mut world = release_world();
-    // Shrink the first leaf: the release reflows both leaves into the
-    // dragged ratio (both targets hold their limits).
     world.arm_and_drag(-40.0);
     let writes_before_release = world.writer.writes().borrow().len();
     world.mouse_up(-40.0);
@@ -434,65 +464,54 @@ fn a_split_handle_release_lands_the_dual_path_once() {
     let writes = world.writer.writes().borrow().clone();
     let release_writes = &writes[writes_before_release..];
     assert_eq!(
-        world.host.frame_animator.animated_windows().len(),
+        release_writes.len(),
         2,
-        "both leaves animate: {release_writes:?}"
+        "one Unpark per covered window: {release_writes:?}"
     );
     assert!(
-        release_writes.iter().any(|write| write.kind.is_park()),
-        "the fitting release parks behind Transition covers: {release_writes:?}"
+        release_writes.iter().all(|write| write.kind.is_unpark()),
+        "the release writes only Unpark: {release_writes:?}"
     );
-    assert!(
-        !world.recording.presentations.borrow().is_empty(),
-        "Transition covers present for the release"
-    );
-    assert!(
-        !world
-            .recording
-            .transition_resize_parking_suppressed
-            .borrow()
-            .last()
-            .cloned()
-            .unwrap()
-            .is_empty(),
-        "the parking-linkage set holds the flying windows"
-    );
-
     let new_targets = current_layout_targets(&world.host);
-    settle_frame_animations(&mut world.host);
-    let landed = world.writer.writes().borrow().clone();
-    for window_id in new_targets.keys().copied() {
-        let last = landed.iter().rev().find(|write| {
-            write.window_id == legacy_logical_to_surface(window_id) && write.kind.is_place()
-        });
-        if let Some(last) = last {
-            assert_eq!(
-                last.frame,
-                Some(new_targets[&window_id]),
-                "the timeline writes the dragged ratio's layout"
-            );
-        }
+    for write in release_writes {
+        let logical = crate::test_support_ids::legacy_surface_to_logical(write.window_id);
+        assert_eq!(
+            write.frame,
+            Some(new_targets[&logical]),
+            "each Unpark lands on the dragged layout target"
+        );
     }
     assert!(
-        world.host.presentation.is_idle(),
-        "the flights converge after the landings"
+        world.standins.inner.presented_windows().is_empty(),
+        "the landed stand-ins hide"
     );
+    assert!(
+        world
+            .recording
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("retire:")),
+        "the release hides only, never retires: {:?}",
+        world.recording.events.borrow()
+    );
+    assert!(
+        world.host.frame_animator.animated_windows().is_empty(),
+        "the release lands directly without starting a new timeline"
+    );
+    assert!(world.host.presentation.is_idle());
 }
 
-/// ADR-0044 §4: the release's animation-intent write arms the bounded
-/// compositor-check exemption. A settled pass inside the system tween (a
-/// space-switch tail, a rule reflow) must not judge the compositor's
-/// mid-flight frame and rewrite the window — that instant rewrite is the
-/// hard jump that cuts the tween the release just started.
+/// The release writes an instant `Unpark` with no application tween, so a
+/// following settled pass converges a real window that drifted off its slot.
 #[test]
-fn a_release_tween_is_exempt_from_the_following_settled_pass() {
+fn a_settled_pass_after_release_converges_a_drifted_window() {
     let mut world = release_world();
     world.arm_and_drag(-40.0);
     world.mouse_up(-40.0);
     let writes_after_release = world.writer.writes().borrow().len();
     let target = current_layout_targets(&world.host)[&LogicalWindowId(1)];
-    // The application is mid-tween: the compositor shows neither endpoint.
-    let mid_tween = Rect::new(
+    let drifted = Rect::new(
         target.origin.x - 20.0,
         target.origin.y,
         target.size.width,
@@ -503,28 +522,29 @@ fn a_release_tween_is_exempt_from_the_following_settled_pass() {
         .state()
         .borrow_mut()
         .window_server_frames
-        .insert(WindowId(1), mid_tween);
+        .insert(WindowId(1), drifted);
     let display = world.host.target_display().expect("a display");
     world
         .host
         .apply_layout_for(&display, spool_domain::PassOrigin::Background);
 
+    let writes = world.writer.writes().borrow().clone();
     assert_eq!(
-        world.writer.writes().borrow().len(),
-        writes_after_release,
-        "the mid-tween compositor frame is exempt, not an instant rewrite: {writes:?}",
-        writes = world.writer.writes().borrow()
+        writes.len(),
+        writes_after_release + 1,
+        "the settled pass corrects the drifted window: {writes:?}"
     );
+    let correction = writes.last().unwrap();
+    assert_eq!(correction.window_id, WindowId(1));
+    assert!(correction.kind.is_place());
+    assert_eq!(correction.frame, Some(target));
 }
 
-/// A Swap executed while the gesture was live defers its pass to zero
-/// writes (diagnosed, never silent) and the MouseUp release lands the
-/// swapped tree: under the amended predicate (item #138) both leaves'
-/// targets hold their own limits, so the release direct-writes both once
-/// with the interactive writer's animation intent — the owner's
-/// exchange, no stand-in, no park.
+/// A Swap executed while the gesture was live defers its pass to zero writes
+/// (diagnosed, never silent), and the MouseUp release settles both covered
+/// windows onto the swapped layout through Unpark.
 #[test]
-fn a_release_landing_a_commanded_swap_direct_writes_both_leaves() {
+fn a_release_landing_a_commanded_swap_unparks_both_leaves() {
     let mut world = release_world();
     world.arm_and_drag(-40.0);
     let writes_before_command = world.writer.writes().borrow().len();
@@ -551,77 +571,81 @@ fn a_release_landing_a_commanded_swap_direct_writes_both_leaves() {
         }),
         "the deferral is diagnosed"
     );
-    assert!(
-        world.recording.presentations.borrow().is_empty(),
-        "the deferred pass presents nothing"
-    );
 
     world.mouse_up(-40.0);
     let new_targets = current_layout_targets(&world.host);
     let writes = world.writer.writes().borrow().clone();
     let release_writes = &writes[writes_before_command..];
     assert_eq!(
-        world.host.frame_animator.animated_windows().len(),
+        release_writes.len(),
         2,
-        "both swapped leaves animate at the release: {release_writes:?}"
+        "one Unpark per swapped leaf: {release_writes:?}"
     );
     assert!(
-        release_writes.iter().any(|write| write.kind.is_park()),
-        "the swap release parks behind Transition covers: {release_writes:?}"
+        release_writes.iter().all(|write| write.kind.is_unpark()),
+        "the release writes only Unpark: {release_writes:?}"
     );
-    assert!(
-        !world.recording.presentations.borrow().is_empty(),
-        "Transition covers present for the swap release"
-    );
-    assert!(
-        !world
-            .recording
-            .transition_resize_parking_suppressed
-            .borrow()
-            .last()
-            .cloned()
-            .unwrap()
-            .is_empty(),
-        "the parking-linkage set holds the swapped windows"
-    );
-
-    settle_frame_animations(&mut world.host);
-    let landed = world.writer.writes().borrow().clone();
     for window_id in new_targets.keys().copied() {
-        let last = landed.iter().rev().find(|write| {
-            write.window_id == legacy_logical_to_surface(window_id) && write.kind.is_place()
-        });
-        if let Some(last) = last {
-            assert_eq!(last.frame, Some(new_targets[&window_id]));
-        }
+        let last = release_writes
+            .iter()
+            .find(|write| {
+                write.window_id == crate::test_support_ids::legacy_logical_to_surface(window_id)
+            })
+            .expect("each leaf lands once");
+        assert_eq!(last.frame, Some(new_targets[&window_id]));
     }
     assert!(
-        world.host.presentation.is_idle(),
-        "the flights converge after the landings"
+        world.standins.inner.presented_windows().is_empty(),
+        "the landed stand-ins hide"
     );
+    assert!(world.host.presentation.is_idle());
 }
 
-/// Every cancel path — the Space left the visible set, a display change,
-/// application termination — ends the gesture with zero real-window
-/// writes and zero stand-in presents. ADR-0022 stands: the dragged ratio
-/// is not rolled back.
+/// Every cancel path restores the pre-drag Slot Profile and settles the
+/// covered windows back to that layout with no stranded parked window.
 #[test]
-fn a_canceled_split_handle_drag_writes_nothing_and_keeps_the_ratio() {
+fn a_canceled_split_handle_drag_restores_the_layout_and_withdraws_standins() {
     let mut world = release_world();
     let baseline_ratio = world.ratio();
+    let baseline_targets = current_layout_targets(&world.host);
     world.arm_and_drag(-40.0);
+    let writes_before_cancel = world.writer.writes().borrow().len();
     world
         .host
         .cancel_pointer_interactions_not_visible(&BTreeSet::new());
 
-    assert!(
-        world.writer.writes().borrow().is_empty(),
-        "the cancel wrote nothing: {writes:?}",
-        writes = world.writer.writes().borrow()
+    let writes = world.writer.writes().borrow().clone();
+    let cancel_writes = &writes[writes_before_cancel..];
+    assert_eq!(
+        cancel_writes.len(),
+        2,
+        "one Unpark per covered window: {cancel_writes:?}"
     );
     assert!(
-        world.standins.inner.presentations.borrow().is_empty(),
-        "the cancel presented no stand-in and withdrew none"
+        cancel_writes.iter().all(|write| write.kind.is_unpark()),
+        "the cancel restores parked windows with Unpark: {cancel_writes:?}"
+    );
+    for write in cancel_writes {
+        let logical = crate::test_support_ids::legacy_surface_to_logical(write.window_id);
+        assert_eq!(
+            write.frame,
+            Some(baseline_targets[&logical]),
+            "the cancel restores the pre-drag slot geometry"
+        );
+    }
+    assert!(
+        world.standins.inner.presented_windows().is_empty(),
+        "the cancel withdraws every stand-in"
+    );
+    assert!(
+        world
+            .recording
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("retire:")),
+        "the cancel hides only, never retires: {:?}",
+        world.recording.events.borrow()
     );
     assert!(
         !world.host.split_handle_drag.is_active(),
@@ -629,28 +653,39 @@ fn a_canceled_split_handle_drag_writes_nothing_and_keeps_the_ratio() {
     );
     let ratio = world.ratio();
     assert!(
-        ratio < baseline_ratio,
-        "ADR-0022: a cancel does not roll the dragged ratio back:              {baseline_ratio} -> {ratio}"
+        (ratio - baseline_ratio).abs() < 1e-12,
+        "a cancel restores the pre-drag ratio: {baseline_ratio} -> {ratio}"
     );
 }
 
-/// A MouseUp without a moved pointer finds no changed window: the
-/// release pass writes nothing and the gesture ends cleanly.
+/// A MouseUp without a moved pointer returns both covered windows to their
+/// original slots through Unpark and withdraws the stand-ins.
 #[test]
-fn a_zero_delta_split_handle_release_writes_nothing() {
+fn a_zero_delta_split_handle_release_returns_each_window_to_its_slot() {
     let mut world = release_world();
+    let baseline_targets = current_layout_targets(&world.host);
     world.host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: world.handle_centre,
     });
     world.mouse_up(0.0);
-    assert!(
-        world.writer.writes().borrow().is_empty(),
-        "a zero-delta release writes nothing: {writes:?}",
-        writes = world.writer.writes().borrow()
+    let writes = world.writer.writes().borrow().clone();
+    assert_eq!(
+        writes.len(),
+        4,
+        "two parks at MouseDown and two Unparks at release: {writes:?}"
     );
-    assert!(world.standins.inner.presentations.borrow().is_empty());
+    let release_writes = &writes[2..];
+    assert!(
+        release_writes.iter().all(|write| write.kind.is_unpark()),
+        "the release returns both windows through Unpark: {release_writes:?}"
+    );
+    for write in release_writes {
+        let logical = crate::test_support_ids::legacy_surface_to_logical(write.window_id);
+        assert_eq!(write.frame, Some(baseline_targets[&logical]));
+    }
+    assert!(world.standins.inner.presented_windows().is_empty());
     assert!(
         !world.host.split_handle_drag.is_active(),
         "the gesture ended with the MouseUp"

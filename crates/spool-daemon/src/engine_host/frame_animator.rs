@@ -26,6 +26,16 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
+    /// Whether a stand-in frame timeline currently owns `window_id`. The
+    /// Split Handle drag takes an in-flight window over from its current
+    /// stand-in frame without landing the real window.
+    pub(in crate::engine_host) fn has_stand_in_frame_animation(
+        &self,
+        window_id: LogicalWindowId,
+    ) -> bool {
+        self.frame_animator.stand_ins.contains_key(&window_id)
+    }
+
     #[cfg(test)]
     pub(in crate::engine_host) fn frame_animation_hz(&self) -> u32 {
         self.frame_animator.clock.hz

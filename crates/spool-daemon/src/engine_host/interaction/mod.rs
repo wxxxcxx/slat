@@ -4,9 +4,9 @@ use super::EngineDesktop;
 use super::EngineHost;
 use super::NativePress;
 use spool_domain::{
-    DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LayoutPassReport,
-    LogicalWindowId, PointerCursor, PointerEvent, SlotDragState, SlotDragTarget, SpaceId,
-    WindowLayer, WindowWriting, split_handle_at, split_handle_placements,
+    DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LogicalWindowId,
+    PointerCursor, PointerEvent, SlotDragState, SlotDragTarget, SpaceId, WindowLayer,
+    WindowWriting, split_handle_at, split_handle_placements,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -15,6 +15,8 @@ mod drag;
 mod probe;
 mod split;
 mod target;
+
+pub(in crate::engine_host) use split::SplitHandleFollow;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -139,12 +141,11 @@ where
                 .current_space()
                 .is_some_and(|space| self.split_handle_drag.begin(space, point, &placements))
         {
-            // The gesture owns the frames while it is live (ADR-0044 §6
-            // zero-write semantics): this timeline is stopped here and its
-            // flight lands at its own target, and the animator's own gate
-            // stops the rest for a drag begun elsewhere (Item #155).
-            self.settle_frame_animations_for_gesture("split handle drag started");
+            // The gesture owns the frames while it is live: the dragged
+            // cascade's stand-ins cover and follow, and any running timeline
+            // is taken over without landing the real window (Item #196).
             self.split_handle_profile_changed = false;
+            self.begin_split_handle_follow();
             self.set_drag_producer(super::DragGateProducer::SplitHandle, true);
             // The gesture owns the pointer now: judging paints the pressed
             // divider `Dragging` and freezes every other member.

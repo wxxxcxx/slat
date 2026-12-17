@@ -17,7 +17,9 @@ where
             self.cancel_frame_animations("layout writes are gated");
             return;
         }
-        if self.split_handle_drag.is_active() || self.slot_drag.is_some() {
+        if self.slot_drag.is_some()
+            || (self.split_handle_drag.is_active() && self.split_handle_follow.is_none())
+        {
             self.settle_frame_animations_for_gesture("a gesture owns the frames");
             return;
         }

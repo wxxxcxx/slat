@@ -188,6 +188,10 @@ where
     profile_store: SlotProfileStore,
     split_handle_drag: SplitHandleDrag,
     split_handle_profile_changed: bool,
+    /// Stand-in follow state for the active Split Handle drag (Item #196
+    /// ticket 04): the dragged cascade's covered windows and the pre-drag
+    /// Slot Profile cancel restores.
+    split_handle_follow: Option<interaction::SplitHandleFollow>,
     /// The layout presentation strategy (ADR-0042), chosen once from
     /// configuration at construction time: `InstantPresentation` writes every
     /// changed window, the daemon's `CompositePresentation` animates them

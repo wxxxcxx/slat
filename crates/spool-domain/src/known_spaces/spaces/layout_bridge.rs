@@ -253,6 +253,31 @@ impl KnownSpaces {
         report
     }
 
+    /// Record that a gesture-owned settlement left `window_id` as a resident
+    /// Snapshot Proxy at `proxy_rect` (Split Handle drag release). The next
+    /// reconcile judges the proxy against this new rect, not the pre-drag one.
+    pub fn record_standin_proxy(
+        &mut self,
+        space: SpaceId,
+        window_id: LogicalWindowId,
+        proxy_rect: Rect,
+        offscreen_rect: Rect,
+        target_aspect_ratio: f64,
+        best_capture_size: crate::Size,
+    ) -> bool {
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return false;
+        };
+        state.layout_memory.record_resident_proxy(
+            window_id,
+            proxy_rect,
+            offscreen_rect,
+            target_aspect_ratio,
+            best_capture_size,
+        );
+        true
+    }
+
     pub fn clear_current_layout_memory(&mut self) -> ActiveSpaceOutcome {
         let Some(state) = self.current_state_mut() else {
             return ActiveSpaceOutcome::NoActiveSpace;

@@ -1,6 +1,6 @@
 # Ticket 04: 拖动分隔线接入替身实时跟手 + 更新 ADR
 
-- Status: blocked
+- Status: ready-for-human
 - Blocked by: 03-unify-discrete-animations-to-standin
 - Requires: none (real-machine verification marked 待人工验收)
 - Evidence: none
@@ -38,8 +38,8 @@
 
 ## 验收标准
 
-- [ ] 拖动分隔线完整实现「开始上替身停车 → 拖动中替身实时跟手 → 松手/取消按需还原或转常驻替身」，拖动期间零 AX 写、零 EUI 操作。
-- [ ] ADR-0047 已落盘，ADR-0046 已标 Superseded，文档契约检查通过。
-- [ ] 上述 4 类拖动分隔线确定性单测全部通过。
-- [ ] `cargo fmt --check`、`cargo test --workspace`、`./scripts/check`、`./scripts/check-workspace`、`./scripts/check-file-policy` 全绿。
-- [ ] 真机验证：待人工验收。
+- [x] 拖动分隔线完整实现「开始上替身停车 → 拖动中替身实时跟手 → 松手/取消按需还原或转常驻替身」，拖动期间零 AX 写、零 EUI 操作。
+- [x] ADR-0047 已落盘，ADR-0046 已标 Superseded，文档契约检查通过。
+- [x] 上述 4 类拖动分隔线确定性单测全部通过。
+- [x] `cargo fmt --check`、`cargo test --workspace`、`./scripts/check`、`./scripts/check-workspace`、`./scripts/check-file-policy` 全绿。
+- [ ] 真机验证（拖动分隔线跟手观感、EUI 仅停车/还原、截屏失败无图占位）：待人工验收。

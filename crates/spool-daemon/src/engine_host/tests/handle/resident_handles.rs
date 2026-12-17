@@ -27,11 +27,18 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
         reads_before,
         "Split Handle MouseDown must not take a Slot Drag window snapshot"
     );
-    // ADR-0044 §6: MouseDown writes nothing — no covers, no parks.
+    // Item #196 ticket 04: MouseDown covers and parks both cascade windows
+    // offscreen, so the gesture can follow through the stand-ins.
     let writes_after_mouse_down = world.borrow().writes;
     assert_eq!(
-        writes_after_mouse_down, regular_writes_before,
-        "MouseDown writes nothing: the gesture owns zero-write semantics"
+        writes_after_mouse_down,
+        regular_writes_before + 2,
+        "MouseDown writes one Park per covered real window"
+    );
+    assert_eq!(
+        world.borrow().interactive_writes,
+        interactive_writes_before,
+        "MouseDown takes no interactive write"
     );
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
 
@@ -53,14 +60,16 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
         origin: PointerOrigin::Local,
         point: pointer,
     });
-    assert!(
-        world.borrow().interactive_writes > interactive_writes_before,
-        "mouse-up must use the no-readback interactive write path"
-    );
     assert_eq!(
         world.borrow().writes,
-        writes_after_mouse_down,
-        "mouse-up must not run a settled readback layout pass"
+        writes_after_mouse_down + 2,
+        "mouse-up returns both parked windows through Unpark"
+    );
+    let events = world.borrow().events.borrow().clone();
+    assert!(
+        events.iter().any(|event| event == "unpark:1")
+            && events.iter().any(|event| event == "unpark:2"),
+        "mouse-up writes only the input Unpark landings: {events:?}"
     );
     assert!(
         host.scheduler

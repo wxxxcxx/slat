@@ -300,6 +300,29 @@ impl LayoutMemory {
         self.last_applied.insert(window_id, effect);
     }
 
+    /// Record that a gesture-owned settlement left `window_id` as a resident
+    /// Snapshot Proxy at `proxy_rect` (Split Handle drag release). Clears the
+    /// same confirmations as a layout-pass landing so reconcile converges on
+    /// the new proxy rect instead of pulling the cover back.
+    pub fn record_resident_proxy(
+        &mut self,
+        window_id: LogicalWindowId,
+        proxy_rect: Rect,
+        offscreen_rect: Rect,
+        target_aspect_ratio: f64,
+        best_capture_size: crate::Size,
+    ) {
+        self.record_applied(
+            window_id,
+            LayoutEffect::SnapshotProxy {
+                proxy_rect,
+                offscreen_rect,
+                target_aspect_ratio,
+                best_capture_size,
+            },
+        );
+    }
+
     pub(in crate::layout) fn record_applied(
         &mut self,
         window_id: LogicalWindowId,

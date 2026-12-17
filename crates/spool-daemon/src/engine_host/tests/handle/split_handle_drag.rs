@@ -227,7 +227,7 @@ fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
 }
 
 #[test]
-fn canceled_handle_gesture_persists_the_ratio_it_already_changed() {
+fn canceled_handle_gesture_restores_the_pre_drag_ratio_without_persisting() {
     let path = std::env::temp_dir().join(format!(
         "spool-engine-profile-cancel-{}/profiles.json",
         std::process::id()
@@ -258,8 +258,15 @@ fn canceled_handle_gesture_persists_the_ratio_it_already_changed() {
 
     host.cancel_all_pointer_interactions();
 
-    let persisted = store.load().profiles[&SpaceId(1)].ratio(0);
-    assert!(persisted > spool_domain::DEFAULT_SLOT_RATIO);
+    assert_eq!(
+        current_view(&host.spaces).slot_profile().ratio(0),
+        spool_domain::DEFAULT_SLOT_RATIO,
+        "cancel restores the pre-drag profile"
+    );
+    assert!(
+        !store.load().profiles.contains_key(&SpaceId(1)),
+        "a canceled drag never persists the previewed ratio"
+    );
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
@@ -430,5 +437,428 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
             .abs()
             < 1e-12,
         "a handle drag never adjusts a background Known Space's ratio"
+    );
+}
+
+fn follow_host(
+    limits: &[(u32, spool_domain::WindowLimits)],
+) -> (
+    EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+    ScriptedWindowWriter,
+    ScriptedDesktop,
+    Rc<RefCell<ScriptedDesktopState>>,
+    RecordingEngineStandIns,
+    Point,
+    bool,
+) {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop = scenario.desktop.clone();
+    let desktop_state = desktop.state();
+    for (window, window_limits) in limits {
+        desktop_state
+            .borrow_mut()
+            .limits
+            .insert(WindowId(*window), *window_limits);
+    }
+    let recording = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(recording.clone()),
+    );
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    scripted_focus(&desktop, Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    let display = host.target_display().unwrap().visible_frame;
+    let tree = current_view(&host.spaces).spine_tree().clone();
+    let placement = spool_domain::split_handle_placements(&tree, display)
+        .into_iter()
+        .find(|placement| {
+            tree.find_node(placement.split_id)
+                .is_some_and(|node| node.all_leaves().len() == 2)
+        })
+        .expect("the two-window tree exposes one root Split handle");
+    let horizontal = placement.orientation == spool_domain::SplitOrientation::Horizontal;
+    let handle_centre = Point::new(
+        placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
+        placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
+    );
+    (
+        host,
+        writer,
+        desktop,
+        desktop_state,
+        recording,
+        handle_centre,
+        horizontal,
+    )
+}
+
+fn axis_point(handle: Point, horizontal: bool, offset: f64) -> Point {
+    if horizontal {
+        Point::new(handle.x + offset, handle.y)
+    } else {
+        Point::new(handle.x, handle.y + offset)
+    }
+}
+
+/// Ticket 04 class 1: the drag start covers real cascade windows with
+/// Transition stand-ins and parks them, while an existing resident proxy keeps
+/// its Resident style and skips the park.
+#[test]
+fn split_handle_drag_start_covers_real_windows_and_skips_resident_park() {
+    use spool_domain::{StandInContent, StandInMode};
+    let resident_limits =
+        spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(4000.0, 4000.0)), None);
+    let (mut host, writer, desktop, _state, recording, handle_centre, _horizontal) =
+        follow_host(&[(2, resident_limits)]);
+    assert!(
+        recording.presented_windows().contains(&LogicalWindowId(2)),
+        "precondition: window 2 is a resident proxy"
+    );
+    writer.writes().borrow_mut().clear();
+    recording.modes.borrow_mut().clear();
+    recording.presentations.borrow_mut().clear();
+    recording.registered.borrow_mut().clear();
+    recording.events.borrow_mut().clear();
+    let original_rect = desktop
+        .state()
+        .borrow()
+        .windows
+        .iter()
+        .find(|live| live.id() == WindowId(1))
+        .unwrap()
+        .frame
+        .unwrap();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_centre,
+    });
+
+    let writes = writer.writes().borrow().clone();
+    assert_eq!(
+        writes.iter().filter(|write| write.kind.is_park()).count(),
+        1,
+        "only the real window parks: {writes:?}"
+    );
+    assert_eq!(
+        writes[0].window_id,
+        WindowId(1),
+        "the real window parks once: {writes:?}"
+    );
+    assert!(
+        recording
+            .modes
+            .borrow()
+            .iter()
+            .any(|(id, mode)| *id == LogicalWindowId(1) && *mode == StandInMode::Transition),
+        "the real window's cover starts in Transition style"
+    );
+    assert!(
+        recording
+            .modes
+            .borrow()
+            .iter()
+            .all(|(id, mode)| *id != LogicalWindowId(2) || *mode == StandInMode::Resident),
+        "the resident proxy keeps Resident style: {:?}",
+        recording.modes.borrow()
+    );
+    assert!(
+        recording
+            .presentations
+            .borrow()
+            .iter()
+            .any(|(id, rect, content)| *id == LogicalWindowId(1)
+                && *rect == original_rect
+                && matches!(content, StandInContent::Snapshot(None))),
+        "the Transition cover is presented over the live window"
+    );
+    assert!(
+        recording
+            .presentations
+            .borrow()
+            .iter()
+            .all(|(id, _, _)| *id != LogicalWindowId(2)),
+        "the resident proxy is not re-presented: {:?}",
+        recording.presentations.borrow()
+    );
+    assert!(
+        recording
+            .registered
+            .borrow()
+            .iter()
+            .any(|(id, _)| *id == LogicalWindowId(1)),
+        "the real window registers its capture target"
+    );
+}
+
+/// Ticket 04 class 2: every drag step updates only the stand-in frames; the
+/// real-window writer and the EUI/parking suppression path stay untouched.
+#[test]
+fn split_handle_drag_ticks_only_write_stand_in_frames() {
+    let (mut host, writer, _desktop, _state, recording, handle_centre, horizontal) =
+        follow_host(&[]);
+    writer.writes().borrow_mut().clear();
+    recording.stand_in_frames.borrow_mut().clear();
+    recording.presentations.borrow_mut().clear();
+    recording
+        .transition_resize_parking_suppressed
+        .borrow_mut()
+        .clear();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_centre,
+    });
+    let writes_after_down = writer.writes().borrow().len();
+    assert_eq!(writes_after_down, 2);
+    let presentations_after_down = recording.presentations.borrow().len();
+    let suppressed_after_down = recording
+        .transition_resize_parking_suppressed
+        .borrow()
+        .len();
+
+    for offset in [-50.0, -20.0, 30.0] {
+        let point = axis_point(handle_centre, horizontal, offset);
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Local,
+            point,
+        });
+        assert_eq!(
+            writer.writes().borrow().len(),
+            writes_after_down,
+            "drag tick at {offset} writes no real window"
+        );
+        let expected = current_layout_targets(&host);
+        let frames = recording.stand_in_frames.borrow().clone();
+        let latest: BTreeMap<LogicalWindowId, Rect> = frames
+            .iter()
+            .rev()
+            .take(2)
+            .map(|(id, rect)| (*id, *rect))
+            .collect();
+        for window_id in [LogicalWindowId(1), LogicalWindowId(2)] {
+            assert_eq!(
+                latest.get(&window_id),
+                Some(&expected[&window_id]),
+                "drag tick at {offset} presents the current slot frame for {window_id:?}"
+            );
+        }
+        assert_eq!(
+            recording.presentations.borrow().len(),
+            presentations_after_down,
+            "drag tick at {offset} presents no new cover"
+        );
+        assert_eq!(
+            recording
+                .transition_resize_parking_suppressed
+                .borrow()
+                .len(),
+            suppressed_after_down,
+            "drag tick at {offset} performs no EUI/parking suppression operation"
+        );
+    }
+}
+
+/// Ticket 04 class 3: the release Unparks windows whose final slot fits and
+/// hides their stand-ins without retiring them; a window whose target no
+/// longer fits switches to Resident and is never Unparked.
+#[test]
+fn split_handle_release_unparks_fitting_windows_and_keeps_unfitting_resident() {
+    use spool_domain::{StandInMode, WindowLimits};
+    // Initial window 1 is 870pt wide (fits); shrinking it past 40pt leaves
+    // less than 850pt, so its release target no longer holds the window.
+    let mut min_width = WindowLimits::unconstrained();
+    min_width.min_width = Some(850.0);
+    min_width.min_height = Some(10.0);
+    min_width.min_width_known = true;
+    min_width.min_height_known = true;
+    let (mut host, writer, _desktop, _state, recording, handle_centre, horizontal) =
+        follow_host(&[(1, min_width)]);
+    assert!(
+        recording.presented_windows().is_empty(),
+        "precondition: both windows start as real windows"
+    );
+    writer.writes().borrow_mut().clear();
+    recording.events.borrow_mut().clear();
+    recording.modes.borrow_mut().clear();
+    recording.presentations.borrow_mut().clear();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_centre,
+    });
+    let drag_point = axis_point(handle_centre, horizontal, -40.0);
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: drag_point,
+    });
+    let final_targets = current_layout_targets(&host);
+    assert!(final_targets[&LogicalWindowId(1)].size.width < 850.0);
+    let writes_before_release = writer.writes().borrow().len();
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: drag_point,
+    });
+
+    let writes = writer.writes().borrow().clone();
+    let release_writes = &writes[writes_before_release..];
+    assert_eq!(
+        release_writes.len(),
+        1,
+        "only the fitting window Unparks: {release_writes:?}"
+    );
+    assert_eq!(release_writes[0].window_id, WindowId(2));
+    assert!(release_writes[0].kind.is_unpark());
+    assert_eq!(
+        release_writes[0].frame,
+        Some(final_targets[&LogicalWindowId(2)])
+    );
+    assert!(
+        recording
+            .modes
+            .borrow()
+            .iter()
+            .any(|(id, mode)| *id == LogicalWindowId(1) && *mode == StandInMode::Resident),
+        "the unfitting window switches to Resident: {:?}",
+        recording.modes.borrow()
+    );
+    assert!(
+        recording.presented_windows().contains(&LogicalWindowId(1)),
+        "the Resident cover stays presented"
+    );
+    assert!(
+        !recording.presented_windows().contains(&LogicalWindowId(2)),
+        "the fitting cover hides after Unpark"
+    );
+    assert_eq!(
+        recording.rects.borrow().get(&LogicalWindowId(1)).copied(),
+        Some(final_targets[&LogicalWindowId(1)]),
+        "the Resident cover presents at the final slot frame"
+    );
+    assert!(
+        recording
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("retire:")),
+        "the release hides only, never retires: {:?}",
+        recording.events.borrow()
+    );
+}
+
+/// Ticket 04 class 4: a cancel restores the pre-drag ratio and returns every
+/// parked window to its original slot, leaving no stand-in or parked window
+/// behind; a resident proxy keeps its Resident stand-in without an Unpark.
+#[test]
+fn split_handle_drag_cancel_restores_layout_and_keeps_resident_standin() {
+    use spool_domain::StandInMode;
+    let (mut host, writer, _desktop, _state, recording, handle_centre, horizontal) =
+        follow_host(&[]);
+    let baseline_ratio = current_view(&host.spaces).slot_profile().ratio(0);
+    let baseline_targets = current_layout_targets(&host);
+    writer.writes().borrow_mut().clear();
+    recording.events.borrow_mut().clear();
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_centre,
+    });
+    let drag_point = axis_point(handle_centre, horizontal, -40.0);
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: drag_point,
+    });
+    assert_ne!(
+        current_view(&host.spaces).slot_profile().ratio(0),
+        baseline_ratio
+    );
+    let writes_before_cancel = writer.writes().borrow().len();
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
+
+    assert_eq!(
+        current_view(&host.spaces).slot_profile().ratio(0),
+        baseline_ratio,
+        "cancel restores the pre-drag ratio"
+    );
+    let writes = writer.writes().borrow().clone();
+    let cancel_writes = &writes[writes_before_cancel..];
+    assert_eq!(
+        cancel_writes.len(),
+        2,
+        "one Unpark per covered window: {cancel_writes:?}"
+    );
+    assert!(cancel_writes.iter().all(|write| write.kind.is_unpark()));
+    for write in cancel_writes {
+        let logical = crate::test_support_ids::legacy_surface_to_logical(write.window_id);
+        assert_eq!(write.frame, Some(baseline_targets[&logical]));
+    }
+    assert!(
+        recording.presented_windows().is_empty(),
+        "cancel withdraws every stand-in"
+    );
+    assert!(
+        recording
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("retire:")),
+        "cancel hides only, never retires"
+    );
+    assert!(!host.split_handle_drag.is_active());
+
+    // A resident proxy stays Resident through a cancelled drag: no Park, no
+    // Unpark, and its stand-in remains presented.
+    let resident_limits =
+        spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(4000.0, 4000.0)), None);
+    let (mut host, writer, _desktop, _state, recording, handle_centre, horizontal) =
+        follow_host(&[(2, resident_limits)]);
+    assert!(recording.presented_windows().contains(&LogicalWindowId(2)));
+    writer.writes().borrow_mut().clear();
+    recording.events.borrow_mut().clear();
+    recording.modes.borrow_mut().clear();
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_centre,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: axis_point(handle_centre, horizontal, -40.0),
+    });
+    let writes_before_cancel = writer.writes().borrow().len();
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
+    let writes = writer.writes().borrow().clone();
+    let cancel_writes = &writes[writes_before_cancel..];
+    assert_eq!(
+        cancel_writes.len(),
+        1,
+        "only the real window Unparks on cancel: {cancel_writes:?}"
+    );
+    assert_eq!(cancel_writes[0].window_id, WindowId(1));
+    assert!(cancel_writes[0].kind.is_unpark());
+    assert!(
+        recording
+            .modes
+            .borrow()
+            .iter()
+            .any(|(id, mode)| *id == LogicalWindowId(1) && *mode == StandInMode::Transition)
+    );
+    assert!(
+        recording
+            .modes
+            .borrow()
+            .iter()
+            .all(|(id, mode)| *id != LogicalWindowId(2) || *mode == StandInMode::Resident)
+    );
+    assert!(
+        recording.presented_windows().contains(&LogicalWindowId(2)),
+        "the resident proxy keeps its stand-in"
     );
 }

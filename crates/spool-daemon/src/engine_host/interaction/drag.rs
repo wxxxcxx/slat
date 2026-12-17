@@ -237,6 +237,7 @@ where
                     );
                     self.split_handle_profile_changed |= changed;
                 }
+                self.update_split_handle_follow();
                 let placements = self.current_split_handle_placements();
                 if let Some(space) = self.spaces.current_space() {
                     self.present_split_handles_with_divider_state(space, &placements);
