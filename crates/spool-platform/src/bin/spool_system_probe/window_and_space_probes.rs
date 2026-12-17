@@ -200,7 +200,7 @@ pub(crate) fn probe_restore_visible_and_clamp(
     }
     let diagnostics = ProbeDiagnostics::default();
     let service = RestoreService::new(desktop, desktop, &writer, &diagnostics);
-    let unrestored = service.graceful_restore(&[visible_id], &[visible_id]);
+    let unrestored = service.graceful_restore(&[as_logical(visible_id)], &[as_logical(visible_id)]);
     let restored = match wait_for_live_frame(desktop, visible_id, "restored frame", |frame| {
         frame_is_visible(frame, &[visible_frame])
     }) {
@@ -235,7 +235,7 @@ pub(crate) fn probe_restore_visible_and_clamp(
     retry_ax_action(desktop, clamped_id, "park clamped-restore probe", || {
         writer.write(clamped_id, WriteIntent::park(offscreen))
     })?;
-    let unrestored = service.graceful_restore(&[clamped_id], &[clamped_id]);
+    let unrestored = service.graceful_restore(&[as_logical(clamped_id)], &[as_logical(clamped_id)]);
     let clamped = live_frame(desktop, clamped_id, "clamped frame readback")?;
     if unrestored != 0 || !frame_is_visible(clamped, &[visible_frame]) {
         return Err(ProbeFailure::Failed(format!(
@@ -278,7 +278,7 @@ pub(crate) fn probe_multidisplay_restore(
     })?;
     let diagnostics = ProbeDiagnostics::default();
     let service = RestoreService::new(desktop, desktop, &writer, &diagnostics);
-    let unrestored = service.graceful_restore(&[window_id], &[]);
+    let unrestored = service.graceful_restore(&[as_logical(window_id)], &[]);
     let after = live_frame(desktop, window_id, "second-display restore readback")?;
     if unrestored != 0 || after != before || !diagnostics.0.borrow().is_empty() {
         return Err(ProbeFailure::Failed(format!(

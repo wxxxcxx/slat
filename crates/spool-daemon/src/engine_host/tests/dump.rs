@@ -1,4 +1,5 @@
 use super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn dump_snapshot_groups_tiling_and_floating_windows_without_live_reads() {
@@ -10,8 +11,8 @@ fn dump_snapshot_groups_tiling_and_floating_windows_without_live_reads() {
         .spaces
         .insert(WindowId(3), vec![SpaceId(7)]);
     host.start();
-    host.spaces.add_floating_window(WindowId(3));
-    host.spaces.focus_floating_window(WindowId(3));
+    host.spaces.add_floating_window(LogicalWindowId(3));
+    host.spaces.focus_floating_window(LogicalWindowId(3));
     world.borrow_mut().writes = 0;
     world.borrow_mut().live_read_ids.clear();
     world.borrow_mut().reads = 0;

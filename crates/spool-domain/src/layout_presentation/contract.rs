@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::routing::PassFacts;
 use crate::geometry::Rect;
-use crate::ids::WindowId;
+use crate::ids::LogicalWindowId;
 use crate::layout::LayoutEffect;
 use crate::window::WindowLimits;
 
@@ -32,7 +32,7 @@ pub enum PresentationDecision {
 /// write succeeded — the animation state takes it from `from` toward `to`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PresentationBegin {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     pub from: Rect,
     pub to: Rect,
 }
@@ -40,7 +40,7 @@ pub struct PresentationBegin {
 /// One frame an animation wants presented on a tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AnimationTick {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     pub rect: Rect,
     /// The animation reached its target on this tick. It is over exactly
     /// once with this set, and the caller owns the two-phase landing and the
@@ -55,7 +55,7 @@ pub struct AnimationTick {
 /// from then on writes one interpolated frame per tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandInFlight {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     pub from: Rect,
     pub target: Rect,
 }
@@ -97,7 +97,7 @@ pub trait LayoutPresentation {
     /// with the accommodation judgment aimed at the container/proxy rect.
     fn decide(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
@@ -110,7 +110,7 @@ pub trait LayoutPresentation {
     fn began(&mut self, begins: &[PresentationBegin]);
 
     /// Every animated window, ascending — the ResizeRequest suppression set.
-    fn animated_windows(&self) -> BTreeSet<WindowId>;
+    fn animated_windows(&self) -> BTreeSet<LogicalWindowId>;
 
     /// Whether nothing is animated: the engine loop skips its tick.
     fn is_idle(&self) -> bool;
@@ -123,7 +123,7 @@ pub trait LayoutPresentation {
 
     /// Drop one window's animation without landing: external facts won and
     /// the reconcile convergence path takes over.
-    fn abandon(&mut self, window_id: WindowId);
+    fn abandon(&mut self, window_id: LogicalWindowId);
 
     /// Drop every animation without landing.
     fn abandon_all(&mut self);
@@ -142,7 +142,7 @@ pub trait LayoutPresentation {
     /// engine's frame animator reports it at the tick that lands the frame,
     /// and the loop boundary converts it into the queued landing.
     /// Default: nothing is flying.
-    fn notify_animation_completed(&mut self, _window_id: WindowId) -> CompletionDisposition {
+    fn notify_animation_completed(&mut self, _window_id: LogicalWindowId) -> CompletionDisposition {
         CompletionDisposition::Unknown
     }
 
@@ -152,7 +152,7 @@ pub trait LayoutPresentation {
     /// the parked frame's offscreen read fails the on-screen gate, so the
     /// pass writes the real window directly).
     /// Default: nothing to report to.
-    fn notify_landing_outcome(&mut self, _window_id: WindowId, _landed: bool) {}
+    fn notify_landing_outcome(&mut self, _window_id: LogicalWindowId, _landed: bool) {}
 }
 
 /// The instant presentation: every changed window writes at once, and no
@@ -165,7 +165,7 @@ pub struct InstantPresentation;
 impl LayoutPresentation for InstantPresentation {
     fn decide(
         &mut self,
-        _: WindowId,
+        _: LogicalWindowId,
         _: LayoutEffect,
         _: Option<Rect>,
         _: &PassFacts,
@@ -177,7 +177,7 @@ impl LayoutPresentation for InstantPresentation {
 
     fn began(&mut self, _: &[PresentationBegin]) {}
 
-    fn animated_windows(&self) -> BTreeSet<WindowId> {
+    fn animated_windows(&self) -> BTreeSet<LogicalWindowId> {
         BTreeSet::new()
     }
 
@@ -189,7 +189,7 @@ impl LayoutPresentation for InstantPresentation {
         Vec::new()
     }
 
-    fn abandon(&mut self, _: WindowId) {}
+    fn abandon(&mut self, _: LogicalWindowId) {}
 
     fn abandon_all(&mut self) {}
 }

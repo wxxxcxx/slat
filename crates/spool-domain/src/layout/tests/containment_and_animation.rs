@@ -3,7 +3,7 @@ use crate::layout::{
     LayoutMemory, TransitionKind, WindowTileState, evaluate_window_state,
     rectangles_within_tolerance,
 };
-use crate::{ContainerTree, LayoutConfig, Rect, WindowId, WindowLimits};
+use crate::{ContainerTree, LayoutConfig, LogicalWindowId, Rect, WindowLimits};
 
 #[test]
 fn rectangle_tolerance_counts_the_exact_boundary_as_equal() {
@@ -106,7 +106,7 @@ fn unknown_limits_keep_the_live_frame_projection_and_stay_unbounded() {
 /// on. Park and proxy→real legs never animate either.
 #[test]
 fn tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on() {
-    let id = WindowId(5_400_001);
+    let id = LogicalWindowId(5_400_001);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.tree.config.window_frame_animation = true;
     // The fixture's default live frame overhangs the display; put it fully
@@ -172,7 +172,7 @@ fn tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on() {
 /// the animation switch on. The historical no-flash contract is red line.
 #[test]
 fn park_and_proxy_reveal_stay_instant_with_animation_enabled() {
-    let id = WindowId(5_400_002);
+    let id = LogicalWindowId(5_400_002);
     let mut fixture = fixture(
         id,
         WindowLimits {

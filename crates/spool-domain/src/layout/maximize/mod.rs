@@ -17,8 +17,8 @@ use super::report::{
 };
 use super::transitions::{FrameTransition, TransitionKind};
 use crate::{
-    DiagnosticsReporting, LayoutConfig, Rect, StandInPresenter, WindowId, WindowReading,
-    WindowWriting,
+    DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, StandInPresenter, WindowReading,
+    WindowWriting, ids::legacy_logical_to_surface,
 };
 use std::collections::BTreeMap;
 
@@ -28,8 +28,8 @@ use transition::{cover_visible_frame, maximize_transition};
 
 /// The window facts and ports for one transient Maximize pass.
 pub struct MaximizeLayoutContext<'a> {
-    pub window_ids: &'a [WindowId],
-    pub target: WindowId,
+    pub window_ids: &'a [LogicalWindowId],
+    pub target: LogicalWindowId,
     /// Whether the Maximize record says a stand-in was covering the target
     /// when the mode began (`MaximizeState::target_was_proxy`).
     pub target_was_proxy: bool,
@@ -41,7 +41,7 @@ pub struct MaximizeLayoutContext<'a> {
     /// Frames of newly parked windows, captured before their first offscreen
     /// write so exit can restore them. Existing entries are left alone to keep
     /// dirty retries idempotent.
-    pub parked_return_frames: &'a mut BTreeMap<WindowId, Rect>,
+    pub parked_return_frames: &'a mut BTreeMap<LogicalWindowId, Rect>,
 }
 
 /// Apply a transient Maximize pass. The target alone owns the visible frame
@@ -70,7 +70,7 @@ pub fn apply_maximize_layout(
     let mut live_frames = BTreeMap::new();
 
     for window_id in window_ids.iter().filter(|window_id| **window_id != target) {
-        let live = match desktop.live_window(*window_id) {
+        let live = match desktop.live_window(legacy_logical_to_surface(*window_id)) {
             Ok(Some(live)) => live,
             Ok(None) => {
                 report.window_results.push(LayoutWindowReport {

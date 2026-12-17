@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -114,7 +115,8 @@ where
         self.spaces.ensure_space(target_space);
         self.spaces.switch_space(target_space);
         for window_id in &vanished_windows {
-            self.spaces.remove_from_space(target_space, *window_id);
+            self.spaces
+                .remove_from_space(target_space, legacy_surface_to_logical(*window_id));
         }
         let live_candidates = candidates
             .iter()
@@ -205,7 +207,9 @@ where
                 .collect::<Vec<_>>(),
             space,
         );
-        let focus = self.spaces.focus_in_space(space, self.focus_event());
+        let focus = self
+            .spaces
+            .focus_in_space(space, self.focus_event().map(legacy_surface_to_logical));
         let reconciled = self.facts.reconcile_live_windows(
             &mut self.spaces,
             candidates,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 pub(crate) fn scripted_window(id: u32) -> LiveWindow {
     LiveWindow {
@@ -170,7 +171,11 @@ pub(crate) fn seed_stand_in_flight_at(
 ) {
     let display = host.target_display().unwrap().visible_frame;
     let corner = host.spaces.config().offscreen_corner;
-    standins.present(window_id, from, StandInContent::Snapshot(None));
+    standins.present(
+        legacy_surface_to_logical(window_id),
+        from,
+        StandInContent::Snapshot(None),
+    );
     let pass = PassFacts {
         origin: PassOrigin::Command,
         screen_bounds: display,
@@ -182,7 +187,7 @@ pub(crate) fn seed_stand_in_flight_at(
         ..WindowLimits::unconstrained()
     };
     let decision = host.presentation.decide(
-        window_id,
+        legacy_surface_to_logical(window_id),
         LayoutEffect::PlaceRealWindow(to),
         Some(from),
         &pass,
@@ -201,7 +206,7 @@ pub(crate) fn seed_stand_in_flight_at(
         .write(window_id, WriteIntent::park(park_at))
         .expect("the seed's park write is accepted");
     host.presentation.began(&[PresentationBegin {
-        window_id,
+        window_id: legacy_surface_to_logical(window_id),
         from: begin_from,
         to,
     }]);

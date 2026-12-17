@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 /// One visible-Space sync. `visible` is `None` when the Space inventory itself
 /// could not be read.
@@ -468,7 +469,10 @@ where
                 .collect::<Vec<_>>(),
             active_space,
         );
-        let focus = self.spaces.focus_in_space(active_space, self.focus_event());
+        let focus = self.spaces.focus_in_space(
+            active_space,
+            self.focus_event().map(legacy_surface_to_logical),
+        );
         let reconciled = self.facts.reconcile_live_windows(
             &mut self.spaces,
             &live_windows,

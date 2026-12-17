@@ -1,6 +1,7 @@
 //! Tree payload identities, namespacing and remembered focus per known Space.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn tree_payload_marks_the_focused_container_only_in_the_space_the_event_names() {
@@ -26,14 +27,14 @@ fn tree_payload_marks_the_focused_container_only_in_the_space_the_event_names() 
             command: FocusCommand::Right,
             floating_entry: None,
         },
-        FocusOwner::Tiling(WindowId(3)),
+        FocusOwner::Tiling(LogicalWindowId(3)),
     );
 
     host.spaces.ensure_space(SpaceId(8));
     host.spaces.switch_space(SpaceId(8));
     host.facts.retile(
         &mut host.spaces,
-        &[WindowId(3), WindowId(4)],
+        &[LogicalWindowId(3), LogicalWindowId(4)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
     let _ = host.facts.execute(
@@ -42,7 +43,7 @@ fn tree_payload_marks_the_focused_container_only_in_the_space_the_event_names() 
             command: FocusCommand::Right,
             floating_entry: None,
         },
-        FocusOwner::Tiling(WindowId(3)),
+        FocusOwner::Tiling(LogicalWindowId(3)),
     );
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
@@ -83,7 +84,7 @@ fn tree_payload_marks_nothing_in_a_hidden_space_after_its_container_is_removed()
     host.spaces.switch_space(SpaceId(8));
     host.facts.retile(
         &mut host.spaces,
-        &[WindowId(3), WindowId(4)],
+        &[LogicalWindowId(3), LogicalWindowId(4)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
     let _ = host.facts.execute(
@@ -92,11 +93,12 @@ fn tree_payload_marks_nothing_in_a_hidden_space_after_its_container_is_removed()
             command: FocusCommand::Right,
             floating_entry: None,
         },
-        FocusOwner::Tiling(WindowId(3)),
+        FocusOwner::Tiling(LogicalWindowId(3)),
     );
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
-    host.spaces.remove_from_space(SpaceId(8), WindowId(4));
+    host.spaces
+        .remove_from_space(SpaceId(8), LogicalWindowId(4));
 
     let payload = host.tree_payload();
     let hidden_space = payload["spaces"]
@@ -133,8 +135,8 @@ fn tree_payload_exposes_namespaced_container_ids_and_structure() {
 fn tree_payload_marks_only_the_active_floating_container_when_focus_leaves_the_tree() {
     let (mut host, _, _) = host_with_state();
     host.start();
-    host.spaces.add_floating_window(WindowId(77));
-    host.spaces.focus_floating_window(WindowId(77));
+    host.spaces.add_floating_window(LogicalWindowId(77));
+    host.spaces.focus_floating_window(LogicalWindowId(77));
     host.note_focus_event(Some(WindowId(77)));
 
     let payload = host.tree_payload();

@@ -19,6 +19,7 @@
 //! being effectively on: a paused engine owns no panel to draw on.
 
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::FocusRingPresentationSpec;
 
 /// The daemon's focus-ring state: the resolved spec and the Space the engine
@@ -146,11 +147,15 @@ where
         // Space the engine happens to consider current: on a multi-display
         // desktop the focused window can sit in another visible Space that
         // still has its resident Overlay panel.
-        let Some(space) = self.spaces.window_space(window) else {
+        let Some(space) = self.spaces.window_space(legacy_surface_to_logical(window)) else {
             return;
         };
         let managed = self.spaces.view(space).is_some_and(|view| {
-            view.window_chain().contains(window) || view.floating_layer().contains(window)
+            view.window_chain()
+                .contains(legacy_surface_to_logical(window))
+                || view
+                    .floating_layer()
+                    .contains(legacy_surface_to_logical(window))
         });
         if !managed {
             return;

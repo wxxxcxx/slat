@@ -1,4 +1,6 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn session_window_set_poll_ignores_auxiliary_layers_and_tiny_windows() {
@@ -79,7 +81,7 @@ fn appeared_window_is_placed_from_a_single_live_read_before_the_next_tick() {
     );
     let tree = current_view(&host.spaces).spine_tree();
     let node = tree
-        .find_leaf(window_id)
+        .find_leaf(legacy_surface_to_logical(window_id))
         .map(|(node_id, _)| node_id)
         .expect("the new window joins the current chain");
     assert_eq!(
@@ -145,13 +147,14 @@ fn an_appeared_window_the_classifier_does_not_tile_is_never_written() {
         "a floating window owes no tiled frame write"
     );
     assert!(
-        host.spaces.is_floating_container(window_id),
+        host.spaces
+            .is_floating_container(legacy_surface_to_logical(window_id)),
         "the same classification the reconcile would apply happened now"
     );
     assert!(
         !current_view(&host.spaces)
             .window_chain()
-            .contains(window_id),
+            .contains(legacy_surface_to_logical(window_id)),
         "a floating window never joins the Window Chain"
     );
 }
@@ -283,7 +286,7 @@ fn unreadable_visible_window_does_not_prevent_adopting_readable_windows() {
     host.start();
 
     let managed = host.spaces.managed_window_ids();
-    assert!(managed.contains(&WindowId(2)));
+    assert!(managed.contains(&LogicalWindowId(2)));
     assert!(diagnostics.0.borrow().iter().any(|event| {
         event.level == spool_domain::DiagnosticLevel::Error
             && event.message == "window fact unreadable"

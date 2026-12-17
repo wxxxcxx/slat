@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical, logical_vec};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -22,7 +23,11 @@ where
         }
         self.facts.retile(
             &mut self.spaces,
-            &[WindowId(1), WindowId(2), WindowId(3)],
+            &[
+                legacy_surface_to_logical(WindowId(1)),
+                legacy_surface_to_logical(WindowId(2)),
+                legacy_surface_to_logical(WindowId(3)),
+            ],
             display.visible_frame,
         );
         self.present_backdrop();
@@ -46,7 +51,7 @@ where
             .spaces
             .current_view()
             .and_then(|view| view.window_chain().window_ids().first().copied());
-        self.install_e2e_focus_answer(focused);
+        self.install_e2e_focus_answer(focused.map(legacy_logical_to_surface));
     }
 
     #[cfg(debug_assertions)]
@@ -59,11 +64,19 @@ where
             self.spaces.ensure_space(space);
             self.spaces.switch_space(space);
         }
+        self.spaces.retile(
+            &[
+                legacy_surface_to_logical(WindowId(1)),
+                legacy_surface_to_logical(WindowId(2)),
+            ],
+            display.visible_frame,
+        );
         self.spaces
-            .retile(&[WindowId(1), WindowId(2)], display.visible_frame);
-        self.spaces.add_floating_window(WindowId(101));
-        self.spaces.add_floating_window(WindowId(102));
-        self.spaces.focus_floating_window(WindowId(102));
+            .add_floating_window(legacy_surface_to_logical(WindowId(101)));
+        self.spaces
+            .add_floating_window(legacy_surface_to_logical(WindowId(102)));
+        self.spaces
+            .focus_floating_window(legacy_surface_to_logical(WindowId(102)));
         self.present_backdrop();
         // Same fixture rule as the focus tree: the fake desktop reports the
         // floating window the seed just touched as most recently used.
@@ -72,7 +85,7 @@ where
                 .entry_point()
                 .or_else(|| view.window_chain().window_ids().first().copied())
         });
-        self.install_e2e_focus_answer(focused);
+        self.install_e2e_focus_answer(focused.map(legacy_logical_to_surface));
     }
 
     /// Start answering the live focus read from `window_id` instead of from the
@@ -153,11 +166,15 @@ where
         // unreadable keeps the historical chain seed: ADR-0032 says a failed
         // read is not a decision, and the reconcile corrects it once readable.
         let (tiling, floating) = self.split_seed_windows_by_tiling_eligibility(window_ids);
-        self.facts
-            .insert_dwindle(&mut self.spaces, &tiling, display.visible_frame);
+        self.facts.insert_dwindle(
+            &mut self.spaces,
+            &logical_vec(&tiling),
+            display.visible_frame,
+        );
         if let Some(space) = self.spaces.current_space() {
             for window_id in floating {
-                self.spaces.insert_floating_into_space(space, window_id);
+                self.spaces
+                    .insert_floating_into_space(space, legacy_surface_to_logical(window_id));
             }
         }
     }
@@ -205,13 +222,14 @@ where
         for window_id in tiling {
             self.spaces.insert_into_space(
                 space,
-                window_id,
+                legacy_surface_to_logical(window_id),
                 display.visible_frame,
                 FocusOwner::None,
             );
         }
         for window_id in floating {
-            self.spaces.insert_floating_into_space(space, window_id);
+            self.spaces
+                .insert_floating_into_space(space, legacy_surface_to_logical(window_id));
         }
     }
 

@@ -1,6 +1,7 @@
 //! Profile reflow and persistence, Slot restore and non-writable window states.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn scripted_desktop_restores_only_the_profile_and_rebuilds_chain_order_from_the_new_session() {
@@ -30,7 +31,7 @@ fn scripted_desktop_restores_only_the_profile_and_rebuilds_chain_order_from_the_
             .unwrap()
             .window_chain()
             .window_ids(),
-        vec![WindowId(1), WindowId(2)]
+        vec![LogicalWindowId(1), LogicalWindowId(2)]
     );
     assert_eq!(
         first.spaces.current_view().unwrap().slot_profile(),
@@ -49,7 +50,7 @@ fn scripted_desktop_restores_only_the_profile_and_rebuilds_chain_order_from_the_
     let view = restarted.spaces.current_view().unwrap();
     assert_eq!(
         view.window_chain().window_ids(),
-        vec![WindowId(2), WindowId(1)],
+        vec![LogicalWindowId(2), LogicalWindowId(1)],
         "window order is rebuilt from the new desktop session"
     );
     assert_eq!(view.slot_profile(), &expected_profile);
@@ -238,11 +239,11 @@ fn scripted_desktop_keeps_slot_profiles_isolated_per_known_space() {
     assert_eq!(host.spaces.slot_profile_for_space(SpaceId(2)), Some(&two));
     assert_eq!(
         host.spaces.window_ids_for_space(SpaceId(1)),
-        vec![WindowId(1)]
+        vec![LogicalWindowId(1)]
     );
     assert_eq!(
         host.spaces.window_ids_for_space(SpaceId(2)),
-        vec![WindowId(2)]
+        vec![LogicalWindowId(2)]
     );
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
@@ -332,7 +333,10 @@ fn scripted_desktop_non_writable_window_states_leave_the_chain_without_layout_wr
             "{state} window must leave the Window Chain"
         );
         assert!(
-            !host.spaces.managed_window_ids().contains(&WindowId(2)),
+            !host
+                .spaces
+                .managed_window_ids()
+                .contains(&LogicalWindowId(2)),
             "{state} window must leave managed targets"
         );
         assert!(
@@ -360,7 +364,7 @@ fn scripted_desktop_hidden_window_leaves_a_background_known_space() {
     host.spaces.ensure_space(SpaceId(2));
     assert!(host.spaces.insert_into_space(
         SpaceId(2),
-        WindowId(2),
+        LogicalWindowId(2),
         Rect::new(0.0, 25.0, 1440.0, 850.0),
         FocusOwner::None,
     ));
@@ -374,7 +378,7 @@ fn scripted_desktop_hidden_window_leaves_a_background_known_space() {
         !host
             .spaces
             .window_ids_for_space(SpaceId(2))
-            .contains(&WindowId(2)),
+            .contains(&LogicalWindowId(2)),
         "a hidden window must leave every Known Space it belonged to"
     );
     assert!(
@@ -449,11 +453,11 @@ fn scripted_desktop_restores_a_window_to_its_original_slot_across_known_spaces()
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert_eq!(
         host.spaces.window_ids_for_space(SpaceId(1)),
-        vec![WindowId(1), WindowId(3)]
+        vec![LogicalWindowId(1), LogicalWindowId(3)]
     );
     assert_eq!(
         host.spaces.window_ids_for_space(SpaceId(2)),
-        vec![WindowId(2)]
+        vec![LogicalWindowId(2)]
     );
 
     {
@@ -477,7 +481,7 @@ fn scripted_desktop_restores_a_window_to_its_original_slot_across_known_spaces()
         !host
             .spaces
             .window_ids_for_space(SpaceId(2))
-            .contains(&WindowId(2))
+            .contains(&LogicalWindowId(2))
     );
     assert!(
         writer.writes().borrow()[writes_before_return..]
@@ -542,13 +546,13 @@ fn scripted_desktop_preserves_multiple_background_slots_during_cross_space_resto
     host.spaces.ensure_space(SpaceId(2));
     assert!(host.spaces.insert_into_space(
         SpaceId(2),
-        WindowId(2),
+        LogicalWindowId(2),
         Rect::new(0.0, 25.0, 1440.0, 850.0),
         FocusOwner::None,
     ));
     assert!(host.spaces.insert_into_space(
         SpaceId(2),
-        WindowId(3),
+        LogicalWindowId(3),
         Rect::new(0.0, 25.0, 1440.0, 850.0),
         FocusOwner::None,
     ));
@@ -562,7 +566,7 @@ fn scripted_desktop_preserves_multiple_background_slots_during_cross_space_resto
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert_eq!(
         host.spaces.window_ids_for_space(SpaceId(1)),
-        vec![WindowId(1), WindowId(2), WindowId(3)]
+        vec![LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]
     );
 
     {

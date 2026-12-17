@@ -3,13 +3,13 @@ use crate::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, calculate_offscreen_rect,
     land_transition_window, land_transition_window_off_space, preview_interactive_layout,
 };
-use crate::{Rect, StandInContent, WindowId, WindowLimits};
+use crate::{LogicalWindowId, Rect, StandInContent, WindowLimits};
 
 /// The finished timeline's landing: resize offscreen, one placement, then
 /// the cover leaves — the same two legs the drag landing issues.
 #[test]
 fn landing_writes_two_legs_then_withdraws_the_cover() {
-    let id = WindowId(5_200_094);
+    let id = LogicalWindowId(5_200_094);
     let target = Rect::new(200.0, 100.0, 300.0, 200.0);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
@@ -47,7 +47,7 @@ fn landing_writes_two_legs_then_withdraws_the_cover() {
 /// and the remembered effect records the target.
 #[test]
 fn an_off_space_landing_writes_two_legs_through_the_off_space_locator() {
-    let id = WindowId(5_200_096);
+    let id = LogicalWindowId(5_200_096);
     let target = Rect::new(200.0, 100.0, 300.0, 200.0);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
@@ -84,7 +84,7 @@ fn an_off_space_landing_writes_two_legs_through_the_off_space_locator() {
 /// next reconcile converges (ticket 04 semantics).
 #[test]
 fn a_refused_landing_retains_the_cover_with_diagnostics() {
-    let id = WindowId(5_200_095);
+    let id = LogicalWindowId(5_200_095);
     let target = Rect::new(200.0, 100.0, 300.0, 200.0);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
@@ -129,7 +129,7 @@ fn a_refused_landing_retains_the_cover_with_diagnostics() {
 /// values it had just assigned instead of driving production code.
 #[test]
 fn a_refused_off_space_landing_retains_the_cover_with_diagnostics() {
-    let id = WindowId(5_200_094);
+    let id = LogicalWindowId(5_200_094);
     let target = Rect::new(200.0, 100.0, 300.0, 200.0);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
@@ -178,7 +178,7 @@ fn a_refused_off_space_landing_retains_the_cover_with_diagnostics() {
 /// of the shared pass, not landing-only logic.
 #[test]
 fn preview_traversal_matches_the_landing_when_a_window_crosses_into_a_proxy() {
-    let id = WindowId(5_200_050);
+    let id = LogicalWindowId(5_200_050);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -249,7 +249,7 @@ fn preview_traversal_matches_the_landing_when_a_window_crosses_into_a_proxy() {
 /// that real frame before dismissing the stand-in (ADR-0021).
 #[test]
 fn preview_traversal_matches_the_landing_when_a_window_crosses_out_of_a_proxy() {
-    let id = WindowId(5_200_051);
+    let id = LogicalWindowId(5_200_051);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -349,7 +349,7 @@ fn preview_traversal_matches_the_landing_when_a_window_crosses_out_of_a_proxy() 
 /// proxy effect intact, so the next pass retries the same restore.
 #[test]
 fn a_refused_restore_write_leaves_the_proxy_standin_covering() {
-    let id = WindowId(5_200_052);
+    let id = LogicalWindowId(5_200_052);
     let mut fixture = fixture(
         id,
         WindowLimits {

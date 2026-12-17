@@ -1,4 +1,6 @@
 use super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use spool_domain::LogicalWindowId;
 
 /// Slide one scripted window off its solved frame, so a layout pass that sees
 /// it would have a changed rect to animate. The drift stays inside the display
@@ -27,7 +29,7 @@ pub(crate) fn drift_scripted_window(
 /// spine tree's per-window frames after the command mutated the Known Space.
 pub(crate) fn current_layout_targets(
     host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
-) -> BTreeMap<WindowId, Rect> {
+) -> BTreeMap<spool_domain::LogicalWindowId, Rect> {
     let display = host.target_display().unwrap().visible_frame;
     let layouts = current_view(&host.spaces)
         .spine_tree()
@@ -139,7 +141,7 @@ pub(crate) fn import_world(spaces: &mut KnownSpaces, world: KnownSpaceWorld) -> 
                 .expect("a TreeRoot world imports a Tree")
                 .all_leaves()
                 .first()
-                .map(|(_, window_id)| *window_id)
+                .map(|(_, window_id)| legacy_logical_to_surface(*window_id))
                 .expect("a world rooted in a Tree holds at least one window"),
         });
     }
@@ -230,7 +232,7 @@ pub(crate) fn host_with_a_window_parked_on_the_secondary_display() -> (
         .insert(WindowId(2), vec![SpaceId(9)]);
     host.start();
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(9)),
         "the secondary display's window is adopted into its own Known Space"
     );
@@ -238,24 +240,24 @@ pub(crate) fn host_with_a_window_parked_on_the_secondary_display() -> (
     let display = world.borrow().displays[1].visible_frame;
     let report = run_settled_pass_on_engine(&mut host, Some(SpaceId(9)), display);
     assert_eq!(report.writes, 1, "the oversized window is parked offscreen");
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
     (host, world, diagnostics)
 }
 
 pub(crate) fn layout_truth_snapshot(
     host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
 ) -> (
-    Vec<WindowId>,
+    Vec<spool_domain::LogicalWindowId>,
     Vec<f64>,
     FocusOwner,
-    Vec<WindowId>,
-    Vec<WindowId>,
+    Vec<spool_domain::LogicalWindowId>,
+    Vec<spool_domain::LogicalWindowId>,
 ) {
     let view = current_view(&host.spaces);
     (
         view.window_chain().window_ids(),
         view.slot_profile().ratios().to_vec(),
-        view.focus_owner(host.focus_event()),
+        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
         view.floating_layer().order().to_vec(),
         view.floating_layer().recency().to_vec(),
     )
@@ -268,8 +270,8 @@ pub(crate) fn drag_tree() -> spool_domain::ContainerNode {
         spool_domain::NodeId(3),
         SplitOrientation::Horizontal,
         vec![
-            spool_domain::ContainerNode::leaf(spool_domain::NodeId(1), WindowId(1)),
-            spool_domain::ContainerNode::leaf(spool_domain::NodeId(2), WindowId(2)),
+            spool_domain::ContainerNode::leaf(spool_domain::NodeId(1), LogicalWindowId(1)),
+            spool_domain::ContainerNode::leaf(spool_domain::NodeId(2), LogicalWindowId(2)),
         ],
         Some(vec![0.5, 0.5]),
     )
@@ -391,9 +393,18 @@ pub(crate) fn expected_target_frame(
 ) -> Rect {
     let mut probe = spaces.clone();
     probe.ensure_space(SpaceId(7));
-    probe.retile(&[WindowId(1), WindowId(2), window_id], display);
+    probe.retile(
+        &[
+            LogicalWindowId(1),
+            LogicalWindowId(2),
+            legacy_surface_to_logical(window_id),
+        ],
+        display,
+    );
     let tree = current_view(&probe).spine_tree();
-    let (node, _) = tree.find_leaf(window_id).unwrap();
+    let (node, _) = tree
+        .find_leaf(legacy_surface_to_logical(window_id))
+        .unwrap();
     tree.compute_layout(display)[&node]
 }
 
@@ -456,7 +467,7 @@ pub(crate) fn host_with_dialog() -> (
         EngineCommandResult::Focused {
             owner: FocusOwner::Floating(owner),
             ..
-        } if owner == id
+        } if owner == legacy_surface_to_logical(id)
     ));
     // The command's activation makes the system report this window: model the
     // live fact and the `FocusChanged` event it produces.

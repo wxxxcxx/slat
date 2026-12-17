@@ -1,6 +1,7 @@
 //! Directional focus, hotkey swap and max-layer toggles.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain() {
@@ -101,7 +102,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     writer.writes().borrow_mut().clear();
     assert_eq!(host.tiled_window_count(), 3);
 
-    assert!(host.spaces.focus_floating_window(WindowId(99)));
+    assert!(host.spaces.focus_floating_window(LogicalWindowId(99)));
     scripted_focus(&desktop, Some(WindowId(99)));
     writer.writes().borrow_mut().clear();
     // 99 is a Dialog, so it lives on the Floating Layer: a directional focus
@@ -116,7 +117,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
             owner: FocusOwner::Floating(owner),
             changed: false,
             ..
-        } if owner == WindowId(99)
+        } if owner == LogicalWindowId(99)
     ));
     assert_eq!(host.focused_window_id(), Some(WindowId(99)));
     assert!(
@@ -133,7 +134,7 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
             floating_entry: None,
         }),
         EngineCommandResult::Focused {
-            focused_window: Some(WindowId(2)),
+            focused_window: Some(LogicalWindowId(2)),
             ..
         }
     ));
@@ -243,8 +244,8 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     );
     assert!(writer.writes().borrow().is_empty());
 
-    host.spaces.add_floating_window(WindowId(99));
-    assert!(host.spaces.focus_floating_window(WindowId(99)));
+    host.spaces.add_floating_window(LogicalWindowId(99));
+    assert!(host.spaces.focus_floating_window(LogicalWindowId(99)));
     scripted_focus(&desktop, Some(WindowId(99)));
     host.note_focus_event(Some(WindowId(99)));
     let chain = payload_window_ids(&host, "1");

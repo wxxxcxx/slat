@@ -1,6 +1,6 @@
 use objc2::rc::Retained;
 use objc2_app_kit::{NSImageScaling, NSImageView, NSView, NSVisualEffectView};
-use spool_domain::{ProcessId, Rect, StandIn, StandInControl, WindowId};
+use spool_domain::{ProcessId, Rect, StandInControl, WindowId};
 use std::collections::BTreeMap;
 
 use super::picture::SnapshotPictureCache;
@@ -113,18 +113,18 @@ pub(super) struct StandInWindow {
 /// adjudication 4 — the guarantee survives without AppKit animation).
 #[derive(Debug, Default)]
 pub(super) struct FrameTimelineTargets {
-    targets: BTreeMap<StandIn, Rect>,
+    targets: BTreeMap<WindowId, Rect>,
 }
 
 impl FrameTimelineTargets {
     /// The timeline a stand-in just started, heading for `target`.
-    pub(super) fn begin(&mut self, stand_in: StandIn, target: Rect) {
+    pub(super) fn begin(&mut self, stand_in: WindowId, target: Rect) {
         self.targets.insert(stand_in, target);
     }
 
     /// Whether `rect` is the target of a timeline currently in flight: the
     /// caller must not re-frame that stand-in, only apply its content.
-    pub(super) fn targets(&self, stand_in: StandIn, rect: Rect) -> bool {
+    pub(super) fn targets(&self, stand_in: WindowId, rect: Rect) -> bool {
         self.targets
             .get(&stand_in)
             .is_some_and(|target| *target == rect)
@@ -132,7 +132,7 @@ impl FrameTimelineTargets {
 
     /// The timeline ended (landed, cancelled or interrupted): a later present
     /// at the same rect is a genuine frame command again.
-    pub(super) fn end(&mut self, stand_in: StandIn) {
+    pub(super) fn end(&mut self, stand_in: WindowId) {
         self.targets.remove(&stand_in);
     }
 }

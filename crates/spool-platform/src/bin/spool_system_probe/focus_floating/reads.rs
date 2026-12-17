@@ -75,7 +75,7 @@ pub(crate) fn container_geometry_for(
     let mut probe = probe_engine(config, space);
     probe
         .facts
-        .retile(&mut probe.spaces, &[window_id], screen_bounds);
+        .retile(&mut probe.spaces, &[as_logical(window_id)], screen_bounds);
     probe
         .spaces
         .current_view()

@@ -1,5 +1,6 @@
 use super::runtime::SnapshotRuntime;
 use crate::engine_host::ControlGrace;
+use crate::identity_bridge::legacy_logical_to_surface;
 use spool_domain::{
     DiagnosticsReporting, DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn, StandInPresenter,
     WindowId, WindowReading, WindowWriting,
@@ -81,8 +82,9 @@ impl ManagedStandIns {
     /// branch (the real window is provably there) and `retain_presented`.
     pub(super) fn forget_presentation(&mut self, stand_in: StandIn) -> bool {
         self.unregister_snapshot(stand_in);
-        self.visible_windows.remove(&stand_in);
-        self.presented_rects.remove(&stand_in).is_some()
+        let surface = legacy_logical_to_surface(stand_in);
+        self.visible_windows.remove(&surface);
+        self.presented_rects.remove(&surface).is_some()
     }
 
     /// Drop one window from the visible set without the worker bookkeeping a

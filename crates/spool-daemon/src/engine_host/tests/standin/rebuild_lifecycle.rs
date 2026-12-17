@@ -1,6 +1,7 @@
 //! Stand-in rebuild lifecycle: grace, rect mismatches, abandonment and restore.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn three_failed_rebuilds_abandon_the_window_with_a_snapshotless_placeholder() {
@@ -114,7 +115,7 @@ fn dismiss_all_and_stop_clear_pending_rebuilds() {
     world
         .borrow_mut()
         .spaces
-        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+        .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
     world.borrow_mut().space = SpaceId(8);
     host.on_system_event(SystemEvent::SpaceChanged);
     host.on_tick();
@@ -189,7 +190,7 @@ fn a_window_that_stops_being_a_proxy_drops_its_pending_rebuild() {
     world
         .borrow_mut()
         .spaces
-        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+        .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
     world.borrow_mut().space = SpaceId(8);
     host.on_system_event(SystemEvent::SpaceChanged);
     host.on_tick();
@@ -269,7 +270,7 @@ fn a_rect_mismatch_rewrites_the_standin_frame_once_and_never_dismisses() {
     );
     assert!(
         !world.borrow().live_read_ids[live_reads_before..]
-            .contains(&standin_window_number(WindowId(1))),
+            .contains(&standin_window_number(LogicalWindowId(1))),
         "the comparison reads Spool's own frame, not the real window's live frame"
     );
     assert_eq!(
@@ -608,7 +609,10 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
         "membership reconcile removes the minimized window and dismisses its stand-in"
     );
     assert!(
-        !host.spaces.tiling_window_ids().contains(&WindowId(1)),
+        !host
+            .spaces
+            .tiling_window_ids()
+            .contains(&LogicalWindowId(1)),
         "a minimized window is no longer layout writable"
     );
 

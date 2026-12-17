@@ -187,7 +187,7 @@ fn run_slot_drag_swap(
         )));
     }
 
-    let handle = slot_handle_placement_from_tree(desktop, &tree, source)?;
+    let handle = slot_handle_placement_from_tree(desktop, &tree, as_logical(source))?;
     let source_frame = live_frame(desktop, source, "source")?;
     // ADR-0038 §4: the Underlay that carries the handle sits below real
     // windows, so the press must land on the handle's uncovered strip — the

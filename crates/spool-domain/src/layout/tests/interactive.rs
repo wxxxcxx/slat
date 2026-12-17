@@ -3,13 +3,13 @@ use crate::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, TransitionKind,
     preview_interactive_layout, preview_settled_layout,
 };
-use crate::{ContainerNode, Rect, Size, StandInContent, WindowId, WindowLimits};
+use crate::{ContainerNode, LogicalWindowId, Rect, Size, StandInContent, WindowLimits};
 use std::collections::HashMap;
 use std::time::Instant;
 
 #[test]
 fn interactive_layout_uses_cached_limits_for_standin_transitions() {
-    let id = WindowId(5_200_010);
+    let id = LogicalWindowId(5_200_010);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -70,7 +70,7 @@ fn interactive_layout_uses_cached_limits_for_standin_transitions() {
 
 #[test]
 fn an_interactive_restore_refusal_keeps_the_standin() {
-    let id = WindowId(5_200_012);
+    let id = LogicalWindowId(5_200_012);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -110,7 +110,7 @@ fn an_interactive_restore_refusal_keeps_the_standin() {
 
 #[test]
 fn an_interactive_layout_refusal_is_not_an_accepted_write() {
-    let id = WindowId(5_200_011);
+    let id = LogicalWindowId(5_200_011);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     run(&mut fixture, &mut memory);
@@ -136,7 +136,7 @@ fn an_interactive_layout_refusal_is_not_an_accepted_write() {
 /// when both endpoints are on-screen and `windowFrameAnimation` is on.
 #[test]
 fn an_interactive_preview_never_carries_application_animation() {
-    let ids = [WindowId(5_200_050), WindowId(5_200_051)];
+    let ids = [LogicalWindowId(5_200_050), LogicalWindowId(5_200_051)];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     fixture.tree.config.window_frame_animation = true;
     let mut memory = LayoutMemory::default();
@@ -167,9 +167,9 @@ fn an_interactive_preview_never_carries_application_animation() {
 #[test]
 fn preview_traversal_matches_the_following_interactive_landing() {
     let ids = [
-        WindowId(5_200_040),
-        WindowId(5_200_041),
-        WindowId(5_200_042),
+        LogicalWindowId(5_200_040),
+        LogicalWindowId(5_200_041),
+        LogicalWindowId(5_200_042),
     ];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
@@ -292,9 +292,9 @@ fn preview_traversal_matches_the_following_interactive_landing() {
 #[test]
 fn settled_preview_matches_the_interactive_preview_for_the_same_layout_change() {
     let ids = [
-        WindowId(5_200_070),
-        WindowId(5_200_071),
-        WindowId(5_200_072),
+        LogicalWindowId(5_200_070),
+        LogicalWindowId(5_200_071),
+        LogicalWindowId(5_200_072),
     ];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();

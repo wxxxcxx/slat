@@ -1,6 +1,8 @@
 //! What the settled pass after a reconcile writes, evicts and rebuilds.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn the_settled_pass_after_a_fast_path_write_does_not_write_the_window_again() {
@@ -80,13 +82,14 @@ fn an_unreadable_appeared_window_defers_to_the_reconcile() {
     host.on_tick();
 
     assert!(
-        host.spaces.contains_window_in_space(SpaceId(7), window_id),
+        host.spaces
+            .contains_window_in_space(SpaceId(7), legacy_surface_to_logical(window_id)),
         "the fallback reconcile still adopts the window"
     );
     let display = host.target_display().unwrap().visible_frame;
     let tree = current_view(&host.spaces).spine_tree();
     let node = tree
-        .find_leaf(window_id)
+        .find_leaf(legacy_surface_to_logical(window_id))
         .map(|(node_id, _)| node_id)
         .unwrap();
     assert_eq!(
@@ -115,7 +118,7 @@ fn switching_spaces_keeps_each_tree_and_ratios_then_reconciles_new_members() {
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
-        vec![WindowId(3), WindowId(4)]
+        vec![LogicalWindowId(3), LogicalWindowId(4)]
     );
 
     let root = current_view(&host.spaces)
@@ -135,7 +138,7 @@ fn switching_spaces_keeps_each_tree_and_ratios_then_reconciles_new_members() {
     );
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
-        vec![WindowId(3), WindowId(4), WindowId(5)]
+        vec![LogicalWindowId(3), LogicalWindowId(4), LogicalWindowId(5)]
     );
 
     world.borrow_mut().space = SpaceId(7);
@@ -157,18 +160,18 @@ fn reconcile_evicts_a_window_that_floats_in_a_background_known_space() {
     host.start();
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
-        vec![WindowId(1)]
+        vec![LogicalWindowId(1)]
     );
 
     host.spaces.ensure_space(SpaceId(8));
     assert!(
         host.spaces
-            .insert_floating_into_space(SpaceId(8), WindowId(1))
+            .insert_floating_into_space(SpaceId(8), LogicalWindowId(1))
     );
     assert!(
         host.spaces
             .floating_layer_for_space(SpaceId(8))
-            .is_some_and(|layer| layer.contains(WindowId(1)))
+            .is_some_and(|layer| layer.contains(LogicalWindowId(1)))
     );
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
@@ -176,12 +179,12 @@ fn reconcile_evicts_a_window_that_floats_in_a_background_known_space() {
     assert!(
         host.spaces
             .floating_layer_for_space(SpaceId(8))
-            .is_some_and(|layer| !layer.contains(WindowId(1))),
+            .is_some_and(|layer| !layer.contains(LogicalWindowId(1))),
         "a window reconciled into the current Known Space must not stay floating in a background one"
     );
     assert!(
         host.spaces
-            .contains_window_in_space(SpaceId(7), WindowId(1)),
+            .contains_window_in_space(SpaceId(7), LogicalWindowId(1)),
         "the current Known Space keeps the window"
     );
 }
@@ -197,12 +200,12 @@ fn hidden_space_floating_containers_stay_out_of_the_tiling_tree_during_reconcile
         .insert(WindowId(9), vec![SpaceId(8)]);
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.add_floating_window(WindowId(9));
+    host.spaces.add_floating_window(LogicalWindowId(9));
     assert_eq!(
         host.spaces.move_container_to_space(
             SpaceId(7),
             SpaceId(8),
-            spool_domain::ContainerId::floating(WindowId(9)),
+            spool_domain::ContainerId::floating(LogicalWindowId(9)),
             Rect::new(1000.0, 25.0, 1000.0, 800.0),
             false,
             FocusOwner::None,
@@ -218,13 +221,13 @@ fn hidden_space_floating_containers_stay_out_of_the_tiling_tree_during_reconcile
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids()
-            .contains(&WindowId(9))
+            .contains(&LogicalWindowId(9))
     );
     assert!(
         host.spaces
             .floating_layer_for_space(SpaceId(8))
             .unwrap()
-            .contains(WindowId(9))
+            .contains(LogicalWindowId(9))
     );
 }
 
@@ -247,7 +250,10 @@ pub(crate) fn three_proxied_windows_world(pinned_space: SpaceId) -> TestWorld {
             .flat_map(|id| {
                 [
                     (WindowId(id), vec![SpaceId(7)]),
-                    (standin_window_number(WindowId(id)), vec![pinned_space]),
+                    (
+                        standin_window_number(legacy_surface_to_logical(WindowId(id))),
+                        vec![pinned_space],
+                    ),
                 ]
             })
             .collect(),
@@ -295,10 +301,10 @@ fn one_reconcile_rebuilds_at_most_two_standins_and_the_next_one_finishes_the_res
     // The two rebuilt stand-ins land in their expected Space; the third is
     // still waiting for the budget.
     for id in [1, 2] {
-        world
-            .borrow_mut()
-            .spaces
-            .insert(standin_window_number(WindowId(id)), vec![SpaceId(7)]);
+        world.borrow_mut().spaces.insert(
+            standin_window_number(legacy_surface_to_logical(WindowId(id))),
+            vec![SpaceId(7)],
+        );
     }
     host.on_tick();
     assert_eq!(

@@ -1,6 +1,6 @@
 use super::super::{RESTORE_SIZE, RestoreService, centered, frame_is_visible};
 use super::support::{OFFSCREEN, VISIBLE, fake, managed_and_parked};
-use crate::{DisplayId, DisplayInfo, Rect, SpaceId, SpaceInfo, SpaceType, WindowId};
+use crate::{DisplayId, DisplayInfo, LogicalWindowId, Rect, SpaceId, SpaceInfo, SpaceType};
 use std::time::Duration;
 
 #[test]
@@ -48,9 +48,9 @@ fn a_stale_snapshot_cg_frame_does_not_hide_an_offscreen_window_from_the_plan() {
         // window: its cg_bounds still show the frame the WindowServer has
         // since replaced with the parked one.
         world.windows[0].cg_bounds = Some(VISIBLE);
-        world.frames.insert(WindowId(10), OFFSCREEN);
+        world.frames.insert(LogicalWindowId(10), OFFSCREEN);
     }
-    let managed = vec![WindowId(10)];
+    let managed = vec![LogicalWindowId(10)];
 
     let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
         .with_policy(1, Duration::ZERO)
@@ -62,7 +62,7 @@ fn a_stale_snapshot_cg_frame_does_not_hide_an_offscreen_window_from_the_plan() {
         1,
         "the offscreen window is a candidate even though the snapshot still shows it on screen"
     );
-    let frame = desktop.0.lock().unwrap().frames[&WindowId(10)];
+    let frame = desktop.0.lock().unwrap().frames[&LogicalWindowId(10)];
     assert!(
         frame_is_visible(frame, &[VISIBLE]),
         "the window the snapshot wrongly called onscreen is restored: {frame:?}"
@@ -81,12 +81,12 @@ fn a_background_space_restores_onto_the_display_that_owns_it() {
     let right = Rect::new(1000.0, 25.0, 1200.0, 800.0);
     {
         let mut world = desktop.0.lock().unwrap();
-        world.spaces.insert(WindowId(10), vec![SpaceId(2)]);
+        world.spaces.insert(LogicalWindowId(10), vec![SpaceId(2)]);
         // The default fake frame overlaps the right display; move it well
         // past both so the restore pass sees an offscreen window.
         let far_away = Rect::new(2600.0, 100.0, 500.0, 400.0);
         world.windows[0].cg_bounds = Some(far_away);
-        world.frames.insert(WindowId(10), far_away);
+        world.frames.insert(LogicalWindowId(10), far_away);
         world.displays = Some(vec![
             DisplayInfo {
                 id: DisplayId("left".into()),
@@ -122,14 +122,14 @@ fn a_background_space_restores_onto_the_display_that_owns_it() {
             },
         ]);
     }
-    let managed = vec![WindowId(10)];
+    let managed = vec![LogicalWindowId(10)];
 
     let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
         .with_policy(1, Duration::ZERO)
         .graceful_restore(&managed, &[]);
 
     assert_eq!(unrestored, 0);
-    let frame = desktop.0.lock().unwrap().frames[&WindowId(10)];
+    let frame = desktop.0.lock().unwrap().frames[&LogicalWindowId(10)];
     assert_eq!(frame, centered(RESTORE_SIZE, right));
     assert!(
         !frame_is_visible(frame, &[left]),
@@ -181,7 +181,7 @@ fn an_unreadable_inventory_can_still_restore_parked_windows_cleanly() {
         "the parked window landed, but the unreadable inventory is still one unfinished pass"
     );
     assert!(frame_is_visible(
-        desktop.0.lock().unwrap().frames[&WindowId(10)],
+        desktop.0.lock().unwrap().frames[&LogicalWindowId(10)],
         &[VISIBLE]
     ));
 }

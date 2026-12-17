@@ -1,8 +1,8 @@
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
-    DisplayInfo, LiveWindow, Point, ProcessId, ReadError, Rect, SpaceId, SpaceInfo, SpaceType,
-    Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
-    WindowWriteError, WindowWriting, WriteIntent,
+    DisplayInfo, LiveWindow, LogicalWindowId, Point, ProcessId, ReadError, Rect, SpaceId,
+    SpaceInfo, SpaceType, Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+    WindowReading, WindowWriteError, WindowWriting, WriteIntent, ids::legacy_surface_to_logical,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,7 +15,7 @@ pub(super) const OFFSCREEN: Rect = Rect::new(2000.0, 100.0, 500.0, 400.0);
 /// What one fake write saw.
 #[derive(Debug)]
 pub(super) struct WriteRecord {
-    pub(super) window: WindowId,
+    pub(super) window: LogicalWindowId,
     pub(super) pid: ProcessId,
     pub(super) thread: thread::ThreadId,
 }
@@ -23,23 +23,23 @@ pub(super) struct WriteRecord {
 #[derive(Default)]
 pub(super) struct FakeWorld {
     pub(super) windows: Vec<Window>,
-    pub(super) frames: BTreeMap<WindowId, Rect>,
-    pub(super) spaces: BTreeMap<WindowId, Vec<SpaceId>>,
+    pub(super) frames: BTreeMap<LogicalWindowId, Rect>,
+    pub(super) spaces: BTreeMap<LogicalWindowId, Vec<SpaceId>>,
     /// Overrides the default single fake display when a test needs a
     /// multi-display topology.
     pub(super) displays: Option<Vec<DisplayInfo>>,
     pub(super) writes: Vec<WriteRecord>,
-    pub(super) refused: BTreeSet<WindowId>,
+    pub(super) refused: BTreeSet<LogicalWindowId>,
     pub(super) fail_enumerations: usize,
     /// Windows whose live read reports the application keeping them out
     /// of the way (minimized), for the leave-alone boundary.
-    pub(super) minimized: BTreeSet<WindowId>,
+    pub(super) minimized: BTreeSet<LogicalWindowId>,
     /// Windows whose live read reports `is_movable == false` while still
     /// carrying Accessibility facts.
-    pub(super) immovable: BTreeSet<WindowId>,
+    pub(super) immovable: BTreeSet<LogicalWindowId>,
     /// Windows whose live read answers `Ok(None)`, as when the inventory
     /// lists a window its Accessibility element cannot describe.
-    pub(super) unreadable: BTreeSet<WindowId>,
+    pub(super) unreadable: BTreeSet<LogicalWindowId>,
     /// Writes in flight per application, to detect same-app overlap.
     pub(super) active_by_pid: BTreeMap<ProcessId, usize>,
     /// Writes in flight across all applications, to detect overlap.
@@ -47,27 +47,27 @@ pub(super) struct FakeWorld {
     pub(super) same_app_overlaps: usize,
     pub(super) cross_app_overlaps: usize,
     /// Windows whose write call models a slow application.
-    pub(super) slow: BTreeMap<WindowId, Duration>,
+    pub(super) slow: BTreeMap<LogicalWindowId, Duration>,
     /// Windows whose live read reports them hidden by their application.
-    pub(super) hidden: BTreeSet<WindowId>,
+    pub(super) hidden: BTreeSet<LogicalWindowId>,
     /// Windows whose live read reports them in macOS full screen.
-    pub(super) full_screen: BTreeSet<WindowId>,
+    pub(super) full_screen: BTreeSet<LogicalWindowId>,
     /// Windows whose snapshot read carried no Accessibility element, as for a
     /// window of a background Space. `live_window_read_now` still answers.
-    pub(super) ax_facts_missing: BTreeSet<WindowId>,
+    pub(super) ax_facts_missing: BTreeSet<LogicalWindowId>,
     /// Windows whose Space membership cannot be read at all.
-    pub(super) space_unreadable: BTreeSet<WindowId>,
+    pub(super) space_unreadable: BTreeSet<LogicalWindowId>,
     /// Windows whose direct (`read_now`) read fails, as a transient AX fault.
-    pub(super) read_now_error: BTreeSet<WindowId>,
+    pub(super) read_now_error: BTreeSet<LogicalWindowId>,
     /// The error every enumeration returns once `fail_enumerations` ran out.
     pub(super) enumeration_error: Option<ReadError>,
 }
 
-fn pid_of(world: &FakeWorld, window_id: WindowId) -> ProcessId {
+fn pid_of(world: &FakeWorld, window_id: LogicalWindowId) -> ProcessId {
     world
         .windows
         .iter()
-        .find(|window| window.id == window_id)
+        .find(|window| legacy_surface_to_logical(window.id) == window_id)
         .map(|window| window.pid)
         .unwrap_or(ProcessId(-1))
 }
@@ -197,12 +197,16 @@ pub(super) fn fake(
     {
         let mut world = world.lock().unwrap();
         for (id, _) in windows {
-            world.frames.insert(WindowId(*id), OFFSCREEN);
-            world.spaces.insert(WindowId(*id), vec![SpaceId(1)]);
+            world
+                .frames
+                .insert(LogicalWindowId(u64::from(*id)), OFFSCREEN);
+            world
+                .spaces
+                .insert(LogicalWindowId(u64::from(*id)), vec![SpaceId(1)]);
         }
         world.fail_enumerations = fail_enumerations;
         for id in refused {
-            world.refused.insert(WindowId(*id));
+            world.refused.insert(LogicalWindowId(u64::from(*id)));
         }
     }
     let rendezvous = Rendezvous::new(expected_pids);
@@ -237,6 +241,7 @@ impl WindowReading for FakeDesktop {
     }
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
+        let window_id = legacy_surface_to_logical(window_id);
         let world = self.0.lock().unwrap();
         if world.unreadable.contains(&window_id) {
             return Ok(None);
@@ -244,7 +249,7 @@ impl WindowReading for FakeDesktop {
         Ok(world
             .windows
             .iter()
-            .find(|window| window.id == window_id)
+            .find(|window| legacy_surface_to_logical(window.id) == window_id)
             .map(|window| {
                 let mut live = live(window, world.frames.get(&window_id).copied());
                 if world.minimized.contains(&window_id) {
@@ -277,6 +282,7 @@ impl WindowReading for FakeDesktop {
         &self,
         window_id: WindowId,
     ) -> Result<Option<crate::LiveWindowRead>, ReadError> {
+        let window_id = legacy_surface_to_logical(window_id);
         let world = self.0.lock().unwrap();
         if world.read_now_error.contains(&window_id) {
             return Err(ReadError::Platform("synthetic direct read failure".into()));
@@ -287,7 +293,7 @@ impl WindowReading for FakeDesktop {
         let live = world
             .windows
             .iter()
-            .find(|window| window.id == window_id)
+            .find(|window| legacy_surface_to_logical(window.id) == window_id)
             .map(|window| {
                 let mut live = live(window, world.frames.get(&window_id).copied());
                 if world.minimized.contains(&window_id) {
@@ -320,6 +326,7 @@ impl WindowReading for FakeDesktop {
     }
 
     fn window_server_frame(&self, window_id: WindowId) -> Option<Rect> {
+        let window_id = legacy_surface_to_logical(window_id);
         self.0.lock().unwrap().frames.get(&window_id).copied()
     }
 }
@@ -361,6 +368,7 @@ impl DisplayAndSpaceReading for FakeDesktop {
     }
 
     fn spaces_of_window(&self, window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
+        let window_id = legacy_surface_to_logical(window_id);
         let world = self.0.lock().unwrap();
         if world.space_unreadable.contains(&window_id) {
             return Ok(None);
@@ -371,6 +379,7 @@ impl DisplayAndSpaceReading for FakeDesktop {
 
 impl WindowWriting for FakeWriter {
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        let window_id = legacy_surface_to_logical(window_id);
         let frame = intent.frame;
         let slow = self.world.lock().unwrap().slow.get(&window_id).copied();
         if let Some(duration) = slow {
@@ -427,10 +436,12 @@ impl WindowWriting for FakeWriter {
     }
 }
 
-pub(super) fn managed_and_parked(windows: &[(u32, i32)]) -> (Vec<WindowId>, Vec<WindowId>) {
+pub(super) fn managed_and_parked(
+    windows: &[(u32, i32)],
+) -> (Vec<LogicalWindowId>, Vec<LogicalWindowId>) {
     let ids = windows
         .iter()
-        .map(|(id, _)| WindowId(*id))
+        .map(|(id, _)| LogicalWindowId(u64::from(*id)))
         .collect::<Vec<_>>();
     (ids.clone(), ids)
 }

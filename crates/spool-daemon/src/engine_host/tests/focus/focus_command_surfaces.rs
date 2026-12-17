@@ -4,6 +4,7 @@
 //! regrown focus band is caught at each one.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn focus_command_activates_the_winner_and_presents_no_band() {
@@ -22,7 +23,7 @@ fn focus_command_activates_the_winner_and_presents_no_band() {
         result,
         EngineCommandResult::Focused {
             owner: FocusOwner::Tiling(_),
-            focused_window: Some(WindowId(2)),
+            focused_window: Some(LogicalWindowId(2)),
             ..
         }
     ));
@@ -95,7 +96,7 @@ fn focus_command_in_the_visible_space_activates_without_switching() {
     assert!(matches!(
         result,
         EngineCommandResult::Focused {
-            focused_window: Some(WindowId(2)),
+            focused_window: Some(LogicalWindowId(2)),
             ..
         }
     ));

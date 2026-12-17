@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 /// Whether two container identities describe the same layer membership.
 ///
@@ -34,7 +35,9 @@ where
             Ok(None) => {
                 // The window vanished; a decision for a window that no longer
                 // exists has no action to apply (retain_open normally drops it).
-                self.rule_ledgers.decisions.remove(window_id);
+                self.rule_ledgers
+                    .decisions
+                    .remove(legacy_surface_to_logical(window_id));
                 self.rule_ledgers.take_move_attempt(window_id);
                 return None;
             }
@@ -121,7 +124,10 @@ where
                 return None;
             }
         }
-        let Some((source_space, container)) = self.spaces.window_container_id(window_id) else {
+        let Some((source_space, container)) = self
+            .spaces
+            .window_container_id(legacy_surface_to_logical(window_id))
+        else {
             // No classification has given this window a container yet. That is
             // still a failed tick, so it spends the bounded retry instead of
             // leaving the decision Pending forever.
@@ -192,7 +198,7 @@ where
             if let Some(slot) = rule.action.slot()
                 && self
                     .spaces
-                    .insert_window_at_slot(target_space, window_id, slot)
+                    .insert_window_at_slot(target_space, legacy_surface_to_logical(window_id), slot)
                     .is_none()
             {
                 self.fail_rule_action(
@@ -202,7 +208,9 @@ where
                 );
                 return None;
             }
-            self.rule_ledgers.decisions.mark_applied(window_id);
+            self.rule_ledgers
+                .decisions
+                .mark_applied(legacy_surface_to_logical(window_id));
             self.report_rule_decision(window_id, rule, RuleApplication::Applied, None);
             return Some(target_display);
         }
@@ -316,7 +324,7 @@ where
                         },
                     );
                     self.rule_ledgers.decisions.mark_pending(
-                        window_id,
+                        legacy_surface_to_logical(window_id),
                         Some("waiting for Space membership readback".into()),
                     );
                     self.scheduler
@@ -355,9 +363,10 @@ where
             );
             return;
         }
-        self.rule_ledgers
-            .decisions
-            .mark_pending(window_id, Some(reason.to_owned()));
+        self.rule_ledgers.decisions.mark_pending(
+            legacy_surface_to_logical(window_id),
+            Some(reason.to_owned()),
+        );
         self.scheduler
             .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
     }
@@ -388,7 +397,11 @@ where
         if let Some(slot) = rule.action.slot()
             && self
                 .spaces
-                .insert_window_at_slot(commit.target_space, window_id, slot)
+                .insert_window_at_slot(
+                    commit.target_space,
+                    legacy_surface_to_logical(window_id),
+                    slot,
+                )
                 .is_none()
         {
             self.fail_rule_action(
@@ -400,8 +413,10 @@ where
         }
         self.rule_ledgers.take_move_attempt(window_id);
         // The proxy belonged to the source Space (ADR-0024).
-        self.standins.retire(window_id);
-        self.rule_ledgers.decisions.mark_applied(window_id);
+        self.standins.retire(legacy_surface_to_logical(window_id));
+        self.rule_ledgers
+            .decisions
+            .mark_applied(legacy_surface_to_logical(window_id));
         self.report_rule_decision(window_id, rule, RuleApplication::Applied, None);
         if matches!(
             rule.action,
@@ -430,7 +445,10 @@ where
         target_display: &DisplayInfo,
     ) -> Result<(), spool_domain::ContainerSpaceMoveRejection> {
         self.spaces.ensure_space(target_space);
-        let target_focus = self.spaces.focus_in_space(target_space, self.focus_event());
+        let target_focus = self.spaces.focus_in_space(
+            target_space,
+            self.focus_event().map(legacy_surface_to_logical),
+        );
         match self.spaces.move_container_to_space(
             source_space,
             target_space,

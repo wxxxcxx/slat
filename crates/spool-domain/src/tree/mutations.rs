@@ -1,10 +1,10 @@
 use super::node::{ContainerNode, SplitOrientation};
 use super::state::ContainerTree;
-use crate::{FocusDirection, NodeId, Rect, Size, WindowId};
+use crate::{FocusDirection, LogicalWindowId, NodeId, Rect, Size};
 use std::collections::HashSet;
 
 impl ContainerTree {
-    pub fn insert_dwindle(&mut self, window_ids: &[WindowId], screen_bounds: Rect) {
+    pub fn insert_dwindle(&mut self, window_ids: &[LogicalWindowId], screen_bounds: Rect) {
         let Some((&first_window, rest)) = window_ids.split_first() else {
             self.clear();
             return;
@@ -60,7 +60,7 @@ impl ContainerTree {
         self.record_focus(first_id);
     }
 
-    pub fn insert(&mut self, window_id: WindowId, screen_bounds: Rect) {
+    pub fn insert(&mut self, window_id: LogicalWindowId, screen_bounds: Rect) {
         let new_id = self.take_id();
         let new_leaf = ContainerNode::leaf(new_id, window_id);
         let Some(root) = self.root.clone() else {
@@ -96,7 +96,7 @@ impl ContainerTree {
         self.record_focus(new_id);
     }
 
-    pub fn remove(&mut self, window_id: WindowId) {
+    pub fn remove(&mut self, window_id: LogicalWindowId) {
         let Some((target_id, _)) = self.find_leaf(window_id) else {
             return;
         };
@@ -199,7 +199,7 @@ impl ContainerTree {
 
     /// Swaps two leaf slots while preserving split shape, ratios, and the focused
     /// node identity. Focus therefore follows the window into its new slot.
-    pub fn swap_windows(&mut self, first: WindowId, second: WindowId) -> bool {
+    pub fn swap_windows(&mut self, first: LogicalWindowId, second: LogicalWindowId) -> bool {
         if first == second {
             return false;
         }

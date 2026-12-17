@@ -1,5 +1,5 @@
 use super::super::{ContainerNode, ContainerTree, SplitOrientation};
-use crate::{FocusDirection, LayoutConfig, NodeId, Rect, WindowId};
+use crate::{FocusDirection, LayoutConfig, LogicalWindowId, NodeId, Rect};
 
 #[test]
 fn swapping_containers_moves_complete_disjoint_subtrees_by_slot() {
@@ -7,8 +7,8 @@ fn swapping_containers_moves_complete_disjoint_subtrees_by_slot() {
         NodeId(1),
         SplitOrientation::Horizontal,
         vec![
-            ContainerNode::leaf(NodeId(2), WindowId(1)),
-            ContainerNode::leaf(NodeId(3), WindowId(2)),
+            ContainerNode::leaf(NodeId(2), LogicalWindowId(1)),
+            ContainerNode::leaf(NodeId(3), LogicalWindowId(2)),
         ],
         Some(vec![0.3, 0.7]),
     );
@@ -16,8 +16,8 @@ fn swapping_containers_moves_complete_disjoint_subtrees_by_slot() {
         NodeId(4),
         SplitOrientation::Vertical,
         vec![
-            ContainerNode::leaf(NodeId(5), WindowId(3)),
-            ContainerNode::leaf(NodeId(6), WindowId(4)),
+            ContainerNode::leaf(NodeId(5), LogicalWindowId(3)),
+            ContainerNode::leaf(NodeId(6), LogicalWindowId(4)),
         ],
         Some(vec![0.6, 0.4]),
     );
@@ -43,11 +43,11 @@ fn swapping_containers_moves_complete_disjoint_subtrees_by_slot() {
 
 #[test]
 fn swapping_ancestor_and_descendant_is_rejected_without_mutation() {
-    let leaf = ContainerNode::leaf(NodeId(2), WindowId(1));
+    let leaf = ContainerNode::leaf(NodeId(2), LogicalWindowId(1));
     let root = ContainerNode::split(
         NodeId(1),
         SplitOrientation::Horizontal,
-        vec![leaf, ContainerNode::leaf(NodeId(3), WindowId(2))],
+        vec![leaf, ContainerNode::leaf(NodeId(3), LogicalWindowId(2))],
         Some(vec![0.5, 0.5]),
     );
     let mut tree = ContainerTree::new(LayoutConfig::default());
@@ -62,15 +62,15 @@ fn directional_swap_uses_focused_container_not_descended_leaf() {
         NodeId(1),
         SplitOrientation::Vertical,
         vec![
-            ContainerNode::leaf(NodeId(2), WindowId(1)),
-            ContainerNode::leaf(NodeId(3), WindowId(2)),
+            ContainerNode::leaf(NodeId(2), LogicalWindowId(1)),
+            ContainerNode::leaf(NodeId(3), LogicalWindowId(2)),
         ],
         Some(vec![0.5, 0.5]),
     );
     let root = ContainerNode::split(
         NodeId(4),
         SplitOrientation::Horizontal,
-        vec![branch, ContainerNode::leaf(NodeId(5), WindowId(3))],
+        vec![branch, ContainerNode::leaf(NodeId(5), LogicalWindowId(3))],
         Some(vec![0.5, 0.5]),
     );
     let mut tree = ContainerTree::new(LayoutConfig::default());
@@ -89,16 +89,16 @@ fn detaching_a_container_uses_previous_sibling_and_preserves_other_ratio() {
         NodeId(1),
         SplitOrientation::Horizontal,
         vec![
-            ContainerNode::leaf(NodeId(2), WindowId(1)),
-            ContainerNode::leaf(NodeId(3), WindowId(2)),
-            ContainerNode::leaf(NodeId(4), WindowId(3)),
+            ContainerNode::leaf(NodeId(2), LogicalWindowId(1)),
+            ContainerNode::leaf(NodeId(3), LogicalWindowId(2)),
+            ContainerNode::leaf(NodeId(4), LogicalWindowId(3)),
         ],
         Some(vec![0.2, 0.3, 0.5]),
     );
     let root = ContainerNode::split(
         NodeId(5),
         SplitOrientation::Vertical,
-        vec![branch, ContainerNode::leaf(NodeId(6), WindowId(4))],
+        vec![branch, ContainerNode::leaf(NodeId(6), LogicalWindowId(4))],
         Some(vec![0.6, 0.4]),
     );
     let mut tree = ContainerTree::new(LayoutConfig::default());
@@ -106,7 +106,7 @@ fn detaching_a_container_uses_previous_sibling_and_preserves_other_ratio() {
     tree.set_focused_node(Some(NodeId(3)));
 
     let detached = tree.detach_container(NodeId(3)).unwrap();
-    assert_eq!(detached.all_leaves(), vec![(NodeId(3), WindowId(2))]);
+    assert_eq!(detached.all_leaves(), vec![(NodeId(3), LogicalWindowId(2))]);
     assert_eq!(tree.focused_node_id(), Some(NodeId(2)));
     assert_eq!(
         tree.root().unwrap().children()[0].ratios(),
@@ -120,8 +120,8 @@ fn inserting_a_subtree_splits_the_destination_focus_slot_50_50() {
         NodeId(1),
         SplitOrientation::Horizontal,
         vec![
-            ContainerNode::leaf(NodeId(2), WindowId(1)),
-            ContainerNode::leaf(NodeId(3), WindowId(2)),
+            ContainerNode::leaf(NodeId(2), LogicalWindowId(1)),
+            ContainerNode::leaf(NodeId(3), LogicalWindowId(2)),
         ],
         Some(vec![0.7, 0.3]),
     );
@@ -129,8 +129,8 @@ fn inserting_a_subtree_splits_the_destination_focus_slot_50_50() {
         NodeId(10),
         SplitOrientation::Vertical,
         vec![
-            ContainerNode::leaf(NodeId(11), WindowId(10)),
-            ContainerNode::leaf(NodeId(12), WindowId(11)),
+            ContainerNode::leaf(NodeId(11), LogicalWindowId(10)),
+            ContainerNode::leaf(NodeId(12), LogicalWindowId(11)),
         ],
         Some(vec![0.4, 0.6]),
     );
@@ -150,8 +150,8 @@ fn inserting_a_subtree_splits_the_destination_focus_slot_50_50() {
 
 #[test]
 fn swapping_windows_keeps_slot_ratios_and_window_focus() {
-    let leaf_a = ContainerNode::leaf(NodeId(1), WindowId(1));
-    let leaf_b = ContainerNode::leaf(NodeId(2), WindowId(2));
+    let leaf_a = ContainerNode::leaf(NodeId(1), LogicalWindowId(1));
+    let leaf_b = ContainerNode::leaf(NodeId(2), LogicalWindowId(2));
     let root = ContainerNode::split(
         NodeId(3),
         SplitOrientation::Horizontal,
@@ -162,10 +162,13 @@ fn swapping_windows_keeps_slot_ratios_and_window_focus() {
     tree.set_root(Some(root));
     tree.set_focused_node(Some(leaf_a.id()));
 
-    assert!(tree.swap_windows(WindowId(1), WindowId(2)));
+    assert!(tree.swap_windows(LogicalWindowId(1), LogicalWindowId(2)));
 
-    assert_eq!(tree.all_window_ids(), vec![WindowId(2), WindowId(1)]);
+    assert_eq!(
+        tree.all_window_ids(),
+        vec![LogicalWindowId(2), LogicalWindowId(1)]
+    );
     assert_eq!(tree.root().unwrap().ratios(), &[0.7, 0.3]);
     assert_eq!(tree.focused_node_id(), Some(leaf_a.id()));
-    assert_eq!(tree.focused_window_id(), Some(WindowId(1)));
+    assert_eq!(tree.focused_window_id(), Some(LogicalWindowId(1)));
 }

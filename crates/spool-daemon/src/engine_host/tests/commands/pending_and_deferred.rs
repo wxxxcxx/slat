@@ -1,6 +1,7 @@
 //! Bindings that wait for a target: pending switches and deferred moves.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 /// A binding for the override slot, standing in for a tap callback press.
 pub(crate) fn switch_binding(target: spool_domain::SpaceTarget) -> spool_domain::KeyBinding {
@@ -94,7 +95,7 @@ fn a_pending_different_target_skips_the_switch_tail() {
     host.spaces.switch_space(SpaceId(8));
     host.facts.retile(
         &mut host.spaces,
-        &[WindowId(3), WindowId(4)],
+        &[LogicalWindowId(3), LogicalWindowId(4)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
     let _ = host.facts.execute(
@@ -103,7 +104,7 @@ fn a_pending_different_target_skips_the_switch_tail() {
             command: FocusCommand::Right,
             floating_entry: None,
         },
-        FocusOwner::Tiling(WindowId(3)),
+        FocusOwner::Tiling(LogicalWindowId(3)),
     );
     // The system reports the window the command activated.
     host.note_focus_event(Some(WindowId(4)));
@@ -151,7 +152,7 @@ fn a_pending_same_target_keeps_the_switch_tail() {
     host.spaces.switch_space(SpaceId(8));
     host.facts.retile(
         &mut host.spaces,
-        &[WindowId(3), WindowId(4)],
+        &[LogicalWindowId(3), LogicalWindowId(4)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
     let _ = host.facts.execute(
@@ -160,7 +161,7 @@ fn a_pending_same_target_keeps_the_switch_tail() {
             command: FocusCommand::Right,
             floating_entry: None,
         },
-        FocusOwner::Tiling(WindowId(3)),
+        FocusOwner::Tiling(LogicalWindowId(3)),
     );
     // The system reports the window the command activated.
     host.note_focus_event(Some(WindowId(4)));
@@ -262,7 +263,7 @@ fn a_pending_rebuild_waits_for_the_target_space_and_then_presents_exactly_once()
     world
         .borrow_mut()
         .spaces
-        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+        .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
     world.borrow_mut().space = SpaceId(8);
     host.on_system_event(SystemEvent::SpaceChanged);
     host.on_tick();
@@ -307,7 +308,7 @@ fn a_user_move_during_deferred_wins_before_the_window_becomes_writable() {
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Deferred)
     );
@@ -332,7 +333,7 @@ fn a_user_move_during_deferred_wins_before_the_window_becomes_writable() {
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::UserOverridden)
     );

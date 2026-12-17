@@ -1,12 +1,13 @@
 //! The reveal machine: pointer entry, gesture freeze and exit-delay hiding.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn the_reveal_starts_centred_on_the_standin_when_the_capture_size_is_known() {
     let (mut host, world, mut standins, _diagnostics) = control_host();
     standins.register_snapshot(
-        WindowId(1),
+        LogicalWindowId(1),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: spool_domain::Size::new(800.0, 400.0),

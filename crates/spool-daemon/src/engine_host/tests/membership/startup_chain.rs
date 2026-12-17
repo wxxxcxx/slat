@@ -1,6 +1,8 @@
 //! Building the Window Chain at startup from membership and snapshot order.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn corrupt_profile_store_uses_defaults_reports_diagnostics_and_still_starts() {
@@ -85,12 +87,13 @@ fn a_new_window_joins_the_visible_space_its_live_membership_names() {
     host.start();
 
     assert_eq!(
-        host.spaces.window_space(new_window),
+        host.spaces
+            .window_space(legacy_surface_to_logical(new_window)),
         Some(SpaceId(2)),
         "the new window joins the Visible Space its live membership names"
     );
     assert_eq!(
-        host.spaces.window_space(current),
+        host.spaces.window_space(legacy_surface_to_logical(current)),
         Some(SpaceId(1)),
         "the pre-existing window keeps its own chain"
     );
@@ -98,7 +101,7 @@ fn a_new_window_joins_the_visible_space_its_live_membership_names() {
         host.spaces
             .tree_for_space(SpaceId(1))
             .map(|tree| tree.all_window_ids()),
-        Some(vec![current]),
+        Some(vec![legacy_surface_to_logical(current)]),
         "the engine's Space chain is unchanged by the new window"
     );
     let restored = world.borrow().frames[&new_window];
@@ -134,9 +137,15 @@ fn a_cross_display_window_joins_only_one_visible_space_chain() {
 
     host.start();
 
-    assert_eq!(host.spaces.window_space(straddling), Some(SpaceId(2)));
+    assert_eq!(
+        host.spaces
+            .window_space(legacy_surface_to_logical(straddling)),
+        Some(SpaceId(2))
+    );
     assert!(
-        !host.spaces.contains_window_in_space(SpaceId(1), straddling),
+        !host
+            .spaces
+            .contains_window_in_space(SpaceId(1), legacy_surface_to_logical(straddling)),
         "both displays report the window, but only its live Space may hold it"
     );
     assert_eq!(
@@ -144,7 +153,7 @@ fn a_cross_display_window_joins_only_one_visible_space_chain() {
             .tree_for_space(SpaceId(1))
             .map(|tree| tree.all_window_ids())
             .unwrap_or_default(),
-        Vec::<WindowId>::new()
+        Vec::<LogicalWindowId>::new()
     );
 }
 
@@ -168,7 +177,8 @@ fn an_unreadable_membership_falls_back_to_geometry_and_says_so() {
     host.start();
 
     assert_eq!(
-        host.spaces.window_space(fallback),
+        host.spaces
+            .window_space(legacy_surface_to_logical(fallback)),
         Some(SpaceId(2)),
         "the window joins the Visible Space of the display whose bounds hold it"
     );
@@ -190,7 +200,7 @@ fn startup_builds_the_window_chain_in_snapshot_order_and_focuses_the_last_discov
     assert_eq!(host.tiled_window_count(), 2);
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
-        vec![WindowId(1), WindowId(2)]
+        vec![LogicalWindowId(1), LogicalWindowId(2)]
     );
     // Discovery no longer moves engine focus; the system does. Model it.
     system_focused(&world, Some(WindowId(2)));
@@ -228,7 +238,10 @@ fn a_non_resizable_window_never_enters_the_window_chain() {
 
     assert_eq!(
         host.spaces.window_ids_for_space(SpaceId(1)),
-        vec![resizable, fixed],
+        vec![
+            legacy_surface_to_logical(resizable),
+            legacy_surface_to_logical(fixed)
+        ],
         "the seed accounts for every named window"
     );
     assert_eq!(
@@ -237,7 +250,7 @@ fn a_non_resizable_window_never_enters_the_window_chain() {
             .unwrap()
             .window_chain()
             .window_ids(),
-        vec![resizable],
+        vec![legacy_surface_to_logical(resizable)],
         "only the resizable window earns a Window Chain slot"
     );
     assert_eq!(
@@ -245,7 +258,7 @@ fn a_non_resizable_window_never_enters_the_window_chain() {
             .floating_layer_for_space(SpaceId(1))
             .unwrap()
             .order(),
-        &[fixed],
+        &[legacy_surface_to_logical(fixed)],
         "a non-resizable window is a Floating Layer member"
     );
     assert_eq!(
@@ -268,7 +281,7 @@ fn a_non_resizable_window_never_enters_the_window_chain() {
             .unwrap()
             .window_chain()
             .window_ids(),
-        vec![resizable],
+        vec![legacy_surface_to_logical(resizable)],
         "classification keeps the fixed window out of the chain"
     );
     assert!(
@@ -310,7 +323,10 @@ fn an_unreadable_seed_window_keeps_its_chain_slot() {
             .unwrap()
             .window_chain()
             .window_ids(),
-        vec![resizable, unreadable],
+        vec![
+            legacy_surface_to_logical(resizable),
+            legacy_surface_to_logical(unreadable)
+        ],
         "a seed cannot demote a window on a missing read"
     );
 }

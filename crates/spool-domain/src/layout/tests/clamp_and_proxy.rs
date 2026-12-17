@@ -2,11 +2,11 @@ use super::support::{fixture, run};
 use crate::layout::{
     CLAMPED_RETRY_LIMIT, LayoutMemory, MismatchProgress, WindowTileState, evaluate_window_state,
 };
-use crate::{LayoutConfig, Point, Rect, SnapshotTarget, WindowId, WindowLimits};
+use crate::{LayoutConfig, LogicalWindowId, Point, Rect, SnapshotTarget, WindowLimits};
 
 #[test]
 fn manual_reconcile_rearms_a_clamped_window() {
-    let id = WindowId(5_300_003);
+    let id = LogicalWindowId(5_300_003);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.state.borrow_mut().clamped_width = Some(930.0);
     let mut memory = LayoutMemory::default();
@@ -34,7 +34,7 @@ fn manual_reconcile_rearms_a_clamped_window() {
 
 #[test]
 fn a_clamped_window_starts_over_when_its_target_changes() {
-    let id = WindowId(5_300_015);
+    let id = LogicalWindowId(5_300_015);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.state.borrow_mut().clamped_width = Some(930.0);
     let mut memory = LayoutMemory::default();
@@ -54,7 +54,7 @@ fn a_clamped_window_starts_over_when_its_target_changes() {
 
 #[test]
 fn a_clamped_window_starts_over_when_the_application_moves_it() {
-    let id = WindowId(5_300_016);
+    let id = LogicalWindowId(5_300_016);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.state.borrow_mut().clamped_width = Some(930.0);
     let mut memory = LayoutMemory::default();
@@ -83,7 +83,7 @@ fn a_clamped_window_starts_over_when_the_application_moves_it() {
 
 #[test]
 fn a_clamped_window_stays_stopped_when_the_readback_only_jitters() {
-    let id = WindowId(5_300_017);
+    let id = LogicalWindowId(5_300_017);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.state.borrow_mut().clamped_width = Some(930.0);
     let mut memory = LayoutMemory::default();
@@ -122,7 +122,7 @@ fn a_clamped_window_stays_stopped_when_the_readback_only_jitters() {
 
 #[test]
 fn a_parked_window_stays_stopped_when_only_its_size_changes() {
-    let id = WindowId(5_300_018);
+    let id = LogicalWindowId(5_300_018);
     let mut memory = LayoutMemory::default();
     let effect = crate::layout::LayoutEffect::ParkedRealWindow {
         offscreen_rect: Rect::new(-700.0, -600.0, 640.0, 480.0),
@@ -203,7 +203,7 @@ fn snapshot_proxy_uses_the_container_ratio_and_offscreen_anchor() {
 
 #[test]
 fn memory_projects_a_snapshot_target_only_while_the_window_is_a_proxy() {
-    let window_id = WindowId(1);
+    let window_id = LogicalWindowId(1);
     let mut memory = LayoutMemory::default();
     memory.record_applied(
         window_id,
@@ -227,7 +227,7 @@ fn memory_projects_a_snapshot_target_only_while_the_window_is_a_proxy() {
         crate::layout::LayoutEffect::PlaceRealWindow(Rect::new(100.0, 100.0, 300.0, 200.0)),
     );
     assert_eq!(memory.projected_snapshot_target(window_id), None);
-    assert_eq!(memory.projected_snapshot_target(WindowId(2)), None);
+    assert_eq!(memory.projected_snapshot_target(LogicalWindowId(2)), None);
 }
 
 #[test]

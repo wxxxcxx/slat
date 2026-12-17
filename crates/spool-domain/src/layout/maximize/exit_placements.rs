@@ -13,8 +13,8 @@ use super::super::report::{
 use super::super::transitions::{FrameTransition, TransitionKind};
 use super::maximize_transition;
 use crate::{
-    DiagnosticsReporting, FrameAnimationSpec, LayoutConfig, Rect, SnapshotTarget, StandInContent,
-    StandInPresenter, WindowId, WindowWriting,
+    DiagnosticsReporting, FrameAnimationSpec, LayoutConfig, LogicalWindowId, Rect, SnapshotTarget,
+    StandInContent, StandInPresenter, WindowWriting,
 };
 
 /// One window's restored presentation for a Maximize exit.
@@ -25,7 +25,7 @@ use crate::{
 /// Maximize writes themselves just invalidated.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaximizeExitPlacement {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     pub state: WindowTileState,
 }
 
@@ -59,7 +59,7 @@ impl MaximizeExitPlacement {
 /// proxy).
 #[allow(clippy::too_many_arguments)]
 pub fn apply_maximize_exit_placements(
-    target: WindowId,
+    target: LogicalWindowId,
     placements: &[MaximizeExitPlacement],
     screen_bounds: Rect,
     config: &LayoutConfig,
@@ -232,7 +232,7 @@ struct ExitCoverFlight {
 /// `SnapshotProxy` is the frame the window cannot occupy), so this reads the
 /// presentation the plan resolved rather than re-deriving the predicate.
 fn exit_cover_flight(
-    target: WindowId,
+    target: LogicalWindowId,
     effect: LayoutEffect,
     last_applied: Option<LayoutEffect>,
     origin_frame: Option<Rect>,

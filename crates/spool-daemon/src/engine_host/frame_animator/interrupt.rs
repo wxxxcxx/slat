@@ -9,6 +9,7 @@
 //! removes.
 
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -25,7 +26,7 @@ where
         // animation turned off (Item #166).
         self.writer.end_frame_timeline(window_id);
         if let Some(memory) = self.spaces.layout_memory_mut_for_space(animation.space_id) {
-            memory.clear_animation_guard(window_id);
+            memory.clear_animation_guard(legacy_surface_to_logical(window_id));
         }
     }
 
@@ -92,7 +93,8 @@ where
             .collect();
         self.cancel_frame_animations(reason);
         for window_id in windows {
-            self.presentation.notify_animation_completed(window_id);
+            self.presentation
+                .notify_animation_completed(legacy_surface_to_logical(window_id));
         }
     }
 

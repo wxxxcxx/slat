@@ -1,7 +1,6 @@
 use crate::*;
 use spool_domain::{
-    BackdropColor, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec,
-    ProxyInventory, WindowId,
+    BackdropColor, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec, ProxyInventory,
 };
 use spool_platform::{
     ExpectedMembers, LayerFacts, SpaceLayerFacts, SystemInteraction, layer_violations,
@@ -39,19 +38,19 @@ pub(super) fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
         })?;
     let surfaces = [
         BackdropSurface {
-            key: BackdropSurfaceKey::Window(WindowId(1)),
+            key: BackdropSurfaceKey::Window(LogicalWindowId(1)),
             state: BackdropState::DragSource,
             rect: Rect::new(20.0, 20.0, 240.0, 180.0),
             corner_radius: 16.0,
         },
         BackdropSurface {
-            key: BackdropSurfaceKey::Window(WindowId(2)),
+            key: BackdropSurfaceKey::Window(LogicalWindowId(2)),
             state: BackdropState::DragTarget,
             rect: Rect::new(280.0, 20.0, 240.0, 180.0),
             corner_radius: 16.0,
         },
         BackdropSurface {
-            key: BackdropSurfaceKey::Window(WindowId(3)),
+            key: BackdropSurfaceKey::Window(LogicalWindowId(3)),
             state: BackdropState::DragTargetActive,
             rect: Rect::new(540.0, 20.0, 240.0, 180.0),
             corner_radius: 16.0,
@@ -158,7 +157,7 @@ pub(super) fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
     outline_only.present(
         Some(space),
         &[BackdropSurface {
-            key: BackdropSurfaceKey::Window(WindowId(4)),
+            key: BackdropSurfaceKey::Window(LogicalWindowId(4)),
             state: spool_domain::BackdropState::DragSource,
             rect: Rect::new(0.0, 0.0, 100.0, 100.0),
             corner_radius: 16.0,

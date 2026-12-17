@@ -4,6 +4,8 @@
 
 use super::super::*;
 use crate::engine_host::EngineDesktop;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 fn press_monocle_on<D, W, G>(
     host: &mut EngineHost<D, W, G>,
@@ -47,7 +49,10 @@ fn monocle_handoff_writes_exactly_the_outgoing_and_incoming_windows() {
     host.start();
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
-    assert_eq!(host.spaces.maximize_target(), Some(WindowId(1)));
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(legacy_surface_to_logical(WindowId(1)))
+    );
     let before = world.borrow().events.borrow().len();
 
     focus_event(&mut host, &world, WindowId(2));
@@ -71,7 +76,7 @@ fn monocle_handoff_writes_exactly_the_outgoing_and_incoming_windows() {
     );
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(2)),
+        Some(legacy_surface_to_logical(WindowId(2))),
         "the incoming window holds the frame"
     );
     assert_eq!(world.borrow().frames.get(&WindowId(2)), Some(&display));
@@ -85,7 +90,7 @@ fn monocle_handoff_writes_exactly_the_outgoing_and_incoming_windows() {
     assert!(
         host.spaces
             .maximize_for_space(SpaceId(7))
-            .is_some_and(|state| state.parked_return_frames.contains_key(&WindowId(1)),)
+            .is_some_and(|state| state.parked_return_frames.contains_key(&LogicalWindowId(1)),)
     );
 }
 
@@ -116,7 +121,7 @@ fn closing_the_monocle_target_leaves_the_mode_on_for_the_next_tiled_focus() {
     let tree = current_view(&host.spaces).spine_tree();
     let layouts = tree.compute_layout(display);
     let node = tree
-        .find_leaf(WindowId(2))
+        .find_leaf(LogicalWindowId(2))
         .map(|(node_id, _)| node_id)
         .expect("window 2 remains in the chain");
     assert_eq!(
@@ -128,7 +133,10 @@ fn closing_the_monocle_target_leaves_the_mode_on_for_the_next_tiled_focus() {
     // The system focuses the surviving tiled window: the mode maximizes it
     // without another press.
     focus_event(&mut host, &world, WindowId(2));
-    assert_eq!(host.spaces.maximize_target(), Some(WindowId(2)));
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(legacy_surface_to_logical(WindowId(2)))
+    );
     assert_eq!(world.borrow().frames.get(&WindowId(2)), Some(&display));
 }
 
@@ -149,7 +157,7 @@ fn monocle_freezes_when_a_sheet_owns_the_focus() {
 
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "a sheet taking the focus never replaces or clears the target"
     );
     assert_eq!(
@@ -193,19 +201,19 @@ fn monocle_freezes_while_the_focus_names_another_space() {
         Some(WindowClass::Tiled)
     );
     assert_eq!(
-        host.spaces.window_space(WindowId(5)),
+        host.spaces.window_space(LogicalWindowId(5)),
         Some(SpaceId(8)),
         "the fixture knows window 5 in Space 8"
     );
     press_monocle_on(&mut host, &world, WindowId(1));
     let target_before = host.spaces.maximize_target();
-    assert_eq!(target_before, Some(WindowId(1)));
+    assert_eq!(target_before, Some(legacy_surface_to_logical(WindowId(1))));
 
     focus_event(&mut host, &world, WindowId(5));
 
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "a focus in another Space freezes this Space's target"
     );
     assert!(host.spaces.is_maximizing());
@@ -237,7 +245,7 @@ fn monocle_restores_an_unmaximizable_standard_window_without_stealing_focus() {
     let layouts = tree.compute_layout(display);
     for window_id in [WindowId(1), WindowId(2)] {
         let node = tree
-            .find_leaf(window_id)
+            .find_leaf(legacy_surface_to_logical(window_id))
             .map(|(node_id, _)| node_id)
             .expect("both windows stay in the chain");
         assert_eq!(
@@ -266,7 +274,7 @@ fn an_unreadable_focus_fact_freezes_the_target() {
 
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "a focus event that names no window is not evidence of a change"
     );
     assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
@@ -286,7 +294,7 @@ fn monocle_freezes_on_an_open_panel_that_sits_in_the_floating_layer() {
         .frames
         .insert(WindowId(31), Rect::new(200.0, 200.0, 400.0, 300.0));
     host.start();
-    host.spaces.add_floating_window(WindowId(31));
+    host.spaces.add_floating_window(LogicalWindowId(31));
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
     world.borrow_mut().events.borrow_mut().clear();
@@ -295,7 +303,7 @@ fn monocle_freezes_on_an_open_panel_that_sits_in_the_floating_layer() {
 
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "an Open panel never replaces or clears the target"
     );
     assert_eq!(
@@ -326,7 +334,7 @@ fn monocle_maximizes_a_floating_standard_window_and_restores_its_frame_on_exit()
         .frames
         .insert(WindowId(9), floating_frame);
     host.start();
-    host.spaces.add_floating_window(WindowId(9));
+    host.spaces.add_floating_window(LogicalWindowId(9));
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
 
@@ -334,7 +342,7 @@ fn monocle_maximizes_a_floating_standard_window_and_restores_its_frame_on_exit()
 
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(9)),
+        Some(legacy_surface_to_logical(WindowId(9))),
         "a Floating Layer standard window becomes the target"
     );
     assert_eq!(
@@ -361,7 +369,7 @@ fn monocle_maximizes_a_floating_standard_window_and_restores_its_frame_on_exit()
     assert!(
         current_view(&host.spaces)
             .floating_layer()
-            .contains(WindowId(9)),
+            .contains(LogicalWindowId(9)),
         "the durable Floating Layer membership survives the Maximize"
     );
 }
@@ -376,7 +384,7 @@ fn monocle_handoff_between_tiling_and_floating_targets_writes_only_those_two() {
         .frames
         .insert(WindowId(9), floating_frame);
     host.start();
-    host.spaces.add_floating_window(WindowId(9));
+    host.spaces.add_floating_window(LogicalWindowId(9));
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
 
@@ -399,7 +407,10 @@ fn monocle_handoff_between_tiling_and_floating_targets_writes_only_those_two() {
             .collect::<BTreeSet<_>>(),
         "the handoff touches only the outgoing and incoming windows: {writes:?}"
     );
-    assert_eq!(host.spaces.maximize_target(), Some(WindowId(9)));
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(legacy_surface_to_logical(WindowId(9)))
+    );
     assert_eq!(world.borrow().frames.get(&WindowId(9)), Some(&display));
 
     // Floating -> tiling hands the record back to the chain layer.
@@ -453,7 +464,7 @@ fn monocle_maximizes_an_unmanaged_standard_window_with_a_readable_frame() {
 
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(77)),
+        Some(legacy_surface_to_logical(WindowId(77))),
         "a standard window no Space manages yet is still a target when it can be written"
     );
     assert_eq!(world.borrow().frames.get(&WindowId(77)), Some(&display));
@@ -485,7 +496,10 @@ fn monocle_freezes_on_a_readable_window_with_no_standard_subrole() {
 
     focus_event(&mut host, &world, WindowId(32));
 
-    assert_eq!(host.spaces.maximize_target(), Some(WindowId(1)));
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(legacy_surface_to_logical(WindowId(1)))
+    );
     assert!(host.spaces.is_monocle_in_space(SpaceId(7)));
     assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
     assert!(
@@ -547,7 +561,10 @@ fn monocle_enters_a_size_limited_target_centred_on_its_largest_admissible_frame(
     press_monocle_on(&mut host, &world, limited);
     let display = host.target_display().unwrap().visible_frame;
 
-    assert_eq!(host.spaces.maximize_target(), Some(limited));
+    assert_eq!(
+        host.spaces.maximize_target(),
+        Some(legacy_surface_to_logical(limited))
+    );
     assert_eq!(
         world.borrow().frames.get(&limited),
         Some(&spool_domain::centered(
@@ -559,7 +576,7 @@ fn monocle_enters_a_size_limited_target_centred_on_its_largest_admissible_frame(
     assert_eq!(
         host.spaces
             .layout_memory_for_space(SpaceId(7))
-            .and_then(|memory| memory.known_limits(limited)),
+            .and_then(|memory| memory.known_limits(legacy_surface_to_logical(limited))),
         Some(WindowLimits::from_sizes(
             None,
             Some(spool_domain::Size::new(800.0, 600.0))

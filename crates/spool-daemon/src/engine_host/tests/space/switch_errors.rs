@@ -1,6 +1,7 @@
 //! Space switch refusals and unreadable display/Space inventories.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn unreadable_displays_hide_every_space_backdrop_without_writing() {
@@ -293,7 +294,7 @@ fn a_space_switch_with_unreadable_ax_facts_keeps_the_chain() {
     host.start();
     assert_eq!(
         host.spaces.tiling_window_ids(),
-        vec![WindowId(41), WindowId(43)]
+        vec![LogicalWindowId(41), LogicalWindowId(43)]
     );
 
     assert_eq!(
@@ -314,7 +315,7 @@ fn a_space_switch_with_unreadable_ax_facts_keeps_the_chain() {
     host.sync_visible_spaces(true);
     assert_eq!(
         host.spaces.tiling_window_ids(),
-        vec![WindowId(41), WindowId(43)],
+        vec![LogicalWindowId(41), LogicalWindowId(43)],
         "an unreadable AX read must not demote a chain member to floating"
     );
     assert_eq!(
@@ -329,7 +330,7 @@ fn a_space_switch_with_unreadable_ax_facts_keeps_the_chain() {
     host.sync_visible_spaces(true);
     assert_eq!(
         host.spaces.tiling_window_ids(),
-        vec![WindowId(41), WindowId(43)]
+        vec![LogicalWindowId(41), LogicalWindowId(43)]
     );
     assert_eq!(
         host.spaces
@@ -439,7 +440,7 @@ fn an_unreadable_space_id_inventory_defers_and_a_readable_absence_fails() {
     desktop.state().borrow_mut().displays[0].spaces = None;
 
     host.sync_windows(spool_domain::PassOrigin::Background);
-    let decision = host.rule_ledgers.decisions.get(WindowId(2)).unwrap();
+    let decision = host.rule_ledgers.decisions.get(LogicalWindowId(2)).unwrap();
     assert_eq!(decision.application(), Some(RuleApplication::Deferred));
     assert!(
         decision
@@ -465,7 +466,7 @@ fn an_unreadable_space_id_inventory_defers_and_a_readable_absence_fails() {
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Failed)
     );

@@ -1,8 +1,8 @@
 use super::support::{ax_pending, live, slot, state};
 use crate::{
     ChainEdge, ContainerId, ContainerSpaceMoveOutcome, ContainerSwapOutcome,
-    ContainerSwapRejection, FocusDirection, FocusOwner, FocusWrapping, NodeId, Rect, SpaceId,
-    WindowId, WindowInsertError,
+    ContainerSwapRejection, FocusDirection, FocusOwner, FocusWrapping, LogicalWindowId, NodeId,
+    Rect, SpaceId, WindowInsertError,
 };
 
 #[test]
@@ -15,7 +15,7 @@ fn unreadable_accessibility_facts_do_not_demote_a_chain_member() {
 
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(1), WindowId(2)],
+        vec![LogicalWindowId(1), LogicalWindowId(2)],
         "a read with no AX facts is a missing fact, not a decision to float"
     );
     assert!(
@@ -28,7 +28,7 @@ fn unreadable_accessibility_facts_do_not_demote_a_chain_member() {
     spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(1), WindowId(2)]
+        vec![LogicalWindowId(1), LogicalWindowId(2)]
     );
     assert!(
         spaces
@@ -49,13 +49,13 @@ fn a_window_the_pass_has_not_seen_before_still_earns_its_slot_from_readable_fact
 
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(1)]
+        vec![LogicalWindowId(1)]
     );
     assert!(
         spaces
             .floating_layer_for_space(SpaceId(1))
             .unwrap()
-            .contains(WindowId(2)),
+            .contains(LogicalWindowId(2)),
         "an unknown window with no readable facts keeps the floating default"
     );
 }
@@ -70,28 +70,28 @@ fn insert_moves_an_existing_window_without_touching_profile_or_duplicating_conte
         focus,
     );
     let profile_before = spaces.current_view().unwrap().slot_profile().clone();
-    focus = FocusOwner::Tiling(WindowId(2));
+    focus = FocusOwner::Tiling(LogicalWindowId(2));
 
-    assert_eq!(spaces.insert_window(WindowId(3), 0), Ok(0));
+    assert_eq!(spaces.insert_window(LogicalWindowId(3), 0), Ok(0));
     let view = spaces.current_view().unwrap();
     assert_eq!(
         view.window_chain().window_ids(),
-        vec![WindowId(3), WindowId(1), WindowId(2)]
+        vec![LogicalWindowId(3), LogicalWindowId(1), LogicalWindowId(2)]
     );
     assert_eq!(view.slot_profile(), &profile_before);
-    assert_eq!(focus, FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(focus, FocusOwner::Tiling(LogicalWindowId(2)));
 
     assert_eq!(
-        spaces.insert_window(WindowId(99), 1),
+        spaces.insert_window(LogicalWindowId(99), 1),
         Err(WindowInsertError::UnknownWindow)
     );
     assert_eq!(
-        spaces.insert_window(WindowId(1), 4),
+        spaces.insert_window(LogicalWindowId(1), 4),
         Err(WindowInsertError::InvalidSlot)
     );
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(3), WindowId(1), WindowId(2)]
+        vec![LogicalWindowId(3), LogicalWindowId(1), LogicalWindowId(2)]
     );
     assert_eq!(
         spaces.current_view().unwrap().slot_profile(),
@@ -107,7 +107,7 @@ fn directional_swap_does_not_wrap_even_when_focus_wrapping_is_enabled() {
     let mut config = spaces.config().clone();
     config.focus_wrapping = FocusWrapping::On;
     spaces.set_config(config);
-    focus = FocusOwner::Tiling(WindowId(2));
+    focus = FocusOwner::Tiling(LogicalWindowId(2));
 
     assert_eq!(
         spaces.swap_focused_window(FocusDirection::Right, focus),
@@ -115,7 +115,7 @@ fn directional_swap_does_not_wrap_even_when_focus_wrapping_is_enabled() {
     );
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(1), WindowId(2)]
+        vec![LogicalWindowId(1), LogicalWindowId(2)]
     );
 }
 
@@ -128,26 +128,26 @@ fn focused_insert_edges_move_the_focused_window_and_require_tiling_focus() {
         Rect::default(),
         focus,
     );
-    focus = FocusOwner::Tiling(WindowId(2));
+    focus = FocusOwner::Tiling(LogicalWindowId(2));
     assert_eq!(
         spaces.insert_focused_at_edge(ChainEdge::First, focus),
         Ok(0)
     );
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(2), WindowId(1), WindowId(3)]
+        vec![LogicalWindowId(2), LogicalWindowId(1), LogicalWindowId(3)]
     );
-    assert_eq!(focus, FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(focus, FocusOwner::Tiling(LogicalWindowId(2)));
 
-    focus = FocusOwner::Tiling(WindowId(1));
+    focus = FocusOwner::Tiling(LogicalWindowId(1));
     assert_eq!(spaces.insert_focused_at_edge(ChainEdge::Last, focus), Ok(2));
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(2), WindowId(3), WindowId(1)]
+        vec![LogicalWindowId(2), LogicalWindowId(3), LogicalWindowId(1)]
     );
 
-    spaces.add_floating_window(WindowId(4));
-    focus = FocusOwner::Floating(WindowId(4));
+    spaces.add_floating_window(LogicalWindowId(4));
+    focus = FocusOwner::Floating(LogicalWindowId(4));
     assert_eq!(
         spaces.insert_focused_at_edge(ChainEdge::First, focus),
         Err(WindowInsertError::NoFocusedWindow)
@@ -164,10 +164,10 @@ fn explicit_insert_treats_the_pre_move_chain_length_as_the_last_slot() {
         focus,
     );
 
-    assert_eq!(spaces.insert_window(WindowId(1), 3), Ok(2));
+    assert_eq!(spaces.insert_window(LogicalWindowId(1), 3), Ok(2));
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(2), WindowId(3), WindowId(1)]
+        vec![LogicalWindowId(2), LogicalWindowId(3), LogicalWindowId(1)]
     );
 }
 
@@ -182,21 +182,21 @@ fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
     );
 
     assert_eq!(
-        spaces.insert_window_at_slot(SpaceId(1), WindowId(3), slot(1)),
+        spaces.insert_window_at_slot(SpaceId(1), LogicalWindowId(3), slot(1)),
         Some(0)
     );
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(3), WindowId(1), WindowId(2)]
+        vec![LogicalWindowId(3), LogicalWindowId(1), LogicalWindowId(2)]
     );
     assert_eq!(
-        spaces.insert_window_at_slot(SpaceId(1), WindowId(3), slot(99)),
+        spaces.insert_window_at_slot(SpaceId(1), LogicalWindowId(3), slot(99)),
         Some(2),
         "a slot past the chain end clamps to the tail"
     );
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(1), WindowId(2), WindowId(3)]
+        vec![LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]
     );
     assert_eq!(
         spaces.current_view().unwrap().slot_profile().ratios().len(),
@@ -205,13 +205,13 @@ fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
     );
 
     assert_eq!(
-        spaces.insert_window_at_slot(SpaceId(1), WindowId(99), slot(1)),
+        spaces.insert_window_at_slot(SpaceId(1), LogicalWindowId(99), slot(1)),
         None,
         "only chain members can take a slot"
     );
-    spaces.add_floating_window(WindowId(4));
+    spaces.add_floating_window(LogicalWindowId(4));
     assert_eq!(
-        spaces.insert_window_at_slot(SpaceId(1), WindowId(4), slot(1)),
+        spaces.insert_window_at_slot(SpaceId(1), LogicalWindowId(4), slot(1)),
         None,
         "a floating window has no chain slot"
     );
@@ -222,16 +222,16 @@ fn a_window_container_resolves_from_chain_or_floating_truth() {
     let mut spaces = state(SpaceId(1));
     let focus = FocusOwner::None;
     spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
-    spaces.add_floating_window(WindowId(9));
+    spaces.add_floating_window(LogicalWindowId(9));
 
-    let (space, container) = spaces.window_container_id(WindowId(1)).unwrap();
+    let (space, container) = spaces.window_container_id(LogicalWindowId(1)).unwrap();
     assert_eq!(space, SpaceId(1));
     assert!(matches!(container, ContainerId::Tiling(_)));
     assert_eq!(
-        spaces.window_container_id(WindowId(9)),
-        Some((SpaceId(1), ContainerId::floating(WindowId(9))))
+        spaces.window_container_id(LogicalWindowId(9)),
+        Some((SpaceId(1), ContainerId::floating(LogicalWindowId(9))))
     );
-    assert_eq!(spaces.window_container_id(WindowId(77)), None);
+    assert_eq!(spaces.window_container_id(LogicalWindowId(77)), None);
 }
 
 /// RM-SPACE-002 premise: a Tiling ContainerID is a Spine leaf id keyed by
@@ -245,7 +245,7 @@ fn a_slot_leaf_id_repeats_across_spaces_so_the_container_window_names_its_space(
     spaces.ensure_space(SpaceId(3987));
     assert!(spaces.insert_into_space(
         SpaceId(3987),
-        WindowId(2),
+        LogicalWindowId(2),
         Rect::default(),
         FocusOwner::None
     ));
@@ -253,20 +253,20 @@ fn a_slot_leaf_id_repeats_across_spaces_so_the_container_window_names_its_space(
     let low = spaces
         .tree_for_space(SpaceId(1))
         .unwrap()
-        .find_leaf(WindowId(1))
+        .find_leaf(LogicalWindowId(1))
         .unwrap()
         .0;
     let high = spaces
         .tree_for_space(SpaceId(3987))
         .unwrap()
-        .find_leaf(WindowId(2))
+        .find_leaf(LogicalWindowId(2))
         .unwrap()
         .0;
     assert_eq!(low, high, "slot 0 has the same leaf id in both Spaces");
     assert_eq!(low, NodeId(1));
 
     assert_eq!(
-        spaces.window_container_id(WindowId(2)),
+        spaces.window_container_id(LogicalWindowId(2)),
         Some((SpaceId(3987), ContainerId::tiling(high))),
         "the high Space is the window's actual Space, not the lowest known one"
     );
@@ -280,13 +280,13 @@ fn a_container_moves_between_space_one_and_a_high_space_in_both_directions() {
     spaces.ensure_space(SpaceId(3987));
     assert!(spaces.insert_into_space(
         SpaceId(3987),
-        WindowId(2),
+        LogicalWindowId(2),
         Rect::default(),
         FocusOwner::None
     ));
     let frame = Rect::default();
 
-    let (source, container) = spaces.window_container_id(WindowId(2)).unwrap();
+    let (source, container) = spaces.window_container_id(LogicalWindowId(2)).unwrap();
     assert_eq!(
         spaces.move_container_to_space(
             source,
@@ -299,9 +299,9 @@ fn a_container_moves_between_space_one_and_a_high_space_in_both_directions() {
         ContainerSpaceMoveOutcome::Moved,
         "high to low"
     );
-    assert_eq!(spaces.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(spaces.window_space(LogicalWindowId(2)), Some(SpaceId(1)));
 
-    let (source, container) = spaces.window_container_id(WindowId(2)).unwrap();
+    let (source, container) = spaces.window_container_id(LogicalWindowId(2)).unwrap();
     assert_eq!(source, SpaceId(1));
     assert_eq!(
         spaces.move_container_to_space(
@@ -315,5 +315,5 @@ fn a_container_moves_between_space_one_and_a_high_space_in_both_directions() {
         ContainerSpaceMoveOutcome::Moved,
         "low to high"
     );
-    assert_eq!(spaces.window_space(WindowId(2)), Some(SpaceId(3987)));
+    assert_eq!(spaces.window_space(LogicalWindowId(2)), Some(SpaceId(3987)));
 }

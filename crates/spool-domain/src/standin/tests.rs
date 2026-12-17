@@ -1,7 +1,7 @@
 use super::{StandInLanding, StandInLandingFacts, StandInWrite, stand_in_landing};
 use crate::{
     DisplayId, DisplayInfo, LiveWindow, ProcessId, Rect, SpaceId, SpaceInfo, SpaceType, Window,
-    WindowId, WindowLayer,
+    WindowLayer,
 };
 
 const TARGET: Rect = Rect::new(100.0, 100.0, 800.0, 600.0);
@@ -30,7 +30,7 @@ fn display(current: Option<u64>, listed: &[u64]) -> DisplayInfo {
 fn live(frame: Rect) -> LiveWindow {
     LiveWindow {
         window: Window {
-            id: WindowId(9),
+            id: crate::WindowId(9),
             pid: ProcessId(9),
             app_name: Some("app".into()),
             layer: WindowLayer::Normal,

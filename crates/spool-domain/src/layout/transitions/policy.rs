@@ -1,4 +1,4 @@
-use crate::{InstantPresentation, LayoutPresentation, Rect, WindowId};
+use crate::{InstantPresentation, LayoutPresentation, LogicalWindowId, Rect};
 use std::time::Duration;
 
 /// The transition strategy selected for one window frame change.
@@ -91,7 +91,7 @@ pub fn write_transition_kind(
 /// the no-op default of [`InterruptibleLayoutPresentation`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TransitionInterruption {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     /// The frame the real window showed before this animation first covered
     /// it, preserved across re-targets.
     pub origin: Rect,
@@ -116,7 +116,7 @@ pub struct TransitionInterruption {
 /// answers `None`, so the stateless implementation carries no interruption
 /// knowledge.
 pub trait InterruptibleLayoutPresentation: LayoutPresentation {
-    fn interrupt(&mut self, window_id: WindowId) -> Option<TransitionInterruption> {
+    fn interrupt(&mut self, window_id: LogicalWindowId) -> Option<TransitionInterruption> {
         let _ = window_id;
         None
     }

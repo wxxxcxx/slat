@@ -1,5 +1,6 @@
 use super::controls::MAX_CAPABILITY_READS_PER_RECONCILE;
 use super::*;
+use crate::identity_bridge::surface_vec;
 use spool_domain::{DirtyReason, ReadError, StandInControlAction, WindowControlState};
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -307,7 +308,10 @@ where
     /// left the layout means the move into its FullscreenApp Space landed.
     pub(in crate::engine_host) fn confirm_fullscreen_grace_after_space_change(&mut self) {
         let layout = self.spaces.tiling_window_ids();
-        let confirmed = self.controls.pending.fullscreen_windows_not_in(&layout);
+        let confirmed = self
+            .controls
+            .pending
+            .fullscreen_windows_not_in(&surface_vec(&layout));
         for window in confirmed {
             self.clear_control_grace(window);
         }

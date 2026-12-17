@@ -1,6 +1,8 @@
 //! Rapid repeated swaps and same-key mid-flight chaining.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// Rapid repeated swaps inside one animation — keyboard repeat / 连按: every
 /// command executes (engine semantics unchanged, only presentation merges),
@@ -71,7 +73,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     // All three swaps mutated the chain: Right, Left, Right ends at [2, 1].
     assert_eq!(
         current_view(&host.spaces).window_chain().window_ids(),
-        vec![WindowId(2), WindowId(1)]
+        vec![LogicalWindowId(2), LogicalWindowId(1)]
     );
     // The animating set owns the ResizeRequest suppression across the
     // retargets (ticket 03 acceptance: the suppression survives redirection).
@@ -129,7 +131,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     for place in &places {
         assert_eq!(
             place.frame,
-            Some(targets[&place.window_id]),
+            Some(targets[&legacy_surface_to_logical(place.window_id)]),
             "the landing writes the last command's layout"
         );
         let live = desktop_state

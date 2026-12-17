@@ -141,7 +141,7 @@ pub(super) fn observe_slot_states(
     let config = LayoutConfig::default();
     let mut slots = Vec::with_capacity(chain.len());
     for (slot, window_id) in chain.iter().enumerate() {
-        let Some((node_id, _)) = tree.find_leaf(*window_id) else {
+        let Some((node_id, _)) = tree.find_leaf(as_logical(*window_id)) else {
             return Err(ProbeFailure::Failed(format!(
                 "Slot Drag tree had no leaf for Window Chain member #{}",
                 window_id.0
@@ -259,7 +259,7 @@ pub(super) fn describe_slots(
 pub(super) fn slot_handle_placement_from_tree(
     desktop: &SystemDesktop,
     tree_response: &str,
-    focused: WindowId,
+    focused: LogicalWindowId,
 ) -> Result<SlotDragHandlePlacement, ProbeFailure> {
     let (space, tree) = container_tree_from_response(tree_response)?;
     let display = display_for_tree(desktop, &tree)?;
@@ -331,7 +331,7 @@ fn display_for_tree(
         .map_err(|error| ProbeFailure::Failed(format!("Slot Drag displays: {error}")))?;
     let frame = tree.all_window_ids().into_iter().find_map(|window| {
         desktop
-            .live_window(window)
+            .live_window(as_surface(window))
             .ok()
             .flatten()
             .and_then(|window| window.frame)
@@ -368,8 +368,8 @@ fn parse_container_node(value: &serde_json::Value) -> Result<ContainerNode, Prob
             let window = value
                 .get("windowId")
                 .and_then(serde_json::Value::as_str)
-                .and_then(|value| value.parse::<u32>().ok())
-                .map(WindowId)
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(LogicalWindowId)
                 .ok_or_else(|| ProbeFailure::Failed("Slot Drag leaf had no WindowId".into()))?;
             Ok(ContainerNode::leaf(id, window))
         }

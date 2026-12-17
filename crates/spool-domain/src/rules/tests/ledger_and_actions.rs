@@ -3,14 +3,14 @@ use super::super::{
     RuleSpaceTarget,
 };
 use super::support::slot;
-use crate::{SpaceId, WindowClass, WindowId};
+use crate::{LogicalWindowId, SpaceId, WindowClass};
 
 #[test]
 fn ledger_keeps_one_decision_per_window_and_drops_vanished_windows() {
     let mut ledger = RuleDecisionLedger::new();
-    ledger.insert(WindowId(1), RuleDecision::NoMatch);
+    ledger.insert(LogicalWindowId(1), RuleDecision::NoMatch);
     ledger.insert(
-        WindowId(2),
+        LogicalWindowId(2),
         RuleDecision::Matched {
             rule: RuleRef {
                 index: 2,
@@ -23,20 +23,24 @@ fn ledger_keeps_one_decision_per_window_and_drops_vanished_windows() {
     );
     assert_eq!(ledger.len(), 2);
     assert_eq!(
-        ledger.get(WindowId(2)).and_then(RuleDecision::application),
+        ledger
+            .get(LogicalWindowId(2))
+            .and_then(RuleDecision::application),
         Some(RuleApplication::Pending)
     );
 
-    ledger.mark_applied(WindowId(2));
+    ledger.mark_applied(LogicalWindowId(2));
     assert_eq!(
-        ledger.get(WindowId(2)).and_then(RuleDecision::application),
+        ledger
+            .get(LogicalWindowId(2))
+            .and_then(RuleDecision::application),
         Some(RuleApplication::Applied)
     );
-    assert!(ledger.get(WindowId(2)).unwrap().is_terminal());
+    assert!(ledger.get(LogicalWindowId(2)).unwrap().is_terminal());
 
-    ledger.retain_open(&std::collections::BTreeSet::from([WindowId(1)]));
+    ledger.retain_open(&std::collections::BTreeSet::from([LogicalWindowId(1)]));
     assert_eq!(ledger.len(), 1);
-    assert!(ledger.get(WindowId(2)).is_none());
+    assert!(ledger.get(LogicalWindowId(2)).is_none());
 }
 
 #[test]
@@ -49,14 +53,17 @@ fn terminal_non_rule_variants_are_distinct_from_an_evaluated_no_match() {
         assert_ne!(decision, RuleDecision::NoMatch);
     }
     let mut ledger = RuleDecisionLedger::new();
-    ledger.insert(WindowId(3), RuleDecision::NotAdopted);
-    ledger.insert(WindowId(4), RuleDecision::Undone);
+    ledger.insert(LogicalWindowId(3), RuleDecision::NotAdopted);
+    ledger.insert(LogicalWindowId(4), RuleDecision::Undone);
     // The mark helpers only touch a matched action; terminal markers keep
     // their state.
-    ledger.mark_applied(WindowId(3));
-    ledger.mark_failed(WindowId(4), "ignored");
-    assert_eq!(ledger.get(WindowId(3)), Some(&RuleDecision::NotAdopted));
-    assert_eq!(ledger.get(WindowId(4)), Some(&RuleDecision::Undone));
+    ledger.mark_applied(LogicalWindowId(3));
+    ledger.mark_failed(LogicalWindowId(4), "ignored");
+    assert_eq!(
+        ledger.get(LogicalWindowId(3)),
+        Some(&RuleDecision::NotAdopted)
+    );
+    assert_eq!(ledger.get(LogicalWindowId(4)), Some(&RuleDecision::Undone));
 }
 
 #[test]
@@ -160,7 +167,7 @@ fn move_actions_render_the_target_slot_and_follow_flag() {
 fn the_ledger_records_pending_and_failed_details_without_losing_the_rule() {
     let mut ledger = RuleDecisionLedger::new();
     ledger.insert(
-        WindowId(1),
+        LogicalWindowId(1),
         RuleDecision::Matched {
             rule: RuleRef {
                 index: 1,
@@ -171,8 +178,8 @@ fn the_ledger_records_pending_and_failed_details_without_losing_the_rule() {
             detail: None,
         },
     );
-    ledger.mark_failed(WindowId(1), "Space index out of range");
-    let decision = ledger.get(WindowId(1)).unwrap();
+    ledger.mark_failed(LogicalWindowId(1), "Space index out of range");
+    let decision = ledger.get(LogicalWindowId(1)).unwrap();
     assert_eq!(decision.application(), Some(RuleApplication::Failed));
     assert_eq!(decision.detail(), Some("Space index out of range"));
     assert!(decision.is_terminal());

@@ -15,8 +15,8 @@ use super::reconcile::{LayoutMemory, report_clamped, report_error, report_frame_
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
 use super::transitions::{FrameTransition, cover_and_park};
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, NodeId, PassFacts, PresentationBegin,
-    Rect, StandInPresenter, WindowId, WindowLimits, WindowWriting, WriteAxes,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, NodeId, PassFacts,
+    PresentationBegin, Rect, StandInPresenter, WindowLimits, WindowWriting, WriteAxes,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -99,7 +99,7 @@ pub(in crate::layout) struct MismatchRetry {
 /// interactive pass does not read titles (its facts come from Layout
 /// Memory) and passes `None`.
 pub(in crate::layout) struct LandingEntry {
-    pub(in crate::layout) window_id: WindowId,
+    pub(in crate::layout) window_id: LogicalWindowId,
     pub(in crate::layout) effect: LayoutEffect,
     pub(in crate::layout) transition: FrameTransition,
     pub(in crate::layout) title: Option<String>,
@@ -426,7 +426,7 @@ pub(in crate::layout) fn land(
 /// unreadable/clamped extras, and the per-window result.
 fn skip_entry(
     report: &mut LayoutPassReport,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     transition: FrameTransition,
     reason: LayoutWindowReason,
     unreadable: bool,

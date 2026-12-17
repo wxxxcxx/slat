@@ -2,6 +2,7 @@
 //! settled-layout echo absorption, and the handle hover host.
 
 use super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 pub(crate) fn install_slot_drag_tree(
     host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
@@ -13,7 +14,7 @@ pub(crate) fn install_slot_drag_tree(
             .iter()
             .enumerate()
             .map(|(index, window_id)| spool_domain::WindowChainEntry {
-                window_id: *window_id,
+                window_id: legacy_surface_to_logical(*window_id),
                 first_seen_seq: index as u64,
             })
             .collect(),
@@ -39,7 +40,7 @@ pub(crate) fn slot_drag_handle(
     SlotDragState::handle_placement(
         space,
         &view.spine_tree(),
-        view.focus_owner(host.focus_event()),
+        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
         display.visible_frame,
         spool_domain::InteractionPresentationSpec::default(),
     )
@@ -56,8 +57,12 @@ pub(crate) fn absorb_settled_layout_echoes(
     let window_ids = current_view(&host.spaces).spine_tree().all_window_ids();
     for _ in 0..2 {
         for window_id in &window_ids {
-            host.on_window_fact(WindowFactChange::Moved(*window_id));
-            host.on_window_fact(WindowFactChange::Resized(*window_id));
+            host.on_window_fact(WindowFactChange::Moved(legacy_logical_to_surface(
+                *window_id,
+            )));
+            host.on_window_fact(WindowFactChange::Resized(legacy_logical_to_surface(
+                *window_id,
+            )));
         }
     }
     host.echo_ledger.clear();

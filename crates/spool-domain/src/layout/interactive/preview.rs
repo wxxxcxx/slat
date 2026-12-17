@@ -5,15 +5,15 @@ use super::super::report::LayoutPassReport;
 use super::super::transitions::FrameTransition;
 use super::apply::apply_interactive_preview_with_transitions;
 use crate::{
-    ContainerTree, DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, Rect,
-    StandInPresenter, WindowId, WindowWriting,
+    ContainerTree, DiagnosticsReporting, LayoutPresentation, LogicalWindowId, PassFacts,
+    PresentationBegin, Rect, StandInPresenter, WindowWriting,
 };
 use std::collections::{BTreeSet, HashMap};
 
 /// One leaf window's outcome from the shared interactive geometry pass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteractivePreviewEntry {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     /// The effect an interactive landing would apply for this window, derived
     /// from the same cached facts the landing uses.
     pub effect: LayoutEffect,
@@ -119,7 +119,7 @@ pub fn apply_interactive_layout_with_presentation(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
     presentation: &mut dyn LayoutPresentation,
-    write_through: &BTreeSet<WindowId>,
+    write_through: &BTreeSet<LogicalWindowId>,
 ) -> (LayoutPassReport, Vec<PresentationBegin>) {
     let preview = preview_interactive_layout(tree, facts.screen_bounds, memory);
     apply_interactive_preview_with_transitions(

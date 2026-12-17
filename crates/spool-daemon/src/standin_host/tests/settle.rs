@@ -1,5 +1,6 @@
 use super::super::{EngineStandIns, ManagedStandIns};
 use super::support::{Presenter, RecordingDiagnostics, RecordingWriter, Runtime, screenshot};
+use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{
     LiveWindow, Point, ProcessId, Rect, SpaceId, StandInContent, StandInLanding, StandInPresenter,
     StandInWrite, Window, WindowId, WindowLayer,
@@ -71,7 +72,7 @@ fn settle_hides_the_cover_only_when_every_live_fact_says_the_window_is_there() {
     let (mut managed, dismissed, events) = settle_fixture(&desktop, Presenter::default());
 
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         COVER,
         StandInContent::Snapshot(Some(screenshot(5))),
     );
@@ -171,7 +172,7 @@ fn settle_keeps_the_cover_when_any_live_fact_says_the_window_cannot_be_shown() {
         let desktop = spool_testkit::ScriptedDesktop::new(state);
         let (mut managed, dismissed, events) = settle_fixture(&desktop, Presenter::default());
         managed.present(
-            window_id,
+            legacy_surface_to_logical(window_id),
             COVER,
             StandInContent::Snapshot(Some(screenshot(6))),
         );
@@ -208,7 +209,11 @@ fn a_target_the_live_window_does_not_occupy_keeps_the_cover() {
     let state = scripted_state(Some(live_window(window_id, far)));
     let desktop = spool_testkit::ScriptedDesktop::new(state);
     let (mut managed, dismissed, _events) = settle_fixture(&desktop, Presenter::default());
-    managed.present(window_id, far, StandInContent::Snapshot(None));
+    managed.present(
+        legacy_surface_to_logical(window_id),
+        far,
+        StandInContent::Snapshot(None),
+    );
 
     assert_eq!(
         EngineStandIns::settle(&mut managed, window_id, StandInWrite::Written),
@@ -246,7 +251,7 @@ fn a_hidden_proxy_is_resident_but_present_nowhere_else() {
     let (mut managed, _dismissed, _events) = settle_fixture(&desktop, presenter);
 
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         COVER,
         StandInContent::Snapshot(Some(screenshot(7))),
     );

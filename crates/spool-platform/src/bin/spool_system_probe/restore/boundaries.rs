@@ -34,7 +34,13 @@ pub(crate) fn probe_restore_skip_boundaries(
     )?;
     let before_minimized =
         wait_for_settled_live_frame(desktop, window_ids[2], "minimized boundary frame")?;
-    let unrestored = service.graceful_restore(window_ids, &[]);
+    let unrestored = service.graceful_restore(
+        &window_ids
+            .iter()
+            .map(|id| as_logical(*id))
+            .collect::<Vec<_>>(),
+        &[],
+    );
     let after_minimized =
         wait_for_settled_live_frame(desktop, window_ids[2], "minimized boundary frame")?;
     if unrestored != 1 || before_minimized != after_minimized {
@@ -106,7 +112,7 @@ pub(crate) fn probe_restore_skip_boundaries(
     if hidden_observed {
         let before_hidden =
             wait_for_settled_live_frame(desktop, window_ids[0], "hidden boundary frame")?;
-        let unrestored = service.graceful_restore(&[window_ids[0]], &[]);
+        let unrestored = service.graceful_restore(&[as_logical(window_ids[0])], &[]);
         let after_hidden =
             wait_for_settled_live_frame(desktop, window_ids[0], "hidden boundary frame")?;
         if unrestored != 1 || before_hidden != after_hidden {

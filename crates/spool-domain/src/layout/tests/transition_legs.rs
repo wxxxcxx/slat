@@ -10,7 +10,9 @@ use crate::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowStatus, TransitionKind,
     apply_settled_preview_with_transitions,
 };
-use crate::{InstantPresentation, OffscreenCorner, PassOrigin, Rect, WindowId, WindowLimits};
+use crate::{
+    InstantPresentation, LogicalWindowId, OffscreenCorner, PassOrigin, Rect, WindowLimits,
+};
 use std::collections::BTreeMap;
 
 /// The rule itself: an intended animation survives only when both endpoints
@@ -54,7 +56,7 @@ fn write_transition_kind_pins_the_off_screen_legs_instant() {
 /// arrives carrying an animation intent.
 #[test]
 fn a_park_write_is_instant_whatever_the_pass_intended() {
-    let id = WindowId(5_500_001);
+    let id = LogicalWindowId(5_500_001);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -114,7 +116,7 @@ fn a_park_write_is_instant_whatever_the_pass_intended() {
 /// the endpoint instead of gliding in across the display edge.
 #[test]
 fn an_unpack_landing_is_instant_whatever_the_pass_intended() {
-    let id = WindowId(5_500_002);
+    let id = LogicalWindowId(5_500_002);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -179,7 +181,7 @@ fn an_unpack_landing_is_instant_whatever_the_pass_intended() {
 /// the animation the pass and the configuration grant it (ADR-0046 §1).
 #[test]
 fn a_visible_survivor_refill_keeps_its_animation() {
-    let id = WindowId(5_500_003);
+    let id = LogicalWindowId(5_500_003);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -259,7 +261,7 @@ fn the_off_screen_rule_does_not_consult_the_pass_origin() {
 /// and the visible process is one placement.
 #[test]
 fn a_settled_unpark_moves_the_window_off_screen_before_resizing_it() {
-    let id = WindowId(5_500_101);
+    let id = LogicalWindowId(5_500_101);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;

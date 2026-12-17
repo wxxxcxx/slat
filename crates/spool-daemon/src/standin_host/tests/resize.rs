@@ -3,6 +3,7 @@ use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, screenshot,
 };
 use crate::engine_host::ControlGrace;
+use crate::identity_bridge::legacy_surface_to_logical;
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use spool_domain::{
     DiagnosticLevel, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
@@ -27,7 +28,7 @@ fn resize_requests_are_written_on_the_calling_engine_loop_thread() {
     );
     let window_id = WindowId(59);
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -75,7 +76,7 @@ fn a_resize_request_during_a_control_actions_grace_is_deferred_and_retried_after
     managed.bind_control_grace(grace.clone());
     let window_id = WindowId(59);
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -143,7 +144,7 @@ fn a_resize_request_under_a_layout_transition_is_suppressed_until_the_animation_
     );
     let window_id = WindowId(59);
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -223,12 +224,12 @@ fn a_suppressed_transition_standin_still_receives_one_old_ratio_frame() {
     );
     let window_id = WindowId(59);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(0.0, 0.0, 400.0, 200.0),
         StandInContent::Snapshot(None),
     );
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -299,12 +300,12 @@ fn a_deferred_resize_never_wakes_a_dismissed_standin() {
     managed.bind_control_grace(grace.clone());
     let window_id = WindowId(59);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(0.0, 0.0, 400.0, 200.0),
         StandInContent::Snapshot(None),
     );
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -324,7 +325,7 @@ fn a_deferred_resize_never_wakes_a_dismissed_standin() {
         &[(window_id, generation, ResizeCompletion::Deferred)]
     );
 
-    managed.dismiss(window_id);
+    managed.dismiss(legacy_surface_to_logical(window_id));
     runtime.borrow().events.borrow_mut().push(request);
     managed.drain_events();
 
@@ -356,7 +357,7 @@ fn a_resize_request_from_an_invisible_window_is_deferred_instead_of_dropped() {
     );
     let window_id = WindowId(60);
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -388,7 +389,7 @@ fn a_resize_request_from_an_invisible_window_is_deferred_instead_of_dropped() {
     // The window is visible again: the same generation's next request is
     // honoured, which is what a permanently stuck worker could never reach.
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(0.0, 0.0, 400.0, 200.0),
         StandInContent::Snapshot(None),
     );

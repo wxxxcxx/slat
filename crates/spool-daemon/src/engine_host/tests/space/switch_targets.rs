@@ -1,6 +1,7 @@
 //! Target resolution and platform mode for explicit and relative Space switches.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn switch_space_target_updates_the_focus_display_space_and_can_be_a_noop() {
@@ -275,7 +276,7 @@ fn switch_space_target_activates_the_window_the_focus_event_names() {
     host.spaces.switch_space(SpaceId(8));
     host.facts.retile(
         &mut host.spaces,
-        &[WindowId(3), WindowId(4)],
+        &[LogicalWindowId(3), LogicalWindowId(4)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
     // The command names the window it resolved; the engine records no focus.
@@ -285,12 +286,12 @@ fn switch_space_target_activates_the_window_the_focus_event_names() {
             command: FocusCommand::Right,
             floating_entry: None,
         },
-        FocusOwner::Tiling(WindowId(3)),
+        FocusOwner::Tiling(LogicalWindowId(3)),
     );
     assert!(matches!(
         outcome,
         EngineCommandResult::Focused {
-            owner: FocusOwner::Tiling(WindowId(4)),
+            owner: FocusOwner::Tiling(LogicalWindowId(4)),
             ..
         }
     ));

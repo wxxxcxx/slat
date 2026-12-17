@@ -93,7 +93,7 @@ fn run_native_input_pass_through(
     ];
     let target_center = center(target_frame);
     for (label, start) in starts {
-        let handle = slot_handle_placement_from_tree(desktop, &tree, source)?;
+        let handle = slot_handle_placement_from_tree(desktop, &tree, as_logical(source))?;
         if handle.handle_rect.contains(start) {
             return Err(ProbeFailure::Failed(format!(
                 concat!(

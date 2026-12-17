@@ -76,8 +76,8 @@ pub use floating_geometry::{
 pub use focus::{FocusCommand, FocusDirection, FocusOwner, container_under_point, needs_placement};
 pub use geometry::{Point, Rect, Size};
 pub use ids::{
-    ContainerId, ContainerIdParseError, DisplayId, NodeId, ProcessId, SpaceId, SpaceType, WindowId,
-    WindowLayer,
+    ContainerId, ContainerIdParseError, DisplayId, LogicalWindowId, NodeId, ProcessId, SpaceId,
+    SpaceType, SurfaceId, WindowId, WindowLayer,
 };
 pub use keybinding::{
     HotkeyAction, HotkeyCommand, HotkeyCommandError, KeyBinding, KeyBindingTable, KeyChord,

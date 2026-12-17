@@ -1,6 +1,7 @@
 use super::managed::ManagedStandIns;
 use super::traits::EngineStandIns;
 use crate::engine_host::ControlGrace;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use spool_domain::{
     DiagnosticEvent, ProxyInventory, Rect, SnapshotTarget, StandInContent, StandInLanding,
@@ -108,7 +109,7 @@ impl EngineStandIns for ManagedStandIns {
                     self.last_screenshots.insert(window_id, screenshot.clone());
                     if let Some(rect) = presented {
                         self.presenter.present(
-                            window_id,
+                            legacy_surface_to_logical(window_id),
                             rect,
                             StandInContent::Snapshot(Some(screenshot)),
                         );
@@ -120,8 +121,11 @@ impl EngineStandIns for ManagedStandIns {
                     // separate render state: keep the previous frame if there
                     // is one and otherwise leave the backdrop plus badge.
                     if let Some(rect) = presented {
-                        self.presenter
-                            .present(window_id, rect, StandInContent::Snapshot(None));
+                        self.presenter.present(
+                            legacy_surface_to_logical(window_id),
+                            rect,
+                            StandInContent::Snapshot(None),
+                        );
                     }
                 }
             }
@@ -148,16 +152,17 @@ impl EngineStandIns for ManagedStandIns {
             write,
         });
         if landing == StandInLanding::Hide {
-            self.forget_presentation(window_id);
+            self.forget_presentation(legacy_surface_to_logical(window_id));
         }
-        self.presenter.settle(window_id, landing);
+        self.presenter
+            .settle(legacy_surface_to_logical(window_id), landing);
         landing
     }
 
     fn dismiss_all(&mut self) {
         let ids = self.presented_rects.keys().copied().collect::<Vec<_>>();
         for window_id in ids {
-            self.dismiss(window_id);
+            self.dismiss(legacy_surface_to_logical(window_id));
         }
         self.snapshot_targets.clear();
         self.active_worker_targets.clear();
@@ -188,7 +193,7 @@ impl EngineStandIns for ManagedStandIns {
             if !keep.contains(&window_id) {
                 // No longer managed: drop the platform window and the picture
                 // that belonged to it (Item #170).
-                self.retire(window_id);
+                self.retire(legacy_surface_to_logical(window_id));
                 self.last_screenshots.remove(&window_id);
             }
         }
@@ -240,7 +245,9 @@ impl EngineStandIns for ManagedStandIns {
     }
 
     fn standin_window_number(&self, window_id: WindowId) -> Option<WindowId> {
-        self.presenter.stand_in_window_number(window_id)
+        self.presenter
+            .stand_in_window_number(legacy_surface_to_logical(window_id))
+            .map(legacy_logical_to_surface)
     }
 
     fn presented_windows(&self) -> Vec<WindowId> {
@@ -260,8 +267,8 @@ impl EngineStandIns for ManagedStandIns {
             .keys()
             .filter_map(|window_id| {
                 self.presenter
-                    .stand_in_window_number(*window_id)
-                    .map(|number| (*window_id, number))
+                    .stand_in_window_number(legacy_surface_to_logical(*window_id))
+                    .map(|number| (*window_id, legacy_logical_to_surface(number)))
             })
             .collect()
     }
@@ -279,7 +286,8 @@ impl EngineStandIns for ManagedStandIns {
     }
 
     fn standin_window_frame(&self, window_id: WindowId) -> Option<Rect> {
-        self.presenter.stand_in_window_frame(window_id)
+        self.presenter
+            .stand_in_window_frame(legacy_surface_to_logical(window_id))
     }
 
     fn proxy_inventory(&self) -> ProxyInventory {

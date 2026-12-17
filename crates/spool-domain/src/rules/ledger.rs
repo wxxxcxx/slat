@@ -1,5 +1,5 @@
 use super::action::{RuleAction, RuleEvaluation};
-use crate::WindowId;
+use crate::LogicalWindowId;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The durable part of a decision: which rule matched and what it asked for.
@@ -112,7 +112,7 @@ impl RuleDecision {
 /// window disappears and never persisted across daemon restarts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuleDecisionLedger {
-    decisions: BTreeMap<WindowId, RuleDecision>,
+    decisions: BTreeMap<LogicalWindowId, RuleDecision>,
 }
 
 impl RuleDecisionLedger {
@@ -120,19 +120,19 @@ impl RuleDecisionLedger {
         Self::default()
     }
 
-    pub fn get(&self, window_id: WindowId) -> Option<&RuleDecision> {
+    pub fn get(&self, window_id: LogicalWindowId) -> Option<&RuleDecision> {
         self.decisions.get(&window_id)
     }
 
-    pub fn insert(&mut self, window_id: WindowId, decision: RuleDecision) {
+    pub fn insert(&mut self, window_id: LogicalWindowId, decision: RuleDecision) {
         self.decisions.insert(window_id, decision);
     }
 
-    pub fn remove(&mut self, window_id: WindowId) -> Option<RuleDecision> {
+    pub fn remove(&mut self, window_id: LogicalWindowId) -> Option<RuleDecision> {
         self.decisions.remove(&window_id)
     }
 
-    pub fn contains(&self, window_id: WindowId) -> bool {
+    pub fn contains(&self, window_id: LogicalWindowId) -> bool {
         self.decisions.contains_key(&window_id)
     }
 
@@ -144,20 +144,20 @@ impl RuleDecisionLedger {
         self.decisions.is_empty()
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&WindowId, &RuleDecision)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&LogicalWindowId, &RuleDecision)> {
         self.decisions.iter()
     }
 
     /// Drop decisions for windows that no longer exist. Only call this with an
     /// inventory that was actually read: a failed inventory is not evidence
     /// that every window vanished (ADR-0032).
-    pub fn retain_open(&mut self, open: &BTreeSet<WindowId>) {
+    pub fn retain_open(&mut self, open: &BTreeSet<LogicalWindowId>) {
         self.decisions
             .retain(|window_id, _| open.contains(window_id));
     }
 
     /// Promote a matched decision to applied.
-    pub fn mark_applied(&mut self, window_id: WindowId) {
+    pub fn mark_applied(&mut self, window_id: LogicalWindowId) {
         if let Some(RuleDecision::Matched {
             application,
             detail,
@@ -170,7 +170,7 @@ impl RuleDecisionLedger {
     }
 
     /// Record that a move action was dispatched and awaits membership readback.
-    pub fn mark_pending(&mut self, window_id: WindowId, detail: Option<String>) {
+    pub fn mark_pending(&mut self, window_id: LogicalWindowId, detail: Option<String>) {
         if let Some(RuleDecision::Matched {
             application,
             detail: current,
@@ -184,7 +184,7 @@ impl RuleDecisionLedger {
 
     /// Terminal: bound retries ran out or the action cannot be applied. The
     /// window stays wherever it is; the detail is the readable diagnostic.
-    pub fn mark_failed(&mut self, window_id: WindowId, detail: impl Into<String>) {
+    pub fn mark_failed(&mut self, window_id: LogicalWindowId, detail: impl Into<String>) {
         if let Some(RuleDecision::Matched {
             application,
             detail: current,
@@ -197,7 +197,7 @@ impl RuleDecisionLedger {
     }
 
     /// Terminal: the user acted on the window; never replay the rule.
-    pub fn mark_user_overridden(&mut self, window_id: WindowId) {
+    pub fn mark_user_overridden(&mut self, window_id: LogicalWindowId) {
         if let Some(RuleDecision::Matched {
             application,
             detail,

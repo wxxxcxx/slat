@@ -1,8 +1,8 @@
 use super::super::state::KnownSpaceState;
 use super::KnownSpaces;
 use crate::{
-    FocusCommand, FocusDirection, FocusOwner, FocusWrapping, LayoutConfig, Rect, WindowClass,
-    WindowId,
+    FocusCommand, FocusDirection, FocusOwner, FocusWrapping, LayoutConfig, LogicalWindowId, Rect,
+    WindowClass,
 };
 use std::collections::BTreeSet;
 
@@ -20,7 +20,7 @@ pub struct FocusOutcome {
 impl KnownSpaces {
     /// Marks a floating window as the most recently used one. Recency is a
     /// durable Floating Layer fact; focus itself is not.
-    pub fn focus_floating_window(&mut self, window_id: WindowId) -> bool {
+    pub fn focus_floating_window(&mut self, window_id: LogicalWindowId) -> bool {
         let Some(state) = self.current_state_mut() else {
             return false;
         };
@@ -77,21 +77,21 @@ impl KnownSpaces {
 
     /// Records the class a matched rule action asked for. The classifier reads
     /// it before its own facts, so a re-read cannot pull the window back.
-    pub fn set_rule_class_override(&mut self, window_id: WindowId, class: WindowClass) {
+    pub fn set_rule_class_override(&mut self, window_id: LogicalWindowId, class: WindowClass) {
         self.rule_class_overrides.insert(window_id, class);
     }
 
-    pub fn clear_rule_class_override(&mut self, window_id: WindowId) -> Option<WindowClass> {
+    pub fn clear_rule_class_override(&mut self, window_id: LogicalWindowId) -> Option<WindowClass> {
         self.rule_class_overrides.remove(&window_id)
     }
 
-    pub fn rule_class_override(&self, window_id: WindowId) -> Option<WindowClass> {
+    pub fn rule_class_override(&self, window_id: LogicalWindowId) -> Option<WindowClass> {
         self.rule_class_overrides.get(&window_id).copied()
     }
 
     /// Drop overrides for windows that no longer exist. Only call this with an
     /// inventory that was actually read (ADR-0032).
-    pub fn retain_rule_class_overrides(&mut self, open: &BTreeSet<WindowId>) {
+    pub fn retain_rule_class_overrides(&mut self, open: &BTreeSet<LogicalWindowId>) {
         self.rule_class_overrides
             .retain(|window_id, _| open.contains(window_id));
     }
@@ -102,7 +102,7 @@ impl KnownSpaces {
     /// first toggle of an unmanaged window starts managing it, and later
     /// toggles follow the ordinary tiling/floating cycle. Returns `None` when
     /// the window was not ignored by a rule or no Space is current.
-    pub fn adopt_rule_ignored_window(&mut self, window_id: WindowId) -> Option<WindowClass> {
+    pub fn adopt_rule_ignored_window(&mut self, window_id: LogicalWindowId) -> Option<WindowClass> {
         if self.rule_class_overrides.get(&window_id) != Some(&WindowClass::Ignored) {
             return None;
         }
@@ -119,7 +119,7 @@ impl KnownSpaces {
     pub fn focus_command(
         &mut self,
         command: FocusCommand,
-        floating_entry: Option<WindowId>,
+        floating_entry: Option<LogicalWindowId>,
         focus: FocusOwner,
     ) -> Option<FocusOutcome> {
         let config = self.config.clone();
@@ -253,7 +253,7 @@ pub(super) fn directional_chain_neighbour(
     direction: FocusDirection,
     allow_wrapping: bool,
     focus: FocusOwner,
-) -> Option<WindowId> {
+) -> Option<LogicalWindowId> {
     let focused = focus.tiling_window_id()?;
     let mut layout_config = config.clone();
     if !allow_wrapping {

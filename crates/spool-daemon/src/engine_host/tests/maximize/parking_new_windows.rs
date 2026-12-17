@@ -1,6 +1,8 @@
 //! Parking windows that appear or change focus while Maximize is active.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visible() {
@@ -73,7 +75,7 @@ fn maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visibl
 
     assert!(
         host.spaces
-            .contains_window_in_space(SpaceId(7), standard_id),
+            .contains_window_in_space(SpaceId(7), legacy_surface_to_logical(standard_id)),
         "a new standard window still joins the managed Space"
     );
     let standard = world.borrow().frames[&standard_id];
@@ -98,25 +100,30 @@ fn maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visibl
     );
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "new windows never replace the maximized target"
     );
     assert_eq!(
         host.focus_owner(),
-        FocusOwner::Tiling(WindowId(1)),
+        FocusOwner::Tiling(LogicalWindowId(1)),
         "a new sheet does not steal Focus Owner from the maximized window"
     );
     host.on_window_fact(WindowFactChange::Moved(sheet_id));
     host.on_tick();
     assert_eq!(
         host.focus_owner(),
-        FocusOwner::Tiling(WindowId(1)),
+        FocusOwner::Tiling(LogicalWindowId(1)),
         "a later dirty focus check still keeps the maximized target as Focus Owner"
     );
     let parked_frame = host
         .spaces
         .maximize_for_space(SpaceId(7))
-        .and_then(|state| state.parked_return_frames.get(&standard_id).copied());
+        .and_then(|state| {
+            state
+                .parked_return_frames
+                .get(&legacy_surface_to_logical(standard_id))
+                .copied()
+        });
     assert_eq!(
         parked_frame,
         Some(standard_frame),
@@ -133,7 +140,10 @@ fn maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visibl
         .spine_tree()
         .compute_layout(display);
     let tree = current_view(&host.spaces).spine_tree();
-    let Some(node_id) = tree.find_leaf(standard_id).map(|(node_id, _)| node_id) else {
+    let Some(node_id) = tree
+        .find_leaf(legacy_surface_to_logical(standard_id))
+        .map(|(node_id, _)| node_id)
+    else {
         panic!("the new standard window is in the chain");
     };
     assert_eq!(
@@ -157,7 +167,12 @@ fn maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visibl
         "the file panel returns to a visible layout slot without an offscreen effect: {panel_frame_after_exit:?}"
     );
     assert!(
-        !host.spaces.parks_real_window(standard_id) && !host.spaces.parks_real_window(panel_id),
+        !host
+            .spaces
+            .parks_real_window(legacy_surface_to_logical(standard_id))
+            && !host
+                .spaces
+                .parks_real_window(legacy_surface_to_logical(panel_id)),
         "exit leaves no offscreen park effect on the new windows"
     );
 }
@@ -204,13 +219,13 @@ fn maximize_does_not_park_a_new_window_that_belongs_to_an_invisible_known_space(
 
     assert!(
         host.spaces
-            .contains_window_in_space(SpaceId(8), hidden_space_window),
+            .contains_window_in_space(SpaceId(8), legacy_surface_to_logical(hidden_space_window)),
         "the new window joins its initialized, non-visible Known Space"
     );
     assert!(
         !host
             .spaces
-            .contains_window_in_space(SpaceId(7), hidden_space_window),
+            .contains_window_in_space(SpaceId(7), legacy_surface_to_logical(hidden_space_window)),
         "the new window is not adopted into the visible Space"
     );
     assert_eq!(
@@ -230,7 +245,7 @@ fn maximize_does_not_park_a_new_window_that_belongs_to_an_invisible_known_space(
     );
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "a hidden-Space window never replaces the maximized target"
     );
 }
@@ -288,7 +303,9 @@ fn maximize_retries_a_refused_new_window_park_without_reading_back() {
         "the failed park does not fall back to the settled readback layout"
     );
     assert!(
-        !host.spaces.parks_real_window(new_window),
+        !host
+            .spaces
+            .parks_real_window(legacy_surface_to_logical(new_window)),
         "a refused write is not recorded as an applied park effect"
     );
 
@@ -311,13 +328,17 @@ fn maximize_retries_a_refused_new_window_park_without_reading_back() {
         "the retry never switches to the settled readback path"
     );
     assert!(
-        host.spaces.parks_real_window(new_window),
+        host.spaces
+            .parks_real_window(legacy_surface_to_logical(new_window)),
         "the accepted retry records the offscreen park effect"
     );
     assert_eq!(
         host.spaces
             .maximize_for_space(SpaceId(7))
-            .and_then(|state| state.parked_return_frames.get(&new_window).copied()),
+            .and_then(|state| state
+                .parked_return_frames
+                .get(&legacy_surface_to_logical(new_window))
+                .copied()),
         Some(new_frame),
         "retries keep the original return frame for exit"
     );
@@ -349,7 +370,7 @@ fn monocle_target_follows_the_focus_event_trace_not_the_live_read() {
     );
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "the press only turns the mode on; the target is the focus event trace's"
     );
     // The live read never becomes a third focus source: a focus event naming
@@ -358,7 +379,7 @@ fn monocle_target_follows_the_focus_event_trace_not_the_live_read() {
     host.on_system_event(spool_domain::SystemEvent::FocusChanged(Some(WindowId(2))));
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(2)),
+        Some(legacy_surface_to_logical(WindowId(2))),
         "the focus event hands the maximize frame over"
     );
 }

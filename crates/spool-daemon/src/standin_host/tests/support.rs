@@ -1,5 +1,7 @@
 use super::super::{ManagedStandIns, SnapshotRuntime};
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
+use spool_domain::LogicalWindowId;
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProxyFacts, ProxyInventory, Rect,
     SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation, StandInPresenter,
@@ -66,33 +68,49 @@ pub(super) struct Presenter {
 
 impl StandInPresenter for Presenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
-        self.events.borrow_mut().push((stand_in, content));
-        self.rects.borrow_mut().push((stand_in, rect));
-        self.proxies.borrow_mut().insert(stand_in, true);
+        self.events
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), content));
+        self.rects
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), rect));
+        self.proxies
+            .borrow_mut()
+            .insert(legacy_logical_to_surface(stand_in), true);
     }
 
-    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
-        Some(WindowId(stand_in.0 + 1_000))
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<LogicalWindowId> {
+        Some(LogicalWindowId(stand_in.0 + 1_000))
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
-        self.dismissed.borrow_mut().push(stand_in);
-        self.proxies.borrow_mut().insert(stand_in, false);
+        self.dismissed
+            .borrow_mut()
+            .push(legacy_logical_to_surface(stand_in));
+        self.proxies
+            .borrow_mut()
+            .insert(legacy_logical_to_surface(stand_in), false);
     }
 
     fn retire(&mut self, stand_in: StandIn) {
-        self.retired.borrow_mut().push(stand_in);
-        self.proxies.borrow_mut().remove(&stand_in);
+        self.retired
+            .borrow_mut()
+            .push(legacy_logical_to_surface(stand_in));
+        self.proxies
+            .borrow_mut()
+            .remove(&legacy_logical_to_surface(stand_in));
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
         self.controls_visibility
             .borrow_mut()
-            .push((stand_in, visible));
+            .push((legacy_logical_to_surface(stand_in), visible));
     }
 
     fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
-        self.controls.borrow_mut().push((stand_in, controls));
+        self.controls
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), controls));
     }
 
     fn proxy_inventory(&self) -> ProxyInventory {
@@ -101,9 +119,10 @@ impl StandInPresenter for Presenter {
             .borrow()
             .iter()
             .map(|(window_id, shown)| ProxyFacts {
-                window_id: *window_id,
+                window_id: legacy_surface_to_logical(*window_id),
                 shown: *shown,
-                window_number: shown.then(|| WindowId(window_id.0 + 1_000)),
+                window_number: shown
+                    .then(|| legacy_surface_to_logical(WindowId(window_id.0 + 1_000))),
             })
             .collect();
         ProxyInventory {

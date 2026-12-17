@@ -1,8 +1,9 @@
 use super::super::types::{ActiveSpaceOutcome, LiveWindowReconcileOutcome};
 use super::KnownSpaces;
 use crate::{
-    ContainerNode, FocusOwner, LiveWindow, Rect, SlotProfile, SpaceId, WindowChain,
-    WindowChainEntry, WindowClass, WindowFacts, WindowId, WindowLimits,
+    ContainerNode, FocusOwner, LiveWindow, LogicalWindowId, Rect, SlotProfile, SpaceId,
+    WindowChain, WindowChainEntry, WindowClass, WindowFacts, WindowLimits,
+    ids::legacy_surface_to_logical,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,7 +38,11 @@ impl KnownSpaces {
         ActiveSpaceOutcome::Applied
     }
 
-    pub fn retile(&mut self, window_ids: &[WindowId], _screen_bounds: Rect) -> ActiveSpaceOutcome {
+    pub fn retile(
+        &mut self,
+        window_ids: &[LogicalWindowId],
+        _screen_bounds: Rect,
+    ) -> ActiveSpaceOutcome {
         let floating = self
             .current_state()
             .map(|state| {
@@ -69,7 +74,7 @@ impl KnownSpaces {
 
     pub fn insert_dwindle(
         &mut self,
-        window_ids: &[WindowId],
+        window_ids: &[LogicalWindowId],
         _screen_bounds: Rect,
     ) -> ActiveSpaceOutcome {
         let existing = self
@@ -99,7 +104,7 @@ impl KnownSpaces {
         ActiveSpaceOutcome::Applied
     }
 
-    pub fn add_floating_window(&mut self, window_id: WindowId) -> ActiveSpaceOutcome {
+    pub fn add_floating_window(&mut self, window_id: LogicalWindowId) -> ActiveSpaceOutcome {
         let Some(state) = self.current_state_mut() else {
             return ActiveSpaceOutcome::NoActiveSpace;
         };
@@ -140,18 +145,23 @@ impl KnownSpaces {
             .unwrap_or_default();
         let mut discovered = Vec::new();
         for (snapshot_index, live) in live_windows.iter().enumerate() {
-            if existing.contains_key(&live.id()) {
+            if existing.contains_key(&legacy_surface_to_logical(live.id())) {
                 continue;
             }
-            let seq = if let Some(sequence) = self.first_seen.get(&live.id()).copied() {
+            let seq = if let Some(sequence) = self
+                .first_seen
+                .get(&legacy_surface_to_logical(live.id()))
+                .copied()
+            {
                 sequence
             } else {
                 let sequence = self.next_first_seen_seq;
                 self.next_first_seen_seq += 1;
-                self.first_seen.insert(live.id(), sequence);
+                self.first_seen
+                    .insert(legacy_surface_to_logical(live.id()), sequence);
                 sequence
             };
-            discovered.push((seq, snapshot_index, live.id()));
+            discovered.push((seq, snapshot_index, legacy_surface_to_logical(live.id())));
         }
         discovered.sort_by_key(|(seq, snapshot_index, window_id)| {
             departure_slots
@@ -166,7 +176,12 @@ impl KnownSpaces {
             .map(|(order, (_, _, window_id))| (window_id, order))
             .collect::<BTreeMap<_, _>>();
         let mut ordered = live_windows.iter().collect::<Vec<_>>();
-        ordered.sort_by_key(|live| arrival_order.get(&live.id()).copied().unwrap_or(usize::MAX));
+        ordered.sort_by_key(|live| {
+            arrival_order
+                .get(&legacy_surface_to_logical(live.id()))
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
         // Same-round discoveries keep first-seen order: each newly inserted
         // window becomes the anchor for the next one, exactly as the old
         // derived Focus Owner did when it moved to the last insertion. The
@@ -178,11 +193,13 @@ impl KnownSpaces {
             .map(|live| {
                 let outcome = self.reconcile_live_window_outcome(live, anchor);
                 let inserted = outcome.class == Some(WindowClass::Tiled)
-                    && self
-                        .current_state()
-                        .is_some_and(|state| state.window_chain.contains(live.id()));
+                    && self.current_state().is_some_and(|state| {
+                        state
+                            .window_chain
+                            .contains(legacy_surface_to_logical(live.id()))
+                    });
                 if inserted {
-                    anchor = FocusOwner::Tiling(live.id());
+                    anchor = FocusOwner::Tiling(legacy_surface_to_logical(live.id()));
                 }
                 outcome
             })
@@ -196,7 +213,7 @@ impl KnownSpaces {
     ) -> LiveWindowReconcileOutcome {
         let Some(space) = self.current_space else {
             return LiveWindowReconcileOutcome {
-                window_id: live.id(),
+                window_id: legacy_surface_to_logical(live.id()),
                 class: None,
                 restored_slot: None,
             };
@@ -230,7 +247,7 @@ impl KnownSpaces {
         live: &LiveWindow,
         focus: FocusOwner,
     ) -> LiveWindowReconcileOutcome {
-        let window_id = live.id();
+        let window_id = legacy_surface_to_logical(live.id());
         let tiling_eligible = live.is_tiling_eligible();
         let already_in_chain = self
             .spaces
@@ -324,7 +341,7 @@ impl KnownSpaces {
     pub fn planned_window_write(
         &self,
         space: SpaceId,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         limits: WindowLimits,
         live_frame: Option<Rect>,
         screen_bounds: Rect,

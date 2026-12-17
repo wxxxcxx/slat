@@ -4,7 +4,7 @@ use super::super::parallel::RestoreDeadline;
 use super::super::types::{RESTORE_ATTEMPTS, RESTORE_SETTLE, RESTORE_SIZE};
 use super::inventory::{ScreenAreas, SpaceScope};
 use crate::{
-    DiagnosticsReporting, DisplayAndSpaceReading, LiveWindow, WindowId, WindowReading,
+    DiagnosticsReporting, DisplayAndSpaceReading, LiveWindow, LogicalWindowId, WindowReading,
     WindowWriting,
 };
 use std::collections::BTreeSet;
@@ -54,7 +54,7 @@ impl<'a> RestoreCore<'a> {
     /// deadline.
     pub(in crate::restore) fn restore_without_inventory(
         &self,
-        parked: &BTreeSet<WindowId>,
+        parked: &BTreeSet<LogicalWindowId>,
         areas: &ScreenAreas,
         diagnostics: &dyn DiagnosticsReporting,
         deadline: Option<RestoreDeadline>,
@@ -87,7 +87,7 @@ impl<'a> RestoreCore<'a> {
     /// reports.
     pub(in crate::restore) fn restore_window(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         is_parked: bool,
         areas: &ScreenAreas,
         diagnostics: &dyn DiagnosticsReporting,

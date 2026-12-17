@@ -1,6 +1,8 @@
 //! Misplaced stand-ins, pending rebuild rounds and Space-change surface gating.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// §4.2 says "insert after the target focus". The generic tiling-insert path
 /// first honours a *departure slot*: a window that has left this Known Space
@@ -24,7 +26,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
         world.borrow_mut().spaces.insert(id, vec![SpaceId(8)]);
         assert!(host.spaces.insert_into_space(
             SpaceId(8),
-            id,
+            legacy_surface_to_logical(id),
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
             FocusOwner::None,
         ));
@@ -53,7 +55,12 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(3), WindowId(4), WindowId(5), WindowId(1)]
+        vec![
+            LogicalWindowId(3),
+            LogicalWindowId(4),
+            LogicalWindowId(5),
+            LogicalWindowId(1)
+        ]
     );
 
     // Move back left, which records departure slot 1 in Space 8. The moving
@@ -65,7 +72,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids()
-            .contains(&WindowId(1)),
+            .contains(&LogicalWindowId(1)),
         "the moved window is a member of Space 8's chain"
     );
     host.note_focus_event(Some(WindowId(1)));
@@ -84,7 +91,7 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(3), WindowId(4), WindowId(5)],
+        vec![LogicalWindowId(3), LogicalWindowId(4), LogicalWindowId(5)],
         "the source Space keeps its remaining chain"
     );
 
@@ -117,7 +124,12 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(3), WindowId(4), WindowId(5), WindowId(1)],
+        vec![
+            LogicalWindowId(3),
+            LogicalWindowId(4),
+            LogicalWindowId(5),
+            LogicalWindowId(1)
+        ],
         "a re-entry restores the recorded departure slot; only one Space owns the focus event"
     );
 }
@@ -186,7 +198,7 @@ fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
     );
     assert!(
         !world.borrow().live_read_ids[live_reads_before..]
-            .contains(&standin_window_number(WindowId(1))),
+            .contains(&standin_window_number(LogicalWindowId(1))),
         "rebuilding a stand-in never reads the real window's live frame"
     );
     assert!(
@@ -236,7 +248,7 @@ fn a_persistently_unreadable_standin_space_escalates_to_one_error() {
     let (mut host, world, diagnostics) =
         host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins);
     host.start();
-    world.borrow_mut().fail_spaces_for = Some(standin_window_number(WindowId(1)));
+    world.borrow_mut().fail_spaces_for = Some(standin_window_number(LogicalWindowId(1)));
 
     // One reconcile per generation, six generations of an unreadable member.
     for _ in 0..6 {
@@ -378,7 +390,7 @@ fn a_window_that_moved_while_pending_rebuilds_in_its_current_space() {
     world
         .borrow_mut()
         .spaces
-        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+        .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
     world.borrow_mut().space = SpaceId(8);
     host.on_system_event(SystemEvent::SpaceChanged);
     host.on_tick();

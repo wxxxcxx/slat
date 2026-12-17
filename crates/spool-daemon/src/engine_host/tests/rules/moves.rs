@@ -1,6 +1,7 @@
 //! Rule-driven moves and inserts into a Space or slot, and how they give up.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_space() {
@@ -55,12 +56,12 @@ fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(1))
+            .get(LogicalWindowId(1))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Applied)
     );
     assert_eq!(
-        host.spaces.window_space(WindowId(1)),
+        host.spaces.window_space(LogicalWindowId(1)),
         Some(SpaceId(8)),
         "engine membership commits after readback"
     );
@@ -79,7 +80,7 @@ fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_
         world.displays[0].current_space = Some(SpaceId(8));
         world
             .spaces
-            .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+            .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
     }
     host.sync_windows(spool_domain::PassOrigin::Background);
     host.sync_windows(spool_domain::PassOrigin::Background);
@@ -116,7 +117,7 @@ fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
     let view = host.spaces.current_view().unwrap();
     assert_eq!(
         view.window_chain().window_ids(),
-        vec![WindowId(2), WindowId(1)],
+        vec![LogicalWindowId(2), LogicalWindowId(1)],
         "slot = 1 is the chain head"
     );
     assert_eq!(
@@ -154,7 +155,7 @@ fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
             .unwrap()
             .window_chain()
             .window_ids(),
-        vec![WindowId(1), WindowId(2)],
+        vec![LogicalWindowId(1), LogicalWindowId(2)],
         "a slot past the chain end clamps to the tail"
     );
 }
@@ -223,7 +224,7 @@ fn a_space_and_slot_rule_moves_and_inserts_in_one_atomic_action() {
         .expect("the target Space is now known");
     assert_eq!(
         tree.all_window_ids(),
-        vec![WindowId(3), WindowId(2)],
+        vec![LogicalWindowId(3), LogicalWindowId(2)],
         "each confirmed move inserts at slot 1, so the later window is first"
     );
 }
@@ -302,7 +303,7 @@ fn a_layer_switch_during_a_pending_move_wins_and_the_rule_gives_up() {
     // The user switches the window to floating while the rule waits for
     // readback. The container the move started from no longer exists.
     host.spaces
-        .set_rule_class_override(WindowId(2), WindowClass::Floating);
+        .set_rule_class_override(LogicalWindowId(2), WindowClass::Floating);
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
@@ -439,7 +440,7 @@ fn a_deferred_window_that_becomes_writable_in_the_rule_target_space_is_applied()
     // The rule was decided while the window waited; the origin is the Space it
     // was managed in.
     host.rule_ledgers.decisions.insert(
-        WindowId(1),
+        LogicalWindowId(1),
         RuleDecision::Matched {
             rule: rule_ref.clone(),
             application: RuleApplication::Deferred,

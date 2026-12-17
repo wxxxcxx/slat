@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, surface_vec};
 
 /// Result of dispatching a Space move and waiting for live membership.
 ///
@@ -74,7 +75,7 @@ where
         };
         self.move_focused_container_to_resolved_space(
             container_id,
-            moving_window_id,
+            legacy_logical_to_surface(moving_window_id),
             source_space,
             resolved,
             focus_display,
@@ -132,7 +133,7 @@ where
         };
         self.move_focused_container_to_resolved_space(
             container_id,
-            moving_window_id,
+            legacy_logical_to_surface(moving_window_id),
             source_space,
             spool_domain::ResolvedSpaceTarget {
                 display: target_display,
@@ -161,8 +162,11 @@ where
         if window_ids.is_empty() {
             return ContainerMoveOutcome::Failed;
         }
-        let readback =
-            self.dispatch_space_move_and_readback(&window_ids, Some(source_space), target.space);
+        let readback = self.dispatch_space_move_and_readback(
+            &surface_vec(&window_ids),
+            Some(source_space),
+            target.space,
+        );
         match readback.dispatch {
             WindowSpaceMoveOutcome::Unsupported => return ContainerMoveOutcome::Unsupported,
             WindowSpaceMoveOutcome::Failed => return ContainerMoveOutcome::Failed,

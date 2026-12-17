@@ -4,8 +4,9 @@ use super::super::types::RESTORE_ENUMERATION_ATTEMPTS;
 use super::RestoreCore;
 use crate::display::owner_display_for_any;
 use crate::{
-    DiagnosticsReporting, DisplayInfo, ProcessId, ReadError, Rect, SpaceId, Window,
-    WindowFilterOptions, WindowId, WindowLayer,
+    DiagnosticsReporting, DisplayInfo, LogicalWindowId, ProcessId, ReadError, Rect, SpaceId,
+    Window, WindowFilterOptions, WindowLayer,
+    ids::{legacy_logical_to_surface, legacy_surface_to_logical},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
@@ -67,11 +68,11 @@ impl ScreenAreas {
 pub(in crate::restore) struct RestorePlan {
     /// Candidates in the historical window-id order, so the sequential path
     /// writes in exactly the order it always did.
-    pub(in crate::restore) candidates: Vec<WindowId>,
+    pub(in crate::restore) candidates: Vec<LogicalWindowId>,
     /// Owner of each candidate the inventory could name. A parked window the
     /// inventory missed has no entry and is restored without an application
     /// group.
-    pub(in crate::restore) pid_of: BTreeMap<WindowId, ProcessId>,
+    pub(in crate::restore) pid_of: BTreeMap<LogicalWindowId, ProcessId>,
 }
 
 impl<'a> RestoreCore<'a> {
@@ -128,8 +129,8 @@ impl<'a> RestoreCore<'a> {
     /// Applies the candidate rule to a readable inventory.
     pub(in crate::restore) fn plan(
         &self,
-        managed: &[WindowId],
-        parked: &BTreeSet<WindowId>,
+        managed: &[LogicalWindowId],
+        parked: &BTreeSet<LogicalWindowId>,
         areas: &ScreenAreas,
         diagnostics: &dyn DiagnosticsReporting,
     ) -> Option<RestorePlan> {
@@ -138,12 +139,12 @@ impl<'a> RestoreCore<'a> {
         let metadata = self.enumerate(diagnostics)?;
         let by_id = metadata
             .into_iter()
-            .map(|window| (window.id, window))
+            .map(|window| (legacy_surface_to_logical(window.id), window))
             .collect::<BTreeMap<_, _>>();
 
         let mut candidates = parked.clone();
-        for window in by_id.values() {
-            if !managed.contains(&window.id) || window.layer != WindowLayer::Normal {
+        for (window_id, window) in &by_id {
+            if !managed.contains(window_id) || window.layer != WindowLayer::Normal {
                 continue;
             }
             // The shared snapshot can answer from a generation captured before
@@ -159,7 +160,7 @@ impl<'a> RestoreCore<'a> {
                 .window_server_frame(window.id)
                 .or(window.cg_bounds);
             if frame.is_some_and(|frame| is_offscreen(frame, screens)) {
-                candidates.insert(window.id);
+                candidates.insert(*window_id);
             }
         }
 
@@ -245,14 +246,17 @@ impl<'a> RestoreCore<'a> {
     /// window's Space. Only an unreadable membership is conservative.
     pub(in crate::restore) fn space_scope(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         visible_spaces: &Option<BTreeSet<SpaceId>>,
     ) -> SpaceScope {
         let Some(visible) = visible_spaces else {
             // The pass already diagnosed the unreadable inventory once.
             return SpaceScope::Unreadable(None);
         };
-        match self.displays.spaces_of_window(window_id) {
+        match self
+            .displays
+            .spaces_of_window(legacy_logical_to_surface(window_id))
+        {
             Ok(Some(spaces)) => SpaceScope::Readable {
                 visible: spaces.iter().any(|space| visible.contains(space)),
                 spaces,

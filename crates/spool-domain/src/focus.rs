@@ -1,6 +1,6 @@
 //! Focus ownership, navigation commands, hit testing, and backdrop placement.
 
-use crate::{ContainerTree, NodeId, Point, Rect, WindowId};
+use crate::{ContainerTree, LogicalWindowId, NodeId, Point, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FocusDirection {
@@ -34,20 +34,20 @@ impl FocusDirection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusOwner {
-    Tiling(WindowId),
-    Floating(WindowId),
+    Tiling(LogicalWindowId),
+    Floating(LogicalWindowId),
     None,
 }
 
 impl FocusOwner {
-    pub const fn tiling_window_id(self) -> Option<WindowId> {
+    pub const fn tiling_window_id(self) -> Option<LogicalWindowId> {
         match self {
             Self::Tiling(window_id) => Some(window_id),
             Self::Floating(_) | Self::None => None,
         }
     }
 
-    pub const fn floating_window_id(self) -> Option<WindowId> {
+    pub const fn floating_window_id(self) -> Option<LogicalWindowId> {
         match self {
             Self::Floating(window_id) => Some(window_id),
             Self::Tiling(_) | Self::None => None,
@@ -153,13 +153,13 @@ pub fn container_under_point(
 mod tests {
     use super::{FocusCommand, FocusOwner, container_under_point, needs_placement};
     use crate::{
-        ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, NodeId, Point, Rect,
-        SplitOrientation, WindowId,
+        ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, NodeId, Point,
+        Rect, SplitOrientation,
     };
 
     fn tree() -> (ContainerTree, NodeId, NodeId, NodeId) {
-        let leaf_a = ContainerNode::leaf(NodeId(1), WindowId(1));
-        let leaf_b = ContainerNode::leaf(NodeId(2), WindowId(2));
+        let leaf_a = ContainerNode::leaf(NodeId(1), LogicalWindowId(1));
+        let leaf_b = ContainerNode::leaf(NodeId(2), LogicalWindowId(2));
         let root = ContainerNode::split(
             NodeId(3),
             SplitOrientation::Horizontal,
@@ -182,12 +182,12 @@ mod tests {
 
     #[test]
     fn focus_owner_is_one_exhaustive_layer_value() {
-        let tiling = FocusOwner::Tiling(WindowId(11));
-        let floating = FocusOwner::Floating(WindowId(42));
-        assert_eq!(tiling.tiling_window_id(), Some(WindowId(11)));
+        let tiling = FocusOwner::Tiling(LogicalWindowId(11));
+        let floating = FocusOwner::Floating(LogicalWindowId(42));
+        assert_eq!(tiling.tiling_window_id(), Some(LogicalWindowId(11)));
         assert_eq!(tiling.floating_window_id(), None);
         assert_eq!(floating.tiling_window_id(), None);
-        assert_eq!(floating.floating_window_id(), Some(WindowId(42)));
+        assert_eq!(floating.floating_window_id(), Some(LogicalWindowId(42)));
         assert!(floating.is_floating());
         assert_eq!(FocusOwner::None.tiling_window_id(), None);
         assert_eq!(FocusOwner::None.floating_window_id(), None);

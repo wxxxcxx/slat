@@ -6,8 +6,8 @@ use super::types::{
     group_windows_by_pid,
 };
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, ProcessId,
-    WindowId, WindowReading, WindowWriting,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,
+    LogicalWindowId, ProcessId, WindowReading, WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
@@ -128,7 +128,11 @@ impl<'a> ParallelRestoreService<'a> {
         self
     }
 
-    pub fn graceful_restore(&self, managed: &[WindowId], parked: &[WindowId]) -> usize {
+    pub fn graceful_restore(
+        &self,
+        managed: &[LogicalWindowId],
+        parked: &[LogicalWindowId],
+    ) -> usize {
         let started = Instant::now();
         let core = self.core();
         let areas = core.screen_areas(self.diagnostics);
@@ -190,7 +194,7 @@ impl<'a> ParallelRestoreService<'a> {
     fn run_groups(
         &self,
         groups: &[RestoreGroup],
-        parked: &BTreeSet<WindowId>,
+        parked: &BTreeSet<LogicalWindowId>,
         areas: &ScreenAreas,
         deadline: RestoreDeadline,
     ) -> Vec<GroupRestore> {
@@ -236,7 +240,7 @@ impl<'a> ParallelRestoreService<'a> {
     fn restore_group(
         &self,
         group: &RestoreGroup,
-        parked: &BTreeSet<WindowId>,
+        parked: &BTreeSet<LogicalWindowId>,
         areas: &ScreenAreas,
         deadline: RestoreDeadline,
         diagnostics: &CollectingDiagnostics<'_>,

@@ -1,7 +1,7 @@
 use super::support::{fixture, run};
 use crate::LAYOUT_TRANSITION_ECHO_EXEMPTION;
 use crate::layout::LayoutMemory;
-use crate::{Rect, WindowId, WindowLimits};
+use crate::{LogicalWindowId, Rect, WindowLimits};
 use std::time::{Duration, Instant};
 
 /// After a write the application refused to apply, the AX snapshot echoes
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 /// mismatch path, and must say so.
 #[test]
 fn a_written_window_the_window_server_refutes_is_not_settled_by_the_ax_echo() {
-    let id = WindowId(5_300_018);
+    let id = LogicalWindowId(5_300_018);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     let stuck = Rect::new(500.0, 400.0, 640.0, 480.0);
@@ -60,7 +60,7 @@ fn a_written_window_the_window_server_refutes_is_not_settled_by_the_ax_echo() {
 /// latches: one readable answer is all the pass asks for.
 #[test]
 fn a_window_server_frame_that_agrees_settles_in_place_and_is_asked_once() {
-    let id = WindowId(5_300_019);
+    let id = LogicalWindowId(5_300_019);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     let target = Rect::new(12.0, 12.0, 976.0, 776.0);
@@ -105,7 +105,7 @@ fn a_window_server_frame_that_agrees_settles_in_place_and_is_asked_once() {
 /// on the next pass.
 #[test]
 fn an_unreadable_window_server_frame_keeps_the_accessibility_judgment() {
-    let id = WindowId(5_300_020);
+    let id = LogicalWindowId(5_300_020);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
 
@@ -138,7 +138,7 @@ fn an_unreadable_window_server_frame_keeps_the_accessibility_judgment() {
 /// bound as any other mismatch, and the give-up is reported once.
 #[test]
 fn a_refuted_echo_is_rewritten_a_bounded_number_of_times() {
-    let id = WindowId(5_300_021);
+    let id = LogicalWindowId(5_300_021);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     let stuck = Rect::new(500.0, 400.0, 640.0, 480.0);
@@ -209,7 +209,7 @@ fn a_refuted_echo_is_rewritten_a_bounded_number_of_times() {
 /// once, the mismatch path rewrites, retry streak 1.
 #[test]
 fn a_tween_exemption_delays_the_compositor_cross_check_until_it_expires() {
-    let id = WindowId(5_300_022);
+    let id = LogicalWindowId(5_300_022);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     let stuck = Rect::new(500.0, 400.0, 640.0, 480.0);
@@ -275,7 +275,7 @@ fn a_tween_exemption_delays_the_compositor_cross_check_until_it_expires() {
 /// an intermediate one. The timeline's own end check lands and verifies it.
 #[test]
 fn an_animation_guard_blocks_a_settled_rewrite() {
-    let id = WindowId(5_300_023);
+    let id = LogicalWindowId(5_300_023);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     let displaced = Rect::new(480.0, 380.0, 600.0, 450.0);
@@ -303,7 +303,7 @@ fn an_animation_guard_blocks_a_settled_rewrite() {
 /// never asked for the compositor's.
 #[test]
 fn an_unwritten_window_is_never_judged_by_the_window_server_frame() {
-    let id = WindowId(5_300_022);
+    let id = LogicalWindowId(5_300_022);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let target = fixture.tree.compute_layout(fixture.screen)[&fixture.tree.all_leaves()[0].0];
     fixture
@@ -333,7 +333,7 @@ fn an_unwritten_window_is_never_judged_by_the_window_server_frame() {
 
 #[test]
 fn a_frame_that_never_matches_is_rewritten_a_bounded_number_of_times() {
-    let id = WindowId(5_300_003);
+    let id = LogicalWindowId(5_300_003);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.state.borrow_mut().clamped_width = Some(930.0);
     let mut memory = LayoutMemory::default();
@@ -402,7 +402,7 @@ fn a_frame_that_never_matches_is_rewritten_a_bounded_number_of_times() {
 
 #[test]
 fn a_mismatch_that_lands_on_the_next_write_stops_without_a_terminal_report() {
-    let id = WindowId(5_300_014);
+    let id = LogicalWindowId(5_300_014);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.state.borrow_mut().clamped_width = Some(930.0);
     let mut memory = LayoutMemory::default();

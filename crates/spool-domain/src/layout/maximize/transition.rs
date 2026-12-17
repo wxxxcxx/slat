@@ -4,7 +4,9 @@
 use super::super::effect::LayoutEffect;
 use super::super::reconcile::LayoutMemory;
 use super::super::transitions::{FrameTransition, TransitionKind, write_transition_kind};
-use crate::{FrameAnimationSpec, LayoutConfig, Rect, StandInPresenter, WindowId, WindowLimits};
+use crate::{
+    FrameAnimationSpec, LayoutConfig, LogicalWindowId, Rect, StandInPresenter, WindowLimits,
+};
 
 /// The transition one Maximize write may carry.
 ///
@@ -22,7 +24,7 @@ use crate::{FrameAnimationSpec, LayoutConfig, Rect, StandInPresenter, WindowId, 
 pub(super) fn maximize_transition(
     config: &LayoutConfig,
     memory: &LayoutMemory,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     from: Option<Rect>,
     to: Rect,
     screen_bounds: Rect,
@@ -67,7 +69,7 @@ pub(super) fn maximize_transition(
 /// the ordinary placement write is the whole episode.
 pub(super) fn cover_visible_frame(
     last_applied: Option<LayoutEffect>,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     standins: &dyn StandInPresenter,
 ) -> Option<Rect> {
     match last_applied {

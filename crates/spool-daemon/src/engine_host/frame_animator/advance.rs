@@ -7,6 +7,7 @@
 //! finish / cancel) lives in the parent module.
 
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -173,7 +174,10 @@ where
             }
             return false;
         }
-        if !self.standins.set_stand_in_frame(window_id, frame) {
+        if !self
+            .standins
+            .set_stand_in_frame(legacy_surface_to_logical(window_id), frame)
+        {
             self.degrade_stand_in_frame_animation(window_id, animation.to);
             return false;
         }

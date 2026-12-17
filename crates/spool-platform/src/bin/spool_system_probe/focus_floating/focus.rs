@@ -24,7 +24,11 @@ pub(crate) fn probe_focus(
     let mut probe = probe_engine(LayoutConfig::default(), space);
     probe.facts.retile(
         &mut probe.spaces,
-        &[window_a, window_b, window_c],
+        &[
+            as_logical(window_a),
+            as_logical(window_b),
+            as_logical(window_c),
+        ],
         focus_bounds,
     );
     let writer = SystemWindowWriter::new();
@@ -36,7 +40,7 @@ pub(crate) fn probe_focus(
         &mut probe,
         spool_domain::FocusCommand::Right,
         focus,
-        Some(window_b),
+        Some(as_logical(window_b)),
         "right",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "right")?;
@@ -46,7 +50,7 @@ pub(crate) fn probe_focus(
         &mut probe,
         spool_domain::FocusCommand::Down,
         focus,
-        Some(window_c),
+        Some(as_logical(window_c)),
         "down",
     )?;
     verify_focus_target(desktop, &writer, window_c, window_ids, "down")?;
@@ -54,7 +58,7 @@ pub(crate) fn probe_focus(
         &mut probe,
         spool_domain::FocusCommand::Up,
         focus,
-        Some(window_b),
+        Some(as_logical(window_b)),
         "up",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "up")?;
@@ -62,7 +66,7 @@ pub(crate) fn probe_focus(
         &mut probe,
         spool_domain::FocusCommand::Left,
         focus,
-        Some(window_a),
+        Some(as_logical(window_a)),
         "left",
     )?;
     verify_focus_target(desktop, &writer, window_a, window_ids, "left")?;
@@ -71,7 +75,7 @@ pub(crate) fn probe_focus(
         &mut probe,
         spool_domain::FocusCommand::Next,
         focus,
-        Some(window_b),
+        Some(as_logical(window_b)),
         "next",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "next")?;
@@ -80,7 +84,7 @@ pub(crate) fn probe_focus(
         &mut probe,
         spool_domain::FocusCommand::Prev,
         focus,
-        Some(window_a),
+        Some(as_logical(window_a)),
         "prev",
     )?;
     verify_focus_target(desktop, &writer, window_a, window_ids, "prev")?;
@@ -102,7 +106,7 @@ fn focus_command(
     probe: &mut ProbeEngine,
     command: spool_domain::FocusCommand,
     focus: FocusOwner,
-    expected_window: Option<WindowId>,
+    expected_window: Option<LogicalWindowId>,
     label: &str,
 ) -> Result<FocusOwner, ProbeFailure> {
     // A command resolves its source from the live system read on a real

@@ -1,6 +1,7 @@
 //! AX focus reads that must not move the Visible Space or the backdrop.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn ax_focus_in_an_invisible_space_keeps_the_visible_space_and_backdrop() {
@@ -10,7 +11,7 @@ fn ax_focus_in_an_invisible_space_keeps_the_visible_space_and_backdrop() {
             .tree_for_space(SpaceId(8))
             .expect("Space 8 is known")
             .all_window_ids(),
-        vec![WindowId(2)]
+        vec![LogicalWindowId(2)]
     );
     world.borrow_mut().backdrop.clear();
     world.borrow_mut().backdrop_spaces.clear();

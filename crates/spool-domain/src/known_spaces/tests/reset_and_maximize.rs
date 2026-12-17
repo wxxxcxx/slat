@@ -1,5 +1,5 @@
 use super::support::{live, state};
-use crate::{FocusOwner, MaximizeLayer, Rect, SlotProfileEditOutcome, SpaceId, WindowId};
+use crate::{FocusOwner, LogicalWindowId, MaximizeLayer, Rect, SlotProfileEditOutcome, SpaceId};
 
 #[test]
 fn reset_snapshots_the_complete_current_profile_and_undo_is_one_shot() {
@@ -89,7 +89,7 @@ fn successful_profile_edits_clear_undo_but_chain_edits_do_not() {
         spaces.reset_current_slot_profile(),
         SlotProfileEditOutcome::Applied
     );
-    assert!(spaces.swap_windows(WindowId(1), WindowId(2)));
+    assert!(spaces.swap_windows(LogicalWindowId(1), LogicalWindowId(2)));
     assert_eq!(
         spaces.undo_current_slot_profile_reset(),
         SlotProfileEditOutcome::Applied,
@@ -101,7 +101,7 @@ fn successful_profile_edits_clear_undo_but_chain_edits_do_not() {
         spaces.reset_current_slot_profile(),
         SlotProfileEditOutcome::Applied
     );
-    assert_eq!(spaces.insert_window(WindowId(3), 0), Ok(0));
+    assert_eq!(spaces.insert_window(LogicalWindowId(3), 0), Ok(0));
     assert_eq!(
         spaces.undo_current_slot_profile_reset(),
         SlotProfileEditOutcome::Applied,
@@ -113,7 +113,7 @@ fn successful_profile_edits_clear_undo_but_chain_edits_do_not() {
         spaces.reset_current_slot_profile(),
         SlotProfileEditOutcome::Applied
     );
-    spaces.remove_window(WindowId(2));
+    spaces.remove_window(LogicalWindowId(2));
     assert_eq!(
         spaces.undo_current_slot_profile_reset(),
         SlotProfileEditOutcome::Applied,
@@ -181,7 +181,7 @@ fn handle_edits_preserve_profile_entries_beyond_the_current_chain() {
         SpaceId(1),
         crate::SlotProfile::from_ratios(vec![0.2, 0.3, 0.4]).unwrap(),
     );
-    spaces.remove_window(WindowId(3));
+    spaces.remove_window(LogicalWindowId(3));
 
     spaces.adjust_ratio(
         crate::spine_split_id(0),
@@ -239,37 +239,39 @@ fn maximize_preserves_durable_layout_truth_and_records_proxy_targets() {
         Rect::default(),
         focus,
     );
-    spaces.add_floating_window(WindowId(4));
-    spaces.focus_floating_window(WindowId(4));
+    spaces.add_floating_window(LogicalWindowId(4));
+    spaces.focus_floating_window(LogicalWindowId(4));
     let chain_before = spaces.current_view().unwrap().window_chain().clone();
     let profile_before = spaces.current_view().unwrap().slot_profile().clone();
     let floating_before = spaces.current_view().unwrap().floating_layer().clone();
 
     let target_return_frame = Rect::new(10.0, 20.0, 300.0, 200.0);
-    let parked =
-        std::collections::BTreeMap::from([(WindowId(2), Rect::new(40.0, 50.0, 400.0, 300.0))]);
+    let parked = std::collections::BTreeMap::from([(
+        LogicalWindowId(2),
+        Rect::new(40.0, 50.0, 400.0, 300.0),
+    )]);
     let state = spaces
-        .start_maximize(WindowId(4), target_return_frame, parked.clone())
+        .start_maximize(LogicalWindowId(4), target_return_frame, parked.clone())
         .unwrap();
 
-    assert_eq!(state.target, WindowId(4));
+    assert_eq!(state.target, LogicalWindowId(4));
     assert_eq!(state.layer, MaximizeLayer::Floating);
     assert_eq!(state.target_return_frame, target_return_frame);
     assert_eq!(state.parked_return_frames, parked);
     assert!(spaces.is_maximizing());
-    assert_eq!(spaces.maximize_target(), Some(WindowId(4)));
+    assert_eq!(spaces.maximize_target(), Some(LogicalWindowId(4)));
     assert_eq!(
-        spaces.focus_owner(Some(WindowId(4))),
-        FocusOwner::Floating(WindowId(4))
+        spaces.focus_owner(Some(LogicalWindowId(4))),
+        FocusOwner::Floating(LogicalWindowId(4))
     );
     let view = spaces.current_view().unwrap();
     assert_eq!(view.window_chain(), &chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
     assert_eq!(view.floating_layer(), &floating_before);
-    assert!(view.user_floating().contains(&WindowId(4)));
+    assert!(view.user_floating().contains(&LogicalWindowId(4)));
 
     let exit = spaces.stop_maximize_in_space(SpaceId(1)).unwrap();
-    assert_eq!(exit.target, WindowId(4));
+    assert_eq!(exit.target, LogicalWindowId(4));
     assert_eq!(exit.layer, MaximizeLayer::Floating);
     assert_eq!(exit.target_return_frame, target_return_frame);
     assert_eq!(exit.parked_return_frames, parked);
@@ -281,11 +283,13 @@ fn maximize_can_be_stopped_in_a_named_space_without_switching_the_current_space(
     let mut spaces = state(SpaceId(1));
     let focus = FocusOwner::None;
     spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
-    let parked =
-        std::collections::BTreeMap::from([(WindowId(2), Rect::new(40.0, 50.0, 400.0, 300.0))]);
+    let parked = std::collections::BTreeMap::from([(
+        LogicalWindowId(2),
+        Rect::new(40.0, 50.0, 400.0, 300.0),
+    )]);
     spaces
         .start_maximize(
-            WindowId(1),
+            LogicalWindowId(1),
             Rect::new(10.0, 20.0, 300.0, 200.0),
             parked.clone(),
         )
@@ -300,7 +304,7 @@ fn maximize_can_be_stopped_in_a_named_space_without_switching_the_current_space(
     assert!(!spaces.is_maximizing(), "Space 2 is not maximizing");
 
     let exit = spaces.stop_maximize_in_space(SpaceId(1)).unwrap();
-    assert_eq!(exit.target, WindowId(1));
+    assert_eq!(exit.target, LogicalWindowId(1));
     assert_eq!(exit.parked_return_frames, parked);
     assert!(spaces.maximize_for_space(SpaceId(1)).is_none());
     assert_eq!(spaces.current_space(), Some(SpaceId(2)));
@@ -313,7 +317,7 @@ fn maximize_spaces_reports_exactly_the_spaces_holding_transient_state() {
     spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
     spaces
         .start_maximize(
-            WindowId(1),
+            LogicalWindowId(1),
             Rect::new(0.0, 0.0, 300.0, 200.0),
             Default::default(),
         )

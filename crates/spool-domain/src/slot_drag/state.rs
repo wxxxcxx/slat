@@ -3,15 +3,15 @@ use super::placement::{
     source_slot_placement,
 };
 use crate::{
-    ContainerTree, FocusOwner, InteractionPresentationSpec, Point, Rect, SlotProfile, SpaceId,
-    WindowId,
+    ContainerTree, FocusOwner, InteractionPresentationSpec, LogicalWindowId, Point, Rect,
+    SlotProfile, SpaceId,
 };
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotDragState {
     space_id: SpaceId,
     source: SlotDragTarget,
-    chain: Vec<WindowId>,
+    chain: Vec<LogicalWindowId>,
     profile: SlotProfile,
     targets: Vec<SlotDragTarget>,
     windows_front_to_back: Vec<SlotDragWindowRect>,
@@ -25,11 +25,12 @@ pub struct SlotDragState {
 /// a stale fact can never leave the user without a handle.
 fn source_window_of(
     tree: &ContainerTree,
-    hovered: Option<WindowId>,
+    hovered: Option<LogicalWindowId>,
     focus_owner: FocusOwner,
-) -> Option<WindowId> {
+) -> Option<LogicalWindowId> {
     let focused = focus_owner.tiling_window_id();
-    let is_tiled = |window_id: WindowId| tree.all_leaves().iter().any(|(_, id)| *id == window_id);
+    let is_tiled =
+        |window_id: LogicalWindowId| tree.all_leaves().iter().any(|(_, id)| *id == window_id);
     match hovered {
         Some(hovered) if is_tiled(hovered) => Some(hovered),
         Some(_) => focused,
@@ -118,7 +119,7 @@ impl SlotDragState {
     pub fn handle_placement_for(
         space_id: SpaceId,
         tree: &ContainerTree,
-        hovered: Option<WindowId>,
+        hovered: Option<LogicalWindowId>,
         focus_owner: FocusOwner,
         screen_bounds: Rect,
         presentation: InteractionPresentationSpec,
@@ -141,7 +142,7 @@ impl SlotDragState {
         })
     }
 
-    pub fn source_window(&self) -> WindowId {
+    pub fn source_window(&self) -> LogicalWindowId {
         self.source.window_id
     }
 
@@ -179,17 +180,17 @@ impl SlotDragState {
         self.targets.iter()
     }
 
-    pub fn target_windows(&self) -> impl Iterator<Item = WindowId> + '_ {
+    pub fn target_windows(&self) -> impl Iterator<Item = LogicalWindowId> + '_ {
         self.targets.iter().map(|target| target.window_id)
     }
 
     /// The target under `point` at event-time coordinates, or `None` when the
     /// pointer is over the source, empty space, or an occluded Slot.
-    pub fn window_at(&self, point: Point) -> Option<WindowId> {
+    pub fn window_at(&self, point: Point) -> Option<LogicalWindowId> {
         self.target_at(point).map(|target| target.window_id)
     }
 
-    pub fn tracks_window(&self, window_id: WindowId) -> bool {
+    pub fn tracks_window(&self, window_id: LogicalWindowId) -> bool {
         self.chain.contains(&window_id)
     }
 

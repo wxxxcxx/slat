@@ -1,6 +1,8 @@
 //! Who owns focus when membership changes underneath the engine.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// A background application opening a window must not become the Focus Owner
 /// just because it was inserted last. The same pass reads the system focus
@@ -10,7 +12,7 @@ fn membership_change_keeps_the_system_focus_owner_over_the_new_window() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.start();
-    assert_eq!(host.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    assert_eq!(host.focus_owner(), FocusOwner::Tiling(LogicalWindowId(1)));
     // Drain whatever the startup reconcile left behind so the assertion below
     // can only see a mark this pass produced.
     let _ = host.scheduler.take_for_tick();
@@ -25,7 +27,7 @@ fn membership_change_keeps_the_system_focus_owner_over_the_new_window() {
 
     assert_eq!(
         host.focus_owner(),
-        FocusOwner::Tiling(WindowId(1)),
+        FocusOwner::Tiling(LogicalWindowId(1)),
         "a newly appeared window must not steal focus from the system focus fact"
     );
     assert!(
@@ -61,7 +63,7 @@ fn membership_change_adopts_system_focus_that_already_moved_to_a_new_window() {
 
     assert_eq!(
         host.focus_owner(),
-        FocusOwner::Tiling(WindowId(3)),
+        FocusOwner::Tiling(LogicalWindowId(3)),
         "the system focus fact wins over the last-inserted derivation"
     );
 }
@@ -120,7 +122,7 @@ fn unreadable_space_membership_is_diagnosed_not_treated_as_empty() {
         current_view(&host.spaces)
             .spine_tree()
             .all_window_ids()
-            .contains(&WindowId(1)),
+            .contains(&LogicalWindowId(1)),
         "a read failure is not evidence that the window left"
     );
     assert!(diagnostics.0.borrow().iter().any(|event| {
@@ -145,14 +147,17 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
     assert_eq!(
         host.spaces.window_ids_for_space(SpaceId(7)),
-        vec![WindowId(2)]
+        vec![LogicalWindowId(2)]
     );
-    assert_eq!(host.spaces.window_ids_for_space(SpaceId(8)), vec![moved]);
+    assert_eq!(
+        host.spaces.window_ids_for_space(SpaceId(8)),
+        vec![legacy_surface_to_logical(moved)]
+    );
     assert!(
         host.spaces
             .layout_memory_for_space(SpaceId(7))
             .unwrap()
-            .interaction_rect(moved)
+            .interaction_rect(legacy_surface_to_logical(moved))
             .is_none(),
         "a window that left a Known Space keeps no layout fact there"
     );
@@ -160,7 +165,7 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
         host.spaces
             .layout_memory_for_space(SpaceId(8))
             .unwrap()
-            .interaction_rect(moved)
+            .interaction_rect(legacy_surface_to_logical(moved))
             .is_none(),
         "the target forgets the rect the window had before it arrived"
     );
@@ -171,14 +176,14 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(
         host.spaces.window_ids_for_space(SpaceId(8)),
-        vec![moved],
+        vec![legacy_surface_to_logical(moved)],
         "the target's membership survives its first layout pass"
     );
     assert!(
         host.spaces
             .layout_memory_for_space(SpaceId(8))
             .unwrap()
-            .interaction_rect(moved)
+            .interaction_rect(legacy_surface_to_logical(moved))
             .is_some(),
         "the target's layout pass records the moved window"
     );
@@ -186,7 +191,7 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
         host.spaces
             .layout_memory_for_space(SpaceId(7))
             .unwrap()
-            .interaction_rect(moved)
+            .interaction_rect(legacy_surface_to_logical(moved))
             .is_none(),
         "the source stays clean after the target lays the window out"
     );
@@ -198,7 +203,7 @@ fn an_unreadable_or_empty_space_membership_never_destroys_the_standin() {
     let (mut host, world, diagnostics) =
         host_with_standin_space_probe(proxied_window_world(SpaceId(8)), standins.clone());
     host.start();
-    let standin_window = standin_window_number(WindowId(1));
+    let standin_window = standin_window_number(LogicalWindowId(1));
 
     world.borrow_mut().fail_spaces_for = Some(standin_window);
     host.on_system_event(SystemEvent::SpaceChanged);

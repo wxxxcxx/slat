@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 /// Project the pure `RuleFacts` into the wire shape `spool rules explain`
 /// prints. A known-absent string stays distinct from an unreadable one.
@@ -59,10 +60,19 @@ where
                 (None, true)
             }
         };
-        let managed = self.spaces.window_container_id(window_id).is_some();
+        let managed = self
+            .spaces
+            .window_container_id(legacy_surface_to_logical(window_id))
+            .is_some();
         let known_to_engine = managed
-            || self.rule_ledgers.decisions.contains(window_id)
-            || self.spaces.rule_class_override(window_id).is_some();
+            || self
+                .rule_ledgers
+                .decisions
+                .contains(legacy_surface_to_logical(window_id))
+            || self
+                .spaces
+                .rule_class_override(legacy_surface_to_logical(window_id))
+                .is_some();
         let exists = match &live {
             Some(_) => Some(true),
             // An unreadable facts read leaves existence unknown; a readable
@@ -99,7 +109,10 @@ where
             None => None,
         };
 
-        let raw_decision = self.rule_ledgers.decisions.get(window_id);
+        let raw_decision = self
+            .rule_ledgers
+            .decisions
+            .get(legacy_surface_to_logical(window_id));
         let decision = raw_decision.map(|decision| match decision {
             RuleDecision::NoMatch => spool_ipc::RuleDecisionReport {
                 rule: None,
@@ -258,7 +271,8 @@ where
         let window_display = self.rule_owner_display(
             &displays,
             Some(&spaces),
-            self.spaces.window_space(window_id),
+            self.spaces
+                .window_space(legacy_surface_to_logical(window_id)),
         );
         let Some(target_display) = window_display else {
             report.outcome = "unreadable".into();
@@ -292,9 +306,12 @@ where
             let has_rule_state = self
                 .rule_ledgers
                 .decisions
-                .get(window_id)
+                .get(legacy_surface_to_logical(window_id))
                 .is_some_and(|decision| !matches!(decision, RuleDecision::Undone))
-                || self.spaces.rule_class_override(window_id).is_some();
+                || self
+                    .spaces
+                    .rule_class_override(legacy_surface_to_logical(window_id))
+                    .is_some();
             if has_rule_state {
                 self.clear_rule_state(window_id, &mut report);
                 self.scheduler
@@ -307,7 +324,9 @@ where
             return report;
         }
 
-        let engine_source = self.spaces.window_container_id(window_id);
+        let engine_source = self
+            .spaces
+            .window_container_id(legacy_surface_to_logical(window_id));
         let readback =
             self.dispatch_space_move_and_readback(&[window_id], source_space, target_space);
         match readback.dispatch {
@@ -372,7 +391,7 @@ where
         report.outcome = if commit_failed { "partial" } else { "moved" }.into();
         self.clear_rule_state(window_id, &mut report);
         // Undo moved the window back to its source Space (ADR-0024).
-        self.standins.retire(window_id);
+        self.standins.retire(legacy_surface_to_logical(window_id));
         self.scheduler
             .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
         if self.desktop_io_enabled {
@@ -389,14 +408,20 @@ where
     /// straight back (ADR-0032); it lives in the Decision ledger so `explain`
     /// and `status --windows` read the same state.
     fn clear_rule_state(&mut self, window_id: WindowId, report: &mut spool_ipc::RuleUndoReport) {
-        let previous = self.rule_ledgers.decisions.get(window_id);
+        let previous = self
+            .rule_ledgers
+            .decisions
+            .get(legacy_surface_to_logical(window_id));
         report.cleared_decision =
             previous.is_some_and(|decision| !matches!(decision, RuleDecision::Undone));
-        report.cleared_class_override = self.spaces.clear_rule_class_override(window_id).is_some();
+        report.cleared_class_override = self
+            .spaces
+            .clear_rule_class_override(legacy_surface_to_logical(window_id))
+            .is_some();
         self.rule_ledgers.take_move_attempt(window_id);
         self.rule_ledgers
             .decisions
-            .insert(window_id, RuleDecision::Undone);
+            .insert(legacy_surface_to_logical(window_id), RuleDecision::Undone);
     }
 
     fn report_rule_undo(&self, report: &spool_ipc::RuleUndoReport) {

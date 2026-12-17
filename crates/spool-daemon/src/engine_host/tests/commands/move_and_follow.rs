@@ -1,6 +1,8 @@
 //! Moving a window to another Space or container, with and without follow.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn moving_a_window_to_a_hidden_space_keeps_focus_on_the_source_space() {
@@ -18,16 +20,16 @@ fn moving_a_window_to_a_hidden_space_keeps_focus_on_the_source_space() {
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
-        vec![WindowId(2)]
+        vec![LogicalWindowId(2)]
     );
     assert_eq!(
         host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(1)]
+        vec![LogicalWindowId(1)]
     );
-    assert_eq!(host.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(host.focus_owner(), FocusOwner::Tiling(LogicalWindowId(2)));
     assert_eq!(world.borrow().spaces[&WindowId(1)], vec![SpaceId(8)]);
     assert_eq!(world.borrow().spaces[&WindowId(2)], vec![SpaceId(7)]);
 }
@@ -64,7 +66,7 @@ fn moving_a_window_into_a_nonempty_target_chain_appends_after_its_focus_without_
     host.spaces.ensure_space(SpaceId(8));
     assert!(host.spaces.insert_into_space(
         SpaceId(8),
-        WindowId(3),
+        LogicalWindowId(3),
         Rect::new(0.0, 25.0, 1000.0, 750.0),
         FocusOwner::None,
     ));
@@ -78,14 +80,14 @@ fn moving_a_window_into_a_nonempty_target_chain_appends_after_its_focus_without_
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
-        vec![WindowId(2)]
+        vec![LogicalWindowId(2)]
     );
     assert_eq!(
         host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(3), WindowId(1)]
+        vec![LogicalWindowId(3), LogicalWindowId(1)]
     );
 }
 
@@ -110,13 +112,13 @@ fn moving_a_window_with_desktop_io_disabled_does_not_adopt_unrelated_windows() {
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
-        vec![WindowId(2)]
+        vec![LogicalWindowId(2)]
     );
     assert!(
         !host
             .spaces
             .window_ids_for_space(SpaceId(8))
-            .contains(&WindowId(3))
+            .contains(&LogicalWindowId(3))
     );
 }
 
@@ -139,7 +141,7 @@ fn moving_with_follow_switches_to_the_target_space_and_focuses_the_container() {
         current_view(&host.spaces)
             .spine_tree()
             .all_window_ids()
-            .contains(&focused)
+            .contains(&legacy_surface_to_logical(focused))
     );
     assert_eq!(world.borrow().space, SpaceId(8));
 }
@@ -211,5 +213,8 @@ fn a_space_id_target_moves_a_window_after_readback() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(2))
+    );
 }

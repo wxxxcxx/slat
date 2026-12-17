@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_logical_to_surface;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum FloatingMoveObservation {
@@ -67,12 +68,15 @@ where
         if dx == 0.0 && dy == 0.0 {
             return FloatingMoveOutcome::Applied;
         }
-        let live = match self.desktop.live_window(window_id) {
+        let live = match self
+            .desktop
+            .live_window(legacy_logical_to_surface(window_id))
+        {
             Ok(Some(live)) => live,
             Ok(None) => {
                 self.report_window_error(
                     "floating move target unreadable",
-                    window_id,
+                    legacy_logical_to_surface(window_id),
                     "window no longer exists".into(),
                 );
                 return FloatingMoveOutcome::Failed;
@@ -80,7 +84,7 @@ where
             Err(error) => {
                 self.report_window_error(
                     "floating move target unreadable",
-                    window_id,
+                    legacy_logical_to_surface(window_id),
                     error.to_string(),
                 );
                 return FloatingMoveOutcome::Failed;
@@ -89,7 +93,7 @@ where
         let Some(before) = live.frame else {
             self.report_window_error(
                 "floating move target unreadable",
-                window_id,
+                legacy_logical_to_surface(window_id),
                 "window frame is unavailable".into(),
             );
             return FloatingMoveOutcome::Failed;
@@ -110,7 +114,7 @@ where
         let Some(display) = display_owning_frame(&displays, before) else {
             self.report_window_error(
                 "floating move display unreadable",
-                window_id,
+                legacy_logical_to_surface(window_id),
                 "no display owns the current frame".into(),
             );
             return FloatingMoveOutcome::Failed;
@@ -121,7 +125,7 @@ where
         {
             self.report_window_error(
                 "floating move geometry unreadable",
-                window_id,
+                legacy_logical_to_surface(window_id),
                 "frame or display bounds are not finite".into(),
             );
             return FloatingMoveOutcome::Failed;
@@ -142,19 +146,27 @@ where
             };
         }
 
-        let write_result = self.write_floating_frame(window_id, before, requested);
+        let write_result =
+            self.write_floating_frame(legacy_logical_to_surface(window_id), before, requested);
         let observed = if write_result.is_ok() {
-            self.await_floating_move(window_id, before)
+            self.await_floating_move(legacy_logical_to_surface(window_id), before)
         } else {
             FloatingMoveObservation::Unchanged
         };
 
         if let Err(error) = write_result {
-            self.report_window_error("floating move write refused", window_id, error.to_string());
+            self.report_window_error(
+                "floating move write refused",
+                legacy_logical_to_surface(window_id),
+                error.to_string(),
+            );
             return FloatingMoveOutcome::Refused;
         }
-        self.echo_ledger
-            .arm_floating_move(Instant::now(), window_id, requested);
+        self.echo_ledger.arm_floating_move(
+            Instant::now(),
+            legacy_logical_to_surface(window_id),
+            requested,
+        );
         let observed = match observed {
             FloatingMoveObservation::Observed(observed) => observed,
             FloatingMoveObservation::Unchanged => return FloatingMoveOutcome::Refused,
@@ -190,7 +202,11 @@ where
         let window_id = self
             .resolve_command_focus(&EngineCommand::Swap(FocusDirection::Right))
             .and_then(FocusOwner::floating_window_id)?;
-        let live = self.desktop.live_window(window_id).ok().flatten()?;
+        let live = self
+            .desktop
+            .live_window(legacy_logical_to_surface(window_id))
+            .ok()
+            .flatten()?;
         if (resize && !live.is_resizable) || (!resize && !live.is_movable) {
             return Some(GeometryOutcome::Refused);
         }
@@ -201,8 +217,9 @@ where
             FloatingGeometry::move_target(before, direction)
         };
 
-        let write_result = self.write_floating_frame(window_id, before, requested);
-        let observed = self.await_floating_geometry(window_id, before);
+        let write_result =
+            self.write_floating_frame(legacy_logical_to_surface(window_id), before, requested);
+        let observed = self.await_floating_geometry(legacy_logical_to_surface(window_id), before);
 
         if let Err(error) = write_result {
             let mut fields = BTreeMap::new();

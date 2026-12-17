@@ -1,6 +1,8 @@
 //! Toggling between tiled and floating, chain geometry and restored floats.
 
 use super::super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use spool_domain::LogicalWindowId;
 
 /// Item #131 Fix C's scope: a floating member's removal reflows nothing —
 /// the chain keeps its shape — so the pass neither defers the fill nor
@@ -18,7 +20,7 @@ fn a_floating_removal_in_a_background_pass_defers_nothing() {
         Box::new(standins.clone()),
     );
     host.start();
-    host.spaces.add_floating_window(WindowId(1));
+    host.spaces.add_floating_window(LogicalWindowId(1));
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
     standins.presentations.borrow_mut().clear();
@@ -54,7 +56,7 @@ pub(crate) fn assert_chain_geometry_matches_slots(
     for (slot, window_id) in view.window_chain().window_ids().into_iter().enumerate() {
         let frame = host
             .desktop
-            .live_window(window_id)
+            .live_window(legacy_logical_to_surface(window_id))
             .expect("scripted desktop reads succeed")
             .expect("window remains live")
             .frame
@@ -96,11 +98,11 @@ fn toggling_a_tiled_window_to_floating_reflows_the_chain() {
     let view = current_view(&host.spaces);
     assert_eq!(
         view.window_chain().window_ids(),
-        vec![WindowId(1), WindowId(3), WindowId(4)]
+        vec![LogicalWindowId(1), LogicalWindowId(3), LogicalWindowId(4)]
     );
-    assert_eq!(view.window_chain().position(WindowId(3)), Some(1));
-    assert_eq!(view.window_chain().position(WindowId(4)), Some(2));
-    assert!(view.floating_layer().contains(WindowId(2)));
+    assert_eq!(view.window_chain().position(LogicalWindowId(3)), Some(1));
+    assert_eq!(view.window_chain().position(LogicalWindowId(4)), Some(2));
+    assert!(view.floating_layer().contains(LogicalWindowId(2)));
     assert_eq!(
         host.desktop
             .live_window(WindowId(2))
@@ -138,9 +140,14 @@ fn toggling_a_floating_window_back_to_tiling_restores_its_slot_or_appends() {
     let view = current_view(&host.spaces);
     assert_eq!(
         view.window_chain().window_ids(),
-        vec![WindowId(1), WindowId(2), WindowId(3), WindowId(4)]
+        vec![
+            LogicalWindowId(1),
+            LogicalWindowId(2),
+            LogicalWindowId(3),
+            LogicalWindowId(4)
+        ]
     );
-    assert_eq!(view.window_chain().position(WindowId(3)), Some(2));
+    assert_eq!(view.window_chain().position(LogicalWindowId(3)), Some(2));
     assert_chain_geometry_matches_slots(&host);
 
     assert!(matches!(
@@ -149,8 +156,10 @@ fn toggling_a_floating_window_back_to_tiling_restores_its_slot_or_appends() {
             layer: Some(WindowClass::Floating)
         }
     ));
-    host.spaces.remove_from_space(SpaceId(1), WindowId(1));
-    host.spaces.remove_from_space(SpaceId(1), WindowId(2));
+    host.spaces
+        .remove_from_space(SpaceId(1), LogicalWindowId(1));
+    host.spaces
+        .remove_from_space(SpaceId(1), LogicalWindowId(2));
     assert!(matches!(
         host.execute(EngineCommand::ToggleFloating),
         EngineCommandResult::ToggledFloating {
@@ -160,10 +169,10 @@ fn toggling_a_floating_window_back_to_tiling_restores_its_slot_or_appends() {
     let view = current_view(&host.spaces);
     assert_eq!(
         view.window_chain().window_ids(),
-        vec![WindowId(4), WindowId(3)],
+        vec![LogicalWindowId(4), LogicalWindowId(3)],
         "a departure slot past the shortened chain appends at the tail"
     );
-    assert_eq!(view.window_chain().position(WindowId(3)), Some(1));
+    assert_eq!(view.window_chain().position(LogicalWindowId(3)), Some(1));
     assert_chain_geometry_matches_slots(&host);
 }
 
@@ -190,7 +199,7 @@ fn empty_and_float_only_screens_publish_no_handles() {
     host.start();
     placements.borrow_mut().clear();
 
-    host.spaces.add_floating_window(WindowId(45));
+    host.spaces.add_floating_window(LogicalWindowId(45));
     host.sync_visible_spaces(false);
 
     assert_eq!(
@@ -330,7 +339,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
 
     host.start();
     assert_eq!(standins.events.borrow().as_slice(), &["present:1"]);
-    assert!(host.spaces.parks_real_window(WindowId(1)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(1)));
     // A command resolves its source from the system focus, never from a
     // stored owner. Model the live fact the fixture expects.
     host.desktop.0.borrow_mut().focused_window = Some(WindowId(1));
@@ -343,7 +352,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             layer: Some(WindowClass::Floating)
         }
     );
-    assert!(!host.spaces.parks_real_window(WindowId(1)));
+    assert!(!host.spaces.parks_real_window(LogicalWindowId(1)));
     assert_eq!(
         standins.events.borrow().as_slice(),
         &["present:1", "dismiss:1"]
@@ -359,7 +368,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
 fn graceful_restore_includes_managed_floating_windows() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.spaces.add_floating_window(WindowId(2));
+    host.spaces.add_floating_window(LogicalWindowId(2));
     let offscreen = Rect::new(2_000.0, 100.0, 500.0, 400.0);
     {
         let mut world = world.borrow_mut();
@@ -392,7 +401,7 @@ fn externally_moved_user_floating_container_stays_floating_in_known_space() {
         .insert(WindowId(9), vec![SpaceId(7)]);
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.add_floating_window(WindowId(9));
+    host.spaces.add_floating_window(LogicalWindowId(9));
 
     world
         .borrow_mut()
@@ -404,7 +413,7 @@ fn externally_moved_user_floating_container_stays_floating_in_known_space() {
         host.spaces
             .floating_layer_for_space(SpaceId(8))
             .unwrap()
-            .contains(WindowId(9))
+            .contains(LogicalWindowId(9))
     );
     assert!(
         host.spaces
@@ -416,7 +425,7 @@ fn externally_moved_user_floating_container_stays_floating_in_known_space() {
     assert!(
         !current_view(&host.spaces)
             .floating_layer()
-            .contains(WindowId(9))
+            .contains(LogicalWindowId(9))
     );
 }
 
@@ -438,13 +447,16 @@ fn a_non_resizable_window_moving_to_another_space_joins_its_floating_layer() {
     world.borrow_mut().spaces.insert(moved, vec![SpaceId(7)]);
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    assert_eq!(host.spaces.window_space(moved), Some(SpaceId(7)));
+    assert_eq!(
+        host.spaces.window_space(legacy_surface_to_logical(moved)),
+        Some(SpaceId(7))
+    );
     assert!(
         host.spaces
             .current_view()
             .unwrap()
             .window_chain()
-            .contains(moved),
+            .contains(legacy_surface_to_logical(moved)),
         "the fixture starts as a chain member"
     );
 
@@ -460,12 +472,15 @@ fn a_non_resizable_window_moving_to_another_space_joins_its_floating_layer() {
 
     let _ = host.request_reconcile();
 
-    assert_eq!(host.spaces.window_space(moved), Some(SpaceId(8)));
+    assert_eq!(
+        host.spaces.window_space(legacy_surface_to_logical(moved)),
+        Some(SpaceId(8))
+    );
     assert!(
         host.spaces
             .floating_layer_for_space(SpaceId(8))
             .unwrap()
-            .contains(moved),
+            .contains(legacy_surface_to_logical(moved)),
         "a non-resizable window joins the target's Floating Layer"
     );
     assert!(
@@ -522,14 +537,14 @@ fn a_user_toggle_adopts_a_rule_ignored_window_as_floating() {
     );
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
     assert_eq!(
-        host.spaces.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(LogicalWindowId(2)),
         None,
         "the user's toggle clears the rule override"
     );
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::UserOverridden)
     );

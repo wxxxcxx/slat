@@ -1,6 +1,7 @@
 //! Persistent Snapshot Proxy swap/ratio flights and their landings.
 
 use super::super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 fn proxy_scenario() -> (
     ScriptedScenario,
@@ -95,7 +96,8 @@ fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
     }
     for (window_id, rect, _) in flights.iter().skip(flights_before) {
         assert_eq!(
-            &proxy_targets[window_id], rect,
+            &proxy_targets[&legacy_surface_to_logical(*window_id)],
+            rect,
             "the flight carries the new proxy rect (window {window_id:?})"
         );
         assert!(
@@ -195,7 +197,8 @@ fn resident_proxy_second_swap_mid_flight_retargets_to_the_new_proxy_rects() {
     }
     for (window_id, rect, _) in flights.iter().skip(flights_after_first) {
         assert_eq!(
-            &proxy_targets[window_id], rect,
+            &proxy_targets[&legacy_surface_to_logical(*window_id)],
+            rect,
             "the retarget flies to the newest proxy rect (window {window_id:?})"
         );
     }
@@ -478,11 +481,18 @@ fn a_swap_flight_moves_the_whole_target_on_the_shared_timeline() {
             .borrow()
             .windows
             .iter()
-            .find(|live| live.id() == window_id)
+            .find(|live| live.id() == legacy_logical_to_surface(window_id))
             .unwrap()
             .frame
             .unwrap();
-        seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, from, frame);
+        seed_stand_in_flight(
+            &mut host,
+            &writer,
+            &mut standins,
+            legacy_logical_to_surface(window_id),
+            from,
+            frame,
+        );
     }
 
     let display = host.target_display().unwrap().visible_frame;
@@ -501,7 +511,8 @@ fn a_swap_flight_moves_the_whole_target_on_the_shared_timeline() {
     assert_eq!(flights.len(), 2, "one timeline per changed window");
     for (window_id, rect, duration_ms) in flights.iter() {
         assert_eq!(
-            rect, &targets[window_id],
+            rect,
+            &targets[&legacy_surface_to_logical(*window_id)],
             "the timeline carries the whole target rect"
         );
         assert_eq!(

@@ -4,8 +4,8 @@ use super::super::reconcile::{LayoutMemory, MismatchProgress, emit_window_error,
 use super::super::report::LayoutWindowReason;
 use super::super::transitions::FrameTransition;
 use crate::{
-    ContainerTree, DiagnosticsReporting, LayoutConfig, Rect, WindowId, WindowLimits, WindowReading,
-    WriteAxes,
+    ContainerTree, DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, WindowLimits,
+    WindowReading, WriteAxes, ids::legacy_logical_to_surface,
 };
 use std::collections::HashMap;
 use std::time::Instant;
@@ -65,7 +65,7 @@ pub struct MismatchRetryContext {
 /// plus the settled-only action the freshly read live facts produced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettledPreviewEntry {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     pub effect: LayoutEffect,
     pub transition: FrameTransition,
     pub changed: bool,
@@ -105,7 +105,7 @@ fn unavailable_fallback_effect(
 }
 
 fn settled_entry(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     from: Option<Rect>,
     effect: LayoutEffect,
     previous: Option<LayoutEffect>,
@@ -145,7 +145,7 @@ pub fn preview_settled_layout(
         };
         let previous = memory.last_applied.get(&window_id).copied();
 
-        let live = match desktop.live_window(window_id) {
+        let live = match desktop.live_window(legacy_logical_to_surface(window_id)) {
             Ok(Some(live)) => live,
             Ok(None) => {
                 let effect =
@@ -180,23 +180,24 @@ pub fn preview_settled_layout(
                 continue;
             }
         };
-        let (limits, diagnostic_limits) = match desktop.size_limits(window_id) {
-            Ok(limits) => {
-                memory.record_window_facts(window_id, limits, live.frame);
-                (limits, Some(limits))
-            }
-            Err(error) => {
-                emit_window_error(
-                    diagnostics,
-                    "window limits unreadable",
-                    window_id,
-                    error.to_string(),
-                    live.title.as_deref(),
-                );
-                fact_read_errors += 1;
-                (WindowLimits::unconstrained(), None)
-            }
-        };
+        let (limits, diagnostic_limits) =
+            match desktop.size_limits(legacy_logical_to_surface(window_id)) {
+                Ok(limits) => {
+                    memory.record_window_facts(window_id, limits, live.frame);
+                    (limits, Some(limits))
+                }
+                Err(error) => {
+                    emit_window_error(
+                        diagnostics,
+                        "window limits unreadable",
+                        window_id,
+                        error.to_string(),
+                        live.title.as_deref(),
+                    );
+                    fact_read_errors += 1;
+                    (WindowLimits::unconstrained(), None)
+                }
+            };
         let state = evaluate_window_state_with_frame(
             limits,
             live.frame,
@@ -242,7 +243,7 @@ pub fn preview_settled_layout(
         // this engine did not write has no echo to distrust at all.
         let compositor_frame =
             if already_applied && memory.compositor_check_due(window_id, effect, now) {
-                desktop.window_server_frame(window_id)
+                desktop.window_server_frame(legacy_logical_to_surface(window_id))
             } else {
                 None
             };

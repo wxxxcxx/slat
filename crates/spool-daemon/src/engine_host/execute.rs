@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 /// Who asked for a Window Activation. Neither path may move the user's Space:
 /// directional commands treat an invisible target as "no window found", and a
@@ -124,7 +125,7 @@ where
         let toggle_floating_restore = if matches!(command, EngineCommand::ToggleFloating) {
             self.spaces.current_view().and_then(|view| {
                 if view
-                    .focus_owner(self.focus_event())
+                    .focus_owner(self.focus_event().map(legacy_surface_to_logical))
                     .floating_window_id()
                     .is_some()
                 {
@@ -175,7 +176,7 @@ where
                     for (window_id, restore_rect) in toggle_parked_restore {
                         if let Some(rect) = restore_rect.or(fallback) {
                             let _ = self.writer.write(
-                                window_id,
+                                legacy_logical_to_surface(window_id),
                                 WriteIntent {
                                     frame: rect,
                                     kind: WriteKind::Place {
@@ -205,7 +206,7 @@ where
                         .or_else(|| self.target_display().map(|display| display.visible_frame))
                 {
                     let _ = self.writer.write(
-                        window_id,
+                        legacy_logical_to_surface(window_id),
                         WriteIntent {
                             frame: rect,
                             kind: WriteKind::Place {
@@ -235,13 +236,13 @@ where
                     (WindowClass::Tiled, Some(window_id)) => FocusOwner::Tiling(window_id),
                     _ => FocusOwner::None,
                 };
-                self.present_adopted_focus(toggled, owner);
+                self.present_adopted_focus(toggled.map(legacy_logical_to_surface), owner);
                 // The e2e fake desktop reports the window this command just
                 // activated; desktop IO being off is exactly why nothing else
                 // would.
                 #[cfg(debug_assertions)]
                 if let Some(window_id) = toggled {
-                    self.note_e2e_live_focus(Some(window_id));
+                    self.note_e2e_live_focus(Some(legacy_logical_to_surface(window_id)));
                 }
                 // The layer really changed: `Some(layer)` is the toggle's own
                 // outcome, never a guess.
@@ -262,11 +263,12 @@ where
                         spool_domain::FocusCommand::Floating | spool_domain::FocusCommand::Tiling
                     );
                 if apply_focus {
-                    self.present_adopted_focus(focused_window, owner);
+                    let surface_focus = focused_window.map(legacy_logical_to_surface);
+                    self.present_adopted_focus(surface_focus, owner);
                     // Same fixture rule as the seed: a focus command that moved
                     // the focus is the one that tells the fake desktop.
                     #[cfg(debug_assertions)]
-                    self.note_e2e_live_focus(focused_window);
+                    self.note_e2e_live_focus(surface_focus);
                 }
             }
             EngineCommandResult::Swapped { outcome } => {
@@ -317,10 +319,11 @@ where
             .spaces
             .current_view()
             .map(|view| {
-                if view.window_chain().contains(window_id) {
-                    FocusOwner::Tiling(window_id)
-                } else if view.floating_layer().contains(window_id) {
-                    FocusOwner::Floating(window_id)
+                let logical = legacy_surface_to_logical(window_id);
+                if view.window_chain().contains(logical) {
+                    FocusOwner::Tiling(logical)
+                } else if view.floating_layer().contains(logical) {
+                    FocusOwner::Floating(logical)
                 } else {
                     FocusOwner::None
                 }
@@ -331,7 +334,9 @@ where
             // `ignore`; that window is unmanaged exactly until this command
             // runs, so it is the one unmanaged focus a command may act on.
             let adopts_ignored = matches!(command, EngineCommand::ToggleFloating)
-                && self.spaces.rule_class_override(window_id)
+                && self
+                    .spaces
+                    .rule_class_override(legacy_surface_to_logical(window_id))
                     == Some(spool_domain::WindowClass::Ignored);
             if adopts_ignored {
                 self.focus_guard.note_command_focus_read();

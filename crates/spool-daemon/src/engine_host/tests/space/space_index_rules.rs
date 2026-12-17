@@ -1,6 +1,7 @@
 //! Space Index rules: membership readback, owner display and lower-numbered moves.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
@@ -29,7 +30,10 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
     // The first pass classified the window into the visible Space and
     // dispatched the platform move; nothing is committed before readback.
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(1))
+    );
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(2)], SpaceId(2))],
@@ -58,7 +62,10 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
         .insert(WindowId(2), vec![SpaceId(2)]);
     host.sync_windows(spool_domain::PassOrigin::Background);
 
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(2))
+    );
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -128,7 +135,10 @@ fn a_space_index_out_of_range_fails_with_a_diagnostic_and_no_write() {
         desktop.state().borrow().space_moves.is_empty(),
         "an out-of-range index is never approximated by a nearby Space"
     );
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(1))
+    );
 }
 
 #[test]
@@ -181,7 +191,7 @@ fn a_space_index_resolves_against_the_windows_owner_display() {
         vec![(vec![WindowId(2)], SpaceId(8))]
     );
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(9)),
         "engine membership still waits for readback"
     );
@@ -196,7 +206,10 @@ fn a_space_index_resolves_against_the_windows_owner_display() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(8)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(8))
+    );
 }
 
 /// RM-SPACE-002: a move to a *lower* numbered Space must read its source from
@@ -247,12 +260,12 @@ fn moving_a_container_to_a_lower_numbered_space_moves_instead_of_noop() {
     );
     let mut target_windows = host.spaces.window_ids_for_space(target_space);
     target_windows.sort_unstable();
-    assert_eq!(target_windows, vec![WindowId(1), WindowId(2)]);
+    assert_eq!(target_windows, vec![LogicalWindowId(1), LogicalWindowId(2)]);
     assert!(
         host.spaces
             .window_ids_for_space(source_space)
             .iter()
-            .all(|window_id| *window_id != WindowId(1)),
+            .all(|window_id| *window_id != LogicalWindowId(1)),
         "the moved window left Space 3987"
     );
 }

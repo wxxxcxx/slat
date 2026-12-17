@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -46,7 +47,7 @@ where
     }
 
     #[cfg(test)]
-    pub(crate) fn floating_order(&self) -> Vec<WindowId> {
+    pub(crate) fn floating_order(&self) -> Vec<spool_domain::LogicalWindowId> {
         self.spaces
             .current_view()
             .map(|view| view.floating_layer().order().to_vec())
@@ -91,7 +92,7 @@ where
         let space = self.spaces.current_space()?;
         let window_id = self.live_focused_window_id().ok()??;
         self.spaces
-            .contains_window_in_space(space, window_id)
+            .contains_window_in_space(space, legacy_surface_to_logical(window_id))
             .then_some(window_id)
     }
 

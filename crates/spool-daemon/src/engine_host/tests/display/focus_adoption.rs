@@ -1,6 +1,7 @@
 //! System focus adoption on another visible display.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 #[test]
 fn system_focus_can_adopt_a_window_on_another_visible_display() {
@@ -82,7 +83,11 @@ fn first_adoption_writes_no_geometry_and_uses_the_owner_display_frame() {
 
     host.start();
 
-    assert_eq!(host.spaces.window_space(new_window), Some(SpaceId(2)));
+    assert_eq!(
+        host.spaces
+            .window_space(legacy_surface_to_logical(new_window)),
+        Some(SpaceId(2))
+    );
     assert_eq!(
         world.borrow().frames[&new_window],
         target,

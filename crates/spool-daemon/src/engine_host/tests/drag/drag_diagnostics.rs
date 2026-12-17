@@ -1,6 +1,7 @@
 //! Drag producer counts, overdue presses, the debug gate and the grip states.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn the_e2e_debug_gate_rides_the_producer_counts() {
@@ -152,7 +153,7 @@ fn slot_drag_gate_still_commits_one_interactive_layout_through_producer_counts()
     let (target_node, _) = tree
         .all_leaves()
         .into_iter()
-        .find(|(_, window)| *window == WindowId(3))
+        .find(|(_, window)| *window == LogicalWindowId(3))
         .unwrap();
     let target_rect =
         tree.compute_layout(host.target_display().unwrap().visible_frame)[&target_node];

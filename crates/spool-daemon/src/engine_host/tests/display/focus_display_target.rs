@@ -1,6 +1,7 @@
 //! Choosing the target window inside another display and activating it.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 /// `focusDisplay` resolves relative directions from the focus display, and the
 /// focus display takes its answer from the ownership rule (ADR-0035). Both
@@ -372,7 +373,7 @@ fn focus_display_upserts_a_new_frontmost_window_into_an_existing_target_tree() {
     host.spaces.switch_space(SpaceId(8));
     host.facts.retile(
         &mut host.spaces,
-        &[WindowId(2), WindowId(3)],
+        &[LogicalWindowId(2), LogicalWindowId(3)],
         Rect::new(1000.0, 25.0, 1200.0, 850.0),
     );
     host.spaces.ensure_space(SpaceId(7));
@@ -392,7 +393,7 @@ fn focus_display_upserts_a_new_frontmost_window_into_an_existing_target_tree() {
         host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
-            .find_leaf(WindowId(4))
+            .find_leaf(LogicalWindowId(4))
             .is_some()
     );
 }
@@ -444,7 +445,7 @@ fn focus_display_activates_the_frontmost_managed_window_in_the_target_space() {
     host.spaces.switch_space(SpaceId(8));
     host.facts.retile(
         &mut host.spaces,
-        &[WindowId(2), WindowId(3)],
+        &[LogicalWindowId(2), LogicalWindowId(3)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
     system_focused(&world, Some(WindowId(2)));

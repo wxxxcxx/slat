@@ -1,4 +1,6 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// Item #131 Fix C's chain-membership scope: a window that was never a
 /// tiling member (unknown to the chain, e.g. adopted-and-demoted) leaves no
@@ -22,13 +24,13 @@ fn a_removal_of_a_window_outside_the_chain_defers_nothing() {
     host.on_window_fact(WindowFactChange::Appeared(WindowId(3)));
     host.on_tick();
     host.spaces
-        .set_rule_class_override(WindowId(3), WindowClass::Floating);
+        .set_rule_class_override(LogicalWindowId(3), WindowClass::Floating);
     host.on_window_fact(WindowFactChange::Vanished(WindowId(3)));
     host.on_tick();
     assert!(
         !current_view(&host.spaces)
             .window_chain()
-            .contains(WindowId(3)),
+            .contains(LogicalWindowId(3)),
         "precondition: the demoted window holds no chain slot"
     );
     // The demotion pass itself shrank the chain (3 was a chain member when
@@ -81,7 +83,7 @@ fn a_stable_owner_keeps_its_chain_and_geometry_across_passes() {
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
     assert_eq!(
-        host.spaces.window_space(stable),
+        host.spaces.window_space(legacy_surface_to_logical(stable)),
         Some(SpaceId(2)),
         "a stable owner never flips between the two Visible Spaces"
     );
@@ -90,7 +92,7 @@ fn a_stable_owner_keeps_its_chain_and_geometry_across_passes() {
             .tree_for_space(SpaceId(1))
             .map(|tree| tree.all_window_ids())
             .unwrap_or_default(),
-        Vec::<WindowId>::new()
+        Vec::<LogicalWindowId>::new()
     );
     assert_eq!(
         world.borrow().writes,

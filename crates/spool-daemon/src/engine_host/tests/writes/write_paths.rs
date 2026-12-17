@@ -2,6 +2,8 @@
 
 use super::super::*;
 use super::echo_suppression::absorbed_echo_diagnostics;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// Item #131's event-storm defense stays intact: a WindowMoved/WindowResized
 /// reconcile keeps its instant semantics — a drifted window covered by a
@@ -249,7 +251,7 @@ fn scripted_reconcile_writes_only_an_externally_displaced_window_and_absorbs_the
     writer.writes().borrow_mut().clear();
     let tree = current_view(&host.spaces).spine_tree();
     let layouts = tree.compute_layout(host.target_display().unwrap().visible_frame);
-    let target = layouts[&tree.find_leaf(WindowId(2)).unwrap().0];
+    let target = layouts[&tree.find_leaf(LogicalWindowId(2)).unwrap().0];
     let displaced = Rect::new(17.0, 31.0, target.size.width, target.size.height);
     desktop
         .state()
@@ -392,8 +394,8 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
         slot: 0,
         ratio: 0.37,
     });
-    host.spaces.add_floating_window(WindowId(3));
-    host.spaces.focus_floating_window(WindowId(3));
+    host.spaces.add_floating_window(LogicalWindowId(3));
+    host.spaces.focus_floating_window(LogicalWindowId(3));
     scripted_focus(&desktop, Some(WindowId(3)));
     host.note_focus_event(Some(WindowId(3)));
     host.poll_session_window_set();
@@ -405,7 +407,7 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
     let before_profile = before_view.slot_profile().clone();
     let before_order = before_view.floating_layer().order().to_vec();
     let before_recency = before_view.floating_layer().recency().to_vec();
-    let before_focus = before_view.focus_owner(host.focus_event());
+    let before_focus = before_view.focus_owner(host.focus_event().map(legacy_surface_to_logical));
     let reconciles_before = host.completed_reconciles;
     writer.writes().borrow_mut().clear();
 
@@ -431,7 +433,10 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
     let after_view = current_view(&host.spaces);
     assert_eq!(after_view.window_chain().window_ids(), before_chain);
     assert_eq!(after_view.slot_profile(), &before_profile);
-    assert_eq!(after_view.focus_owner(host.focus_event()), before_focus);
+    assert_eq!(
+        after_view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        before_focus
+    );
     assert_eq!(after_view.floating_layer().order(), before_order);
     assert_eq!(after_view.floating_layer().recency(), before_recency);
 

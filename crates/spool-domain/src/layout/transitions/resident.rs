@@ -10,8 +10,8 @@ use super::super::reconcile::{LayoutMemory, report_error};
 use super::super::report::LayoutPassReport;
 use super::FrameTransition;
 use crate::{
-    DiagnosticsReporting, PresentationBegin, Rect, StandInPresenter, WindowId, WindowLimits,
-    WindowWriting, WriteIntent,
+    DiagnosticsReporting, LogicalWindowId, PresentationBegin, Rect, StandInPresenter, WindowLimits,
+    WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
 };
 
 /// The begin leg of a resident proxy's flight (ADR-0044 §1, 2026-12-04
@@ -27,7 +27,7 @@ use crate::{
 /// may have changed aspect/size with the container) run here.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::layout) fn resident_proxy_begin(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     effect: LayoutEffect,
     begin: PresentationBegin,
     title: Option<&str>,
@@ -49,7 +49,10 @@ pub(in crate::layout) fn resident_proxy_begin(
             // reconcile converges the container, exactly like a refused
             // `cover_and_park`.
             if writer
-                .write(window_id, WriteIntent::park(offscreen_rect))
+                .write(
+                    legacy_logical_to_surface(window_id),
+                    WriteIntent::park(offscreen_rect),
+                )
                 .inspect_err(|error| {
                     report_error(
                         diagnostics,
@@ -99,7 +102,7 @@ pub(in crate::layout) fn resident_proxy_begin(
 /// Both landing adapters build the same pair; this is their one body.
 pub(in crate::layout) fn route_input_limits(
     memory: &LayoutMemory,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     live_frame: Option<Rect>,
     resident: bool,
 ) -> WindowLimits {

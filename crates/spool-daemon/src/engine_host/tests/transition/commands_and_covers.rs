@@ -2,6 +2,8 @@
 
 use super::super::*;
 use super::flight_and_landing::seed_two_flights;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use spool_domain::LogicalWindowId;
 
 /// Ticket 06 / ADR-0024: a transition cover is an ordinary stand-in to the
 /// existing Space reconciler. If the Spool-owned window ends up on the wrong
@@ -144,7 +146,7 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
 
     assert!(matches!(
         host.execute(EngineCommand::Insert {
-            window_id: WindowId(3),
+            window_id: LogicalWindowId(3),
             slot: 0,
         }),
         EngineCommandResult::Inserted { outcome: Ok(_) }
@@ -171,10 +173,9 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
     settle_frame_animations(&mut host);
     let landed = writer.writes().borrow().clone();
     for (window_id, target) in &targets {
-        let last = landed
-            .iter()
-            .rev()
-            .find(|write| *window_id == write.window_id && write.kind.is_place());
+        let last = landed.iter().rev().find(|write| {
+            legacy_logical_to_surface(*window_id) == write.window_id && write.kind.is_place()
+        });
         if let Some(last) = last {
             assert_eq!(last.frame, Some(*target));
         }
@@ -184,7 +185,7 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
             .borrow()
             .windows
             .iter()
-            .find(|live| live.id() == *window_id)
+            .find(|live| live.id() == legacy_logical_to_surface(*window_id))
             .unwrap()
             .frame
             .unwrap();
@@ -252,9 +253,8 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
 
     let targets = current_layout_targets(&host);
     assert!(
-        targets
-            .iter()
-            .any(|(window_id, target)| *target != pre_ratio_frames[window_id]),
+        targets.iter().any(|(window_id, target)| *target
+            != pre_ratio_frames[&legacy_logical_to_surface(*window_id)]),
         "the ratio change moved at least one window"
     );
 
@@ -277,10 +277,9 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
     settle_frame_animations(&mut host);
     let landed = writer.writes().borrow().clone();
     for (window_id, target) in &targets {
-        let last = landed
-            .iter()
-            .rev()
-            .find(|write| *window_id == write.window_id && write.kind.is_place());
+        let last = landed.iter().rev().find(|write| {
+            legacy_logical_to_surface(*window_id) == write.window_id && write.kind.is_place()
+        });
         if let Some(last) = last {
             assert_eq!(last.frame, Some(*target));
         }
@@ -290,11 +289,11 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
             .borrow()
             .windows
             .iter()
-            .find(|live| live.id() == *window_id)
+            .find(|live| live.id() == legacy_logical_to_surface(*window_id))
             .unwrap()
             .frame
             .unwrap();
-        if *target != pre_ratio_frames[window_id] {
+        if *target != pre_ratio_frames[&legacy_logical_to_surface(*window_id)] {
             assert_eq!(live, *target, "the written window sits at its target");
         }
     }
@@ -364,7 +363,8 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     let changed: BTreeSet<_> = targets
         .iter()
         .filter_map(|(window_id, target)| {
-            (pre_reset_frames[window_id] != *target).then_some(*window_id)
+            (pre_reset_frames[&legacy_logical_to_surface(*window_id)] != *target)
+                .then_some(*window_id)
         })
         .collect();
     assert!(!changed.is_empty(), "the reset changed at least one window");
@@ -382,7 +382,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     let direct: BTreeSet<_> = writes
         .iter()
         .filter(|write| write.kind.is_place())
-        .map(|write| write.window_id)
+        .map(|write| legacy_surface_to_logical(write.window_id))
         .collect();
     assert!(
         direct.is_superset(&changed),
@@ -393,7 +393,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
             .borrow()
             .windows
             .iter()
-            .find(|live| live.id() == *window_id)
+            .find(|live| live.id() == legacy_logical_to_surface(*window_id))
             .unwrap()
             .frame
             .unwrap();
@@ -428,7 +428,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
     // Insert: instant places, no covers.
     assert!(matches!(
         host.execute(EngineCommand::Insert {
-            window_id: WindowId(3),
+            window_id: LogicalWindowId(3),
             slot: 0,
         }),
         EngineCommandResult::Inserted { outcome: Ok(_) }
@@ -638,7 +638,7 @@ fn a_space_transition_does_not_make_an_untouched_rule_look_user_overridden() {
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Deferred)
     );
@@ -656,7 +656,7 @@ fn a_space_transition_does_not_make_an_untouched_rule_look_user_overridden() {
     assert_ne!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::UserOverridden),
         "the leaving Space in a transition is not a user move"

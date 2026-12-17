@@ -1,5 +1,6 @@
 use super::super::EngineStandIns;
 use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
+use crate::identity_bridge::legacy_surface_to_logical;
 use crate::snapshot_worker::SnapshotWorkerEvent;
 use spool_domain::{
     Rect, Size, SnapshotTarget, StandInContent, StandInControl, StandInControlState,
@@ -22,11 +23,11 @@ fn a_presented_standin_reports_its_platform_window_and_captured_presentation() {
         best_capture_size: Size::new(800.0, 400.0),
     };
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(0.0, 0.0, 400.0, 200.0),
         StandInContent::Snapshot(Some(screenshot(4))),
     );
-    managed.register_snapshot(window_id, target);
+    managed.register_snapshot(legacy_surface_to_logical(window_id), target);
 
     assert_eq!(
         managed.presented_standins(),
@@ -40,7 +41,7 @@ fn a_presented_standin_reports_its_platform_window_and_captured_presentation() {
     );
     assert_eq!(managed.standin_snapshot_target(window_id), Some(target));
 
-    managed.dismiss(window_id);
+    managed.dismiss(legacy_surface_to_logical(window_id));
 
     assert!(managed.presented_standins().is_empty());
     assert_eq!(managed.standin_content(window_id), None);
@@ -59,7 +60,7 @@ fn control_visibility_and_presentation_reach_the_platform_presenter() {
     );
     let window_id = WindowId(71);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(0.0, 0.0, 400.0, 200.0),
         StandInContent::Snapshot(None),
     );
@@ -79,9 +80,9 @@ fn control_visibility_and_presentation_reach_the_platform_presenter() {
         pressed: Some(StandInControl::Close),
         focused: true,
     };
-    managed.set_controls_visible(window_id, true);
-    managed.present_controls(window_id, presentation.clone());
-    managed.set_controls_visible(window_id, false);
+    managed.set_controls_visible(legacy_surface_to_logical(window_id), true);
+    managed.present_controls(legacy_surface_to_logical(window_id), presentation.clone());
+    managed.set_controls_visible(legacy_surface_to_logical(window_id), false);
 
     assert_eq!(
         visibility.borrow().as_slice(),
@@ -111,12 +112,12 @@ fn permission_denial_degrades_in_place_and_a_later_frame_restores_snapshot_conte
     );
     let window_id = WindowId(62);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(5.0, 6.0, 400.0, 200.0),
         StandInContent::Snapshot(None),
     );
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -169,12 +170,12 @@ fn a_denied_refresh_keeps_the_existing_standin_and_reports_no_new_frame() {
     );
     let window_id = WindowId(64);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(5.0, 6.0, 400.0, 200.0),
         StandInContent::Snapshot(None),
     );
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -237,13 +238,17 @@ fn dismiss_hides_and_keeps_the_last_screenshot_for_the_next_present() {
     let window_id = WindowId(80);
     let rect = Rect::new(0.0, 0.0, 400.0, 200.0);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         rect,
         StandInContent::Snapshot(Some(screenshot(4))),
     );
 
-    managed.dismiss(window_id);
-    managed.present(window_id, rect, StandInContent::Snapshot(None));
+    managed.dismiss(legacy_surface_to_logical(window_id));
+    managed.present(
+        legacy_surface_to_logical(window_id),
+        rect,
+        StandInContent::Snapshot(None),
+    );
 
     assert_eq!(
         presented
@@ -278,7 +283,7 @@ fn a_space_rebuild_retires_the_proxy_instead_of_hiding_it() {
     );
     let window_id = WindowId(81);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(0.0, 0.0, 400.0, 200.0),
         StandInContent::Snapshot(Some(screenshot(5))),
     );
@@ -286,7 +291,7 @@ fn a_space_rebuild_retires_the_proxy_instead_of_hiding_it() {
     // picture is what the new Space's cover re-presents.
     let kept = managed.standin_content(window_id);
 
-    managed.retire(window_id);
+    managed.retire(legacy_surface_to_logical(window_id));
 
     assert_eq!(
         kept,
@@ -323,13 +328,17 @@ fn a_window_that_leaves_management_retires_and_forgets_its_picture() {
     let window_id = WindowId(82);
     let rect = Rect::new(0.0, 0.0, 400.0, 200.0);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         rect,
         StandInContent::Snapshot(Some(screenshot(6))),
     );
 
     managed.retain_presented(&std::collections::BTreeSet::new());
-    managed.present(window_id, rect, StandInContent::Snapshot(None));
+    managed.present(
+        legacy_surface_to_logical(window_id),
+        rect,
+        StandInContent::Snapshot(None),
+    );
 
     assert_eq!(retired.borrow().as_slice(), &[window_id]);
     assert_eq!(

@@ -1,5 +1,5 @@
 use super::FrameTransition;
-use crate::{Rect, WindowId};
+use crate::{LogicalWindowId, Rect};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +29,7 @@ pub enum LayoutWindowStatus {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutWindowReport {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     pub transition: FrameTransition,
     pub status: LayoutWindowStatus,
 }
@@ -46,7 +46,7 @@ pub struct LayoutWindowReport {
 /// (`lands_real_window == false`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandInCoverFlight {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     /// The cover's live frame — the transition's visible origin.
     pub from: Rect,
     /// Where the cover ends; the real window lands there too when
@@ -68,14 +68,14 @@ pub struct LayoutPassReport {
     pub skipped: usize,
     pub errors: usize,
     /// Windows whose write request was attempted, including refusals.
-    pub written_windows: Vec<WindowId>,
+    pub written_windows: Vec<LogicalWindowId>,
     /// Windows whose write request returned success. This does not read the
     /// frame back; rejected requests must never seed layout echo suppression.
-    pub accepted_windows: Vec<WindowId>,
+    pub accepted_windows: Vec<LogicalWindowId>,
     /// Real windows whose frame write succeeded while a stand-in still covered
     /// them. The caller dismisses these covers on the next layout pass, after
     /// the real window has had one frame to accept the new geometry.
-    pub standin_dismissals: Vec<WindowId>,
+    pub standin_dismissals: Vec<LogicalWindowId>,
     /// Covered targets whose visible motion belongs to the cover, not to the
     /// real window behind it (Item #167). The real window is written on the
     /// cover's timeline endpoint, when the cover already occupies `to`.
@@ -86,12 +86,12 @@ pub struct LayoutPassReport {
     /// goes through the same snapshot pipeline, whose readiness gate decides
     /// when the facts can be read again. Presence here is not a user-visible
     /// failure; it is a deferred write.
-    pub unreadable_windows: Vec<WindowId>,
+    pub unreadable_windows: Vec<LogicalWindowId>,
     /// Windows this pass deliberately left alone because the application
     /// answered the same target with the same different frame for
     /// [`CLAMPED_RETRY_LIMIT`] consecutive passes. Unlike a read failure,
     /// their facts were read and the engine chose not to keep rewriting a
     /// write the application rejects. Not a user-visible failure either: the
     /// next target change, new geometry fact, or Manual Reconcile retries.
-    pub clamped_windows: Vec<WindowId>,
+    pub clamped_windows: Vec<LogicalWindowId>,
 }

@@ -1,7 +1,7 @@
 use super::types::{MaximizeExit, MaximizeLayer, MaximizeState};
 use crate::{
-    ContainerId, ContainerTree, FloatingLayer, FocusOwner, LayoutConfig, LayoutMemory, Rect,
-    SlotProfile, WindowChain, WindowChainEntry, WindowId, spine_tree,
+    ContainerId, ContainerTree, FloatingLayer, FocusOwner, LayoutConfig, LayoutMemory,
+    LogicalWindowId, Rect, SlotProfile, WindowChain, WindowChainEntry, spine_tree,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,9 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct KnownSpaceState {
     pub(in crate::known_spaces) window_chain: WindowChain,
     pub(in crate::known_spaces) slot_profile: SlotProfile,
-    pub(in crate::known_spaces) departure_slots: BTreeMap<WindowId, usize>,
+    pub(in crate::known_spaces) departure_slots: BTreeMap<LogicalWindowId, usize>,
     pub(in crate::known_spaces) floating_layer: FloatingLayer,
-    pub(in crate::known_spaces) user_floating: BTreeSet<WindowId>,
+    pub(in crate::known_spaces) user_floating: BTreeSet<LogicalWindowId>,
     pub(in crate::known_spaces) layout_memory: LayoutMemory,
     pub(in crate::known_spaces) maximize: Option<MaximizeState>,
     /// Monocle, the Space-level display mode a Maximize press toggles
@@ -50,7 +50,7 @@ impl KnownSpaceState {
     /// live read and fail closed instead.
     pub(in crate::known_spaces) fn focus_owner_for(
         &self,
-        focus_event: Option<WindowId>,
+        focus_event: Option<LogicalWindowId>,
     ) -> FocusOwner {
         match focus_event {
             Some(window_id) if self.window_chain.contains(window_id) => {
@@ -71,7 +71,7 @@ impl KnownSpaceState {
     /// entry-point fallback continuous consumers draw with.
     pub(in crate::known_spaces) fn focus_in_space(
         &self,
-        focus_event: Option<WindowId>,
+        focus_event: Option<LogicalWindowId>,
     ) -> FocusOwner {
         match focus_event {
             Some(window_id) if self.window_chain.contains(window_id) => {
@@ -104,7 +104,7 @@ impl KnownSpaceState {
 
     pub(in crate::known_spaces) fn insert_tiling_window(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         first_seen_seq: u64,
         focus: FocusOwner,
     ) {
@@ -113,7 +113,7 @@ impl KnownSpaceState {
 
     pub(in crate::known_spaces) fn insert_tiling_window_with_restore(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         first_seen_seq: u64,
         focus: FocusOwner,
     ) -> Option<usize> {
@@ -132,14 +132,14 @@ impl KnownSpaceState {
         restored_slot
     }
 
-    pub(in crate::known_spaces) fn remove_tiling_window(&mut self, window_id: WindowId) {
+    pub(in crate::known_spaces) fn remove_tiling_window(&mut self, window_id: LogicalWindowId) {
         let departure_slot = self.window_chain.position(window_id);
         self.remove_tiling_window_at(window_id, departure_slot);
     }
 
     pub(in crate::known_spaces) fn remove_tiling_window_at(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         departure_slot: Option<usize>,
     ) {
         let Some(index) = self.window_chain.remove(window_id) else {
@@ -151,12 +151,12 @@ impl KnownSpaceState {
     }
 
     /// Drops a window from all per-Space facts. Slot Profile ratios stay put.
-    pub(in crate::known_spaces) fn forget_window(&mut self, window_id: WindowId) {
+    pub(in crate::known_spaces) fn forget_window(&mut self, window_id: LogicalWindowId) {
         let departure_slot = self.window_chain.position(window_id);
         self.forget_window_at(window_id, departure_slot);
     }
 
-    pub(in crate::known_spaces) fn forget_windows(&mut self, window_ids: &[WindowId]) {
+    pub(in crate::known_spaces) fn forget_windows(&mut self, window_ids: &[LogicalWindowId]) {
         let departure_slots = window_ids
             .iter()
             .filter_map(|window_id| {
@@ -172,7 +172,7 @@ impl KnownSpaceState {
 
     pub(in crate::known_spaces) fn forget_window_at(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         departure_slot: Option<usize>,
     ) {
         self.remove_tiling_window_at(window_id, departure_slot);
@@ -188,7 +188,7 @@ impl KnownSpaceState {
         }
     }
 
-    pub(in crate::known_spaces) fn window_ids(&self) -> Vec<WindowId> {
+    pub(in crate::known_spaces) fn window_ids(&self) -> Vec<LogicalWindowId> {
         let mut ids = self.window_chain.window_ids();
         ids.extend(self.floating_layer.order().iter().copied());
         ids.sort_unstable();
@@ -196,15 +196,15 @@ impl KnownSpaceState {
         ids
     }
 
-    pub(in crate::known_spaces) fn contains_window(&self, window_id: WindowId) -> bool {
+    pub(in crate::known_spaces) fn contains_window(&self, window_id: LogicalWindowId) -> bool {
         self.window_chain.contains(window_id) || self.floating_layer.contains(window_id)
     }
 
     pub(in crate::known_spaces) fn start_maximize(
         &mut self,
-        target: WindowId,
+        target: LogicalWindowId,
         target_return_frame: Rect,
-        parked_return_frames: BTreeMap<WindowId, Rect>,
+        parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
     ) -> Option<MaximizeState> {
         if self.maximize.is_some() {
             return None;
@@ -227,10 +227,10 @@ impl KnownSpaceState {
     /// parked set they hand in.
     fn maximize_state(
         &self,
-        target: WindowId,
+        target: LogicalWindowId,
         target_return_frame: Rect,
         layer: MaximizeLayer,
-        parked_return_frames: BTreeMap<WindowId, Rect>,
+        parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
     ) -> MaximizeState {
         let target_was_parked = self.layout_memory.parks_real_window(target);
         let target_was_proxy = self.layout_memory.has_standin_proxy(target);
@@ -285,9 +285,9 @@ impl KnownSpaceState {
     /// Floating Layer return on exit and a Window Chain target keeps Tiling.
     pub(in crate::known_spaces) fn retarget_maximize(
         &mut self,
-        target: WindowId,
+        target: LogicalWindowId,
         target_return_frame: Rect,
-        departed_return_frame: Option<(WindowId, Rect)>,
+        departed_return_frame: Option<(LogicalWindowId, Rect)>,
     ) -> Option<MaximizeState> {
         let previous = self.maximize.as_ref()?;
         if previous.target == target {
@@ -345,7 +345,7 @@ impl KnownSpaceState {
         &self,
         container_id: ContainerId,
         config: &LayoutConfig,
-    ) -> Option<Vec<WindowId>> {
+    ) -> Option<Vec<LogicalWindowId>> {
         match container_id {
             ContainerId::Tiling(node_id) => {
                 self.spine_tree(config).find_node(node_id).map(|node| {

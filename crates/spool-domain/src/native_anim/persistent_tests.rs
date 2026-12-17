@@ -6,7 +6,7 @@
 use super::tests::{begin, rect};
 use super::*;
 use crate::layout_presentation::{CompletionDisposition, PresentationDecision};
-use crate::{Rect, WindowId};
+use crate::{LogicalWindowId, Rect};
 
 //
 // The decision-level four-branch routing for a resident Snapshot Proxy:
@@ -70,7 +70,7 @@ fn resident_proxy_unaccommodated_routes_a_stand_in_flight_to_the_proxy_rect() {
         ..crate::WindowLimits::unconstrained()
     };
     let decision = native.decide_for_pass(
-        WindowId(20),
+        LogicalWindowId(20),
         proxy_effect(new_proxy, offscreen),
         Some(old_proxy),
         &command_pass_with(screen),
@@ -83,7 +83,7 @@ fn resident_proxy_unaccommodated_routes_a_stand_in_flight_to_the_proxy_rect() {
     };
     assert_eq!(from, old_proxy, "the flight starts from the proxy's rect");
     assert!(!running, "a fresh episode, not a retarget");
-    native.began(&[begin(WindowId(20), old_proxy, new_proxy)]);
+    native.began(&[begin(LogicalWindowId(20), old_proxy, new_proxy)]);
     let pending = native.pending_stand_in_flights();
     assert_eq!(pending.len(), 1, "one AppKit flight");
     assert_eq!(
@@ -105,7 +105,7 @@ fn resident_proxy_accommodated_routes_a_landing_flight() {
     let mut native = NativeAnim::default();
     let limits = crate::WindowLimits::unconstrained();
     let decision = native.decide_for_pass(
-        WindowId(21),
+        LogicalWindowId(21),
         proxy_effect(new_proxy, offscreen),
         Some(old_proxy),
         &command_pass_with(screen),
@@ -117,16 +117,16 @@ fn resident_proxy_accommodated_routes_a_landing_flight() {
         panic!("the accommodated resident proxy flies: {decision:?}");
     };
     assert_eq!(from, old_proxy);
-    native.began(&[begin(WindowId(21), old_proxy, new_proxy)]);
+    native.began(&[begin(LogicalWindowId(21), old_proxy, new_proxy)]);
     let _ = native.pending_stand_in_flights();
     // The completed flight lands the real window (endpoint identity
     // switch), the same two-phase landing the park path runs.
     assert_eq!(
-        native.notify_animation_completed(WindowId(21)),
+        native.notify_animation_completed(LogicalWindowId(21)),
         CompletionDisposition::Land
     );
     let tick = native.advance().expect("one landing per boundary");
-    assert_eq!(tick.window_id, WindowId(21));
+    assert_eq!(tick.window_id, LogicalWindowId(21));
     assert_eq!(tick.rect, new_proxy);
 }
 
@@ -138,7 +138,7 @@ fn a_proxy_effect_without_the_resident_fact_still_writes_instantly() {
     let screen = rect(0.0, 0.0, 1000.0, 800.0);
     let mut native = NativeAnim::default();
     let decision = native.decide_for_pass(
-        WindowId(22),
+        LogicalWindowId(22),
         proxy_effect(
             rect(250.0, 0.0, 100.0, 100.0),
             rect(5000.0, 5000.0, 100.0, 100.0),
@@ -164,7 +164,7 @@ fn resident_proxy_with_a_fitting_real_target_routes_the_landing_flight() {
     let container = rect(400.0, 0.0, 300.0, 300.0);
     let mut native = NativeAnim::default();
     let decision = native.decide_for_pass(
-        WindowId(23),
+        LogicalWindowId(23),
         crate::LayoutEffect::PlaceRealWindow(container),
         Some(old_proxy),
         &command_pass_with(screen),
@@ -176,10 +176,10 @@ fn resident_proxy_with_a_fitting_real_target_routes_the_landing_flight() {
         panic!("the recovered container lands the real window: {decision:?}");
     };
     assert_eq!(from, old_proxy);
-    native.began(&[begin(WindowId(23), old_proxy, container)]);
+    native.began(&[begin(LogicalWindowId(23), old_proxy, container)]);
     let _ = native.pending_stand_in_flights();
     assert_eq!(
-        native.notify_animation_completed(WindowId(23)),
+        native.notify_animation_completed(LogicalWindowId(23)),
         CompletionDisposition::Land
     );
     assert_eq!(native.advance().expect("landing").rect, container);
@@ -193,7 +193,7 @@ fn resident_proxy_parked_effect_writes_instantly() {
     let screen = rect(0.0, 0.0, 1000.0, 800.0);
     let mut native = NativeAnim::default();
     let decision = native.decide_for_pass(
-        WindowId(24),
+        LogicalWindowId(24),
         crate::LayoutEffect::ParkedRealWindow {
             offscreen_rect: rect(5000.0, 5000.0, 100.0, 100.0),
         },
@@ -216,7 +216,7 @@ fn resident_proxy_swap_pass_begins_a_cover_flight() {
     let screen = rect(0.0, 0.0, 1000.0, 800.0);
     let mut native = NativeAnim::default();
     let decision = native.decide_for_pass(
-        WindowId(25),
+        LogicalWindowId(25),
         unaccommodated_proxy_effect(),
         Some(rect(0.0, 0.0, 100.0, 100.0)),
         &command_pass_with(screen),
@@ -243,7 +243,7 @@ fn resident_proxy_background_pass_writes_instantly() {
         offscreen_corner: crate::OffscreenCorner::BottomRight,
     };
     let decision = native.decide_for_pass(
-        WindowId(25),
+        LogicalWindowId(25),
         unaccommodated_proxy_effect(),
         Some(rect(0.0, 0.0, 100.0, 100.0)),
         &pass,
@@ -266,7 +266,7 @@ fn resident_flight_retargets_from_background() {
     let second_proxy = rect(400.0, 0.0, 100.0, 100.0);
     let mut native = NativeAnim::default();
     let decision = native.decide_for_pass(
-        WindowId(27),
+        LogicalWindowId(27),
         proxy_effect(first_proxy, rect(5000.0, 5000.0, 100.0, 100.0)),
         Some(old_proxy),
         &command_pass_with(screen),
@@ -277,7 +277,7 @@ fn resident_flight_retargets_from_background() {
     let PresentationDecision::Begin { from, .. } = decision else {
         panic!("the resident start flies first: {decision:?}");
     };
-    native.began(&[begin(WindowId(27), from, first_proxy)]);
+    native.began(&[begin(LogicalWindowId(27), from, first_proxy)]);
 
     let background = crate::PassFacts {
         origin: crate::PassOrigin::Background,
@@ -285,7 +285,7 @@ fn resident_flight_retargets_from_background() {
         offscreen_corner: crate::OffscreenCorner::BottomRight,
     };
     let decision = native.decide_for_pass(
-        WindowId(27),
+        LogicalWindowId(27),
         proxy_effect(second_proxy, rect(5000.0, 5000.0, 100.0, 100.0)),
         Some(first_proxy),
         &background,
@@ -324,7 +324,7 @@ fn resident_cover_flight_interruption_has_no_real_window_landing() {
     };
     let mut native = NativeAnim::default();
     let decision = native.decide_for_pass(
-        WindowId(26),
+        LogicalWindowId(26),
         proxy_effect(new_proxy, offscreen),
         Some(old_proxy),
         &command_pass_with(screen),
@@ -335,11 +335,11 @@ fn resident_cover_flight_interruption_has_no_real_window_landing() {
     let PresentationDecision::Begin { from, .. } = decision else {
         panic!("the unaccommodated resident proxy flies: {decision:?}");
     };
-    native.began(&[begin(WindowId(26), from, new_proxy)]);
+    native.began(&[begin(LogicalWindowId(26), from, new_proxy)]);
     let _ = native.pending_stand_in_flights();
 
     let interruption = native
-        .interrupt(WindowId(26))
+        .interrupt(LogicalWindowId(26))
         .expect("a flight to interrupt");
     assert_eq!(
         interruption.target, new_proxy,
@@ -371,7 +371,7 @@ fn resident_cover_flight_retires_on_completion() {
     };
     let mut native = NativeAnim::default();
     native.decide_for_pass(
-        WindowId(27),
+        LogicalWindowId(27),
         proxy_effect(new_proxy, offscreen),
         Some(old_proxy),
         &command_pass_with(screen),
@@ -379,16 +379,16 @@ fn resident_cover_flight_retires_on_completion() {
         true,
         true,
     );
-    native.began(&[begin(WindowId(27), old_proxy, new_proxy)]);
+    native.began(&[begin(LogicalWindowId(27), old_proxy, new_proxy)]);
     let _ = native.pending_stand_in_flights();
 
     assert_eq!(
-        native.notify_animation_completed(WindowId(27)),
+        native.notify_animation_completed(LogicalWindowId(27)),
         CompletionDisposition::Hold,
         "a cover flight does not queue a landing"
     );
     assert!(
-        native.flight(WindowId(27)).is_none(),
+        native.flight(LogicalWindowId(27)).is_none(),
         "the completed cover flight retires"
     );
     assert!(native.is_idle());
@@ -405,7 +405,7 @@ fn resident_landing_flight_interruption_keeps_its_real_window_landing() {
     let container = rect(400.0, 0.0, 300.0, 300.0);
     let mut native = NativeAnim::default();
     let decision = native.decide_for_pass(
-        WindowId(28),
+        LogicalWindowId(28),
         crate::LayoutEffect::PlaceRealWindow(container),
         Some(old_proxy),
         &command_pass_with(screen),
@@ -416,11 +416,11 @@ fn resident_landing_flight_interruption_keeps_its_real_window_landing() {
     let PresentationDecision::Begin { from, .. } = decision else {
         panic!("the recovered container lands the real window: {decision:?}");
     };
-    native.began(&[begin(WindowId(28), from, container)]);
+    native.began(&[begin(LogicalWindowId(28), from, container)]);
     let _ = native.pending_stand_in_flights();
 
     let interruption = native
-        .interrupt(WindowId(28))
+        .interrupt(LogicalWindowId(28))
         .expect("a flight to interrupt");
     assert_eq!(
         interruption.landing,

@@ -1,6 +1,7 @@
 //! Recording stand-ins for the engine's stand-in frame timelines (Item #155).
 
 use super::super::super::*;
+use crate::identity_bridge::legacy_logical_to_surface;
 
 /// Recording stand-ins with the stand-in timeline recordings.
 ///
@@ -72,7 +73,7 @@ impl StandInPresenter for FlightRecordingStandIns {
 
     fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, target: DomainRect) {
         self.flights.borrow_mut().push((
-            stand_in,
+            legacy_logical_to_surface(stand_in),
             target,
             u64::from(pinned_transition_mechanism_config().layout_transition_duration_ms),
         ));
@@ -80,12 +81,16 @@ impl StandInPresenter for FlightRecordingStandIns {
     }
 
     fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: DomainRect) -> bool {
-        self.frames.borrow_mut().push((stand_in, rect));
+        self.frames
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), rect));
         self.inner.set_stand_in_frame(stand_in, rect)
     }
 
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
-        self.cancels.borrow_mut().push(stand_in);
+        self.cancels
+            .borrow_mut()
+            .push(legacy_logical_to_surface(stand_in));
         self.inner.end_stand_in_frame_timeline(stand_in);
     }
 }

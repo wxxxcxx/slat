@@ -1,6 +1,6 @@
 use super::super::containment::{ORIGIN_TOLERANCE, WindowTileState, rectangles_within_tolerance};
 use super::super::effect::LayoutEffect;
-use crate::{Rect, SnapshotTarget, WindowId, WindowLimits};
+use crate::{LogicalWindowId, Rect, SnapshotTarget, WindowLimits};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
@@ -66,20 +66,20 @@ pub(in crate::layout) enum MismatchProgress {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayoutMemory {
-    pub(in crate::layout) last_applied: HashMap<WindowId, LayoutEffect>,
-    window_facts: HashMap<WindowId, LayoutWindowFacts>,
-    mismatches: HashMap<WindowId, LayoutMismatch>,
+    pub(in crate::layout) last_applied: HashMap<LogicalWindowId, LayoutEffect>,
+    window_facts: HashMap<LogicalWindowId, LayoutWindowFacts>,
+    mismatches: HashMap<LogicalWindowId, LayoutMismatch>,
     /// Windows whose last applied effect the WindowServer has confirmed, with
     /// the effect it confirmed: a confirmation covers only the write it
     /// followed, so it is keyed by effect and reset by every write.
-    compositor_confirmed: HashMap<WindowId, LayoutEffect>,
+    compositor_confirmed: HashMap<LogicalWindowId, LayoutEffect>,
     /// Deadlines until which the Frame Animation owns a window (ADR-0046
     /// §3, replacing ADR-0044's "tween exemption"): while the engine is
     /// interpolating a window's frame, no other pass may rewrite it and the
     /// compositor cross-check waits, because every intermediate frame would
     /// read as a mismatch. The daemon clears the entry when the timeline
     /// ends; the deadline is the backstop for a timeline that was orphaned.
-    animation_guards: BTreeMap<WindowId, Instant>,
+    animation_guards: BTreeMap<LogicalWindowId, Instant>,
 }
 
 impl LayoutMemory {
@@ -91,7 +91,7 @@ impl LayoutMemory {
         self.animation_guards.clear();
     }
 
-    pub fn forget(&mut self, window_id: WindowId) {
+    pub fn forget(&mut self, window_id: LogicalWindowId) {
         self.last_applied.remove(&window_id);
         self.window_facts.remove(&window_id);
         self.mismatches.remove(&window_id);
@@ -102,14 +102,14 @@ impl LayoutMemory {
     /// Windows whose last applied effect parked the real window offscreen.
     /// Rescue uses this projection instead of introducing a second parked-state
     /// record.
-    pub fn parked_window_ids(&self) -> Vec<WindowId> {
+    pub fn parked_window_ids(&self) -> Vec<LogicalWindowId> {
         self.last_applied
             .iter()
             .filter_map(|(window_id, effect)| effect.parks_real_window().then_some(*window_id))
             .collect()
     }
 
-    pub fn parks_real_window(&self, window_id: WindowId) -> bool {
+    pub fn parks_real_window(&self, window_id: LogicalWindowId) -> bool {
         self.last_applied
             .get(&window_id)
             .is_some_and(|effect| effect.parks_real_window())
@@ -117,7 +117,7 @@ impl LayoutMemory {
 
     /// The remembered offscreen frame for a window parked by Maximize or an
     /// oversized proxy. Returns `None` for a window whose real frame is visible.
-    pub fn parked_frame(&self, window_id: WindowId) -> Option<Rect> {
+    pub fn parked_frame(&self, window_id: LogicalWindowId) -> Option<Rect> {
         match self.last_applied.get(&window_id)? {
             LayoutEffect::ParkedRealWindow { offscreen_rect } => Some(*offscreen_rect),
             LayoutEffect::SnapshotProxy { offscreen_rect, .. } => Some(*offscreen_rect),
@@ -128,7 +128,7 @@ impl LayoutMemory {
     /// Every window this engine parked, with the offscreen frame it parked at.
     /// The hot-plug rescue reads this projection instead of a second parked
     /// record (Spec §5.2 step 1).
-    pub fn parked_frames(&self) -> Vec<(WindowId, Rect)> {
+    pub fn parked_frames(&self) -> Vec<(LogicalWindowId, Rect)> {
         let mut frames = self
             .last_applied
             .iter()
@@ -150,7 +150,7 @@ impl LayoutMemory {
     /// Snapshot Proxy, the target it projects. Returns `false` when the window
     /// is not parked, so a caller cannot turn a visible window into a parked
     /// one through this seam.
-    pub fn reanchor_parked_window(&mut self, window_id: WindowId, frame: Rect) -> bool {
+    pub fn reanchor_parked_window(&mut self, window_id: LogicalWindowId, frame: Rect) -> bool {
         let Some(effect) = self.last_applied.get_mut(&window_id) else {
             return false;
         };
@@ -167,7 +167,7 @@ impl LayoutMemory {
         }
     }
 
-    pub fn interaction_rect(&self, window_id: WindowId) -> Option<Rect> {
+    pub fn interaction_rect(&self, window_id: LogicalWindowId) -> Option<Rect> {
         match self.last_applied.get(&window_id)? {
             LayoutEffect::PlaceRealWindow(frame) => Some(*frame),
             LayoutEffect::SnapshotProxy { proxy_rect, .. } => Some(*proxy_rect),
@@ -176,7 +176,7 @@ impl LayoutMemory {
     }
 
     /// Whether the window currently has a stand-in covering it.
-    pub fn has_standin_proxy(&self, window_id: WindowId) -> bool {
+    pub fn has_standin_proxy(&self, window_id: LogicalWindowId) -> bool {
         matches!(
             self.last_applied.get(&window_id),
             Some(LayoutEffect::SnapshotProxy { .. })
@@ -189,13 +189,13 @@ impl LayoutMemory {
     /// pass, so a stand-in rebuilt outside that pass must read its target here
     /// instead of reusing whatever was registered when the stand-in was
     /// dismissed. `None` means the remembered state is not a proxy any more.
-    pub fn projected_snapshot_target(&self, window_id: WindowId) -> Option<SnapshotTarget> {
+    pub fn projected_snapshot_target(&self, window_id: LogicalWindowId) -> Option<SnapshotTarget> {
         self.last_applied.get(&window_id)?.snapshot_target()
     }
 
     /// The last projected window state, used by Maximize to restore a
     /// floating target's original Normal or proxy presentation on exit.
-    pub fn state_for_window(&self, window_id: WindowId) -> Option<WindowTileState> {
+    pub fn state_for_window(&self, window_id: LogicalWindowId) -> Option<WindowTileState> {
         match self.last_applied.get(&window_id)? {
             LayoutEffect::PlaceRealWindow(frame) => Some(WindowTileState::Normal { frame: *frame }),
             effect @ LayoutEffect::SnapshotProxy { .. } => Some(effect.to_state()),
@@ -216,7 +216,7 @@ impl LayoutMemory {
     /// the existing bounded retry.
     pub(in crate::layout) fn compositor_check_due(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         effect: LayoutEffect,
         now: Instant,
     ) -> bool {
@@ -232,36 +232,36 @@ impl LayoutMemory {
     /// timeline ends; the deadline only bounds an orphaned timeline. A fresh
     /// write supersedes the previous guard: [`Self::record_applied`] clears
     /// it first.
-    pub fn arm_animation_guard(&mut self, window_id: WindowId, until: Instant) {
+    pub fn arm_animation_guard(&mut self, window_id: LogicalWindowId, until: Instant) {
         self.animation_guards.insert(window_id, until);
     }
 
     /// Whether the Frame Animation owns `window_id` at `now`: the settled
     /// pass leaves the window alone instead of judging its in-flight frame.
-    pub fn animation_guard_active(&self, window_id: WindowId, now: Instant) -> bool {
+    pub fn animation_guard_active(&self, window_id: LogicalWindowId, now: Instant) -> bool {
         self.animation_guards
             .get(&window_id)
             .is_some_and(|until| now < *until)
     }
 
     /// The deadline of `window_id`'s animation guard, when one is armed.
-    pub fn animation_guard_until(&self, window_id: WindowId) -> Option<Instant> {
+    pub fn animation_guard_until(&self, window_id: LogicalWindowId) -> Option<Instant> {
         self.animation_guards.get(&window_id).copied()
     }
 
     /// Release the window back to the layout passes once its timeline ended.
-    pub fn clear_animation_guard(&mut self, window_id: WindowId) {
+    pub fn clear_animation_guard(&mut self, window_id: LogicalWindowId) {
         self.animation_guards.remove(&window_id);
     }
 
     /// Take every animation guard whose deadline has passed (`until <= now`),
-    /// in `WindowId` order. This is the backstop for a timeline that ended
+    /// in `LogicalWindowId` order. This is the backstop for a timeline that ended
     /// without clearing its guard: the Tween Settle Check then judges the
     /// settled frame on the next pass. The caller marks that pass dirty and
     /// nothing else happens while the list is empty, so an idle engine pays
     /// one `BTreeMap` scan per tick.
-    pub fn expired_animation_guards(&mut self, now: Instant) -> Vec<WindowId> {
-        let expired: Vec<WindowId> = self
+    pub fn expired_animation_guards(&mut self, now: Instant) -> Vec<LogicalWindowId> {
+        let expired: Vec<LogicalWindowId> = self
             .animation_guards
             .iter()
             .filter(|(_, until)| **until <= now)
@@ -275,7 +275,7 @@ impl LayoutMemory {
 
     /// The effect last applied to (or found presented by) `window_id`: the
     /// target a settle check judges the compositor frame against.
-    pub fn applied_effect(&self, window_id: WindowId) -> Option<LayoutEffect> {
+    pub fn applied_effect(&self, window_id: LogicalWindowId) -> Option<LayoutEffect> {
         self.last_applied.get(&window_id).copied()
     }
 
@@ -283,7 +283,7 @@ impl LayoutMemory {
     /// settled pass stops cross-checking this window until it writes again.
     pub(in crate::layout) fn confirm_compositor(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         effect: LayoutEffect,
     ) {
         self.compositor_confirmed.insert(window_id, effect);
@@ -294,13 +294,17 @@ impl LayoutMemory {
     /// confirmation this pass may just have read stays valid.
     pub(in crate::layout) fn reaffirm_applied(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         effect: LayoutEffect,
     ) {
         self.last_applied.insert(window_id, effect);
     }
 
-    pub(in crate::layout) fn record_applied(&mut self, window_id: WindowId, effect: LayoutEffect) {
+    pub(in crate::layout) fn record_applied(
+        &mut self,
+        window_id: LogicalWindowId,
+        effect: LayoutEffect,
+    ) {
         self.last_applied.insert(window_id, effect);
         // A landed write invalidates the confirmation the compositor gave the
         // previous one: the next settled pass asks it once whether the new
@@ -313,7 +317,7 @@ impl LayoutMemory {
 
     pub(in crate::layout) fn record_window_facts(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         limits: WindowLimits,
         live_frame: Option<Rect>,
     ) {
@@ -321,18 +325,21 @@ impl LayoutMemory {
             .insert(window_id, LayoutWindowFacts { limits, live_frame });
     }
 
-    pub(in crate::layout) fn window_facts(&self, window_id: WindowId) -> Option<LayoutWindowFacts> {
+    pub(in crate::layout) fn window_facts(
+        &self,
+        window_id: LogicalWindowId,
+    ) -> Option<LayoutWindowFacts> {
         self.window_facts.get(&window_id).copied()
     }
 
     /// The size constraints last read for a window. Maximize exit uses them to
     /// decide whether a restored frame fits before writing it, instead of
     /// placing the window and then discovering it has to be parked again.
-    pub fn known_limits(&self, window_id: WindowId) -> Option<WindowLimits> {
+    pub fn known_limits(&self, window_id: LogicalWindowId) -> Option<WindowLimits> {
         self.window_facts.get(&window_id).map(|facts| facts.limits)
     }
 
-    pub(in crate::layout) fn record_live_frame(&mut self, window_id: WindowId, frame: Rect) {
+    pub(in crate::layout) fn record_live_frame(&mut self, window_id: LogicalWindowId, frame: Rect) {
         if let Some(facts) = self.window_facts.get_mut(&window_id) {
             facts.live_frame = Some(frame);
         }
@@ -348,7 +355,7 @@ impl LayoutMemory {
     /// result.
     pub(in crate::layout) fn record_mismatch(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         effect: LayoutEffect,
         observed: Option<Rect>,
     ) -> MismatchProgress {
@@ -380,7 +387,7 @@ impl LayoutMemory {
         MismatchProgress::Clamped { streak, first }
     }
 
-    pub(in crate::layout) fn clear_mismatch(&mut self, window_id: WindowId) {
+    pub(in crate::layout) fn clear_mismatch(&mut self, window_id: LogicalWindowId) {
         self.mismatches.remove(&window_id);
     }
 

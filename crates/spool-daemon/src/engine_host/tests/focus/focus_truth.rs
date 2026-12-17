@@ -3,6 +3,7 @@
 //! fail closed, and continuous consumers read only the trace.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 fn scripted_refusals(diagnostics: &RecordingDiagnostics) -> usize {
     diagnostics
@@ -56,7 +57,7 @@ fn an_in_app_focus_switch_makes_the_next_command_act_on_the_new_window() {
             .unwrap()
             .window_chain()
             .window_ids(),
-        vec![WindowId(1), WindowId(2), WindowId(3)]
+        vec![LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]
     );
 }
 
@@ -109,7 +110,7 @@ fn a_command_never_falls_back_to_the_trace_when_the_live_read_fails() {
             .unwrap()
             .window_chain()
             .window_ids(),
-        vec![WindowId(1), WindowId(2)],
+        vec![LogicalWindowId(1), LogicalWindowId(2)],
         "nothing moved"
     );
 }
@@ -141,7 +142,7 @@ fn a_vanished_focused_window_follows_the_neighbour_event() {
             .current_view()
             .unwrap()
             .spine_tree()
-            .find_leaf(WindowId(1))
+            .find_leaf(LogicalWindowId(1))
             .map(|(node_id, _)| spool_domain::ContainerId::tiling(node_id)),
         "the Focused Container follows the neighbour the event named"
     );

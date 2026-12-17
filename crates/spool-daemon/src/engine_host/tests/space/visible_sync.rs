@@ -1,6 +1,8 @@
 //! Visible-Space handle sync and stand-in carry-over across Space switches.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// Ticket 06: when the user leaves the animated Space, the transition is
 /// resolved on the next reconcile tick — the handler itself does no extra
@@ -124,7 +126,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
 
     {
         let mut world = world.borrow_mut();
@@ -155,7 +157,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(4)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(4)));
     assert_eq!(
         host.spaces.maximizing_spaces(),
         vec![SpaceId(7), SpaceId(8)]
@@ -196,7 +198,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
         host.spaces
             .maximize_for_space(SpaceId(8))
             .map(|state| state.target),
-        Some(WindowId(3))
+        Some(legacy_surface_to_logical(WindowId(3)))
     );
     let display = host.target_display().unwrap().visible_frame;
     assert!(
@@ -759,7 +761,10 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         visible_history.borrow().last(),
         Some(&BTreeSet::from([second]))
     );
-    assert!(host.spaces.contains_window_in_space(SpaceId(7), first));
+    assert!(
+        host.spaces
+            .contains_window_in_space(SpaceId(7), legacy_surface_to_logical(first))
+    );
 
     // Switch back to Space 7: neither Space's stand-in is dismissed or recreated.
     {
@@ -844,14 +849,14 @@ fn a_floating_window_stays_visible_to_its_snapshot_worker() {
         host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
     host.start();
     assert_eq!(
-        host.spaces.add_floating_window(WindowId(2)),
+        host.spaces.add_floating_window(LogicalWindowId(2)),
         spool_domain::ActiveSpaceOutcome::Applied,
         "window 2 leaves the chain for the floating layer"
     );
     assert!(
         host.spaces
             .view(SpaceId(7))
-            .is_some_and(|view| view.floating_layer().contains(WindowId(2))),
+            .is_some_and(|view| view.floating_layer().contains(LogicalWindowId(2))),
         "the window really is floating"
     );
 

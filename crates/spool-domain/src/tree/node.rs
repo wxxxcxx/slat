@@ -1,4 +1,4 @@
-use crate::{NodeId, Rect, WindowId};
+use crate::{LogicalWindowId, NodeId, Rect};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +28,7 @@ impl SplitOrientation {
 pub enum ContainerNode {
     Leaf {
         id: NodeId,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
     },
     Split {
         id: NodeId,
@@ -39,7 +39,7 @@ pub enum ContainerNode {
 }
 
 impl ContainerNode {
-    pub fn leaf(id: NodeId, window_id: WindowId) -> Self {
+    pub fn leaf(id: NodeId, window_id: LogicalWindowId) -> Self {
         Self::Leaf { id, window_id }
     }
 
@@ -72,7 +72,7 @@ impl ContainerNode {
         matches!(self, Self::Split { .. })
     }
 
-    pub const fn window_id(&self) -> Option<WindowId> {
+    pub const fn window_id(&self) -> Option<LogicalWindowId> {
         match self {
             Self::Leaf { window_id, .. } => Some(*window_id),
             Self::Split { .. } => None,
@@ -100,7 +100,7 @@ impl ContainerNode {
         }
     }
 
-    pub fn all_leaves(&self) -> Vec<(NodeId, WindowId)> {
+    pub fn all_leaves(&self) -> Vec<(NodeId, LogicalWindowId)> {
         match self {
             Self::Leaf { id, window_id } => vec![(*id, *window_id)],
             Self::Split { children, .. } => children
@@ -119,7 +119,7 @@ impl ContainerNode {
             .find_map(|child| child.find_node(target))
     }
 
-    pub fn find_leaf(&self, window_id: WindowId) -> Option<(NodeId, WindowId)> {
+    pub fn find_leaf(&self, window_id: LogicalWindowId) -> Option<(NodeId, LogicalWindowId)> {
         self.all_leaves()
             .into_iter()
             .find(|(_, candidate)| *candidate == window_id)

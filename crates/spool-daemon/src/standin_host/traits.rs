@@ -1,4 +1,5 @@
 use crate::engine_host::ControlGrace;
+use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{
     ProxyInventory, Rect, SnapshotTarget, StandInContent, StandInLanding, StandInPresenter,
     StandInWrite, WindowId,
@@ -17,7 +18,7 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     /// returned landing lets the caller retry a `KeepShown` on a later pass.
     /// Presenters without fact ports fall back to dismissal.
     fn settle(&mut self, window_id: WindowId, _write: StandInWrite) -> StandInLanding {
-        self.dismiss(window_id);
+        self.dismiss(legacy_surface_to_logical(window_id));
         StandInLanding::Hide
     }
     /// Destroy the platform proxy windows after the shutdown pass has hidden

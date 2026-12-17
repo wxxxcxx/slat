@@ -1,4 +1,5 @@
 use super::{EngineHost, GracefulRestoreRunner, restore_settle_delay};
+use crate::identity_bridge::{logical_vec, surface_vec};
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ReadError, RescueOutcome,
     RestoreService, WindowWriting,
@@ -100,7 +101,7 @@ where
         let managed = self.spaces.managed_window_ids();
         let parked = self.spaces.parked_window_ids();
         if let Some(runner) = self.restore_runner.as_ref() {
-            return runner.restore(&managed, &parked);
+            return runner.restore(&surface_vec(&managed), &surface_vec(&parked));
         }
         // See `rescue`: restore owns the snapshot reads around its own writes.
         RestoreService::new(
@@ -164,6 +165,6 @@ where
             &self.diagnostics,
         )
         .with_policy(self.attempts, self.settle)
-        .graceful_restore(managed, parked)
+        .graceful_restore(&logical_vec(managed), &logical_vec(parked))
     }
 }

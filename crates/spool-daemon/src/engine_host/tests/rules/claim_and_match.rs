@@ -1,6 +1,8 @@
 //! Which rule claims a window, and how unreadable facts defer that decision.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn a_rule_that_claims_the_window_before_the_fast_path_keeps_it_out_of_the_chain() {
@@ -42,13 +44,14 @@ fn a_rule_that_claims_the_window_before_the_fast_path_keeps_it_out_of_the_chain(
         "a rule-floating window owes no tiled write, not even on the fast path"
     );
     assert!(
-        host.spaces.is_floating_container(window_id),
+        host.spaces
+            .is_floating_container(legacy_surface_to_logical(window_id)),
         "the rule's verdict is what classification saw"
     );
     assert!(
         !current_view(&host.spaces)
             .window_chain()
-            .contains(window_id),
+            .contains(legacy_surface_to_logical(window_id)),
         "the window never joins the Window Chain"
     );
 }
@@ -86,13 +89,13 @@ fn adopt_existing_false_keeps_a_pre_existing_window_out_of_the_fast_path() {
         "an already-placed window owes no write"
     );
     assert!(
-        !host.spaces.is_floating_container(WindowId(1)),
+        !host.spaces.is_floating_container(LogicalWindowId(1)),
         "the ignore rule never ran for a window the baseline already closed"
     );
     assert!(
         current_view(&host.spaces)
             .window_chain()
-            .contains(WindowId(1)),
+            .contains(LogicalWindowId(1)),
         "the pre-existing window keeps its Chain slot"
     );
 }
@@ -124,7 +127,12 @@ fn an_ignore_rule_leaves_the_window_completely_unmanaged_with_no_geometry_write(
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
-    assert!(!host.spaces.managed_window_ids().contains(&WindowId(2)));
+    assert!(
+        !host
+            .spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(2))
+    );
     assert!(
         writes.borrow()[writes_before..]
             .iter()
@@ -178,7 +186,7 @@ fn a_window_with_no_matching_rule_behaves_exactly_like_today() {
             .current_view()
             .unwrap()
             .window_chain()
-            .contains(WindowId(2))
+            .contains(LogicalWindowId(2))
     );
 }
 
@@ -253,7 +261,7 @@ fn an_unreadable_bundle_id_defers_the_decision_until_a_later_readable_pass() {
         (true, false),
         "an unreadable fact keeps the conservative classification and records no decision"
     );
-    assert!(!host.rule_ledgers.decisions.contains(WindowId(2)));
+    assert!(!host.rule_ledgers.decisions.contains(LogicalWindowId(2)));
     assert!(rule_diagnostics(&diagnostics).is_empty());
 
     desktop
@@ -297,7 +305,7 @@ fn a_definite_absent_bundle_id_is_a_no_match_and_is_not_retried() {
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(matches!(
-        host.rule_ledgers.decisions.get(WindowId(2)),
+        host.rule_ledgers.decisions.get(LogicalWindowId(2)),
         Some(RuleDecision::NoMatch)
     ));
     assert!(rule_diagnostics(&diagnostics).is_empty());
@@ -324,9 +332,9 @@ fn a_vanished_window_drops_its_decision_and_class_override() {
         .windows
         .push(scripted_window(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
-    assert!(host.rule_ledgers.decisions.contains(WindowId(2)));
+    assert!(host.rule_ledgers.decisions.contains(LogicalWindowId(2)));
     assert_eq!(
-        host.spaces.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(LogicalWindowId(2)),
         Some(WindowClass::Ignored)
     );
 
@@ -336,8 +344,8 @@ fn a_vanished_window_drops_its_decision_and_class_override() {
         .windows
         .retain(|window| window.id() != WindowId(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
-    assert!(!host.rule_ledgers.decisions.contains(WindowId(2)));
-    assert_eq!(host.spaces.rule_class_override(WindowId(2)), None);
+    assert!(!host.rule_ledgers.decisions.contains(LogicalWindowId(2)));
+    assert_eq!(host.spaces.rule_class_override(LogicalWindowId(2)), None);
 }
 
 #[test]
@@ -368,7 +376,12 @@ fn a_disabled_rule_set_evaluates_nothing() {
 
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(rule_diagnostics(&diagnostics).is_empty());
-    assert!(host.rule_ledgers.decisions.get(WindowId(2)).is_none());
+    assert!(
+        host.rule_ledgers
+            .decisions
+            .get(LogicalWindowId(2))
+            .is_none()
+    );
 }
 
 #[test]
@@ -437,7 +450,12 @@ fn a_minimized_window_matches_and_defers_until_restored() {
             .iter()
             .any(|reason| reason == "window is not writable yet")
     );
-    assert!(!host.spaces.managed_window_ids().contains(&WindowId(2)));
+    assert!(
+        !host
+            .spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(2))
+    );
 
     desktop
         .state()
@@ -508,7 +526,7 @@ fn a_background_space_window_never_gets_a_decision_or_first_seen_claim() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
-        !host.rule_ledgers.decisions.contains(WindowId(2)),
+        !host.rule_ledgers.decisions.contains(LogicalWindowId(2)),
         "a window on a background Space is not a rule candidate"
     );
     assert_eq!(

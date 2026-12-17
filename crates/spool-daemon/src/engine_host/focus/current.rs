@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -16,7 +17,8 @@ where
     /// focus event. Continuous consumers (layout passes, facts snapshots, the
     /// ring edge, Maximize follow, dump) read this; commands never do.
     pub(in crate::engine_host) fn focus_owner(&self) -> FocusOwner {
-        self.spaces.focus_owner(self.focus_event())
+        self.spaces
+            .focus_owner(self.focus_event().map(legacy_surface_to_logical))
     }
 
     pub(in crate::engine_host) fn focused_container_id(&self) -> Option<ContainerId> {
@@ -87,12 +89,14 @@ where
         container_id: ContainerId,
     ) -> Option<WindowId> {
         match container_id {
-            ContainerId::Floating(window_id) => Some(window_id),
+            ContainerId::Floating(window_id) => Some(legacy_logical_to_surface(window_id)),
             ContainerId::Tiling(node_id) => {
                 let tree = self.spaces.tree_for_space(space)?;
                 let node = tree.find_node(node_id)?;
                 let leaf_id = tree.descend_focused(node);
-                tree.find_node(leaf_id)?.window_id()
+                tree.find_node(leaf_id)?
+                    .window_id()
+                    .map(legacy_logical_to_surface)
             }
         }
     }
@@ -139,7 +143,10 @@ where
         let Some(window_id) = self.focus_event() else {
             return;
         };
-        let Some(space) = self.spaces.window_space(window_id) else {
+        let Some(space) = self
+            .spaces
+            .window_space(legacy_surface_to_logical(window_id))
+        else {
             return;
         };
         if !visible_space_ids.contains(&space) {
@@ -238,7 +245,7 @@ where
     ) {
         for outcome in reconciled {
             if outcome.restored_slot.is_some() {
-                self.activate_window(outcome.window_id);
+                self.activate_window(legacy_logical_to_surface(outcome.window_id));
             }
         }
     }
@@ -250,10 +257,10 @@ where
             .map(|view| view.floating_layer().raise_sequence().to_vec())
             .unwrap_or_default();
         for window_id in order {
-            if let Err(error) = self.writer.raise(window_id) {
+            if let Err(error) = self.writer.raise(legacy_logical_to_surface(window_id)) {
                 self.report_window_error(
                     "floating window raise refused",
-                    window_id,
+                    legacy_logical_to_surface(window_id),
                     error.to_string(),
                 );
             }

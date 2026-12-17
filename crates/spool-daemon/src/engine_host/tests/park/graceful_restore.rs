@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::switch_to_an_empty_background_space;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn graceful_restore_counts_each_refused_window_exactly_once() {
@@ -102,7 +103,7 @@ fn graceful_restore_lands_a_parked_window_without_a_readable_ax_frame() {
     host.start();
     assert_eq!(
         host.spaces.parked_window_ids(),
-        vec![WindowId(1)],
+        vec![LogicalWindowId(1)],
         "the oversized window is parked behind a stand-in"
     );
     // The WindowServer still reports the frame while Accessibility describes
@@ -171,7 +172,7 @@ fn graceful_restore_reports_a_parked_window_accessibility_cannot_describe() {
     host.start();
     assert_eq!(
         host.spaces.parked_window_ids(),
-        vec![WindowId(1)],
+        vec![LogicalWindowId(1)],
         "the oversized window is parked behind a stand-in"
     );
     {
@@ -413,7 +414,7 @@ fn graceful_restore_restores_a_parked_window_of_a_background_space() {
     switch_to_an_empty_background_space(&mut host, &world);
     assert_eq!(
         host.spaces.parked_window_ids(),
-        vec![WindowId(1)],
+        vec![LogicalWindowId(1)],
         "the parked window still belongs to the background Known Space"
     );
     // Model the production locators: AXWindows misses the window, the bounded

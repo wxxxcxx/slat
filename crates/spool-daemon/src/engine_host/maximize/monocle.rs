@@ -10,6 +10,7 @@
 
 use super::lifecycle::MaximizeExitAttempt;
 use super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -130,7 +131,7 @@ where
             self.monocle_focus_fact(space),
         ) {
             spool_domain::MonocleDecision::Maximize(target) => {
-                self.monocle_maximize_target(space, target);
+                self.monocle_maximize_target(space, legacy_logical_to_surface(target));
             }
             // Target := none. The mode stays on: the next tiling focus
             // maximizes again without another press. The focus itself caused
@@ -158,12 +159,11 @@ where
         let Some(focused) = self.focus_event() else {
             return MonocleFocusFact::Unknown;
         };
-        if self
-            .spaces
-            .view(space)
-            .is_some_and(|view| view.window_chain().contains(focused))
-        {
-            return MonocleFocusFact::Tiled(focused);
+        if self.spaces.view(space).is_some_and(|view| {
+            view.window_chain()
+                .contains(legacy_surface_to_logical(focused))
+        }) {
+            return MonocleFocusFact::Tiled(legacy_surface_to_logical(focused));
         }
         // Everything outside the chain is classified from its own live facts:
         // a non-standard window freezes the layout whatever layer it sits in.
@@ -174,7 +174,7 @@ where
         if spool_domain::is_non_standard_window(&live) {
             return MonocleFocusFact::NonStandard;
         }
-        if let Some(other) = self.spaces.window_space(focused)
+        if let Some(other) = self.spaces.window_space(legacy_surface_to_logical(focused))
             && other != space
         {
             return MonocleFocusFact::OtherSpace;
@@ -185,7 +185,7 @@ where
         if live.frame.is_none() || !live.is_layout_writable_ignoring_on_screen() {
             return MonocleFocusFact::Unmaximizable;
         }
-        MonocleFocusFact::FloatingStandard(focused)
+        MonocleFocusFact::FloatingStandard(legacy_surface_to_logical(focused))
     }
 
     /// Bring `space`'s active maximize to `target`: a handoff when one window
@@ -196,8 +196,10 @@ where
             .maximize_for_space(space)
             .map(|state| state.target)
         {
-            Some(previous) if previous == target => {}
-            Some(previous) => self.monocle_handoff(space, previous, target),
+            Some(previous) if previous == legacy_surface_to_logical(target) => {}
+            Some(previous) => {
+                self.monocle_handoff(space, legacy_logical_to_surface(previous), target)
+            }
             None => self.enter_maximize_for(space, target),
         }
     }
@@ -232,7 +234,8 @@ where
             .ok()
             .flatten()
             .and_then(|live| live.frame);
-        let remembered_frame = memory.and_then(|memory| memory.interaction_rect(target));
+        let remembered_frame =
+            memory.and_then(|memory| memory.interaction_rect(legacy_surface_to_logical(target)));
         let Some(target_return_frame) = container_frame.or(live_frame).or(remembered_frame) else {
             self.report_window_error(
                 "maximize target frame unreadable",
@@ -243,8 +246,15 @@ where
         };
         let window_ids = self.spaces.window_ids_for_space(space);
         let mut parked_return_frames = std::collections::BTreeMap::new();
-        for window_id in window_ids.iter().filter(|window_id| **window_id != target) {
-            let live = self.desktop.live_window(*window_id).ok().flatten();
+        for window_id in window_ids
+            .iter()
+            .filter(|window_id| **window_id != legacy_surface_to_logical(target))
+        {
+            let live = self
+                .desktop
+                .live_window(legacy_logical_to_surface(*window_id))
+                .ok()
+                .flatten();
             if live.as_ref().is_some_and(|live| {
                 spool_domain::maximize_window_disposition(live)
                     == spool_domain::MaximizeWindowDisposition::LeaveVisible
@@ -260,7 +270,12 @@ where
         }
         if self
             .spaces
-            .start_maximize_in_space(space, target, target_return_frame, parked_return_frames)
+            .start_maximize_in_space(
+                space,
+                legacy_surface_to_logical(target),
+                target_return_frame,
+                parked_return_frames,
+            )
             .is_none()
         {
             return;
@@ -331,10 +346,12 @@ where
         // The incoming target may be a Floating Layer window the current entry
         // already parked, so its ordinary frame is the recorded return frame
         // before the live read, which would name the offscreen park.
-        let parked_target_frame = self
-            .spaces
-            .maximize_for_space(space)
-            .and_then(|state| state.parked_return_frames.get(&target).copied());
+        let parked_target_frame = self.spaces.maximize_for_space(space).and_then(|state| {
+            state
+                .parked_return_frames
+                .get(&legacy_surface_to_logical(target))
+                .copied()
+        });
         let live_target_frame = self
             .desktop
             .live_window(target)
@@ -370,9 +387,9 @@ where
         };
         Some(spool_domain::MonocleHandoff {
             space,
-            previous_target: previous,
+            previous_target: legacy_surface_to_logical(previous),
             previous_return_frame,
-            target,
+            target: legacy_surface_to_logical(target),
             target_return_frame,
             screen_bounds: display.visible_frame,
         })
@@ -387,7 +404,7 @@ where
         display: &DisplayInfo,
     ) -> Option<Rect> {
         let tree = self.spaces.tree_for_space(space)?;
-        let (node_id, _) = tree.find_leaf(window_id)?;
+        let (node_id, _) = tree.find_leaf(legacy_surface_to_logical(window_id))?;
         tree.compute_layout(display.visible_frame)
             .get(&node_id)
             .copied()

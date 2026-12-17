@@ -1,6 +1,8 @@
 //! Shutdown restore and the grace period before a window counts as vanished.
 
 use super::super::*;
+use crate::identity_bridge::surface_vec;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn shutdown_restores_once_and_reuses_the_same_result() {
@@ -84,7 +86,7 @@ fn shutdown_restore_dispatches_to_the_installed_runner() {
 
     let managed = host.spaces.managed_window_ids();
     let parked = host.spaces.parked_window_ids();
-    assert_eq!(parked, vec![WindowId(1)]);
+    assert_eq!(parked, vec![LogicalWindowId(1)]);
 
     type RestoreCalls = std::sync::Arc<std::sync::Mutex<Vec<(Vec<WindowId>, Vec<WindowId>)>>>;
     struct RecordingRunner(RestoreCalls);
@@ -110,7 +112,7 @@ fn shutdown_restore_dispatches_to_the_installed_runner() {
     );
     assert_eq!(
         calls.lock().unwrap().as_slice(),
-        &[(managed, parked)],
+        &[(surface_vec(&managed), surface_vec(&parked))],
         "the runner receives the engine's managed and parked projections"
     );
 }

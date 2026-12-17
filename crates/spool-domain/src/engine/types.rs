@@ -1,6 +1,6 @@
 use crate::{
-    FocusCommand, FocusDirection, FocusOwner, LayoutRatioAction, SlotProfileEditOutcome,
-    WindowClass, WindowId, WindowInsertError,
+    FocusCommand, FocusDirection, FocusOwner, LayoutRatioAction, LogicalWindowId,
+    SlotProfileEditOutcome, WindowClass, WindowInsertError,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -10,7 +10,7 @@ pub enum EngineCommand {
     ToggleFloating,
     Focus {
         command: FocusCommand,
-        floating_entry: Option<WindowId>,
+        floating_entry: Option<LogicalWindowId>,
     },
     Swap(FocusDirection),
     SwapContainers {
@@ -18,7 +18,7 @@ pub enum EngineCommand {
         container_b: crate::ContainerId,
     },
     Insert {
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         slot: usize,
     },
     InsertFocused(crate::ChainEdge),
@@ -98,7 +98,7 @@ pub enum EngineCommandResult {
     Focused {
         command: FocusCommand,
         owner: FocusOwner,
-        focused_window: Option<WindowId>,
+        focused_window: Option<LogicalWindowId>,
         changed: bool,
     },
     Swapped {

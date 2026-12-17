@@ -1,5 +1,6 @@
 use super::controls::{PressedControl, is_wired};
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{
     Point, StandInControl, StandInControlCapabilities, StandInControlState,
     StandInControlsPresentation, contains_point, standin_control_cluster,
@@ -184,12 +185,15 @@ where
             // No capability read has landed for this window. Drawing now would
             // paint every button disabled until the read completes, so the
             // cluster stays hidden and the read reveals it live.
-            self.standins.set_controls_visible(window, false);
+            self.standins
+                .set_controls_visible(legacy_surface_to_logical(window), false);
             return;
         }
         let presentation = self.controls_presentation(window);
-        self.standins.set_controls_visible(window, visible);
-        self.standins.present_controls(window, presentation);
+        self.standins
+            .set_controls_visible(legacy_surface_to_logical(window), visible);
+        self.standins
+            .present_controls(legacy_surface_to_logical(window), presentation);
     }
 
     /// Whether the WindowServer would hand a press at `point` to the stand-in.

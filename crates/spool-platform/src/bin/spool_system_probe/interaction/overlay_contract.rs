@@ -5,7 +5,7 @@ use super::panel_hit::{
 use crate::*;
 use objc2_app_kit::NSScreen;
 use spool_domain::{
-    InteractionPresentationSpec, ProcessId, ProxyInventory, SlotDragHandlePlacement, WindowId,
+    InteractionPresentationSpec, ProcessId, ProxyInventory, SlotDragHandlePlacement,
 };
 use spool_platform::{
     ExpectedMembers, LayerFacts, SpaceLayerFacts, SystemInteraction, layer_violations,
@@ -58,7 +58,7 @@ pub(crate) fn verify_overlay_slot_contract() -> Result<(), ProbeFailure> {
     let hidden_placement = SlotDragHandlePlacement {
         space_id: space,
         source_slot: 0,
-        source_window: WindowId(1),
+        source_window: LogicalWindowId(1),
         slot_rect: display.visible_frame,
         handle_rect: handle,
         visible_rects: vec![handle],

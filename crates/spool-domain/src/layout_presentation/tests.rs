@@ -1,5 +1,5 @@
 use super::*;
-use crate::{LayoutEffect, Rect, WindowId, WindowLimits, accommodates};
+use crate::{LayoutEffect, LogicalWindowId, Rect, WindowLimits, accommodates};
 
 fn command_pass(screen: Rect) -> PassFacts {
     PassFacts {
@@ -33,7 +33,7 @@ fn the_instant_presentation_writes_every_changed_window() {
             };
             assert_eq!(
                 instant.decide(
-                    WindowId(1),
+                    LogicalWindowId(1),
                     LayoutEffect::PlaceRealWindow(to),
                     Some(screen),
                     &pass,
@@ -54,7 +54,7 @@ fn the_instant_presentation_writes_every_changed_window() {
     };
     assert_eq!(
         instant.decide(
-            WindowId(1),
+            LogicalWindowId(1),
             proxy,
             None,
             &command_pass(screen),
@@ -74,11 +74,11 @@ fn the_instant_presentation_has_no_animation_state() {
     assert!(instant.animated_windows().is_empty());
     assert!(instant.advance(200).is_empty());
     instant.began(&[PresentationBegin {
-        window_id: WindowId(1),
+        window_id: LogicalWindowId(1),
         from: Rect::new(0.0, 0.0, 100.0, 100.0),
         to: Rect::new(200.0, 0.0, 100.0, 100.0),
     }]);
-    instant.abandon(WindowId(1));
+    instant.abandon(LogicalWindowId(1));
     instant.abandon_all();
     assert!(instant.is_idle(), "nothing was ever animated");
 }

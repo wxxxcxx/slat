@@ -3,7 +3,7 @@
 
 use super::super::{RESCUE_SIZE, RestoreService, centered, is_offscreen};
 use super::support::{FakeWorld, VISIBLE, fake};
-use crate::{DiagnosticEvent, DiagnosticLevel, ReadError, Rect, SpaceId, WindowId};
+use crate::{DiagnosticEvent, DiagnosticLevel, LogicalWindowId, ReadError, Rect, SpaceId};
 use std::time::Duration;
 
 const OFFSCREEN: Rect = Rect::new(2_000.0, 100.0, 500.0, 400.0);
@@ -20,11 +20,11 @@ struct Standalone {
 impl Standalone {
     /// Every window belongs to `pid = 1` unless overridden; Spaces and frames
     /// are given per window.
-    fn new(windows: &[(WindowId, i32, SpaceId, Rect, &str)]) -> Self {
+    fn new(windows: &[(LogicalWindowId, i32, SpaceId, Rect, &str)]) -> Self {
         let (desktop, writer, diagnostics, _) = fake(
             &windows
                 .iter()
-                .map(|(id, pid, ..)| (id.0, *pid))
+                .map(|(id, pid, ..)| (u32::try_from(id.0).unwrap_or(u32::MAX), *pid))
                 .collect::<Vec<_>>(),
             &[],
             0,
@@ -35,7 +35,7 @@ impl Standalone {
             world.windows.clear();
             for (id, pid, space, frame, app) in windows {
                 world.windows.push(crate::Window {
-                    id: *id,
+                    id: crate::ids::legacy_logical_to_surface(*id),
                     pid: crate::ProcessId(*pid),
                     app_name: Some((*app).into()),
                     layer: crate::WindowLayer::Normal,
@@ -77,7 +77,7 @@ impl Standalone {
 fn try_orphan_rescue_returns_the_enumeration_error_instead_of_an_empty_outcome() {
     let (desktop, writer, diagnostics, _) = fake(&[(10, 1)], &[], 1, 1);
     desktop.0.lock().unwrap().enumeration_error = Some(ReadError::AccessibilityDenied);
-    let parked = |_: WindowId| false;
+    let parked = |_: LogicalWindowId| false;
 
     let error = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
         .try_orphan_rescue(parked)
@@ -103,12 +103,12 @@ fn try_orphan_rescue_returns_the_enumeration_error_instead_of_an_empty_outcome()
 #[test]
 fn standalone_rescue_crosses_spaces_and_excludes_spool_owned_windows() {
     let standalone = Standalone::new(&[
-        (WindowId(1), 1, SpaceId(1), VISIBLE, "Finder"),
-        (WindowId(2), 2, SpaceId(1), OFFSCREEN, "Terminal"),
-        (WindowId(3), 3, BACKGROUND, OFFSCREEN, "Notes"),
-        (WindowId(4), 4, BACKGROUND, OFFSCREEN, "Spool"),
-        (WindowId(5), 5, BACKGROUND, OFFSCREEN, "SpoolApp"),
-        (WindowId(6), 6, BACKGROUND, OFFSCREEN, "Spool App"),
+        (LogicalWindowId(1), 1, SpaceId(1), VISIBLE, "Finder"),
+        (LogicalWindowId(2), 2, SpaceId(1), OFFSCREEN, "Terminal"),
+        (LogicalWindowId(3), 3, BACKGROUND, OFFSCREEN, "Notes"),
+        (LogicalWindowId(4), 4, BACKGROUND, OFFSCREEN, "Spool"),
+        (LogicalWindowId(5), 5, BACKGROUND, OFFSCREEN, "SpoolApp"),
+        (LogicalWindowId(6), 6, BACKGROUND, OFFSCREEN, "Spool App"),
     ]);
 
     let outcome = standalone.service().standalone_rescue().unwrap();
@@ -119,11 +119,17 @@ fn standalone_rescue_crosses_spaces_and_excludes_spool_owned_windows() {
     assert_eq!(outcome.offscreen, 2);
     assert_eq!(outcome.moved, 2);
     let world = standalone.world();
-    assert_eq!(world.frames[&WindowId(2)], centered(RESCUE_SIZE, VISIBLE));
-    assert_eq!(world.frames[&WindowId(3)], centered(RESCUE_SIZE, VISIBLE));
+    assert_eq!(
+        world.frames[&LogicalWindowId(2)],
+        centered(RESCUE_SIZE, VISIBLE)
+    );
+    assert_eq!(
+        world.frames[&LogicalWindowId(3)],
+        centered(RESCUE_SIZE, VISIBLE)
+    );
     for own in [4, 5, 6] {
         assert_eq!(
-            world.frames[&WindowId(own)],
+            world.frames[&LogicalWindowId(own)],
             OFFSCREEN,
             "Spool's own window is left alone"
         );
@@ -149,17 +155,17 @@ fn standalone_rescue_returns_the_enumeration_error() {
 #[test]
 fn standalone_rescue_skips_minimized_hidden_full_screen_and_immovable_windows() {
     let standalone = Standalone::new(&[
-        (WindowId(1), 1, SpaceId(1), OFFSCREEN, "Min"),
-        (WindowId(2), 2, SpaceId(1), OFFSCREEN, "Hid"),
-        (WindowId(3), 3, SpaceId(1), OFFSCREEN, "Full"),
-        (WindowId(4), 4, SpaceId(1), OFFSCREEN, "Stuck"),
+        (LogicalWindowId(1), 1, SpaceId(1), OFFSCREEN, "Min"),
+        (LogicalWindowId(2), 2, SpaceId(1), OFFSCREEN, "Hid"),
+        (LogicalWindowId(3), 3, SpaceId(1), OFFSCREEN, "Full"),
+        (LogicalWindowId(4), 4, SpaceId(1), OFFSCREEN, "Stuck"),
     ]);
     {
         let mut world = standalone.world();
-        world.minimized.insert(WindowId(1));
-        world.hidden.insert(WindowId(2));
-        world.full_screen.insert(WindowId(3));
-        world.immovable.insert(WindowId(4));
+        world.minimized.insert(LogicalWindowId(1));
+        world.hidden.insert(LogicalWindowId(2));
+        world.full_screen.insert(LogicalWindowId(3));
+        world.immovable.insert(LogicalWindowId(4));
     }
 
     let outcome = standalone.service().standalone_rescue().unwrap();
@@ -200,8 +206,11 @@ fn standalone_rescue_skips_minimized_hidden_full_screen_and_immovable_windows() 
 
 #[test]
 fn standalone_rescue_rereads_missing_ax_facts_before_moving_a_background_orphan() {
-    let standalone = Standalone::new(&[(WindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
-    standalone.world().ax_facts_missing.insert(WindowId(1));
+    let standalone = Standalone::new(&[(LogicalWindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
+    standalone
+        .world()
+        .ax_facts_missing
+        .insert(LogicalWindowId(1));
 
     let outcome = standalone.service().standalone_rescue().unwrap();
 
@@ -209,20 +218,20 @@ fn standalone_rescue_rereads_missing_ax_facts_before_moving_a_background_orphan(
     // refresh only restores the facts needed to judge whether it may move.
     assert_eq!(outcome, crate::RescueOutcome::new(1, 1, 1, 1));
     assert_eq!(
-        standalone.world().frames[&WindowId(1)],
+        standalone.world().frames[&LogicalWindowId(1)],
         centered(RESCUE_SIZE, VISIBLE)
     );
 }
 
 #[test]
 fn standalone_rescue_skips_a_window_the_direct_read_cannot_find() {
-    let standalone = Standalone::new(&[(WindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
+    let standalone = Standalone::new(&[(LogicalWindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
     {
         let mut world = standalone.world();
         // The snapshot saw the window without AX facts; by the time of the
         // direct read the window is gone (`live_window_read_now` → `Ok(None)`).
-        world.ax_facts_missing.insert(WindowId(1));
-        world.unreadable.insert(WindowId(1));
+        world.ax_facts_missing.insert(LogicalWindowId(1));
+        world.unreadable.insert(LogicalWindowId(1));
     }
 
     let outcome = standalone.service().standalone_rescue().unwrap();
@@ -241,18 +250,18 @@ fn standalone_rescue_skips_a_window_the_direct_read_cannot_find() {
 /// the off-Space locator and a window that lands is counted as rescued.
 #[test]
 fn standalone_rescue_still_attempts_the_write_when_the_direct_read_fails() {
-    let standalone = Standalone::new(&[(WindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
+    let standalone = Standalone::new(&[(LogicalWindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
     {
         let mut world = standalone.world();
-        world.ax_facts_missing.insert(WindowId(1));
-        world.read_now_error.insert(WindowId(1));
+        world.ax_facts_missing.insert(LogicalWindowId(1));
+        world.read_now_error.insert(LogicalWindowId(1));
     }
 
     let outcome = standalone.service().standalone_rescue().unwrap();
 
     assert_eq!(outcome, crate::RescueOutcome::new(1, 1, 1, 1));
     assert_eq!(
-        standalone.world().frames[&WindowId(1)],
+        standalone.world().frames[&LogicalWindowId(1)],
         centered(RESCUE_SIZE, VISIBLE),
         "the orphan is written back through the off-Space locator"
     );
@@ -270,12 +279,12 @@ fn standalone_rescue_still_attempts_the_write_when_the_direct_read_fails() {
 /// "Nothing to rescue" with exit code 0.
 #[test]
 fn standalone_rescue_counts_a_refused_write_after_a_failed_direct_read() {
-    let standalone = Standalone::new(&[(WindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
+    let standalone = Standalone::new(&[(LogicalWindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
     {
         let mut world = standalone.world();
-        world.ax_facts_missing.insert(WindowId(1));
-        world.read_now_error.insert(WindowId(1));
-        world.refused.insert(WindowId(1));
+        world.ax_facts_missing.insert(LogicalWindowId(1));
+        world.read_now_error.insert(LogicalWindowId(1));
+        world.refused.insert(LogicalWindowId(1));
     }
 
     let outcome = standalone.service().standalone_rescue().unwrap();
@@ -288,7 +297,7 @@ fn standalone_rescue_counts_a_refused_write_after_a_failed_direct_read() {
         "a refused write must not be summarised as a clean pass: {}",
         summary.message
     );
-    assert_eq!(standalone.world().frames[&WindowId(1)], OFFSCREEN);
+    assert_eq!(standalone.world().frames[&LogicalWindowId(1)], OFFSCREEN);
     assert!(standalone.events().iter().any(|event| {
         event.level == DiagnosticLevel::Error && event.message == "window write refused"
     }));
@@ -297,10 +306,13 @@ fn standalone_rescue_counts_a_refused_write_after_a_failed_direct_read() {
 #[test]
 fn standalone_rescue_counts_an_unreadable_space_as_a_failed_rescue() {
     let standalone = Standalone::new(&[
-        (WindowId(1), 1, SpaceId(1), OFFSCREEN, "Terminal"),
-        (WindowId(2), 2, BACKGROUND, OFFSCREEN, "Notes"),
+        (LogicalWindowId(1), 1, SpaceId(1), OFFSCREEN, "Terminal"),
+        (LogicalWindowId(2), 2, BACKGROUND, OFFSCREEN, "Notes"),
     ]);
-    standalone.world().space_unreadable.insert(WindowId(2));
+    standalone
+        .world()
+        .space_unreadable
+        .insert(LogicalWindowId(2));
 
     let outcome = standalone.service().standalone_rescue().unwrap();
 
@@ -309,7 +321,7 @@ fn standalone_rescue_counts_an_unreadable_space_as_a_failed_rescue() {
         "an unreadable Space is a failure, not a skip"
     );
     assert_eq!(outcome.moved, 1);
-    assert_eq!(standalone.world().frames[&WindowId(2)], OFFSCREEN);
+    assert_eq!(standalone.world().frames[&LogicalWindowId(2)], OFFSCREEN);
     assert!(standalone.events().iter().any(|event| {
         event.level == DiagnosticLevel::Error
             && event.message == "window Space unreadable during rescue"
@@ -320,10 +332,10 @@ fn standalone_rescue_counts_an_unreadable_space_as_a_failed_rescue() {
 #[test]
 fn standalone_rescue_counts_an_unreadable_frame_as_unreadable() {
     let standalone = Standalone::new(&[
-        (WindowId(1), 1, SpaceId(1), OFFSCREEN, "Gone"),
-        (WindowId(2), 2, SpaceId(1), VISIBLE, "Here"),
+        (LogicalWindowId(1), 1, SpaceId(1), OFFSCREEN, "Gone"),
+        (LogicalWindowId(2), 2, SpaceId(1), VISIBLE, "Here"),
     ]);
-    standalone.world().unreadable.insert(WindowId(1));
+    standalone.world().unreadable.insert(LogicalWindowId(1));
 
     let outcome = standalone.service().standalone_rescue().unwrap();
 
@@ -339,7 +351,7 @@ fn standalone_rescue_counts_an_unreadable_frame_as_unreadable() {
 
 #[test]
 fn standalone_rescue_uses_every_space_and_standard_windows() {
-    let standalone = Standalone::new(&[(WindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
+    let standalone = Standalone::new(&[(LogicalWindowId(1), 1, BACKGROUND, OFFSCREEN, "Notes")]);
     let filter = crate::WindowFilterOptions::all_spaces_standard();
     assert!(!filter.on_screen_only);
     assert!(filter.standard_windows_only);
@@ -350,7 +362,7 @@ fn standalone_rescue_uses_every_space_and_standard_windows() {
         "a window of a background Space is rescued"
     );
     assert!(!is_offscreen(
-        standalone.world().frames[&WindowId(1)],
+        standalone.world().frames[&LogicalWindowId(1)],
         &[VISIBLE]
     ));
 }

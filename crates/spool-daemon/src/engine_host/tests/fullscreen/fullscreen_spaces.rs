@@ -1,6 +1,7 @@
 //! Fullscreen Spaces: moves, the grace window and startup retries.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 /// §6.3 / Q11: a target display showing a native fullscreen Space refuses the
 /// move with its own outcome and touches nothing. The full screen picture must
@@ -140,7 +141,10 @@ fn fullscreen_removes_the_window_and_dismisses_the_standin_then_the_exit_rebuild
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
-        !host.spaces.tiling_window_ids().contains(&WindowId(1)),
+        !host
+            .spaces
+            .tiling_window_ids()
+            .contains(&LogicalWindowId(1)),
         "a full-screen window is no longer layout writable"
     );
     assert!(
@@ -198,12 +202,12 @@ fn a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_fu
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Applied)
     );
     assert_eq!(
-        host.spaces.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(LogicalWindowId(2)),
         Some(WindowClass::Floating)
     );
     assert_eq!(
@@ -270,7 +274,12 @@ fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
     // unwritable window is not classified into a Space, so the dump has no row
     // for it yet; the decision is observable through its diagnostic.
     assert!(desktop.state().borrow().space_moves.is_empty());
-    assert!(!host.spaces.managed_window_ids().contains(&WindowId(2)));
+    assert!(
+        !host
+            .spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(2))
+    );
     assert_eq!(
         rule_diagnostics(&diagnostics)[0]
             .fields
@@ -304,7 +313,10 @@ fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(2))
+    );
 }
 
 #[test]
@@ -446,7 +458,10 @@ fn a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space() {
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.spaces.window_space(WindowId(1)), Some(SpaceId(2)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(1)),
+        Some(SpaceId(2))
+    );
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
 }

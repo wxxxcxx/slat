@@ -2,11 +2,11 @@ use super::super::types::{
     ActiveSpaceOutcome, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
 };
 use super::KnownSpaces;
-use crate::{ContainerId, FocusOwner, Rect, SpaceId, WindowId};
+use crate::{ContainerId, FocusOwner, LogicalWindowId, Rect, SpaceId};
 use std::collections::BTreeSet;
 
 impl KnownSpaces {
-    pub fn remove_window(&mut self, window_id: WindowId) -> ActiveSpaceOutcome {
+    pub fn remove_window(&mut self, window_id: LogicalWindowId) -> ActiveSpaceOutcome {
         let Some(state) = self.current_state_mut() else {
             return ActiveSpaceOutcome::NoActiveSpace;
         };
@@ -16,7 +16,7 @@ impl KnownSpaces {
 
     pub fn forget_windows_in_other_spaces(
         &mut self,
-        window_ids: &[WindowId],
+        window_ids: &[LogicalWindowId],
         keep: SpaceId,
     ) -> bool {
         let mut user_floating = BTreeSet::new();
@@ -42,7 +42,7 @@ impl KnownSpaces {
         evicted
     }
 
-    pub fn remove_from_space(&mut self, space: SpaceId, window_id: WindowId) -> bool {
+    pub fn remove_from_space(&mut self, space: SpaceId, window_id: LogicalWindowId) -> bool {
         let Some(state) = self.spaces.get_mut(&space) else {
             return false;
         };
@@ -50,7 +50,11 @@ impl KnownSpaces {
         true
     }
 
-    pub fn remove_windows_from_space(&mut self, space: SpaceId, window_ids: &[WindowId]) -> bool {
+    pub fn remove_windows_from_space(
+        &mut self,
+        space: SpaceId,
+        window_ids: &[LogicalWindowId],
+    ) -> bool {
         let Some(state) = self.spaces.get_mut(&space) else {
             return false;
         };
@@ -61,7 +65,7 @@ impl KnownSpaces {
     pub fn insert_into_space(
         &mut self,
         space: SpaceId,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         _screen_bounds: Rect,
         focus: FocusOwner,
     ) -> bool {
@@ -80,7 +84,11 @@ impl KnownSpaces {
         true
     }
 
-    pub fn insert_floating_into_space(&mut self, space: SpaceId, window_id: WindowId) -> bool {
+    pub fn insert_floating_into_space(
+        &mut self,
+        space: SpaceId,
+        window_id: LogicalWindowId,
+    ) -> bool {
         let Some(state) = self.spaces.get_mut(&space) else {
             return false;
         };
@@ -170,7 +178,7 @@ impl KnownSpaces {
     pub fn insert_window_at_slot(
         &mut self,
         space: SpaceId,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         slot: std::num::NonZeroUsize,
     ) -> Option<usize> {
         let state = self.spaces.get_mut(&space)?;
@@ -189,7 +197,10 @@ impl KnownSpaces {
     /// Move paths need the engine's own container identity; deriving it here
     /// keeps every caller on the Window Chain / Floating Layer truth instead
     /// of guessing from a window id.
-    pub fn window_container_id(&self, window_id: WindowId) -> Option<(SpaceId, ContainerId)> {
+    pub fn window_container_id(
+        &self,
+        window_id: LogicalWindowId,
+    ) -> Option<(SpaceId, ContainerId)> {
         let space = self.window_space(window_id)?;
         let state = self.spaces.get(&space)?;
         if state.floating_layer.contains(window_id) {

@@ -1,6 +1,8 @@
 //! Mid-flight retargets, swaps and the survivors that reflow around them.
 
 use super::super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use spool_domain::LogicalWindowId;
 
 /// A second command while a park-path flight runs retargets the running
 /// flight from the stand-in's current target toward the newest layout
@@ -46,11 +48,18 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
             .borrow()
             .windows
             .iter()
-            .find(|live| live.id() == *window_id)
+            .find(|live| live.id() == legacy_logical_to_surface(*window_id))
             .unwrap()
             .frame
             .unwrap();
-        seed_stand_in_flight(&mut host, &writer, &mut standins, *window_id, from, *slot);
+        seed_stand_in_flight(
+            &mut host,
+            &writer,
+            &mut standins,
+            legacy_logical_to_surface(*window_id),
+            from,
+            *slot,
+        );
     }
     let presentations_at_retarget = standins.inner.presentations.borrow().len();
 
@@ -92,7 +101,8 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
     for (index, (window_id, rect, _)) in flights.iter().enumerate() {
         if index >= 2 {
             assert_eq!(
-                rect, &targets[window_id],
+                rect,
+                &targets[&legacy_surface_to_logical(*window_id)],
                 "the retarget flies to the newest target"
             );
         }
@@ -117,7 +127,7 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
     for place in &places {
         assert_eq!(
             place.frame,
-            Some(targets[&place.window_id]),
+            Some(targets[&legacy_surface_to_logical(place.window_id)]),
             "the landing writes the newest target"
         );
         let live = desktop_state
@@ -218,7 +228,7 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
             targets.insert(window, frame);
         }
     }
-    let target = targets[&WindowId(1)];
+    let target = targets[&LogicalWindowId(1)];
     settle_frame_animations(&mut host);
     let landed = writer.writes().borrow().clone();
     let last = landed
@@ -378,7 +388,7 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
         .find_map(|(node_id, frame)| {
             tree.find_node(*node_id)
                 .and_then(|node| node.window_id())
-                .filter(|window| *window == WindowId(1))
+                .filter(|window| *window == LogicalWindowId(1))
                 .map(|_| *frame)
         })
         .expect("the reflowed window has a new slot");
@@ -450,7 +460,7 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
         .find_map(|(node_id, frame)| {
             tree.find_node(*node_id)
                 .and_then(|node| node.window_id())
-                .filter(|window| *window == WindowId(2))
+                .filter(|window| *window == LogicalWindowId(2))
                 .map(|_| *frame)
         })
         .expect("the survivor keeps its slot");
@@ -529,7 +539,7 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
         .find_map(|(node_id, frame)| {
             tree.find_node(*node_id)
                 .and_then(|node| node.window_id())
-                .filter(|window| *window == WindowId(2))
+                .filter(|window| *window == LogicalWindowId(2))
                 .map(|_| *frame)
         })
         .expect("the survivor keeps its slot");
@@ -626,7 +636,7 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
         .find_map(|(node_id, frame)| {
             tree.find_node(*node_id)
                 .and_then(|node| node.window_id())
-                .filter(|window| *window == WindowId(3))
+                .filter(|window| *window == LogicalWindowId(3))
                 .map(|_| *frame)
         })
         .expect("window 3 keeps its slot");
@@ -755,7 +765,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         .find_map(|(node_id, frame)| {
             tree.find_node(*node_id)
                 .and_then(|node| node.window_id())
-                .filter(|window| *window == WindowId(2))
+                .filter(|window| *window == LogicalWindowId(2))
                 .map(|_| *frame)
         })
         .expect("the survivor keeps its slot");
@@ -867,7 +877,7 @@ fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
     );
     host.start();
     assert!(
-        host.spaces.parks_real_window(WindowId(2)),
+        host.spaces.parks_real_window(LogicalWindowId(2)),
         "the oversized window starts parked"
     );
     let parked_before = desktop_state

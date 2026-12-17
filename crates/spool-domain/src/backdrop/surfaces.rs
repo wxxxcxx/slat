@@ -1,12 +1,14 @@
-use crate::{BackdropPresentationSpec, BackdropState, ContainerTree, Rect, SpaceId, WindowId};
+use crate::{
+    BackdropPresentationSpec, BackdropState, ContainerTree, LogicalWindowId, Rect, SpaceId,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Stable identity of a surface. `NodeId` is rebuilt every layout pass, so it
-/// must never key a platform window; `WindowId` and the single resize gesture
+/// must never key a platform window; `LogicalWindowId` and the single resize gesture
 /// are the only identities that survive a retile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BackdropSurfaceKey {
-    Window(WindowId),
+    Window(LogicalWindowId),
     SplitResize,
 }
 
@@ -25,13 +27,13 @@ pub struct BackdropSurface {
 /// Everything one Space knows about backdrop states at one instant.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BackdropCandidates {
-    pub drag_source: Option<WindowId>,
+    pub drag_source: Option<LogicalWindowId>,
     /// Every candidate target; the active one is also listed here.
-    pub drag_targets: Vec<WindowId>,
-    pub drag_target_active: Option<WindowId>,
+    pub drag_targets: Vec<LogicalWindowId>,
+    pub drag_target_active: Option<LogicalWindowId>,
     /// The parent container rect of the split currently being resized.
     pub split_resize: Option<Rect>,
-    pub maximized: Option<WindowId>,
+    pub maximized: Option<LogicalWindowId>,
 }
 
 /// Highest first, for the states a *window* can carry. A window takes the
@@ -87,7 +89,7 @@ pub fn backdrop_surfaces(
         }];
     }
 
-    let mut states_by_window: BTreeMap<WindowId, Vec<BackdropState>> = BTreeMap::new();
+    let mut states_by_window: BTreeMap<LogicalWindowId, Vec<BackdropState>> = BTreeMap::new();
     if let Some(window) = candidates.drag_source {
         states_by_window
             .entry(window)
@@ -188,7 +190,7 @@ pub trait BackdropPresenting {
 }
 
 /// The window each surface belongs to, for the daemon's coverage filter.
-pub fn surface_window(surface: &BackdropSurface) -> Option<WindowId> {
+pub fn surface_window(surface: &BackdropSurface) -> Option<LogicalWindowId> {
     match surface.key {
         BackdropSurfaceKey::Window(window) => Some(window),
         BackdropSurfaceKey::SplitResize => None,

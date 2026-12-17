@@ -1,7 +1,7 @@
 use super::super::containment::calculate_offscreen_rect;
 use crate::{
-    PassFacts, Rect, SnapshotTarget, StandInContent, StandInPresenter, WindowId, WindowWriteError,
-    WindowWriting, WriteIntent,
+    LogicalWindowId, PassFacts, Rect, SnapshotTarget, StandInContent, StandInPresenter,
+    WindowWriteError, WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
 };
 
 /// Enter one window's transition (ADR-0021 order): cover first, then park
@@ -13,7 +13,7 @@ use crate::{
 /// flight from `from`; `Err` leaves the cover over the window where it is
 /// and starts no flight — the next reconcile converges the container.
 pub(in crate::layout) fn cover_and_park(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     from: Rect,
     to: Rect,
     facts: &PassFacts,
@@ -34,5 +34,8 @@ pub(in crate::layout) fn cover_and_park(
         },
     );
     let park_at = calculate_offscreen_rect(from.size, facts.screen_bounds, facts.offscreen_corner);
-    writer.write(window_id, WriteIntent::park(park_at))
+    writer.write(
+        legacy_logical_to_surface(window_id),
+        WriteIntent::park(park_at),
+    )
 }

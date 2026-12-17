@@ -7,6 +7,7 @@ mod debug_seam;
 mod engine_host;
 mod engine_loop;
 mod hotkey_router;
+mod identity_bridge;
 mod level_dispatch;
 mod lifecycle;
 mod profile_store;

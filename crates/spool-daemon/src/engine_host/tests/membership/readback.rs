@@ -1,6 +1,7 @@
 //! Deferring and confirming Space membership reads and writebacks.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn an_unreadable_membership_readback_defers_instead_of_failing() {
@@ -36,7 +37,7 @@ fn an_unreadable_membership_readback_defers_instead_of_failing() {
         "an unreadable readback is not evidence the move failed"
     );
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(1)),
         "engine membership stays uncommitted"
     );
@@ -56,7 +57,10 @@ fn an_unreadable_membership_readback_defers_instead_of_failing() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(2))
+    );
 }
 
 #[test]
@@ -92,7 +96,10 @@ fn a_platform_that_applies_membership_immediately_confirms_on_the_next_tick() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(2))
+    );
 }
 
 #[test]
@@ -131,8 +138,8 @@ fn a_startup_window_with_unreadable_membership_resolves_against_the_visible_spac
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
-        !host.rule_ledgers.decisions.contains(WindowId(1))
-            && !host.rule_ledgers.decisions.contains(WindowId(2)),
+        !host.rule_ledgers.decisions.contains(LogicalWindowId(1))
+            && !host.rule_ledgers.decisions.contains(LogicalWindowId(2)),
         "an unreadable startup membership records no Decision"
     );
     assert!(desktop.state().borrow().space_moves.is_empty());
@@ -154,7 +161,7 @@ fn a_startup_window_with_unreadable_membership_resolves_against_the_visible_spac
     }
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.rule_ledgers.decisions.get(WindowId(1)),
+        host.rule_ledgers.decisions.get(LogicalWindowId(1)),
         Some(&RuleDecision::NotAdopted)
     );
     assert_eq!(

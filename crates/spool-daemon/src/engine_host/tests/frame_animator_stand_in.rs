@@ -9,6 +9,7 @@
 //! (ADR-0046 as amended by Item #155; ADR-0044 §2's AppKit animation is gone).
 
 use super::*;
+use spool_domain::LogicalWindowId;
 use spool_domain::{FrameAnimationSpec, frame_write_operations};
 use std::time::{Duration, Instant};
 
@@ -322,7 +323,7 @@ fn animation_off_starts_no_stand_in_timeline() {
         offscreen_corner: host.spaces.config().offscreen_corner,
     };
     let decision = host.presentation.decide(
-        WindowId(1),
+        LogicalWindowId(1),
         LayoutEffect::PlaceRealWindow(to),
         Some(from),
         &pass,

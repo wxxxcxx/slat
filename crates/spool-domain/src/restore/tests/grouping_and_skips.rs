@@ -1,30 +1,30 @@
 use super::super::{RestoreGroup, RestoreService, group_windows_by_pid};
 use super::support::{fake, managed_and_parked};
-use crate::{DiagnosticLevel, ProcessId, WindowId};
+use crate::{DiagnosticLevel, LogicalWindowId, ProcessId};
 use std::time::Duration;
 
 #[test]
 fn candidates_group_by_application_with_windows_in_order() {
     let groups = group_windows_by_pid([
-        (WindowId(5), Some(ProcessId(9))),
-        (WindowId(2), Some(ProcessId(3))),
-        (WindowId(7), Some(ProcessId(3))),
-        (WindowId(4), None),
+        (LogicalWindowId(5), Some(ProcessId(9))),
+        (LogicalWindowId(2), Some(ProcessId(3))),
+        (LogicalWindowId(7), Some(ProcessId(3))),
+        (LogicalWindowId(4), None),
     ]);
     assert_eq!(
         groups,
         vec![
             RestoreGroup {
                 pid: Some(ProcessId(3)),
-                windows: vec![WindowId(2), WindowId(7)],
+                windows: vec![LogicalWindowId(2), LogicalWindowId(7)],
             },
             RestoreGroup {
                 pid: Some(ProcessId(9)),
-                windows: vec![WindowId(5)],
+                windows: vec![LogicalWindowId(5)],
             },
             RestoreGroup {
                 pid: None,
-                windows: vec![WindowId(4)],
+                windows: vec![LogicalWindowId(4)],
             },
         ],
         "groups are ordered by pid, windows ascending, unknown owners last"
@@ -46,7 +46,12 @@ fn grouping_an_empty_plan_has_no_groups() {
 fn a_window_the_application_keeps_out_of_the_way_is_counted_not_skipped() {
     let windows = [(10, 1)];
     let (desktop, writer, diagnostics, _) = fake(&windows, &[], 0, 1);
-    desktop.0.lock().unwrap().minimized.insert(WindowId(10));
+    desktop
+        .0
+        .lock()
+        .unwrap()
+        .minimized
+        .insert(LogicalWindowId(10));
     let (managed, parked) = managed_and_parked(&windows);
 
     let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
@@ -76,8 +81,13 @@ fn a_window_the_application_keeps_out_of_the_way_is_counted_not_skipped() {
 fn a_window_the_application_refuses_to_move_is_counted_not_skipped() {
     let windows = [(10, 1)];
     let (desktop, writer, diagnostics, _) = fake(&windows, &[], 0, 1);
-    desktop.0.lock().unwrap().immovable.insert(WindowId(10));
-    let managed = vec![WindowId(10)];
+    desktop
+        .0
+        .lock()
+        .unwrap()
+        .immovable
+        .insert(LogicalWindowId(10));
+    let managed = vec![LogicalWindowId(10)];
 
     let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
         .with_policy(1, Duration::ZERO)
@@ -104,8 +114,13 @@ fn a_window_the_application_refuses_to_move_is_counted_not_skipped() {
 fn a_candidate_no_live_read_can_describe_is_counted_not_skipped() {
     let windows = [(10, 1)];
     let (desktop, writer, diagnostics, _) = fake(&windows, &[], 0, 1);
-    desktop.0.lock().unwrap().unreadable.insert(WindowId(10));
-    let managed = vec![WindowId(10)];
+    desktop
+        .0
+        .lock()
+        .unwrap()
+        .unreadable
+        .insert(LogicalWindowId(10));
+    let managed = vec![LogicalWindowId(10)];
 
     let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
         .with_policy(1, Duration::ZERO)

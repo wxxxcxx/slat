@@ -4,7 +4,7 @@ use super::panel_hit::{
 };
 use crate::*;
 use objc2_app_kit::NSScreen;
-use spool_domain::{BackdropSurface, BackdropSurfaceKey, WindowId};
+use spool_domain::{BackdropSurface, BackdropSurfaceKey};
 
 /// The per-Space Underlay contract: one resident `BelowNormal(1)` panel that
 /// draws backdrop bands and **nothing interactive**.
@@ -40,7 +40,7 @@ pub(crate) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         ProbeFailure::Failed("underlay probe display had no current Space".into())
     })?;
     let band = BackdropSurface {
-        key: BackdropSurfaceKey::Window(WindowId(1)),
+        key: BackdropSurfaceKey::Window(LogicalWindowId(1)),
         state: spool_domain::BackdropState::Maximized,
         rect: display.visible_frame,
         corner_radius: 16.0,

@@ -1,10 +1,10 @@
 use super::support::{fixture, fixture_for, run};
 use crate::layout::{LayoutMemory, LayoutWindowReason, LayoutWindowStatus, TransitionKind};
-use crate::{Rect, WindowId, WindowLimits};
+use crate::{LogicalWindowId, Rect, WindowLimits};
 
 #[test]
 fn normal_state_places_the_real_window_at_the_container_rect() {
-    let id = WindowId(5_200_001);
+    let id = LogicalWindowId(5_200_001);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -25,7 +25,7 @@ fn normal_state_places_the_real_window_at_the_container_rect() {
 
 #[test]
 fn a_first_reconcile_skips_a_window_already_at_its_target_frame() {
-    let id = WindowId(5_200_014);
+    let id = LogicalWindowId(5_200_014);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let target = fixture.tree.compute_layout(fixture.screen)[&fixture.tree.all_leaves()[0].0];
     fixture
@@ -56,8 +56,8 @@ fn a_first_reconcile_skips_a_window_already_at_its_target_frame() {
 
 #[test]
 fn layout_report_contains_only_mismatched_windows_in_the_write_projection() {
-    let settled = WindowId(5_200_015);
-    let displaced = WindowId(5_200_016);
+    let settled = LogicalWindowId(5_200_015);
+    let displaced = LogicalWindowId(5_200_016);
     let mut fixture = fixture_for(&[settled, displaced], WindowLimits::unconstrained());
     let layouts = fixture.tree.compute_layout(fixture.screen);
     let settled_leaf = fixture.tree.find_leaf(settled).unwrap().0;
@@ -110,8 +110,8 @@ fn layout_report_contains_only_mismatched_windows_in_the_write_projection() {
 
 #[test]
 fn layout_report_still_describes_a_window_whose_facts_disappeared() {
-    let settled = WindowId(5_200_018);
-    let vanished = WindowId(5_200_019);
+    let settled = LogicalWindowId(5_200_018);
+    let vanished = LogicalWindowId(5_200_019);
     let mut fixture = fixture_for(&[settled, vanished], WindowLimits::unconstrained());
     fixture.state.borrow_mut().windows.remove(&vanished);
     let mut memory = LayoutMemory::default();
@@ -137,8 +137,8 @@ fn layout_report_still_describes_a_window_whose_facts_disappeared() {
 
 #[test]
 fn layout_report_separates_unreadable_facts_from_absent_windows() {
-    let readable = WindowId(5_200_020);
-    let unreadable = WindowId(5_200_021);
+    let readable = LogicalWindowId(5_200_020);
+    let unreadable = LogicalWindowId(5_200_021);
     let mut fixture = fixture_for(&[readable, unreadable], WindowLimits::unconstrained());
     fixture.state.borrow_mut().unreadable_window_for = Some(unreadable);
     let mut memory = LayoutMemory::default();

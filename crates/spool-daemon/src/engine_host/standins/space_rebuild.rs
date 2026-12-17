@@ -3,6 +3,7 @@ use super::space::{
     PendingRebuild, StandInMismatch,
 };
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{DiagnosticLevel, DirtyReason};
 use spool_domain::{SnapshotTarget, StandInContent};
 
@@ -48,7 +49,7 @@ where
                     if entry.presented {
                         // The target Space rebuild must not reuse the
                         // proxy bound to the source Space (ADR-0024).
-                        self.standins.retire(window_id);
+                        self.standins.retire(legacy_surface_to_logical(window_id));
                         entry.presented = false;
                     }
                     self.present_rebuild(window_id, rect, entry.content.clone(), snapshot_target);
@@ -105,15 +106,15 @@ where
         mismatch: StandInMismatch,
     ) {
         match mismatch {
-            StandInMismatch::Space => self.standins.retire(window_id),
-            StandInMismatch::Rect => self.standins.dismiss(window_id),
+            StandInMismatch::Space => self.standins.retire(legacy_surface_to_logical(window_id)),
+            StandInMismatch::Rect => self.standins.dismiss(legacy_surface_to_logical(window_id)),
         }
     }
 
     pub(super) fn cached_rebuild_rect(&self, window_id: WindowId, space: SpaceId) -> Option<Rect> {
         self.spaces
             .layout_memory_for_space(space)
-            .and_then(|memory| memory.interaction_rect(window_id))
+            .and_then(|memory| memory.interaction_rect(legacy_surface_to_logical(window_id)))
     }
 
     /// The rect and snapshot target a rebuild re-presents, read once from the
@@ -126,8 +127,11 @@ where
         space: SpaceId,
     ) -> Option<(Rect, Option<SnapshotTarget>)> {
         let memory = self.spaces.layout_memory_for_space(space)?;
-        let rect = memory.interaction_rect(window_id)?;
-        Some((rect, memory.projected_snapshot_target(window_id)))
+        let rect = memory.interaction_rect(legacy_surface_to_logical(window_id))?;
+        Some((
+            rect,
+            memory.projected_snapshot_target(legacy_surface_to_logical(window_id)),
+        ))
     }
 
     /// The content a frame rewrite or rebuild keeps: the last screenshot if
@@ -154,14 +158,16 @@ where
         content: StandInContent,
         snapshot_target: Option<SnapshotTarget>,
     ) {
-        self.standins.present(window_id, rect, content);
+        self.standins
+            .present(legacy_surface_to_logical(window_id), rect, content);
         // The rebuild creates a new platform window, which starts with no
         // control presentation. Re-push the cluster from the capability state
         // the engine already holds so a pointer that never moved still sees a
         // live cluster.
         self.present_standin_controls(window_id);
         if let Some(target) = snapshot_target {
-            self.standins.register_snapshot(window_id, target);
+            self.standins
+                .register_snapshot(legacy_surface_to_logical(window_id), target);
         }
     }
 

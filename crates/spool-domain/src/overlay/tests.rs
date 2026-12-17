@@ -13,8 +13,8 @@ fn split_tree() -> ContainerTree {
         NodeId(3),
         SplitOrientation::Horizontal,
         vec![
-            ContainerNode::leaf(NodeId(1), crate::WindowId(101)),
-            ContainerNode::leaf(NodeId(2), crate::WindowId(102)),
+            ContainerNode::leaf(NodeId(1), crate::LogicalWindowId(101)),
+            ContainerNode::leaf(NodeId(2), crate::LogicalWindowId(102)),
         ],
         Some(vec![0.5, 0.5]),
     );
@@ -74,9 +74,9 @@ fn every_sibling_pair_gets_its_own_full_length_divider() {
         NodeId(9),
         SplitOrientation::Horizontal,
         vec![
-            ContainerNode::leaf(NodeId(1), crate::WindowId(101)),
-            ContainerNode::leaf(NodeId(2), crate::WindowId(102)),
-            ContainerNode::leaf(NodeId(4), crate::WindowId(103)),
+            ContainerNode::leaf(NodeId(1), crate::LogicalWindowId(101)),
+            ContainerNode::leaf(NodeId(2), crate::LogicalWindowId(102)),
+            ContainerNode::leaf(NodeId(4), crate::LogicalWindowId(103)),
         ],
         Some(vec![0.25, 0.5, 0.25]),
     );
@@ -107,8 +107,8 @@ fn a_vertical_split_divider_runs_across_the_parent_width() {
         NodeId(3),
         SplitOrientation::Vertical,
         vec![
-            ContainerNode::leaf(NodeId(1), crate::WindowId(101)),
-            ContainerNode::leaf(NodeId(2), crate::WindowId(102)),
+            ContainerNode::leaf(NodeId(1), crate::LogicalWindowId(101)),
+            ContainerNode::leaf(NodeId(2), crate::LogicalWindowId(102)),
         ],
         Some(vec![0.5, 0.5]),
     )));
@@ -226,8 +226,8 @@ fn vertical_drag_down_increases_the_top_child_ratio() {
         NodeId(3),
         SplitOrientation::Vertical,
         vec![
-            ContainerNode::leaf(NodeId(1), crate::WindowId(101)),
-            ContainerNode::leaf(NodeId(2), crate::WindowId(102)),
+            ContainerNode::leaf(NodeId(1), crate::LogicalWindowId(101)),
+            ContainerNode::leaf(NodeId(2), crate::LogicalWindowId(102)),
         ],
         Some(vec![0.5, 0.5]),
     )));

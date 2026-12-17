@@ -8,6 +8,8 @@
 
 use super::*;
 use crate::engine_host::reconcile::LIVENESS_POLL_INTERVAL;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// Everything below runs on the `TestDesktop` world unless it needs the
 /// scripted writer's per-window records. Turning the batch read on is what
@@ -42,7 +44,7 @@ fn mark_dead_with_inventory_caught_up(world: &Rc<RefCell<TestWorld>>, window_id:
 fn animated_report(window_id: WindowId, from: Rect, to: Rect) -> spool_domain::LayoutPassReport {
     spool_domain::LayoutPassReport {
         window_results: vec![spool_domain::LayoutWindowReport {
-            window_id,
+            window_id: legacy_surface_to_logical(window_id),
             transition: spool_domain::FrameTransition {
                 from: Some(from),
                 to,
@@ -81,14 +83,19 @@ fn the_liveness_poll_runs_once_per_interval() {
     mark_dead_while_snapshot_pending(&world, WindowId(1));
     host.on_tick();
     assert!(
-        host.spaces.managed_window_ids().contains(&WindowId(1)),
+        host.spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1)),
         "a tick inside the interval must not read the WindowServer again"
     );
 
     std::thread::sleep(LIVENESS_POLL_INTERVAL + Duration::from_millis(40));
     host.on_tick();
     assert!(
-        !host.spaces.managed_window_ids().contains(&WindowId(1)),
+        !host
+            .spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1)),
         "the next interval's poll evicts the window WindowServer omitted"
     );
 }
@@ -106,7 +113,10 @@ fn a_fixture_desktop_is_never_judged_by_the_window_server() {
     mark_dead_while_snapshot_pending(&world, WindowId(1));
     host.poll_window_liveness_if_due(start);
     assert!(
-        !host.spaces.managed_window_ids().contains(&WindowId(1)),
+        !host
+            .spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1)),
         "without a fixture the poll judges the window as gone"
     );
 
@@ -118,7 +128,9 @@ fn a_fixture_desktop_is_never_judged_by_the_window_server() {
     host.install_e2e_focus_answer_for_test(Some(WindowId(1)));
     host.poll_window_liveness_if_due(start);
     assert!(
-        host.spaces.managed_window_ids().contains(&WindowId(1)),
+        host.spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1)),
         "the fixture's windows are the engine's, not the WindowServer's"
     );
 }
@@ -134,20 +146,27 @@ fn the_poll_answers_its_interval_from_the_instant_it_is_given() {
     let start = Instant::now();
     host.poll_window_liveness_if_due(start);
     assert!(
-        host.spaces.managed_window_ids().contains(&WindowId(1)),
+        host.spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1)),
         "the first poll finds every window alive"
     );
 
     mark_dead_while_snapshot_pending(&world, WindowId(1));
     host.poll_window_liveness_if_due(start + LIVENESS_POLL_INTERVAL / 2);
     assert!(
-        host.spaces.managed_window_ids().contains(&WindowId(1)),
+        host.spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1)),
         "half an interval is not due"
     );
 
     host.poll_window_liveness_if_due(start + LIVENESS_POLL_INTERVAL);
     assert!(
-        !host.spaces.managed_window_ids().contains(&WindowId(1)),
+        !host
+            .spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1)),
         "exactly one interval later the omitted window is evicted"
     );
 }
@@ -164,7 +183,10 @@ fn a_dead_window_is_evicted_while_the_snapshot_stays_pending() {
     host.on_tick();
 
     assert!(
-        !host.spaces.managed_window_ids().contains(&WindowId(1)),
+        !host
+            .spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1)),
         "the liveness poll evicts before the gate: {:?}",
         host.spaces.managed_window_ids()
     );
@@ -246,7 +268,9 @@ fn an_unreadable_window_server_evicts_nothing() {
     host.on_tick();
 
     assert!(
-        host.spaces.managed_window_ids().contains(&WindowId(1)),
+        host.spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1)),
         "an unreadable WindowServer proves nothing about the window"
     );
     assert!(
@@ -277,22 +301,25 @@ fn a_dead_window_in_another_space_is_evicted_without_touching_this_one() {
     );
     host.spaces.insert_into_space(
         SpaceId(9),
-        WindowId(3),
+        LogicalWindowId(3),
         Rect::new(0.0, 0.0, 60.0, 60.0),
         FocusOwner::None,
     );
-    assert_eq!(host.spaces.window_space(WindowId(3)), Some(SpaceId(9)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(3)),
+        Some(SpaceId(9))
+    );
     mark_dead_while_snapshot_pending(&world, WindowId(3));
     host.on_tick();
 
     assert_eq!(
-        host.spaces.window_space(WindowId(3)),
+        host.spaces.window_space(LogicalWindowId(3)),
         None,
         "the off-Space dead window is evicted from its own Space"
     );
     let ids = host.spaces.window_ids_for_space(current);
     assert!(
-        ids.contains(&WindowId(1)) && ids.contains(&WindowId(2)),
+        ids.contains(&LogicalWindowId(1)) && ids.contains(&LogicalWindowId(2)),
         "the visible Space is untouched: {ids:?}"
     );
 }
@@ -306,7 +333,7 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
     host.start();
     let _ = host.scheduler.take_for_tick();
     host.standins.present(
-        WindowId(1),
+        LogicalWindowId(1),
         Rect::new(0.0, 0.0, 100.0, 100.0),
         spool_domain::StandInContent::Snapshot(None),
     );
@@ -329,7 +356,12 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
     mark_dead_while_snapshot_pending(&world, WindowId(1));
     host.on_tick();
 
-    assert!(!host.spaces.managed_window_ids().contains(&WindowId(1)));
+    assert!(
+        !host
+            .spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1))
+    );
     assert!(
         !standins.presented_windows().contains(&WindowId(1)),
         "the cover of an evicted window is dismissed: {:?}",

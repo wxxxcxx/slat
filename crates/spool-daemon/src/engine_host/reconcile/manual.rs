@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_logical_to_surface;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -104,7 +105,10 @@ where
             // unreadable membership still has the active display to fall back
             // to, which is what Spec §5.2 step 2 asks for, so it does not stop
             // the rescue.
-            let spaces = match self.desktop.spaces_of_window(window_id) {
+            let spaces = match self
+                .desktop
+                .spaces_of_window(legacy_logical_to_surface(window_id))
+            {
                 Ok(spaces) => spaces.unwrap_or_else(|| vec![space]),
                 Err(_) => vec![space],
             };
@@ -113,7 +117,7 @@ where
             else {
                 continue;
             };
-            match self.write_reanchored_park(window_id, target) {
+            match self.write_reanchored_park(legacy_logical_to_surface(window_id), target) {
                 Ok(()) => {
                     self.spaces.reanchor_parked_window(window_id, target);
                 }

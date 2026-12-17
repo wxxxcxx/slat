@@ -1,6 +1,8 @@
 //! Reconcile passes that arrive before, during and after a running flight.
 
 use super::super::*;
+use crate::identity_bridge::legacy_logical_to_surface;
+use spool_domain::LogicalWindowId;
 
 /// The keyboard swap under the ADR-0044 2026-12-03 Amendment (item #138):
 /// both swapped windows' targets hold each window's own size limits, so the
@@ -99,7 +101,9 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
         let place = landed_writes
             .iter()
             .rev()
-            .find(|write| write.window_id == *window_id && write.kind.is_place())
+            .find(|write| {
+                write.window_id == legacy_logical_to_surface(*window_id) && write.kind.is_place()
+            })
             .expect("the timeline wrote the changed window");
         assert_eq!(
             place.frame,
@@ -110,7 +114,7 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
             .borrow()
             .windows
             .iter()
-            .find(|live| live.id() == *window_id)
+            .find(|live| live.id() == legacy_logical_to_surface(*window_id))
             .unwrap()
             .frame
             .unwrap();
@@ -171,7 +175,7 @@ fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
     assert_eq!(presentations_at_start, 1, "the cover is up");
     assert_eq!(
         host.presentation.animated_windows(),
-        BTreeSet::from([WindowId(1)]),
+        BTreeSet::from([LogicalWindowId(1)]),
         "precondition: the seeded flight runs"
     );
 
@@ -246,7 +250,7 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
         .unwrap()
         .frame
         .unwrap();
-    standins.present(WindowId(1), landed, StandInContent::Snapshot(None));
+    standins.present(LogicalWindowId(1), landed, StandInContent::Snapshot(None));
     let before_reconcile = recording.presentations.borrow().len();
     recording.frames.borrow_mut().insert(
         WindowId(1),

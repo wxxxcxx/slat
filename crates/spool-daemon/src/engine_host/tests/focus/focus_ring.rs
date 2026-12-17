@@ -5,6 +5,7 @@
 //! that names a *different* managed window with a readable presented surface.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 fn ring_host() -> (
     EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
@@ -121,7 +122,7 @@ fn a_presented_cover_without_a_frame_fact_plays_nothing() {
     // The presenter shows a cover, but the frame read fails: the real window's
     // parked rectangle is not a surface the user can see.
     standins.present(
-        WindowId(2),
+        LogicalWindowId(2),
         Rect::new(120.0, 80.0, 400.0, 300.0),
         StandInContent::Snapshot(None),
     );
@@ -255,8 +256,8 @@ fn a_floating_window_plays_a_ring_through_the_same_path() {
         .borrow_mut()
         .window_server_frames
         .insert(WindowId(2), frame);
-    host.spaces.add_floating_window(WindowId(2));
-    host.spaces.focus_floating_window(WindowId(2));
+    host.spaces.add_floating_window(LogicalWindowId(2));
+    host.spaces.focus_floating_window(LogicalWindowId(2));
 
     host.on_system_event(SystemEvent::FocusChanged(Some(WindowId(2))));
 

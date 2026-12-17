@@ -1,6 +1,7 @@
 //! Revealing the Stand-In cluster and its controls from hover and click.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 /// The engine only ever holds `Box<dyn EngineStandIns>`, and production puts
 /// `ManagedStandIns` there. A recording `EngineStandIns` bypasses that wrapper,
@@ -21,7 +22,7 @@ fn hover_reaches_the_platform_presenter_through_the_production_standin_wrapper()
         Box::new(TestDiagnostics::default()),
     );
     managed.present(
-        WindowId(1),
+        LogicalWindowId(1),
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         StandInContent::Snapshot(None),
     );

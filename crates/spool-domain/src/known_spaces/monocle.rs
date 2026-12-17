@@ -5,7 +5,7 @@
 //! names. The decision below is pure so the four branches of the ADR's target
 //! rule stay one table instead of an if-cascade spread over the daemon.
 
-use crate::WindowId;
+use crate::LogicalWindowId;
 
 /// What the focus event trace names, resolved against the Known Space being
 /// evaluated.
@@ -13,11 +13,11 @@ use crate::WindowId;
 pub enum MonocleFocusFact {
     /// This Space's Window Chain window. The chain's entry whitelist already
     /// requires the standard-window subrole, so this is a standard window.
-    Tiled(WindowId),
+    Tiled(LogicalWindowId),
     /// A standard, layout-writable window that is not in this Space's Window
     /// Chain: a Floating Layer window, or a standard window no Space manages
     /// yet. It can carry Monocle, so it becomes the target.
-    FloatingStandard(WindowId),
+    FloatingStandard(LogicalWindowId),
     /// A standard window the engine cannot maximize: its frame is unreadable
     /// or it refuses a layout write. There is no target to name, so the active
     /// maximize is restored (Monocle itself stays on).
@@ -44,7 +44,7 @@ pub enum MonocleDecision {
     /// without maximizing the newly focused window. Monocle stays on.
     Restore,
     /// Maximize this standard window (a no-op when it already is the target).
-    Maximize(WindowId),
+    Maximize(LogicalWindowId),
 }
 
 /// Resolve one Space's Monocle target from the focus event trace.
@@ -57,7 +57,7 @@ pub enum MonocleDecision {
 /// focus still freeze.
 pub fn monocle_decision(
     monocle: bool,
-    maximize_target: Option<WindowId>,
+    maximize_target: Option<LogicalWindowId>,
     focus: MonocleFocusFact,
 ) -> MonocleDecision {
     if !monocle {

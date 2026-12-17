@@ -6,6 +6,7 @@
 //! Space is visible (ADR-0024).
 
 use super::EngineHost;
+use crate::identity_bridge::{legacy_surface_to_logical, surface_set};
 use spool_domain::{
     DiagnosticLevel, DisplayInfo, SpaceId, StandInContent, WindowId, WindowWriting,
     rectangles_within_tolerance,
@@ -164,17 +165,18 @@ where
         // snapshot proxy: a window that became Normal/Centered in the layout
         // memory no longer needs (and must not get) a stand-in.
         self.standin_space.pending.retain(|window_id, entry| {
-            let Some(space) = self.spaces.window_space(*window_id) else {
+            let logical = legacy_surface_to_logical(*window_id);
+            let Some(space) = self.spaces.window_space(logical) else {
                 return false;
             };
             // A window moved to another Known Space while pending must rebuild
             // in its current Space, not the one it was misplaced in.
             entry.target_space = space;
-            tiling.contains(window_id)
+            tiling.contains(&logical)
                 && self
                     .spaces
                     .layout_memory_for_space(space)
-                    .is_some_and(|memory| memory.has_standin_proxy(*window_id))
+                    .is_some_and(|memory| memory.has_standin_proxy(logical))
         });
 
         // The transition timeline owns the *rect* of every window it animates:
@@ -189,19 +191,20 @@ where
         // which is correct again by then. Without an animation this set is
         // empty, so the instant path keeps converging exactly as before.
         let animated = self.presentation.animated_windows();
+        let anim_surface = surface_set(&animated);
         let presented = self.standins.presented_standins();
         for (window_id, standin_window) in &presented {
-            self.check_standin_space(*window_id, *standin_window, &visible_spaces, &animated);
+            self.check_standin_space(*window_id, *standin_window, &visible_spaces, &anim_surface);
         }
         // A stand-in that is gone has no frame to converge; forget its count so
         // a later presentation starts a new observation. An animating cover's
         // count is dropped too: its divergence is the animation delta, not a
         // drift episode, and convergence after landing starts from zero.
+        let presented_ids: BTreeSet<WindowId> =
+            presented.iter().map(|(window_id, _)| *window_id).collect();
         self.standin_space.rect_deviations.retain(|window_id, _| {
-            !animated.contains(window_id)
-                && presented
-                    .iter()
-                    .any(|(presented_id, _)| presented_id == window_id)
+            !animated.contains(&legacy_surface_to_logical(*window_id))
+                && presented_ids.contains(window_id)
         });
         // The exemption Notice is episode-scoped too: keep the mark only while
         // the window still animates and is presented, so the next transition
@@ -209,20 +212,14 @@ where
         self.standin_space
             .rect_exemptions_reported
             .retain(|window_id| {
-                animated.contains(window_id)
-                    && presented
-                        .iter()
-                        .any(|(presented_id, _)| presented_id == window_id)
+                presented_ids.contains(window_id)
+                    && animated.contains(&legacy_surface_to_logical(*window_id))
             });
         // Same rule for the Space-read episode: a window whose stand-in is no
         // longer presented starts from zero when one is presented again.
         self.standin_space
             .space_read_failures
-            .retain(|window_id, _| {
-                presented
-                    .iter()
-                    .any(|(presented_id, _)| presented_id == window_id)
-            });
+            .retain(|window_id, _| presented_ids.contains(window_id));
 
         // Entries whose window left the tiling set were pruned above, so
         // every rebuild attempted here is still for a tiled window.
@@ -236,7 +233,8 @@ where
         visible_spaces: &BTreeSet<SpaceId>,
         animated: &BTreeSet<WindowId>,
     ) {
-        let Some(expected_space) = self.spaces.window_space(window_id) else {
+        let logical = legacy_surface_to_logical(window_id);
+        let Some(expected_space) = self.spaces.window_space(logical) else {
             // No Known Space owns the real window any more: the existing
             // retain/vanish paths decide what happens to the stand-in.
             return;
@@ -372,7 +370,8 @@ where
             // pending rebuild keeps its verification state: if the rewrite
             // does not converge, the next dismissal counts a failed rebuild.
             let content = self.standin_content_to_keep(window_id);
-            self.standins.present(window_id, expected_rect, content);
+            self.standins
+                .present(legacy_surface_to_logical(window_id), expected_rect, content);
             // The platform re-lays out the controls view with the new size;
             // re-push the cluster so its buttons sit on the right geometry and
             // keep the capabilities already read instead of starting blank.

@@ -5,7 +5,7 @@ use crate::layout::{
     apply_interactive_preview_with_transitions,
 };
 use crate::{
-    ContainerNode, InstantPresentation, OffscreenCorner, Rect, Size, WindowId, WindowLimits,
+    ContainerNode, InstantPresentation, LogicalWindowId, OffscreenCorner, Rect, Size, WindowLimits,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// MouseUp commit's slide into the new slot — instead of being written.
 #[test]
 fn the_interactive_transition_landing_retargets_running_flights_and_defers_the_write() {
-    let ids = [WindowId(5_200_110), WindowId(5_200_111)];
+    let ids = [LogicalWindowId(5_200_110), LogicalWindowId(5_200_111)];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     run(&mut fixture, &mut memory);
@@ -83,7 +83,7 @@ fn the_interactive_transition_landing_retargets_running_flights_and_defers_the_w
 /// a second animation on top of their follow covers (ADR-0040, decision 5).
 #[test]
 fn the_interactive_transition_landing_writes_follow_windows_through() {
-    let ids = [WindowId(5_200_120), WindowId(5_200_121)];
+    let ids = [LogicalWindowId(5_200_120), LogicalWindowId(5_200_121)];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     run(&mut fixture, &mut memory);
@@ -102,7 +102,7 @@ fn the_interactive_transition_landing_writes_follow_windows_through() {
     fixture
         .tree
         .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
-    let write_through: BTreeSet<WindowId> = ids.iter().copied().collect();
+    let write_through: BTreeSet<LogicalWindowId> = ids.iter().copied().collect();
 
     let (report, begins) = apply_interactive_layout_with_presentation(
         &fixture.tree,
@@ -136,7 +136,7 @@ fn the_interactive_transition_landing_writes_follow_windows_through() {
 /// the real window is already offscreen — and the same target holds.
 #[test]
 fn the_interactive_transition_landing_retargets_running_timelines() {
-    let id = WindowId(5_200_130);
+    let id = LogicalWindowId(5_200_130);
     let from = Rect::new(0.0, 0.0, 100.0, 100.0);
     let target = Rect::new(200.0, 0.0, 100.0, 100.0);
     let moved_target = Rect::new(400.0, 0.0, 100.0, 100.0);
@@ -206,7 +206,7 @@ fn the_interactive_transition_landing_retargets_running_timelines() {
 /// Slot Drag commit too (ADR-0042 decision 3, ticket 04's off switch).
 #[test]
 fn the_interactive_transition_landing_writes_instantly_under_the_instant_presentation() {
-    let ids = [WindowId(5_200_140), WindowId(5_200_141)];
+    let ids = [LogicalWindowId(5_200_140), LogicalWindowId(5_200_141)];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     run(&mut fixture, &mut memory);
@@ -246,7 +246,7 @@ fn the_interactive_transition_landing_writes_instantly_under_the_instant_present
 /// semantics on the pointer-command path (engineering rule 5).
 #[test]
 fn a_refused_interactive_park_reports_and_defers_to_reconcile() {
-    let ids = [WindowId(5_200_150), WindowId(5_200_151)];
+    let ids = [LogicalWindowId(5_200_150), LogicalWindowId(5_200_151)];
     let from_a = Rect::new(0.0, 0.0, 100.0, 100.0);
     // The target violates the window's known minimum, so the decision
     // routes this window to the park path (ADR-0044 §1 accommodation,

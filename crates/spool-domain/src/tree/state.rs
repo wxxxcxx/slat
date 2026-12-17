@@ -1,5 +1,5 @@
 use super::node::ContainerNode;
-use crate::{LayoutConfig, NodeId, Rect, WindowId};
+use crate::{LayoutConfig, LogicalWindowId, NodeId, Rect};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -29,20 +29,20 @@ impl ContainerTree {
         self.focused_node_id
     }
 
-    pub fn focused_window_id(&self) -> Option<WindowId> {
+    pub fn focused_window_id(&self) -> Option<LogicalWindowId> {
         self.focused_node_id
             .and_then(|id| self.root.as_ref()?.find_node(id))
             .and_then(ContainerNode::window_id)
     }
 
-    pub fn all_leaves(&self) -> Vec<(NodeId, WindowId)> {
+    pub fn all_leaves(&self) -> Vec<(NodeId, LogicalWindowId)> {
         self.root
             .as_ref()
             .map(ContainerNode::all_leaves)
             .unwrap_or_default()
     }
 
-    pub fn all_window_ids(&self) -> Vec<WindowId> {
+    pub fn all_window_ids(&self) -> Vec<LogicalWindowId> {
         self.all_leaves()
             .into_iter()
             .map(|(_, window_id)| window_id)
@@ -53,7 +53,7 @@ impl ContainerTree {
         self.root.as_ref()?.find_node(id)
     }
 
-    pub fn find_leaf(&self, window_id: WindowId) -> Option<(NodeId, WindowId)> {
+    pub fn find_leaf(&self, window_id: LogicalWindowId) -> Option<(NodeId, LogicalWindowId)> {
         self.root.as_ref()?.find_leaf(window_id)
     }
 

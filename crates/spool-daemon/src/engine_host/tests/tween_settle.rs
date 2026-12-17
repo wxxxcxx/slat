@@ -7,6 +7,7 @@
 //! - a frame that keeps missing runs out through the bounded clamp retry.
 
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::WriteAxes;
 
 type Host = EngineHost<TestDesktop, TestWriter, TestDiagnostics>;
@@ -31,7 +32,7 @@ fn arm_expired_exemption(host: &mut Host) {
     host.spaces
         .current_layout_memory_mut()
         .expect("the fixture Space has layout memory")
-        .arm_animation_guard(TWEENED, Instant::now());
+        .arm_animation_guard(legacy_surface_to_logical(TWEENED), Instant::now());
 }
 
 fn writes_of(world: &Rc<RefCell<TestWorld>>, window_id: WindowId) -> usize {
@@ -70,7 +71,7 @@ fn an_expired_animation_guard_is_cleared_and_marks_one_settle_check() {
         host.spaces
             .current_layout_memory_mut()
             .expect("the fixture Space has layout memory")
-            .animation_guard_until(TWEENED)
+            .animation_guard_until(legacy_surface_to_logical(TWEENED))
             .is_none(),
         "the expiry scan removes the deadline it took"
     );

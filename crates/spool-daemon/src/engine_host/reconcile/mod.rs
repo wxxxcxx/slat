@@ -2,6 +2,7 @@ use self::manual::fact_kind;
 use super::EngineDesktop;
 use super::{APPEARED_WRITE_CONFIRM_DELAY, ParkedRescue, describe_rect, frames_close};
 use super::{EngineHost, MaximizeExitAttempt};
+use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, ManualReconcileOutcome,
     PauseReason, PlannedWindowWrite, Reach, SpaceId, SystemEvent, TransitionKind, WindowClass,
@@ -54,10 +55,9 @@ where
                 | WindowFactChange::Minimized(_)
                 | WindowFactChange::Vanished(_)
         ) && (matches!(change, WindowFactChange::Appeared(_))
-            || self
-                .slot_drag
-                .as_ref()
-                .is_some_and(|drag| drag.tracks_window(change.window_id())))
+            || self.slot_drag.as_ref().is_some_and(|drag| {
+                drag.tracks_window(legacy_surface_to_logical(change.window_id()))
+            }))
         {
             self.cancel_slot_drag();
         }
@@ -211,7 +211,7 @@ where
         }
         let Some(planned) = self.spaces.planned_window_write(
             space,
-            window_id,
+            legacy_surface_to_logical(window_id),
             read.limits,
             read.live.frame,
             display.visible_frame,
@@ -225,11 +225,12 @@ where
         // for the same `SnapshotProxy` state.
         if let Some((proxy, target)) = planned.cover() {
             self.standins.present(
-                window_id,
+                legacy_surface_to_logical(window_id),
                 proxy,
                 spool_domain::StandInContent::Snapshot(None),
             );
-            self.standins.register_snapshot(window_id, target);
+            self.standins
+                .register_snapshot(legacy_surface_to_logical(window_id), target);
         }
         // The owning process came from the same WindowServer record the read
         // used; passing it keeps the writer from enumerating the whole session
@@ -280,8 +281,9 @@ where
                 // The cover is already up, so a refused park must take it back
                 // down: the settled pass will decide the window again.
                 if planned.cover().is_some() {
-                    self.standins.dismiss(window_id);
-                    self.standins.unregister_snapshot(window_id);
+                    self.standins.dismiss(legacy_surface_to_logical(window_id));
+                    self.standins
+                        .unregister_snapshot(legacy_surface_to_logical(window_id));
                 }
                 self.report_appeared_window_deferred(window_id, "write refused", error.to_string());
             }
@@ -322,7 +324,10 @@ where
         self.evaluate_rule_for_window(live, Some(visible_space));
         // An unresolved rule (a required fact unreadable) records no decision.
         // The fast path must not guess one from a write.
-        self.rule_ledgers.decisions.get(window_id).is_some()
+        self.rule_ledgers
+            .decisions
+            .get(legacy_surface_to_logical(window_id))
+            .is_some()
     }
 
     /// Which Visible Space the appeared window belongs to, decided exactly like

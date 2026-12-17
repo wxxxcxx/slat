@@ -1,6 +1,6 @@
 use super::super::{ContainerNode, ContainerTree, SplitOrientation};
 use super::support::focus_tree;
-use crate::{FocusDirection, FocusWrapping, LayoutConfig, NodeId, WindowId};
+use crate::{FocusDirection, FocusWrapping, LayoutConfig, LogicalWindowId, NodeId};
 
 #[test]
 fn focus_parent_and_child_preserve_split_identity_and_mru_stack() {
@@ -30,7 +30,7 @@ fn directional_focus_walks_the_tree_and_descends_the_focus_stack() {
     assert_eq!(tree.focus_direction(FocusDirection::Down), Some(leaf_c));
     assert_eq!(tree.focus_direction(FocusDirection::Up), Some(leaf_b));
     assert_eq!(tree.focus_direction(FocusDirection::Left), Some(leaf_a));
-    assert_eq!(tree.focused_window_id(), Some(WindowId(1)));
+    assert_eq!(tree.focused_window_id(), Some(LogicalWindowId(1)));
     assert_eq!(tree.focus_next(), Some(leaf_b));
     tree.set_focused_node(Some(vertical));
     assert_eq!(tree.focus_prev(), Some(leaf_a));
@@ -62,9 +62,9 @@ fn focus_wrapping_on_and_workspace_wrap_to_the_lowest_mru_candidate() {
 
 #[test]
 fn focus_wrapping_force_wraps_within_the_first_matching_parent() {
-    let leaf_x = ContainerNode::leaf(NodeId(10), WindowId(10));
-    let leaf_a = ContainerNode::leaf(NodeId(11), WindowId(11));
-    let leaf_b = ContainerNode::leaf(NodeId(12), WindowId(12));
+    let leaf_x = ContainerNode::leaf(NodeId(10), LogicalWindowId(10));
+    let leaf_a = ContainerNode::leaf(NodeId(11), LogicalWindowId(11));
+    let leaf_b = ContainerNode::leaf(NodeId(12), LogicalWindowId(12));
     let inner = ContainerNode::split(
         NodeId(13),
         SplitOrientation::Horizontal,
@@ -116,12 +116,12 @@ fn focus_wrapping_force_wraps_within_the_first_matching_parent() {
 #[test]
 fn removing_the_focused_window_leaves_no_dangling_focus() {
     let (mut tree, leaf_a, _, leaf_b, _) = focus_tree(FocusWrapping::Off);
-    tree.remove(WindowId(1));
+    tree.remove(LogicalWindowId(1));
     assert_eq!(tree.focused_node_id(), Some(leaf_b));
-    assert_eq!(tree.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(tree.focused_window_id(), Some(LogicalWindowId(2)));
 
-    tree.remove(WindowId(2));
-    tree.remove(WindowId(3));
+    tree.remove(LogicalWindowId(2));
+    tree.remove(LogicalWindowId(3));
     assert_eq!(tree.focused_node_id(), None);
     assert_eq!(tree.focused_window_id(), None);
     assert_eq!(tree.root(), None);

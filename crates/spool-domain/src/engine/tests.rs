@@ -1,7 +1,7 @@
 use super::types::{EngineCommand, EngineCommandResult, PauseReason};
 use crate::{
-    FocusCommand, FocusDirection, FocusOwner, KnownSpaces, LayoutConfig, Rect, SpaceId,
-    WindowClass, WindowId,
+    FocusCommand, FocusDirection, FocusOwner, KnownSpaces, LayoutConfig, LogicalWindowId, Rect,
+    SpaceId, WindowClass,
 };
 
 fn spaces() -> KnownSpaces {
@@ -9,7 +9,7 @@ fn spaces() -> KnownSpaces {
     spaces.ensure_space(SpaceId(1));
     spaces.switch_space(SpaceId(1));
     spaces.retile(
-        &[WindowId(1), WindowId(2), WindowId(3)],
+        &[LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)],
         Rect::new(0.0, 0.0, 1000.0, 800.0),
     );
     spaces
@@ -40,7 +40,7 @@ fn stage_manager_pauses_effective_tiling_without_changing_user_layout_facts() {
     let spaces = spaces();
     let window_ids = spaces.current_view().unwrap().window_ids();
     let profile = spaces.current_view().unwrap().slot_profile().clone();
-    let focus = FocusOwner::Tiling(WindowId(3));
+    let focus = FocusOwner::Tiling(LogicalWindowId(3));
 
     assert!(facts.set_stage_manager_enabled(true));
     assert!(facts.tiling_enabled());
@@ -128,11 +128,11 @@ fn a_command_that_runs_without_focus_still_works_and_a_focus_command_returns_its
                 command: FocusCommand::Right,
                 floating_entry: None,
             },
-            FocusOwner::Tiling(WindowId(1)),
+            FocusOwner::Tiling(LogicalWindowId(1)),
         ),
         EngineCommandResult::Focused {
-            owner: FocusOwner::Tiling(WindowId(2)),
-            focused_window: Some(WindowId(2)),
+            owner: FocusOwner::Tiling(LogicalWindowId(2)),
+            focused_window: Some(LogicalWindowId(2)),
             ..
         }
     ));
@@ -143,17 +143,17 @@ fn a_command_that_runs_without_focus_still_works_and_a_focus_command_returns_its
                 command: FocusCommand::Down,
                 floating_entry: None,
             },
-            FocusOwner::Tiling(WindowId(2)),
+            FocusOwner::Tiling(LogicalWindowId(2)),
         ),
         EngineCommandResult::Focused {
-            owner: FocusOwner::Tiling(WindowId(3)),
-            focused_window: Some(WindowId(3)),
+            owner: FocusOwner::Tiling(LogicalWindowId(3)),
+            focused_window: Some(LogicalWindowId(3)),
             ..
         }
     ));
     assert_eq!(
-        spaces.focus_owner(Some(WindowId(1))),
-        FocusOwner::Tiling(WindowId(1))
+        spaces.focus_owner(Some(LogicalWindowId(1))),
+        FocusOwner::Tiling(LogicalWindowId(1))
     );
 }
 
@@ -165,7 +165,7 @@ fn toggling_floating_removes_the_window_from_the_chain_and_keeps_its_slot_profil
         facts.execute(
             &mut spaces,
             EngineCommand::ToggleFloating,
-            FocusOwner::Tiling(WindowId(2)),
+            FocusOwner::Tiling(LogicalWindowId(2)),
         ),
         EngineCommandResult::ToggledFloating {
             layer: Some(WindowClass::Floating)
@@ -174,9 +174,9 @@ fn toggling_floating_removes_the_window_from_the_chain_and_keeps_its_slot_profil
     let view = spaces.current_view().unwrap();
     assert_eq!(
         view.window_chain().window_ids(),
-        vec![WindowId(1), WindowId(3)]
+        vec![LogicalWindowId(1), LogicalWindowId(3)]
     );
-    assert!(view.floating_layer().contains(WindowId(2)));
+    assert!(view.floating_layer().contains(LogicalWindowId(2)));
     assert_eq!(
         view.slot_profile().ratios(),
         &[crate::DEFAULT_SLOT_RATIO, crate::DEFAULT_SLOT_RATIO]
@@ -190,17 +190,17 @@ fn switching_spaces_preserves_each_chain_and_profile() {
     spaces.set_slot_profile(SpaceId(1), profile.clone());
     spaces.ensure_space(SpaceId(2));
     spaces.switch_space(SpaceId(2));
-    spaces.retile(&[WindowId(8)], Rect::new(0.0, 0.0, 1000.0, 800.0));
+    spaces.retile(&[LogicalWindowId(8)], Rect::new(0.0, 0.0, 1000.0, 800.0));
     spaces.switch_space(SpaceId(1));
     let view = spaces.current_view().unwrap();
     assert_eq!(
         view.window_chain().window_ids(),
-        vec![WindowId(1), WindowId(2), WindowId(3)]
+        vec![LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]
     );
     assert_eq!(view.slot_profile(), &profile);
     spaces.switch_space(SpaceId(2));
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
-        vec![WindowId(8)]
+        vec![LogicalWindowId(8)]
     );
 }

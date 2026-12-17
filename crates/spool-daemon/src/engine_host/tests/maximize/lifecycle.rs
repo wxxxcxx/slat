@@ -1,6 +1,8 @@
 //! Maximize across close, hide, graceful restore and daemon restart.
 
 use super::super::*;
+use crate::identity_bridge::legacy_logical_to_surface;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
@@ -18,7 +20,7 @@ fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
         }
     );
     let parked = world.borrow().frames[&WindowId(2)];
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
 
     world
         .borrow_mut()
@@ -28,7 +30,7 @@ fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
     host.on_tick();
 
     assert_eq!(host.spaces.maximize_target(), None);
-    assert_eq!(host.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(host.focus_owner(), FocusOwner::Tiling(LogicalWindowId(2)));
     assert!(
         last_backdrop_surfaces(&world)
             .iter()
@@ -40,7 +42,7 @@ fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
         .compute_layout(Rect::new(0.0, 25.0, 1_000.0, 750.0));
     let node = current_view(&host.spaces)
         .spine_tree()
-        .find_leaf(WindowId(2))
+        .find_leaf(LogicalWindowId(2))
         .map(|(node_id, _)| node_id)
         .expect("Window 2 remains in the chain");
     assert_eq!(
@@ -49,7 +51,7 @@ fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
         "the parked neighbour returns to its rebuilt chain slot"
     );
     assert!(
-        !host.spaces.parks_real_window(WindowId(2)),
+        !host.spaces.parks_real_window(LogicalWindowId(2)),
         "closing the target leaves no residual offscreen effect for the neighbour"
     );
     assert!(
@@ -76,7 +78,7 @@ fn graceful_restore_moves_a_window_parked_by_maximize_back_on_screen() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
     let display = host.target_display().unwrap().visible_frame;
 
     assert_eq!(host.graceful_restore(), 0);
@@ -231,7 +233,10 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
     for (node_id, frame) in layouts {
         if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
             assert_eq!(
-                world.borrow().frames.get(&window),
+                world
+                    .borrow()
+                    .frames
+                    .get(&legacy_logical_to_surface(window)),
                 Some(&frame),
                 "restart rebuilds window {window:?} from the chain"
             );
@@ -275,7 +280,7 @@ fn refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile() {
         "the refused restore leaves the window outside the visible area"
     );
     assert!(
-        host.spaces.parks_real_window(WindowId(2)),
+        host.spaces.parks_real_window(LogicalWindowId(2)),
         "the refused restore retains the recorded offscreen park effect"
     );
     assert!(!host.spaces.is_maximizing());
@@ -287,7 +292,7 @@ fn refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile() {
     let display = host.target_display().unwrap().visible_frame;
     let tree = current_view(&host.spaces).spine_tree();
     let node = tree
-        .find_leaf(WindowId(2))
+        .find_leaf(LogicalWindowId(2))
         .map(|(node_id, _)| node_id)
         .unwrap();
     let expected = tree.compute_layout(display)[&node];
@@ -300,7 +305,7 @@ fn refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile() {
         world.borrow().frames[&WindowId(2)].origin.y < parked.origin.y,
         "the retry writes a visible chain frame, not the old offscreen frame"
     );
-    assert!(!host.spaces.parks_real_window(WindowId(2)));
+    assert!(!host.spaces.parks_real_window(LogicalWindowId(2)));
     assert_eq!(host.rescue(), RescueOutcome::new(2, 2, 0, 0));
 }
 
@@ -319,7 +324,7 @@ fn returning_to_maximized_space_still_restores_its_layout_and_parked_windows() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
 
     {
         let mut world = world.borrow_mut();
@@ -366,7 +371,7 @@ fn hiding_the_maximized_target_restores_parked_neighbours() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
 
     {
         let mut world = world.borrow_mut();

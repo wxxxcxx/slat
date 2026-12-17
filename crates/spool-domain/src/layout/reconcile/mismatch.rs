@@ -4,7 +4,9 @@ use super::super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
 };
 use super::memory::{LayoutMemory, MismatchProgress};
-use crate::{DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, Rect, WindowId, WindowLimits};
+use crate::{
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, Rect, WindowLimits,
+};
 use std::collections::BTreeMap;
 
 /// What one settled pass should do after it read a frame the already-applied
@@ -32,7 +34,7 @@ pub(in crate::layout) struct MismatchReport<'a> {
 /// (ticket 01 of ADR-0041) and its landing does the clamp accounting.
 pub(in crate::layout) fn handle_mismatch(
     memory: &mut LayoutMemory,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     effect: LayoutEffect,
     live_frame: Option<Rect>,
     report_context: MismatchReport<'_>,
@@ -85,7 +87,7 @@ pub(in crate::layout) fn handle_mismatch(
 /// well as the writes.
 pub(in crate::layout) fn report_clamped(
     diagnostics: &dyn DiagnosticsReporting,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     effect: LayoutEffect,
     live_frame: Option<Rect>,
     limits: Option<WindowLimits>,
@@ -121,7 +123,7 @@ pub(in crate::layout) fn report_clamped(
 
 pub(in crate::layout) fn report_frame_mismatch(
     diagnostics: &dyn DiagnosticsReporting,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     effect: LayoutEffect,
     live_frame: Option<Rect>,
     limits: Option<WindowLimits>,
@@ -188,7 +190,7 @@ fn format_limit(value: Option<f64>, known: bool) -> String {
 pub(in crate::layout) fn report_error(
     diagnostics: &dyn DiagnosticsReporting,
     message: &str,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     reason: String,
     title: Option<&str>,
     report: &mut LayoutPassReport,
@@ -204,7 +206,7 @@ pub(in crate::layout) fn report_error(
 pub(in crate::layout) fn emit_window_error(
     diagnostics: &dyn DiagnosticsReporting,
     message: &str,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     reason: String,
     title: Option<&str>,
 ) {
@@ -227,7 +229,7 @@ pub(in crate::layout) fn emit_window_error(
 
 pub(in crate::layout) fn report_standin_dismissal(
     report: &mut LayoutPassReport,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
 ) {
     if !report.standin_dismissals.contains(&window_id) {
         report.standin_dismissals.push(window_id);

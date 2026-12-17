@@ -16,6 +16,7 @@
 //! delay expired, and could still be pressed.
 
 use crate::engine_host::EngineHost;
+use crate::identity_bridge::legacy_logical_to_surface;
 use spool_domain::{
     DiagnosticsReporting, InteractionPresentationSpec, Point, ProcessId, WindowId, WindowWriting,
 };
@@ -117,7 +118,7 @@ where
             &windows,
             own_process,
         ) {
-            return HoverTarget::Hovered(window_id);
+            return HoverTarget::Hovered(legacy_logical_to_surface(window_id));
         }
         // No tiled Slot: tell "the pointer is over nothing of ours" (the bar
         // may stay for the exit debounce) from "the pointer is over a window

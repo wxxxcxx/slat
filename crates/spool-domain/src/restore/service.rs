@@ -4,8 +4,9 @@ use super::geometry::{centered, is_offscreen};
 use super::standalone::StandaloneRescue;
 use super::types::{RESCUE_SIZE, RescueOutcome};
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, ReadError,
-    WindowFilterOptions, WindowId, WindowReading, WindowWriting,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,
+    LogicalWindowId, ReadError, WindowFilterOptions, WindowReading, WindowWriting,
+    ids::legacy_surface_to_logical,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -44,7 +45,7 @@ impl<'a> RestoreService<'a> {
     /// change Space membership, so bringing it back onto its own display is
     /// safe and does not migrate it into the visible Space. Only an unreadable
     /// Space membership stops the move (ADR-0032).
-    pub fn orphan_rescue(&self, parked: impl Fn(WindowId) -> bool) -> RescueOutcome {
+    pub fn orphan_rescue(&self, parked: impl Fn(LogicalWindowId) -> bool) -> RescueOutcome {
         self.try_orphan_rescue(parked)
             .unwrap_or_else(|_| RescueOutcome::new(0, 0, 0, 0))
     }
@@ -55,7 +56,7 @@ impl<'a> RestoreService<'a> {
     /// rescue" (ADR-0032 — a failed read is not "no change").
     pub fn try_orphan_rescue(
         &self,
-        parked: impl Fn(WindowId) -> bool,
+        parked: impl Fn(LogicalWindowId) -> bool,
     ) -> Result<RescueOutcome, ReadError> {
         let areas = self.core.screen_areas(self.diagnostics);
         let screens = &areas.screens;
@@ -71,13 +72,16 @@ impl<'a> RestoreService<'a> {
         let mut moved = 0;
 
         for metadata in &windows {
-            let live = match self.core.fresh_live_window(metadata.id) {
+            let live = match self
+                .core
+                .fresh_live_window(legacy_surface_to_logical(metadata.id))
+            {
                 Ok(Some(live)) => live,
                 Ok(None) => {
                     report_window_error(
                         self.diagnostics,
                         "window frame unreadable during rescue",
-                        metadata.id,
+                        legacy_surface_to_logical(metadata.id),
                         "window disappeared before its frame was read".into(),
                         None,
                     );
@@ -87,7 +91,7 @@ impl<'a> RestoreService<'a> {
                     report_window_error(
                         self.diagnostics,
                         "window frame unreadable during rescue",
-                        metadata.id,
+                        legacy_surface_to_logical(metadata.id),
                         error.to_string(),
                         None,
                     );
@@ -98,7 +102,7 @@ impl<'a> RestoreService<'a> {
                 report_window_error(
                     self.diagnostics,
                     "window frame unreadable during rescue",
-                    metadata.id,
+                    legacy_surface_to_logical(metadata.id),
                     "Accessibility returned no frame".into(),
                     live.title.as_deref(),
                 );
@@ -106,31 +110,36 @@ impl<'a> RestoreService<'a> {
             };
             readable += 1;
 
-            if parked(metadata.id) {
+            if parked(legacy_surface_to_logical(metadata.id)) {
                 continue;
             }
             if !is_offscreen(frame, screens) {
                 continue;
             }
-            let (spaces, on_visible_space) =
-                match self.core.space_scope(metadata.id, &areas.visible_spaces) {
-                    SpaceScope::Readable { spaces, visible } => (spaces, visible),
-                    SpaceScope::Unreadable(Some(reason)) => {
-                        report_window_error(
-                            self.diagnostics,
-                            "window Space unreadable during rescue",
-                            metadata.id,
-                            reason,
-                            live.title.as_deref(),
-                        );
-                        continue;
-                    }
-                    SpaceScope::Unreadable(None) => continue,
-                };
+            let (spaces, on_visible_space) = match self.core.space_scope(
+                legacy_surface_to_logical(metadata.id),
+                &areas.visible_spaces,
+            ) {
+                SpaceScope::Readable { spaces, visible } => (spaces, visible),
+                SpaceScope::Unreadable(Some(reason)) => {
+                    report_window_error(
+                        self.diagnostics,
+                        "window Space unreadable during rescue",
+                        legacy_surface_to_logical(metadata.id),
+                        reason,
+                        live.title.as_deref(),
+                    );
+                    continue;
+                }
+                SpaceScope::Unreadable(None) => continue,
+            };
 
             offscreen += 1;
             let mut fields = BTreeMap::new();
-            fields.insert("window".into(), metadata.id.0.to_string());
+            fields.insert(
+                "window".into(),
+                legacy_surface_to_logical(metadata.id).0.to_string(),
+            );
             self.diagnostics.report(DiagnosticEvent::new(
                 DiagnosticLevel::Notice,
                 "window rescued from offscreen",
@@ -139,7 +148,7 @@ impl<'a> RestoreService<'a> {
             ));
             let rescue_rect = centered(RESCUE_SIZE, areas.target_for(&spaces));
             if self.core.place(
-                metadata.id,
+                legacy_surface_to_logical(metadata.id),
                 rescue_rect,
                 screens,
                 live.title.as_deref(),
@@ -192,7 +201,11 @@ impl<'a> RestoreService<'a> {
     /// still known by identity, so they are attempted without the inventory
     /// and their failures are counted (ADR-0032 — a failed read is not "no
     /// change", and a skipped write is not a success).
-    pub fn graceful_restore(&self, managed: &[WindowId], parked: &[WindowId]) -> usize {
+    pub fn graceful_restore(
+        &self,
+        managed: &[LogicalWindowId],
+        parked: &[LogicalWindowId],
+    ) -> usize {
         let areas = self.core.screen_areas(self.diagnostics);
         let parked = parked.iter().copied().collect::<BTreeSet<_>>();
         let Some(plan) = self.core.plan(managed, &parked, &areas, self.diagnostics) else {

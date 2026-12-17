@@ -1,6 +1,8 @@
 //! Manual reconcile: convergence, retries and readback inside one request.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// Ticket 05's event-storm defense: a reconcile with no geometry change calls
 /// no stand-in present at all. The effect-skip keeps every window out of the
@@ -147,7 +149,7 @@ fn manual_reconcile_corrects_geometry_before_returning_ran() {
     host.start();
     let leaf_id = current_view(&host.spaces)
         .spine_tree()
-        .find_leaf(WindowId(1))
+        .find_leaf(LogicalWindowId(1))
         .unwrap()
         .0;
     let expected = current_view(&host.spaces)
@@ -324,7 +326,7 @@ fn manual_reconcile_rereads_membership_inside_the_request() {
     let expected = {
         let tree = current_view(&host.spaces).spine_tree();
         let layouts = tree.compute_layout(visible_frame);
-        let node_id = tree.find_leaf(WindowId(1)).unwrap().0;
+        let node_id = tree.find_leaf(LogicalWindowId(1)).unwrap().0;
         layouts[&node_id]
     };
     let ensures_before = world.borrow().snapshot_ensures;
@@ -397,7 +399,7 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
         host.spaces
             .layout_memory_for_space(SpaceId(7))
             .unwrap()
-            .interaction_rect(WindowId(1))
+            .interaction_rect(LogicalWindowId(1))
             .is_some()
     );
 
@@ -415,7 +417,7 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
             host.spaces
                 .layout_memory_for_space(SpaceId(8))
                 .unwrap()
-                .interaction_rect(window_id)
+                .interaction_rect(legacy_surface_to_logical(window_id))
                 .is_some()
         );
     }
@@ -425,7 +427,7 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(
         host.spaces.window_ids_for_space(SpaceId(8)),
-        vec![WindowId(3), WindowId(4)],
+        vec![LogicalWindowId(3), LogicalWindowId(4)],
         "Manual Reconcile must leave members of an unrelated Known Space alone"
     );
     for window_id in [WindowId(3), WindowId(4)] {
@@ -433,7 +435,7 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
             host.spaces
                 .layout_memory_for_space(SpaceId(8))
                 .unwrap()
-                .interaction_rect(window_id)
+                .interaction_rect(legacy_surface_to_logical(window_id))
                 .is_some(),
             "Manual Reconcile must not clear an unrelated Known Space's layout facts"
         );
@@ -442,7 +444,7 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
         host.spaces
             .layout_memory_for_space(SpaceId(7))
             .unwrap()
-            .interaction_rect(WindowId(1))
+            .interaction_rect(LogicalWindowId(1))
             .is_some(),
         "the current Known Space keeps its own layout facts"
     );
@@ -452,8 +454,8 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
 fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    let leaf_a = spool_domain::ContainerNode::leaf(spool_domain::NodeId(101), WindowId(1));
-    let leaf_b = spool_domain::ContainerNode::leaf(spool_domain::NodeId(102), WindowId(2));
+    let leaf_a = spool_domain::ContainerNode::leaf(spool_domain::NodeId(101), LogicalWindowId(1));
+    let leaf_b = spool_domain::ContainerNode::leaf(spool_domain::NodeId(102), LogicalWindowId(2));
     let root = spool_domain::ContainerNode::Split {
         id: spool_domain::NodeId(103),
         orientation: SplitOrientation::Horizontal,
@@ -465,7 +467,7 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
         KnownSpaceWorld::current().tiled(root.clone()),
     );
     let imported_tree = current_view(&host.spaces).spine_tree();
-    let imported_leaf = imported_tree.find_leaf(WindowId(1)).unwrap().0;
+    let imported_leaf = imported_tree.find_leaf(LogicalWindowId(1)).unwrap().0;
     let initial_expected =
         imported_tree.compute_layout(Rect::new(0.0, 25.0, 1000.0, 750.0))[&imported_leaf];
     world.borrow_mut().frames.insert(
@@ -489,12 +491,12 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
     assert!(
         current_view(&host.spaces)
             .spine_tree()
-            .find_leaf(WindowId(3))
+            .find_leaf(LogicalWindowId(3))
             .is_some()
     );
     let corrected_leaf = current_view(&host.spaces)
         .spine_tree()
-        .find_leaf(WindowId(1))
+        .find_leaf(LogicalWindowId(1))
         .unwrap()
         .0;
     let corrected = current_view(&host.spaces)

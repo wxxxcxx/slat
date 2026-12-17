@@ -1,4 +1,4 @@
-use crate::{ProcessId, Size, WindowId};
+use crate::{LogicalWindowId, ProcessId, Size};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -106,7 +106,7 @@ impl RescueSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreGroup {
     pub pid: Option<ProcessId>,
-    pub windows: Vec<WindowId>,
+    pub windows: Vec<LogicalWindowId>,
 }
 
 /// Splits restore candidates into one ordered group per application.
@@ -118,9 +118,9 @@ pub struct RestoreGroup {
 /// order); groups are ordered by pid so the plan is deterministic, with the
 /// ungroupable windows last so they cannot delay a real application.
 pub fn group_windows_by_pid(
-    windows: impl IntoIterator<Item = (WindowId, Option<ProcessId>)>,
+    windows: impl IntoIterator<Item = (LogicalWindowId, Option<ProcessId>)>,
 ) -> Vec<RestoreGroup> {
-    let mut by_pid: BTreeMap<Option<ProcessId>, BTreeSet<WindowId>> = BTreeMap::new();
+    let mut by_pid: BTreeMap<Option<ProcessId>, BTreeSet<LogicalWindowId>> = BTreeMap::new();
     for (window_id, pid) in windows {
         by_pid.entry(pid).or_default().insert(window_id);
     }

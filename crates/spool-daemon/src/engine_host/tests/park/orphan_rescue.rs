@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::switch_to_an_empty_background_space;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn rescue_skips_the_engines_own_parked_window_and_moves_a_genuine_orphan() {
@@ -16,7 +17,7 @@ fn rescue_skips_the_engines_own_parked_window_and_moves_a_genuine_orphan() {
         },
     );
     host.start();
-    assert!(host.spaces.parks_real_window(WindowId(1)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(1)));
 
     let orphan = live_window(WindowId(9));
     world.borrow_mut().windows.push(orphan);
@@ -87,13 +88,13 @@ fn rescue_skips_a_parked_window_that_belongs_to_a_background_known_space() {
     world.borrow_mut().windows.truncate(1);
     park_too_large(WindowId(1), &world);
     host.start();
-    assert!(host.spaces.parks_real_window(WindowId(1)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(1)));
     let parked_frame = world.borrow().frames[&WindowId(1)];
 
     switch_to_an_empty_background_space(&mut host, &world);
     assert_eq!(
         host.spaces.parked_window_ids(),
-        vec![WindowId(1)],
+        vec![LogicalWindowId(1)],
         "a window parked by another Known Space is still this engine's own"
     );
 
@@ -204,7 +205,7 @@ fn rescue_runs_while_paused_by_stage_manager_and_skips_parked_windows() {
         },
     );
     host.start();
-    assert!(host.spaces.parks_real_window(WindowId(1)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(1)));
     let parked_frame = world.borrow().frames[&WindowId(1)];
 
     world.borrow_mut().windows.push(live_window(WindowId(9)));

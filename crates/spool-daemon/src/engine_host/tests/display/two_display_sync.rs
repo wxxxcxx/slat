@@ -1,6 +1,8 @@
 //! Two-display sync: replugging, owner frames, rebuilds and rule display fallback.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn replugging_a_display_only_rereads_facts_and_restores_nothing() {
@@ -51,7 +53,7 @@ fn replugging_a_display_only_rereads_facts_and_restores_nothing() {
         "the parked frame is not moved back to the display that returned"
     );
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(9)),
         "a replug does not migrate a window between Known Spaces"
     );
@@ -114,7 +116,7 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
 
     world.borrow_mut().fail_displays = true;
     host.on_system_event(SystemEvent::DisplaysChanged);
@@ -139,7 +141,7 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
         host.spaces
             .maximize_for_space(SpaceId(7))
             .map(|state| state.target),
-        Some(WindowId(1))
+        Some(legacy_surface_to_logical(WindowId(1)))
     );
     let display = host.target_display().unwrap().visible_frame;
     assert!(
@@ -324,7 +326,7 @@ fn a_rebuild_after_a_display_change_registers_the_target_of_its_own_layout_proje
     world
         .borrow_mut()
         .spaces
-        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+        .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
     world.borrow_mut().space = SpaceId(8);
     host.on_system_event(SystemEvent::SpaceChanged);
     host.on_tick();
@@ -345,7 +347,7 @@ fn a_rebuild_after_a_display_change_registers_the_target_of_its_own_layout_proje
     resized.current_space = Some(SpaceId(7));
     world.borrow_mut().displays = vec![resized];
     world.borrow_mut().space = SpaceId(7);
-    world.borrow_mut().fail_spaces_for = Some(standin_window_number(WindowId(1)));
+    world.borrow_mut().fail_spaces_for = Some(standin_window_number(LogicalWindowId(1)));
     host.on_system_event(SystemEvent::DisplaysChanged);
     host.on_tick();
 

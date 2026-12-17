@@ -2,6 +2,7 @@
 //! application-state readers.
 
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 // ---- Window rules -------------------------------------------------------
 
@@ -65,8 +66,10 @@ pub(crate) fn managed_layers(
 ) -> (bool, bool) {
     host.spaces.current_view().map_or((false, false), |view| {
         (
-            view.window_chain().contains(window_id),
-            view.floating_layer().contains(window_id),
+            view.window_chain()
+                .contains(legacy_surface_to_logical(window_id)),
+            view.floating_layer()
+                .contains(legacy_surface_to_logical(window_id)),
         )
     })
 }
@@ -118,7 +121,7 @@ pub(crate) fn decision_application(
 ) -> Option<RuleApplication> {
     host.rule_ledgers
         .decisions
-        .get(window_id)
+        .get(legacy_surface_to_logical(window_id))
         .and_then(RuleDecision::application)
 }
 

@@ -2,7 +2,8 @@ use super::{
     DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id, spine_tree,
 };
 use crate::{
-    LayoutConfig, LayoutPadding, Rect, SpaceId, WindowId, WindowTileState, evaluate_window_state,
+    LayoutConfig, LayoutPadding, LogicalWindowId, Rect, SpaceId, WindowTileState,
+    evaluate_window_state,
 };
 
 fn config() -> LayoutConfig {
@@ -18,13 +19,13 @@ fn config() -> LayoutConfig {
     }
 }
 
-fn chain(window_ids: &[u32]) -> WindowChain {
+fn chain(window_ids: &[u64]) -> WindowChain {
     WindowChain::from_entries(
         window_ids
             .iter()
             .enumerate()
             .map(|(sequence, window_id)| WindowChainEntry {
-                window_id: WindowId(*window_id),
+                window_id: LogicalWindowId(*window_id),
                 first_seen_seq: sequence as u64,
             })
             .collect(),
@@ -224,17 +225,22 @@ fn insertion_is_after_the_focused_window_and_the_new_window_becomes_focus() {
     let mut chain = chain(&[1, 2, 3]);
     let index = chain.insert_after_focus(
         WindowChainEntry {
-            window_id: WindowId(9),
+            window_id: LogicalWindowId(9),
             first_seen_seq: 9,
         },
-        Some(WindowId(2)),
+        Some(LogicalWindowId(2)),
     );
     assert_eq!(index, 2);
     assert_eq!(
         chain.window_ids(),
-        vec![WindowId(1), WindowId(2), WindowId(9), WindowId(3)]
+        vec![
+            LogicalWindowId(1),
+            LogicalWindowId(2),
+            LogicalWindowId(9),
+            LogicalWindowId(3)
+        ]
     );
-    assert_eq!(chain.window_ids()[index], WindowId(9));
+    assert_eq!(chain.window_ids()[index], LogicalWindowId(9));
 }
 
 #[test]
@@ -242,21 +248,21 @@ fn initial_discoveries_sort_by_first_seen_and_keep_snapshot_order_on_ties() {
     let mut chain = WindowChain::default();
     chain.append_discovered(vec![
         WindowChainEntry {
-            window_id: WindowId(4),
+            window_id: LogicalWindowId(4),
             first_seen_seq: 2,
         },
         WindowChainEntry {
-            window_id: WindowId(2),
+            window_id: LogicalWindowId(2),
             first_seen_seq: 1,
         },
         WindowChainEntry {
-            window_id: WindowId(3),
+            window_id: LogicalWindowId(3),
             first_seen_seq: 2,
         },
     ]);
     assert_eq!(
         chain.window_ids(),
-        vec![WindowId(2), WindowId(4), WindowId(3)]
+        vec![LogicalWindowId(2), LogicalWindowId(4), LogicalWindowId(3)]
     );
 }
 
@@ -264,9 +270,12 @@ fn initial_discoveries_sort_by_first_seen_and_keep_snapshot_order_on_ties() {
 fn slot_profiles_are_not_keyed_by_window_and_do_not_shrink_on_removal() {
     let mut chain = chain(&[1, 2, 3]);
     let mut profile = SlotProfile::from_ratios(vec![0.2, 0.3, 0.4]).unwrap();
-    chain.remove(WindowId(2));
+    chain.remove(LogicalWindowId(2));
     profile.ensure_len(chain.len() + 1);
-    assert_eq!(chain.window_ids(), vec![WindowId(1), WindowId(3)]);
+    assert_eq!(
+        chain.window_ids(),
+        vec![LogicalWindowId(1), LogicalWindowId(3)]
+    );
     assert_eq!(profile.ratios(), &[0.2, 0.3, 0.4]);
     assert_eq!(profile.ratio(3), DEFAULT_SLOT_RATIO);
     assert!(!format!("{profile:?}").contains("window"));

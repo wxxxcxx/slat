@@ -2,8 +2,8 @@ use super::super::state::KnownSpaceState;
 use super::super::types::{KnownSpaceSwitchOutcome, SpaceCreationOutcome};
 use super::super::view::KnownSpaceView;
 use crate::{
-    ContainerTree, FloatingLayer, LayoutConfig, LayoutMemory, SlotProfile, SpaceId, WindowClass,
-    WindowId,
+    ContainerTree, FloatingLayer, LayoutConfig, LayoutMemory, LogicalWindowId, SlotProfile,
+    SpaceId, WindowClass,
 };
 use std::collections::BTreeMap;
 
@@ -15,7 +15,7 @@ pub struct KnownSpaces {
     pub(super) spaces: BTreeMap<SpaceId, KnownSpaceState>,
     pub(super) pending_profiles: BTreeMap<SpaceId, SlotProfile>,
     pub(super) reset_snapshots: BTreeMap<SpaceId, SlotProfile>,
-    pub(super) first_seen: BTreeMap<WindowId, u64>,
+    pub(super) first_seen: BTreeMap<LogicalWindowId, u64>,
     pub(super) next_first_seen_seq: u64,
     /// Session-level class overrides written by a matched window rule.
     ///
@@ -23,7 +23,7 @@ pub struct KnownSpaces {
     /// in front of the classifier so a re-read cannot undo it, and a user
     /// toggle clears it so the rule never fights the user (ADR-0032). Dropped
     /// when the window disappears and never persisted.
-    pub(super) rule_class_overrides: BTreeMap<WindowId, WindowClass>,
+    pub(super) rule_class_overrides: BTreeMap<LogicalWindowId, WindowClass>,
 }
 
 impl KnownSpaces {
@@ -172,7 +172,7 @@ impl KnownSpaces {
         }
     }
 
-    pub(super) fn assign_first_seen(&mut self, window_id: WindowId) -> u64 {
+    pub(super) fn assign_first_seen(&mut self, window_id: LogicalWindowId) -> u64 {
         if let Some(sequence) = self.first_seen.get(&window_id) {
             return *sequence;
         }

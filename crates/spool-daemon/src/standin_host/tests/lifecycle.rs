@@ -1,5 +1,6 @@
 use super::super::EngineStandIns;
 use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
+use crate::identity_bridge::legacy_surface_to_logical;
 use crate::snapshot_worker::SnapshotWorkerEvent;
 use spool_domain::{Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId};
 use std::cell::RefCell;
@@ -22,12 +23,12 @@ fn late_events_from_an_older_generation_cannot_replace_the_current_snapshot() {
     );
     let window_id = WindowId(60);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(0.0, 0.0, 400.0, 200.0),
         StandInContent::Snapshot(None),
     );
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -35,7 +36,7 @@ fn late_events_from_an_older_generation_cannot_replace_the_current_snapshot() {
     );
     let first_generation = managed.generation_for(window_id).unwrap();
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 1.0,
             best_capture_size: Size::new(500.0, 500.0),
@@ -80,12 +81,12 @@ fn dismiss_invalidates_inflight_work_and_hides_the_stand_in_exactly_once() {
     );
     let window_id = WindowId(61);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(0.0, 0.0, 400.0, 200.0),
         StandInContent::Snapshot(None),
     );
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -93,8 +94,8 @@ fn dismiss_invalidates_inflight_work_and_hides_the_stand_in_exactly_once() {
     );
     let generation = managed.generation_for(window_id).unwrap();
 
-    managed.dismiss(window_id);
-    managed.dismiss(window_id);
+    managed.dismiss(legacy_surface_to_logical(window_id));
+    managed.dismiss(legacy_surface_to_logical(window_id));
     runtime
         .borrow()
         .events
@@ -140,8 +141,12 @@ fn space_switch_pauses_offscreen_snapshots_without_dismissing_and_resumes_with_f
     };
     let rect = Rect::new(5.0, 6.0, 400.0, 200.0);
 
-    managed.present(window_id, rect, StandInContent::Snapshot(None));
-    managed.register_snapshot(window_id, target);
+    managed.present(
+        legacy_surface_to_logical(window_id),
+        rect,
+        StandInContent::Snapshot(None),
+    );
+    managed.register_snapshot(legacy_surface_to_logical(window_id), target);
     let initial_gen = managed.generation_for(window_id).unwrap();
     runtime
         .borrow()
@@ -191,7 +196,11 @@ fn space_switch_pauses_offscreen_snapshots_without_dismissing_and_resumes_with_f
     assert_eq!(runtime.borrow().registrations.borrow().len(), 2);
     assert!(dismissed.borrow().is_empty());
 
-    managed.present(window_id, rect, StandInContent::Snapshot(None));
+    managed.present(
+        legacy_surface_to_logical(window_id),
+        rect,
+        StandInContent::Snapshot(None),
+    );
     assert_eq!(
         presented
             .borrow()
@@ -240,7 +249,7 @@ fn a_frame_that_lands_before_the_cover_is_presented_shows_when_it_appears() {
     );
     let window_id = WindowId(62);
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: Size::new(800.0, 400.0),
@@ -264,7 +273,7 @@ fn a_frame_that_lands_before_the_cover_is_presented_shows_when_it_appears() {
     );
 
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         Rect::new(0.0, 0.0, 400.0, 200.0),
         StandInContent::Snapshot(None),
     );

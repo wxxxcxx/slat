@@ -1,6 +1,6 @@
 use crate::{
-    DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ReadError, Rect,
-    SpaceId, WindowId,
+    DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId,
+    ReadError, Rect, SpaceId,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -60,7 +60,7 @@ pub(super) fn report_global_error(
 pub(super) fn report_window_error(
     diagnostics: &dyn DiagnosticsReporting,
     message: &str,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     reason: String,
     title: Option<&str>,
 ) {
@@ -73,7 +73,7 @@ pub(super) fn report_window_event(
     diagnostics: &dyn DiagnosticsReporting,
     level: DiagnosticLevel,
     message: &str,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     reason: String,
     title: Option<&str>,
 ) {
@@ -95,7 +95,7 @@ pub(super) fn report_window_event(
 pub(super) fn report_window_failure(
     diagnostics: &dyn DiagnosticsReporting,
     message: &str,
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     reason: String,
     title: Option<&str>,
     spaces: &[SpaceId],

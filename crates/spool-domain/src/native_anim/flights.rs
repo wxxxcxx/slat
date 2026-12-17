@@ -5,7 +5,7 @@ use crate::layout_presentation::{
     PresentationDecision, StandInFlight, animation_route,
 };
 use crate::restore::frame_is_visible;
-use crate::{AnimationTick, Rect, TransitionInterruption, WindowId, WindowLimits};
+use crate::{AnimationTick, LogicalWindowId, Rect, TransitionInterruption, WindowLimits};
 use std::collections::{BTreeMap, VecDeque};
 
 /// A `decide` hand-off awaiting `began`: the visible flight target, the
@@ -21,12 +21,12 @@ struct Claim {
 /// AppKit-native stand-in animation state for the park path (ADR-0044).
 #[derive(Debug, Default)]
 pub struct NativeAnim {
-    flights: BTreeMap<WindowId, FlightState>,
-    landing_queue: VecDeque<WindowId>,
+    flights: BTreeMap<LogicalWindowId, FlightState>,
+    landing_queue: VecDeque<LogicalWindowId>,
     /// Claims written by `decide` and consumed by `began`. Decisions must not
     /// mutate (follow-owned windows are dropped before `began` and must never
     /// enter the flight state), so the claim is the hand-off.
-    claims: BTreeMap<WindowId, Claim>,
+    claims: BTreeMap<LogicalWindowId, Claim>,
 }
 
 impl NativeAnim {
@@ -46,7 +46,7 @@ impl NativeAnim {
     /// presentation and the decision-level tests both run.
     pub fn decide_for_pass(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
@@ -174,7 +174,7 @@ impl NativeAnim {
     /// first (ADR-0021).
     pub fn decide(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         transition_from: Option<Rect>,
         to: Rect,
         route: AnimationRoute,
@@ -194,7 +194,7 @@ impl NativeAnim {
     /// slot-drag commit redirect).
     fn decide_claim(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         transition_from: Option<Rect>,
         to: Rect,
         route: AnimationRoute,
@@ -322,7 +322,10 @@ impl NativeAnim {
     /// A platform completion callback fired. Returns what the engine loop
     /// boundary must do with it (ADR-0044 §3: landings are queued, never
     /// written from the callback).
-    pub fn notify_animation_completed(&mut self, window_id: WindowId) -> CompletionDisposition {
+    pub fn notify_animation_completed(
+        &mut self,
+        window_id: LogicalWindowId,
+    ) -> CompletionDisposition {
         let Some(flight) = self.flights.get_mut(&window_id) else {
             return CompletionDisposition::Unknown;
         };
@@ -357,7 +360,7 @@ impl NativeAnim {
     /// facts (the parked real window reads offscreen, so the settled pass
     /// writes it directly — the exact convergence the legacy timeline
     /// produced); the cover stays up until that write lands.
-    pub fn notify_landing_outcome(&mut self, window_id: WindowId, landed: bool) {
+    pub fn notify_landing_outcome(&mut self, window_id: LogicalWindowId, landed: bool) {
         if !landed {
             self.flights.remove(&window_id);
             self.landing_queue.retain(|id| *id != window_id);
@@ -385,7 +388,7 @@ impl NativeAnim {
         })
     }
 
-    pub fn animated_windows(&self) -> impl Iterator<Item = WindowId> + '_ {
+    pub fn animated_windows(&self) -> impl Iterator<Item = LogicalWindowId> + '_ {
         self.flights.keys().copied()
     }
 
@@ -393,7 +396,7 @@ impl NativeAnim {
         self.flights.is_empty() && self.landing_queue.is_empty()
     }
 
-    pub fn abandon(&mut self, window_id: WindowId) {
+    pub fn abandon(&mut self, window_id: LogicalWindowId) {
         self.flights.remove(&window_id);
         self.landing_queue.retain(|id| *id != window_id);
         self.claims.remove(&window_id);
@@ -408,7 +411,7 @@ impl NativeAnim {
     /// Interrupt one flight: external facts (space switch, tiling off, window
     /// gone) won. The caller lands at the newest target or restores the
     /// episode's origin frame (ADR-0032).
-    pub fn interrupt(&mut self, window_id: WindowId) -> Option<TransitionInterruption> {
+    pub fn interrupt(&mut self, window_id: LogicalWindowId) -> Option<TransitionInterruption> {
         let flight = self.flights.remove(&window_id)?;
         self.landing_queue.retain(|id| *id != window_id);
         self.claims.remove(&window_id);
@@ -425,12 +428,12 @@ impl NativeAnim {
         })
     }
 
-    pub fn flight(&self, window_id: WindowId) -> Option<FlightState> {
+    pub fn flight(&self, window_id: LogicalWindowId) -> Option<FlightState> {
         self.flights.get(&window_id).copied()
     }
 
     /// Whether a decide() claim awaits hand-over for this window.
-    pub fn has_claim(&self, window_id: WindowId) -> bool {
+    pub fn has_claim(&self, window_id: LogicalWindowId) -> bool {
         self.claims.contains_key(&window_id)
     }
 
@@ -439,14 +442,14 @@ impl NativeAnim {
     /// target no longer matches the begin was left behind by an aborted
     /// pass (for example the park write failed after decide) and must not
     /// swallow the begin (the timeline never receives it then).
-    pub fn claim_target(&self, window_id: WindowId) -> Option<Rect> {
+    pub fn claim_target(&self, window_id: LogicalWindowId) -> Option<Rect> {
         self.claims.get(&window_id).map(|claim| claim.target)
     }
 
     /// Drop a stale claim without touching any flight. Called by the
     /// composite host when a begin's target mismatches the claim; the next
     /// pass re-decides from scratch.
-    pub fn clear_claim(&mut self, window_id: WindowId) {
+    pub fn clear_claim(&mut self, window_id: LogicalWindowId) {
         self.claims.remove(&window_id);
     }
 }

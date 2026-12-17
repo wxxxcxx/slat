@@ -1,19 +1,19 @@
 use crate::{
-    ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemory, Point, Rect, SlotProfile,
-    SpaceId, WindowId,
+    ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemory, LogicalWindowId, Point,
+    Rect, SlotProfile, SpaceId,
 };
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotDragTarget {
     pub slot: usize,
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     pub slot_rect: Rect,
     pub interaction_rect: Rect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SlotDragWindowRect {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     pub rect: Rect,
 }
 
@@ -21,7 +21,7 @@ pub struct SlotDragWindowRect {
 pub struct SlotDragHandlePlacement {
     pub space_id: SpaceId,
     pub source_slot: usize,
-    pub source_window: WindowId,
+    pub source_window: LogicalWindowId,
     pub slot_rect: Rect,
     pub handle_rect: Rect,
     /// The handle pixels the current window stack leaves visible
@@ -92,7 +92,7 @@ pub struct SlotDragContext<'a> {
     /// The handle lives on the Slot the pointer points at, not on the focused
     /// one, so a gesture starts from the hovered Slot and falls back to the
     /// focus owner only when no hover target was resolved.
-    pub hovered_source: Option<WindowId>,
+    pub hovered_source: Option<LogicalWindowId>,
     pub profile: &'a SlotProfile,
     pub screen_bounds: Rect,
     pub presentation: InteractionPresentationSpec,
@@ -101,7 +101,7 @@ pub struct SlotDragContext<'a> {
 
 pub(super) struct SourceSlotPlacement {
     pub(super) source_slot: usize,
-    pub(super) source_window: WindowId,
+    pub(super) source_window: LogicalWindowId,
     pub(super) slot_rect: Rect,
     pub(super) handle_rect: Rect,
 }
@@ -115,7 +115,7 @@ pub(super) struct SourceSlotPlacement {
 /// under the pointer (ADR-0043 §5, ticket 142).
 pub(super) fn source_slot_placement(
     tree: &ContainerTree,
-    source_window: WindowId,
+    source_window: LogicalWindowId,
     layouts: &std::collections::HashMap<crate::NodeId, Rect>,
     screen_bounds: Rect,
     presentation: InteractionPresentationSpec,

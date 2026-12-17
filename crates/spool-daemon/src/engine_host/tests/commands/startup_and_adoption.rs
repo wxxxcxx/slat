@@ -1,6 +1,7 @@
 //! Startup ordering, insertion and the first adoption of new windows.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 /// The engine has no current Space while a display still shows an Owned Known
 /// Space: the active display reports no current Space, only Space 7 is
@@ -111,7 +112,7 @@ fn scripted_desktop_appends_new_windows_and_the_system_moves_focus_to_each_one()
             floating_entry: None,
         }),
         EngineCommandResult::Focused {
-            owner: FocusOwner::Tiling(WindowId(1)),
+            owner: FocusOwner::Tiling(LogicalWindowId(1)),
             ..
         }
     ));
@@ -146,7 +147,7 @@ fn scripted_insert_moves_content_to_an_exact_slot_without_changing_geometry() {
 
     assert!(matches!(
         host.execute(EngineCommand::Insert {
-            window_id: WindowId(3),
+            window_id: LogicalWindowId(3),
             slot: 0,
         }),
         EngineCommandResult::Inserted { outcome: Ok(0) }
@@ -173,7 +174,7 @@ fn scripted_insert_moves_content_to_an_exact_slot_without_changing_geometry() {
     writer.writes().borrow_mut().clear();
     assert!(matches!(
         host.execute(EngineCommand::Insert {
-            window_id: WindowId(99),
+            window_id: LogicalWindowId(99),
             slot: 0,
         }),
         EngineCommandResult::Inserted {

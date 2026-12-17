@@ -1,5 +1,5 @@
 use crate::{OverlayPanelFacts, UnderlayPanelAttributes};
-use spool_domain::{BackdropState, BackdropSurfaceKey, ProxyInventory, SpaceId, WindowId};
+use spool_domain::{BackdropState, BackdropSurfaceKey, LogicalWindowId, ProxyInventory, SpaceId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One invariant a fact set can break.
@@ -76,5 +76,5 @@ pub struct LayerFacts<'a> {
     pub proxies: &'a ProxyInventory,
     /// Every window named by `presented_windows`, `presented_standins`,
     /// `stand_in_at` and the Space reconciliation set.
-    pub presented: &'a BTreeSet<WindowId>,
+    pub presented: &'a BTreeSet<LogicalWindowId>,
 }

@@ -1,6 +1,7 @@
 //! Minimize and close controls, their capabilities and their timeouts.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 #[test]
 fn a_disabled_or_missing_close_button_never_dispatches_close() {
@@ -43,7 +44,7 @@ fn capability_probing_is_bounded_and_never_runs_on_the_pointer_path() {
     let (mut host, world, mut standins, _diagnostics) = control_host();
     for window in [WindowId(2), WindowId(3)] {
         standins.present(
-            window,
+            legacy_surface_to_logical(window),
             DomainRect::new(500.0, 0.0, 400.0, 300.0),
             StandInContent::Snapshot(None),
         );

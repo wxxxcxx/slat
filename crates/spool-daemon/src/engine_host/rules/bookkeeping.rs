@@ -1,4 +1,6 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// How many reconcile ticks a dispatched rule move waits for membership
 /// readback before it fails (Q9: about three dirty ticks).
@@ -11,7 +13,10 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    pub(in crate::engine_host) fn retain_rule_ledgers(&mut self, inventory: &BTreeSet<WindowId>) {
+    pub(in crate::engine_host) fn retain_rule_ledgers(
+        &mut self,
+        inventory: &BTreeSet<LogicalWindowId>,
+    ) {
         let mut open = inventory.clone();
         open.extend(self.spaces.managed_window_ids());
         self.rule_ledgers.retain_open(&open);
@@ -123,9 +128,10 @@ where
             let window_id = window.id;
             self.rule_ledgers.arm_startup_window(window_id);
             if !self.rule_set.adopt_existing {
-                self.rule_ledgers
-                    .decisions
-                    .insert(window_id, RuleDecision::NotAdopted);
+                self.rule_ledgers.decisions.insert(
+                    legacy_surface_to_logical(window_id),
+                    RuleDecision::NotAdopted,
+                );
                 not_adopted += 1;
                 continue;
             }
@@ -143,9 +149,10 @@ where
                         self.rule_ledgers.mark_startup_adoptable(window_id);
                         evaluated += 1;
                     } else {
-                        self.rule_ledgers
-                            .decisions
-                            .insert(window_id, RuleDecision::NotAdopted);
+                        self.rule_ledgers.decisions.insert(
+                            legacy_surface_to_logical(window_id),
+                            RuleDecision::NotAdopted,
+                        );
                         not_adopted += 1;
                     }
                 }
@@ -260,7 +267,12 @@ where
         visible_space: Option<SpaceId>,
     ) {
         let window_id = live.id();
-        if let Some(decision) = self.rule_ledgers.decisions.get(window_id).cloned() {
+        if let Some(decision) = self
+            .rule_ledgers
+            .decisions
+            .get(legacy_surface_to_logical(window_id))
+            .cloned()
+        {
             self.retry_deferred_rule_action(window_id, &decision, live);
             return;
         }
@@ -277,7 +289,7 @@ where
             RuleEvaluation::NoMatch => {
                 self.rule_ledgers
                     .decisions
-                    .insert(window_id, RuleDecision::NoMatch);
+                    .insert(legacy_surface_to_logical(window_id), RuleDecision::NoMatch);
             }
             // A required fact could not be read: no decision this pass; a
             // later readable pass evaluates again.
@@ -337,9 +349,10 @@ where
                 true
             }
             Ok(Some(_)) => {
-                self.rule_ledgers
-                    .decisions
-                    .insert(window_id, RuleDecision::NotAdopted);
+                self.rule_ledgers.decisions.insert(
+                    legacy_surface_to_logical(window_id),
+                    RuleDecision::NotAdopted,
+                );
                 false
             }
             Ok(None) | Err(_) => false,

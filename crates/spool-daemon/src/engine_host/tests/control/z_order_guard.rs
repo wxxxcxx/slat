@@ -1,6 +1,8 @@
 //! The z-order guard that decides whether a stand-in click may land.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// ADR-0038 accepted that a handle pixel covered by a normal window is
 /// neither visible nor clickable. The panel's input shape no longer decides
@@ -110,7 +112,7 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
     let target_node = tree
         .all_leaves()
         .into_iter()
-        .find_map(|(node, window)| (window == WindowId(3)).then_some(node))
+        .find_map(|(node, window)| (window == LogicalWindowId(3)).then_some(node))
         .unwrap();
     let target_rect = layouts[&target_node];
     let target_center = Point::new(
@@ -167,15 +169,15 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
 
     assert_eq!(
         current_view(&host.spaces).window_chain().window_ids(),
-        vec![WindowId(3), WindowId(2), WindowId(1)],
+        vec![LogicalWindowId(3), LogicalWindowId(2), LogicalWindowId(1)],
         "releasing over a target commits exactly one swap"
     );
     // The commit activates the dragged window; the system reports it.
     system_focused(&world, Some(WindowId(1)));
     host.note_focus_event(Some(WindowId(1)));
     assert_eq!(
-        current_view(&host.spaces).focus_owner(host.focus_event()),
-        FocusOwner::Tiling(WindowId(1)),
+        current_view(&host.spaces).focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        FocusOwner::Tiling(LogicalWindowId(1)),
         "the swap keeps focus following the dragged content"
     );
     assert!(
@@ -214,7 +216,7 @@ fn offscreen_and_other_space_windows_never_mask_a_slot_drag_target() {
     let target_node = tree
         .all_leaves()
         .into_iter()
-        .find_map(|(node, window)| (window == WindowId(3)).then_some(node))
+        .find_map(|(node, window)| (window == LogicalWindowId(3)).then_some(node))
         .unwrap();
     let target_rect = layouts[&target_node];
     let target_center = Point::new(
@@ -273,7 +275,7 @@ fn offscreen_and_other_space_windows_never_mask_a_slot_drag_target() {
 
     assert_eq!(
         current_view(&host.spaces).window_chain().window_ids(),
-        vec![WindowId(3), WindowId(2), WindowId(1)],
+        vec![LogicalWindowId(3), LogicalWindowId(2), LogicalWindowId(1)],
         "the release under an invisible occluder still commits the swap"
     );
 }
@@ -307,7 +309,7 @@ fn a_window_in_front_in_the_bounds_order_masks_a_slot_drag_target() {
     let target_node = tree
         .all_leaves()
         .into_iter()
-        .find_map(|(node, window)| (window == WindowId(3)).then_some(node))
+        .find_map(|(node, window)| (window == LogicalWindowId(3)).then_some(node))
         .unwrap();
     let target_rect = layouts[&target_node];
     let target_center = Point::new(
@@ -353,7 +355,7 @@ fn a_window_in_front_in_the_bounds_order_masks_a_slot_drag_target() {
 
     assert_eq!(
         current_view(&host.spaces).window_chain().window_ids(),
-        vec![WindowId(1), WindowId(2), WindowId(3)],
+        vec![LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)],
         "releasing over a covered Slot is a cancel, not a swap"
     );
 }
@@ -597,7 +599,7 @@ fn a_fully_transparent_window_does_not_mask_the_stand_in() {
 fn the_z_order_guard_refuses_a_click_covered_by_another_stand_in() {
     let (mut host, world, mut standins, _diagnostics) = control_host();
     standins.present(
-        WindowId(2),
+        LogicalWindowId(2),
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         StandInContent::Snapshot(None),
     );
@@ -605,10 +607,10 @@ fn the_z_order_guard_refuses_a_click_covered_by_another_stand_in() {
         let mut world = world.borrow_mut();
         world
             .spaces
-            .insert(standin_window_number(WindowId(2)), vec![SpaceId(7)]);
+            .insert(standin_window_number(LogicalWindowId(2)), vec![SpaceId(7)]);
         world.hit_test_order = vec![
             hit_test_window(
-                standin_window_number(WindowId(2)),
+                standin_window_number(LogicalWindowId(2)),
                 WindowLayer::Normal,
                 DomainRect::new(0.0, 0.0, 400.0, 300.0),
                 true,

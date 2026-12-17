@@ -1,6 +1,8 @@
 //! Moving a tiled container to another display and following it there.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 pub(crate) fn assert_tiled_window_on_display(
     host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
@@ -14,14 +16,17 @@ pub(crate) fn assert_tiled_window_on_display(
         host.focus_guard.focus_display_id.as_ref(),
         Some(expected_display)
     );
-    assert_eq!(host.focus_owner(), FocusOwner::Tiling(window_id));
+    assert_eq!(
+        host.focus_owner(),
+        FocusOwner::Tiling(legacy_surface_to_logical(window_id))
+    );
     assert_eq!(world.borrow().spaces[&window_id], vec![expected_space]);
     assert!(
         host.spaces
             .tree_for_space(expected_space)
             .unwrap()
             .all_window_ids()
-            .contains(&window_id)
+            .contains(&legacy_surface_to_logical(window_id))
     );
 }
 
@@ -52,7 +57,7 @@ fn tiled_container_display_moves_follow_and_restore_by_direction_and_exact_id() 
             .tree_for_space(SpaceId(7))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(2)]
+        vec![LogicalWindowId(2)]
     );
 
     assert_eq!(
@@ -86,7 +91,7 @@ fn tiled_container_display_moves_follow_and_restore_by_direction_and_exact_id() 
             .tree_for_space(SpaceId(7))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(1), WindowId(2)]
+        vec![LogicalWindowId(1), LogicalWindowId(2)]
     );
     assert_eq!(
         world.borrow().window_move_requests,
@@ -135,7 +140,7 @@ fn a_display_move_lands_in_the_target_display_current_space_not_a_slot_or_id_off
         spool_domain::ContainerMoveOutcome::Moved
     );
     assert_eq!(
-        host.spaces.window_space(WindowId(1)),
+        host.spaces.window_space(LogicalWindowId(1)),
         Some(SpaceId(8)),
         "the destination is the display's shown Space, not its first listed or lowest id"
     );
@@ -165,7 +170,7 @@ fn a_display_move_lays_the_container_out_with_the_target_display_visible_frame()
         world.borrow_mut().spaces.insert(id, vec![SpaceId(8)]);
         assert!(host.spaces.insert_into_space(
             SpaceId(8),
-            id,
+            legacy_surface_to_logical(id),
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
             FocusOwner::None,
         ));
@@ -232,7 +237,7 @@ fn a_display_move_appends_when_the_target_space_owns_no_focus_event() {
     for id in [WindowId(3), WindowId(4), WindowId(5)] {
         assert!(host.spaces.insert_into_space(
             SpaceId(8),
-            id,
+            legacy_surface_to_logical(id),
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
             FocusOwner::None,
         ));
@@ -260,7 +265,12 @@ fn a_display_move_appends_when_the_target_space_owns_no_focus_event() {
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(3), WindowId(4), WindowId(5), WindowId(1)],
+        vec![
+            LogicalWindowId(3),
+            LogicalWindowId(4),
+            LogicalWindowId(5),
+            LogicalWindowId(1)
+        ],
         "one focus event cannot name a target-Space window, so the move appends"
     );
 }
@@ -279,7 +289,7 @@ fn a_display_move_appends_to_the_target_chain_tail_when_it_has_no_focus() {
         world.borrow_mut().spaces.insert(id, vec![SpaceId(8)]);
         assert!(host.spaces.insert_into_space(
             SpaceId(8),
-            id,
+            legacy_surface_to_logical(id),
             Rect::new(1000.0, 25.0, 1200.0, 850.0),
             FocusOwner::None,
         ));
@@ -306,7 +316,7 @@ fn a_display_move_appends_to_the_target_chain_tail_when_it_has_no_focus() {
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(3), WindowId(4), WindowId(1)],
+        vec![LogicalWindowId(3), LogicalWindowId(4), LogicalWindowId(1)],
         "no target focus appends at the tail"
     );
 }
@@ -351,7 +361,7 @@ fn an_unconfirmed_display_move_reports_failed_and_does_not_commit_the_engine() {
         "an unconfirmed move leaves the source tree untouched"
     );
     assert_eq!(
-        host.spaces.window_space(WindowId(1)),
+        host.spaces.window_space(LogicalWindowId(1)),
         Some(SpaceId(7)),
         "the window is still classified in its source Space"
     );
@@ -402,13 +412,16 @@ fn a_display_move_follow_failure_keeps_the_window_in_the_target_space() {
         vec![SpaceId(8)],
         "the platform membership keeps the window in the target Space"
     );
-    assert_eq!(host.spaces.window_space(WindowId(1)), Some(SpaceId(8)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(1)),
+        Some(SpaceId(8))
+    );
     assert!(
         host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
             .all_window_ids()
-            .contains(&WindowId(1)),
+            .contains(&LogicalWindowId(1)),
         "the engine commits the container into the target Space tree"
     );
     assert_eq!(
@@ -416,7 +429,7 @@ fn a_display_move_follow_failure_keeps_the_window_in_the_target_space() {
             .tree_for_space(SpaceId(7))
             .unwrap()
             .all_window_ids(),
-        vec![WindowId(2)],
+        vec![LogicalWindowId(2)],
         "the source Space does not keep the moved window"
     );
     // The follow path tries to restore the *source display's* Space view after

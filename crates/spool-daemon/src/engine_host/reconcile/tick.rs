@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -164,32 +165,37 @@ where
     ) {
         // A focus fact naming a Floating Layer window raises the layer that
         // window belongs to, whichever Space the engine currently models.
-        let floating_focused = self
+        let floating_focused = self.spaces.current_view().is_some_and(|view| {
+            view.floating_layer()
+                .contains(legacy_surface_to_logical(focused.id()))
+        }) || self
             .spaces
-            .current_view()
-            .is_some_and(|view| view.floating_layer().contains(focused.id()))
-            || self
-                .spaces
-                .window_space(focused.id())
-                .and_then(|space| self.spaces.view(space))
-                .is_some_and(|view| view.floating_layer().contains(focused.id()));
+            .window_space(legacy_surface_to_logical(focused.id()))
+            .and_then(|space| self.spaces.view(space))
+            .is_some_and(|view| {
+                view.floating_layer()
+                    .contains(legacy_surface_to_logical(focused.id()))
+            });
         if floating_focused {
             self.raise_floating_windows();
             self.present_backdrop();
             return;
         }
-        let Some(space) = self.spaces.window_space(focused.id()) else {
+        let Some(space) = self
+            .spaces
+            .window_space(legacy_surface_to_logical(focused.id()))
+        else {
             return;
         };
-        let in_current = self
-            .spaces
-            .current_view()
-            .is_some_and(|view| view.window_chain().contains(focused.id()));
+        let in_current = self.spaces.current_view().is_some_and(|view| {
+            view.window_chain()
+                .contains(legacy_surface_to_logical(focused.id()))
+        });
         if !in_current
-            && !self
-                .spaces
-                .view(space)
-                .is_some_and(|view| view.window_chain().contains(focused.id()))
+            && !self.spaces.view(space).is_some_and(|view| {
+                view.window_chain()
+                    .contains(legacy_surface_to_logical(focused.id()))
+            })
         {
             return;
         }

@@ -6,7 +6,7 @@ pub struct NodeId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ContainerId {
     Tiling(NodeId),
-    Floating(WindowId),
+    Floating(LogicalWindowId),
 }
 
 impl ContainerId {
@@ -14,7 +14,7 @@ impl ContainerId {
         Self::Tiling(node_id)
     }
 
-    pub const fn floating(window_id: WindowId) -> Self {
+    pub const fn floating(window_id: LogicalWindowId) -> Self {
         Self::Floating(window_id)
     }
 }
@@ -41,8 +41,8 @@ impl std::str::FromStr for ContainerId {
                 .map(|id| Self::Tiling(NodeId(id)))
                 .map_err(|_| ContainerIdParseError(value.into())),
             "f" => raw_id
-                .parse::<u32>()
-                .map(|id| Self::Floating(WindowId(id)))
+                .parse::<u64>()
+                .map(|id| Self::Floating(LogicalWindowId(id)))
                 .map_err(|_| ContainerIdParseError(value.into())),
             _ => Err(ContainerIdParseError(value.into())),
         }
@@ -66,6 +66,26 @@ impl std::error::Error for ContainerIdParseError {}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WindowId(pub u32);
+
+pub type SurfaceId = WindowId;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LogicalWindowId(pub u64);
+
+/// Transitional 1:1 bridge between OS surface identity and logical identity.
+/// Ticket 02 replaces these with `WindowIdentityRegistry` resolution.
+pub(crate) fn legacy_surface_to_logical(surface: WindowId) -> LogicalWindowId {
+    LogicalWindowId(u64::from(surface.0))
+}
+
+/// Transitional 1:1 bridge, see [`legacy_surface_to_logical`].
+pub(crate) fn legacy_logical_to_surface(logical: LogicalWindowId) -> WindowId {
+    debug_assert!(
+        logical.0 <= u64::from(u32::MAX),
+        "logical window id exceeds the transitional surface range"
+    );
+    WindowId(u32::try_from(logical.0).unwrap_or(u32::MAX))
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SpaceId(pub u64);
@@ -137,7 +157,10 @@ impl SpaceType {
 
 #[cfg(test)]
 mod tests {
-    use super::{ContainerId, DisplayId, NodeId, SpaceId, SpaceType, WindowId, WindowLayer};
+    use super::{
+        ContainerId, DisplayId, LogicalWindowId, NodeId, SpaceId, SpaceType, SurfaceId, WindowId,
+        WindowLayer,
+    };
 
     #[test]
     fn identifiers_preserve_system_reported_values() {
@@ -166,11 +189,16 @@ mod tests {
     #[test]
     fn container_ids_distinguish_tiling_and_floating_across_parse_and_display() {
         let tiling = ContainerId::tiling(NodeId(9));
-        let floating = ContainerId::floating(WindowId(9));
+        let floating = ContainerId::floating(LogicalWindowId(9));
         assert_eq!(tiling.to_string(), "t:9");
         assert_eq!(floating.to_string(), "f:9");
         assert_eq!("t:9".parse::<ContainerId>(), Ok(tiling));
         assert_eq!("f:9".parse::<ContainerId>(), Ok(floating));
+        let wide = ContainerId::floating(LogicalWindowId(4_294_967_296));
+        assert_eq!(wide.to_string(), "f:4294967296");
+        assert_eq!("f:4294967296".parse::<ContainerId>(), Ok(wide));
+        let surface: SurfaceId = WindowId(3);
+        assert_eq!(surface, WindowId(3));
         assert!("9".parse::<ContainerId>().is_err());
         assert!("x:9".parse::<ContainerId>().is_err());
     }

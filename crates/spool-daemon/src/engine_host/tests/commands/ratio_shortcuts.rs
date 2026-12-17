@@ -1,6 +1,7 @@
 //! Layout ratio shortcuts and the window minimum.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
@@ -25,8 +26,8 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
         }),
         EngineCommandResult::Focused {
             command: FocusCommand::First,
-            owner: FocusOwner::Tiling(WindowId(1)),
-            focused_window: Some(WindowId(1)),
+            owner: FocusOwner::Tiling(LogicalWindowId(1)),
+            focused_window: Some(LogicalWindowId(1)),
             changed: true,
         }
     );
@@ -66,8 +67,8 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
         }),
         EngineCommandResult::Focused {
             command: FocusCommand::Last,
-            owner: FocusOwner::Tiling(WindowId(3)),
-            focused_window: Some(WindowId(3)),
+            owner: FocusOwner::Tiling(LogicalWindowId(3)),
+            focused_window: Some(LogicalWindowId(3)),
             changed: true,
         }
     );

@@ -1,6 +1,7 @@
 //! Theme helpers shared by the modules in this directory.
 
 use super::*;
+use spool_domain::LogicalWindowId;
 
 /// `ruleSource` from the same dump projection `spool status --windows` prints.
 pub(crate) fn dump_rule_source(
@@ -46,7 +47,7 @@ pub(crate) fn moved_window_host(
         .insert(WindowId(2), vec![SpaceId(2)]);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(2)),
         "fixture: the rule move is committed"
     );

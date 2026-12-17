@@ -8,8 +8,8 @@
 
 use super::placement::handle_rect;
 use crate::{
-    ContainerTree, InteractionPresentationSpec, Point, ProcessId, Rect, Window, WindowId,
-    WindowLayer,
+    ContainerTree, InteractionPresentationSpec, LogicalWindowId, Point, ProcessId, Rect, Window,
+    WindowLayer, ids::legacy_surface_to_logical,
 };
 
 /// The tiled Slot the pointer hovers, or `None` when it hovers no tiled Slot.
@@ -32,7 +32,7 @@ pub fn hovered_tiled_window(
     point: Point,
     windows_front_to_back: &[Window],
     own_process: ProcessId,
-) -> Option<WindowId> {
+) -> Option<LogicalWindowId> {
     let leaves = tree.all_leaves();
     // Only windows at or above the carrier's layer (BelowNormal) can hide a
     // Slot or take the pointer from it: a Desktop-layer window — the wallpaper,
@@ -49,7 +49,7 @@ pub fn hovered_tiled_window(
     if let Some(window) = frontmost {
         return leaves
             .iter()
-            .find(|(_, window_id)| *window_id == window.id)
+            .find(|(_, window_id)| *window_id == legacy_surface_to_logical(window.id))
             .map(|(_, window_id)| *window_id);
     }
     let layouts = tree.compute_layout(screen_bounds);

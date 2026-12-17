@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{DirtyReason, Point};
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -89,7 +90,8 @@ where
             windows.push(hovered);
         }
         for window in windows {
-            self.standins.set_controls_visible(window, false);
+            self.standins
+                .set_controls_visible(legacy_surface_to_logical(window), false);
         }
     }
 

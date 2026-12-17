@@ -11,6 +11,7 @@ mod accessibility;
 mod appkit;
 mod cg;
 mod hotkeys;
+mod identity_bridge;
 mod input_shape;
 mod interaction_input;
 mod layers;

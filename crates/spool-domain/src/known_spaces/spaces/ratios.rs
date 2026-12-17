@@ -1,8 +1,8 @@
 use super::super::types::{LayoutRatioAction, SlotProfileEditOutcome};
 use super::KnownSpaces;
 use crate::{
-    FocusOwner, NodeId, RATIO_SHARE_MAX, RATIO_SHARE_MIN, Rect, Size, SlotProfile,
-    SplitOrientation, WindowChain, WindowId, spine_slot_for_split_id, spine_split_orientation,
+    FocusOwner, LogicalWindowId, NodeId, RATIO_SHARE_MAX, RATIO_SHARE_MIN, Rect, Size, SlotProfile,
+    SplitOrientation, WindowChain, spine_slot_for_split_id, spine_split_orientation,
 };
 
 impl KnownSpaces {
@@ -168,7 +168,7 @@ impl KnownSpaces {
 /// Returns the Slot Profile slot whose split separates the focused window from
 /// its direct neighbour, and whether the focused window is that split's second
 /// child. `None` means the chain has no adjacent split.
-fn focused_ratio_slot(chain: &WindowChain, window_id: WindowId) -> Option<(usize, bool)> {
+fn focused_ratio_slot(chain: &WindowChain, window_id: LogicalWindowId) -> Option<(usize, bool)> {
     let index = chain.position(window_id)?;
     let last = chain.len().checked_sub(1)?;
     if index == last {

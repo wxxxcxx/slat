@@ -8,8 +8,8 @@
 use super::support::{Fixture, fixture};
 use crate::layout::LayoutMemory;
 use crate::{
-    LAYOUT_TRANSITION_ECHO_EXEMPTION, LayoutEffect, ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE,
-    TransitionKind, WindowId, WindowLimits, WriteAxes, frame_write_axes, landing_write_axes,
+    LAYOUT_TRANSITION_ECHO_EXEMPTION, LayoutEffect, LogicalWindowId, ORIGIN_TOLERANCE, Rect,
+    SIZE_TOLERANCE, TransitionKind, WindowLimits, WriteAxes, frame_write_axes, landing_write_axes,
 };
 use std::time::{Duration, Instant};
 
@@ -102,7 +102,7 @@ fn the_landing_write_is_pixel_exact() {
 /// frame — and an instant write stays a whole-frame write too.
 #[test]
 fn the_animated_write_effect_sends_a_whole_frame_intent() {
-    let id = WindowId(5_145_001);
+    let id = LogicalWindowId(5_145_001);
     let fixture = fixture(id, WindowLimits::unconstrained());
     let Fixture { writer, state, .. } = &fixture;
     let target = rect(400.0, 300.0, 1000.0, 700.0);
@@ -132,7 +132,7 @@ fn the_animated_write_effect_sends_a_whole_frame_intent() {
 /// Animation owns the window, and releases it when the timeline ends.
 #[test]
 fn an_animation_guard_holds_and_releases_the_compositor_check() {
-    let id = WindowId(5_145_003);
+    let id = LogicalWindowId(5_145_003);
     let mut memory = LayoutMemory::default();
     let effect = LayoutEffect::PlaceRealWindow(rect(0.0, 0.0, 800.0, 600.0));
     let now = Instant::now();

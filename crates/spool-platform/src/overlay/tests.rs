@@ -4,8 +4,8 @@ use super::panel::without_implicit_animations;
 use super::surface::overlay_decorations;
 use super::window::slot_handle_facts;
 use spool_domain::{
-    BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, Rect,
-    SlotDragHandlePlacement, SpaceId, WindowId,
+    BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, LogicalWindowId,
+    Rect, SlotDragHandlePlacement, SpaceId,
 };
 use std::time::{Duration, Instant};
 
@@ -165,7 +165,7 @@ fn no_decoration_state_is_a_focus_surface() {
         .enumerate()
         .map(|(index, state)| {
             surface(
-                BackdropSurfaceKey::Window(WindowId(index as u32 + 1)),
+                BackdropSurfaceKey::Window(LogicalWindowId(index as u64 + 1)),
                 *state,
             )
         })
@@ -194,7 +194,7 @@ fn resident_band_states_never_reach_the_overlay() {
     let surfaces = [
         surface(BackdropSurfaceKey::SplitResize, BackdropState::SplitResize),
         surface(
-            BackdropSurfaceKey::Window(WindowId(2)),
+            BackdropSurfaceKey::Window(LogicalWindowId(2)),
             BackdropState::Maximized,
         ),
     ];
@@ -210,7 +210,7 @@ fn resident_band_states_never_reach_the_overlay() {
 #[test]
 fn drag_states_draw_an_outline_and_their_removal_leaves_none() {
     let presentation = BackdropPresentationSpec::default();
-    let key = BackdropSurfaceKey::Window(WindowId(3));
+    let key = BackdropSurfaceKey::Window(LogicalWindowId(3));
     let dragging = [surface(key, BackdropState::DragTarget)];
     let plan = overlay_decorations(&presentation, &dragging);
     let spec = plan.get(&key).expect("a drag target draws its outline");
@@ -496,7 +496,7 @@ fn panel_facts_report_the_handle_layer_visibility_separately_from_the_verdict() 
     let placement = SlotDragHandlePlacement {
         space_id: spool_domain::SpaceId(1),
         source_slot: 0,
-        source_window: WindowId(1),
+        source_window: LogicalWindowId(1),
         slot_rect: Rect::new(0.0, 40.0, 400.0, 300.0),
         handle_rect: Rect::new(10.0, 6.0, 36.0, 10.0),
         visible_rects: vec![Rect::new(10.0, 6.0, 36.0, 10.0)],

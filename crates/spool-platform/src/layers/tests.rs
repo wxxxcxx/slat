@@ -4,7 +4,7 @@ use crate::{
     UnderlayLayerFacts, UnderlayPanelAttributes,
 };
 use spool_domain::{
-    BackdropState, BackdropSurfaceKey, ProxyFacts, ProxyInventory, Rect, SpaceId, WindowId,
+    BackdropState, BackdropSurfaceKey, LogicalWindowId, ProxyFacts, ProxyInventory, Rect, SpaceId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,7 +52,7 @@ fn overlay(space: SpaceId, layers: Vec<OverlayLayerFacts>) -> OverlayPanelFacts 
 
 fn band(state: BackdropState) -> UnderlayLayerFacts {
     UnderlayLayerFacts {
-        key: BackdropSurfaceKey::Window(WindowId(1)),
+        key: BackdropSurfaceKey::Window(LogicalWindowId(1)),
         state,
         rect: Rect::new(0.0, 0.0, 100.0, 100.0),
         hidden: false,
@@ -65,7 +65,7 @@ fn facts<'a>(
     overlay: Option<&'a OverlayPanelFacts>,
     expected: ExpectedMembers,
     proxies: &'a ProxyInventory,
-    presented: &'a BTreeSet<WindowId>,
+    presented: &'a BTreeSet<LogicalWindowId>,
 ) -> LayerFacts<'a> {
     LayerFacts {
         space: SpaceLayerFacts {
@@ -103,7 +103,7 @@ fn a_visible_overlay_layer_breaks_the_idle_rule() {
     let drawing = overlay(
         SpaceId(3),
         vec![OverlayLayerFacts {
-            key: BackdropSurfaceKey::Window(WindowId(9)),
+            key: BackdropSurfaceKey::Window(LogicalWindowId(9)),
             state: BackdropState::DragSource,
             rect: Rect::new(0.0, 0.0, 10.0, 10.0),
             hidden: false,
@@ -219,7 +219,7 @@ fn the_underlay_band_set_must_match_the_engine_members() {
 
     // The matching member set is accepted.
     expected.bands.insert(
-        BackdropSurfaceKey::Window(WindowId(1)),
+        BackdropSurfaceKey::Window(LogicalWindowId(1)),
         BackdropState::Maximized,
     );
     let violations = layer_violations(&facts(Some(&panel), None, expected, &proxies, &presented));
@@ -241,7 +241,7 @@ fn missing_members_with_no_panel_are_a_violation_and_idle_is_not() {
 
     let expected = ExpectedMembers {
         bands: BTreeMap::from([(
-            BackdropSurfaceKey::Window(WindowId(1)),
+            BackdropSurfaceKey::Window(LogicalWindowId(1)),
             BackdropState::Maximized,
         )]),
     };
@@ -255,12 +255,12 @@ fn a_hidden_proxy_must_not_be_presented() {
         resident: 1,
         shown: 0,
         proxies: vec![ProxyFacts {
-            window_id: WindowId(7),
+            window_id: LogicalWindowId(7),
             shown: false,
-            window_number: Some(WindowId(70)),
+            window_number: Some(LogicalWindowId(70)),
         }],
     };
-    let presented: BTreeSet<WindowId> = BTreeSet::from([WindowId(7)]);
+    let presented: BTreeSet<LogicalWindowId> = BTreeSet::from([LogicalWindowId(7)]);
     let violations = layer_violations(&facts(
         None,
         None,
@@ -278,9 +278,9 @@ fn proxy_counts_must_agree_with_the_states() {
         resident: 2,
         shown: 2,
         proxies: vec![ProxyFacts {
-            window_id: WindowId(7),
+            window_id: LogicalWindowId(7),
             shown: false,
-            window_number: Some(WindowId(70)),
+            window_number: Some(LogicalWindowId(70)),
         }],
     };
     let presented = BTreeSet::new();
@@ -372,7 +372,7 @@ fn an_underlay_handle_layer_or_shape_is_a_violation() {
     panel.handle_layer_count = 1;
     let expected = ExpectedMembers {
         bands: BTreeMap::from([(
-            BackdropSurfaceKey::Window(WindowId(1)),
+            BackdropSurfaceKey::Window(LogicalWindowId(1)),
             BackdropState::Maximized,
         )]),
     };

@@ -12,8 +12,8 @@ use super::super::transitions::TransitionKind;
 use super::super::transitions::route_input_limits;
 use super::preview::{InteractivePreview, InteractivePreviewEntry};
 use crate::{
-    DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, PresentationDecision,
-    StandInPresenter, WindowId, WindowWriting, WriteAxes,
+    DiagnosticsReporting, LayoutPresentation, LogicalWindowId, PassFacts, PresentationBegin,
+    PresentationDecision, StandInPresenter, WindowWriting, WriteAxes,
 };
 use std::collections::BTreeSet;
 
@@ -37,7 +37,7 @@ pub fn apply_interactive_preview_with_transitions(
     memory: &mut LayoutMemory,
     presentation: &mut dyn LayoutPresentation,
     facts: PassFacts,
-    write_through: &BTreeSet<WindowId>,
+    write_through: &BTreeSet<LogicalWindowId>,
 ) -> (LayoutPassReport, Vec<PresentationBegin>) {
     let InteractivePreview {
         layouts,
@@ -68,7 +68,7 @@ fn interactive_landing_entry(
     presentation: &mut dyn LayoutPresentation,
     facts: &PassFacts,
     memory: &mut LayoutMemory,
-    write_through: &BTreeSet<WindowId>,
+    write_through: &BTreeSet<LogicalWindowId>,
 ) -> LandingEntry {
     let InteractivePreviewEntry {
         window_id,

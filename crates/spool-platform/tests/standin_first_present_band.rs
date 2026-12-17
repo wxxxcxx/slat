@@ -33,8 +33,8 @@ use objc2_core_graphics::{
 };
 use objc2_image_io::CGImageDestination;
 use spool_domain::{
-    Rect, StandInContent, StandInControlsPresentationSpec, StandInPresentationSpec,
-    StandInPresenter, WindowId, WindowScreenshot,
+    LogicalWindowId, Rect, StandInContent, StandInControlsPresentationSpec,
+    StandInPresentationSpec, StandInPresenter, WindowId, WindowScreenshot,
 };
 use spool_platform::{StandInWindowAttributes, SystemDesktop, SystemStandInPresenter};
 use std::time::Instant;
@@ -109,7 +109,8 @@ fn main() {
     let _ = application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     application.finishLaunching();
 
-    let stand_in = WindowId(987_654);
+    let surface = WindowId(987_654);
+    let stand_in = LogicalWindowId(987_654);
     let rect = Rect::new(80.0, 80.0, 400.0, 300.0);
     let mut presenter = SystemStandInPresenter::new(
         SystemDesktop::new(),
@@ -121,7 +122,7 @@ fn main() {
     // The daemon covers the container before the real window is parked: the
     // first present carries no snapshot.
     presenter.present(stand_in, rect, StandInContent::Snapshot(None));
-    let before = attributes(&presenter, stand_in, "first present");
+    let before = attributes(&presenter, surface, "first present");
     assert!(before.band.enabled, "the band layers exist from creation");
     assert!(
         before.band.hidden,
@@ -138,7 +139,7 @@ fn main() {
         rect,
         StandInContent::Snapshot(Some(screenshot(800, 600, 12))),
     );
-    let after = attributes(&presenter, stand_in, "first snapshot");
+    let after = attributes(&presenter, surface, "first snapshot");
     assert!(after.band.enabled, "the band stays enabled: {after:?}");
     assert!(
         after.band.hidden,
@@ -152,7 +153,7 @@ fn main() {
     // Hovering (or focusing) the stand-in is what reveals the cluster and its
     // title band; the resting state above is fully hidden.
     presenter.set_controls_visible(stand_in, true);
-    let revealed = attributes(&presenter, stand_in, "revealed band");
+    let revealed = attributes(&presenter, surface, "revealed band");
     assert!(
         !revealed.band.hidden,
         "revealing the controls unhides the band: {revealed:?}"
@@ -176,7 +177,7 @@ fn main() {
     // present, and must never blur one: the blur happened once, on the capture
     // thread, before the pair of assertions above.
     let installed = presenter
-        .snapshot_picture_installed(stand_in)
+        .snapshot_picture_installed(surface)
         .expect("a presented stand-in");
     let repeated_started = Instant::now();
     presenter.present(
@@ -186,7 +187,7 @@ fn main() {
     );
     let repeated = repeated_started.elapsed();
     assert_eq!(
-        presenter.snapshot_picture_installed(stand_in),
+        presenter.snapshot_picture_installed(surface),
         Some(installed),
         "a repeated present of one capture must reuse the decoded picture"
     );
@@ -199,7 +200,7 @@ fn main() {
         StandInContent::Snapshot(Some(screenshot(801, 600, 12))),
     );
     assert_eq!(
-        presenter.snapshot_picture_installed(stand_in),
+        presenter.snapshot_picture_installed(surface),
         Some(installed + 1),
         "a new capture must decode once"
     );
@@ -220,7 +221,7 @@ fn main() {
         rect,
         StandInContent::Snapshot(Some(screenshot(800, 600, 0))),
     );
-    let unblurred = attributes(&plain, stand_in, "blur radius 0");
+    let unblurred = attributes(&plain, surface, "blur radius 0");
     assert_eq!(
         unblurred.snapshot_blur_radius, 0,
         "a zero radius must leave the capture unblurred: {unblurred:?}"
@@ -240,7 +241,7 @@ fn main() {
     );
     let large_first = large_started.elapsed();
     let large_installed = presenter
-        .snapshot_picture_installed(stand_in)
+        .snapshot_picture_installed(surface)
         .expect("a presented stand-in");
     let large_repeat_started = Instant::now();
     presenter.present(
@@ -250,7 +251,7 @@ fn main() {
     );
     let large_repeat = large_repeat_started.elapsed();
     assert_eq!(
-        presenter.snapshot_picture_installed(stand_in),
+        presenter.snapshot_picture_installed(surface),
         Some(large_installed),
         "the repeat of a 2286x2050 capture must reuse the decoded picture"
     );
@@ -270,13 +271,13 @@ fn main() {
     // Item #170: dismissal is a hide. The resident proxy keeps its window
     // number and the picture it decoded, so a cover that comes back before a
     // fresh capture arrives shows the last image instead of blank glass.
-    let window_number = attributes(&presenter, stand_in, "before dismiss").window_id;
+    let window_number = attributes(&presenter, surface, "before dismiss").window_id;
     let installed_before_dismiss = presenter
-        .snapshot_picture_installed(stand_in)
+        .snapshot_picture_installed(surface)
         .expect("a presented stand-in");
     presenter.dismiss(stand_in);
     assert!(
-        presenter.window_attributes(stand_in).is_none(),
+        presenter.window_attributes(surface).is_none(),
         "dismiss stops reporting the stand-in window"
     );
     assert_eq!(presenter.presented_count(), 0);
@@ -289,13 +290,13 @@ fn main() {
     // Re-presenting without a capture reuses the same NSWindow and the decoded
     // picture of the last capture.
     presenter.present(stand_in, rect, StandInContent::Snapshot(None));
-    let restored = attributes(&presenter, stand_in, "re-presented without a capture");
+    let restored = attributes(&presenter, surface, "re-presented without a capture");
     assert_eq!(
         restored.window_id, window_number,
         "dismiss must keep the proxy window number (Item #170)"
     );
     assert_eq!(
-        presenter.snapshot_picture_installed(stand_in),
+        presenter.snapshot_picture_installed(surface),
         Some(installed_before_dismiss),
         "the dismissed cover keeps its decoded picture"
     );
@@ -309,7 +310,7 @@ fn main() {
     assert_eq!(presenter.presented_count(), 0);
     assert_eq!(presenter.resident_count(), 0, "retire drops the proxy");
     assert!(
-        presenter.window_attributes(stand_in).is_none(),
+        presenter.window_attributes(surface).is_none(),
         "a retired proxy is gone"
     );
 
@@ -326,7 +327,7 @@ fn main() {
     assert_eq!(presenter.presented_count(), 0);
     assert_eq!(presenter.resident_count(), 0, "retire_all drops the proxy");
     assert!(
-        presenter.window_attributes(stand_in).is_none(),
+        presenter.window_attributes(surface).is_none(),
         "a retired proxy is gone"
     );
 

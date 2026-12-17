@@ -1,6 +1,8 @@
 //! Slot Drag commits: swaps, outline surfaces and mid-animation retargets.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// The Slot Drag MouseUp commit (interaction.rs's swap + interactive layout)
 /// direct-writes the swapped windows into their new slots with animation
@@ -61,7 +63,8 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
     // swap the chain contents, then the interactive layout. No live facts
     // are read (ADR-0014); the presentation is driven by the diff.
     assert!(
-        host.spaces.swap_windows(WindowId(1), WindowId(3)),
+        host.spaces
+            .swap_windows(LogicalWindowId(1), LogicalWindowId(3)),
         "the drag's source/target pair is swappable"
     );
     let _report = host
@@ -92,8 +95,8 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
 
     // The layouts did not change: each window carries into the other's slot.
     let targets = current_layout_targets(&host);
-    assert_eq!(targets[&WindowId(1)], pre_drop_frames[&WindowId(3)]);
-    assert_eq!(targets[&WindowId(3)], pre_drop_frames[&WindowId(1)]);
+    assert_eq!(targets[&LogicalWindowId(1)], pre_drop_frames[&WindowId(3)]);
+    assert_eq!(targets[&LogicalWindowId(3)], pre_drop_frames[&WindowId(1)]);
     // The timeline writes the frames; its last place per window is the slot.
     settle_frame_animations(&mut host);
     let landed = writer.writes().borrow().clone();
@@ -103,7 +106,10 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
             .rev()
             .find(|write| write.window_id == window_id && write.kind.is_place())
             .expect("the timeline wrote the window");
-        assert_eq!(last.frame, Some(targets[&window_id]));
+        assert_eq!(
+            last.frame,
+            Some(targets[&legacy_surface_to_logical(window_id)])
+        );
     }
     for window_id in [WindowId(1), WindowId(3)] {
         let live = desktop_state
@@ -114,7 +120,11 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
             .unwrap()
             .frame
             .unwrap();
-        assert_eq!(live, targets[&window_id], "the swap landed at the slot");
+        assert_eq!(
+            live,
+            targets[&legacy_surface_to_logical(window_id)],
+            "the swap landed at the slot"
+        );
     }
     assert!(
         host.scheduler.take_for_tick().is_none(),
@@ -182,7 +192,8 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     // and the untouched window's flight keeps its target (same target
     // holds, ADR-0044 §3).
     assert!(
-        host.spaces.swap_windows(WindowId(1), WindowId(3)),
+        host.spaces
+            .swap_windows(LogicalWindowId(1), LogicalWindowId(3)),
         "the drag's source/target pair is swappable"
     );
     let report = host
@@ -212,7 +223,8 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
         .collect();
     for (window_id, rect, _) in post_seed_flights {
         assert_eq!(
-            rect, &targets[window_id],
+            rect,
+            &targets[&legacy_surface_to_logical(*window_id)],
             "the redirect flies to the newest target"
         );
     }
@@ -291,7 +303,7 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
         &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
     );
     let profile = current_view(&host.spaces).slot_profile().clone();
-    host.spaces.add_floating_window(WindowId(5));
+    host.spaces.add_floating_window(LogicalWindowId(5));
     let floating_before = (
         current_view(&host.spaces).floating_layer().order().to_vec(),
         current_view(&host.spaces)
@@ -309,11 +321,11 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     let leaf_nodes = tree_before.all_leaves();
     let source_node = leaf_nodes
         .iter()
-        .find_map(|(node, window)| (*window == WindowId(1)).then_some(*node))
+        .find_map(|(node, window)| (*window == LogicalWindowId(1)).then_some(*node))
         .unwrap();
     let target_node = leaf_nodes
         .iter()
-        .find_map(|(node, window)| (*window == WindowId(3)).then_some(*node))
+        .find_map(|(node, window)| (*window == LogicalWindowId(3)).then_some(*node))
         .unwrap();
     let source_rect = layouts_before[&source_node];
     let target_rect = layouts_before[&target_node];
@@ -393,13 +405,18 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     let view = current_view(&host.spaces);
     assert_eq!(
         view.window_chain().window_ids(),
-        vec![WindowId(3), WindowId(2), WindowId(1), WindowId(4)],
+        vec![
+            LogicalWindowId(3),
+            LogicalWindowId(2),
+            LogicalWindowId(1),
+            LogicalWindowId(4)
+        ],
         "only the source and target Slot contents exchange"
     );
     assert_eq!(view.slot_profile(), &profile);
     assert_eq!(
-        view.focus_owner(host.focus_event()),
-        FocusOwner::Tiling(WindowId(1))
+        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        FocusOwner::Tiling(LogicalWindowId(1))
     );
     assert_eq!(
         (
@@ -547,7 +564,7 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
     let view = current_view(&host.spaces);
     let chain_before = view.window_chain().window_ids();
     let profile_before = view.slot_profile().clone();
-    let focus_before = view.focus_owner(host.focus_event());
+    let focus_before = view.focus_owner(host.focus_event().map(legacy_surface_to_logical));
     let frames_before = world.borrow().frames.clone();
     let writes_before = world.borrow().interactive_writes;
     let regular_writes_before = world.borrow().writes;
@@ -578,7 +595,10 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
     let view = current_view(&host.spaces);
     assert_eq!(view.window_chain().window_ids(), chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
-    assert_eq!(view.focus_owner(host.focus_event()), focus_before);
+    assert_eq!(
+        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        focus_before
+    );
     assert_eq!(world.borrow().frames, frames_before);
     assert_eq!(world.borrow().interactive_writes, writes_before);
     assert_eq!(world.borrow().writes, regular_writes_before);
@@ -600,7 +620,7 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
     host.start();
     let config = current_view(&host.spaces).spine_tree().config;
     let chain = spool_domain::WindowChain::from_entries(vec![spool_domain::WindowChainEntry {
-        window_id: WindowId(1),
+        window_id: LogicalWindowId(1),
         first_seen_seq: 0,
     }]);
     let tree = spool_domain::spine_tree(&chain, &spool_domain::SlotProfile::default(), config);
@@ -668,7 +688,7 @@ fn a_screen_covering_source_keeps_its_drag_outline_surface() {
     host.start();
     let config = current_view(&host.spaces).spine_tree().config;
     let chain = spool_domain::WindowChain::from_entries(vec![spool_domain::WindowChainEntry {
-        window_id: WindowId(1),
+        window_id: LogicalWindowId(1),
         first_seen_seq: 0,
     }]);
     let tree = spool_domain::spine_tree(&chain, &spool_domain::SlotProfile::default(), config);
@@ -743,7 +763,8 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
             &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
         );
         if floating {
-            host.spaces.add_floating_window(occluder);
+            host.spaces
+                .add_floating_window(legacy_surface_to_logical(occluder));
         }
 
         let display = host.target_display().unwrap();
@@ -751,7 +772,7 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
         let target_node = tree
             .all_leaves()
             .into_iter()
-            .find_map(|(node, window)| (window == WindowId(3)).then_some(node))
+            .find_map(|(node, window)| (window == LogicalWindowId(3)).then_some(node))
             .unwrap();
         let target_rect = tree.compute_layout(display.visible_frame)[&target_node];
         if let Some(window) = world

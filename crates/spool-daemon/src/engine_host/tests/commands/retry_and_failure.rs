@@ -1,6 +1,7 @@
 //! Bounded retries, refusals and diagnostics for commands that cannot land.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 /// A command path that changes the Window Chain still applies its geometry in
 /// the same Loop. When a window's facts are unreadable that pass must not
@@ -51,7 +52,7 @@ fn command_layout_retries_when_window_facts_are_unreadable() {
     let expected = {
         let tree = current_view(&host.spaces).spine_tree();
         let layouts = tree.compute_layout(visible_frame);
-        let node_id = tree.find_leaf(WindowId(1)).unwrap().0;
+        let node_id = tree.find_leaf(LogicalWindowId(1)).unwrap().0;
         layouts[&node_id]
     };
 
@@ -313,12 +314,17 @@ fn a_move_that_never_confirms_fails_after_three_ticks_and_leaves_the_window_in_p
     // The window is not hidden, parked, or pulled around: it stays where the
     // platform actually kept it.
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(1)),
         "engine membership was never committed"
     );
     assert!(managed_layers(&host, WindowId(2)).0);
-    assert!(!host.spaces.parked_window_ids().contains(&WindowId(2)));
+    assert!(
+        !host
+            .spaces
+            .parked_window_ids()
+            .contains(&LogicalWindowId(2))
+    );
     assert_eq!(
         desktop.state().borrow().space_moves.len(),
         1,
@@ -369,10 +375,10 @@ fn a_slot_action_on_a_non_tiling_window_fails_the_whole_action() {
     );
     let view = host.spaces.current_view().unwrap();
     assert!(
-        !view.window_chain().contains(WindowId(2)),
+        !view.window_chain().contains(LogicalWindowId(2)),
         "a non-tiling window is never forced into a slot"
     );
-    assert!(view.floating_layer().contains(WindowId(2)));
+    assert!(view.floating_layer().contains(LogicalWindowId(2)));
 }
 
 #[test]
@@ -423,7 +429,7 @@ fn an_unreadable_readback_still_runs_out_the_bounded_retry() {
         rule_diagnostic_reasons(&diagnostics)
     );
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(1)),
         "the window stays in the Space the engine held"
     );
@@ -471,7 +477,10 @@ fn a_refused_follow_keeps_the_confirmed_move_and_never_switches_the_user() {
         Some(RuleApplication::Applied),
         "the Space move is confirmed even when follow is refused"
     );
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(2))
+    );
     assert_eq!(
         desktop.state().borrow().current_space,
         SpaceId(1),
@@ -525,7 +534,7 @@ fn a_platform_refusal_or_unsupported_move_fails_the_action_once() {
             rule_diagnostic_reasons(&diagnostics)
         );
         assert_eq!(
-            host.spaces.window_space(WindowId(2)),
+            host.spaces.window_space(LogicalWindowId(2)),
             Some(SpaceId(1)),
             "a refused write never moves engine membership"
         );
@@ -613,7 +622,7 @@ fn an_unreadable_live_window_spends_the_bounded_retry_and_fails() {
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Failed),
         "a read that never succeeds still terminates"
@@ -649,7 +658,7 @@ fn a_window_without_a_container_spends_the_bounded_retry_and_fails() {
         action: space_index_action(2),
     };
     host.rule_ledgers.decisions.insert(
-        WindowId(2),
+        LogicalWindowId(2),
         RuleDecision::Matched {
             rule: rule.clone(),
             application: RuleApplication::Pending,
@@ -667,14 +676,14 @@ fn a_window_without_a_container_spends_the_bounded_retry_and_fails() {
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Failed)
     );
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::detail),
         Some("window has no container identity yet; gave up after 3 reconcile ticks")
     );
@@ -693,14 +702,18 @@ fn an_unreadable_window_display_spends_the_bounded_retry_and_fails() {
         .windows
         .push(scripted_window(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
-    assert!(host.spaces.managed_window_ids().contains(&WindowId(2)));
+    assert!(
+        host.spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(2))
+    );
     let rule = RuleRef {
         index: 1,
         name: None,
         action: RuleAction::Slot { index: slot(1) },
     };
     host.rule_ledgers.decisions.insert(
-        WindowId(2),
+        LogicalWindowId(2),
         RuleDecision::Matched {
             rule: rule.clone(),
             application: RuleApplication::Pending,
@@ -720,7 +733,7 @@ fn an_unreadable_window_display_spends_the_bounded_retry_and_fails() {
     let detail = host
         .rule_ledgers
         .decisions
-        .get(WindowId(2))
+        .get(LogicalWindowId(2))
         .and_then(RuleDecision::detail)
         .unwrap_or_default();
     assert!(detail.contains("display is unreadable"), "{detail}");
@@ -746,7 +759,7 @@ fn a_follow_verification_failure_restores_the_source_space() {
     host.spaces.ensure_space(target_space);
     let (_, container) = host
         .spaces
-        .window_container_id(WindowId(2))
+        .window_container_id(LogicalWindowId(2))
         .expect("the classified window has a container");
     let _ = host.spaces.move_container_to_space(
         source_space,
@@ -779,7 +792,7 @@ fn a_follow_verification_failure_restores_the_source_space() {
     );
     assert_eq!(host.spaces.current_space(), Some(source_space));
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(target_space),
         "restoring the display never undoes the confirmed move"
     );

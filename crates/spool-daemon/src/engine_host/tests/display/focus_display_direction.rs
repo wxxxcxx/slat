@@ -1,6 +1,8 @@
 //! Directional focus-display neighbours, failure fallbacks and Space invariants.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn focus_display_activates_a_window_on_the_directional_neighbour() {
@@ -167,7 +169,10 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
             .map(|space| {
                 (
                     space,
-                    host.spaces.focus_owner_for_space(space, host.focus_event()),
+                    host.spaces.focus_owner_for_space(
+                        space,
+                        host.focus_event().map(legacy_surface_to_logical),
+                    ),
                 )
             })
             .collect::<Vec<_>>();
@@ -196,7 +201,10 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
                 .into_iter()
                 .map(|space| (
                     space,
-                    host.spaces.focus_owner_for_space(space, host.focus_event())
+                    host.spaces.focus_owner_for_space(
+                        space,
+                        host.focus_event().map(legacy_surface_to_logical)
+                    )
                 ))
                 .collect::<Vec<_>>(),
             remembered_focus
@@ -252,7 +260,7 @@ fn focus_display_activates_floating_container_when_target_tree_is_empty() {
     host.spaces.ensure_space(SpaceId(8));
     assert!(
         host.spaces
-            .insert_floating_into_space(SpaceId(8), WindowId(9))
+            .insert_floating_into_space(SpaceId(8), LogicalWindowId(9))
     );
     world.borrow_mut().activated.clear();
 
@@ -262,7 +270,7 @@ fn focus_display_activates_floating_container_when_target_tree_is_empty() {
         )),
         spool_domain::DisplayFocusOutcome::Focused
     );
-    assert_eq!(host.focus_owner(), FocusOwner::Floating(WindowId(9)));
+    assert_eq!(host.focus_owner(), FocusOwner::Floating(LogicalWindowId(9)));
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(9)));
 }
 
@@ -310,8 +318,14 @@ fn focus_display_falls_back_to_the_next_live_window_after_the_frontmost_window_v
                 spool_domain::NodeId(500),
                 spool_domain::SplitOrientation::Horizontal,
                 vec![
-                    spool_domain::ContainerNode::leaf(spool_domain::NodeId(501), WindowId(1)),
-                    spool_domain::ContainerNode::leaf(spool_domain::NodeId(502), WindowId(2)),
+                    spool_domain::ContainerNode::leaf(
+                        spool_domain::NodeId(501),
+                        LogicalWindowId(1),
+                    ),
+                    spool_domain::ContainerNode::leaf(
+                        spool_domain::NodeId(502),
+                        LogicalWindowId(2),
+                    ),
                 ],
                 Some(vec![0.5, 0.5]),
             ))
@@ -342,14 +356,14 @@ fn focus_display_falls_back_to_the_next_live_window_after_the_frontmost_window_v
         host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
-            .find_leaf(WindowId(2))
+            .find_leaf(LogicalWindowId(2))
             .is_none()
     );
     assert!(
         host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
-            .find_leaf(WindowId(1))
+            .find_leaf(LogicalWindowId(1))
             .is_some()
     );
 }
@@ -399,8 +413,14 @@ fn focus_display_activates_the_focused_window_in_the_target_chain() {
                 spool_domain::NodeId(500),
                 spool_domain::SplitOrientation::Horizontal,
                 vec![
-                    spool_domain::ContainerNode::leaf(spool_domain::NodeId(501), WindowId(1)),
-                    spool_domain::ContainerNode::leaf(spool_domain::NodeId(502), WindowId(2)),
+                    spool_domain::ContainerNode::leaf(
+                        spool_domain::NodeId(501),
+                        LogicalWindowId(1),
+                    ),
+                    spool_domain::ContainerNode::leaf(
+                        spool_domain::NodeId(502),
+                        LogicalWindowId(2),
+                    ),
                 ],
                 Some(vec![0.5, 0.5]),
             ))

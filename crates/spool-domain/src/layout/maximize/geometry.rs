@@ -3,7 +3,10 @@
 
 use super::super::reconcile::{LayoutMemory, report_error};
 use super::super::report::LayoutPassReport;
-use crate::{DiagnosticsReporting, Rect, Size, WindowId, WindowLimits, WindowReading};
+use crate::{
+    DiagnosticsReporting, LogicalWindowId, Rect, Size, WindowLimits, WindowReading,
+    ids::legacy_logical_to_surface,
+};
 
 /// The frame a maximized window targets: `visible_frame` inset by `ring` on
 /// every side.
@@ -74,7 +77,7 @@ pub fn constrained_maximize_target_rect(visible_frame: Rect, limits: WindowLimit
 /// The read limits become the newest fact, so the transition policy and the
 /// exit judge the centred frame against them.
 pub(super) fn target_rect_for(
-    target: WindowId,
+    target: LogicalWindowId,
     screen_bounds: Rect,
     ring: f64,
     desktop: &dyn WindowReading,
@@ -83,7 +86,7 @@ pub(super) fn target_rect_for(
     report: &mut LayoutPassReport,
 ) -> Rect {
     let full_bleed_rect = maximize_target_rect(screen_bounds, ring);
-    match desktop.size_limits(target) {
+    match desktop.size_limits(legacy_logical_to_surface(target)) {
         Ok(limits) => {
             let live_frame = memory
                 .window_facts(target)

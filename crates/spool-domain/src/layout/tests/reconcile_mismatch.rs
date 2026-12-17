@@ -2,11 +2,11 @@ use super::support::{fixture, fixture_for, run};
 use crate::layout::{
     LayoutMemory, LayoutWindowReason, LayoutWindowStatus, WindowTileState, evaluate_window_state,
 };
-use crate::{DiagnosticLevel, LayoutConfig, Rect, WindowId, WindowLimits};
+use crate::{DiagnosticLevel, LayoutConfig, LogicalWindowId, Rect, WindowLimits};
 
 #[test]
 fn an_unchanged_in_place_window_is_skipped_without_a_write() {
-    let id = WindowId(5_200_002);
+    let id = LogicalWindowId(5_200_002);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.diagnostics.enabled_debug = true;
     let mut memory = LayoutMemory::default();
@@ -32,7 +32,7 @@ fn an_unchanged_in_place_window_is_skipped_without_a_write() {
 
 #[test]
 fn an_external_move_is_rewritten_on_the_next_pass() {
-    let id = WindowId(5_200_003);
+    let id = LogicalWindowId(5_200_003);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     run(&mut fixture, &mut memory);
@@ -90,7 +90,7 @@ fn centered_state_clamps_only_the_window_not_the_container_geometry() {
 
 #[test]
 fn a_refused_write_reports_an_error_with_the_title_private() {
-    let id = WindowId(5_300_001);
+    let id = LogicalWindowId(5_300_001);
     let title = "Untitled — secret document";
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.state.borrow_mut().reject_writes = true;
@@ -132,7 +132,7 @@ fn a_refused_write_reports_an_error_with_the_title_private() {
 
 #[test]
 fn a_write_is_one_request_without_a_readback() {
-    let id = WindowId(5_300_201);
+    let id = LogicalWindowId(5_300_201);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
 
@@ -158,7 +158,7 @@ fn a_write_is_one_request_without_a_readback() {
 
 #[test]
 fn a_refused_write_is_reported_and_the_pass_keeps_writing_the_rest() {
-    let (refused, accepted) = (WindowId(5_300_202), WindowId(5_300_203));
+    let (refused, accepted) = (LogicalWindowId(5_300_202), LogicalWindowId(5_300_203));
     let mut fixture = fixture_for(&[refused, accepted], WindowLimits::unconstrained());
     fixture.state.borrow_mut().rejected_window = Some(refused);
     let mut memory = LayoutMemory::default();
@@ -205,7 +205,7 @@ fn a_refused_write_is_reported_and_the_pass_keeps_writing_the_rest() {
 
 #[test]
 fn a_clamped_within_tolerance_width_converges_without_rewriting() {
-    let id = WindowId(5_300_002);
+    let id = LogicalWindowId(5_300_002);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     // Container width 976; a 978pt readback differs by exactly SIZE_TOLERANCE.
     fixture.state.borrow_mut().clamped_width = Some(978.0);
@@ -250,7 +250,7 @@ fn a_fixed_size_window_near_its_minimum_stays_real_and_centers_at_the_minimum() 
 
 #[test]
 fn an_unreadable_frame_is_retried_on_every_pass() {
-    let id = WindowId(5_300_004);
+    let id = LogicalWindowId(5_300_004);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.state.borrow_mut().unreadable_frame = true;
     let mut memory = LayoutMemory::default();
@@ -274,7 +274,7 @@ fn an_unreadable_frame_is_retried_on_every_pass() {
 
 #[test]
 fn a_frame_mismatch_reports_the_retry_context() {
-    let id = WindowId(5_300_012);
+    let id = LogicalWindowId(5_300_012);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.state.borrow_mut().clamped_width = Some(930.0);
     let mut memory = LayoutMemory::default();
@@ -323,7 +323,7 @@ fn a_frame_mismatch_reports_the_retry_context() {
 
 #[test]
 fn a_frame_mismatch_does_not_invent_limits_when_the_read_failed() {
-    let id = WindowId(5_300_013);
+    let id = LogicalWindowId(5_300_013);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.state.borrow_mut().clamped_width = Some(930.0);
     fixture.state.borrow_mut().unreadable_limits = true;

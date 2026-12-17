@@ -28,13 +28,13 @@ pub(crate) use spool_domain::{
     BackdropPresentationSpec, BackdropPresenting, BackdropState, Capture, DiagnosticEvent,
     DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, EngineCommand, EngineCommandResult,
     EngineFacts, FloatingGeometry, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction,
-    KeyBinding, KeyChord, KnownSpaces, LayoutConfig, LayoutPadding, PermissionReading, Point,
-    PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ProcessId, ReadError, Rect,
-    RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching, SpaceType, StandInContent,
-    StandInPresentationSpec, StandInPresenter, SystemEvent, SystemEventObserving, Window,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
-    WindowSpaceMoving, WindowTileState, WindowWriting, WriteIntent, evaluate_window_state,
-    frame_is_visible, is_offscreen,
+    KeyBinding, KeyChord, KnownSpaces, LayoutConfig, LayoutPadding, LogicalWindowId,
+    PermissionReading, Point, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading,
+    ProcessId, ReadError, Rect, RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching,
+    SpaceType, StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent,
+    SystemEventObserving, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowObserving,
+    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, WriteIntent,
+    evaluate_window_state, frame_is_visible, is_offscreen,
 };
 pub(crate) use spool_platform::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
@@ -75,6 +75,16 @@ pub(crate) const HELPER_MAX_HEIGHT: f64 = 700.0;
 /// focused Slot would no longer contain its Slot Drag Handle.
 pub(crate) const SLOT_DRAG_MAX_SIZE: f64 = 10_000.0;
 pub(crate) const EVIDENCE_DIR_ENV: &str = "SPOOL_SYSTEM_PROBE_EVIDENCE_DIR";
+
+/// Transitional 1:1 bridge for probe call sites until Ticket 02 lands.
+pub(crate) fn as_logical(id: WindowId) -> LogicalWindowId {
+    LogicalWindowId(u64::from(id.0))
+}
+
+/// Transitional 1:1 bridge for probe call sites until Ticket 02 lands.
+pub(crate) fn as_surface(id: LogicalWindowId) -> WindowId {
+    WindowId(u32::try_from(id.0).unwrap_or(u32::MAX))
+}
 
 pub(crate) static JSON_OUTPUT: AtomicBool = AtomicBool::new(false);
 

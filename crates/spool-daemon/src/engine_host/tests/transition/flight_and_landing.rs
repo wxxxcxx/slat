@@ -1,6 +1,8 @@
 //! Parked flights, cancellations, refused landings and their terminal states.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// The live frame and in-screen flight target for the first two managed
 /// windows — the seed input. The target shifts each slot origin left 60pt
@@ -52,7 +54,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     // The flight's target is the window's real layout slot, so the
     // reconcile retry that converges the refused landing writes the same
     // frame the flight would have landed.
-    let to = current_layout_targets(&host)[&WindowId(1)];
+    let to = current_layout_targets(&host)[&LogicalWindowId(1)];
     seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
 
     let targets = BTreeMap::from([(WindowId(1), to)]);
@@ -166,7 +168,7 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
     seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
     assert_eq!(
         host.presentation.animated_windows(),
-        BTreeSet::from([WindowId(1)]),
+        BTreeSet::from([LogicalWindowId(1)]),
         "precondition: the seeded flight runs"
     );
     assert_eq!(
@@ -179,7 +181,10 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
 
     assert!(
-        !host.presentation.animated_windows().contains(&WindowId(1)),
+        !host
+            .presentation
+            .animated_windows()
+            .contains(&LogicalWindowId(1)),
         "the vanished window's timeline is cancelled immediately"
     );
     assert!(
@@ -258,7 +263,7 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     seed_stand_in_flight(&mut host, &writer, &mut standins, WindowId(1), from, to);
     assert_eq!(
         host.presentation.animated_windows(),
-        BTreeSet::from([WindowId(1)]),
+        BTreeSet::from([LogicalWindowId(1)]),
         "precondition: the seeded flight runs"
     );
     let writes_before = writer.writes().borrow().len();
@@ -274,7 +279,10 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     host.on_window_fact(WindowFactChange::Minimized(WindowId(1)));
 
     assert!(
-        !host.presentation.animated_windows().contains(&WindowId(1)),
+        !host
+            .presentation
+            .animated_windows()
+            .contains(&LogicalWindowId(1)),
         "the minimized window's timeline is cancelled immediately"
     );
     assert!(
@@ -310,7 +318,10 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     // existing convergence path dismisses the mid-frame cover.
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        !host.spaces.tiling_window_ids().contains(&WindowId(1)),
+        !host
+            .spaces
+            .tiling_window_ids()
+            .contains(&LogicalWindowId(1)),
         "a minimized window is no longer laid out"
     );
     assert!(
@@ -437,7 +448,7 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
     }
     assert_eq!(
         host.presentation.animated_windows(),
-        BTreeSet::from([WindowId(1), WindowId(2)]),
+        BTreeSet::from([LogicalWindowId(1), LogicalWindowId(2)]),
         "precondition: both seeded flights run"
     );
     let writes_before = writer.writes().borrow().len();
@@ -491,7 +502,7 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
     // landing nor the restore path may run for them.
     assert_eq!(
         host.presentation.animated_windows(),
-        BTreeSet::from([WindowId(1), WindowId(2)]),
+        BTreeSet::from([LogicalWindowId(1), LogicalWindowId(2)]),
         "a visible fullscreen Space keeps its transitions animating"
     );
 }
@@ -564,7 +575,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
     // The window leaves every Known Space without a per-window fact: the
     // landing has nowhere to go, so the pre-animation frame is restored.
     host.spaces
-        .remove_windows_from_space(SpaceId(1), &[WindowId(1)]);
+        .remove_windows_from_space(SpaceId(1), &[LogicalWindowId(1)]);
     let writes_before = writer.writes().borrow().len();
 
     {
@@ -590,7 +601,10 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
         "the pre-animation frame is restored: {resolved:?}"
     );
     assert!(
-        !host.presentation.animated_windows().contains(&WindowId(1)),
+        !host
+            .presentation
+            .animated_windows()
+            .contains(&LogicalWindowId(1)),
         "the restored window no longer animates"
     );
     assert!(
@@ -664,7 +678,10 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
-        !host.presentation.animated_windows().contains(&WindowId(1)),
+        !host
+            .presentation
+            .animated_windows()
+            .contains(&LogicalWindowId(1)),
         "the refused window's timeline is dropped, not left animating"
     );
     assert!(
@@ -746,7 +763,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     // The window leaves every Known Space: there is no target to land on, so
     // only the pre-animation restore remains — and the writer refuses it.
     host.spaces
-        .remove_windows_from_space(SpaceId(1), &[WindowId(1)]);
+        .remove_windows_from_space(SpaceId(1), &[LogicalWindowId(1)]);
     writer.reject_window(WindowId(1));
 
     {
@@ -760,7 +777,10 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
-        !host.presentation.animated_windows().contains(&WindowId(1)),
+        !host
+            .presentation
+            .animated_windows()
+            .contains(&LogicalWindowId(1)),
         "the interrupted timeline never survives the resolve"
     );
     let events = diagnostics.events();
@@ -877,7 +897,7 @@ fn a_covered_legs_cover_and_real_landing_end_on_the_same_tick() {
     let from = desktop_state.borrow().windows[0]
         .frame
         .expect("the live frame");
-    let to = current_layout_targets(&host)[&id];
+    let to = current_layout_targets(&host)[&legacy_surface_to_logical(id)];
     seed_stand_in_flight(&mut host, &writer, &mut standins, id, from, to);
 
     let start = Instant::now();

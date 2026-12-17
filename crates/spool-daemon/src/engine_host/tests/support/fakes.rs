@@ -2,6 +2,8 @@
 //! runtimes, and window writers.
 
 use super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use spool_domain::LogicalWindowId;
 
 /// The platform-side presenter recorder. It stands in for
 /// `SystemStandInPresenter`, so a call recorded here is the last hop before
@@ -17,16 +19,20 @@ impl StandInPresenter for RecordingPlatformPresenter {
 
     fn dismiss(&mut self, _stand_in: StandIn) {}
 
-    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
-        Some(standin_window_number(stand_in))
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<LogicalWindowId> {
+        Some(legacy_surface_to_logical(standin_window_number(stand_in)))
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
-        self.visibility.borrow_mut().push((stand_in, visible));
+        self.visibility
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), visible));
     }
 
     fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
-        self.presentations.borrow_mut().push((stand_in, controls));
+        self.presentations
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), controls));
     }
 }
 

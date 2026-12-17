@@ -1,13 +1,13 @@
 use super::classifier::{WindowClass, WindowClassifier, WindowFacts};
-use crate::{FocusDirection, WindowId};
+use crate::{FocusDirection, LogicalWindowId};
 use std::collections::BTreeMap;
 
 /// The flat floating layer. `order` is bottom-to-top; `recency` is most-recent-first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FloatingLayer {
-    order: Vec<WindowId>,
-    recency: Vec<WindowId>,
-    cache: BTreeMap<WindowId, CachedClassification>,
+    order: Vec<LogicalWindowId>,
+    recency: Vec<LogicalWindowId>,
+    cache: BTreeMap<LogicalWindowId, CachedClassification>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,11 +26,11 @@ impl FloatingLayer {
         }
     }
 
-    pub fn order(&self) -> &[WindowId] {
+    pub fn order(&self) -> &[LogicalWindowId] {
         &self.order
     }
 
-    pub fn recency(&self) -> &[WindowId] {
+    pub fn recency(&self) -> &[LogicalWindowId] {
         &self.recency
     }
 
@@ -42,51 +42,51 @@ impl FloatingLayer {
         self.order.len()
     }
 
-    pub fn contains(&self, window_id: WindowId) -> bool {
+    pub fn contains(&self, window_id: LogicalWindowId) -> bool {
         self.order.contains(&window_id)
     }
 
-    pub fn add(&mut self, window_id: WindowId) {
+    pub fn add(&mut self, window_id: LogicalWindowId) {
         self.order.retain(|current| *current != window_id);
         self.order.push(window_id);
         self.touch_recency(window_id);
     }
 
-    pub fn remove(&mut self, window_id: WindowId) {
+    pub fn remove(&mut self, window_id: LogicalWindowId) {
         self.order.retain(|current| *current != window_id);
         self.recency.retain(|current| *current != window_id);
         self.cache.remove(&window_id);
     }
 
-    pub fn prune(&mut self, live: &[WindowId]) {
+    pub fn prune(&mut self, live: &[LogicalWindowId]) {
         self.order.retain(|window_id| live.contains(window_id));
         self.recency.retain(|window_id| live.contains(window_id));
         self.cache.retain(|window_id, _| live.contains(window_id));
     }
 
-    pub fn touch_recency(&mut self, window_id: WindowId) {
+    pub fn touch_recency(&mut self, window_id: LogicalWindowId) {
         self.recency.retain(|current| *current != window_id);
         self.recency.insert(0, window_id);
     }
 
-    pub fn entry_point(&self) -> Option<WindowId> {
+    pub fn entry_point(&self) -> Option<LogicalWindowId> {
         self.recency
             .first()
             .copied()
             .or_else(|| self.order.last().copied())
     }
 
-    pub fn raise_sequence(&self) -> &[WindowId] {
+    pub fn raise_sequence(&self) -> &[LogicalWindowId] {
         &self.order
     }
 
-    pub fn cached_class(&self, window_id: WindowId) -> Option<WindowClass> {
+    pub fn cached_class(&self, window_id: LogicalWindowId) -> Option<WindowClass> {
         self.cache.get(&window_id).map(|cached| cached.class)
     }
 
     pub fn classify(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         facts: WindowFacts,
         size_is_settable: bool,
     ) -> WindowClass {
@@ -110,7 +110,7 @@ impl FloatingLayer {
 
     pub fn record_class(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         class: WindowClass,
         facts: WindowFacts,
         size_is_settable: bool,
@@ -125,7 +125,11 @@ impl FloatingLayer {
         );
     }
 
-    pub fn neighbour(&self, current: WindowId, direction: FocusDirection) -> Option<WindowId> {
+    pub fn neighbour(
+        &self,
+        current: LogicalWindowId,
+        direction: FocusDirection,
+    ) -> Option<LogicalWindowId> {
         if self.order.is_empty() {
             return None;
         }

@@ -1,6 +1,7 @@
 //! Dirty marks, tick gating and the completed-reconcile counter.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn engine_loop_status_includes_dirty_reason_counts_and_completed_reconciles() {
@@ -286,7 +287,7 @@ fn a_move_recorded_outside_the_sync_pass_marks_the_scheduler_dirty() {
     assert_eq!(
         host.rule_ledgers
             .decisions
-            .get(WindowId(2))
+            .get(LogicalWindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Pending)
     );

@@ -1,6 +1,7 @@
 //! A fullscreen display and the tiled sibling that shares the engine.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 /// Checkbox 1 + 2: a window on the fullscreen Space joins no chain and no
 /// floating layer, and the sibling display's own window is still adopted and
@@ -32,21 +33,20 @@ fn a_fullscreen_sibling_still_tiles_the_other_display() {
     host.start();
 
     assert_eq!(
-        host.spaces.window_space(tiled),
+        host.spaces.window_space(legacy_surface_to_logical(tiled)),
         Some(SpaceId(1)),
         "the sibling display's user desktop still adopts its window"
     );
     assert_eq!(
-        host.spaces.window_space(fullscreen),
+        host.spaces
+            .window_space(legacy_surface_to_logical(fullscreen)),
         None,
         "a window on a native fullscreen Space is never managed (§6.2)"
     );
     assert!(
-        !host
+        !host.spaces.known_spaces().into_iter().any(|space| host
             .spaces
-            .known_spaces()
-            .into_iter()
-            .any(|space| host.spaces.contains_window_in_space(space, fullscreen)),
+            .contains_window_in_space(space, legacy_surface_to_logical(fullscreen))),
         "the fullscreen window appears in no chain and no floating layer"
     );
     let tiled_frame = world.borrow().frames[&tiled];
@@ -125,8 +125,15 @@ fn leaving_fullscreen_readopts_the_window_and_leaves_the_sibling_alone() {
 
     host.start();
 
-    assert_eq!(host.spaces.window_space(returning), None);
-    assert_eq!(host.spaces.window_space(tiled), Some(SpaceId(1)));
+    assert_eq!(
+        host.spaces
+            .window_space(legacy_surface_to_logical(returning)),
+        None
+    );
+    assert_eq!(
+        host.spaces.window_space(legacy_surface_to_logical(tiled)),
+        Some(SpaceId(1))
+    );
     // The fullscreen Space is a real entry in the display's own strip, so it
     // is a real `alt+N` step. The Space ids interleave, so index 2 on the
     // right display is the fullscreen Space, not "id 2".
@@ -152,12 +159,13 @@ fn leaving_fullscreen_readopts_the_window_and_leaves_the_sibling_alone() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.spaces.window_space(returning),
+        host.spaces
+            .window_space(legacy_surface_to_logical(returning)),
         Some(SpaceId(1)),
         "leaving full screen re-adopts the window by the existing rule (§4.2)"
     );
     assert_eq!(
-        host.spaces.window_space(tiled),
+        host.spaces.window_space(legacy_surface_to_logical(tiled)),
         Some(SpaceId(1)),
         "the sibling display's window is untouched by the transition"
     );
@@ -211,5 +219,8 @@ fn a_fullscreen_active_display_never_becomes_the_engine_current_space() {
         Some(SpaceId(1)),
         "the engine leaves the fullscreen Space for a Managed one"
     );
-    assert_eq!(host.spaces.window_space(tiled), Some(SpaceId(1)));
+    assert_eq!(
+        host.spaces.window_space(legacy_surface_to_logical(tiled)),
+        Some(SpaceId(1))
+    );
 }

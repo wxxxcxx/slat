@@ -7,8 +7,8 @@ use super::diagnostics::{report_window_error, report_window_event};
 use super::geometry::{centered, is_offscreen};
 use super::types::{RESCUE_SIZE, RescueOutcome};
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ReadError, Window, WindowFilterOptions,
-    WindowId,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, ReadError, Window,
+    WindowFilterOptions, ids::legacy_surface_to_logical,
 };
 use std::collections::BTreeMap;
 
@@ -60,7 +60,10 @@ impl StandaloneRescue<'_> {
         let mut moved = 0;
 
         for metadata in &candidates {
-            let (snapshot, frame) = match self.core.fresh_live_window(metadata.id) {
+            let (snapshot, frame) = match self
+                .core
+                .fresh_live_window(legacy_surface_to_logical(metadata.id))
+            {
                 Ok(Some(live)) => {
                     let frame = live.frame;
                     (live, frame)
@@ -69,7 +72,7 @@ impl StandaloneRescue<'_> {
                     report_window_error(
                         self.diagnostics,
                         "window frame unreadable during rescue",
-                        metadata.id,
+                        legacy_surface_to_logical(metadata.id),
                         "window disappeared before its frame was read".into(),
                         None,
                     );
@@ -79,7 +82,7 @@ impl StandaloneRescue<'_> {
                     report_window_error(
                         self.diagnostics,
                         "window frame unreadable during rescue",
-                        metadata.id,
+                        legacy_surface_to_logical(metadata.id),
                         error.to_string(),
                         None,
                     );
@@ -90,7 +93,7 @@ impl StandaloneRescue<'_> {
                 report_window_error(
                     self.diagnostics,
                     "window frame unreadable during rescue",
-                    metadata.id,
+                    legacy_surface_to_logical(metadata.id),
                     "Accessibility returned no frame".into(),
                     snapshot.title.as_deref(),
                 );
@@ -100,14 +103,14 @@ impl StandaloneRescue<'_> {
             if !is_offscreen(frame, screens) {
                 continue;
             }
-            let Some(live) = self
-                .core
-                .refresh_missing_accessibility_facts(metadata.id, snapshot)
-            else {
+            let Some(live) = self.core.refresh_missing_accessibility_facts(
+                legacy_surface_to_logical(metadata.id),
+                snapshot,
+            ) else {
                 report_window_error(
                     self.diagnostics,
                     "window frame unreadable during rescue",
-                    metadata.id,
+                    legacy_surface_to_logical(metadata.id),
                     "a direct read cannot find the window".into(),
                     None,
                 );
@@ -131,35 +134,37 @@ impl StandaloneRescue<'_> {
                     self.diagnostics,
                     DiagnosticLevel::Info,
                     SKIPPED_MESSAGE,
-                    metadata.id,
+                    legacy_surface_to_logical(metadata.id),
                     leave_alone_reason(&live),
                     live.title.as_deref(),
                 );
                 continue;
             }
-            let (spaces, on_visible_space) =
-                match self.core.space_scope(metadata.id, &areas.visible_spaces) {
-                    SpaceScope::Readable { spaces, visible } => (spaces, visible),
-                    SpaceScope::Unreadable(reason) => {
-                        offscreen += 1;
-                        if let Some(reason) = reason {
-                            report_window_error(
-                                self.diagnostics,
-                                "window Space unreadable during rescue",
-                                metadata.id,
-                                reason,
-                                live.title.as_deref(),
-                            );
-                        }
-                        continue;
+            let (spaces, on_visible_space) = match self.core.space_scope(
+                legacy_surface_to_logical(metadata.id),
+                &areas.visible_spaces,
+            ) {
+                SpaceScope::Readable { spaces, visible } => (spaces, visible),
+                SpaceScope::Unreadable(reason) => {
+                    offscreen += 1;
+                    if let Some(reason) = reason {
+                        report_window_error(
+                            self.diagnostics,
+                            "window Space unreadable during rescue",
+                            legacy_surface_to_logical(metadata.id),
+                            reason,
+                            live.title.as_deref(),
+                        );
                     }
-                };
+                    continue;
+                }
+            };
 
             offscreen += 1;
-            report_rescued(self.diagnostics, metadata.id);
+            report_rescued(self.diagnostics, legacy_surface_to_logical(metadata.id));
             let rescue_rect = centered(RESCUE_SIZE, areas.target_for(&spaces));
             if self.core.place(
-                metadata.id,
+                legacy_surface_to_logical(metadata.id),
                 rescue_rect,
                 screens,
                 live.title.as_deref(),
@@ -181,7 +186,7 @@ impl StandaloneRescue<'_> {
 }
 
 /// The per-window `Notice` that a rescue wrote a window back on screen.
-fn report_rescued(diagnostics: &dyn DiagnosticsReporting, window_id: WindowId) {
+fn report_rescued(diagnostics: &dyn DiagnosticsReporting, window_id: LogicalWindowId) {
     let mut fields = BTreeMap::new();
     fields.insert("window".into(), window_id.0.to_string());
     diagnostics.report(DiagnosticEvent::new(

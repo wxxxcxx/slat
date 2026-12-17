@@ -3,7 +3,7 @@ use super::{
     FloatingLayer, MaximizeWindowDisposition, WindowClass, WindowClassifier, WindowFacts,
     maximize_window_disposition,
 };
-use crate::{FocusDirection, LiveWindow, WindowId, WindowLayer};
+use crate::{FocusDirection, LiveWindow, LogicalWindowId, WindowLayer};
 
 const UNKNOWN_SUBROLE: &str = concat!("AX", "Unknown");
 const SHEET_SUBROLE: &str = concat!("AX", "Sheet");
@@ -13,46 +13,58 @@ const SYSTEM_FLOATING_WINDOW_SUBROLE: &str = concat!("AX", "SystemFloatingWindow
 #[test]
 fn floating_stack_and_recency_are_independent() {
     let mut layer = FloatingLayer::new();
-    layer.add(WindowId(1));
-    layer.add(WindowId(2));
-    layer.add(WindowId(3));
-    layer.touch_recency(WindowId(1));
+    layer.add(LogicalWindowId(1));
+    layer.add(LogicalWindowId(2));
+    layer.add(LogicalWindowId(3));
+    layer.touch_recency(LogicalWindowId(1));
 
-    assert_eq!(layer.order(), &[WindowId(1), WindowId(2), WindowId(3)]);
-    assert_eq!(layer.recency(), &[WindowId(1), WindowId(3), WindowId(2)]);
-    assert_eq!(layer.entry_point(), Some(WindowId(1)));
+    assert_eq!(
+        layer.order(),
+        &[LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]
+    );
+    assert_eq!(
+        layer.recency(),
+        &[LogicalWindowId(1), LogicalWindowId(3), LogicalWindowId(2)]
+    );
+    assert_eq!(layer.entry_point(), Some(LogicalWindowId(1)));
     assert_eq!(
         layer.raise_sequence(),
-        &[WindowId(1), WindowId(2), WindowId(3)]
+        &[LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]
     );
 }
 
 #[test]
 fn adding_an_existing_float_raises_it_without_duplication() {
     let mut layer = FloatingLayer::new();
-    layer.add(WindowId(1));
-    layer.add(WindowId(2));
-    layer.add(WindowId(1));
-    assert_eq!(layer.order(), &[WindowId(2), WindowId(1)]);
+    layer.add(LogicalWindowId(1));
+    layer.add(LogicalWindowId(2));
+    layer.add(LogicalWindowId(1));
+    assert_eq!(layer.order(), &[LogicalWindowId(2), LogicalWindowId(1)]);
 }
 
 #[test]
 fn horizontal_navigation_wraps_and_vertical_is_a_noop() {
     let mut layer = FloatingLayer::new();
-    layer.add(WindowId(1));
-    layer.add(WindowId(2));
-    layer.add(WindowId(3));
+    layer.add(LogicalWindowId(1));
+    layer.add(LogicalWindowId(2));
+    layer.add(LogicalWindowId(3));
 
     assert_eq!(
-        layer.neighbour(WindowId(3), FocusDirection::Right),
-        Some(WindowId(1))
+        layer.neighbour(LogicalWindowId(3), FocusDirection::Right),
+        Some(LogicalWindowId(1))
     );
     assert_eq!(
-        layer.neighbour(WindowId(1), FocusDirection::Left),
-        Some(WindowId(3))
+        layer.neighbour(LogicalWindowId(1), FocusDirection::Left),
+        Some(LogicalWindowId(3))
     );
-    assert_eq!(layer.neighbour(WindowId(1), FocusDirection::Up), None);
-    assert_eq!(layer.neighbour(WindowId(1), FocusDirection::Down), None);
+    assert_eq!(
+        layer.neighbour(LogicalWindowId(1), FocusDirection::Up),
+        None
+    );
+    assert_eq!(
+        layer.neighbour(LogicalWindowId(1), FocusDirection::Down),
+        None
+    );
 }
 
 #[test]
@@ -149,7 +161,7 @@ fn only_a_resizable_standard_window_can_become_tiled() {
 #[test]
 fn classification_cache_tracks_subrole_changes_without_downgrading_on_nil_hiccups() {
     let mut layer = FloatingLayer::new();
-    let id = WindowId(7);
+    let id = LogicalWindowId(7);
     let standard = WindowFacts {
         layer: WindowLayer::Normal,
         is_on_screen: true,
@@ -218,7 +230,7 @@ fn an_unidentified_new_window_stays_floating() {
     let mut layer = FloatingLayer::new();
     assert_eq!(
         layer.classify(
-            WindowId(8),
+            LogicalWindowId(8),
             WindowFacts {
                 layer: WindowLayer::Normal,
                 is_on_screen: true,
@@ -234,7 +246,7 @@ fn an_unidentified_new_window_stays_floating() {
 fn facts_projection_copies_only_layer_onscreen_and_subrole() {
     let live = LiveWindow {
         window: crate::Window {
-            id: WindowId(21),
+            id: crate::WindowId(21),
             pid: crate::ProcessId(9),
             app_name: Some("Synthetic".into()),
             layer: WindowLayer::Normal,
@@ -263,7 +275,7 @@ fn facts_projection_copies_only_layer_onscreen_and_subrole() {
 fn maximize_parks_standard_windows_and_leaves_auxiliary_panels_visible() {
     let mut live = LiveWindow {
         window: crate::Window {
-            id: WindowId(30),
+            id: crate::WindowId(30),
             pid: crate::ProcessId(9),
             app_name: Some("Synthetic".into()),
             layer: WindowLayer::Normal,

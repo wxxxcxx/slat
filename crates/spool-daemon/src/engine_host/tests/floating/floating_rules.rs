@@ -1,6 +1,7 @@
 //! Floating rules, migration between Spaces and override rollback.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
@@ -76,7 +77,7 @@ fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 
     // The user toggles it back to Tiled; the rule must not pull it back.
-    assert!(host.spaces.focus_floating_window(WindowId(2)));
+    assert!(host.spaces.focus_floating_window(LogicalWindowId(2)));
     scripted_focus(&desktop, Some(WindowId(2)));
     host.note_focus_event(Some(WindowId(2)));
     host.execute(EngineCommand::ToggleFloating);
@@ -118,7 +119,7 @@ fn a_floating_window_migrates_as_a_floating_container() {
         Some(RuleApplication::Applied)
     );
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(2)),
         "a floating window keeps its layer while changing Space"
     );
@@ -161,7 +162,7 @@ fn a_failed_space_and_floating_action_rolls_the_floating_override_back() {
         Some(RuleApplication::Failed)
     );
     assert_eq!(
-        host.spaces.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(LogicalWindowId(2)),
         None,
         "a failed action leaves no part of itself behind"
     );

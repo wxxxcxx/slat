@@ -33,7 +33,12 @@
 ## 验收标准
 
 - [ ] `spool-domain` 所有布局树、链、KnownSpaces、Maximize、Floating、FocusOwner、RuleDecisionLedger、SlotDrag 均以 `LogicalWindowId` 为键，编译器禁止混用 `SurfaceId`。
-- [ ] `LiveWindow`、`SystemEvent`、`WindowFactChange`、`ReadError::WindowNotFound` 保持 `SurfaceId`（`WindowId`）。
+- [ ] `LiveWindow`、`SystemEvent`、`WindowFactChange`、`WindowWriteError::WindowNotFound(WindowId)` 保持 `SurfaceId`（`WindowId`）。
 - [ ] 全 workspace `cargo test`、`cargo clippy --all-targets`、`scripts/check-workspace`（若存在）全部通过，零新增警告。
 - [ ] 遵守 `AGENTS.md` 文件行数（生产 ≤500 行）、行宽（≤120 字符）与 clippy deny 规则。
 - [ ] 行为零变化，无无关重构。
+
+
+## 真机
+
+- [ ] 待人工验收：本票仅做 `LogicalWindowId` / `SurfaceId` 编译期类型分离与 1:1 过渡适配，运行时行为零变化；`spool-platform` 仅做端口签名类型对齐，真实桌面、Space 切换、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 回归待人工按 `./scripts/test-system` 验收。

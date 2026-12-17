@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::{legacy_surface_to_logical, logical_vec, surface_set};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -46,7 +47,7 @@ where
             return;
         };
         let tree = view.spine_tree();
-        let focus_owner = view.focus_owner(self.focus_event());
+        let focus_owner = view.focus_owner(self.focus_event().map(legacy_surface_to_logical));
         let hovered = self.slot_handle_hovered();
         // Maximize keeps the target focused but parks every neighbour, so the
         // Slot Drag Handle would still point at the target's old Slot inside a
@@ -58,7 +59,7 @@ where
                 SlotDragState::handle_placement_for(
                     space,
                     &tree,
-                    hovered,
+                    hovered.map(legacy_surface_to_logical),
                     focus_owner,
                     display.visible_frame,
                     spool_domain::InteractionPresentationSpec::default(),
@@ -92,7 +93,7 @@ where
             maximized,
             drag_source,
             drag_targets,
-            drag_target_active,
+            drag_target_active: drag_target_active.map(legacy_surface_to_logical),
             split_resize,
         };
         let surfaces = backdrop_surfaces(
@@ -158,14 +159,14 @@ where
             .tiling_window_ids()
             .into_iter()
             .collect::<BTreeSet<_>>();
-        self.standins.retain_presented(&keep);
+        self.standins.retain_presented(&surface_set(&keep));
         // A window the reconcile no longer manages (application terminated or
         // hidden without a per-window fact) must not keep a timeline alive to
         // re-present a dismissed cover (ticket 06).
         self.cancel_transitions_not_kept(&keep);
         // A window the reconcile no longer manages is not written again by
         // spool, frame timeline included.
-        self.retain_frame_animations_for_kept_windows(&keep);
+        self.retain_frame_animations_for_kept_windows(&surface_set(&keep));
     }
 
     /// Which stand-ins stand in for a window the user can see.
@@ -186,7 +187,8 @@ where
                     .unwrap_or_default()
             })
             .collect::<BTreeSet<_>>();
-        self.standins.set_visible_windows(&visible_tiling);
+        self.standins
+            .set_visible_windows(&surface_set(&visible_tiling));
     }
 
     pub(in crate::engine_host) fn sync_standin_visibility_from_current_displays(&mut self) {
@@ -203,16 +205,17 @@ where
         for window_id in window_ids {
             if self
                 .spaces
-                .window_space(*window_id)
+                .window_space(legacy_surface_to_logical(*window_id))
                 .is_some_and(|space| space != keep)
             {
                 // Forgotten from its other Space (ADR-0024).
-                self.standins.retire(*window_id);
+                self.standins.retire(legacy_surface_to_logical(*window_id));
                 // Forgotten from its other Space: no frame timeline may write
                 // it there.
                 self.forget_frame_animation(*window_id);
             }
         }
-        self.spaces.forget_windows_in_other_spaces(window_ids, keep)
+        self.spaces
+            .forget_windows_in_other_spaces(&logical_vec(window_ids), keep)
     }
 }

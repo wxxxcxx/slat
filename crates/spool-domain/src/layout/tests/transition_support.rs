@@ -1,13 +1,14 @@
 use crate::layout::{FrameTransition, LayoutEffect, LayoutWindowReason, TransitionKind};
 use crate::{
-    AnimationRoute, AnimationTick, LayoutPresentation, NativeAnim, OffscreenCorner, PassFacts,
-    PassOrigin, PresentationBegin, PresentationDecision, Rect, WindowId, WindowLimits,
+    AnimationRoute, AnimationTick, LayoutPresentation, LogicalWindowId, NativeAnim,
+    OffscreenCorner, PassFacts, PassOrigin, PresentationBegin, PresentationDecision, Rect,
+    WindowLimits,
 };
 use std::collections::{BTreeMap, HashMap};
 
 /// A hand-built preview entry for the decision-level tests below.
 pub(super) fn write_entry(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     from: Option<Rect>,
     to: Rect,
 ) -> crate::layout::SettledPreviewEntry {
@@ -42,7 +43,7 @@ pub(super) fn hand_preview(
 
 /// A hand-built interactive entry for the decision-level tests below.
 pub(super) fn interactive_entry(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     from: Option<Rect>,
     to: Rect,
 ) -> crate::layout::InteractivePreviewEntry {
@@ -80,7 +81,7 @@ pub(super) struct ScriptedPresentation {
 impl LayoutPresentation for ScriptedPresentation {
     fn decide(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
@@ -95,7 +96,7 @@ impl LayoutPresentation for ScriptedPresentation {
         self.native.began(begins);
     }
 
-    fn animated_windows(&self) -> std::collections::BTreeSet<WindowId> {
+    fn animated_windows(&self) -> std::collections::BTreeSet<LogicalWindowId> {
         self.native.animated_windows().collect()
     }
 
@@ -107,7 +108,7 @@ impl LayoutPresentation for ScriptedPresentation {
         self.native.advance().into_iter().collect()
     }
 
-    fn abandon(&mut self, window_id: WindowId) {
+    fn abandon(&mut self, window_id: LogicalWindowId) {
         self.native.abandon(window_id)
     }
 
@@ -120,7 +121,7 @@ impl LayoutPresentation for ScriptedPresentation {
 /// whose stand-in flies toward `target` — the state a hold test needs, and
 /// the state the next pass sees in production. Deciding, handing the begin
 /// over, and draining the pending flights leaves the window mid-flight.
-pub(super) fn animated(flights: &BTreeMap<WindowId, Rect>) -> ScriptedPresentation {
+pub(super) fn animated(flights: &BTreeMap<LogicalWindowId, Rect>) -> ScriptedPresentation {
     let mut native = NativeAnim::default();
     for (window_id, target) in flights {
         let PresentationDecision::Begin { from, .. } =

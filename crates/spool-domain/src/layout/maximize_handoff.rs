@@ -7,19 +7,19 @@ use super::reconcile::LayoutMemory;
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
 use super::transitions::{FrameTransition, TransitionKind};
 use crate::{
-    DiagnosticsReporting, LayoutConfig, LayoutEffect, Rect, StandInPresenter, WindowId,
+    DiagnosticsReporting, LayoutConfig, LayoutEffect, LogicalWindowId, Rect, StandInPresenter,
     WindowWriting,
 };
 
 /// The facts one Monocle handoff pass needs (ADR-0023 Amendment §3).
 pub struct MaximizeHandoffContext<'a> {
     /// The target leaving the maximize frame. It joins the parked set.
-    pub previous_target: WindowId,
+    pub previous_target: LogicalWindowId,
     /// The frame the outgoing target returns to in the ordinary layout. Its
     /// size is the size it is parked at; the recorded frame is what exit restores.
     pub previous_return_frame: Rect,
     /// The tiling window taking over the maximize frame.
-    pub target: WindowId,
+    pub target: LogicalWindowId,
     pub screen_bounds: Rect,
     pub config: &'a LayoutConfig,
     pub writer: &'a dyn WindowWriting,

@@ -1,6 +1,7 @@
 //! Stand-in clicks: Space membership, activation and the press lifecycle.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
@@ -193,12 +194,12 @@ fn a_resize_deferred_by_a_control_action_grace_is_written_once_the_grace_ends() 
         Box::new(TestDiagnostics::default()),
     );
     managed.present(
-        WindowId(1),
+        LogicalWindowId(1),
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         StandInContent::Snapshot(None),
     );
     managed.register_snapshot(
-        WindowId(1),
+        LogicalWindowId(1),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
             best_capture_size: spool_domain::Size::new(800.0, 400.0),

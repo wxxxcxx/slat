@@ -6,12 +6,12 @@ use crate::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
     TransitionKind, apply_maximize_layout, maximize_target_rect,
 };
-use crate::{Rect, StandInContent, StandInPresenter, WindowId, WindowLimits};
+use crate::{LogicalWindowId, Rect, StandInContent, StandInPresenter, WindowLimits};
 use std::collections::BTreeMap;
 
 #[test]
 fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_check() {
-    let id = WindowId(5_400_703);
+    let id = LogicalWindowId(5_400_703);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -115,7 +115,7 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
 
 #[test]
 fn maximize_entry_unparks_a_target_an_earlier_layout_parked() {
-    let id = WindowId(5_400_704);
+    let id = LogicalWindowId(5_400_704);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -170,7 +170,7 @@ fn maximize_entry_unparks_a_target_an_earlier_layout_parked() {
 
 #[test]
 fn maximize_entry_restores_a_recorded_proxy_target_and_stops_rewriting_it() {
-    let id = WindowId(5_400_705);
+    let id = LogicalWindowId(5_400_705);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -244,7 +244,7 @@ fn maximize_entry_restores_a_recorded_proxy_target_and_stops_rewriting_it() {
 
 #[test]
 fn maximize_entry_hands_a_refused_restore_to_the_cover_flight_endpoint() {
-    let id = WindowId(5_400_706);
+    let id = LogicalWindowId(5_400_706);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -312,7 +312,7 @@ fn maximize_entry_hands_a_refused_restore_to_the_cover_flight_endpoint() {
 /// stays `Instant` and is written at the flight's endpoint.
 #[test]
 fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
-    let id = WindowId(5_400_710);
+    let id = LogicalWindowId(5_400_710);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -405,8 +405,8 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
 /// motion is only the target's cover flight.
 #[test]
 fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
-    let target = WindowId(5_400_720);
-    let neighbour = WindowId(5_400_721);
+    let target = LogicalWindowId(5_400_720);
+    let neighbour = LogicalWindowId(5_400_721);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = crate::layout::tests::support::fixture_for(
         &[target, neighbour],
@@ -524,7 +524,7 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
 /// the exit never teleports the cover.
 #[test]
 fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
-    let id = WindowId(5_400_740);
+    let id = LogicalWindowId(5_400_740);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -607,7 +607,7 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
 /// The shared Item #170 fixture: the animated screen, the Maximize frame, and
 /// the cover the Monocle entry left on screen (its own registration forgotten
 /// so the exit's capture is what the test sees).
-fn exit_capture_fixture(id: WindowId) -> (Fixture, Rect) {
+fn exit_capture_fixture(id: LogicalWindowId) -> (Fixture, Rect) {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -632,7 +632,7 @@ fn exit_placements_report(
     memory: &mut LayoutMemory,
     state: crate::WindowTileState,
 ) -> crate::layout::LayoutPassReport {
-    let id = crate::WindowId(5_400_743);
+    let id = crate::LogicalWindowId(5_400_743);
     let placements = [crate::layout::MaximizeExitPlacement {
         window_id: id,
         state,
@@ -655,7 +655,7 @@ fn exit_placements_report(
 /// it keeps showing the stale cached frame or blank glass for the whole flight.
 #[test]
 fn maximize_exit_registers_a_capture_for_a_cover_it_inherits() {
-    let id = WindowId(5_400_743);
+    let id = LogicalWindowId(5_400_743);
     let (mut fixture, maximized) = exit_capture_fixture(id);
     let offscreen_rect = crate::layout::calculate_offscreen_rect(
         maximized.size,
@@ -706,7 +706,7 @@ fn maximize_exit_registers_a_capture_for_a_cover_it_inherits() {
 /// fresh capture at the proxy's planned geometry without re-presenting it.
 #[test]
 fn maximize_exit_registers_a_capture_for_a_proxy_cover_already_on_screen() {
-    let id = WindowId(5_400_743);
+    let id = LogicalWindowId(5_400_743);
     let (mut fixture, maximized) = exit_capture_fixture(id);
     let proxy_rect = Rect::new(100.0, 100.0, 640.0, 480.0);
     let offscreen_rect = crate::layout::calculate_offscreen_rect(
@@ -763,7 +763,7 @@ fn maximize_exit_registers_a_capture_for_a_proxy_cover_already_on_screen() {
 /// itself, with the ordinary animated write and no cover involved.
 #[test]
 fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
-    let id = WindowId(5_400_741);
+    let id = LogicalWindowId(5_400_741);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -827,7 +827,7 @@ fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
 /// the proxy rect and stays there. The real window parks behind it instantly.
 #[test]
 fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_window() {
-    let id = WindowId(5_400_742);
+    let id = LogicalWindowId(5_400_742);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
@@ -910,8 +910,8 @@ fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_win
 /// place it — so the resize happens where the user cannot see it.
 #[test]
 fn maximize_exit_moves_a_parked_neighbour_off_screen_before_resizing_it() {
-    let target = WindowId(5_400_801);
-    let neighbour = WindowId(5_400_802);
+    let target = LogicalWindowId(5_400_801);
+    let neighbour = LogicalWindowId(5_400_802);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture =
         super::support::fixture_for(&[target, neighbour], WindowLimits::unconstrained());

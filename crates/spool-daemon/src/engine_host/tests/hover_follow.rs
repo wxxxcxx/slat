@@ -1,6 +1,8 @@
 //! Ticket 142: the Slot Drag Handle follows the pointer, not the focus owner.
 
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// The handle bar of a Slot from the engine's own placement, so the test never
 /// hardcodes a bar position the engine computes itself.
@@ -30,8 +32,8 @@ fn placement_of(
     SlotDragState::handle_placement_for(
         space,
         &view.spine_tree(),
-        Some(window_id),
-        view.focus_owner(host.focus_event()),
+        Some(legacy_surface_to_logical(window_id)),
+        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
         display.visible_frame,
         spool_domain::InteractionPresentationSpec::default(),
     )
@@ -66,7 +68,7 @@ fn the_handle_follows_the_pointer_into_a_non_focused_slot() {
     let presented = last_slot_handle_placement(&interaction);
     assert_eq!(
         presented.source_window,
-        WindowId(2),
+        LogicalWindowId(2),
         "the bar belongs to the window under the pointer, not the focused one"
     );
     assert_eq!(
@@ -91,8 +93,8 @@ fn the_handle_follows_the_pointer_into_a_non_focused_slot() {
             .slot_placements
             .borrow()
             .iter()
-            .skip_while(|placement| placement.source_window != WindowId(2))
-            .any(|placement| placement.source_window == WindowId(1)),
+            .skip_while(|placement| placement.source_window != LogicalWindowId(2))
+            .any(|placement| placement.source_window == LogicalWindowId(1)),
         "window 1's bar is not presented after the pointer left it: {:?}",
         interaction.slot_placements.borrow()
     );
@@ -141,7 +143,7 @@ fn a_gesture_from_a_non_focused_slots_bar_swaps_that_window() {
     let state = host.slot_drag.as_ref().expect("the hovered bar arms");
     assert_eq!(
         state.source_window(),
-        WindowId(2),
+        LogicalWindowId(2),
         "the press arms the hovered window, not the focused one"
     );
 
@@ -157,12 +159,12 @@ fn a_gesture_from_a_non_focused_slots_bar_swaps_that_window() {
     let view = current_view(&host.spaces);
     assert_eq!(
         view.window_chain().window_ids(),
-        vec![WindowId(2), WindowId(1)],
+        vec![LogicalWindowId(2), LogicalWindowId(1)],
         "the drop exchanges the hovered window with the one under the pointer"
     );
     assert_eq!(
-        view.focus_owner(host.focus_event()),
-        FocusOwner::Tiling(WindowId(1)),
+        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        FocusOwner::Tiling(LogicalWindowId(1)),
         "a hover-started gesture never moves focus"
     );
 }

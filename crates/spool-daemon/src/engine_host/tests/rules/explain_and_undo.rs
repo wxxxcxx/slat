@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::moved_window_host;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn rules_explain_reports_the_matched_rule_and_matches_the_dump() {
@@ -162,7 +163,7 @@ fn rules_undo_moves_a_rule_moved_window_back_and_clears_its_state() {
     let scenario = scripted_scenario(&[1]);
     let desktop = scenario.desktop.clone();
     let mut host = moved_window_host(scenario, &desktop);
-    assert!(host.rule_ledgers.decisions.contains(WindowId(2)));
+    assert!(host.rule_ledgers.decisions.contains(LogicalWindowId(2)));
     desktop.state().borrow_mut().move_applies_membership = true;
 
     let report = host.undo_rule_window(WindowId(2));
@@ -172,7 +173,7 @@ fn rules_undo_moves_a_rule_moved_window_back_and_clears_its_state() {
     assert_eq!(report.from_space, Some(2));
     assert!(report.cleared_decision);
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(1)),
         "engine membership follows the confirmed platform move"
     );
@@ -182,7 +183,7 @@ fn rules_undo_moves_a_rule_moved_window_back_and_clears_its_state() {
         "the platform was asked to move the window back"
     );
     assert_eq!(
-        host.rule_ledgers.decisions.get(WindowId(2)),
+        host.rule_ledgers.decisions.get(LogicalWindowId(2)),
         Some(&RuleDecision::Undone),
         "the Decision ledger owns the terminal undone state"
     );
@@ -224,7 +225,10 @@ fn rules_undo_moves_a_rule_moved_window_back_and_clears_its_state() {
         desktop.state().borrow().space_moves.len(),
         moves_after_first
     );
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(1))
+    );
 }
 
 #[test]
@@ -237,7 +241,7 @@ fn rules_undo_reports_partial_when_the_engine_commit_fails() {
     // but the same-Space engine commit is rejected.
     let (engine_space, container) = host
         .spaces
-        .window_container_id(WindowId(2))
+        .window_container_id(LogicalWindowId(2))
         .expect("the rule move gave the window a container");
     assert_eq!(engine_space, SpaceId(2));
     let frame = desktop.state().borrow().displays[0].visible_frame;
@@ -273,7 +277,7 @@ fn rules_undo_reports_partial_when_the_engine_commit_fails() {
         "the platform move itself did land"
     );
     assert_eq!(
-        host.rule_ledgers.decisions.get(WindowId(2)),
+        host.rule_ledgers.decisions.get(LogicalWindowId(2)),
         Some(&RuleDecision::Undone)
     );
 }
@@ -285,7 +289,7 @@ fn rules_undo_does_not_need_a_session_decision() {
     let mut host = moved_window_host(scenario, &desktop);
     // Simulate a daemon restart: the Decision ledger is empty, the window is
     // still on another Space.
-    host.rule_ledgers.decisions.remove(WindowId(2));
+    host.rule_ledgers.decisions.remove(LogicalWindowId(2));
     host.rule_ledgers.take_move_attempt(WindowId(2));
     desktop.state().borrow_mut().move_applies_membership = true;
 
@@ -293,9 +297,12 @@ fn rules_undo_does_not_need_a_session_decision() {
 
     assert_eq!(report.outcome, "moved");
     assert!(!report.cleared_decision);
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(1)));
     assert_eq!(
-        host.rule_ledgers.decisions.get(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(1))
+    );
+    assert_eq!(
+        host.rule_ledgers.decisions.get(LogicalWindowId(2)),
         Some(&RuleDecision::Undone)
     );
 }
@@ -327,7 +334,7 @@ fn rules_undo_works_on_a_fresh_host_and_still_matching_rule() {
     host.sync_windows(spool_domain::PassOrigin::Background);
     // adoptExisting=false leaves the pre-existing window unadopted.
     assert_eq!(
-        host.rule_ledgers.decisions.get(WindowId(2)),
+        host.rule_ledgers.decisions.get(LogicalWindowId(2)),
         Some(&RuleDecision::NotAdopted)
     );
 
@@ -339,7 +346,7 @@ fn rules_undo_works_on_a_fresh_host_and_still_matching_rule() {
         Some(&vec![SpaceId(1)])
     );
     assert_eq!(
-        host.rule_ledgers.decisions.get(WindowId(2)),
+        host.rule_ledgers.decisions.get(LogicalWindowId(2)),
         Some(&RuleDecision::Undone)
     );
     // The rule still matches the window, but the terminal Undone state keeps
@@ -348,7 +355,10 @@ fn rules_undo_works_on_a_fresh_host_and_still_matching_rule() {
     host.sync_windows(spool_domain::PassOrigin::Background);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), moves);
-    assert_eq!(host.spaces.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(
+        host.spaces.window_space(LogicalWindowId(2)),
+        Some(SpaceId(1))
+    );
 }
 
 #[test]
@@ -374,7 +384,7 @@ fn rules_undo_clears_a_rule_class_override_without_moving_the_window() {
         .push(scripted_window(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.spaces.rule_class_override(WindowId(2)),
+        host.spaces.rule_class_override(LogicalWindowId(2)),
         Some(WindowClass::Floating)
     );
 
@@ -383,9 +393,9 @@ fn rules_undo_clears_a_rule_class_override_without_moving_the_window() {
     assert_eq!(report.outcome, "alreadyVisible");
     assert!(report.cleared_decision);
     assert!(report.cleared_class_override);
-    assert_eq!(host.spaces.rule_class_override(WindowId(2)), None);
+    assert_eq!(host.spaces.rule_class_override(LogicalWindowId(2)), None);
     assert_eq!(
-        host.rule_ledgers.decisions.get(WindowId(2)),
+        host.rule_ledgers.decisions.get(LogicalWindowId(2)),
         Some(&RuleDecision::Undone)
     );
 }

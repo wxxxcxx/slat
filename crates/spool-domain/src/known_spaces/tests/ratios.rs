@@ -1,7 +1,7 @@
 use super::support::{assert_ratio, focus_command, live, replace_profile, state};
 use crate::{
-    FocusOwner, KnownSpaces, LayoutConfig, LayoutRatioAction, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
-    Rect, SlotProfileEditOutcome, SpaceId, WindowId,
+    FocusOwner, KnownSpaces, LayoutConfig, LayoutRatioAction, LogicalWindowId, RATIO_SHARE_MAX,
+    RATIO_SHARE_MIN, Rect, SlotProfileEditOutcome, SpaceId,
 };
 
 #[test]
@@ -65,7 +65,7 @@ fn ratio_cycle_uses_the_focused_windows_own_share_on_either_side() {
     );
 
     let _ = focus_command(&mut spaces, crate::FocusCommand::Last, &mut focus);
-    assert_eq!(focus, FocusOwner::Tiling(WindowId(3)));
+    assert_eq!(focus, FocusOwner::Tiling(LogicalWindowId(3)));
     assert_eq!(
         spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle, focus),
         SlotProfileEditOutcome::Applied
@@ -97,7 +97,7 @@ fn a_middle_window_targets_its_own_split_not_the_outer_one() {
     );
     let _ = focus_command(&mut spaces, crate::FocusCommand::First, &mut focus);
     let _ = focus_command(&mut spaces, crate::FocusCommand::Next, &mut focus);
-    assert_eq!(focus, FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(focus, FocusOwner::Tiling(LogicalWindowId(2)));
     replace_profile(&mut spaces, vec![0.5, 0.5]);
 
     assert_eq!(
@@ -227,7 +227,7 @@ fn ratio_shortcuts_are_no_ops_without_a_tiled_neighbour() {
     let mut single = state(SpaceId(1));
     let mut focus = FocusOwner::None;
     single.reconcile_live_windows(&[live(1, true)], Rect::default(), focus);
-    focus = FocusOwner::Tiling(WindowId(1));
+    focus = FocusOwner::Tiling(LogicalWindowId(1));
     let before = single.current_view().unwrap().slot_profile().clone();
     assert_eq!(
         single.adjust_focused_layout_ratio(LayoutRatioAction::Grow, focus),
@@ -238,7 +238,7 @@ fn ratio_shortcuts_are_no_ops_without_a_tiled_neighbour() {
     let mut floating = state(SpaceId(1));
     let mut focus = FocusOwner::None;
     floating.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
-    focus = FocusOwner::Floating(WindowId(1));
+    focus = FocusOwner::Floating(LogicalWindowId(1));
     assert!(focus.is_floating());
 
     let before = floating.current_view().unwrap().slot_profile().clone();
@@ -260,7 +260,7 @@ fn a_ratio_shortcut_invalidates_the_reset_undo_snapshot() {
     let mut spaces = state(SpaceId(1));
     let mut focus = FocusOwner::None;
     spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
-    focus = FocusOwner::Tiling(WindowId(1));
+    focus = FocusOwner::Tiling(LogicalWindowId(1));
     assert_eq!(
         spaces.reset_current_slot_profile(),
         SlotProfileEditOutcome::Applied
@@ -297,7 +297,7 @@ fn the_focused_share_reads_back_what_the_shortcut_just_wrote() {
     // The second child owns the complement: the stored ratio is the first
     // child's, the share a user reads is the focused window's own.
     let _ = focus_command(&mut spaces, crate::FocusCommand::Last, &mut focus);
-    assert_eq!(focus, FocusOwner::Tiling(WindowId(2)));
+    assert_eq!(focus, FocusOwner::Tiling(LogicalWindowId(2)));
     let stored = spaces.current_view().unwrap().slot_profile().ratio(0);
     assert_ratio(
         spaces

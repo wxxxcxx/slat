@@ -11,6 +11,7 @@
 //! - either switch off starts no timeline at all.
 
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{
     FrameAnimationSpec, FrameTransition, LayoutPassReport, LayoutWindowReason, LayoutWindowStatus,
     TransitionKind, WriteAxes,
@@ -48,7 +49,7 @@ pub(super) fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
 pub(super) fn animated_report(window_id: WindowId, from: Rect, to: Rect) -> LayoutPassReport {
     LayoutPassReport {
         window_results: vec![spool_domain::LayoutWindowReport {
-            window_id,
+            window_id: legacy_surface_to_logical(window_id),
             transition: FrameTransition {
                 from: Some(from),
                 to,
@@ -64,7 +65,7 @@ pub(super) fn animated_report(window_id: WindowId, from: Rect, to: Rect) -> Layo
 fn instant_report(window_id: WindowId, from: Rect, to: Rect) -> LayoutPassReport {
     LayoutPassReport {
         window_results: vec![spool_domain::LayoutWindowReport {
-            window_id,
+            window_id: legacy_surface_to_logical(window_id),
             transition: FrameTransition {
                 from: Some(from),
                 to,
@@ -329,7 +330,7 @@ fn a_settled_pass_leaves_an_in_flight_window_alone() {
         report
             .window_results
             .iter()
-            .all(|result| result.window_id != id
+            .all(|result| result.window_id != legacy_surface_to_logical(id)
                 || result.transition.kind == TransitionKind::Instant),
         "the guarded window is not handed a new transition"
     );
@@ -554,7 +555,7 @@ fn a_window_leaving_management_drops_its_timeline_and_guard() {
     let guard = host
         .spaces
         .layout_memory_mut_for_space(space)
-        .and_then(|memory| memory.animation_guard_until(id));
+        .and_then(|memory| memory.animation_guard_until(legacy_surface_to_logical(id)));
     assert!(
         guard.is_none(),
         "the dropped timeline releases the window's write guard"

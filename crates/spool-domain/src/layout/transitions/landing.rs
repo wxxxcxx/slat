@@ -2,8 +2,9 @@ use super::super::containment::calculate_offscreen_rect;
 use super::super::effect::{LayoutEffect, finish_effect};
 use super::super::reconcile::{LayoutMemory, emit_window_error};
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, OffscreenCorner, Reach, Rect,
-    StandInPresenter, TransitionKind, WindowId, WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, OffscreenCorner,
+    Reach, Rect, StandInPresenter, TransitionKind, WindowWriting, WriteAxes, WriteIntent,
+    WriteKind, ids::legacy_logical_to_surface,
 };
 use std::collections::BTreeMap;
 
@@ -20,7 +21,7 @@ use std::collections::BTreeMap;
 // ports it needs (restore.rs precedent).
 #[allow(clippy::too_many_arguments)]
 pub fn land_transition_window(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     effect: LayoutEffect,
     screen_bounds: Rect,
     offscreen_corner: OffscreenCorner,
@@ -49,7 +50,7 @@ pub fn land_transition_window(
 /// same landing, not a second mechanism.
 #[allow(clippy::too_many_arguments)]
 pub fn land_transition_window_off_space(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     effect: LayoutEffect,
     screen_bounds: Rect,
     offscreen_corner: OffscreenCorner,
@@ -100,7 +101,7 @@ fn landing_park_intent(resize_at: Rect, reach: Reach) -> WriteIntent {
 
 #[allow(clippy::too_many_arguments)]
 fn land_transition_window_with_reach(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     effect: LayoutEffect,
     screen_bounds: Rect,
     offscreen_corner: OffscreenCorner,
@@ -113,8 +114,16 @@ fn land_transition_window_with_reach(
     let target = effect.frame();
     let resize_at = calculate_offscreen_rect(target.size, screen_bounds, offscreen_corner);
     let result = writer
-        .write(window_id, landing_park_intent(resize_at, reach))
-        .and_then(|()| writer.write(window_id, landing_place_intent(target, reach)));
+        .write(
+            legacy_logical_to_surface(window_id),
+            landing_park_intent(resize_at, reach),
+        )
+        .and_then(|()| {
+            writer.write(
+                legacy_logical_to_surface(window_id),
+                landing_place_intent(target, reach),
+            )
+        });
     match result {
         Ok(()) => {
             finish_effect(window_id, effect, standins);

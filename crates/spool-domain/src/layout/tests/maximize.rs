@@ -4,23 +4,24 @@ use crate::layout::{
     TransitionKind, WindowTileState, apply_maximize_exit_placements, apply_maximize_layout,
     maximize_target_rect,
 };
-use crate::{ContainerTree, LayoutConfig, LayoutPadding, Rect, WindowId, WindowLimits};
+use crate::{ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, Rect, WindowLimits};
 use std::collections::BTreeMap;
 
-const MAXIMIZE_ANIMATED_IDS: [WindowId; 2] = [WindowId(5_400_001), WindowId(5_400_002)];
+const MAXIMIZE_ANIMATED_IDS: [LogicalWindowId; 2] =
+    [LogicalWindowId(5_400_001), LogicalWindowId(5_400_002)];
 
 /// A two-window Maximize fixture with the tween switches on (the defaults) and
 /// the target already sitting fully on the display, so the animated policy can
 /// select its `Animated` leg. `ring` is the Space padding inset.
 fn animated_maximize_fixture(
-    ids: &[WindowId; 2],
+    ids: &[LogicalWindowId; 2],
     ring: f64,
     target_from: Rect,
 ) -> (
     super::support::Fixture,
     Rect,
     LayoutMemory,
-    BTreeMap<WindowId, Rect>,
+    BTreeMap<LogicalWindowId, Rect>,
 ) {
     let mut fixture = fixture_for(ids, WindowLimits::unconstrained());
     fixture.tree = ContainerTree::new(LayoutConfig {
@@ -101,7 +102,7 @@ fn maximize_target_rect_insets_all_four_sides_without_negative_sizes() {
 
 #[test]
 fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
-    let ids = [WindowId(5_400_020), WindowId(5_400_021)];
+    let ids = [LogicalWindowId(5_400_020), LogicalWindowId(5_400_021)];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     fixture.tree = ContainerTree::new(LayoutConfig {
         space_padding: LayoutPadding {
@@ -163,7 +164,7 @@ fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
 #[test]
 fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_the_configured_corner()
  {
-    let ids = [WindowId(5_400_001), WindowId(5_400_002)];
+    let ids = [LogicalWindowId(5_400_001), LogicalWindowId(5_400_002)];
     let target_from = Rect::new(100.0, 100.0, 640.0, 480.0);
     let (mut fixture, screen, mut memory, mut parked_return_frames) =
         animated_maximize_fixture(&ids, 0.0, target_from);
@@ -238,7 +239,7 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
 
 #[test]
 fn maximize_layout_retries_a_refused_target_without_reading_back() {
-    let id = WindowId(5_400_003);
+    let id = LogicalWindowId(5_400_003);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     let screen = Rect::new(0.0, 25.0, 1000.0, 750.0);
@@ -298,9 +299,9 @@ fn maximize_layout_retries_a_refused_target_without_reading_back() {
 #[test]
 fn maximize_layout_leaves_a_dialog_and_open_panel_visible() {
     let ids = [
-        WindowId(5_400_010),
-        WindowId(5_400_011),
-        WindowId(5_400_012),
+        LogicalWindowId(5_400_010),
+        LogicalWindowId(5_400_011),
+        LogicalWindowId(5_400_012),
     ];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let dialog_frame = Rect::new(300.0, 200.0, 420.0, 180.0);

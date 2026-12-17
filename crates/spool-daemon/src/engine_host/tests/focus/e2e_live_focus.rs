@@ -7,6 +7,7 @@
 #![cfg(debug_assertions)]
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn a_fixture_focus_answer_replaces_the_real_live_read() {
@@ -54,7 +55,7 @@ fn a_focus_command_updates_the_fixture_answer_it_resolved_from() {
         matches!(
             right,
             EngineCommandResult::Focused {
-                focused_window: Some(WindowId(2)),
+                focused_window: Some(LogicalWindowId(2)),
                 ..
             }
         ),
@@ -74,7 +75,7 @@ fn a_focus_command_updates_the_fixture_answer_it_resolved_from() {
         matches!(
             left,
             EngineCommandResult::Focused {
-                focused_window: Some(WindowId(1)),
+                focused_window: Some(LogicalWindowId(1)),
                 ..
             }
         ),

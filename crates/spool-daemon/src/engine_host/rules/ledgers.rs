@@ -1,6 +1,7 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
-use spool_domain::RuleDecisionLedger;
+use spool_domain::{LogicalWindowId, RuleDecisionLedger};
 
 /// One bounded move-retry episode (Q9). Copied out of the ledger for reads;
 /// mutations go through [`RuleLedgers`]' verbs so the map stays private.
@@ -216,13 +217,13 @@ impl RuleLedgers {
     /// startup id keeps `ruleSource` honest instead of labelling the new
     /// window as one that existed at startup. The pid map is deliberately
     /// not retained (Q15).
-    pub(in crate::engine_host) fn retain_open(&mut self, open: &BTreeSet<WindowId>) {
+    pub(in crate::engine_host) fn retain_open(&mut self, open: &BTreeSet<LogicalWindowId>) {
         self.decisions.retain_open(open);
         self.startup_windows
-            .retain(|window_id| open.contains(window_id));
+            .retain(|window_id| open.contains(&legacy_surface_to_logical(*window_id)));
         self.startup_adoptable
-            .retain(|window_id| open.contains(window_id));
+            .retain(|window_id| open.contains(&legacy_surface_to_logical(*window_id)));
         self.move_attempts
-            .retain(|window_id, _| open.contains(window_id));
+            .retain(|window_id, _| open.contains(&legacy_surface_to_logical(*window_id)));
     }
 }

@@ -1,6 +1,7 @@
 //! Split Handle drag: cursor tracking, ratio clamping, cancel and release.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 pub(crate) fn host_with_scripted_store_standins_and_interaction(
     scenario: ScriptedScenario,
@@ -375,8 +376,8 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
     // A second Known Space whose split sits at a quarter of the visible frame:
     // the same pointer is over its handle and over the background Space's first
     // window, so only a projection read of the current Space can find it.
-    let first = spool_domain::ContainerNode::leaf(spool_domain::NodeId(21), WindowId(3));
-    let second = spool_domain::ContainerNode::leaf(spool_domain::NodeId(22), WindowId(4));
+    let first = spool_domain::ContainerNode::leaf(spool_domain::NodeId(21), LogicalWindowId(3));
+    let second = spool_domain::ContainerNode::leaf(spool_domain::NodeId(22), LogicalWindowId(4));
     let current_root = spool_domain::ContainerNode::split(
         spool_domain::NodeId(23),
         SplitOrientation::Horizontal,

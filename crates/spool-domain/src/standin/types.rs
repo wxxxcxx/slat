@@ -1,6 +1,6 @@
-use crate::{Size, WindowId, WindowScreenshot};
+use crate::{LogicalWindowId, Size, WindowScreenshot};
 
-pub type StandIn = WindowId;
+pub type StandIn = LogicalWindowId;
 
 /// What a stand-in shows. There is a single content kind: a snapshot that may
 /// not have arrived yet. `Snapshot(None)` means "keep the previous frame if
@@ -19,12 +19,12 @@ pub struct SnapshotTarget {
 /// Presence of one resident proxy window (ADR-0038 §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProxyFacts {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     /// Whether the proxy is on screen (`Shown`); `false` is `Hidden`.
     pub shown: bool,
     /// The Spool-owned platform window number, once the WindowServer assigned
     /// one. A never-shown proxy may still answer `None`.
-    pub window_number: Option<WindowId>,
+    pub window_number: Option<LogicalWindowId>,
 }
 
 /// The resident proxy windows one presenter owns, shown or hidden.

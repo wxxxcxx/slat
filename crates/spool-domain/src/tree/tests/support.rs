@@ -1,5 +1,5 @@
 use super::super::{ContainerNode, ContainerTree, SplitOrientation};
-use crate::{FocusWrapping, LayoutConfig, LayoutPadding, NodeId, WindowId};
+use crate::{FocusWrapping, LayoutConfig, LayoutPadding, LogicalWindowId, NodeId};
 
 pub(super) fn config(space_padding: f64, container_padding: f64) -> LayoutConfig {
     LayoutConfig {
@@ -17,9 +17,9 @@ pub(super) fn config(space_padding: f64, container_padding: f64) -> LayoutConfig
 pub(super) fn focus_tree(
     wrapping: FocusWrapping,
 ) -> (ContainerTree, NodeId, NodeId, NodeId, NodeId) {
-    let leaf_a = ContainerNode::leaf(NodeId(1), WindowId(1));
-    let leaf_b = ContainerNode::leaf(NodeId(2), WindowId(2));
-    let leaf_c = ContainerNode::leaf(NodeId(3), WindowId(3));
+    let leaf_a = ContainerNode::leaf(NodeId(1), LogicalWindowId(1));
+    let leaf_b = ContainerNode::leaf(NodeId(2), LogicalWindowId(2));
+    let leaf_c = ContainerNode::leaf(NodeId(3), LogicalWindowId(3));
     let vertical = ContainerNode::split(
         NodeId(4),
         SplitOrientation::Vertical,

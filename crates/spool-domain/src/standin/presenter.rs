@@ -1,5 +1,5 @@
 use super::{ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding};
-use crate::{Rect, WindowId};
+use crate::{LogicalWindowId, Rect};
 
 /// Engine-facing side effects for the snapshot proxy state.
 ///
@@ -41,7 +41,7 @@ pub trait StandInPresenter {
     /// Space reconciliation queries this number with the desktop's existing
     /// window-Space read. Presenters that do not own real platform windows
     /// (fakes) return `None` and are skipped by that reconciliation.
-    fn stand_in_window_number(&self, _stand_in: StandIn) -> Option<WindowId> {
+    fn stand_in_window_number(&self, _stand_in: StandIn) -> Option<LogicalWindowId> {
         None
     }
     /// The frame of the platform window Spool owns for a presented stand-in.

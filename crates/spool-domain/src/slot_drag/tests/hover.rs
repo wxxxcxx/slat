@@ -4,8 +4,8 @@
 use super::super::{SlotDragState, hovered_tiled_window};
 use crate::{
     ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutConfig,
-    LayoutMemory, NodeId, Point, ProcessId, Rect, SlotDragContext, SlotProfile, SpaceId,
-    SplitOrientation, Window, WindowId, WindowLayer,
+    LayoutMemory, LogicalWindowId, NodeId, Point, ProcessId, Rect, SlotDragContext, SlotProfile,
+    SpaceId, SplitOrientation, Window, WindowLayer,
 };
 
 fn tree() -> ContainerTree {
@@ -13,9 +13,9 @@ fn tree() -> ContainerTree {
         NodeId(10),
         SplitOrientation::Horizontal,
         vec![
-            ContainerNode::leaf(NodeId(1), WindowId(1)),
-            ContainerNode::leaf(NodeId(2), WindowId(2)),
-            ContainerNode::leaf(NodeId(3), WindowId(3)),
+            ContainerNode::leaf(NodeId(1), LogicalWindowId(1)),
+            ContainerNode::leaf(NodeId(2), LogicalWindowId(2)),
+            ContainerNode::leaf(NodeId(3), LogicalWindowId(3)),
         ],
         Some(vec![1.0, 1.0, 1.0]),
     );
@@ -36,13 +36,13 @@ fn bounds() -> Rect {
 
 const OWN: ProcessId = ProcessId(4242);
 
-fn tiled(window_id: WindowId, rect: Rect) -> Window {
+fn tiled(window_id: LogicalWindowId, rect: Rect) -> Window {
     window(window_id, rect, WindowLayer::Normal, ProcessId(7))
 }
 
-fn window(window_id: WindowId, rect: Rect, layer: WindowLayer, pid: ProcessId) -> Window {
+fn window(window_id: LogicalWindowId, rect: Rect, layer: WindowLayer, pid: ProcessId) -> Window {
     Window {
-        id: window_id,
+        id: crate::ids::legacy_logical_to_surface(window_id),
         pid,
         app_name: None,
         layer,
@@ -59,7 +59,7 @@ fn slot_2_rect() -> Rect {
     layouts[&NodeId(2)]
 }
 
-fn hovered(point: Point, windows: &[Window]) -> Option<WindowId> {
+fn hovered(point: Point, windows: &[Window]) -> Option<LogicalWindowId> {
     hovered_tiled_window(
         &tree(),
         bounds(),
@@ -76,9 +76,9 @@ fn hovered(point: Point, windows: &[Window]) -> Option<WindowId> {
 fn the_pointer_inside_a_non_focused_tiled_window_hovers_that_window() {
     let target = hovered(
         Point::new(450.0, 300.0),
-        &[tiled(WindowId(2), slot_2_rect())],
+        &[tiled(LogicalWindowId(2), slot_2_rect())],
     );
-    assert_eq!(target, Some(WindowId(2)));
+    assert_eq!(target, Some(LogicalWindowId(2)));
 }
 
 /// A floating window in front of a tiled one owns the pointer: no Slot Drag
@@ -90,12 +90,12 @@ fn a_floating_window_in_front_owns_the_pointer() {
         Point::new(450.0, 300.0),
         &[
             window(
-                WindowId(9),
+                LogicalWindowId(9),
                 floating_rect,
                 WindowLayer::Floating,
                 ProcessId(7),
             ),
-            tiled(WindowId(2), slot_2_rect()),
+            tiled(LogicalWindowId(2), slot_2_rect()),
         ],
     );
     assert_eq!(target, None, "the frontmost window is not a tiled leaf");
@@ -106,16 +106,16 @@ fn a_floating_window_in_front_owns_the_pointer() {
 #[test]
 fn spool_own_windows_are_skipped() {
     let own = window(
-        WindowId(77),
+        LogicalWindowId(77),
         Rect::new(0.0, 0.0, 900.0, 600.0),
         WindowLayer::Normal,
         OWN,
     );
     let target = hovered(
         Point::new(450.0, 300.0),
-        &[own, tiled(WindowId(2), slot_2_rect())],
+        &[own, tiled(LogicalWindowId(2), slot_2_rect())],
     );
-    assert_eq!(target, Some(WindowId(2)));
+    assert_eq!(target, Some(LogicalWindowId(2)));
 }
 
 /// With nothing under the pointer, geometry answers: the strip above a Slot is
@@ -125,7 +125,7 @@ fn spool_own_windows_are_skipped() {
 fn the_strip_above_a_slot_hovers_that_slot() {
     let strip = Point::new(450.0, 6.0);
     assert!(!slot_2_rect().contains(strip));
-    assert_eq!(hovered(strip, &[]), Some(WindowId(2)));
+    assert_eq!(hovered(strip, &[]), Some(LogicalWindowId(2)));
 }
 
 /// A point outside every Slot and every handle strip hovers nothing.
@@ -142,13 +142,13 @@ fn the_placement_lands_on_the_hovered_slot_not_the_focused_one() {
     let placement = SlotDragState::handle_placement_for(
         SpaceId(7),
         &tree,
-        Some(WindowId(3)),
-        FocusOwner::Tiling(WindowId(1)),
+        Some(LogicalWindowId(3)),
+        FocusOwner::Tiling(LogicalWindowId(1)),
         bounds(),
         InteractionPresentationSpec::default(),
     )
     .expect("the hovered Slot has a handle");
-    assert_eq!(placement.source_window, WindowId(3));
+    assert_eq!(placement.source_window, LogicalWindowId(3));
     assert_eq!(placement.source_slot, 2);
     assert_eq!(
         placement.slot_rect,
@@ -161,12 +161,12 @@ fn the_placement_lands_on_the_hovered_slot_not_the_focused_one() {
         SpaceId(7),
         &tree,
         None,
-        FocusOwner::Tiling(WindowId(1)),
+        FocusOwner::Tiling(LogicalWindowId(1)),
         bounds(),
         InteractionPresentationSpec::default(),
     )
     .expect("the focused Slot has a handle");
-    assert_eq!(fallback.source_window, WindowId(1));
+    assert_eq!(fallback.source_window, LogicalWindowId(1));
 }
 
 /// A gesture starts from the hovered Slot's handle: pressing the bar above a
@@ -178,8 +178,8 @@ fn a_gesture_starts_from_the_hovered_slots_handle() {
     let placement = SlotDragState::handle_placement_for(
         SpaceId(7),
         &tree,
-        Some(WindowId(3)),
-        FocusOwner::Tiling(WindowId(1)),
+        Some(LogicalWindowId(3)),
+        FocusOwner::Tiling(LogicalWindowId(1)),
         bounds(),
         InteractionPresentationSpec::default(),
     )
@@ -195,8 +195,8 @@ fn a_gesture_starts_from_the_hovered_slots_handle() {
             space_id: SpaceId(7),
             tree: &tree,
             memory: &memory,
-            focus_owner: FocusOwner::Tiling(WindowId(1)),
-            hovered_source: Some(WindowId(3)),
+            focus_owner: FocusOwner::Tiling(LogicalWindowId(1)),
+            hovered_source: Some(LogicalWindowId(3)),
             profile: &profile(),
             screen_bounds: bounds(),
             presentation: InteractionPresentationSpec::default(),
@@ -204,10 +204,10 @@ fn a_gesture_starts_from_the_hovered_slots_handle() {
         },
     )
     .expect("the hovered handle arms the gesture");
-    assert_eq!(state.source_window(), WindowId(3));
+    assert_eq!(state.source_window(), LogicalWindowId(3));
     assert_eq!(
         state.target_windows().collect::<Vec<_>>(),
-        vec![WindowId(1), WindowId(2)],
+        vec![LogicalWindowId(1), LogicalWindowId(2)],
         "the other two Slots are the drop targets"
     );
 }
@@ -219,7 +219,7 @@ fn a_gesture_starts_from_the_hovered_slots_handle() {
 fn a_frontmost_window_outside_the_tree_hovers_nothing() {
     let target = hovered(
         Point::new(450.0, 300.0),
-        &[tiled(WindowId(8), Rect::new(0.0, 0.0, 900.0, 600.0))],
+        &[tiled(LogicalWindowId(8), Rect::new(0.0, 0.0, 900.0, 600.0))],
     );
     assert_eq!(target, None);
 }

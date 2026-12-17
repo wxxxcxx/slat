@@ -1,8 +1,8 @@
 use super::super::types::ActiveSpaceOutcome;
 use super::KnownSpaces;
 use crate::{
-    ContainerTree, DiagnosticsReporting, LayoutMemory, LayoutPassReport, Rect, SpaceId,
-    StandInPresenter, WindowId, WindowReading, WindowWriting,
+    ContainerTree, DiagnosticsReporting, LayoutMemory, LayoutPassReport, LogicalWindowId, Rect,
+    SpaceId, StandInPresenter, WindowReading, WindowWriting,
 };
 
 /// One Monocle target handoff, addressed to the Known Space it happens in.
@@ -13,9 +13,9 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MonocleHandoff {
     pub space: SpaceId,
-    pub previous_target: WindowId,
+    pub previous_target: LogicalWindowId,
     pub previous_return_frame: Rect,
-    pub target: WindowId,
+    pub target: LogicalWindowId,
     pub target_return_frame: Rect,
     pub screen_bounds: Rect,
 }
@@ -55,7 +55,7 @@ impl KnownSpaces {
     pub fn land_transition_window(
         &mut self,
         space: SpaceId,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         target: Rect,
         screen_bounds: Rect,
         offscreen_corner: crate::OffscreenCorner,
@@ -85,7 +85,7 @@ impl KnownSpaces {
     pub fn land_transition_window_off_space(
         &mut self,
         space: SpaceId,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         target: Rect,
         screen_bounds: Rect,
         offscreen_corner: crate::OffscreenCorner,
@@ -114,7 +114,7 @@ impl KnownSpaces {
     pub fn apply_maximize_exit_placements(
         &mut self,
         space: SpaceId,
-        target: WindowId,
+        target: LogicalWindowId,
         placements: &[crate::MaximizeExitPlacement],
         screen_bounds: Rect,
         writer: &dyn WindowWriting,

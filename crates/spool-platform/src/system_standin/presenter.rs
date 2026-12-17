@@ -6,6 +6,7 @@ use super::types::{
     FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING, StandInBadgeAttributes, StandInBandAttributes,
     StandInWindow, StandInWindowAttributes,
 };
+use crate::identity_bridge::legacy_surface_to_logical;
 use crate::presentation;
 use crate::proxy::{ProxyRegistry, ProxyState, ProxyWindow, ProxyWindowSpec};
 use crate::standin_controls::StandInControlLayers;
@@ -17,8 +18,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
-    DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandIn,
-    StandInControlsPresentationSpec, StandInPresentationSpec, WindowId, WindowReading,
+    DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandInControlsPresentationSpec,
+    StandInPresentationSpec, WindowId, WindowReading,
 };
 use std::collections::BTreeMap;
 
@@ -64,7 +65,7 @@ impl SystemStandInPresenter {
         })
     }
 
-    pub fn window_attributes(&self, stand_in: StandIn) -> Option<StandInWindowAttributes> {
+    pub fn window_attributes(&self, stand_in: WindowId) -> Option<StandInWindowAttributes> {
         // A hidden proxy is resident but not on screen: report it exactly as
         // the old destroy-on-dismiss presenter did (absent).
         if !self.proxies.is_shown(stand_in) {
@@ -151,7 +152,7 @@ impl SystemStandInPresenter {
         })
     }
 
-    pub fn window_frame(&self, stand_in: StandIn) -> Option<Rect> {
+    pub fn window_frame(&self, stand_in: WindowId) -> Option<Rect> {
         if !self.proxies.is_shown(stand_in) {
             return None;
         }
@@ -201,7 +202,7 @@ impl SystemStandInPresenter {
             .map(|(id, state)| {
                 let shown = state == ProxyState::Shown;
                 ProxyFacts {
-                    window_id: id,
+                    window_id: legacy_surface_to_logical(id),
                     shown,
                     window_number: shown
                         .then(|| {
@@ -211,7 +212,7 @@ impl SystemStandInPresenter {
                         })
                         .flatten()
                         .filter(|number| *number > 0)
-                        .map(|number| WindowId(number as u32)),
+                        .map(|number| legacy_surface_to_logical(WindowId(number as u32))),
                 }
             })
             .collect();
@@ -230,7 +231,7 @@ impl SystemStandInPresenter {
     /// proxy that is already `Shown` is not re-ordered (that would re-bind it to
     /// the front Space for a `CanJoinAllSpaces`-less proxy, ADR-0024). Returns
     /// whether the cover is on screen afterwards.
-    pub fn keep_shown(&mut self, stand_in: StandIn) -> bool {
+    pub fn keep_shown(&mut self, stand_in: WindowId) -> bool {
         self.proxies.is_shown(stand_in) && self.windows.contains_key(&stand_in)
     }
 
@@ -248,7 +249,7 @@ impl SystemStandInPresenter {
     /// one (ADR-0038 §5, Item #170). Hiding a proxy that was never created is a
     /// no-op: a failed `present` leaves the daemon bookkeeping ahead of the
     /// platform, and dismissal must not turn that into a panic.
-    pub(super) fn hide(&mut self, stand_in: StandIn) {
+    pub(super) fn hide(&mut self, stand_in: WindowId) {
         self.proxies.hide(stand_in);
     }
 
@@ -282,7 +283,7 @@ impl SystemStandInPresenter {
     /// A repeated present of the same capture leaves it unchanged: the decoded
     /// picture cache answered instead of decoding again. `None` means the
     /// stand-in has no window here.
-    pub fn snapshot_picture_installed(&self, stand_in: StandIn) -> Option<u64> {
+    pub fn snapshot_picture_installed(&self, stand_in: WindowId) -> Option<u64> {
         self.windows
             .get(&stand_in)
             .map(|window| window.snapshot_picture.installed())
@@ -296,7 +297,7 @@ impl SystemStandInPresenter {
     /// reuses them instead of starting from blank glass (ADR-0038 §5). Creation
     /// order matches the old create-and-destroy path: window configuration,
     /// then views, then the content view is installed.
-    pub(super) fn ensure_standin(&mut self, stand_in: StandIn) {
+    pub(super) fn ensure_standin(&mut self, stand_in: WindowId) {
         if !self.proxies.contains(stand_in) {
             let marker = self.marker;
             let spec = ProxyWindowSpec {

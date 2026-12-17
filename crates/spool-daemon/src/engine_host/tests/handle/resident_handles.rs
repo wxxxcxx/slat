@@ -1,6 +1,7 @@
 //! Resident Slot Drag Handle windows across focus, Space and placement changes.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mouse_up() {
@@ -102,7 +103,7 @@ fn slot_drag_handle_follows_tiling_focus_and_disappears_for_floating_focus() {
             floating_entry: None,
         }),
         EngineCommandResult::Focused {
-            owner: FocusOwner::Tiling(WindowId(2)),
+            owner: FocusOwner::Tiling(LogicalWindowId(2)),
             ..
         }
     ));
@@ -232,7 +233,7 @@ fn a_slot_handle_placement_change_moves_the_same_space_window() {
             floating_entry: None,
         }),
         EngineCommandResult::Focused {
-            owner: FocusOwner::Tiling(WindowId(2)),
+            owner: FocusOwner::Tiling(LogicalWindowId(2)),
             ..
         }
     ));

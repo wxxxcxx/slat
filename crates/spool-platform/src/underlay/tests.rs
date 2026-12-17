@@ -1,7 +1,7 @@
 use super::plan::{UnderlayPlan, panel_frame, panel_layer_rect, union};
 use spool_domain::{
     BackdropColor, BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey,
-    Rect, WindowId,
+    LogicalWindowId, Rect,
 };
 
 fn surface(key: BackdropSurfaceKey, state: BackdropState, rect: Rect) -> BackdropSurface {
@@ -14,9 +14,9 @@ fn surface(key: BackdropSurfaceKey, state: BackdropState, rect: Rect) -> Backdro
 }
 
 /// A band that always paints: the maximized ring, on a per-window key.
-fn band(window: u32, rect: Rect) -> BackdropSurface {
+fn band(window: u64, rect: Rect) -> BackdropSurface {
     surface(
-        BackdropSurfaceKey::Window(WindowId(window)),
+        BackdropSurfaceKey::Window(LogicalWindowId(window)),
         BackdropState::Maximized,
         rect,
     )
@@ -27,7 +27,7 @@ fn band(window: u32, rect: Rect) -> BackdropSurface {
 #[test]
 fn a_key_owns_exactly_one_layer_and_the_last_surface_wins() {
     let presentation = BackdropPresentationSpec::default();
-    let key = BackdropSurfaceKey::Window(WindowId(1));
+    let key = BackdropSurfaceKey::Window(LogicalWindowId(1));
     let mut plan = UnderlayPlan::default();
     assert!(plan.replace(
         &presentation,
@@ -81,7 +81,7 @@ fn a_surface_with_no_band_paint_produces_no_layer() {
     assert!(!plan.replace(
         &presentation,
         &[surface(
-            BackdropSurfaceKey::Window(WindowId(4)),
+            BackdropSurfaceKey::Window(LogicalWindowId(4)),
             BackdropState::DragSource,
             Rect::new(0.0, 0.0, 100.0, 100.0),
         )],
@@ -94,7 +94,7 @@ fn a_surface_with_no_band_paint_produces_no_layer() {
     assert!(plan.replace(
         &tinted,
         &[surface(
-            BackdropSurfaceKey::Window(WindowId(4)),
+            BackdropSurfaceKey::Window(LogicalWindowId(4)),
             BackdropState::DragSource,
             Rect::new(0.0, 0.0, 100.0, 100.0),
         )],
@@ -174,7 +174,7 @@ fn an_idle_space_draws_no_layer_and_installs_no_shape() {
 #[test]
 fn the_band_layer_set_is_exactly_the_surface_set() {
     let presentation = BackdropPresentationSpec::default();
-    let window_key = BackdropSurfaceKey::Window(WindowId(1));
+    let window_key = BackdropSurfaceKey::Window(LogicalWindowId(1));
     let resize_key = BackdropSurfaceKey::SplitResize;
     let mut plan = UnderlayPlan::default();
     plan.replace(
@@ -205,7 +205,7 @@ fn the_band_layer_set_is_exactly_the_surface_set() {
 #[test]
 fn the_maximized_border_disappears_when_the_mode_ends() {
     let presentation = BackdropPresentationSpec::default();
-    let window_key = BackdropSurfaceKey::Window(WindowId(7));
+    let window_key = BackdropSurfaceKey::Window(LogicalWindowId(7));
     let mut plan = UnderlayPlan::default();
     assert!(plan.replace(
         &presentation,
@@ -245,7 +245,7 @@ fn the_maximized_border_is_a_band_layer_above_the_panel_frame() {
     assert!(plan.replace(
         &presentation,
         &[surface(
-            BackdropSurfaceKey::Window(WindowId(7)),
+            BackdropSurfaceKey::Window(LogicalWindowId(7)),
             BackdropState::Maximized,
             visible,
         )],

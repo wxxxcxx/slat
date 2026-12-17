@@ -1,11 +1,11 @@
 use crate::{
-    FocusCommand, FocusOwner, KnownSpaces, LayoutConfig, LiveWindow, ProcessId, Rect, SpaceId,
-    Window, WindowId, WindowLayer,
+    FocusCommand, FocusOwner, KnownSpaces, LayoutConfig, LiveWindow, LogicalWindowId, ProcessId,
+    Rect, SpaceId, Window, WindowId, WindowLayer,
 };
 
 /// The window id the daemon's `FocusChanged` trace would name for this Focus
 /// Owner. Continuous consumers take the event and re-resolve it per Space.
-pub(super) fn event(focus: FocusOwner) -> Option<WindowId> {
+pub(super) fn event(focus: FocusOwner) -> Option<LogicalWindowId> {
     focus
         .tiling_window_id()
         .or_else(|| focus.floating_window_id())

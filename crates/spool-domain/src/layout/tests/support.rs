@@ -1,10 +1,12 @@
+use crate::ids::{legacy_logical_to_surface, legacy_surface_to_logical};
 use crate::layout::{LayoutMemory, apply_settled_layout_with_transitions};
 use crate::{
     ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
-    InstantPresentation, LayoutConfig, LayoutPadding, LiveWindow, PassFacts, PassOrigin, Point,
-    ProcessId, Reach, ReadError, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresenter,
-    TransitionKind, Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
-    WindowReading, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    InstantPresentation, LayoutConfig, LayoutPadding, LiveWindow, LogicalWindowId, PassFacts,
+    PassOrigin, Point, ProcessId, Reach, ReadError, Rect, SnapshotTarget, StandIn, StandInContent,
+    StandInPresenter, TransitionKind, Window, WindowFilterOptions, WindowId, WindowLayer,
+    WindowLimits, WindowReading, WindowWriteError, WindowWriting, WriteAxes, WriteIntent,
+    WriteKind,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -13,31 +15,31 @@ use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct DesktopState {
-    pub(super) windows: HashMap<WindowId, LiveWindow>,
-    pub(super) limits: HashMap<WindowId, WindowLimits>,
-    pub(super) writes: Vec<(WindowId, Rect)>,
+    pub(super) windows: HashMap<LogicalWindowId, LiveWindow>,
+    pub(super) limits: HashMap<LogicalWindowId, WindowLimits>,
+    pub(super) writes: Vec<(LogicalWindowId, Rect)>,
     /// Every layout intent in issue order, kind and axes included, so a test
     /// can assert a window's write *sequence* (Item #164's unpack arm) rather
     /// than only the frames it landed on.
-    pub(super) intents: Vec<(WindowId, WriteIntent)>,
-    pub(super) animated_writes: Vec<(WindowId, Rect)>,
+    pub(super) intents: Vec<(LogicalWindowId, WriteIntent)>,
+    pub(super) animated_writes: Vec<(LogicalWindowId, Rect)>,
     /// The axes each animated write asked for, in order, so a test can
     /// tell a position-only leg from a size-only or whole-frame one.
     pub(super) animated_write_axes: Vec<WriteAxes>,
     /// Writes that went through the bounded off-Space locator, so a test
     /// can tell a background-Space landing from the ordinary one.
-    pub(super) off_space_writes: Vec<(WindowId, Rect)>,
+    pub(super) off_space_writes: Vec<(LogicalWindowId, Rect)>,
     pub(super) events: Vec<String>,
     pub(super) reject_writes: bool,
-    pub(super) rejected_window: Option<WindowId>,
+    pub(super) rejected_window: Option<LogicalWindowId>,
     pub(super) clamped_width: Option<f64>,
     pub(super) unreadable_frame: bool,
     pub(super) unreadable_limits: bool,
-    pub(super) unreadable_window_for: Option<WindowId>,
+    pub(super) unreadable_window_for: Option<LogicalWindowId>,
     /// The WindowServer's frame per window, injected to contradict — or
     /// confirm — what the AX snapshot echoes. Absent means unreadable,
     /// the production fake's default.
-    pub(super) window_server_frames: HashMap<WindowId, Rect>,
+    pub(super) window_server_frames: HashMap<LogicalWindowId, Rect>,
     /// How often the settled pass asked for the compositor's frame.
     pub(super) compositor_reads: usize,
 }
@@ -60,6 +62,7 @@ impl WindowReading for FakeDesktop {
     }
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
+        let window_id = legacy_surface_to_logical(window_id);
         self.0
             .borrow_mut()
             .events
@@ -79,6 +82,7 @@ impl WindowReading for FakeDesktop {
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
+        let window_id = legacy_surface_to_logical(window_id);
         self.0
             .borrow_mut()
             .events
@@ -99,6 +103,7 @@ impl WindowReading for FakeDesktop {
     }
 
     fn window_server_frame(&self, window_id: WindowId) -> Option<Rect> {
+        let window_id = legacy_surface_to_logical(window_id);
         let mut world = self.0.borrow_mut();
         world.compositor_reads += 1;
         world.window_server_frames.get(&window_id).copied()
@@ -119,6 +124,7 @@ impl WindowWriting for FakeWriter {
     /// trait defaulted to `place`) in `writes` with a `write:{id}` event.
     /// Only the instant, visible-path branch honors the rejection fakes.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        let window_id = legacy_surface_to_logical(window_id);
         let mut state = self.0.borrow_mut();
         state.intents.push((window_id, intent));
         match intent.kind {
@@ -192,17 +198,17 @@ impl DiagnosticsReporting for RecordingDiagnostics {
 #[derive(Default)]
 pub(super) struct RecordingStandIns {
     pub(super) state: Option<Rc<RefCell<DesktopState>>>,
-    pub(super) presentations: RefCell<Vec<(WindowId, Rect, StandInContent)>>,
-    pub(super) dismissals: RefCell<Vec<WindowId>>,
+    pub(super) presentations: RefCell<Vec<(LogicalWindowId, Rect, StandInContent)>>,
+    pub(super) dismissals: RefCell<Vec<LogicalWindowId>>,
     /// Windows whose real frame was raised over its stand-in without the cover
     /// being dismissed yet (the Maximize entry's restore leg).
-    pub(super) reveals: RefCell<Vec<WindowId>>,
+    pub(super) reveals: RefCell<Vec<LogicalWindowId>>,
     /// The face each shown stand-in window currently occupies. It is the
     /// platform truth `exit_cover_flight` reads (Item #170 H1).
-    pub(super) shown: RefCell<HashMap<WindowId, Rect>>,
+    pub(super) shown: RefCell<HashMap<LogicalWindowId, Rect>>,
     /// Every capture registration, in order, so a test can assert which
     /// geometry the exit's cover asks the worker for (Item #170 H1).
-    pub(super) snapshot_registrations: RefCell<Vec<(WindowId, SnapshotTarget)>>,
+    pub(super) snapshot_registrations: RefCell<Vec<(LogicalWindowId, SnapshotTarget)>>,
 }
 
 impl RecordingStandIns {
@@ -294,11 +300,11 @@ pub(super) fn apply_interactive_layout(
     .0
 }
 
-pub(super) fn fixture(window_id: WindowId, limits: WindowLimits) -> Fixture {
+pub(super) fn fixture(window_id: LogicalWindowId, limits: WindowLimits) -> Fixture {
     fixture_for(&[window_id], limits)
 }
 
-pub(super) fn fixture_for(window_ids: &[WindowId], limits: WindowLimits) -> Fixture {
+pub(super) fn fixture_for(window_ids: &[LogicalWindowId], limits: WindowLimits) -> Fixture {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let config = LayoutConfig {
         space_padding: LayoutPadding {
@@ -334,10 +340,10 @@ pub(super) fn fixture_for(window_ids: &[WindowId], limits: WindowLimits) -> Fixt
     }
 }
 
-pub(super) fn live_window(window_id: WindowId) -> LiveWindow {
+pub(super) fn live_window(window_id: LogicalWindowId) -> LiveWindow {
     LiveWindow {
         window: Window {
-            id: window_id,
+            id: legacy_logical_to_surface(window_id),
             pid: ProcessId(999),
             app_name: Some("Synthetic".into()),
             layer: WindowLayer::Normal,

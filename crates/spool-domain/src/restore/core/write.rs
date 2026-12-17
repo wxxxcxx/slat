@@ -2,8 +2,9 @@ use super::super::diagnostics::{describe_rect, report_window_failure};
 use super::super::geometry::frame_is_visible;
 use super::RestoreCore;
 use crate::{
-    DiagnosticsReporting, LiveWindow, Reach, ReadError, Rect, SpaceId, TransitionKind, WindowId,
-    WindowWriteError, WriteAxes, WriteIntent, WriteKind,
+    DiagnosticsReporting, LiveWindow, LogicalWindowId, Reach, ReadError, Rect, SpaceId,
+    TransitionKind, WindowWriteError, WriteAxes, WriteIntent, WriteKind,
+    ids::legacy_logical_to_surface,
 };
 use std::thread;
 
@@ -11,7 +12,7 @@ impl<'a> RestoreCore<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(in crate::restore) fn place(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         target: Rect,
         screens: &[Rect],
         known_title: Option<&str>,
@@ -48,7 +49,7 @@ impl<'a> RestoreCore<'a> {
         } else {
             let actual = self
                 .desktop
-                .window_server_frame(window_id)
+                .window_server_frame(legacy_logical_to_surface(window_id))
                 .or_else(|| {
                     self.fresh_live_window(window_id)
                         .ok()
@@ -80,7 +81,7 @@ impl<'a> RestoreCore<'a> {
     /// "the write failed".
     fn write_frame(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         target: Rect,
         on_visible_space: bool,
     ) -> Result<(), WindowWriteError> {
@@ -96,12 +97,17 @@ impl<'a> RestoreCore<'a> {
             },
         };
         if !on_visible_space {
-            return self.writer.write(window_id, place(Reach::OffSpace));
+            return self
+                .writer
+                .write(legacy_logical_to_surface(window_id), place(Reach::OffSpace));
         }
-        match self.writer.write(window_id, place(Reach::Visible)) {
-            Err(WindowWriteError::WindowNotFound(_)) => {
-                self.writer.write(window_id, place(Reach::OffSpace))
-            }
+        match self
+            .writer
+            .write(legacy_logical_to_surface(window_id), place(Reach::Visible))
+        {
+            Err(WindowWriteError::WindowNotFound(_)) => self
+                .writer
+                .write(legacy_logical_to_surface(window_id), place(Reach::OffSpace)),
             other => other,
         }
     }
@@ -112,17 +118,27 @@ impl<'a> RestoreCore<'a> {
     /// the case restore now handles — so its silence alone must not end the
     /// retries. The WindowServer frame answers for off-Space windows and is the
     /// authoritative absence.
-    fn window_disappeared(&self, window_id: WindowId) -> bool {
-        self.desktop.window_server_frame(window_id).is_none()
-            && self.desktop.live_window(window_id).ok().flatten().is_none()
+    fn window_disappeared(&self, window_id: LogicalWindowId) -> bool {
+        self.desktop
+            .window_server_frame(legacy_logical_to_surface(window_id))
+            .is_none()
+            && self
+                .desktop
+                .live_window(legacy_logical_to_surface(window_id))
+                .ok()
+                .flatten()
+                .is_none()
     }
 
-    fn window_landed(&self, window_id: WindowId, screens: &[Rect]) -> bool {
+    fn window_landed(&self, window_id: LogicalWindowId, screens: &[Rect]) -> bool {
         // The WindowServer's frame is the user-visible truth. It covers a
         // window in another Space that Accessibility cannot enumerate, and it
         // is readable while the AX snapshot generation is invalid. Only when
         // the adapter cannot answer does the application's AX frame stand in.
-        if let Some(frame) = self.desktop.window_server_frame(window_id) {
+        if let Some(frame) = self
+            .desktop
+            .window_server_frame(legacy_logical_to_surface(window_id))
+        {
             return frame_is_visible(frame, screens);
         }
         self.fresh_live_window(window_id)
@@ -159,10 +175,12 @@ impl<'a> RestoreCore<'a> {
     /// lag or disagree and cannot describe a window in another Space.
     pub(in crate::restore) fn fresh_live_window(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
     ) -> Result<Option<LiveWindow>, ReadError> {
         self.desktop.ensure_window_snapshot();
-        let live = self.desktop.live_window(window_id);
+        let live = self
+            .desktop
+            .live_window(legacy_logical_to_surface(window_id));
         self.desktop.commit_window_snapshot();
         live
     }
@@ -178,13 +196,16 @@ impl<'a> RestoreCore<'a> {
     /// keeping out of the way, so it does not move it.
     pub(in crate::restore) fn refresh_missing_accessibility_facts(
         &self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         snapshot: LiveWindow,
     ) -> Option<LiveWindow> {
         if snapshot.has_accessibility_facts() {
             return Some(snapshot);
         }
-        match self.desktop.live_window_read_now(window_id) {
+        match self
+            .desktop
+            .live_window_read_now(legacy_logical_to_surface(window_id))
+        {
             Ok(Some(read)) => Some(read.live),
             Ok(None) => None,
             Err(_) => Some(snapshot),
@@ -207,11 +228,14 @@ impl<'a> RestoreCore<'a> {
     /// generation and asks only this window's owner. A direct read that fails
     /// falls back to the snapshot's shape so the caller still attempts the
     /// write and counts a real failure instead of skipping the window.
-    pub(super) fn restore_live_window(&self, window_id: WindowId) -> Option<LiveWindow> {
+    pub(super) fn restore_live_window(&self, window_id: LogicalWindowId) -> Option<LiveWindow> {
         let snapshot = self.fresh_live_window(window_id).ok().flatten();
         match snapshot {
             Some(window) if !window.has_accessibility_facts() => {
-                match self.desktop.live_window_read_now(window_id) {
+                match self
+                    .desktop
+                    .live_window_read_now(legacy_logical_to_surface(window_id))
+                {
                     Ok(Some(read)) => Some(read.live),
                     Ok(None) => None,
                     Err(_) => Some(window),

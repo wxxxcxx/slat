@@ -1,4 +1,5 @@
 use super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile() {
@@ -7,8 +8,8 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
     let (mut host, world, _) =
         host_with_state_components(Box::new(standins.clone()), Box::new(interaction.clone()));
     host.start();
-    host.spaces.add_floating_window(WindowId(3));
-    host.spaces.focus_floating_window(WindowId(3));
+    host.spaces.add_floating_window(LogicalWindowId(3));
+    host.spaces.focus_floating_window(LogicalWindowId(3));
     let chain = current_view(&host.spaces).spine_tree().all_window_ids();
     let profile = current_view(&host.spaces).slot_profile().clone();
     let focus = host.focus_owner();

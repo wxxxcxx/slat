@@ -1,6 +1,8 @@
 //! Slot Drag cancellations caused by lifecycle and visible Space changes.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn changing_one_visible_display_space_does_not_cancel_a_drag_on_another_display() {
@@ -65,7 +67,7 @@ fn cancelling_an_invisible_space_slot_drag_clears_that_overlay() {
     host.start();
     let config = current_view(&host.spaces).spine_tree().config;
     let chain = spool_domain::WindowChain::from_entries(vec![spool_domain::WindowChainEntry {
-        window_id: WindowId(1),
+        window_id: LogicalWindowId(1),
         first_seen_seq: 0,
     }]);
     let tree = spool_domain::spine_tree(&chain, &spool_domain::SlotProfile::default(), config);
@@ -289,7 +291,7 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
     let view = current_view(&host.spaces);
     let chain_before = view.window_chain().window_ids();
     let profile_before = view.slot_profile().clone();
-    let focus_before = view.focus_owner(host.focus_event());
+    let focus_before = view.focus_owner(host.focus_event().map(legacy_surface_to_logical));
     let frames_before = world.borrow().frames.clone();
     let writes_before = world.borrow().interactive_writes;
     let handle = slot_drag_handle(&host);
@@ -352,7 +354,10 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
     let view = current_view(&host.spaces);
     assert_eq!(view.window_chain().window_ids(), chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
-    assert_eq!(view.focus_owner(host.focus_event()), focus_before);
+    assert_eq!(
+        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        focus_before
+    );
     assert_eq!(world.borrow().frames, frames_before);
     assert_eq!(world.borrow().interactive_writes, writes_before);
     assert!(host.scheduler.take_for_tick().is_none());

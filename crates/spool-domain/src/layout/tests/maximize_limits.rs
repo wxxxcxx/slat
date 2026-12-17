@@ -6,7 +6,7 @@ use crate::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, apply_maximize_layout,
     constrained_maximize_target_rect, maximize_target_rect,
 };
-use crate::{Rect, WindowId, WindowLimits};
+use crate::{LogicalWindowId, Rect, WindowLimits};
 use std::collections::BTreeMap;
 
 #[test]
@@ -48,7 +48,7 @@ fn constrained_maximize_target_rect_centres_the_largest_admissible_size() {
 
 #[test]
 fn maximize_layout_centres_a_target_whose_limits_cannot_fill_the_visible_frame() {
-    let id = WindowId(5_400_701);
+    let id = LogicalWindowId(5_400_701);
     let screen = Rect::new(0.0, 0.0, 1920.0, 1080.0);
     let limits = WindowLimits::from_sizes(None, Some(crate::Size::new(800.0, 600.0)));
     let mut fixture = fixture_for(&[id], limits);
@@ -101,7 +101,7 @@ fn maximize_layout_centres_a_target_whose_limits_cannot_fill_the_visible_frame()
 
 #[test]
 fn maximize_layout_keeps_the_full_bleed_target_when_the_limits_are_unreadable() {
-    let id = WindowId(5_400_702);
+    let id = LogicalWindowId(5_400_702);
     let screen = Rect::new(0.0, 0.0, 1920.0, 1080.0);
     let mut fixture = fixture(
         id,

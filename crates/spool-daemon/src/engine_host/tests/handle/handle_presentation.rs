@@ -1,6 +1,8 @@
 //! What a Split Handle gesture shows and writes, including the release dual path.
 
 use super::super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
@@ -35,7 +37,8 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     let regular_writes_before = world.borrow().writes;
     let chain_before = current_view(&host.spaces).window_chain().window_ids();
     let profile_before = current_view(&host.spaces).slot_profile().clone();
-    let focus_before = current_view(&host.spaces).focus_owner(host.focus_event());
+    let focus_before =
+        current_view(&host.spaces).focus_owner(host.focus_event().map(legacy_surface_to_logical));
     let handle = slot_drag_handle(&host);
     let content_point = Point::new(
         handle.slot_rect.origin.x + handle.slot_rect.size.width / 2.0,
@@ -87,7 +90,10 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     let view = current_view(&host.spaces);
     assert_eq!(view.window_chain().window_ids(), chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
-    assert_eq!(view.focus_owner(host.focus_event()), focus_before);
+    assert_eq!(
+        view.focus_owner(host.focus_event().map(legacy_surface_to_logical)),
+        focus_before
+    );
     assert!(host.scheduler.take_for_tick().is_none());
     let events = interaction.events.borrow();
     assert!(!events.iter().any(|event| event == "cursor:ClosedHand"));
@@ -151,7 +157,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     }
     assert_eq!(
         host.presentation.animated_windows(),
-        BTreeSet::from([WindowId(1), WindowId(2), WindowId(3)]),
+        BTreeSet::from([LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]),
         "precondition: every seeded flight runs"
     );
 
@@ -166,14 +172,14 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
         })
         .expect("the three-window tree has an inner Split handle")
         .clone();
-    let cascade: BTreeSet<WindowId> = tree
+    let cascade: BTreeSet<LogicalWindowId> = tree
         .find_node(handle.split_id)
         .unwrap()
         .all_leaves()
         .into_iter()
         .map(|(_, window_id)| window_id)
         .collect();
-    let outside: BTreeSet<WindowId> = host
+    let outside: BTreeSet<LogicalWindowId> = host
         .presentation
         .animated_windows()
         .difference(&cascade)
@@ -181,12 +187,12 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
         .collect();
     assert_eq!(
         cascade,
-        BTreeSet::from([WindowId(2), WindowId(3)]),
+        BTreeSet::from([LogicalWindowId(2), LogicalWindowId(3)]),
         "precondition: the inner Split's cascade is the two lower windows"
     );
     assert_eq!(
         outside,
-        BTreeSet::from([WindowId(1)]),
+        BTreeSet::from([LogicalWindowId(1)]),
         "precondition: the flown outside window is window 1"
     );
 
@@ -201,7 +207,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     });
     assert_eq!(
         host.presentation.animated_windows(),
-        BTreeSet::from([WindowId(1), WindowId(2), WindowId(3)]),
+        BTreeSet::from([LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]),
         "ADR-0044 §6: the gesture takes nothing over — every flight keeps running"
     );
 
@@ -462,10 +468,9 @@ fn a_split_handle_release_lands_the_dual_path_once() {
     settle_frame_animations(&mut world.host);
     let landed = world.writer.writes().borrow().clone();
     for window_id in new_targets.keys().copied() {
-        let last = landed
-            .iter()
-            .rev()
-            .find(|write| write.window_id == window_id && write.kind.is_place());
+        let last = landed.iter().rev().find(|write| {
+            write.window_id == legacy_logical_to_surface(window_id) && write.kind.is_place()
+        });
         if let Some(last) = last {
             assert_eq!(
                 last.frame,
@@ -491,7 +496,7 @@ fn a_release_tween_is_exempt_from_the_following_settled_pass() {
     world.arm_and_drag(-40.0);
     world.mouse_up(-40.0);
     let writes_after_release = world.writer.writes().borrow().len();
-    let target = current_layout_targets(&world.host)[&WindowId(1)];
+    let target = current_layout_targets(&world.host)[&LogicalWindowId(1)];
     // The application is mid-tween: the compositor shows neither endpoint.
     let mid_tween = Rect::new(
         target.origin.x - 20.0,
@@ -590,10 +595,9 @@ fn a_release_landing_a_commanded_swap_direct_writes_both_leaves() {
     settle_frame_animations(&mut world.host);
     let landed = world.writer.writes().borrow().clone();
     for window_id in new_targets.keys().copied() {
-        let last = landed
-            .iter()
-            .rev()
-            .find(|write| write.window_id == window_id && write.kind.is_place());
+        let last = landed.iter().rev().find(|write| {
+            write.window_id == legacy_logical_to_surface(window_id) && write.kind.is_place()
+        });
         if let Some(last) = last {
             assert_eq!(last.frame, Some(new_targets[&window_id]));
         }

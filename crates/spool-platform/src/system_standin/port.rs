@@ -1,14 +1,16 @@
 use super::helpers::{child_visibility, configure_effect_layer, resized_child_frames};
 use super::presenter::SystemStandInPresenter;
 use super::types::StandInWindow;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
-    ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation,
-    StandInLanding, StandInPresenter, WindowId,
+    LogicalWindowId, ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent,
+    StandInControlsPresentation, StandInLanding, StandInPresenter,
 };
 
 impl StandInPresenter for SystemStandInPresenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
+        let stand_in = legacy_logical_to_surface(stand_in);
         let presentation = self.presentation;
         let app_kit_rect = match self.app_kit_rect(rect) {
             Ok(rect) => rect,
@@ -77,6 +79,7 @@ impl StandInPresenter for SystemStandInPresenter {
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
+        let stand_in = legacy_logical_to_surface(stand_in);
         // A timeline of a dismissed stand-in can never land: drop its
         // bookkeeping with the window.
         self.frame_timeline_targets.end(stand_in);
@@ -89,6 +92,7 @@ impl StandInPresenter for SystemStandInPresenter {
     /// and ordering it in again does not rebind it (ADR-0024, which ADR-0038
     /// §5 keeps as the resident-proxy rule's only exception).
     fn retire(&mut self, stand_in: StandIn) {
+        let stand_in = legacy_logical_to_surface(stand_in);
         self.frame_timeline_targets.end(stand_in);
         self.windows.remove(&stand_in);
         self.proxies.retire(stand_in);
@@ -108,12 +112,13 @@ impl StandInPresenter for SystemStandInPresenter {
                 self.dismiss(stand_in);
             }
             StandInLanding::KeepShown => {
-                self.keep_shown(stand_in);
+                self.keep_shown(legacy_logical_to_surface(stand_in));
             }
         }
     }
 
     fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, target: Rect) {
+        let stand_in = legacy_logical_to_surface(stand_in);
         // The engine owns the stand-in's frame from here: record the rect its
         // timeline heads for, so a present at that rect applies content only
         // (2026-12-04 Amendment adjudication 4).
@@ -128,6 +133,7 @@ impl StandInPresenter for SystemStandInPresenter {
     /// the window and its children track it by autoresizing, so the frame
     /// write is the whole cost of a tick.
     fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {
+        let stand_in = legacy_logical_to_surface(stand_in);
         let Some(window) = self
             .proxies
             .get(stand_in)
@@ -143,10 +149,12 @@ impl StandInPresenter for SystemStandInPresenter {
     }
 
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
+        let stand_in = legacy_logical_to_surface(stand_in);
         self.frame_timeline_targets.end(stand_in);
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
+        let stand_in = legacy_logical_to_surface(stand_in);
         if let Some(controls) = self
             .windows
             .get_mut(&stand_in)
@@ -157,6 +165,7 @@ impl StandInPresenter for SystemStandInPresenter {
     }
 
     fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
+        let stand_in = legacy_logical_to_surface(stand_in);
         if let Some(layers) = self
             .windows
             .get_mut(&stand_in)
@@ -170,12 +179,14 @@ impl StandInPresenter for SystemStandInPresenter {
 
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
 
-    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<LogicalWindowId> {
+        let stand_in = legacy_logical_to_surface(stand_in);
         self.window_attributes(stand_in)
-            .map(|facts| facts.window_id)
+            .map(|facts| legacy_surface_to_logical(facts.window_id))
     }
 
     fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<Rect> {
+        let stand_in = legacy_logical_to_surface(stand_in);
         self.window_frame(stand_in)
     }
 

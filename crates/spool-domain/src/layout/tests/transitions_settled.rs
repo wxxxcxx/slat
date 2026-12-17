@@ -5,7 +5,7 @@ use crate::layout::{
     calculate_offscreen_rect, preview_settled_layout,
 };
 use crate::{
-    ContainerNode, InstantPresentation, OffscreenCorner, Rect, Size, WindowId, WindowLimits,
+    ContainerNode, InstantPresentation, LogicalWindowId, OffscreenCorner, Rect, Size, WindowLimits,
     frame_is_visible,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -17,7 +17,7 @@ use std::time::Instant;
 /// presentation sink split over the same diff (ADR-0041, ticket 02).
 #[test]
 fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
-    let ids = [WindowId(5_200_070), WindowId(5_200_071)];
+    let ids = [LogicalWindowId(5_200_070), LogicalWindowId(5_200_071)];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     run(&mut fixture, &mut memory);
@@ -91,8 +91,11 @@ fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
     }
     assert_eq!(report.writes, 0, "no real-window target writes this pass");
     assert!(
-        !memory.last_applied.contains_key(&WindowId(5_200_070))
-            || memory.last_applied[&WindowId(5_200_070)].frame() == before[&WindowId(5_200_070)],
+        !memory
+            .last_applied
+            .contains_key(&LogicalWindowId(5_200_070))
+            || memory.last_applied[&LogicalWindowId(5_200_070)].frame()
+                == before[&LogicalWindowId(5_200_070)],
         "the remembered effect stays the pre-swap one until the landing"
     );
 }
@@ -103,7 +106,7 @@ fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
 /// a target the window's known minimum forbids parks under a cover.
 #[test]
 fn transition_landing_covers_and_parks_the_unaccommodated_window() {
-    let ids = [WindowId(5_200_072), WindowId(5_200_073)];
+    let ids = [LogicalWindowId(5_200_072), LogicalWindowId(5_200_073)];
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
@@ -179,7 +182,7 @@ fn transition_landing_covers_and_parks_the_unaccommodated_window() {
 /// off is a real off, not a downgrade to the app-side animation.
 #[test]
 fn a_disabled_directive_writes_every_changed_window_instantly() {
-    let ids = [WindowId(5_200_080), WindowId(5_200_081)];
+    let ids = [LogicalWindowId(5_200_080), LogicalWindowId(5_200_081)];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     run(&mut fixture, &mut memory);
@@ -247,7 +250,7 @@ fn the_instant_presentation_module_carries_no_transition_knowledge() {
 /// no second park, no second begin.
 #[test]
 fn a_held_window_is_left_to_its_running_timeline() {
-    let id = WindowId(5_200_090);
+    let id = LogicalWindowId(5_200_090);
     let from = Rect::new(0.0, 0.0, 100.0, 100.0);
     let target = Rect::new(200.0, 0.0, 100.0, 100.0);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
@@ -277,7 +280,7 @@ fn a_held_window_is_left_to_its_running_timeline() {
 /// progress over half the duration; ticket 03).
 #[test]
 fn a_moved_target_rebegins_from_the_hold_rect_without_reparking() {
-    let id = WindowId(5_200_091);
+    let id = LogicalWindowId(5_200_091);
     let from = Rect::new(0.0, 0.0, 100.0, 100.0);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
@@ -308,7 +311,7 @@ fn a_moved_target_rebegins_from_the_hold_rect_without_reparking() {
 /// through the ordinary park/place semantics.
 #[test]
 fn an_off_screen_target_writes_instantly_under_the_directive() {
-    let id = WindowId(5_200_092);
+    let id = LogicalWindowId(5_200_092);
     let from = Rect::new(0.0, 0.0, 100.0, 100.0);
     let off_screen = Rect::new(5000.0, 0.0, 100.0, 100.0);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
@@ -334,7 +337,7 @@ fn an_off_screen_target_writes_instantly_under_the_directive() {
 /// no timeline starts and the reconcile converges the container.
 #[test]
 fn a_refused_park_reports_and_starts_no_timeline() {
-    let ids = [WindowId(5_200_093), WindowId(5_200_094)];
+    let ids = [LogicalWindowId(5_200_093), LogicalWindowId(5_200_094)];
     let from = Rect::new(0.0, 0.0, 100.0, 100.0);
     // The target violates the window's known minimum, so the decision
     // routes this window to the park path (ADR-0044 §1 accommodation,
@@ -402,7 +405,7 @@ fn a_refused_park_reports_and_starts_no_timeline() {
 /// way (放不下, both leaves re-proxy on a ratio change of the shared split).
 #[test]
 fn a_resident_proxy_container_change_begins_a_flight_instead_of_teleporting() {
-    let ids = [WindowId(5_200_100), WindowId(5_200_101)];
+    let ids = [LogicalWindowId(5_200_100), LogicalWindowId(5_200_101)];
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     // Known minima far above every container: the three-state evaluation
     // answers SnapshotProxy for both leaves from the first pass on.

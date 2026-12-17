@@ -1,8 +1,8 @@
 use super::super::SlotDragState;
 use crate::{
     ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutConfig,
-    LayoutMemory, LayoutPadding, NodeId, Point, Rect, SlotDragContext, SlotDragWindowRect,
-    SlotProfile, SpaceId, SplitOrientation, WindowId,
+    LayoutMemory, LayoutPadding, LogicalWindowId, NodeId, Point, Rect, SlotDragContext,
+    SlotDragWindowRect, SlotProfile, SpaceId, SplitOrientation,
 };
 
 fn tree() -> ContainerTree {
@@ -10,9 +10,9 @@ fn tree() -> ContainerTree {
         NodeId(10),
         SplitOrientation::Horizontal,
         vec![
-            ContainerNode::leaf(NodeId(1), WindowId(1)),
-            ContainerNode::leaf(NodeId(2), WindowId(2)),
-            ContainerNode::leaf(NodeId(3), WindowId(3)),
+            ContainerNode::leaf(NodeId(1), LogicalWindowId(1)),
+            ContainerNode::leaf(NodeId(2), LogicalWindowId(2)),
+            ContainerNode::leaf(NodeId(3), LogicalWindowId(3)),
         ],
         Some(vec![1.0, 1.0, 1.0]),
     );
@@ -31,7 +31,7 @@ fn bounds() -> Rect {
     Rect::new(0.0, 0.0, 900.0, 600.0)
 }
 
-fn placement_of(window_id: WindowId, screen_bounds: Rect) -> crate::SlotDragHandlePlacement {
+fn placement_of(window_id: LogicalWindowId, screen_bounds: Rect) -> crate::SlotDragHandlePlacement {
     let tree = tree();
     SlotDragState::handle_placement(
         SpaceId(7),
@@ -49,12 +49,12 @@ fn placement_of(window_id: WindowId, screen_bounds: Rect) -> crate::SlotDragHand
 /// default top gap holds the whole 10pt bar.
 #[test]
 fn handle_sits_above_the_slot_top_edge_horizontally_centered() {
-    let handle = placement_of(WindowId(1), bounds());
+    let handle = placement_of(LogicalWindowId(1), bounds());
     let (hit_width, hit_height) = InteractionPresentationSpec::default()
         .slot_drag_handle
         .hit_size;
     assert_eq!(handle.source_slot, 0);
-    assert_eq!(handle.source_window, WindowId(1));
+    assert_eq!(handle.source_window, LogicalWindowId(1));
     assert_eq!(handle.slot_rect, Rect::new(12.0, 12.0, 284.0, 576.0));
     assert_eq!(
         handle.handle_rect,
@@ -75,7 +75,7 @@ fn handle_sits_above_the_slot_top_edge_horizontally_centered() {
         SlotDragState::handle_placement(
             SpaceId(7),
             &tree(),
-            FocusOwner::Floating(WindowId(2)),
+            FocusOwner::Floating(LogicalWindowId(2)),
             bounds(),
             InteractionPresentationSpec::default(),
         )
@@ -211,7 +211,7 @@ fn the_shrunk_bar_hangs_from_the_spaces_top_edge() {
 /// it centered, so the handle never spills over a neighbouring Slot.
 #[test]
 fn a_narrow_slot_clamps_the_bar_to_its_own_width() {
-    let handle = placement_of(WindowId(1), Rect::new(0.0, 0.0, 40.0, 600.0));
+    let handle = placement_of(LogicalWindowId(1), Rect::new(0.0, 0.0, 40.0, 600.0));
     assert!(handle.slot_rect.size.width < 36.0, "{:?}", handle.slot_rect);
     assert_eq!(handle.handle_rect.size.width, handle.slot_rect.size.width);
     assert_eq!(handle.handle_rect.origin.x, handle.slot_rect.origin.x);
@@ -234,7 +234,7 @@ fn placement_with_top_gap(gap: f64) -> crate::SlotDragHandlePlacement {
 }
 
 fn placement_with_top_gap_at(gap: f64, screen_y: f64) -> crate::SlotDragHandlePlacement {
-    let root = ContainerNode::leaf(NodeId(1), WindowId(1));
+    let root = ContainerNode::leaf(NodeId(1), LogicalWindowId(1));
     let mut config = LayoutConfig {
         container_padding: gap,
         ..LayoutConfig::default()
@@ -251,7 +251,7 @@ fn placement_with_top_gap_at(gap: f64, screen_y: f64) -> crate::SlotDragHandlePl
     SlotDragState::handle_placement(
         SpaceId(7),
         &tree,
-        FocusOwner::Tiling(WindowId(1)),
+        FocusOwner::Tiling(LogicalWindowId(1)),
         screen_bounds,
         InteractionPresentationSpec::default(),
     )
@@ -263,7 +263,7 @@ fn only_the_handle_starts_and_the_source_slot_is_not_a_target() {
     let tree = tree();
     let memory = LayoutMemory::default();
     let presentation = InteractionPresentationSpec::default();
-    let handle = placement_of(WindowId(2), bounds());
+    let handle = placement_of(LogicalWindowId(2), bounds());
     let handle_center = Point::new(
         handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
@@ -276,7 +276,7 @@ fn only_the_handle_starts_and_the_source_slot_is_not_a_target() {
                 space_id: SpaceId(7),
                 tree: &tree,
                 memory: &memory,
-                focus_owner: FocusOwner::Tiling(WindowId(2)),
+                focus_owner: FocusOwner::Tiling(LogicalWindowId(2)),
                 hovered_source: None,
                 profile: &profile(),
                 screen_bounds: bounds(),
@@ -294,7 +294,7 @@ fn only_the_handle_starts_and_the_source_slot_is_not_a_target() {
             space_id: SpaceId(7),
             tree: &tree,
             memory: &memory,
-            focus_owner: FocusOwner::Tiling(WindowId(2)),
+            focus_owner: FocusOwner::Tiling(LogicalWindowId(2)),
             hovered_source: None,
             profile: &profile(),
             screen_bounds: bounds(),
@@ -308,13 +308,19 @@ fn only_the_handle_starts_and_the_source_slot_is_not_a_target() {
     assert_eq!(state.target_slot(Point::new(450.0, 300.0)), None);
     assert_eq!(state.target_slot(Point::new(450.0, 700.0)), None);
 
-    assert_eq!(state.source_window(), WindowId(2));
+    assert_eq!(state.source_window(), LogicalWindowId(2));
     let mut targets = state.target_windows().collect::<Vec<_>>();
     targets.sort();
-    assert_eq!(targets, vec![WindowId(1), WindowId(3)]);
+    assert_eq!(targets, vec![LogicalWindowId(1), LogicalWindowId(3)]);
 
-    assert_eq!(state.window_at(Point::new(150.0, 300.0)), Some(WindowId(1)));
-    assert_eq!(state.window_at(Point::new(750.0, 300.0)), Some(WindowId(3)));
+    assert_eq!(
+        state.window_at(Point::new(150.0, 300.0)),
+        Some(LogicalWindowId(1))
+    );
+    assert_eq!(
+        state.window_at(Point::new(750.0, 300.0)),
+        Some(LogicalWindowId(3))
+    );
     assert!(
         state.window_at(Point::new(450.0, 300.0)).is_none(),
         "the source Slot and empty space never gain a drop-active state"
@@ -326,7 +332,7 @@ fn frontmost_non_tiled_window_masks_the_target_but_background_occluders_do_not()
     let tree = tree();
     let memory = LayoutMemory::default();
     let presentation = InteractionPresentationSpec::default();
-    let handle = placement_of(WindowId(2), bounds());
+    let handle = placement_of(LogicalWindowId(2), bounds());
     let point = Point::new(
         handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
@@ -334,11 +340,11 @@ fn frontmost_non_tiled_window_masks_the_target_but_background_occluders_do_not()
     let target_rect = Rect::new(600.0, 0.0, 300.0, 600.0);
     let front = [
         SlotDragWindowRect {
-            window_id: WindowId(9),
+            window_id: LogicalWindowId(9),
             rect: target_rect,
         },
         SlotDragWindowRect {
-            window_id: WindowId(3),
+            window_id: LogicalWindowId(3),
             rect: target_rect,
         },
     ];
@@ -348,7 +354,7 @@ fn frontmost_non_tiled_window_masks_the_target_but_background_occluders_do_not()
             space_id: SpaceId(7),
             tree: &tree,
             memory: &memory,
-            focus_owner: FocusOwner::Tiling(WindowId(2)),
+            focus_owner: FocusOwner::Tiling(LogicalWindowId(2)),
             hovered_source: None,
             profile: &profile(),
             screen_bounds: bounds(),
@@ -362,11 +368,11 @@ fn frontmost_non_tiled_window_masks_the_target_but_background_occluders_do_not()
 
     let behind = [
         SlotDragWindowRect {
-            window_id: WindowId(3),
+            window_id: LogicalWindowId(3),
             rect: target_rect,
         },
         SlotDragWindowRect {
-            window_id: WindowId(9),
+            window_id: LogicalWindowId(9),
             rect: target_rect,
         },
     ];
@@ -376,7 +382,7 @@ fn frontmost_non_tiled_window_masks_the_target_but_background_occluders_do_not()
             space_id: SpaceId(7),
             tree: &tree,
             memory: &memory,
-            focus_owner: FocusOwner::Tiling(WindowId(2)),
+            focus_owner: FocusOwner::Tiling(LogicalWindowId(2)),
             hovered_source: None,
             profile: &profile(),
             screen_bounds: bounds(),
@@ -397,7 +403,7 @@ fn snapshot_invalidates_on_space_chain_or_profile_change() {
     let tree = tree();
     let memory = LayoutMemory::default();
     let presentation = InteractionPresentationSpec::default();
-    let handle = placement_of(WindowId(2), bounds());
+    let handle = placement_of(LogicalWindowId(2), bounds());
     let point = Point::new(
         handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
@@ -408,7 +414,7 @@ fn snapshot_invalidates_on_space_chain_or_profile_change() {
             space_id: SpaceId(7),
             tree: &tree,
             memory: &memory,
-            focus_owner: FocusOwner::Tiling(WindowId(2)),
+            focus_owner: FocusOwner::Tiling(LogicalWindowId(2)),
             hovered_source: None,
             profile: &profile(),
             screen_bounds: bounds(),
@@ -430,9 +436,9 @@ fn snapshot_invalidates_on_space_chain_or_profile_change() {
         NodeId(10),
         SplitOrientation::Horizontal,
         vec![
-            ContainerNode::leaf(NodeId(1), WindowId(2)),
-            ContainerNode::leaf(NodeId(2), WindowId(1)),
-            ContainerNode::leaf(NodeId(3), WindowId(3)),
+            ContainerNode::leaf(NodeId(1), LogicalWindowId(2)),
+            ContainerNode::leaf(NodeId(2), LogicalWindowId(1)),
+            ContainerNode::leaf(NodeId(3), LogicalWindowId(3)),
         ],
         Some(vec![1.0, 1.0, 1.0]),
     );

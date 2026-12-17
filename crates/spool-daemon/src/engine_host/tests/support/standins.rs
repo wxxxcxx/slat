@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 impl StandInPresenter for TestStandIns {
     fn present(&mut self, _stand_in: StandIn, _rect: DomainRect, _content: StandInContent) {}
@@ -52,19 +53,28 @@ pub(crate) struct RecordingEngineStandIns {
 /// Stand-in platform window numbers are derived from the engine window so a
 /// test can pin the stand-in's Space in the scripted desktop.
 pub(crate) fn standin_window_number(stand_in: StandIn) -> WindowId {
-    WindowId(stand_in.0 + 1_000)
+    WindowId(u32::try_from(stand_in.0 + 1_000).unwrap_or(u32::MAX))
 }
 
 impl StandInPresenter for RecordingEngineStandIns {
     fn present(&mut self, stand_in: StandIn, rect: DomainRect, content: StandInContent) {
-        self.presentations
+        self.presentations.borrow_mut().push((
+            legacy_logical_to_surface(stand_in),
+            rect,
+            content.clone(),
+        ));
+        self.content
             .borrow_mut()
-            .push((stand_in, rect, content.clone()));
-        self.content.borrow_mut().insert(stand_in, content);
-        self.rects.borrow_mut().insert(stand_in, rect);
+            .insert(legacy_logical_to_surface(stand_in), content);
+        self.rects
+            .borrow_mut()
+            .insert(legacy_logical_to_surface(stand_in), rect);
         let mut presented = self.presented.borrow_mut();
         if presented
-            .insert(stand_in, standin_window_number(stand_in))
+            .insert(
+                legacy_logical_to_surface(stand_in),
+                standin_window_number(stand_in),
+            )
             .is_none()
         {
             self.events
@@ -76,9 +86,18 @@ impl StandInPresenter for RecordingEngineStandIns {
     /// Hides: the resident proxy (and its window number) is kept, exactly like
     /// the platform presenter after Item #170.
     fn dismiss(&mut self, stand_in: StandIn) {
-        self.content.borrow_mut().remove(&stand_in);
-        self.targets.borrow_mut().remove(&stand_in);
-        if self.presented.borrow_mut().remove(&stand_in).is_some() {
+        self.content
+            .borrow_mut()
+            .remove(&legacy_logical_to_surface(stand_in));
+        self.targets
+            .borrow_mut()
+            .remove(&legacy_logical_to_surface(stand_in));
+        if self
+            .presented
+            .borrow_mut()
+            .remove(&legacy_logical_to_surface(stand_in))
+            .is_some()
+        {
             self.events
                 .borrow_mut()
                 .push(format!("dismiss:{}", stand_in.0));
@@ -89,9 +108,18 @@ impl StandInPresenter for RecordingEngineStandIns {
     /// distinct event is what pins the routing: a same-Space dismissal must
     /// never say `retire` (Item #170).
     fn retire(&mut self, stand_in: StandIn) {
-        self.content.borrow_mut().remove(&stand_in);
-        self.targets.borrow_mut().remove(&stand_in);
-        if self.presented.borrow_mut().remove(&stand_in).is_some() {
+        self.content
+            .borrow_mut()
+            .remove(&legacy_logical_to_surface(stand_in));
+        self.targets
+            .borrow_mut()
+            .remove(&legacy_logical_to_surface(stand_in));
+        if self
+            .presented
+            .borrow_mut()
+            .remove(&legacy_logical_to_surface(stand_in))
+            .is_some()
+        {
             self.events
                 .borrow_mut()
                 .push(format!("retire:{}", stand_in.0));
@@ -99,7 +127,11 @@ impl StandInPresenter for RecordingEngineStandIns {
     }
 
     fn reveal_real(&mut self, stand_in: StandIn) {
-        if self.presented.borrow().contains_key(&stand_in) {
+        if self
+            .presented
+            .borrow()
+            .contains_key(&legacy_logical_to_surface(stand_in))
+        {
             self.events
                 .borrow_mut()
                 .push(format!("raise:{}", stand_in.0));
@@ -107,15 +139,22 @@ impl StandInPresenter for RecordingEngineStandIns {
     }
 
     fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
-        self.targets.borrow_mut().insert(stand_in, target);
-        self.registered.borrow_mut().push((stand_in, target));
+        self.targets
+            .borrow_mut()
+            .insert(legacy_logical_to_surface(stand_in), target);
+        self.registered
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), target));
     }
 
     /// The platform window's frame, the same fact the domain reads from the
     /// real presenter. Not a rect-convergence read, so it does not touch
     /// `frame_reads`.
     fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<DomainRect> {
-        self.frames.borrow().get(&stand_in).copied()
+        self.frames
+            .borrow()
+            .get(&legacy_logical_to_surface(stand_in))
+            .copied()
     }
 
     fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, _target: DomainRect) {
@@ -134,13 +173,13 @@ impl StandInPresenter for RecordingEngineStandIns {
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
         self.control_visibility
             .borrow_mut()
-            .push((stand_in, visible));
+            .push((legacy_logical_to_surface(stand_in), visible));
     }
 
     fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
         self.control_presentations
             .borrow_mut()
-            .push((stand_in, controls));
+            .push((legacy_logical_to_surface(stand_in), controls));
     }
 }
 
@@ -152,7 +191,7 @@ impl EngineStandIns for RecordingEngineStandIns {
         *self.dismiss_all_calls.borrow_mut() += 1;
         let ids = self.presented.borrow().keys().copied().collect::<Vec<_>>();
         for window_id in ids {
-            self.dismiss(window_id);
+            self.dismiss(legacy_surface_to_logical(window_id));
         }
     }
     fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {
@@ -164,7 +203,7 @@ impl EngineStandIns for RecordingEngineStandIns {
             .filter(|window_id| !keep.contains(window_id))
             .collect::<Vec<_>>();
         for window_id in remove {
-            self.dismiss(window_id);
+            self.dismiss(legacy_surface_to_logical(window_id));
         }
     }
     fn set_visible_windows(&mut self, visible: &BTreeSet<WindowId>) {

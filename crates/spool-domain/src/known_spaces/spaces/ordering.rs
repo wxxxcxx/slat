@@ -2,13 +2,13 @@ use super::super::types::{ChainEdge, WindowInsertError};
 use super::KnownSpaces;
 use super::focus_and_rules::directional_chain_neighbour;
 use crate::{
-    ContainerId, ContainerSwapOutcome, ContainerSwapRejection, FocusDirection, FocusOwner, NodeId,
-    WindowChain, WindowId, spine_leaf_id,
+    ContainerId, ContainerSwapOutcome, ContainerSwapRejection, FocusDirection, FocusOwner,
+    LogicalWindowId, NodeId, WindowChain, spine_leaf_id,
 };
 use std::collections::BTreeSet;
 
 impl KnownSpaces {
-    pub fn swap_windows(&mut self, first: WindowId, second: WindowId) -> bool {
+    pub fn swap_windows(&mut self, first: LogicalWindowId, second: LogicalWindowId) -> bool {
         let Some(state) = self.current_state_mut() else {
             return false;
         };
@@ -30,7 +30,7 @@ impl KnownSpaces {
     /// unchanged; an unknown window or out-of-range slot is rejected atomically.
     pub fn insert_window(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         slot: usize,
     ) -> Result<usize, WindowInsertError> {
         let Some(state) = self.current_state_mut() else {

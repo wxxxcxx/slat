@@ -1,4 +1,4 @@
-use crate::{Rect, WindowClass, WindowId};
+use crate::{LogicalWindowId, Rect, WindowClass};
 use std::collections::BTreeMap;
 
 /// Result of [`crate::KnownSpaces::ensure_space`].
@@ -77,7 +77,7 @@ impl LayoutRatioAction {
 /// Observable result of reconciling one live window into a Known Space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveWindowReconcileOutcome {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     pub class: Option<WindowClass>,
     pub restored_slot: Option<usize>,
 }
@@ -95,26 +95,26 @@ pub enum MaximizeLayer {
 /// Floating Layer and `user_floating`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaximizeState {
-    pub target: WindowId,
+    pub target: LogicalWindowId,
     pub target_return_frame: Rect,
     pub layer: MaximizeLayer,
     pub target_was_parked: bool,
     pub target_was_proxy: bool,
     pub target_return_state: Option<crate::WindowTileState>,
-    pub parked_return_frames: BTreeMap<WindowId, Rect>,
-    pub parked_return_states: BTreeMap<WindowId, crate::WindowTileState>,
+    pub parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
+    pub parked_return_states: BTreeMap<LogicalWindowId, crate::WindowTileState>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaximizeExit {
-    pub target: WindowId,
+    pub target: LogicalWindowId,
     pub target_return_frame: Rect,
     pub layer: MaximizeLayer,
     pub target_was_parked: bool,
     pub target_was_proxy: bool,
     pub target_return_state: Option<crate::WindowTileState>,
-    pub parked_return_frames: BTreeMap<WindowId, Rect>,
-    pub parked_return_states: BTreeMap<WindowId, crate::WindowTileState>,
+    pub parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
+    pub parked_return_states: BTreeMap<LogicalWindowId, crate::WindowTileState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

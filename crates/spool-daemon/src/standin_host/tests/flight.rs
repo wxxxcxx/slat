@@ -7,6 +7,7 @@
 
 use super::super::EngineStandIns;
 use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
+use crate::identity_bridge::legacy_surface_to_logical;
 use crate::snapshot_worker::SnapshotWorkerEvent;
 use spool_domain::{Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId};
 use std::cell::RefCell;
@@ -27,19 +28,19 @@ fn snapshot_ready_during_a_flight_presents_at_the_flight_target() {
     let before_flight = Rect::new(0.0, 0.0, 400.0, 300.0);
     let flight_target = Rect::new(240.0, 40.0, 400.0, 300.0);
     managed.present(
-        window_id,
+        legacy_surface_to_logical(window_id),
         before_flight,
         StandInContent::Snapshot(Some(screenshot(1))),
     );
     managed.register_snapshot(
-        window_id,
+        legacy_surface_to_logical(window_id),
         SnapshotTarget {
             target_aspect_ratio: 4.0 / 3.0,
             best_capture_size: Size::new(400.0, 300.0),
         },
     );
-    managed.begin_stand_in_frame_timeline(window_id, flight_target);
-    assert!(managed.set_stand_in_frame(window_id, flight_target));
+    managed.begin_stand_in_frame_timeline(legacy_surface_to_logical(window_id), flight_target);
+    assert!(managed.set_stand_in_frame(legacy_surface_to_logical(window_id), flight_target));
     let generation = runtime
         .borrow()
         .registrations

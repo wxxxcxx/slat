@@ -1,6 +1,7 @@
 //! Rescuing windows parked on an unplugged or changed display.
 
 use super::super::*;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn unplugging_the_display_that_holds_a_parked_window_reanchors_it_to_a_remaining_edge() {
@@ -34,7 +35,7 @@ fn unplugging_the_display_that_holds_a_parked_window_reanchors_it_to_a_remaining
         "re-anchoring keeps the parked size"
     );
     assert_eq!(
-        host.spaces.window_space(WindowId(2)),
+        host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(9)),
         "rescuing a parked window never changes its Known Space"
     );
@@ -89,8 +90,8 @@ fn the_parked_rescue_leaves_a_user_window_on_the_vanished_display_where_macos_pu
             .unwrap()
             .frame = Some(user_frame);
     }
-    assert!(!host.spaces.parks_real_window(WindowId(5)));
-    assert_eq!(host.spaces.window_space(WindowId(5)), None);
+    assert!(!host.spaces.parks_real_window(LogicalWindowId(5)));
+    assert_eq!(host.spaces.window_space(LogicalWindowId(5)), None);
 
     world.borrow_mut().displays.remove(1);
     host.on_system_event(SystemEvent::DisplaysChanged);
@@ -106,7 +107,7 @@ fn the_parked_rescue_leaves_a_user_window_on_the_vanished_display_where_macos_pu
         vec![SpaceId(20)],
         "the vanished display's window keeps the Space macOS gave it"
     );
-    assert_eq!(host.spaces.window_space(WindowId(5)), None);
+    assert_eq!(host.spaces.window_space(LogicalWindowId(5)), None);
 }
 
 #[test]
@@ -162,7 +163,7 @@ fn a_refused_parked_rescue_leaves_a_failure_diagnostic_and_keeps_the_old_frame()
         "the diagnostic names the window that stayed offscreen"
     );
     assert!(
-        host.spaces.parks_real_window(WindowId(2)),
+        host.spaces.parks_real_window(LogicalWindowId(2)),
         "the memory entry keeps the old parked frame so a later change retries it"
     );
 }

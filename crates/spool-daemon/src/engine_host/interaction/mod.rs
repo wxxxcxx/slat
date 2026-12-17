@@ -3,6 +3,7 @@ use super::DragGateProducer;
 use super::EngineDesktop;
 use super::EngineHost;
 use super::NativePress;
+use crate::identity_bridge::legacy_surface_to_logical;
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LayoutPassReport,
     PointerCursor, PointerEvent, SlotDragState, SlotDragTarget, SpaceId, WindowLayer,
@@ -232,7 +233,11 @@ where
         if self.standins.stand_in_at(point).is_some() {
             return;
         }
-        if !self.spaces.managed_window_ids().contains(&hit.id) {
+        if !self
+            .spaces
+            .managed_window_ids()
+            .contains(&legacy_surface_to_logical(hit.id))
+        {
             return;
         }
         let Some(space) = self

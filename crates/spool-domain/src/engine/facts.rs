@@ -1,5 +1,7 @@
 use super::types::{EngineCommand, EngineCommandResult, MaximizeOutcome, PauseReason};
-use crate::{FocusOwner, KnownSpaces, LiveWindow, LiveWindowReconcileOutcome, Rect, WindowId};
+use crate::{
+    FocusOwner, KnownSpaces, LiveWindow, LiveWindowReconcileOutcome, LogicalWindowId, Rect,
+};
 
 /// The engine's facts: the global tiling switch, the Stage Manager pause and
 /// the screen bounds commands use when they carry no geometry.
@@ -146,7 +148,7 @@ impl EngineFacts {
     pub fn retile(
         &mut self,
         spaces: &mut KnownSpaces,
-        window_ids: &[WindowId],
+        window_ids: &[LogicalWindowId],
         screen_bounds: Rect,
     ) {
         self.screen_bounds = screen_bounds;
@@ -156,7 +158,7 @@ impl EngineFacts {
     pub fn insert_dwindle(
         &mut self,
         spaces: &mut KnownSpaces,
-        window_ids: &[WindowId],
+        window_ids: &[LogicalWindowId],
         screen_bounds: Rect,
     ) {
         self.screen_bounds = screen_bounds;

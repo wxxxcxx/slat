@@ -1,6 +1,6 @@
 use super::super::{ParallelRestoreService, frame_is_visible};
 use super::support::{OFFSCREEN, VISIBLE, failed_windows, fake, managed_and_parked};
-use crate::{ProcessId, WindowId};
+use crate::{LogicalWindowId, ProcessId};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -73,12 +73,12 @@ fn parallel_restore_runs_one_application_at_a_time_and_overlaps_different_ones()
     };
     assert_eq!(
         windows_by_pid(ProcessId(1)),
-        vec![WindowId(10), WindowId(11)],
+        vec![LogicalWindowId(10), LogicalWindowId(11)],
         "one application's windows keep their order inside the group"
     );
     assert_eq!(
         windows_by_pid(ProcessId(2)),
-        vec![WindowId(20), WindowId(21)]
+        vec![LogicalWindowId(20), LogicalWindowId(21)]
     );
     assert!(
         world
@@ -182,7 +182,7 @@ fn a_slow_application_does_not_hold_up_other_groups_and_loses_only_its_remaining
         .lock()
         .unwrap()
         .slow
-        .insert(WindowId(10), Duration::from_millis(900));
+        .insert(LogicalWindowId(10), Duration::from_millis(900));
     let (managed, parked) = managed_and_parked(&windows);
 
     let started = Instant::now();
@@ -202,15 +202,15 @@ fn a_slow_application_does_not_hold_up_other_groups_and_loses_only_its_remaining
     );
     let world = desktop.0.lock().unwrap();
     assert!(
-        frame_is_visible(world.frames[&WindowId(20)], &[VISIBLE]),
+        frame_is_visible(world.frames[&LogicalWindowId(20)], &[VISIBLE]),
         "the other application finished while the slow one was in flight"
     );
     assert!(
-        frame_is_visible(world.frames[&WindowId(10)], &[VISIBLE]),
+        frame_is_visible(world.frames[&LogicalWindowId(10)], &[VISIBLE]),
         "the slow write that was already in flight still lands"
     );
     assert_eq!(
-        world.frames[&WindowId(11)],
+        world.frames[&LogicalWindowId(11)],
         OFFSCREEN,
         "no new window starts after the deadline"
     );
@@ -218,7 +218,7 @@ fn a_slow_application_does_not_hold_up_other_groups_and_loses_only_its_remaining
         !world
             .writes
             .iter()
-            .any(|write| write.window == WindowId(11)),
+            .any(|write| write.window == LogicalWindowId(11)),
         "the unattempted window has no write"
     );
     drop(world);

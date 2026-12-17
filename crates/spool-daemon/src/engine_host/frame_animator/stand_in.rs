@@ -14,6 +14,7 @@
 //! cover moves.
 
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 use std::time::Instant;
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -37,7 +38,8 @@ where
         // Record the endpoint before the first frame moves: a `present` at
         // this rect is the episode's own bookkeeping and must not re-frame
         // the cover (ADR-0044 §2, 2026-12-04 Amendment adjudication 4).
-        self.standins.begin_stand_in_frame_timeline(window_id, to);
+        self.standins
+            .begin_stand_in_frame_timeline(legacy_surface_to_logical(window_id), to);
         let from = self
             .standins
             .standin_window_frame(window_id)
@@ -45,8 +47,10 @@ where
         if frame_write_axes(from, to).is_none() {
             // Already on the target: nothing to animate, and the landing is
             // due now, exactly like a real window whose write is a no-op.
-            self.standins.end_stand_in_frame_timeline(window_id);
-            self.presentation.notify_animation_completed(window_id);
+            self.standins
+                .end_stand_in_frame_timeline(legacy_surface_to_logical(window_id));
+            self.presentation
+                .notify_animation_completed(legacy_surface_to_logical(window_id));
             return;
         }
         self.frame_animator.stand_ins.insert(
@@ -67,7 +71,8 @@ where
         if self.frame_animator.stand_ins.remove(&window_id).is_none() {
             return;
         }
-        self.standins.end_stand_in_frame_timeline(window_id);
+        self.standins
+            .end_stand_in_frame_timeline(legacy_surface_to_logical(window_id));
         // The cover is on its endpoint. A Maximize cover flight owning this
         // window hands the identity over in this same tick (Item #167): the
         // real window is written onto the frame the cover already occupies
@@ -76,7 +81,8 @@ where
         self.land_maximize_cover_flight(window_id);
         // A finished timeline is a landing request: the flight's own landing
         // (or its retirement, for a cover-only flight) is due.
-        self.presentation.notify_animation_completed(window_id);
+        self.presentation
+            .notify_animation_completed(legacy_surface_to_logical(window_id));
     }
 
     /// Drop a stand-in's timeline (an interruption class that owes one
@@ -86,7 +92,8 @@ where
     /// whose target just became unreachable.
     pub(in crate::engine_host) fn forget_stand_in_frame_animation(&mut self, window_id: WindowId) {
         if self.frame_animator.stand_ins.remove(&window_id).is_some() {
-            self.standins.end_stand_in_frame_timeline(window_id);
+            self.standins
+                .end_stand_in_frame_timeline(legacy_surface_to_logical(window_id));
         }
         // A stopped cover flight no longer owns an endpoint: its landing is
         // the interruption class's business from here on (Item #167).
@@ -110,14 +117,16 @@ where
             fields,
             BTreeMap::new(),
         ));
-        self.standins.end_stand_in_frame_timeline(window_id);
+        self.standins
+            .end_stand_in_frame_timeline(legacy_surface_to_logical(window_id));
         // The cover no longer owns an endpoint, so its deferred landing must
         // not fire from a later timeline (Item #167).
         self.pending_maximize_cover_landings.remove(&window_id);
         // The cover refused or vanished mid-timeline, but the flight's landing
         // still owns the real window: complete it so the landing path runs
         // instead of a flight that waits forever (engineering rule 5).
-        self.presentation.notify_animation_completed(window_id);
+        self.presentation
+            .notify_animation_completed(legacy_surface_to_logical(window_id));
     }
 
     /// Drop every stand-in timeline without landing (the interruption classes
@@ -158,7 +167,7 @@ where
             .filter(|window_id| {
                 !self
                     .spaces
-                    .window_space(*window_id)
+                    .window_space(legacy_surface_to_logical(*window_id))
                     .is_some_and(|space| visible_space_ids.contains(&space))
             })
             .collect();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -149,7 +150,10 @@ where
             if self
                 .spaces
                 .tree_for_space(confirmation.space)
-                .is_none_or(|tree| tree.find_leaf(window_id).is_none())
+                .is_none_or(|tree| {
+                    tree.find_leaf(legacy_surface_to_logical(window_id))
+                        .is_none()
+                })
             {
                 self.appeared_write_confirmations.remove(&window_id);
                 continue;

@@ -3,8 +3,9 @@ use super::reconcile::report_error;
 use super::report::LayoutPassReport;
 use super::{FrameTransition, TransitionKind};
 use crate::{
-    DiagnosticsReporting, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
-    WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    DiagnosticsReporting, LogicalWindowId, Rect, Size, SnapshotTarget, StandInContent,
+    StandInPresenter, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    ids::legacy_logical_to_surface,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,7 +121,7 @@ impl LayoutEffect {
 }
 
 pub(super) fn prepare_effect(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     effect: LayoutEffect,
     standins: &mut dyn StandInPresenter,
 ) {
@@ -142,7 +143,7 @@ pub(super) fn prepare_effect(
 }
 
 pub(super) fn finish_effect(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     effect: LayoutEffect,
     standins: &mut dyn StandInPresenter,
 ) {
@@ -206,7 +207,7 @@ impl<'a> WriteNote<'a> {
 }
 
 pub(super) fn write_effect(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     effect: LayoutEffect,
     intent: WriteNote<'_>,
     writer: &dyn WindowWriting,
@@ -225,7 +226,7 @@ pub(super) fn write_effect(
                     // A whole-frame write, narrowed only by a tween settle
                     // check (ADR-0044 Amendment 6).
                     writer.write(
-                        window_id,
+                        legacy_logical_to_surface(window_id),
                         WriteIntent::place(frame, false).with_axes(intent.axes),
                     )
                 }
@@ -237,7 +238,7 @@ pub(super) fn write_effect(
                     // axes itself. Landing the target here would snap the
                     // window past every interpolated frame.
                     writer.write(
-                        window_id,
+                        legacy_logical_to_surface(window_id),
                         WriteIntent {
                             frame,
                             kind: WriteKind::Place {
@@ -267,7 +268,10 @@ pub(super) fn write_effect(
         }
         LayoutEffect::SnapshotProxy { offscreen_rect, .. }
         | LayoutEffect::ParkedRealWindow { offscreen_rect } => writer
-            .write(window_id, WriteIntent::park(offscreen_rect))
+            .write(
+                legacy_logical_to_surface(window_id),
+                WriteIntent::park(offscreen_rect),
+            )
             .inspect_err(|error| {
                 report_error(
                     diagnostics,
@@ -282,7 +286,7 @@ pub(super) fn write_effect(
 }
 
 pub(super) fn apply_effect(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     intent: WriteNote<'_>,
     effect: LayoutEffect,
     writer: &dyn WindowWriting,
@@ -323,7 +327,7 @@ pub(super) fn unpark_arm(
 /// A refused arm is reported once and the placement never runs, so the cover
 /// stays up exactly as it does after a refused placement.
 pub(super) fn write_effect_from_park(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     intent: WriteNote<'_>,
     effect: LayoutEffect,
     park_at: Rect,
@@ -332,7 +336,10 @@ pub(super) fn write_effect_from_park(
     report: &mut LayoutPassReport,
 ) -> Result<(), WindowWriteError> {
     writer
-        .write(window_id, WriteIntent::park(park_at))
+        .write(
+            legacy_logical_to_surface(window_id),
+            WriteIntent::park(park_at),
+        )
         .inspect_err(|error| {
             report_error(
                 diagnostics,
@@ -348,7 +355,7 @@ pub(super) fn write_effect_from_park(
 
 /// [`apply_effect`] with the unpark arm in front of the placement.
 pub(super) fn apply_effect_from_park(
-    window_id: WindowId,
+    window_id: LogicalWindowId,
     intent: WriteNote<'_>,
     effect: LayoutEffect,
     park_at: Rect,

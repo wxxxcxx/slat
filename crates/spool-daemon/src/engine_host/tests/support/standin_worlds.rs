@@ -2,6 +2,7 @@
 //! readers.
 
 use super::*;
+use spool_domain::LogicalWindowId;
 
 // ---------------------------------------------------------------------------
 // stand-in Space reconciliation (standin-space/01)
@@ -78,7 +79,10 @@ pub(crate) fn proxied_window_world(pinned_space: SpaceId) -> TestWorld {
         spaces: HashMap::from([
             (WindowId(1), vec![SpaceId(7)]),
             (WindowId(2), vec![SpaceId(7)]),
-            (standin_window_number(WindowId(1)), vec![pinned_space]),
+            (
+                standin_window_number(LogicalWindowId(1)),
+                vec![pinned_space],
+            ),
         ]),
         space: SpaceId(7),
         ..TestWorld::default()

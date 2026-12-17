@@ -1,5 +1,7 @@
 use super::*;
+use crate::identity_bridge::surface_set;
 use spool_domain::LayoutMemory;
+use spool_domain::LogicalWindowId;
 
 /// Arm the ADR-0044 §4 bounded compositor-check exemption for every accepted
 /// animation-intent write a pass reported: the application tweens the frame
@@ -86,7 +88,7 @@ where
         &mut self,
         display: &DisplayInfo,
         origin: spool_domain::PassOrigin,
-        write_through: &BTreeSet<WindowId>,
+        write_through: &BTreeSet<LogicalWindowId>,
     ) -> Option<LayoutPassReport> {
         if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled {
             return None;
@@ -111,9 +113,10 @@ where
         let frame_writer = writers::FrameAnimatingWriter::new(&self.writer);
         let interactive = InteractiveWindowWriter(&frame_writer);
         let grace = standins::ControlGraceWriter::new(&interactive, self.control_grace());
+        let parked_surface = surface_set(write_through);
         let writer = ParkedLandingWriter {
             inner: &grace,
-            parked: write_through,
+            parked: &parked_surface,
             visible_frame: display.visible_frame,
             offscreen_corner: self.spaces.config().offscreen_corner,
         };

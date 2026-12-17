@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 
 pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
     pub(in crate::engine_host) slot: Option<usize>,
@@ -93,7 +94,9 @@ where
                 let owner = spool_domain::owner_display(&displays, space);
                 let tree = self.spaces.tree_for_space(space);
                 let floating = self.spaces.floating_layer_for_space(space);
-                let focus_owner = self.spaces.focus_in_space(space, self.focus_event());
+                let focus_owner = self
+                    .spaces
+                    .focus_in_space(space, self.focus_event().map(legacy_surface_to_logical));
                 serde_json::json!({
                     "spaceId": space.0.to_string(),
                     "displayId": owner.map(|display| display.id.0.clone()).unwrap_or_default(),
@@ -285,7 +288,9 @@ where
             ),
             None => (None, None, false),
         };
-        let focus_owner = self.spaces.focus_in_space(space, self.focus_event());
+        let focus_owner = self
+            .spaces
+            .focus_in_space(space, self.focus_event().map(legacy_surface_to_logical));
         let view = self.spaces.view(space);
         let mut windows = Vec::new();
 
@@ -301,32 +306,36 @@ where
                     .root()
                     .and_then(|root| root.find_leaf(entry.window_id))
                     .map(|(node_id, _)| node_id);
-                windows.push(self.dump_window(
-                    space,
-                    entry.window_id,
-                    DumpWindowPlacement {
-                        slot: Some(slot),
-                        layer: spool_ipc::DumpLayer::Tiling,
-                        layout: node_id.and_then(|node_id| {
-                            layouts
-                                .as_ref()
-                                .and_then(|layouts| layouts.get(&node_id).copied())
-                        }),
-                        real_bounds: window_bounds.get(&entry.window_id).copied(),
-                        memory: view.layout_memory(),
-                        focus_owner: &focus_owner,
-                        display_id: display_id.as_deref(),
-                        owner_rule,
-                    },
-                    visible_spaces,
-                    unreadable_membership,
-                ));
+                windows.push(
+                    self.dump_window(
+                        space,
+                        legacy_logical_to_surface(entry.window_id),
+                        DumpWindowPlacement {
+                            slot: Some(slot),
+                            layer: spool_ipc::DumpLayer::Tiling,
+                            layout: node_id.and_then(|node_id| {
+                                layouts
+                                    .as_ref()
+                                    .and_then(|layouts| layouts.get(&node_id).copied())
+                            }),
+                            real_bounds: window_bounds
+                                .get(&legacy_logical_to_surface(entry.window_id))
+                                .copied(),
+                            memory: view.layout_memory(),
+                            focus_owner: &focus_owner,
+                            display_id: display_id.as_deref(),
+                            owner_rule,
+                        },
+                        visible_spaces,
+                        unreadable_membership,
+                    ),
+                );
             }
             for window_id in view.floating_layer().order() {
                 windows.push(
                     self.dump_window(
                         space,
-                        *window_id,
+                        legacy_logical_to_surface(*window_id),
                         DumpWindowPlacement {
                             slot: None,
                             layer: spool_ipc::DumpLayer::Floating,
@@ -342,7 +351,9 @@ where
                                     } => proxy_rect,
                                 },
                             ),
-                            real_bounds: window_bounds.get(window_id).copied(),
+                            real_bounds: window_bounds
+                                .get(&legacy_logical_to_surface(*window_id))
+                                .copied(),
                             memory: view.layout_memory(),
                             focus_owner: &focus_owner,
                             display_id: display_id.as_deref(),

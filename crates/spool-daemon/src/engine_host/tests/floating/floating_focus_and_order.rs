@@ -1,6 +1,8 @@
 //! Floating raise/focus order across Spaces and display-move refusals.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn floating_raise_is_bottom_to_top_and_active_float_is_activated() {
@@ -12,7 +14,7 @@ fn floating_raise_is_bottom_to_top_and_active_float_is_activated() {
         floating_entry: None,
     });
     assert_eq!(world.borrow().activated, vec![id]);
-    assert_eq!(host.floating_order(), vec![id]);
+    assert_eq!(host.floating_order(), vec![legacy_surface_to_logical(id)]);
     assert!(world.borrow().raised.contains(&id));
 }
 
@@ -32,7 +34,10 @@ fn active_floating_settle_rejects_reentrant_focus_toggle_and_geometry() {
     );
     assert_eq!(host.move_floating(FocusDirection::Right), None);
     assert_eq!(host.focused_window_id(), Some(id));
-    assert!(host.floating_order().contains(&id));
+    assert!(
+        host.floating_order()
+            .contains(&legacy_surface_to_logical(id))
+    );
 }
 
 #[test]
@@ -47,8 +52,8 @@ fn moving_a_floating_container_to_another_space_keeps_it_floating() {
         .spaces
         .insert(WindowId(9), vec![SpaceId(7)]);
     host.start();
-    host.spaces.add_floating_window(WindowId(9));
-    host.spaces.focus_floating_window(WindowId(9));
+    host.spaces.add_floating_window(LogicalWindowId(9));
+    host.spaces.focus_floating_window(LogicalWindowId(9));
     system_focused(&world, Some(WindowId(9)));
     host.note_focus_event(Some(WindowId(9)));
 
@@ -59,18 +64,18 @@ fn moving_a_floating_container_to_another_space_keeps_it_floating() {
     assert!(
         !current_view(&host.spaces)
             .floating_layer()
-            .contains(WindowId(9))
+            .contains(LogicalWindowId(9))
     );
     assert!(
         host.spaces
             .floating_layer_for_space(SpaceId(8))
             .unwrap()
-            .contains(WindowId(9))
+            .contains(LogicalWindowId(9))
     );
     assert!(
         host.spaces
             .tree_for_space(SpaceId(8))
-            .is_none_or(|tree| !tree.all_window_ids().contains(&WindowId(9)))
+            .is_none_or(|tree| !tree.all_window_ids().contains(&LogicalWindowId(9)))
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
 }
@@ -86,12 +91,12 @@ fn hidden_space_floating_containers_are_removed_when_their_window_closes() {
         .insert(WindowId(9), vec![SpaceId(8)]);
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.add_floating_window(WindowId(9));
+    host.spaces.add_floating_window(LogicalWindowId(9));
     assert_eq!(
         host.spaces.move_container_to_space(
             SpaceId(7),
             SpaceId(8),
-            spool_domain::ContainerId::floating(WindowId(9)),
+            spool_domain::ContainerId::floating(LogicalWindowId(9)),
             Rect::new(1000.0, 25.0, 1000.0, 800.0),
             false,
             FocusOwner::None,
@@ -110,7 +115,7 @@ fn hidden_space_floating_containers_are_removed_when_their_window_closes() {
             .spaces
             .floating_layer_for_space(SpaceId(8))
             .unwrap()
-            .contains(WindowId(9))
+            .contains(LogicalWindowId(9))
     );
 }
 
@@ -123,12 +128,15 @@ fn returning_to_a_space_restores_its_floating_focus() {
         .spaces
         .insert(WindowId(77), vec![SpaceId(7)]);
     host.start();
-    host.spaces.add_floating_window(WindowId(77));
-    host.spaces.focus_floating_window(WindowId(77));
+    host.spaces.add_floating_window(LogicalWindowId(77));
+    host.spaces.focus_floating_window(LogicalWindowId(77));
     // The system focuses the floating window; the engine keeps only the event.
     system_focused(&world, Some(WindowId(77)));
     host.note_focus_event(Some(WindowId(77)));
-    assert_eq!(host.focus_owner(), FocusOwner::Floating(WindowId(77)));
+    assert_eq!(
+        host.focus_owner(),
+        FocusOwner::Floating(LogicalWindowId(77))
+    );
 
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
@@ -140,7 +148,10 @@ fn returning_to_a_space_restores_its_floating_focus() {
         SpaceSwitchCommandOutcome::Switched
     );
 
-    assert_eq!(host.focus_owner(), FocusOwner::Floating(WindowId(77)));
+    assert_eq!(
+        host.focus_owner(),
+        FocusOwner::Floating(LogicalWindowId(77))
+    );
     assert_eq!(
         &world.borrow().activated[activated_before_return..],
         &[WindowId(77)]
@@ -165,8 +176,8 @@ fn floating_focus_rejects_display_move_without_side_effects() {
     world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.spaces.add_floating_window(WindowId(9));
-    host.spaces.focus_floating_window(WindowId(9));
+    host.spaces.add_floating_window(LogicalWindowId(9));
+    host.spaces.focus_floating_window(LogicalWindowId(9));
     system_focused(&world, Some(WindowId(9)));
     host.note_focus_event(Some(WindowId(9)));
 

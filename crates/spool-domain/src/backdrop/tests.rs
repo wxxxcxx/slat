@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     BackdropColor, BackdropPresentationSpec, BackdropState, ContainerNode, ContainerTree,
-    LayoutConfig, LayoutPadding, NodeId, Rect, SplitOrientation, WindowId,
+    LayoutConfig, LayoutPadding, LogicalWindowId, NodeId, Rect, SplitOrientation,
 };
 
 fn tree() -> ContainerTree {
@@ -12,8 +12,8 @@ fn tree() -> ContainerTree {
         NodeId(3),
         SplitOrientation::Horizontal,
         vec![
-            ContainerNode::leaf(NodeId(1), WindowId(1)),
-            ContainerNode::leaf(NodeId(2), WindowId(2)),
+            ContainerNode::leaf(NodeId(1), LogicalWindowId(1)),
+            ContainerNode::leaf(NodeId(2), LogicalWindowId(2)),
         ],
         None,
     );
@@ -56,9 +56,9 @@ fn drag_presentation() -> BackdropPresentationSpec {
     presentation
 }
 
-fn drag_source(window: u32) -> BackdropCandidates {
+fn drag_source(window: u64) -> BackdropCandidates {
     BackdropCandidates {
-        drag_source: Some(WindowId(window)),
+        drag_source: Some(LogicalWindowId(window)),
         ..BackdropCandidates::default()
     }
 }
@@ -87,11 +87,14 @@ fn a_space_at_rest_paints_nothing_and_a_drag_source_fills_its_container_rect() {
         &drag_source(1),
     );
     assert_eq!(surfaces.len(), 1);
-    assert_eq!(surfaces[0].key, BackdropSurfaceKey::Window(WindowId(1)));
+    assert_eq!(
+        surfaces[0].key,
+        BackdropSurfaceKey::Window(LogicalWindowId(1))
+    );
     assert_eq!(surfaces[0].state, BackdropState::DragSource);
     assert_eq!(surfaces[0].rect, Rect::new(0.0, 0.0, 500.0, 800.0));
     assert_eq!(surfaces[0].corner_radius, 16.0);
-    assert_eq!(surface_window(&surfaces[0]), Some(WindowId(1)));
+    assert_eq!(surface_window(&surfaces[0]), Some(LogicalWindowId(1)));
 }
 
 #[test]
@@ -101,24 +104,24 @@ fn one_window_carries_one_surface_and_the_strongest_state_wins() {
     let cases = [
         (
             BackdropCandidates {
-                drag_source: Some(WindowId(1)),
+                drag_source: Some(LogicalWindowId(1)),
                 ..drag_source(1)
             },
             BackdropState::DragSource,
         ),
         (
             BackdropCandidates {
-                drag_source: Some(WindowId(1)),
-                drag_targets: vec![WindowId(1)],
+                drag_source: Some(LogicalWindowId(1)),
+                drag_targets: vec![LogicalWindowId(1)],
                 ..drag_source(1)
             },
             BackdropState::DragTarget,
         ),
         (
             BackdropCandidates {
-                drag_source: Some(WindowId(1)),
-                drag_targets: vec![WindowId(1)],
-                drag_target_active: Some(WindowId(1)),
+                drag_source: Some(LogicalWindowId(1)),
+                drag_targets: vec![LogicalWindowId(1)],
+                drag_target_active: Some(LogicalWindowId(1)),
                 ..drag_source(1)
             },
             BackdropState::DragTargetActive,
@@ -127,7 +130,10 @@ fn one_window_carries_one_surface_and_the_strongest_state_wins() {
     for (candidates, expected) in cases {
         let surfaces = backdrop_surfaces(&tree, screen(), screen(), &default, &candidates);
         assert_eq!(surfaces.len(), 1, "{expected:?}");
-        assert_eq!(surfaces[0].key, BackdropSurfaceKey::Window(WindowId(1)));
+        assert_eq!(
+            surfaces[0].key,
+            BackdropSurfaceKey::Window(LogicalWindowId(1))
+        );
         assert_eq!(surfaces[0].state, expected);
     }
 }
@@ -139,8 +145,8 @@ fn a_disabled_state_falls_through_to_the_next_applicable_one() {
     presentation.drag_source.background = BackdropColor::None;
     presentation.drag_source.border = BackdropColor::None;
     let candidates = BackdropCandidates {
-        drag_source: Some(WindowId(1)),
-        drag_targets: vec![WindowId(1)],
+        drag_source: Some(LogicalWindowId(1)),
+        drag_targets: vec![LogicalWindowId(1)],
         ..BackdropCandidates::default()
     };
     let surfaces = backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates);
@@ -194,7 +200,7 @@ fn split_resize_outranks_the_maximize_mode() {
     let tree = tree();
     let candidates = BackdropCandidates {
         split_resize: Some(Rect::new(100.0, 100.0, 300.0, 300.0)),
-        maximized: Some(WindowId(1)),
+        maximized: Some(LogicalWindowId(1)),
         ..BackdropCandidates::default()
     };
     let surfaces = backdrop_surfaces(
@@ -213,7 +219,7 @@ fn split_resize_outranks_the_maximize_mode() {
 fn maximizing_returns_only_the_applied_frame_and_nothing_when_disabled() {
     let tree = tree();
     let candidates = BackdropCandidates {
-        maximized: Some(WindowId(1)),
+        maximized: Some(LogicalWindowId(1)),
         ..drag_source(2)
     };
     let surfaces = backdrop_surfaces(
@@ -224,7 +230,10 @@ fn maximizing_returns_only_the_applied_frame_and_nothing_when_disabled() {
         &candidates,
     );
     assert_eq!(surfaces.len(), 1);
-    assert_eq!(surfaces[0].key, BackdropSurfaceKey::Window(WindowId(1)));
+    assert_eq!(
+        surfaces[0].key,
+        BackdropSurfaceKey::Window(LogicalWindowId(1))
+    );
     assert_eq!(surfaces[0].state, BackdropState::Maximized);
     assert_eq!(surfaces[0].rect, Rect::new(0.0, 25.0, 1000.0, 775.0));
     assert_eq!(surfaces[0].corner_radius, 10.0);
@@ -241,7 +250,7 @@ fn the_maximized_border_rect_encloses_the_ring_inset_window_frame() {
     let ring = 6.0;
     let window = crate::maximize_target_rect(visible, ring);
     let candidates = BackdropCandidates {
-        maximized: Some(WindowId(1)),
+        maximized: Some(LogicalWindowId(1)),
         ..BackdropCandidates::default()
     };
     let surfaces = backdrop_surfaces(
@@ -276,8 +285,8 @@ fn the_maximized_border_rect_encloses_the_ring_inset_window_frame() {
 fn targets_outside_the_tiling_tree_never_produce_a_surface() {
     let tree = tree();
     let candidates = BackdropCandidates {
-        drag_targets: vec![WindowId(99)],
-        drag_target_active: Some(WindowId(99)),
+        drag_targets: vec![LogicalWindowId(99)],
+        drag_target_active: Some(LogicalWindowId(99)),
         ..drag_source(98)
     };
     let surfaces = backdrop_surfaces(
@@ -297,7 +306,7 @@ fn targets_outside_the_tiling_tree_never_produce_a_surface() {
 fn routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay() {
     let surfaces = [
         BackdropSurface {
-            key: BackdropSurfaceKey::Window(WindowId(2)),
+            key: BackdropSurfaceKey::Window(LogicalWindowId(2)),
             state: BackdropState::Maximized,
             rect: Rect::new(0.0, 25.0, 1000.0, 775.0),
             corner_radius: 10.0,
@@ -329,7 +338,7 @@ fn a_drag_state_splits_its_band_tint_and_overlay_outline() {
     let mut presentation = BackdropPresentationSpec::default();
     presentation.drag_target.background = BackdropColor::Rgba(1, 2, 3, 255);
     let surfaces = [BackdropSurface {
-        key: BackdropSurfaceKey::Window(WindowId(2)),
+        key: BackdropSurfaceKey::Window(LogicalWindowId(2)),
         state: BackdropState::DragTarget,
         rect: Rect::new(0.0, 0.0, 100.0, 100.0),
         corner_radius: 16.0,
@@ -349,7 +358,7 @@ fn a_drag_state_splits_its_band_tint_and_overlay_outline() {
 #[test]
 fn disabled_states_route_nowhere() {
     let surfaces = [BackdropSurface {
-        key: BackdropSurfaceKey::Window(WindowId(1)),
+        key: BackdropSurfaceKey::Window(LogicalWindowId(1)),
         state: BackdropState::DragSource,
         rect: Rect::new(0.0, 0.0, 100.0, 100.0),
         corner_radius: 16.0,

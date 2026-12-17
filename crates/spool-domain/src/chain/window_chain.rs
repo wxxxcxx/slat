@@ -1,8 +1,8 @@
-use crate::WindowId;
+use crate::LogicalWindowId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowChainEntry {
-    pub window_id: WindowId,
+    pub window_id: LogicalWindowId,
     pub first_seen_seq: u64,
 }
 
@@ -20,7 +20,7 @@ impl WindowChain {
         &self.entries
     }
 
-    pub fn window_ids(&self) -> Vec<WindowId> {
+    pub fn window_ids(&self) -> Vec<LogicalWindowId> {
         self.entries.iter().map(|entry| entry.window_id).collect()
     }
 
@@ -32,13 +32,13 @@ impl WindowChain {
         self.entries.is_empty()
     }
 
-    pub fn position(&self, window_id: WindowId) -> Option<usize> {
+    pub fn position(&self, window_id: LogicalWindowId) -> Option<usize> {
         self.entries
             .iter()
             .position(|entry| entry.window_id == window_id)
     }
 
-    pub fn contains(&self, window_id: WindowId) -> bool {
+    pub fn contains(&self, window_id: LogicalWindowId) -> bool {
         self.position(window_id).is_some()
     }
 
@@ -59,7 +59,7 @@ impl WindowChain {
     pub fn insert_after_focus(
         &mut self,
         entry: WindowChainEntry,
-        focused: Option<WindowId>,
+        focused: Option<LogicalWindowId>,
     ) -> usize {
         if let Some(existing) = self.position(entry.window_id) {
             self.entries.remove(existing);
@@ -81,7 +81,7 @@ impl WindowChain {
         index
     }
 
-    pub fn remove(&mut self, window_id: WindowId) -> Option<usize> {
+    pub fn remove(&mut self, window_id: LogicalWindowId) -> Option<usize> {
         let index = self.position(window_id)?;
         self.entries.remove(index);
         Some(index)

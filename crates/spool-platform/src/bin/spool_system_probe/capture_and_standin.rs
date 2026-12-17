@@ -270,7 +270,7 @@ pub(crate) fn probe_capture_and_standin(
     );
     log_standin_icon_diagnostic(desktop, helper_window_id);
     presenter.present(
-        helper_window_id,
+        as_logical(helper_window_id),
         standin_rect,
         StandInContent::Snapshot(None),
     );
@@ -283,7 +283,7 @@ pub(crate) fn probe_capture_and_standin(
         "before_snapshot",
     )?;
     presenter.present(
-        helper_window_id,
+        as_logical(helper_window_id),
         standin_rect,
         StandInContent::Snapshot(Some(screenshot.clone())),
     );
@@ -291,7 +291,7 @@ pub(crate) fn probe_capture_and_standin(
     assert_standin_badge(&attributes, standin_rect, presentation, "with_snapshot")?;
     let small_rect = Rect::new(standin_rect.origin.x, standin_rect.origin.y, 120.0, 100.0);
     presenter.present(
-        helper_window_id,
+        as_logical(helper_window_id),
         small_rect,
         StandInContent::Snapshot(Some(screenshot.clone())),
     );
@@ -303,7 +303,7 @@ pub(crate) fn probe_capture_and_standin(
         "small_container",
     )?;
     presenter.present(
-        helper_window_id,
+        as_logical(helper_window_id),
         standin_rect,
         StandInContent::Snapshot(Some(screenshot.clone())),
     );
@@ -378,8 +378,8 @@ fn assert_standin_lifecycle(
     attributes: &spool_platform::StandInWindowAttributes,
     screenshot: spool_domain::WindowScreenshot,
 ) -> Result<(), ProbeFailure> {
-    presenter.dismiss(helper_window_id);
-    presenter.dismiss(helper_window_id);
+    presenter.dismiss(as_logical(helper_window_id));
+    presenter.dismiss(as_logical(helper_window_id));
     if presenter.presented_count() != 0 {
         return Err(ProbeFailure::Failed(
             "stand-in dismissal did not order the window out".into(),
@@ -395,7 +395,7 @@ fn assert_standin_lifecycle(
     // while later windows silently fall back to the AppKit default animation
     // behavior, and the reused window proves dismiss did not recreate it.
     presenter.present(
-        helper_window_id,
+        as_logical(helper_window_id),
         standin_rect,
         StandInContent::Snapshot(Some(screenshot)),
     );
@@ -418,8 +418,8 @@ fn assert_standin_lifecycle(
         recreated.animation_behavior,
         recreated.has_shadow
     );
-    presenter.dismiss(helper_window_id);
-    presenter.retire(helper_window_id);
+    presenter.dismiss(as_logical(helper_window_id));
+    presenter.retire(as_logical(helper_window_id));
     if presenter.resident_count() != 0 {
         return Err(ProbeFailure::Failed(
             "retire did not drop the resident proxy".into(),

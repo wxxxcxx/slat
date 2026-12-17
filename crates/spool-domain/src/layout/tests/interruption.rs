@@ -2,7 +2,7 @@
 #[cfg(test)]
 mod interruption_tests {
     use crate::layout::InterruptibleLayoutPresentation;
-    use crate::{InstantPresentation, LayoutPresentation, WindowId};
+    use crate::{InstantPresentation, LayoutPresentation, LogicalWindowId};
 
     /// The stateless strategy has no interrupted animation to hand back and
     /// holds no timeline: the default keeps the closed-switch path structurally
@@ -10,7 +10,7 @@ mod interruption_tests {
     #[test]
     fn the_instant_presentation_has_no_interrupted_animation() {
         let mut instant = InstantPresentation;
-        assert_eq!(instant.interrupt(WindowId(1)), None);
+        assert_eq!(instant.interrupt(LogicalWindowId(1)), None);
         assert!(instant.is_idle());
     }
 }

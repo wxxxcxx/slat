@@ -1,6 +1,8 @@
 //! Windows on invisible Spaces: adoption, parking, hiding and minimization.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// A window on a Space no display shows is left to macOS: no chain, no
 /// geometry, and a diagnostic that says why.
@@ -22,7 +24,7 @@ fn a_window_on_an_invisible_space_is_not_adopted_and_is_diagnosed() {
     host.start();
 
     assert_eq!(
-        host.spaces.window_space(hidden),
+        host.spaces.window_space(legacy_surface_to_logical(hidden)),
         None,
         "a background Space's window is not adopted by the visible Space"
     );
@@ -59,7 +61,7 @@ fn membership_change_after_a_window_vanishes_adopts_the_system_focus() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     host.start();
-    assert_eq!(host.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    assert_eq!(host.focus_owner(), FocusOwner::Tiling(LogicalWindowId(1)));
     let _ = host.scheduler.take_for_tick();
 
     {
@@ -77,7 +79,7 @@ fn membership_change_after_a_window_vanishes_adopts_the_system_focus() {
 
     assert_eq!(
         host.focus_owner(),
-        FocusOwner::Tiling(WindowId(3)),
+        FocusOwner::Tiling(LogicalWindowId(3)),
         "a vanished window's derived replacement must not beat the system focus fact"
     );
 }
@@ -150,7 +152,7 @@ fn an_appeared_window_that_cannot_fit_is_parked_from_its_live_limits() {
     let view = current_view(&host.spaces);
     let tree = view.spine_tree();
     let node = tree
-        .find_leaf(window_id)
+        .find_leaf(legacy_surface_to_logical(window_id))
         .map(|(node_id, _)| node_id)
         .unwrap();
     let container = tree.compute_layout(display)[&node];
@@ -227,7 +229,7 @@ fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
         !current_view(&host.spaces)
             .spine_tree()
             .all_window_ids()
-            .contains(&WindowId(1))
+            .contains(&LogicalWindowId(1))
     );
 
     world.borrow_mut().windows[0].is_hidden = false;
@@ -237,7 +239,7 @@ fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
         current_view(&host.spaces)
             .spine_tree()
             .all_window_ids()
-            .contains(&WindowId(1))
+            .contains(&LogicalWindowId(1))
     );
 
     world.borrow_mut().windows[0].is_minimized = true;
@@ -247,6 +249,6 @@ fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
         !current_view(&host.spaces)
             .spine_tree()
             .all_window_ids()
-            .contains(&WindowId(1))
+            .contains(&LogicalWindowId(1))
     );
 }

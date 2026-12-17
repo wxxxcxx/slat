@@ -16,9 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use spool_domain::{
     AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel, DisplayInfo,
     FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
-    LayoutPresentation, LayoutWindowStatus, NativeAnim, PassFacts, PresentationBegin,
-    PresentationDecision, Reach, Rect, SpaceId, StandInFlight, TransitionInterruption,
-    TransitionKind, WindowId, WindowLimits, WindowWriting, WriteIntent, WriteKind,
+    LayoutPresentation, LayoutWindowStatus, LogicalWindowId, NativeAnim, PassFacts,
+    PresentationBegin, PresentationDecision, Reach, Rect, SpaceId, StandInFlight,
+    TransitionInterruption, TransitionKind, WindowLimits, WindowWriting, WriteIntent, WriteKind,
 };
 
 mod host;
@@ -53,7 +53,7 @@ impl CompositePresentation {
 impl LayoutPresentation for CompositePresentation {
     fn decide(
         &mut self,
-        window_id: WindowId,
+        window_id: LogicalWindowId,
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
@@ -93,7 +93,7 @@ impl LayoutPresentation for CompositePresentation {
         }
     }
 
-    fn animated_windows(&self) -> BTreeSet<WindowId> {
+    fn animated_windows(&self) -> BTreeSet<LogicalWindowId> {
         self.native.animated_windows().collect()
     }
 
@@ -108,7 +108,7 @@ impl LayoutPresentation for CompositePresentation {
         self.native.advance().into_iter().collect()
     }
 
-    fn abandon(&mut self, window_id: WindowId) {
+    fn abandon(&mut self, window_id: LogicalWindowId) {
         self.native.abandon(window_id);
     }
 
@@ -120,18 +120,18 @@ impl LayoutPresentation for CompositePresentation {
         self.native.pending_stand_in_flights()
     }
 
-    fn notify_animation_completed(&mut self, window_id: WindowId) -> CompletionDisposition {
+    fn notify_animation_completed(&mut self, window_id: LogicalWindowId) -> CompletionDisposition {
         self.native.notify_animation_completed(window_id)
     }
 
-    fn notify_landing_outcome(&mut self, window_id: WindowId, landed: bool) {
+    fn notify_landing_outcome(&mut self, window_id: LogicalWindowId, landed: bool) {
         self.native.notify_landing_outcome(window_id, landed);
     }
 }
 
 impl InterruptibleLayoutPresentation for CompositePresentation {
     /// The one animation state machine answers every interruption.
-    fn interrupt(&mut self, window_id: WindowId) -> Option<TransitionInterruption> {
+    fn interrupt(&mut self, window_id: LogicalWindowId) -> Option<TransitionInterruption> {
         self.native.interrupt(window_id)
     }
 }

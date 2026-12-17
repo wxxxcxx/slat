@@ -1,12 +1,12 @@
 use super::support::{apply_interactive_layout, fixture, run};
 use crate::layout::{LayoutMemory, TransitionKind, WindowTileState, evaluate_window_state};
 use crate::{
-    ContainerTree, LayoutConfig, LayoutPadding, Rect, StandInContent, WindowId, WindowLimits,
+    ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, Rect, StandInContent, WindowLimits,
 };
 
 #[test]
 fn restoring_a_real_window_places_it_before_dismissing_the_standin() {
-    let id = WindowId(5_300_103);
+    let id = LogicalWindowId(5_300_103);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -43,7 +43,7 @@ fn restoring_a_real_window_places_it_before_dismissing_the_standin() {
 
 #[test]
 fn a_refused_real_window_write_keeps_the_standin_visible() {
-    let id = WindowId(5_300_104);
+    let id = LogicalWindowId(5_300_104);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -72,7 +72,7 @@ fn a_refused_real_window_write_keeps_the_standin_visible() {
 
 #[test]
 fn proxy_to_real_reports_the_instant_transition() {
-    let id = WindowId(5_300_105);
+    let id = LogicalWindowId(5_300_105);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -107,7 +107,7 @@ fn proxy_to_real_reports_the_instant_transition() {
 
 #[test]
 fn proxy_states_cover_before_parking_and_repeat_only_when_the_effect_changes() {
-    let id = WindowId(5_300_101);
+    let id = LogicalWindowId(5_300_101);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -161,7 +161,7 @@ fn proxy_states_cover_before_parking_and_repeat_only_when_the_effect_changes() {
 
 #[test]
 fn a_small_container_proxy_presents_snapshot_content_and_registers_capture() {
-    let id = WindowId(5_300_102);
+    let id = LogicalWindowId(5_300_102);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -230,7 +230,7 @@ fn best_capture_size_respects_minimums_and_container_ratio() {
 
 #[test]
 fn a_refused_interactive_restore_retries_next_frame_and_dismisses_once_accepted() {
-    let id = WindowId(5_300_204);
+    let id = LogicalWindowId(5_300_204);
     let mut fixture = fixture(
         id,
         WindowLimits {
@@ -286,7 +286,7 @@ fn a_refused_interactive_restore_retries_next_frame_and_dismisses_once_accepted(
 
 #[test]
 fn dirty_reconcile_converges_park_writes_idempotently_without_readback() {
-    let id = WindowId(5_300_205);
+    let id = LogicalWindowId(5_300_205);
     let mut fixture = fixture(
         id,
         WindowLimits {

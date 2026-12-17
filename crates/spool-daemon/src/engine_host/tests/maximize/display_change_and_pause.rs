@@ -1,6 +1,8 @@
 //! Display changes, tiling toggles and Stage Manager pauses during Maximize.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 #[test]
 fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
@@ -27,7 +29,7 @@ fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
     host.on_system_event(SystemEvent::DisplaysChanged);
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "the state survives until its reconcile pass begins"
     );
 
@@ -41,7 +43,7 @@ fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
     );
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "the next evaluation maximizes the Space's tiled focus again"
     );
     let surfaces = last_backdrop_surfaces(&world);
@@ -82,7 +84,7 @@ fn display_change_ends_maximize_in_every_space_not_only_the_current_one() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
 
     {
         let mut world = world.borrow_mut();
@@ -151,7 +153,7 @@ fn display_change_without_a_maximize_does_not_cancel_one_entered_later() {
 
     assert_eq!(
         host.spaces.maximize_target(),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "a display change that predates the Maximize must not end it"
     );
 }
@@ -187,7 +189,7 @@ fn display_change_exit_does_not_touch_a_maximize_entered_after_it() {
         host.spaces
             .maximize_for_space(SpaceId(7))
             .map(|state| state.target),
-        Some(WindowId(1)),
+        Some(legacy_surface_to_logical(WindowId(1))),
         "the re-evaluated Monocle owns the state the trigger exited"
     );
 
@@ -229,7 +231,7 @@ fn toggling_tiling_off_restores_maximize_neighbours_before_dropping_layout_memor
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
     let display = host.target_display().unwrap().visible_frame;
 
     assert_eq!(
@@ -265,7 +267,7 @@ fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
 
     {
         let mut world = world.borrow_mut();
@@ -299,7 +301,7 @@ fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(4)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(4)));
     assert_eq!(
         host.spaces.maximizing_spaces(),
         vec![SpaceId(7), SpaceId(8)]
@@ -326,7 +328,7 @@ fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
     let view = host.spaces.view(SpaceId(7)).unwrap();
     let tree = view.spine_tree();
     let node = tree
-        .find_leaf(WindowId(1))
+        .find_leaf(LogicalWindowId(1))
         .map(|(node_id, _)| node_id)
         .unwrap();
     let expected_target_frame = tree.compute_layout(display)[&node];
@@ -359,7 +361,7 @@ fn stage_manager_pause_after_maximize_restores_parked_neighbours_on_resume() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
     let display = host.target_display().unwrap().visible_frame;
 
     host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
@@ -390,7 +392,7 @@ fn stage_manager_pause_exits_maximize_in_background_spaces_too() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(2)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
 
     {
         let mut world = world.borrow_mut();
@@ -424,7 +426,7 @@ fn stage_manager_pause_exits_maximize_in_background_spaces_too() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(host.spaces.parks_real_window(WindowId(4)));
+    assert!(host.spaces.parks_real_window(LogicalWindowId(4)));
     assert_eq!(
         host.spaces.maximizing_spaces(),
         vec![SpaceId(7), SpaceId(8)]

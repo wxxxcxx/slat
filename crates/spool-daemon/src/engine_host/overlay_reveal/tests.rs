@@ -7,6 +7,7 @@ use super::divider::key_of;
 use super::read::HandleFrameReading;
 use super::reveal::OverlayReveal;
 use super::{Gesture, RevealChange, RevealContext, RevealUpdate};
+use spool_domain::LogicalWindowId;
 use spool_domain::{
     NodeId, Point, ProcessId, ReadError, Rect, SLOT_DRAG_HANDLE_EXIT_DELAY,
     SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePlacement, SpaceId, SplitDividerState,
@@ -23,7 +24,7 @@ fn slot_placement() -> SlotDragHandlePlacement {
     SlotDragHandlePlacement {
         space_id: SPACE,
         source_slot: 0,
-        source_window: WindowId(11),
+        source_window: LogicalWindowId(11),
         slot_rect: Rect::new(400.0, 110.0, 100.0, 120.0),
         handle_rect: Rect::new(432.0, 100.0, 36.0, 10.0),
         visible_rects: Vec::new(),

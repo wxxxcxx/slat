@@ -9,6 +9,7 @@ use super::payload::{
 };
 use super::status::{DaemonStatusSnapshot, status_payload};
 use crate::engine_host::{EngineHost, FileDiagnostics};
+use crate::identity_bridge::legacy_surface_to_logical;
 use serde_json::json;
 use spool_ipc::{EngineLoopStatus, RPCMethod, RPCRequest, RPCResponse};
 use spool_platform::HotkeyStartReport;
@@ -304,9 +305,10 @@ fn dispatch_layout(request: &RPCRequest, engine: &mut ProductionEngine) -> RPCRe
                 deferred,
             );
         }
-        LayoutRequest::InsertWindow { window_id, slot } => {
-            spool_domain::EngineCommand::Insert { window_id, slot }
-        }
+        LayoutRequest::InsertWindow { window_id, slot } => spool_domain::EngineCommand::Insert {
+            window_id: legacy_surface_to_logical(window_id),
+            slot,
+        },
         LayoutRequest::InsertFocused(edge) => spool_domain::EngineCommand::InsertFocused(edge),
         LayoutRequest::ProfileSet { slot, ratio } => {
             spool_domain::EngineCommand::SetSlotProfileRatio { slot, ratio }

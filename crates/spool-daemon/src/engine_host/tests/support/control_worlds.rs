@@ -2,6 +2,7 @@
 //! cluster geometry, and the green control's menu.
 
 use super::*;
+use spool_domain::LogicalWindowId;
 
 // ---------------------------------------------------------------------------
 // Stand-in controls (ticket 01)
@@ -35,7 +36,7 @@ pub(crate) fn host_with_control_standin(
         Box::new(FakeStageManager::default()),
     );
     observer.present(
-        WindowId(1),
+        LogicalWindowId(1),
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         StandInContent::Snapshot(None),
     );
@@ -61,7 +62,7 @@ pub(crate) fn prepare_control_world(world: &Rc<RefCell<TestWorld>>) {
         is_active: true,
     }];
     world.hit_test_order = vec![hit_test_window(
-        standin_window_number(WindowId(1)),
+        standin_window_number(LogicalWindowId(1)),
         WindowLayer::Normal,
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         true,

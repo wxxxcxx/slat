@@ -1,15 +1,18 @@
 use super::super::{ContainerNode, ContainerTree, SplitOrientation};
-use crate::{LayoutConfig, NodeId, WindowId};
+use crate::{LayoutConfig, LogicalWindowId, NodeId};
 
 #[test]
 fn orientation_flip_preserves_slot_ratios_children_and_focus_identity() {
     let mut tree = ContainerTree::new(LayoutConfig::default());
-    let leaf_a = ContainerNode::leaf(NodeId(11), WindowId(1));
-    let leaf_b = ContainerNode::leaf(NodeId(12), WindowId(2));
+    let leaf_a = ContainerNode::leaf(NodeId(11), LogicalWindowId(1));
+    let leaf_b = ContainerNode::leaf(NodeId(12), LogicalWindowId(2));
     let inner = ContainerNode::Split {
         id: NodeId(20),
         orientation: SplitOrientation::Horizontal,
-        children: vec![leaf_b.clone(), ContainerNode::leaf(NodeId(13), WindowId(3))],
+        children: vec![
+            leaf_b.clone(),
+            ContainerNode::leaf(NodeId(13), LogicalWindowId(3)),
+        ],
         ratios: vec![0.7, 0.3],
     };
     let root = ContainerNode::Split {
@@ -37,8 +40,8 @@ fn orientation_flip_preserves_slot_ratios_children_and_focus_identity() {
 #[test]
 fn matching_orientation_is_a_structural_noop() {
     let mut tree = ContainerTree::new(LayoutConfig::default());
-    let leaf_a = ContainerNode::leaf(NodeId(1), WindowId(1));
-    let leaf_b = ContainerNode::leaf(NodeId(2), WindowId(2));
+    let leaf_a = ContainerNode::leaf(NodeId(1), LogicalWindowId(1));
+    let leaf_b = ContainerNode::leaf(NodeId(2), LogicalWindowId(2));
     let root = ContainerNode::Split {
         id: NodeId(3),
         orientation: SplitOrientation::Horizontal,
@@ -55,9 +58,9 @@ fn matching_orientation_is_a_structural_noop() {
 #[test]
 fn focus_on_a_split_resolves_to_that_splits_parent() {
     let mut tree = ContainerTree::new(LayoutConfig::default());
-    let leaf_a = ContainerNode::leaf(NodeId(1), WindowId(1));
-    let leaf_b = ContainerNode::leaf(NodeId(2), WindowId(2));
-    let leaf_c = ContainerNode::leaf(NodeId(3), WindowId(3));
+    let leaf_a = ContainerNode::leaf(NodeId(1), LogicalWindowId(1));
+    let leaf_b = ContainerNode::leaf(NodeId(2), LogicalWindowId(2));
+    let leaf_c = ContainerNode::leaf(NodeId(3), LogicalWindowId(3));
     let middle_vertical = ContainerNode::Split {
         id: NodeId(4),
         orientation: SplitOrientation::Vertical,
@@ -88,7 +91,7 @@ fn focus_on_a_split_resolves_to_that_splits_parent() {
 #[test]
 fn single_leaf_has_no_split_to_flip() {
     let mut tree = ContainerTree::new(LayoutConfig::default());
-    let only = ContainerNode::leaf(NodeId(1), WindowId(1));
+    let only = ContainerNode::leaf(NodeId(1), LogicalWindowId(1));
     tree.set_root(Some(only.clone()));
     tree.set_focused_node(Some(only.id()));
 

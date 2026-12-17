@@ -1,6 +1,8 @@
 //! Leaving Maximize: restoring parked neighbours under readback pressure.
 
 use super::super::*;
+use crate::identity_bridge::legacy_surface_to_logical;
+use spool_domain::LogicalWindowId;
 
 /// Maximize's own writes invalidate the AX snapshot. The exit cannot wait for
 /// the next generation (a full capture outlasts the command), so it resolves
@@ -26,7 +28,7 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
         }
     );
     assert!(
-        host.spaces.parks_real_window(WindowId(2)),
+        host.spaces.parks_real_window(LogicalWindowId(2)),
         "the neighbour is parked"
     );
 
@@ -35,8 +37,8 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
         let tree = current_view(&host.spaces).spine_tree();
         let layouts = tree.compute_layout(visible_frame);
         (
-            layouts[&tree.find_leaf(WindowId(1)).unwrap().0],
-            layouts[&tree.find_leaf(WindowId(2)).unwrap().0],
+            layouts[&tree.find_leaf(LogicalWindowId(1)).unwrap().0],
+            layouts[&tree.find_leaf(LogicalWindowId(2)).unwrap().0],
         )
     };
 
@@ -63,7 +65,7 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
         "the target returns to its slot"
     );
     assert!(
-        !host.spaces.parks_real_window(WindowId(2)),
+        !host.spaces.parks_real_window(LogicalWindowId(2)),
         "no neighbour is left parked"
     );
     assert_eq!(
@@ -126,7 +128,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
     let display = host.target_display().unwrap().visible_frame;
     let slot = {
         let tree = current_view(&host.spaces).spine_tree();
-        tree.compute_layout(display)[&tree.find_leaf(WindowId(1)).unwrap().0]
+        tree.compute_layout(display)[&tree.find_leaf(LogicalWindowId(1)).unwrap().0]
     };
     let writes_before = world
         .borrow()
@@ -174,7 +176,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
         "the cover takes the slot the real window cannot occupy"
     );
     assert!(
-        host.spaces.parks_real_window(WindowId(1)),
+        host.spaces.parks_real_window(LogicalWindowId(1)),
         "the parked presentation is recorded in Layout Memory"
     );
 }
@@ -334,7 +336,7 @@ fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readba
         "the refused maximize write must not be recorded as applied"
     );
     assert!(
-        host.spaces.parks_real_window(WindowId(2)),
+        host.spaces.parks_real_window(LogicalWindowId(2)),
         "the rest of the Space still moves to its maximize parking positions"
     );
     let interactive_after_entry = world.borrow().interactive_writes;
@@ -404,7 +406,8 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
         "the standard window is parked while Maximize is active: {parked:?}"
     );
     assert!(
-        host.spaces.parks_real_window(window_id),
+        host.spaces
+            .parks_real_window(legacy_surface_to_logical(window_id)),
         "the accepted park is recorded in Layout Memory"
     );
 
@@ -428,7 +431,9 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
         "exit pulls the already-parked window back even after its subrole changed: {restored:?}"
     );
     assert!(
-        !host.spaces.parks_real_window(window_id),
+        !host
+            .spaces
+            .parks_real_window(legacy_surface_to_logical(window_id)),
         "exit leaves no residual offscreen park effect"
     );
 }
@@ -483,7 +488,7 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
     let display = host.target_display().unwrap().visible_frame;
     let slot = {
         let tree = current_view(&host.spaces).spine_tree();
-        tree.compute_layout(display)[&tree.find_leaf(WindowId(1)).unwrap().0]
+        tree.compute_layout(display)[&tree.find_leaf(LogicalWindowId(1)).unwrap().0]
     };
     // The cover the entry started is the platform's own window: its frame is
     // the fact that says the user is looking at a cover, not the real one.
@@ -534,7 +539,7 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
         "no landing writes the real window onto a slot it cannot occupy"
     );
     assert!(
-        host.spaces.parks_real_window(WindowId(1)),
+        host.spaces.parks_real_window(LogicalWindowId(1)),
         "the cover stays as the resident proxy"
     );
     assert!(
@@ -586,13 +591,13 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
     let display = host.target_display().unwrap().visible_frame;
     let slot = {
         let tree = current_view(&host.spaces).spine_tree();
-        tree.compute_layout(display)[&tree.find_leaf(WindowId(1)).unwrap().0]
+        tree.compute_layout(display)[&tree.find_leaf(LogicalWindowId(1)).unwrap().0]
     };
     // The target the user is looking at is a cover over the real window: the
     // platform reports its frame and it is the presented stand-in.
     stand_ins.frames.borrow_mut().insert(WindowId(1), display);
     host.standins
-        .present(WindowId(1), display, StandInContent::Snapshot(None));
+        .present(LogicalWindowId(1), display, StandInContent::Snapshot(None));
     events.borrow_mut().clear();
 
     assert_eq!(
@@ -635,6 +640,6 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
         "the identity switch follows the accepted write: {landed:?}"
     );
     assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&slot));
-    assert!(!host.spaces.parks_real_window(WindowId(1)));
+    assert!(!host.spaces.parks_real_window(LogicalWindowId(1)));
     assert!(!host.frame_animator.owns(WindowId(1)));
 }
