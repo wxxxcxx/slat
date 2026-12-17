@@ -717,3 +717,229 @@ fn ticket_03_monocle_enter_handoff_exit_fly_standin_and_unpark() {
         "Monocle flights hide only, never retire covers"
     );
 }
+
+/// Item #196: an animated Monocle host whose stand-in events share one ordered
+/// timeline with the writer's park/unpark events.
+fn animated_monocle_host() -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    RecordingEngineStandIns,
+) {
+    let standins = RecordingEngineStandIns::default();
+    let (host, world, _) = host_with_state_and_config(
+        LayoutConfig {
+            space_padding: spool_domain::LayoutPadding {
+                top: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            layout_transition_animation: true,
+            layout_transition_duration_ms: 300,
+            ..LayoutConfig::default()
+        },
+        Box::new(standins.clone()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    *standins.timeline.borrow_mut() = Some(world.borrow().events.clone());
+    (host, world, standins)
+}
+
+fn event_position(events: &[String], needle: &str) -> usize {
+    events
+        .iter()
+        .position(|event| event == needle)
+        .unwrap_or_else(|| panic!("missing event {needle:?}: {events:?}"))
+}
+
+#[test]
+fn monocle_enter_orders_cover_then_all_parks_then_flight_then_target_unpark() {
+    let (mut host, world, _) = animated_monocle_host();
+    host.start();
+    let display = host.target_display().unwrap().visible_frame;
+    // Give the neighbour a cover before entry so its dismiss must follow its
+    // park write instead of exposing its real window first.
+    host.standins.present(
+        LogicalWindowId(2),
+        Rect::new(400.0, 300.0, 300.0, 200.0),
+        StandInContent::Snapshot(None),
+    );
+    world.borrow_mut().events.borrow_mut().clear();
+
+    press_monocle_on(&mut host, &world, WindowId(1));
+
+    let before_settle = world.borrow().events.borrow().clone();
+    let present = event_position(&before_settle, "standin-present:1");
+    let park_target = event_position(&before_settle, "park:1");
+    let park_sibling = event_position(&before_settle, "park:2");
+    let dismiss_sibling = event_position(&before_settle, "standin-dismiss:2");
+    let frame = event_position(&before_settle, "standin-frame:1");
+    assert!(
+        present < park_target && present < park_sibling,
+        "the target cover presents before every window parks: {before_settle:?}"
+    );
+    assert!(
+        park_sibling < dismiss_sibling,
+        "the sibling parks before its cover is dismissed: {before_settle:?}"
+    );
+    assert!(
+        park_target < frame && park_sibling < frame,
+        "every park completes before the cover animation starts: {before_settle:?}"
+    );
+    assert!(
+        !before_settle.iter().any(|event| event == "unpark:1"),
+        "the target does not unpark before its animation completes: {before_settle:?}"
+    );
+
+    settle_frame_animations(&mut host);
+
+    let events = world.borrow().events.borrow().clone();
+    let unpark = event_position(&events, "unpark:1");
+    let dismiss = event_position(&events, "standin-dismiss:1");
+    assert!(
+        frame < unpark && unpark < dismiss,
+        "the target unpark lands after the flight and before its cover leaves: {events:?}"
+    );
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+}
+
+#[test]
+fn monocle_handoff_orders_new_cover_then_old_park_then_flight_then_unpark() {
+    let (mut host, world, _) = animated_monocle_host();
+    host.start();
+    press_monocle_on(&mut host, &world, WindowId(1));
+    settle_frame_animations(&mut host);
+    world.borrow_mut().events.borrow_mut().clear();
+
+    focus_event(&mut host, &world, WindowId(2));
+
+    let before_settle = world.borrow().events.borrow().clone();
+    let present = event_position(&before_settle, "standin-present:2");
+    let park_old = event_position(&before_settle, "park:1");
+    let frame = event_position(&before_settle, "standin-frame:2");
+    assert!(
+        present < park_old,
+        "the incoming cover presents before the outgoing target parks: {before_settle:?}"
+    );
+    assert!(
+        park_old < frame,
+        "the outgoing park completes before the incoming animation starts: {before_settle:?}"
+    );
+    assert!(
+        !before_settle.iter().any(|event| event == "unpark:2"),
+        "the incoming target does not unpark before its animation completes: {before_settle:?}"
+    );
+
+    settle_frame_animations(&mut host);
+
+    let events = world.borrow().events.borrow().clone();
+    let unpark = event_position(&events, "unpark:2");
+    let dismiss = event_position(&events, "standin-dismiss:2");
+    assert!(
+        frame < unpark && unpark < dismiss,
+        "the incoming target lands through unpark then dismiss: {events:?}"
+    );
+}
+
+#[test]
+fn monocle_exit_restores_siblings_only_after_target_cover_flight_ends() {
+    let (mut host, world, _) = animated_monocle_host();
+    host.start();
+    press_monocle_on(&mut host, &world, WindowId(1));
+    settle_frame_animations(&mut host);
+    let display = host.target_display().unwrap().visible_frame;
+    assert!(
+        is_offscreen(world.borrow().frames[&WindowId(2)], &[display]),
+        "the sibling stays parked while Monocle is active"
+    );
+    world.borrow_mut().events.borrow_mut().clear();
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+
+    let before_settle = world.borrow().events.borrow().clone();
+    let present = event_position(&before_settle, "standin-present:1");
+    let park_target = event_position(&before_settle, "park:1");
+    let frame = event_position(&before_settle, "standin-frame:1");
+    assert!(
+        present < park_target && park_target < frame,
+        "the target cover presents, parks the target, then starts its flight: {before_settle:?}"
+    );
+    assert!(
+        !before_settle.iter().any(|event| event == "unpark:1"),
+        "the target does not unpark before its animation completes: {before_settle:?}"
+    );
+    assert!(
+        !before_settle.iter().any(|event| event == "unpark:2"),
+        "no sibling unparks before the target cover animation completes: {before_settle:?}"
+    );
+    assert!(
+        is_offscreen(world.borrow().frames[&WindowId(2)], &[display]),
+        "the sibling remains offscreen during the target cover flight"
+    );
+
+    settle_frame_animations(&mut host);
+
+    let events = world.borrow().events.borrow().clone();
+    let frame = event_position(&events, "standin-frame:1");
+    let unpark_target = event_position(&events, "unpark:1");
+    let dismiss_target = event_position(&events, "standin-dismiss:1");
+    let unpark_sibling = event_position(&events, "unpark:2");
+    assert!(
+        frame < unpark_target && unpark_target < dismiss_target && dismiss_target < unpark_sibling,
+        "phase 4 unparks the target, hides its cover, then restores the sibling: {events:?}"
+    );
+    assert!(
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "the sibling is back on screen after the landing"
+    );
+}
+
+#[test]
+fn monocle_reentry_discards_an_interrupted_exit_sibling_restore() {
+    let (mut host, world, _) = animated_monocle_host();
+    host.start();
+    press_monocle_on(&mut host, &world, WindowId(1));
+    settle_frame_animations(&mut host);
+    let display = host.target_display().unwrap().visible_frame;
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    // Re-enter before the exit animation lands: the new layout owns the
+    // neighbour as parked, so the stale exit restore must not unpark it over
+    // the new Monocle layout.
+    world.borrow_mut().events.borrow_mut().clear();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    settle_frame_animations(&mut host);
+
+    assert!(
+        is_offscreen(world.borrow().frames[&WindowId(2)], &[display]),
+        "the neighbour stays parked under the re-entered Monocle"
+    );
+    assert!(
+        !world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "unpark:2"),
+        "the interrupted exit's sibling restore was discarded: {:?}",
+        world.borrow().events.borrow()
+    );
+}

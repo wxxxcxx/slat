@@ -45,6 +45,16 @@ pub struct MaximizeLayoutContext<'a> {
     pub parked_return_frames: &'a mut BTreeMap<LogicalWindowId, Rect>,
 }
 
+/// The target cover already presented in Phase 1, waiting for every sibling
+/// park in Phase 2 before its own park write.
+struct PendingTargetPark {
+    face: Rect,
+    park_at: Rect,
+    effect: LayoutEffect,
+    transition: FrameTransition,
+    reason: LayoutWindowReason,
+}
+
 /// Apply a transient Maximize pass. The target alone owns the visible frame
 /// inset by the ring; every other managed window is parked at the configured
 /// offscreen corner without a stand-in. The caller supplies the ids from the
@@ -148,6 +158,8 @@ pub fn apply_maximize_layout(
     let target_had_cover = record_was_proxy || memory.has_standin_proxy(target);
     let animation_enabled = config.window_frame_animation
         && crate::FrameAnimationSpec::from_layout_config(config).is_some();
+    let mut pending_target_park: Option<PendingTargetPark> = None;
+    let mut pending_target_flight: Option<(Rect, Rect)> = None;
 
     for (window_id, effect) in effects {
         let live_frame = if window_id == target {
@@ -197,12 +209,7 @@ pub fn apply_maximize_layout(
                     memory.clear_mismatch(target);
                     memory.record_applied(target, effect);
                     memory.record_live_frame(target, effect.frame());
-                    report.standin_cover_flights.push(StandInCoverFlight {
-                        window_id: target,
-                        from: face,
-                        to: effect.frame(),
-                        lands_real_window: true,
-                    });
+                    pending_target_flight = Some((face, effect.frame()));
                     report.window_results.push(LayoutWindowReport {
                         window_id: target,
                         transition,
@@ -227,50 +234,14 @@ pub fn apply_maximize_layout(
                 );
                 let park_at =
                     calculate_offscreen_rect(face.size, screen_bounds, config.offscreen_corner);
-                report.writes += 1;
-                report.written_windows.push(target);
-                match writer.write(
-                    legacy_logical_to_surface(target),
-                    WriteIntent::park(park_at),
-                ) {
-                    Ok(()) => {
-                        report.accepted_windows.push(target);
-                        memory.clear_mismatch(target);
-                        memory.record_applied(target, effect);
-                        memory.record_live_frame(target, effect.frame());
-                        report.standin_cover_flights.push(StandInCoverFlight {
-                            window_id: target,
-                            from: face,
-                            to: effect.frame(),
-                            lands_real_window: true,
-                        });
-                        report.window_results.push(LayoutWindowReport {
-                            window_id: target,
-                            transition,
-                            status: LayoutWindowStatus::Written(reason),
-                        });
-                        continue;
-                    }
-                    Err(error) => {
-                        report_error(
-                            diagnostics,
-                            "transition park write refused",
-                            target,
-                            error.to_string(),
-                            None,
-                            &mut report,
-                        );
-                        report.window_results.push(LayoutWindowReport {
-                            window_id: target,
-                            transition,
-                            status: LayoutWindowStatus::Rejected {
-                                reason: LayoutWindowReason::WriteRefused,
-                                error: error.to_string(),
-                            },
-                        });
-                        continue;
-                    }
-                }
+                pending_target_park = Some(PendingTargetPark {
+                    face,
+                    park_at,
+                    effect,
+                    transition,
+                    reason,
+                });
+                continue;
             }
         }
 
@@ -388,6 +359,17 @@ pub fn apply_maximize_layout(
                 standins,
                 &mut report,
             ),
+            None if matches!(effect, LayoutEffect::ParkedRealWindow { .. }) => {
+                // Park first, then hide any cover the neighbour still holds:
+                // dismissing before the write would expose its real window.
+                let result =
+                    write_effect(window_id, effect, note, writer, diagnostics, &mut report);
+                if result.is_ok() {
+                    standins.dismiss(window_id);
+                    standins.unregister_snapshot(window_id);
+                }
+                result
+            }
             None => apply_effect(
                 window_id,
                 note,
@@ -422,5 +404,57 @@ pub fn apply_maximize_layout(
         }
     }
 
+    if let Some(pending) = pending_target_park {
+        report.writes += 1;
+        report.written_windows.push(target);
+        match writer.write(
+            legacy_logical_to_surface(target),
+            WriteIntent::park(pending.park_at),
+        ) {
+            Ok(()) => {
+                report.accepted_windows.push(target);
+                memory.clear_mismatch(target);
+                memory.record_applied(target, pending.effect);
+                memory.record_live_frame(target, pending.effect.frame());
+                report.standin_cover_flights.push(StandInCoverFlight {
+                    window_id: target,
+                    from: pending.face,
+                    to: pending.effect.frame(),
+                    lands_real_window: true,
+                });
+                report.window_results.push(LayoutWindowReport {
+                    window_id: target,
+                    transition: pending.transition,
+                    status: LayoutWindowStatus::Written(pending.reason),
+                });
+            }
+            Err(error) => {
+                report_error(
+                    diagnostics,
+                    "transition park write refused",
+                    target,
+                    error.to_string(),
+                    None,
+                    &mut report,
+                );
+                report.window_results.push(LayoutWindowReport {
+                    window_id: target,
+                    transition: pending.transition,
+                    status: LayoutWindowStatus::Rejected {
+                        reason: LayoutWindowReason::WriteRefused,
+                        error: error.to_string(),
+                    },
+                });
+            }
+        }
+    }
+    if let Some((from, to)) = pending_target_flight {
+        report.standin_cover_flights.push(StandInCoverFlight {
+            window_id: target,
+            from,
+            to,
+            lands_real_window: true,
+        });
+    }
     report
 }

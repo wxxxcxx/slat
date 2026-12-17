@@ -47,6 +47,9 @@ impl EngineStandIns for TestStandIns {
 #[derive(Clone, Default)]
 pub(crate) struct RecordingEngineStandIns {
     pub(crate) events: Rc<RefCell<Vec<String>>>,
+    /// Optional unified order timeline shared with a test writer's event log
+    /// (`standin-present`/`standin-dismiss`/`standin-frame` alongside writes).
+    pub(crate) timeline: Rc<RefCell<Option<Rc<RefCell<Vec<String>>>>>>,
     /// Engine window id → the platform window number Spool owns for its stand-in.
     pub(crate) presented: Rc<RefCell<BTreeMap<LogicalWindowId, WindowId>>>,
     pub(crate) presentations: Rc<RefCell<Vec<(LogicalWindowId, DomainRect, StandInContent)>>>,
@@ -86,8 +89,17 @@ pub(crate) fn standin_window_number(stand_in: StandIn) -> WindowId {
     WindowId(u32::try_from(stand_in.0 + 1_000).unwrap_or(u32::MAX))
 }
 
+impl RecordingEngineStandIns {
+    fn record_timeline(&self, event: String) {
+        if let Some(timeline) = self.timeline.borrow().as_ref() {
+            timeline.borrow_mut().push(event);
+        }
+    }
+}
+
 impl StandInPresenter for RecordingEngineStandIns {
     fn present(&mut self, stand_in: StandIn, rect: DomainRect, content: StandInContent) {
+        self.record_timeline(format!("standin-present:{}", stand_in.0));
         self.presentations
             .borrow_mut()
             .push((stand_in, rect, content.clone()));
@@ -107,6 +119,7 @@ impl StandInPresenter for RecordingEngineStandIns {
     /// Hides: the resident proxy (and its window number) is kept, exactly like
     /// the platform presenter after Item #170.
     fn dismiss(&mut self, stand_in: StandIn) {
+        self.record_timeline(format!("standin-dismiss:{}", stand_in.0));
         self.content.borrow_mut().remove(&stand_in);
         self.targets.borrow_mut().remove(&stand_in);
         if self.presented.borrow_mut().remove(&stand_in).is_some() {
@@ -150,6 +163,7 @@ impl StandInPresenter for RecordingEngineStandIns {
     }
 
     fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, _target: DomainRect) {
+        self.record_timeline(format!("standin-frame:{}", stand_in.0));
         self.stand_in_timelines.borrow_mut().insert(stand_in);
     }
 

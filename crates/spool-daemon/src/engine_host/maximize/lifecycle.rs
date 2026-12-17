@@ -48,6 +48,11 @@ where
         space: spool_domain::SpaceId,
         display: &DisplayInfo,
     ) {
+        // A fresh layout pass re-judges this Space's windows, so an exit
+        // neighbour list from an interrupted exit is stale: clearing it keeps
+        // its old endpoint from unparking neighbours over the new layout.
+        self.pending_maximize_exit_siblings
+            .retain(|_, pending| pending.space != space);
         self.settle_pending_maximize_standins();
         let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
         let writer = InteractiveWindowWriter(&registry_writer);
@@ -170,11 +175,17 @@ where
         &mut self,
         window_id: LogicalWindowId,
     ) {
-        if self.pending_maximize_resident_standins.remove(&window_id) {
+        let resident = self.pending_maximize_resident_standins.remove(&window_id);
+        if resident {
             self.standins
                 .set_mode(window_id, spool_domain::StandInMode::Resident);
         }
         let Some(target) = self.pending_maximize_cover_landings.remove(&window_id) else {
+            if resident {
+                // A cover-only exit has no real-window landing, but its
+                // deferred neighbours still wait for this endpoint.
+                self.settle_pending_maximize_exit_siblings(window_id);
+            }
             return;
         };
         let Some(display) = self.target_display() else {
@@ -182,6 +193,7 @@ where
                 "maximize cover flight landing deferred: no readable display",
                 vec![window_id],
             );
+            self.settle_pending_maximize_exit_siblings(window_id);
             return;
         };
         let Some(space) = self.spaces.window_space(window_id) else {
@@ -189,6 +201,7 @@ where
                 "maximize cover flight landing deferred: window left every known Space",
                 vec![window_id],
             );
+            self.settle_pending_maximize_exit_siblings(window_id);
             return;
         };
         let offscreen_corner = self.spaces.config().offscreen_corner;
@@ -225,6 +238,91 @@ where
                 "maximize cover flight landing retained until reconcile converges",
                 vec![window_id],
             );
+        }
+        // Phase 4 completes: the target's endpoint is reached, so the exit's
+        // deferred neighbours may now return without exposing a hole while the
+        // target cover was still flying (Item #196).
+        self.settle_pending_maximize_exit_siblings(window_id);
+    }
+
+    /// Apply the neighbour placements a Maximize exit deferred to `target`'s
+    /// cover endpoint (Item #196). A fitting neighbour restores through the
+    /// ordinary unpark arm; one whose slot cannot hold it stays parked behind
+    /// a Resident stand-in.
+    pub(in crate::engine_host) fn settle_pending_maximize_exit_siblings(
+        &mut self,
+        target: LogicalWindowId,
+    ) {
+        let Some(pending) = self.pending_maximize_exit_siblings.get(&target).cloned() else {
+            return;
+        };
+        let display = match self.desktop.displays() {
+            Ok(displays) => displays
+                .iter()
+                .find(|display| display.current_space == Some(pending.space))
+                .or_else(|| displays.iter().find(|display| display.is_active))
+                .or_else(|| displays.first())
+                .cloned(),
+            Err(_) => None,
+        };
+        let Some(display) = display else {
+            self.report_transition_diagnostic(
+                "maximize exit sibling restore deferred: no readable display",
+                pending
+                    .placements
+                    .iter()
+                    .map(|placement| placement.window_id)
+                    .collect(),
+            );
+            return;
+        };
+        let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);
+        let writer = InteractiveWindowWriter(&registry_writer);
+        let writer = standins::ControlGraceWriter::new(&writer, self.control_grace());
+        let report = self.spaces.apply_maximize_exit_placements(
+            pending.space,
+            target,
+            &pending.placements,
+            display.visible_frame,
+            &writer,
+            &self.desktop_diagnostics,
+            self.standins.as_mut(),
+        );
+        self.pending_maximize_exit_siblings.remove(&target);
+        for placement in &pending.placements {
+            if matches!(
+                placement.state,
+                spool_domain::WindowTileState::SnapshotProxy { .. }
+            ) && report.accepted_windows.contains(&placement.window_id)
+            {
+                self.standins
+                    .set_mode(placement.window_id, spool_domain::StandInMode::Resident);
+            }
+        }
+        let writes = report
+            .window_results
+            .iter()
+            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
+            .filter_map(|result| {
+                self.active_surface(result.window_id)
+                    .map(|surface| (surface, result.transition))
+            })
+            .collect::<Vec<_>>();
+        self.echo_ledger
+            .arm_pass_writes(std::time::Instant::now(), &writes);
+        self.verify_maximize_exit_layout(&report, &display);
+    }
+
+    /// Settle every deferred Maximize exit neighbour list, used before a new
+    /// exit re-judges the windows (Item #196 interruption).
+    pub(in crate::engine_host) fn flush_pending_maximize_exit_siblings(&mut self) {
+        let targets = self
+            .pending_maximize_exit_siblings
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
+        for target in targets {
+            self.settle_pending_maximize_exit_siblings(target);
         }
     }
 

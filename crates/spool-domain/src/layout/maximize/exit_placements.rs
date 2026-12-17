@@ -68,8 +68,33 @@ pub fn apply_maximize_exit_placements(
     memory: &mut LayoutMemory,
 ) -> LayoutPassReport {
     let mut report = LayoutPassReport::default();
+    // An animated target flight hands its visible motion to the cover, so every
+    // neighbour waits until that cover's endpoint instead of reappearing while
+    // the cover is still mid-flight (Item #196).
+    let target_has_cover_flight = placements
+        .iter()
+        .find(|placement| placement.window_id == target)
+        .is_some_and(|placement| {
+            let effect = LayoutEffect::from_state(&placement.state);
+            let last_applied = memory.last_applied.get(&target).copied();
+            let from = last_applied.map(|applied| applied.frame());
+            exit_cover_flight(
+                target,
+                effect,
+                last_applied,
+                from,
+                config,
+                screen_bounds,
+                standins,
+            )
+            .is_some()
+        });
     for placement in placements {
         let window_id = placement.window_id;
+        if window_id != target && target_has_cover_flight {
+            report.deferred_exit_siblings.push(window_id);
+            continue;
+        }
         let effect = LayoutEffect::from_state(&placement.state);
         let last_applied = memory.last_applied.get(&window_id).copied();
         let from = last_applied.map(|applied| applied.frame());

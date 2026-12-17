@@ -110,6 +110,10 @@ where
         // the interruption class's business from here on (Item #167).
         self.pending_maximize_cover_landings.remove(&window_id);
         self.pending_maximize_resident_standins.remove(&window_id);
+        // A Maximize exit whose target flight was interrupted still owes its
+        // deferred neighbours their restore, or they would stay parked with
+        // no timeline left to land them (Item #196).
+        self.settle_pending_maximize_exit_siblings(window_id);
     }
 
     /// The cover refused or lost its window mid-timeline: stop owning it, keep
@@ -137,6 +141,9 @@ where
         // The cover no longer owns an endpoint, so its deferred landing must
         // not fire from a later timeline (Item #167).
         self.pending_maximize_cover_landings.remove(&window_id);
+        // A degraded Maximize exit flight still owes its deferred neighbours
+        // a restore, or they would stay parked with no endpoint left.
+        self.settle_pending_maximize_exit_siblings(window_id);
         // The cover refused or vanished mid-timeline, but the flight's landing
         // still owns the real window: complete it so the landing path runs
         // instead of a flight that waits forever (engineering rule 5).

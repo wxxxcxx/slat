@@ -248,17 +248,21 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         .expect("the parked window reported");
     assert_eq!(parked_result.transition.kind, TransitionKind::Instant);
     let events = fixture.state.borrow().events.clone();
-    let target = events
+    let present = events
         .iter()
-        .position(|event| event == "write:5400001")
-        .expect("maximize target parks behind its cover");
+        .position(|event| event == "standin:present:5400001")
+        .expect("maximize target cover presents first");
     let park = events
         .iter()
         .position(|event| event == "write:5400002")
         .expect("non-target parked instantly");
+    let target = events
+        .iter()
+        .position(|event| event == "write:5400001")
+        .expect("maximize target parks behind its cover");
     assert!(
-        target < park,
-        "target parks behind its cover before parking others: {events:?}"
+        present < park && park < target,
+        "the cover presents before every park and siblings park before the target: {events:?}"
     );
     assert!(
         events
@@ -463,12 +467,11 @@ fn maximize_exit_animates_the_restored_target_and_keeps_parked_neighbours_instan
     assert_eq!(target.transition.kind, TransitionKind::Instant);
     assert_eq!(target.transition.from, Some(maximized));
     assert_eq!(target.transition.to, target_return);
-    let neighbour = report
-        .window_results
-        .iter()
-        .find(|result| result.window_id == ids[1])
-        .expect("restored neighbour reported");
-    assert_eq!(neighbour.transition.kind, TransitionKind::Instant);
+    assert_eq!(
+        report.deferred_exit_siblings,
+        vec![ids[1]],
+        "the animated exit defers the neighbour until the target cover lands"
+    );
     let events = fixture.state.borrow().events.clone();
     assert!(
         events
@@ -481,8 +484,23 @@ fn maximize_exit_animates_the_restored_target_and_keeps_parked_neighbours_instan
         "the restored target's real window parks behind its cover: {events:?}"
     );
     assert!(
-        events.iter().any(|event| event == "write:5400002"),
-        "the restored neighbour writes instantly: {events:?}"
+        !events.iter().any(|event| event == "write:5400002"),
+        "the deferred neighbour stays offscreen until the endpoint: {events:?}"
+    );
+    let neighbour = apply_maximize_exit_placements(
+        ids[0],
+        &[placements[1].clone()],
+        screen,
+        &config,
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+    );
+    assert_eq!(
+        neighbour.window_results[0].transition.kind,
+        TransitionKind::Instant,
+        "the deferred neighbour still restores instantly"
     );
     assert!(
         events
@@ -652,7 +670,22 @@ fn maximize_exit_keeps_a_neighbour_instant_even_when_its_remembered_leg_is_visib
         Some(TransitionKind::Instant)
     );
     assert_eq!(
-        report
+        report.deferred_exit_siblings,
+        vec![ids[1]],
+        "the neighbour waits for the target's cover endpoint"
+    );
+    let deferred = apply_maximize_exit_placements(
+        ids[0],
+        &[placements[1].clone()],
+        screen,
+        &config,
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+    );
+    assert_eq!(
+        deferred
             .window_results
             .iter()
             .find(|result| result.window_id == ids[1])

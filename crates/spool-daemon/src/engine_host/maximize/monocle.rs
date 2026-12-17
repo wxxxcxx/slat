@@ -308,6 +308,11 @@ where
         let Some(handoff) = self.monocle_handoff_facts(space, previous, target, &display) else {
             return;
         };
+        // A handoff re-judges this Space's windows, so a neighbour list left
+        // by an interrupted exit must not fire on the incoming target's
+        // endpoint (Item #196).
+        self.pending_maximize_exit_siblings
+            .retain(|_, pending| pending.space != space);
         self.settle_pending_maximize_standins();
         let pass_now = std::time::Instant::now();
         let registry_writer = registry_ports::RegistryWriter::new(&self.writer, &self.identity);

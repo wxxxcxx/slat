@@ -76,18 +76,18 @@ use spool_domain::{
     DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
     FloatingMoveOutcome, FocusDirection, FocusOwner, FocusRingPresentationSpec, FrameAnimationSpec,
     GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding, KnownSpaces, LayoutConfig,
-    LayoutPassReport, LayoutRatioAction, LayoutWindowStatus, LogicalWindowId, MaximizeLayer,
-    MaximizeOutcome, PauseReason, PointerEventObserving, PointerReading, PointerWriting, ProcessId,
-    Reach, ReconcileGate, ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision,
-    RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId,
-    SpaceSwitchAnimation, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
-    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInWrite, SurfaceId,
-    SystemEventObserving, TransitionKind, Window, WindowClass, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState, WindowWriteError,
-    WindowWriting, WriteAxes, WriteIntent, WriteKind, backdrop_surfaces,
-    current_space_is_fullscreen, resolve_display_target, resolve_space_target,
-    split_handle_placements,
+    LayoutPassReport, LayoutRatioAction, LayoutWindowStatus, LogicalWindowId,
+    MaximizeExitPlacement, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
+    PointerReading, PointerWriting, ProcessId, Reach, ReconcileGate, ReconcileScheduler, Rect,
+    RuleAction, RuleApplication, RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet,
+    SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
+    StageManagerObserving, StandInLanding, StandInWrite, SurfaceId, SystemEventObserving,
+    TransitionKind, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
+    WindowLayer, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, WriteAxes, WriteIntent,
+    WriteKind, backdrop_surfaces, current_space_is_fullscreen, resolve_display_target,
+    resolve_space_target, split_handle_placements,
 };
 use standins::SessionPoll;
 use std::cell::RefCell;
@@ -145,6 +145,15 @@ impl EngineUiPorts {
             interaction,
         }
     }
+}
+
+/// The neighbour placements a Maximize exit deferred to its target's cover
+/// endpoint (Item #196). Restoring them earlier would show parked neighbours
+/// before the target's stand-in finished its exit flight.
+#[derive(Clone)]
+pub(in crate::engine_host) struct PendingMaximizeExitSiblings {
+    pub(in crate::engine_host) space: SpaceId,
+    pub(in crate::engine_host) placements: Vec<MaximizeExitPlacement>,
 }
 
 pub(crate) struct EngineHost<D, W, G>
@@ -288,6 +297,9 @@ where
     /// Maximize cover flights that end as a resident stand-in: their timeline
     /// completion switches to Resident mode instead of landing a real window.
     pending_maximize_resident_standins: BTreeSet<LogicalWindowId>,
+    /// Neighbours an animated Maximize exit deferred until its target's cover
+    /// flight lands (Item #196), keyed by the target that owns the endpoint.
+    pending_maximize_exit_siblings: BTreeMap<LogicalWindowId, PendingMaximizeExitSiblings>,
     maximize_exits: MaximizeExitTriggers,
     /// The Frame Animation timelines (ADR-0046): each in-flight window's
     /// timeline plus the pacing clock. The engine loop advances them; a layout

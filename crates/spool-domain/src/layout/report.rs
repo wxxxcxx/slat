@@ -80,6 +80,10 @@ pub struct LayoutPassReport {
     /// real window behind it (Item #167). The real window is written on the
     /// cover's timeline endpoint, when the cover already occupies `to`.
     pub standin_cover_flights: Vec<StandInCoverFlight>,
+    /// Neighbour placements an animated Maximize exit deferred until the
+    /// target's cover flight lands (Item #196). The caller restores them after
+    /// the target's endpoint so no neighbour reappears before the cover flies.
+    pub deferred_exit_siblings: Vec<LogicalWindowId>,
     /// Windows whose live facts could not be read in this pass. Unlike a
     /// window that was read and found absent, these were never evaluated: the
     /// pass skipped their write. The caller must schedule a retry; the retry

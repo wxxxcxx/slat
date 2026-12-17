@@ -3,7 +3,7 @@
 use super::containment::calculate_offscreen_rect;
 use super::effect::{WriteNote, apply_effect, apply_effect_from_park, unpark_arm};
 use super::maximize::maximize_target_rect;
-use super::reconcile::LayoutMemory;
+use super::reconcile::{LayoutMemory, report_error};
 use super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
     StandInCoverFlight,
@@ -66,48 +66,23 @@ pub fn apply_maximize_handoff(
     let max_animation = config.window_frame_animation
         && FrameAnimationSpec::from_layout_config(config).is_some()
         && crate::frame_is_visible(target_rect, &[screen_bounds]);
-    // Outgoing target has no visible destination: one instant Park.
-    {
-        let effect = LayoutEffect::ParkedRealWindow {
-            offscreen_rect: parked_rect,
-        };
-        let from = memory
-            .last_applied
-            .get(&previous_target)
-            .map(|remembered| remembered.frame());
-        let transition = FrameTransition::instant(from, effect.frame());
-        report.writes += 1;
-        report.written_windows.push(previous_target);
-        let note = WriteNote::whole_frame(None, TransitionKind::Instant);
-        let result = apply_effect(
+    let previous_effect = LayoutEffect::ParkedRealWindow {
+        offscreen_rect: parked_rect,
+    };
+    // The outgoing target has no visible destination: one instant Park. When
+    // the incoming target animates, its cover must be up first (Phase 1), then
+    // the outgoing target parks (Phase 2), then the incoming target parks if it
+    // was not already offscreen (Item #196).
+    if !max_animation {
+        park_outgoing_target(
             previous_target,
-            note,
-            effect,
+            previous_effect,
             writer,
             diagnostics,
             standins,
+            memory,
             &mut report,
         );
-        let accepted = result.is_ok();
-        let status = match result {
-            Ok(()) => {
-                report.accepted_windows.push(previous_target);
-                LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged)
-            }
-            Err(error) => LayoutWindowStatus::Rejected {
-                reason: LayoutWindowReason::WriteRefused,
-                error: error.to_string(),
-            },
-        };
-        report.window_results.push(LayoutWindowReport {
-            window_id: previous_target,
-            transition,
-            status,
-        });
-        if accepted {
-            memory.record_applied(previous_target, effect);
-            memory.record_live_frame(previous_target, effect.frame());
-        }
     }
     // Incoming target flies a stand-in from its return frame to the maximize
     // frame when animation is enabled; the real window is written once at the
@@ -139,6 +114,15 @@ pub fn apply_maximize_handoff(
                 target_aspect_ratio: ratio,
                 best_capture_size: target_rect.size,
             },
+        );
+        park_outgoing_target(
+            previous_target,
+            previous_effect,
+            writer,
+            diagnostics,
+            standins,
+            memory,
+            &mut report,
         );
         let mut park_ok = true;
         if !already_parked {
@@ -232,4 +216,59 @@ pub fn apply_maximize_handoff(
         memory.record_live_frame(target, effect.frame());
     }
     report
+}
+
+/// Park the outgoing handoff target and only then hide the cover it may hold.
+#[allow(clippy::too_many_arguments)]
+fn park_outgoing_target(
+    previous_target: LogicalWindowId,
+    effect: LayoutEffect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    report: &mut LayoutPassReport,
+) {
+    let from = memory
+        .last_applied
+        .get(&previous_target)
+        .map(|remembered| remembered.frame());
+    let transition = FrameTransition::instant(from, effect.frame());
+    report.writes += 1;
+    report.written_windows.push(previous_target);
+    let result = writer.write(
+        legacy_logical_to_surface(previous_target),
+        WriteIntent::park(effect.frame()),
+    );
+    let status = match result {
+        Ok(()) => {
+            // Write first: dismissing the cover before the park would expose
+            // the outgoing real window.
+            standins.dismiss(previous_target);
+            standins.unregister_snapshot(previous_target);
+            report.accepted_windows.push(previous_target);
+            memory.record_applied(previous_target, effect);
+            memory.record_live_frame(previous_target, effect.frame());
+            LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged)
+        }
+        Err(error) => {
+            report_error(
+                diagnostics,
+                "window write refused",
+                previous_target,
+                error.to_string(),
+                None,
+                report,
+            );
+            LayoutWindowStatus::Rejected {
+                reason: LayoutWindowReason::WriteRefused,
+                error: error.to_string(),
+            }
+        }
+    };
+    report.window_results.push(LayoutWindowReport {
+        window_id: previous_target,
+        transition,
+        status,
+    });
 }

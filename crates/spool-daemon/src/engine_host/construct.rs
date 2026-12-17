@@ -117,6 +117,7 @@ where
             pending_maximize_standin_settle: BTreeMap::new(),
             pending_maximize_cover_landings: BTreeMap::new(),
             pending_maximize_resident_standins: BTreeSet::new(),
+            pending_maximize_exit_siblings: BTreeMap::new(),
             maximize_exits: MaximizeExitTriggers::default(),
             frame_animator: frame_animator::FrameAnimator::default(),
             parked_rescue: ParkedRescue::default(),
