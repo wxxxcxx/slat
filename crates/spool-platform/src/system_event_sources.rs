@@ -1,6 +1,7 @@
 //! AppKit/NSWorkspace notifications that represent system-wide fact changes.
 
 use crate::system_focus_source::FocusChangeSource;
+use crate::system_handover_events::{HandoverEventRelay, NoopDiagnostics};
 use block2::RcBlock;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, rc::Retained};
@@ -15,8 +16,8 @@ use objc2_app_kit::{
 use objc2_core_graphics::CGEvent;
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint};
 use spool_domain::{
-    KeyModifiers, PointerEvent, PointerEventObserving, PointerOrigin, ProcessId, SystemEvent,
-    SystemEventObserving,
+    DiagnosticsReporting, KeyModifiers, PointerEvent, PointerEventObserving, PointerOrigin,
+    ProcessId, SystemEvent, SystemEventObserving,
 };
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -38,6 +39,9 @@ pub struct SystemEventSources {
     registrations: Vec<(Retained<NSNotificationCenter>, ObserverToken)>,
     /// The coalesced focus reader both focus sources feed.
     focus: FocusChangeSource,
+    /// Receives SkyLight `1325`/`1326` events and delivers them through the
+    /// thread-safe handover callback.
+    handover: HandoverEventRelay,
 }
 
 impl Default for SystemEventSources {
@@ -50,13 +54,23 @@ impl SystemEventSources {
     /// Must be called on the AppKit main thread: the focus drain it registers
     /// invokes a main-thread-only callback.
     pub fn new() -> Self {
+        Self::new_with_diagnostics(Box::new(NoopDiagnostics))
+    }
+
+    pub fn new_with_diagnostics(diagnostics: Box<dyn DiagnosticsReporting>) -> Self {
         let on_event: EventCallback = Rc::new(RefCell::new(None));
         let focus = FocusChangeSource::new(Rc::clone(&on_event));
         Self {
             on_event,
             registrations: Vec::new(),
             focus,
+            handover: HandoverEventRelay::new(diagnostics),
         }
+    }
+
+    /// Install the thread-safe sink for SkyLight handover events.
+    pub fn set_on_handover_event(&mut self, on_event: Option<Box<dyn FnMut(SystemEvent) + Send>>) {
+        self.handover.set_on_event(on_event);
     }
 
     /// The handle the window observer uses to report Accessibility focus
@@ -269,10 +283,12 @@ impl SystemEventObserving for SystemEventSources {
             unsafe { NSApplicationDidChangeScreenParametersNotification },
             SystemEvent::DisplaysChanged,
         );
+        self.handover.start();
         Ok(())
     }
 
     fn stop(&mut self) {
+        self.handover.stop();
         for (center, token) in self.registrations.drain(..) {
             unsafe { center.removeObserver(token.as_ref()) };
         }

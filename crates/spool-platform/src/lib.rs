@@ -26,6 +26,7 @@ mod system_capture;
 mod system_desktop;
 mod system_event_sources;
 mod system_focus_source;
+mod system_handover_events;
 mod system_interaction;
 mod system_observation;
 mod system_stage_manager;

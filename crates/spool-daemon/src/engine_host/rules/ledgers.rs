@@ -213,6 +213,15 @@ impl RuleLedgers {
             .is_some_and(|attempt| attempt.dispatched)
     }
 
+    /// Drop every per-window entry for one unpublished temporary logical
+    /// window that was folded back into its original window.
+    pub(in crate::engine_host) fn forget_window(&mut self, window_id: LogicalWindowId) {
+        self.decisions.remove(window_id);
+        self.startup_windows.remove(&window_id);
+        self.startup_adoptable.remove(&window_id);
+        self.move_attempts.remove(&window_id);
+    }
+
     /// Drop every per-window entry for windows outside the open set. A
     /// window id can be reused after its window closes; dropping a stale
     /// startup id keeps `ruleSource` honest instead of labelling the new

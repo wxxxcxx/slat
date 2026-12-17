@@ -42,6 +42,20 @@ impl KnownSpaces {
         evicted
     }
 
+    /// Drops a window from every Known Space without recording a departure
+    /// slot, so folding an unpublished temporary logical window back into its
+    /// original never makes the temporary look like a closed tile.
+    pub fn discard_window(&mut self, window_id: LogicalWindowId) -> bool {
+        let mut removed = false;
+        for state in self.spaces.values_mut() {
+            if state.contains_window(window_id) {
+                removed = true;
+            }
+            state.discard_window(window_id);
+        }
+        removed
+    }
+
     pub fn remove_from_space(&mut self, space: SpaceId, window_id: LogicalWindowId) -> bool {
         let Some(state) = self.spaces.get_mut(&space) else {
             return false;

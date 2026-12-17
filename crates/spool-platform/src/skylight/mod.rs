@@ -1,6 +1,7 @@
 mod api;
 mod dispatch;
 mod gesture;
+mod handover_notify;
 mod iohid;
 mod readback;
 mod switch;
@@ -11,4 +12,5 @@ mod tests;
 pub(crate) use api::{
     ManagedDisplaySpaces, active_space, constraints, managed_display_spaces, spaces_for_window,
 };
+pub(crate) use handover_notify::{HandoverNotify, subscribe as subscribe_handover_notifications};
 pub(crate) use switch::switch_space;

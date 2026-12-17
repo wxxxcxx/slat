@@ -66,7 +66,16 @@ where
                 // ticket 2).
                 self.cancel_frame_animations("displays changed");
             }
+            SystemEvent::SpaceSurfaceJoined { space, surface } => {
+                self.observe_space_surface_event(true, space, surface, Instant::now());
+                return;
+            }
+            SystemEvent::SpaceSurfaceLeft { space, surface } => {
+                self.observe_space_surface_event(false, space, surface, Instant::now());
+                return;
+            }
             SystemEvent::SpaceChanged => {
+                self.handover_tracker.note_space_switch(Instant::now());
                 // The Space Toast goes out first: it needs only the display
                 // inventory, never the AX window snapshot, the layout sync or
                 // the settling/dragging gates the work below waits on. That

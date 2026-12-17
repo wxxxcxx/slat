@@ -15,6 +15,7 @@ mod execute;
 mod floating;
 mod focus;
 mod frame_animator;
+mod handover;
 mod identity_access;
 mod interaction;
 mod layout;
@@ -157,6 +158,8 @@ where
     /// The single translator between OS surface identity and logical window
     /// identity. Every conversion in the daemon goes through this registry.
     pub(crate) identity: crate::identity::WindowIdentityRegistry,
+    /// Pairs SkyLight `1325`/`1326` halves into Space handovers.
+    pub(in crate::engine_host) handover_tracker: crate::identity::SpaceHandoverTracker,
     /// The last focus event, the Focus Owner's display, and the per-episode
     /// memos that keep focus diagnostics and retries bounded.
     /// [`focus::guard::FocusGuard`] owns every entry; adding focus-episode

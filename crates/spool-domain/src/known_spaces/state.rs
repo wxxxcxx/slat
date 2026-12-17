@@ -150,6 +150,26 @@ impl KnownSpaceState {
         self.layout_memory.forget(window_id);
     }
 
+    /// Drops a window from all per-Space facts without recording a departure
+    /// slot. Used when an unpublished temporary logical window is folded back
+    /// into its original window: it never owned a slot worth restoring.
+    pub(in crate::known_spaces) fn discard_window(&mut self, window_id: LogicalWindowId) {
+        if self.window_chain.remove(window_id).is_some() {
+            self.slot_profile
+                .truncate_len(self.window_chain.len().saturating_sub(1));
+        }
+        self.floating_layer.remove(window_id);
+        self.user_floating.remove(&window_id);
+        self.layout_memory.forget(window_id);
+        if let Some(maximize) = &mut self.maximize {
+            if maximize.target == window_id {
+                self.maximize = None;
+            } else {
+                maximize.parked_return_frames.remove(&window_id);
+            }
+        }
+    }
+
     /// Drops a window from all per-Space facts. Slot Profile ratios stay put.
     pub(in crate::known_spaces) fn forget_window(&mut self, window_id: LogicalWindowId) {
         let departure_slot = self.window_chain.position(window_id);

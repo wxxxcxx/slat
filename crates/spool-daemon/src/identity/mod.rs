@@ -6,6 +6,11 @@
 //! that converts between the two does so through this registry; no other
 //! module may assume the two IDs are numerically related.
 
+mod handover;
+pub(crate) use handover::{SpaceHandover, SpaceHandoverTracker};
+#[cfg(test)]
+mod handover_tests;
+
 use spool_domain::{LogicalWindowId, ProcessId, SurfaceId};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};

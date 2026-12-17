@@ -1,6 +1,6 @@
 //! Push-style system observation ports and value-only event payloads.
 
-use crate::{DirtyReason, PointerEvent, ProcessId, WindowId};
+use crate::{DirtyReason, PointerEvent, ProcessId, SpaceId, SurfaceId, WindowId};
 use std::time::Duration;
 
 /// How long a focus notification waits before the system focus fact is read.
@@ -122,6 +122,18 @@ pub enum SystemEvent {
     /// window switch produces this event: `AXFocusedWindowChanged` fires
     /// without an application activation.
     FocusChanged(Option<WindowId>),
+    /// A window surface joined a Space (`1325`). Only paired handovers move
+    /// identity; an isolated join means a genuinely new or detached window.
+    SpaceSurfaceJoined {
+        space: SpaceId,
+        surface: SurfaceId,
+    },
+    /// A window surface left a Space (`1326`). Only paired handovers move
+    /// identity; an isolated leave is not a window close.
+    SpaceSurfaceLeft {
+        space: SpaceId,
+        surface: SurfaceId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +160,12 @@ impl SystemEvent {
             Self::SpaceChanged => DirtyReason::SpaceChanged,
             Self::DisplaysChanged => DirtyReason::DisplaysChanged,
             Self::FocusChanged(_) => DirtyReason::FocusChanged,
+            // The engine intercepts these before marking dirty: an unpaired
+            // half must not schedule a reflow. The mapping is only the
+            // trait-total fallback.
+            Self::SpaceSurfaceJoined { .. } | Self::SpaceSurfaceLeft { .. } => {
+                DirtyReason::SpaceChanged
+            }
         }
     }
 }

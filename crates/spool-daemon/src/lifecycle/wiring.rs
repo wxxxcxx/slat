@@ -55,10 +55,17 @@ pub(crate) fn wire_daemon(
     observer.set_on_change(Some(Box::new(move |change| {
         let _ = observer_tx.send(MainThreadInput::WindowFact(change));
     })));
-    let mut events = SystemEventSources::new();
+    let mut events = SystemEventSources::new_with_diagnostics(Box::new(FileDiagnostics::new(
+        run_config.log_path.clone(),
+        spool_domain::DiagnosticCategory::Desktop,
+    )));
     let event_tx = call_tx.clone();
     events.set_on_event(Some(Box::new(move |event| {
         let _ = event_tx.send(MainThreadInput::SystemEvent(event));
+    })));
+    let handover_tx = call_tx.clone();
+    events.set_on_handover_event(Some(Box::new(move |event| {
+        let _ = handover_tx.send(MainThreadInput::SystemEvent(event));
     })));
     // `AXFocusedWindowChanged` arrives on the Accessibility worker's thread;
     // the signal only schedules the debounced main-thread read that becomes

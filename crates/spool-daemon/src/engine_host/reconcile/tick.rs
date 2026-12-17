@@ -11,6 +11,7 @@ where
         let now = std::time::Instant::now();
         self.identity
             .purge_expired_retired(now, Duration::from_secs(5));
+        self.handover_tracker.purge_expired(now);
         self.echo_ledger.retain_expired(now);
         // AppKit completion callbacks land on the main run loop between
         // engine iterations; their mailbox is drained on the same boundary

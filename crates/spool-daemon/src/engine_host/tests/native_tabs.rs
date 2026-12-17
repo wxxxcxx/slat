@@ -324,3 +324,227 @@ fn standin_survives_a_tab_switch_and_rebinds_to_the_new_surface() {
         "no stand-in is rebuilt"
     );
 }
+
+const HANDOVER_SPACE: SpaceId = SpaceId(7);
+
+#[test]
+fn space_handover_rebinds_without_tab_group_hash_in_both_arrival_orders() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let original = host
+        .identity
+        .logical_id_for_surface(WindowId(1))
+        .expect("the original surface is bound");
+    let chain_before = chain_ids(&host);
+    let ratios_before = ratios(&host);
+    let t0 = Instant::now();
+
+    push_window(&world, tab_live(3, None, true));
+    host.observe_space_surface_event(false, HANDOVER_SPACE, WindowId(1), t0);
+    host.observe_space_surface_event(
+        true,
+        HANDOVER_SPACE,
+        WindowId(3),
+        t0 + Duration::from_millis(20),
+    );
+    assert_eq!(host.identity.active_surface(original), Some(WindowId(3)));
+    assert!(host.identity.is_retired_surface(WindowId(1)));
+    assert_eq!(chain_ids(&host), chain_before);
+    assert_eq!(ratios(&host), ratios_before);
+
+    push_window(&world, tab_live(4, None, true));
+    let t1 = t0 + Duration::from_millis(100);
+    host.observe_space_surface_event(true, HANDOVER_SPACE, WindowId(4), t1);
+    host.observe_space_surface_event(
+        false,
+        HANDOVER_SPACE,
+        WindowId(3),
+        t1 + Duration::from_millis(10),
+    );
+    assert_eq!(host.identity.active_surface(original), Some(WindowId(4)));
+    assert_eq!(chain_ids(&host), chain_before);
+    assert_eq!(ratios(&host), ratios_before);
+}
+
+#[test]
+fn ax_early_surface_folds_its_temporary_logical_slot_back_after_40ms() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let original = host
+        .identity
+        .logical_id_for_surface(WindowId(1))
+        .expect("the original surface is bound");
+    let chain_before = chain_ids(&host);
+    let ratios_before = ratios(&host);
+
+    push_window(&world, tab_live(3, None, true));
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(3)));
+    let temporary = host
+        .identity
+        .logical_id_for_surface(WindowId(3))
+        .expect("the early surface owns a temporary logical window");
+    assert_ne!(temporary, original);
+    assert!(chain_ids(&host).contains(&temporary));
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    let t0 = Instant::now();
+    host.observe_space_surface_event(false, HANDOVER_SPACE, WindowId(1), t0);
+    host.observe_space_surface_event(
+        true,
+        HANDOVER_SPACE,
+        WindowId(3),
+        t0 + Duration::from_millis(40),
+    );
+
+    assert_eq!(host.identity.active_surface(original), Some(WindowId(3)));
+    assert!(host.identity.binding(temporary).is_none());
+    assert!(host.identity.active_surface(temporary).is_none());
+    assert_eq!(chain_ids(&host), chain_before);
+    assert_eq!(ratios(&host), ratios_before);
+    let mark = host.scheduler.take_for_tick();
+    assert!(
+        mark.is_none_or(|mark| !mark.contains(DirtyReason::WindowVanished)),
+        "folding the temporary slot must not schedule a WindowGone reflow"
+    );
+    assert!(host.spaces.is_monocle_in_space(HANDOVER_SPACE));
+    assert_eq!(host.spaces.maximize_target(), Some(original));
+    host.request_reconcile();
+    assert_eq!(chain_ids(&host), chain_before);
+    assert_eq!(host.identity.active_surface(original), Some(WindowId(3)));
+}
+
+#[test]
+fn space_switch_suppresses_pairing_of_same_pid_join_and_leave() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let original = host
+        .identity
+        .logical_id_for_surface(WindowId(1))
+        .expect("the original surface is bound");
+    let chain_before = chain_ids(&host);
+    push_window(&world, tab_live(3, None, true));
+    host.on_system_event(SystemEvent::SpaceChanged);
+    let now = Instant::now();
+    host.observe_space_surface_event(false, HANDOVER_SPACE, WindowId(1), now);
+    host.observe_space_surface_event(
+        true,
+        HANDOVER_SPACE,
+        WindowId(3),
+        now + Duration::from_millis(5),
+    );
+    assert_eq!(host.identity.active_surface(original), Some(WindowId(1)));
+    assert_eq!(chain_ids(&host), chain_before);
+}
+
+#[test]
+fn stale_or_ambiguous_halves_abandon_the_handover() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let original = host
+        .identity
+        .logical_id_for_surface(WindowId(1))
+        .expect("the original surface is bound");
+    push_window(&world, tab_live(3, None, true));
+    let t0 = Instant::now();
+    host.observe_space_surface_event(false, HANDOVER_SPACE, WindowId(1), t0);
+    host.observe_space_surface_event(
+        true,
+        HANDOVER_SPACE,
+        WindowId(3),
+        t0 + Duration::from_millis(51),
+    );
+    assert_eq!(host.identity.active_surface(original), Some(WindowId(1)));
+
+    let (mut ambiguous, world, _) = host_with_state();
+    ambiguous.start();
+    let original = ambiguous
+        .identity
+        .logical_id_for_surface(WindowId(1))
+        .expect("the original surface is bound");
+    push_window(&world, tab_live(3, None, true));
+    let t0 = Instant::now();
+    ambiguous.observe_space_surface_event(false, HANDOVER_SPACE, WindowId(1), t0);
+    ambiguous.observe_space_surface_event(
+        false,
+        HANDOVER_SPACE,
+        WindowId(2),
+        t0 + Duration::from_millis(5),
+    );
+    ambiguous.observe_space_surface_event(
+        true,
+        HANDOVER_SPACE,
+        WindowId(3),
+        t0 + Duration::from_millis(10),
+    );
+    assert_eq!(
+        ambiguous.identity.active_surface(original),
+        Some(WindowId(1))
+    );
+    assert!(ambiguous.identity.binding(LogicalWindowId(2)).is_some());
+}
+
+#[test]
+fn isolated_join_keeps_a_detached_window_on_its_own_slot() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let original = host
+        .identity
+        .logical_id_for_surface(WindowId(1))
+        .expect("the original surface is bound");
+    let chain_before = chain_ids(&host);
+    push_window(&world, tab_live(4, None, true));
+    let now = Instant::now();
+    host.observe_space_surface_event(true, HANDOVER_SPACE, WindowId(4), now);
+    host.request_reconcile();
+    let detached = host
+        .identity
+        .logical_id_for_surface(WindowId(4))
+        .expect("a real new window is bound");
+    assert_ne!(detached, original);
+    assert_eq!(host.identity.active_surface(original), Some(WindowId(1)));
+    assert_eq!(chain_ids(&host).len(), chain_before.len() + 1);
+    assert!(chain_ids(&host).contains(&detached));
+}
+
+#[test]
+fn background_tab_switch_rebinds_silently_without_focus_or_reflow() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let original = host
+        .identity
+        .logical_id_for_surface(WindowId(1))
+        .expect("the original surface is bound");
+    let chain_before = chain_ids(&host);
+    let ratios_before = ratios(&host);
+    push_window(&world, tab_live(3, None, true));
+    let _ = host.scheduler.take_for_tick();
+    let focus_before = host.focus_event();
+
+    host.on_system_event(SystemEvent::SpaceSurfaceLeft {
+        space: HANDOVER_SPACE,
+        surface: WindowId(1),
+    });
+    host.on_system_event(SystemEvent::SpaceSurfaceJoined {
+        space: HANDOVER_SPACE,
+        surface: WindowId(3),
+    });
+
+    assert_eq!(host.identity.active_surface(original), Some(WindowId(3)));
+    assert_eq!(chain_ids(&host), chain_before);
+    assert_eq!(ratios(&host), ratios_before);
+    assert_eq!(host.focus_event(), focus_before);
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a paired handover must not schedule a reflow"
+    );
+}
