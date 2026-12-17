@@ -1,10 +1,13 @@
 use super::super::EngineStandIns;
-use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
+use super::support::{
+    Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, managed_with_diagnostics,
+    screenshot,
+};
 use crate::snapshot_worker::SnapshotWorkerEvent;
 use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::{
-    Rect, Size, SnapshotTarget, StandInContent, StandInControl, StandInControlState,
-    StandInControlsPresentation, StandInPresenter, WindowId,
+    DiagnosticLevel, Rect, Size, SnapshotTarget, StandInContent, StandInControl,
+    StandInControlState, StandInControlsPresentation, StandInMode, StandInPresenter, WindowId,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -156,11 +159,10 @@ fn permission_denial_degrades_in_place_and_a_later_frame_restores_snapshot_conte
             .collect::<Vec<_>>(),
         vec![
             StandInContent::Snapshot(None),
-            StandInContent::Snapshot(None),
+            StandInContent::Blank,
             StandInContent::Snapshot(Some(screenshot(7))),
         ],
-        "a denied capture keeps the stand-in without snapshot content instead of \
-         switching render states"
+        "a denied capture clears the picture with a blank placeholder and a later frame restores content"
     );
 }
 
@@ -220,8 +222,13 @@ fn a_denied_refresh_keeps_the_existing_standin_and_reports_no_new_frame() {
             .borrow()
             .last()
             .map(|(_, content)| content.clone()),
+        Some(StandInContent::Blank),
+        "the denied refresh clears the stale screenshot instead of keeping it"
+    );
+    assert_eq!(
+        managed.standin_content(legacy_surface_to_logical(window_id)),
         Some(StandInContent::Snapshot(None)),
-        "the denied refresh reports no new frame so the presenter keeps the old one"
+        "the host cache no longer holds the old screenshot after the failure"
     );
     assert!(
         dismissed.borrow().is_empty(),
@@ -361,5 +368,99 @@ fn a_window_that_leaves_management_retires_and_forgets_its_picture() {
             .map(|(_, content)| content.clone()),
         Some(StandInContent::Snapshot(None)),
         "a window that left management must not reuse its old picture"
+    );
+}
+
+#[test]
+fn mode_switches_reach_the_presenter_without_retiring_the_proxy() {
+    let presenter = Presenter::default();
+    let modes = presenter.modes.clone();
+    let retired = presenter.retired.clone();
+    let events = presenter.events.clone();
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(Rc::new(RefCell::new(Runtime::default()))),
+        Box::new(RecordingWriter::default()),
+    );
+    let logical = legacy_surface_to_logical(WindowId(90));
+    let rect = Rect::new(0.0, 0.0, 400.0, 200.0);
+    managed.present(logical, rect, StandInContent::Snapshot(Some(screenshot(1))));
+    managed.set_mode(logical, StandInMode::Transition);
+    managed.present(logical, rect, StandInContent::Snapshot(None));
+    managed.set_mode(logical, StandInMode::Resident);
+
+    assert_eq!(
+        modes.borrow().as_slice(),
+        &[
+            (WindowId(90), StandInMode::Transition),
+            (WindowId(90), StandInMode::Resident),
+        ]
+    );
+    assert!(retired.borrow().is_empty(), "mode changes never retire");
+    assert_eq!(events.borrow().len(), 2, "mode changes add no present");
+}
+
+#[test]
+fn capture_failure_records_a_visible_diagnostic_and_clears_the_picture_cache() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        ..Presenter::default()
+    };
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let mut managed = managed_with_diagnostics(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+        Box::new(RecordingDiagnostics(diagnostics.clone())),
+    );
+    let window_id = WindowId(91);
+    let logical = legacy_surface_to_logical(window_id);
+    let rect = Rect::new(0.0, 0.0, 400.0, 200.0);
+    managed.present(logical, rect, StandInContent::Snapshot(Some(screenshot(9))));
+    managed.register_snapshot(
+        logical,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let generation = managed.generation_for(logical).unwrap();
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Unavailable {
+            window_id,
+            generation,
+        });
+    managed.drain_events();
+
+    assert_eq!(
+        presented
+            .borrow()
+            .last()
+            .map(|(_, content)| content.clone()),
+        Some(StandInContent::Blank)
+    );
+    {
+        let diagnostics = diagnostics.borrow();
+        assert_eq!(diagnostics.len(), 1);
+        assert!(diagnostics[0].level >= DiagnosticLevel::Notice);
+        assert_eq!(
+            diagnostics[0].fields.get("reason").map(String::as_str),
+            Some("unavailable")
+        );
+    }
+    managed.dismiss(logical);
+    managed.present(logical, rect, StandInContent::Snapshot(None));
+    assert_eq!(
+        presented
+            .borrow()
+            .last()
+            .map(|(_, content)| content.clone()),
+        Some(StandInContent::Snapshot(None)),
+        "a failure must not leave an old screenshot for a later present to reuse"
     );
 }

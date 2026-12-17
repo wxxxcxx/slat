@@ -19,7 +19,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
     DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandInControlsPresentationSpec,
-    StandInPresentationSpec, WindowId, WindowReading,
+    StandInMode, StandInPresentationSpec, WindowId, WindowReading,
 };
 use std::collections::BTreeMap;
 
@@ -43,6 +43,9 @@ pub struct SystemStandInPresenter {
     /// `present` at an active target is the episode's own endpoint
     /// bookkeeping; anything else ends the bookkeeping.
     pub(super) frame_timeline_targets: FrameTimelineTargets,
+    /// Per-stand-in visual mode, including stand-ins whose proxy window has
+    /// not been created yet (the mode is applied when `ensure_standin` runs).
+    pub(super) modes: BTreeMap<WindowId, StandInMode>,
 }
 
 impl SystemStandInPresenter {
@@ -62,6 +65,7 @@ impl SystemStandInPresenter {
             proxies: ProxyRegistry::new(),
             windows: BTreeMap::new(),
             frame_timeline_targets: FrameTimelineTargets::default(),
+            modes: BTreeMap::new(),
         })
     }
 
@@ -76,8 +80,10 @@ impl SystemStandInPresenter {
         let behavior = window.collectionBehavior();
         let layer = standin.effect_view.layer();
         let icon_frame = standin.icon_view.frame();
+        let transition = standin.mode == StandInMode::Transition;
         Some(StandInWindowAttributes {
             window_id: WindowId(window.windowNumber().max(0) as u32),
+            mode: standin.mode,
             level: window.level() as i64,
             transient: behavior.contains(NSWindowCollectionBehavior::Transient),
             managed: behavior.contains(NSWindowCollectionBehavior::Managed),
@@ -106,7 +112,7 @@ impl SystemStandInPresenter {
                 },
                 |controls| StandInBandAttributes {
                     enabled: controls.band_enabled(),
-                    hidden: controls.band_hidden(),
+                    hidden: transition || controls.band_hidden(),
                     has_contents: controls.band_has_contents(),
                     frame: controls
                         .band_frame()
@@ -119,15 +125,20 @@ impl SystemStandInPresenter {
                     ),
                 },
             ),
-            controls_visible: standin
-                .controls
-                .as_ref()
-                .is_some_and(StandInControlLayers::controls_visible),
-            controls_opacity: standin
-                .controls
-                .as_ref()
-                .map(StandInControlLayers::controls_opacity)
-                .unwrap_or(0.0),
+            controls_visible: !transition
+                && standin
+                    .controls
+                    .as_ref()
+                    .is_some_and(StandInControlLayers::controls_visible),
+            controls_opacity: if transition {
+                0.0
+            } else {
+                standin
+                    .controls
+                    .as_ref()
+                    .map(StandInControlLayers::controls_opacity)
+                    .unwrap_or(0.0)
+            },
             button_frames: standin
                 .controls
                 .as_ref()
@@ -240,7 +251,12 @@ impl SystemStandInPresenter {
     /// hides, `retire` destroys only for the wrong-Space rebuild).
     pub fn retire_all(&mut self) {
         self.windows.clear();
+        self.modes.clear();
         self.proxies.retire_all();
+    }
+
+    pub(super) fn mode_of(&self, stand_in: WindowId) -> StandInMode {
+        self.modes.get(&stand_in).copied().unwrap_or_default()
     }
 
     /// Order one resident proxy out, keeping its instance, window number and
@@ -311,6 +327,7 @@ impl SystemStandInPresenter {
         if self.windows.contains_key(&stand_in) {
             return;
         }
+        let mode = self.mode_of(stand_in);
 
         let marker = self.marker;
         let presentation = self.presentation;
@@ -354,6 +371,9 @@ impl SystemStandInPresenter {
         band_view.setAutoresizingMask(fill);
         controls_view.setAutoresizingMask(fill);
         snapshot_view.setHidden(true);
+        let transition = mode == StandInMode::Transition;
+        band_view.setHidden(transition);
+        controls_view.setHidden(transition);
         effect_view.addSubview(&snapshot_view);
         effect_view.addSubview(&band_view);
         effect_view.addSubview(&icon_view);
@@ -407,6 +427,7 @@ impl SystemStandInPresenter {
                 band_view,
                 controls_view,
                 owner_pid,
+                mode,
                 snapshot_blur_radius: 0,
                 snapshot_picture: SnapshotPictureCache::default(),
                 controls,

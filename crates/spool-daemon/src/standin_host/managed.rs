@@ -4,7 +4,7 @@ use super::runtime::SnapshotRuntime;
 use crate::engine_host::ControlGrace;
 use spool_domain::{
     DiagnosticsReporting, DisplayAndSpaceReading, LogicalWindowId, Rect, SnapshotTarget, StandIn,
-    StandInPresenter, WindowId, WindowReading, WindowWriting,
+    StandInMode, StandInPresenter, WindowId, WindowReading, WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,6 +28,10 @@ pub(crate) struct ManagedStandIns {
     pub(super) active_worker_targets: BTreeSet<LogicalWindowId>,
     pub(super) visible_windows: BTreeSet<LogicalWindowId>,
     pub(super) last_screenshots: BTreeMap<LogicalWindowId, spool_domain::WindowScreenshot>,
+    /// Per-stand-in visual mode; absent means `Resident`. Ticket 03 reads this
+    /// owner to route discrete animations; Ticket 02 keeps it cleared on
+    /// `retire` so a rebound stand-in starts Resident.
+    pub(super) modes: BTreeMap<LogicalWindowId, StandInMode>,
     /// The active surface each logical window is presented on, pushed by the
     /// engine's identity registry at registration and removal.
     pub(super) surface_by_logical: BTreeMap<LogicalWindowId, WindowId>,
@@ -68,6 +72,7 @@ impl ManagedStandIns {
             active_worker_targets: BTreeSet::new(),
             visible_windows: BTreeSet::new(),
             last_screenshots: BTreeMap::new(),
+            modes: BTreeMap::new(),
             surface_by_logical: BTreeMap::new(),
             logical_by_surface: BTreeMap::new(),
             next_generation: 0,

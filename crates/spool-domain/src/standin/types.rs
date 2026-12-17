@@ -2,12 +2,26 @@ use crate::{LogicalWindowId, Size, WindowScreenshot};
 
 pub type StandIn = LogicalWindowId;
 
-/// What a stand-in shows. There is a single content kind: a snapshot that may
-/// not have arrived yet. `Snapshot(None)` means "keep the previous frame if
-/// there is one; otherwise show the backdrop and badge".
+/// How a stand-in is styled. A transitioning stand-in shows the capture sharp
+/// with no traffic lights or title band; a resident stand-in keeps the blurred
+/// picture and its controls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StandInMode {
+    Transition,
+    #[default]
+    Resident,
+}
+
+/// What a stand-in shows.
+///
+/// `Snapshot(Some(shot))` renders the capture; `Snapshot(None)` keeps the
+/// current frame (for example a geometry refresh while a capture is in
+/// flight); `Blank` explicitly clears the picture layer for a capture failure,
+/// so a stale frame is never reused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StandInContent {
     Snapshot(Option<WindowScreenshot>),
+    Blank,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

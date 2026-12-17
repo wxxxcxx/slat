@@ -1,5 +1,6 @@
 use super::helpers::{
-    badge_owner_pid, child_visibility, configure_effect_layer, resized_child_frames,
+    badge_owner_pid, child_visibility, configure_effect_layer, effective_blur_radius_points,
+    resized_child_frames,
 };
 use super::types::{FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING};
 use crate::proxy::PROXY_ANIMATION_BEHAVIOR;
@@ -7,7 +8,8 @@ use objc2_app_kit::{NSImageScaling, NSWindowAnimationBehavior};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
-    ProcessId, ReadError, Rect, StandInContent, StandInPresentationSpec, WindowId, WindowScreenshot,
+    ProcessId, ReadError, Rect, StandInContent, StandInControlsPresentationSpec, StandInMode,
+    StandInPresentationSpec, WindowId, WindowScreenshot,
 };
 
 fn assert_rect(actual: NSRect, expected: NSRect) {
@@ -253,4 +255,42 @@ fn frame_timeline_targets_follow_one_stand_in_at_a_time() {
     targets.begin(WindowId(2), first);
     targets.end(WindowId(1));
     assert!(targets.targets(WindowId(2), first));
+}
+
+#[test]
+fn transition_forces_a_sharp_picture_and_resident_uses_the_controls_blur() {
+    let controls = StandInControlsPresentationSpec::default();
+    assert_eq!(
+        effective_blur_radius_points(StandInMode::Transition, controls),
+        0.0,
+        "Transition always shows the sharp capture"
+    );
+    assert_eq!(
+        effective_blur_radius_points(StandInMode::Resident, controls),
+        controls.blur_radius,
+        "Resident keeps the configured blur"
+    );
+    let disabled = StandInControlsPresentationSpec {
+        enabled: false,
+        ..controls
+    };
+    assert_eq!(
+        effective_blur_radius_points(StandInMode::Resident, disabled),
+        0.0
+    );
+    let blur_off = StandInControlsPresentationSpec {
+        blur: false,
+        ..controls
+    };
+    assert_eq!(
+        effective_blur_radius_points(StandInMode::Resident, blur_off),
+        0.0
+    );
+}
+
+#[test]
+fn blank_hides_the_picture_layer_but_keeps_the_badge() {
+    let blank = child_visibility(&StandInContent::Blank);
+    assert!(blank.snapshot_hidden, "Blank clears the picture layer");
+    assert!(!blank.icon_hidden, "the placeholder keeps the badge");
 }

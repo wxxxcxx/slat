@@ -1,7 +1,7 @@
 use super::managed::ManagedStandIns;
 use spool_domain::{
     LogicalWindowId, Rect, SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation,
-    StandInPresenter,
+    StandInMode, StandInPresenter,
 };
 
 impl StandInPresenter for ManagedStandIns {
@@ -13,6 +13,10 @@ impl StandInPresenter for ManagedStandIns {
                 self.last_screenshots.insert(stand_in, screenshot.clone());
                 StandInContent::Snapshot(Some(screenshot))
             }
+            StandInContent::Blank => {
+                self.last_screenshots.remove(&stand_in);
+                StandInContent::Blank
+            }
             StandInContent::Snapshot(None) if !already_presented => {
                 StandInContent::Snapshot(self.last_screenshots.get(&stand_in).cloned())
             }
@@ -23,6 +27,11 @@ impl StandInPresenter for ManagedStandIns {
         }
     }
 
+    fn set_mode(&mut self, stand_in: StandIn, mode: StandInMode) {
+        self.modes.insert(stand_in, mode);
+        self.presenter.set_mode(stand_in, mode);
+    }
+
     fn dismiss(&mut self, stand_in: StandIn) {
         if self.forget_presentation(stand_in) {
             self.presenter.dismiss(stand_in);
@@ -31,7 +40,9 @@ impl StandInPresenter for ManagedStandIns {
 
     fn retire(&mut self, stand_in: StandIn) {
         // Destroy path: the ADR-0024 wrong-Space rebuild and a window that
-        // left management. The screenshot cache survives for the rebuild.
+        // left management. The screenshot cache survives for the rebuild; the
+        // visual mode does not, so a new stand-in starts Resident.
+        self.modes.remove(&stand_in);
         self.forget_presentation(stand_in);
         self.presenter.retire(stand_in);
     }

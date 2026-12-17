@@ -400,11 +400,13 @@ impl StandInControlLayers {
             return;
         };
         let Some(snapshot) = &self.snapshot else {
+            unsafe { layer.setContents(None) };
             layer.setHidden(true);
             return;
         };
         let standin = Rect::new(0.0, 0.0, self.standin_size.width, self.standin_size.height);
         let Some(band) = standin_control_band(standin, &self.spec) else {
+            unsafe { layer.setContents(None) };
             layer.setHidden(true);
             return;
         };

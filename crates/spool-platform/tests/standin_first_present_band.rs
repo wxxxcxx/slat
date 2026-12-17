@@ -33,7 +33,7 @@ use objc2_core_graphics::{
 };
 use objc2_image_io::CGImageDestination;
 use spool_domain::{
-    LogicalWindowId, Rect, StandInContent, StandInControlsPresentationSpec,
+    LogicalWindowId, Rect, StandInContent, StandInControlsPresentationSpec, StandInMode,
     StandInPresentationSpec, StandInPresenter, WindowId, WindowScreenshot,
 };
 use spool_platform::{StandInWindowAttributes, SystemDesktop, SystemStandInPresenter};
@@ -149,6 +149,39 @@ fn main() {
         after.band.has_contents,
         "the first snapshot must build the band contents: {after:?}"
     );
+
+    // Ticket 02: Transition shows the sharp capture with the controls and
+    // title band forced hidden, even when hover asks for them. Switching back
+    // to Resident restores the blurred picture and controls in place, keeping
+    // the same proxy window number and resident count.
+    let window_number_before_mode = after.window_id;
+    presenter.set_mode(stand_in, StandInMode::Transition);
+    presenter.set_controls_visible(stand_in, true);
+    let transition = attributes(&presenter, surface, "transition mode");
+    assert_eq!(transition.mode, StandInMode::Transition);
+    assert_eq!(
+        transition.snapshot_blur_radius, 0,
+        "Transition must show the sharp capture: {transition:?}"
+    );
+    assert!(
+        transition.band.hidden,
+        "Transition hides the title band even when hovered: {transition:?}"
+    );
+    assert!(
+        !transition.controls_visible,
+        "Transition hides the traffic lights even when hovered: {transition:?}"
+    );
+    assert_eq!(transition.window_id, window_number_before_mode);
+    presenter.set_mode(stand_in, StandInMode::Resident);
+    let resumed = attributes(&presenter, surface, "resident mode again");
+    assert_eq!(resumed.mode, StandInMode::Resident);
+    assert_eq!(
+        resumed.snapshot_blur_radius, 12,
+        "Resident restores the configured blur from the retained capture: {resumed:?}"
+    );
+    assert_eq!(resumed.window_id, window_number_before_mode);
+    assert_eq!(presenter.resident_count(), 1);
+    assert_eq!(presenter.presented_count(), 1);
 
     // Hovering (or focusing) the stand-in is what reveals the cluster and its
     // title band; the resting state above is fully hidden.
@@ -322,6 +355,25 @@ fn main() {
     );
     assert_eq!(presenter.presented_count(), 1);
     assert_eq!(presenter.resident_count(), 1);
+
+    // Ticket 02: Blank clears the picture layer and the retained capture, so
+    // a later Snapshot(None) shows the no-image placeholder rather than the
+    // stale screenshot.
+    presenter.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(800, 600, 0))),
+    );
+    presenter.present(stand_in, rect, StandInContent::Blank);
+    let blank = attributes(&presenter, surface, "blank placeholder");
+    assert_eq!(blank.snapshot_blur_radius, 0);
+    presenter.present(stand_in, rect, StandInContent::Snapshot(None));
+    let still_blank = attributes(&presenter, surface, "snapshot none after blank");
+    assert_eq!(still_blank.snapshot_blur_radius, 0);
+    assert!(
+        !still_blank.band.has_contents,
+        "a successful Blank must not leave an old band picture behind: {still_blank:?}"
+    );
 
     presenter.retire_all();
     assert_eq!(presenter.presented_count(), 0);

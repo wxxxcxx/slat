@@ -1,6 +1,6 @@
 use objc2::rc::Retained;
 use objc2_app_kit::{NSImageScaling, NSImageView, NSView, NSVisualEffectView};
-use spool_domain::{ProcessId, Rect, StandInControl, WindowId};
+use spool_domain::{ProcessId, Rect, StandInControl, StandInMode, WindowId};
 use std::collections::BTreeMap;
 
 use super::picture::SnapshotPictureCache;
@@ -8,6 +8,7 @@ use super::picture::SnapshotPictureCache;
 #[derive(Debug, Clone, PartialEq)]
 pub struct StandInWindowAttributes {
     pub window_id: WindowId,
+    pub mode: StandInMode,
     pub level: i64,
     pub transient: bool,
     pub managed: bool,
@@ -88,6 +89,9 @@ pub(super) struct StandInWindow {
     /// subview order instead.
     pub(super) band_view: Retained<NSView>,
     pub(super) controls_view: Retained<NSView>,
+    /// The visual mode currently applied to this proxy. Mode changes update
+    /// visibility and picture blur in place; they never retire the window.
+    pub(super) mode: StandInMode,
     pub(super) owner_pid: Option<ProcessId>,
     /// Pixel radius the picture currently in `snapshot_view` was blurred with.
     ///

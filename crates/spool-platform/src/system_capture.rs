@@ -45,29 +45,14 @@ thread_local! {
 }
 
 #[derive(Debug, Default, Clone, Copy)]
-pub struct SystemCapture {
-    /// Blur radius in points every new frame is softened with before it is
-    /// encoded (Item #162). `0` makes the capture pixel for pixel, which is
-    /// also `SystemCapture::new()`. The pass runs on the caller's thread — the
-    /// snapshot worker's — so the engine loop never pays for it.
-    blur_radius_points: f64,
-}
+pub struct SystemCapture;
 
 impl SystemCapture {
-    /// A capture that hands over the decoded window unchanged.
+    /// A capture that hands over the decoded window unchanged. The presenter
+    /// decides any blur from the stand-in's visual mode, so captures are always
+    /// sharp and switching modes never needs a re-capture.
     pub const fn new() -> Self {
-        Self {
-            blur_radius_points: 0.0,
-        }
-    }
-
-    /// A capture that blurs every frame once, before encoding it, with
-    /// `radius_points` measured on the window's own content. A non-positive
-    /// or non-finite radius captures unchanged.
-    pub const fn with_blur_radius_points(radius_points: f64) -> Self {
-        Self {
-            blur_radius_points: radius_points,
-        }
+        Self
     }
     fn shareable_content() -> Result<Retained<SCShareableContent>, CaptureFailure> {
         SHAREABLE_CONTENT_CACHE.with(|cache| {
@@ -203,23 +188,9 @@ impl Capture for SystemCapture {
             configuration.setHeight(height);
             content
         };
+        let _ = content_points;
         let image = Self::capture_image(&filter, &configuration)?;
-        // One blur per captured frame, on this thread (Item #162). The radius
-        // is in the window's own content points, so the softened picture stays
-        // consistent with the picture itself when the stand-in stretches it.
-        let radius = crate::snapshot_blur::blur_radius_pixels(
-            self.blur_radius_points,
-            CGImage::width(Some(&image)) as u32,
-            content_points.0,
-        );
-        // A blur that could not be applied reports 0: the picture is then the
-        // decoded capture and the stand-in's own fact must say so (engineering
-        // rule 5, failures stay visible).
-        let (image, blur_radius) = match crate::snapshot_blur::blur_image(&image, radius) {
-            Some(blurred) => (blurred, radius),
-            None => (image, 0),
-        };
-        encode_png(&image, blur_radius)
+        encode_png(&image)
     }
 }
 
@@ -272,7 +243,7 @@ fn capture_pixel_size(content: (f64, f64), pixel_scale: f64) -> (usize, usize) {
     )
 }
 
-fn encode_png(image: &CGImage, blur_radius: usize) -> Result<WindowScreenshot, CaptureFailure> {
+fn encode_png(image: &CGImage) -> Result<WindowScreenshot, CaptureFailure> {
     let data = CFMutableData::new(None, 0)
         .ok_or_else(|| CaptureFailure::Unavailable("could not allocate PNG data".into()))?;
     let destination = unsafe {
@@ -291,9 +262,8 @@ fn encode_png(image: &CGImage, blur_radius: usize) -> Result<WindowScreenshot, C
         data: data.to_vec(),
         pixel_width: CGImage::width(Some(image)) as u32,
         pixel_height: CGImage::height(Some(image)) as u32,
-        // The picture in `data` is this radius; a caller that never blurs says
-        // 0 and gets the capture byte for byte.
-        blur_radius: blur_radius as u32,
+        // Captures are always sharp; the presenter owns any blur.
+        blur_radius: 0,
     })
 }
 

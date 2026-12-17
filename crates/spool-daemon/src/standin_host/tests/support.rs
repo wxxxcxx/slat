@@ -4,8 +4,8 @@ use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logic
 use spool_domain::LogicalWindowId;
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProxyFacts, ProxyInventory, Rect,
-    SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation, StandInPresenter,
-    WindowId, WindowScreenshot, WindowWriteError, WindowWriting, WriteIntent,
+    SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation, StandInMode,
+    StandInPresenter, WindowId, WindowScreenshot, WindowWriteError, WindowWriting, WriteIntent,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -37,13 +37,27 @@ pub(super) fn managed(
     snapshots: Box<dyn SnapshotRuntime>,
     writer: Box<dyn WindowWriting>,
 ) -> ManagedStandIns {
+    managed_with_diagnostics(
+        presenter,
+        snapshots,
+        writer,
+        Box::new(RecordingDiagnostics::default()),
+    )
+}
+
+pub(super) fn managed_with_diagnostics(
+    presenter: Box<dyn StandInPresenter>,
+    snapshots: Box<dyn SnapshotRuntime>,
+    writer: Box<dyn WindowWriting>,
+    diagnostics: Box<dyn DiagnosticsReporting>,
+) -> ManagedStandIns {
     ManagedStandIns::new(
         presenter,
         snapshots,
         writer,
         Box::new(spool_testkit::ScriptedDesktop::default()),
         Box::new(spool_testkit::ScriptedDesktop::default()),
-        Box::new(RecordingDiagnostics::default()),
+        diagnostics,
     )
 }
 
@@ -60,6 +74,7 @@ pub(super) struct Presenter {
     pub(super) retired: Rc<RefCell<Vec<WindowId>>>,
     pub(super) controls_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
     pub(super) controls: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
+    pub(super) modes: Rc<RefCell<Vec<(WindowId, StandInMode)>>>,
     /// Resident proxies with their presence. `dismiss` keeps the entry and
     /// clears presence, which is the `settle(Hide)` shape the resident
     /// proxy model needs (ADR-0038 §5).
@@ -81,6 +96,12 @@ impl StandInPresenter for Presenter {
 
     fn stand_in_window_number(&self, stand_in: StandIn) -> Option<LogicalWindowId> {
         Some(LogicalWindowId(stand_in.0 + 1_000))
+    }
+
+    fn set_mode(&mut self, stand_in: StandIn, mode: StandInMode) {
+        self.modes
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), mode));
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {

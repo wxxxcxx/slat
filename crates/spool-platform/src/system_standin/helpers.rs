@@ -95,10 +95,30 @@ pub(super) struct ChildVisibility {
 
 /// The badge is part of every stand-in: it marks the window as a Spool proxy
 /// regardless of whether a snapshot has arrived yet.
-pub(super) fn child_visibility(_content: &StandInContent) -> ChildVisibility {
+pub(super) fn child_visibility(content: &StandInContent) -> ChildVisibility {
+    let blank = matches!(content, StandInContent::Blank);
     ChildVisibility {
-        snapshot_hidden: false,
+        snapshot_hidden: blank,
         icon_hidden: false,
+    }
+}
+
+/// Effective blur radius in points from the stand-in mode and controls spec.
+/// Transition always shows the sharp capture; Resident uses the configured
+/// blur only while controls and blur are both enabled.
+pub(super) fn effective_blur_radius_points(
+    mode: spool_domain::StandInMode,
+    controls: spool_domain::StandInControlsPresentationSpec,
+) -> f64 {
+    match mode {
+        spool_domain::StandInMode::Transition => 0.0,
+        spool_domain::StandInMode::Resident => {
+            if controls.enabled && controls.blur {
+                controls.blur_radius
+            } else {
+                0.0
+            }
+        }
     }
 }
 

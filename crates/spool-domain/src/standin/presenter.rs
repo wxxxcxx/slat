@@ -1,4 +1,4 @@
-use super::{ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding};
+use super::{ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding, StandInMode};
 use crate::{LogicalWindowId, Rect};
 
 /// Engine-facing side effects for the snapshot proxy state.
@@ -8,6 +8,9 @@ use crate::{LogicalWindowId, Rect};
 /// worker results without moving that policy into the platform adapter.
 pub trait StandInPresenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent);
+    /// Change a stand-in's visual mode in place without retiring or rebuilding
+    /// its proxy window.
+    fn set_mode(&mut self, _stand_in: StandIn, _mode: StandInMode) {}
     fn dismiss(&mut self, stand_in: StandIn);
     /// Destroy the proxy window and forget its instance. Dismissal only hides
     /// (ADR-0038 §5), so only three paths retire: daemon shutdown, the ADR-0024

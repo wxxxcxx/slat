@@ -3,9 +3,9 @@ use super::traits::EngineStandIns;
 use crate::engine_host::ControlGrace;
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use spool_domain::{
-    DiagnosticEvent, LogicalWindowId, ProxyInventory, Rect, SnapshotTarget, StandInContent,
-    StandInLanding, StandInLandingFacts, StandInPresenter, StandInWrite, WindowId, WriteIntent,
-    stand_in_landing,
+    DiagnosticEvent, DiagnosticLevel, LogicalWindowId, ProxyInventory, Rect, SnapshotTarget,
+    StandInContent, StandInLanding, StandInLandingFacts, StandInPresenter, StandInWrite, WindowId,
+    WriteIntent, stand_in_landing,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,6 +21,7 @@ impl EngineStandIns for ManagedStandIns {
         self.active_worker_targets.clear();
         self.visible_windows.clear();
         self.last_screenshots.clear();
+        self.modes.clear();
         self.transition_resize_parking_suppressed.clear();
     }
 
@@ -134,15 +135,11 @@ impl EngineStandIns for ManagedStandIns {
                         );
                     }
                 }
-                SnapshotWorkerEvent::PermissionDenied { .. }
-                | SnapshotWorkerEvent::Unavailable { .. } => {
-                    // A denied or failed capture is "no new snapshot", not a
-                    // separate render state: keep the previous frame if there
-                    // is one and otherwise leave the backdrop plus badge.
-                    if let Some(rect) = presented {
-                        self.presenter
-                            .present(logical, rect, StandInContent::Snapshot(None));
-                    }
+                SnapshotWorkerEvent::PermissionDenied { .. } => {
+                    self.capture_failed(logical, surface, presented, "permissionDenied");
+                }
+                SnapshotWorkerEvent::Unavailable { .. } => {
+                    self.capture_failed(logical, surface, presented, "unavailable");
                 }
             }
         }
@@ -199,6 +196,7 @@ impl EngineStandIns for ManagedStandIns {
         // window number from the previous daemon run.
         self.dismiss_all();
         self.last_screenshots.clear();
+        self.modes.clear();
         self.presenter.retire_all();
     }
 
@@ -317,5 +315,32 @@ impl EngineStandIns for ManagedStandIns {
 
     fn proxy_inventory(&self) -> ProxyInventory {
         self.presenter.proxy_inventory()
+    }
+}
+
+impl ManagedStandIns {
+    /// A denied or failed capture clears the stale picture and presents the
+    /// explicit blank placeholder instead of reusing the last frame. The
+    /// failure is recorded visibly even when the stand-in is not on screen.
+    fn capture_failed(
+        &mut self,
+        logical: LogicalWindowId,
+        surface: WindowId,
+        presented: Option<Rect>,
+        reason: &str,
+    ) {
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), surface.0.to_string());
+        fields.insert("reason".into(), reason.into());
+        self.diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Notice,
+            "stand-in capture failed; clearing snapshot and showing blank placeholder",
+            fields,
+            BTreeMap::new(),
+        ));
+        self.last_screenshots.remove(&logical);
+        if let Some(rect) = presented {
+            self.presenter.present(logical, rect, StandInContent::Blank);
+        }
     }
 }

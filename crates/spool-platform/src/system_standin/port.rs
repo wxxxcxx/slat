@@ -1,11 +1,14 @@
-use super::helpers::{child_visibility, configure_effect_layer, resized_child_frames};
+use super::helpers::{
+    child_visibility, configure_effect_layer, effective_blur_radius_points, resized_child_frames,
+};
 use super::presenter::SystemStandInPresenter;
 use super::types::StandInWindow;
 use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
     LogicalWindowId, ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent,
-    StandInControlsPresentation, StandInLanding, StandInPresenter,
+    StandInControlsPresentation, StandInControlsPresentationSpec, StandInLanding, StandInMode,
+    StandInPresenter,
 };
 
 impl StandInPresenter for SystemStandInPresenter {
@@ -33,8 +36,9 @@ impl StandInPresenter for SystemStandInPresenter {
             // fresh capture (2026-12-04 Amendment adjudication 4; review
             // finding 1).
             self.ensure_standin(stand_in);
+            let controls_spec = self.controls;
             if let Some(window) = self.windows.get_mut(&stand_in) {
-                apply_content(window, content);
+                apply_content(window, content, controls_spec);
             }
             self.proxies.show(stand_in);
             return;
@@ -72,10 +76,22 @@ impl StandInPresenter for SystemStandInPresenter {
                 bounds.size.height,
             ));
         }
-        apply_content(window, content);
+        apply_content(window, content, self.controls);
         // Showing a resident proxy: same order call as the old create-and-show
         // path, but the instance survives a later dismiss.
         self.proxies.show(stand_in);
+    }
+
+    /// Change a stand-in's visual mode in place. The proxy window, its number
+    /// and its retained capture stay untouched; only the visibility of the
+    /// traffic lights / title band and the picture's blur are updated.
+    fn set_mode(&mut self, stand_in: StandIn, mode: StandInMode) {
+        let stand_in = legacy_logical_to_surface(stand_in);
+        self.modes.insert(stand_in, mode);
+        let controls = self.controls;
+        if let Some(window) = self.windows.get_mut(&stand_in) {
+            apply_standin_mode(window, mode, controls);
+        }
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
@@ -94,6 +110,7 @@ impl StandInPresenter for SystemStandInPresenter {
     fn retire(&mut self, stand_in: StandIn) {
         let stand_in = legacy_logical_to_surface(stand_in);
         self.frame_timeline_targets.end(stand_in);
+        self.modes.remove(&stand_in);
         self.windows.remove(&stand_in);
         self.proxies.retire(stand_in);
     }
@@ -155,6 +172,11 @@ impl StandInPresenter for SystemStandInPresenter {
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
         let stand_in = legacy_logical_to_surface(stand_in);
+        if self.mode_of(stand_in) == StandInMode::Transition {
+            // Transition forces the controls and title band hidden regardless
+            // of hover or focus events.
+            return;
+        }
         if let Some(controls) = self
             .windows
             .get_mut(&stand_in)
@@ -166,6 +188,9 @@ impl StandInPresenter for SystemStandInPresenter {
 
     fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
         let stand_in = legacy_logical_to_surface(stand_in);
+        if self.mode_of(stand_in) == StandInMode::Transition {
+            return;
+        }
         if let Some(layers) = self
             .windows
             .get_mut(&stand_in)
@@ -206,37 +231,107 @@ impl StandInPresenter for SystemStandInPresenter {
 /// child geometry) and the flight-aware branch (whose frame AppKit owns for
 /// the length of the animation).
 ///
-/// The picture arrives **already blurred** (Item #162): the pass that softens
-/// the capture runs once on the snapshot worker's thread, when the decoded
-/// `CGImage` is still in hand, so this function never blurs on the engine
-/// loop. What is left here is a decode, and the decoded picture is cached by
-/// the capture that produced it — a layout episode re-applies one capture many
-/// times, and only the first of those decodes.
-fn apply_content(window: &mut StandInWindow, content: StandInContent) {
+/// Captures arrive sharp. The effective blur is derived from the stand-in's
+/// current mode and the controls spec, then cached by `(capture, radius)` so a
+/// repeated present or a mode switch over the same capture does no extra
+/// worker capture.
+fn apply_content(
+    window: &mut StandInWindow,
+    content: StandInContent,
+    controls_spec: StandInControlsPresentationSpec,
+) {
     let visibility = child_visibility(&content);
     window.snapshot_view.setHidden(visibility.snapshot_hidden);
     window.icon_view.setHidden(visibility.icon_hidden);
     match content {
         StandInContent::Snapshot(Some(screenshot)) => {
-            let radius = screenshot.blur_radius as usize;
-            let Some((decoded_now, picture)) = window.snapshot_picture.picture(&screenshot) else {
-                // The capture could not be decoded: keep whatever the view
-                // shows now rather than blanking the picture.
+            let blur_radius = effective_blur_radius_pixels(window, controls_spec, &screenshot);
+            let Some((decoded_now, picture)) =
+                window.snapshot_picture.picture(&screenshot, blur_radius)
+            else {
+                // The capture could not be decoded: clear the stale picture
+                // instead of leaving an old frame up as if it were current.
+                clear_picture(window);
                 return;
             };
-            window.snapshot_blur_radius = radius;
-            if decoded_now {
-                window.snapshot_view.setImage(Some(&picture.view_image));
-                if let Some(controls) = window.controls.as_mut() {
-                    // The band crops the same source the picture shows.
-                    controls.set_snapshot_image(Some(picture.image.clone()));
-                }
-            }
+            let applied_radius = picture.blur_radius;
+            let view_image = picture.view_image.clone();
+            let band_image = picture.image.clone();
+            install_picture(window, decoded_now, applied_radius, view_image, band_image);
         }
         StandInContent::Snapshot(None) => {
             // Keep the last frame while the worker refreshes the proxy. The
             // image is stretched to the new bounds by AppKit. With no frame
             // yet this leaves the backdrop and badge visible.
         }
+        StandInContent::Blank => {
+            // Explicit failure placeholder: clear the picture layer and the
+            // retained capture so no stale frame can be reused.
+            clear_picture(window);
+        }
+    }
+}
+
+fn effective_blur_radius_pixels(
+    window: &StandInWindow,
+    controls_spec: StandInControlsPresentationSpec,
+    screenshot: &spool_domain::WindowScreenshot,
+) -> usize {
+    let points = effective_blur_radius_points(window.mode, controls_spec);
+    let point_width = window.effect_view.bounds().size.width;
+    crate::snapshot_blur::blur_radius_pixels(points, screenshot.pixel_width, point_width)
+}
+
+/// Update an existing proxy's visual mode in place: hide the controls and band
+/// views for Transition, restore them for Resident, and re-render the retained
+/// capture at the newly effective blur radius.
+pub(super) fn apply_standin_mode(
+    window: &mut StandInWindow,
+    mode: StandInMode,
+    controls_spec: StandInControlsPresentationSpec,
+) {
+    window.mode = mode;
+    let transition = mode == StandInMode::Transition;
+    window.band_view.setHidden(transition);
+    window.controls_view.setHidden(transition);
+    let blur_radius = effective_blur_radius_points(mode, controls_spec);
+    let Some(screenshot) = window.snapshot_picture.source_screenshot() else {
+        return;
+    };
+    let point_width = window.effect_view.bounds().size.width;
+    let radius =
+        crate::snapshot_blur::blur_radius_pixels(blur_radius, screenshot.pixel_width, point_width);
+    let Some((decoded_now, picture)) = window.snapshot_picture.rerender(radius) else {
+        return;
+    };
+    let applied_radius = picture.blur_radius;
+    let view_image = picture.view_image.clone();
+    let band_image = picture.image.clone();
+    install_picture(window, decoded_now, applied_radius, view_image, band_image);
+}
+
+fn install_picture(
+    window: &mut StandInWindow,
+    decoded_now: bool,
+    applied_radius: usize,
+    view_image: objc2::rc::Retained<objc2_app_kit::NSImage>,
+    band_image: objc2_core_foundation::CFRetained<objc2_core_graphics::CGImage>,
+) {
+    if decoded_now {
+        window.snapshot_view.setImage(Some(&view_image));
+        if let Some(controls) = window.controls.as_mut() {
+            // The band crops the same source the picture shows.
+            controls.set_snapshot_image(Some(band_image));
+        }
+    }
+    window.snapshot_blur_radius = applied_radius;
+}
+
+fn clear_picture(window: &mut StandInWindow) {
+    window.snapshot_view.setImage(None);
+    window.snapshot_picture.clear();
+    window.snapshot_blur_radius = 0;
+    if let Some(controls) = window.controls.as_mut() {
+        controls.set_snapshot_image(None);
     }
 }

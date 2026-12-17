@@ -175,7 +175,7 @@ pub use slot_drag::{
 };
 pub use standin::{
     ProxyFacts, ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding,
-    StandInLandingFacts, StandInPresenter, StandInWrite, stand_in_landing,
+    StandInLandingFacts, StandInMode, StandInPresenter, StandInWrite, stand_in_landing,
 };
 pub use standin_controls::{
     ControlAvailability, StandInControl, StandInControlAction, StandInControlCapabilities,
