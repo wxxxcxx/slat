@@ -136,10 +136,12 @@ pub struct DumpWindow {
     pub parked: bool,
     pub standin: bool,
     /// WindowServer's on-screen fact (plus AX minimized/hidden and Spool's own
-    /// park state). Read from the newest snapshot generation every time, so a
-    /// window that moved to another Space reports `onscreen = false` on the
-    /// next generation instead of repeating the value from when its facts were
-    /// read.
+    /// park state). For a snapshot proxy (`standin = true`) this reports whether
+    /// Spool's resident stand-in cover is currently presented, so a proxy that
+    /// exists only in Layout Memory is not reported as on screen. Read from the
+    /// newest snapshot generation every time, so a window that moved to another
+    /// Space reports `onscreen = false` on the next generation instead of
+    /// repeating the value from when its facts were read.
     pub onscreen: bool,
     /// Which generation read this window's AX facts; `None` when there are no
     /// AX facts to show. `retained` marks a title/frame that the newest

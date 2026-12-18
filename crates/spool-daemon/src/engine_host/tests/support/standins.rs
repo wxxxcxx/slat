@@ -165,6 +165,10 @@ impl StandInPresenter for RecordingEngineStandIns {
         self.registered.borrow_mut().push((stand_in, target));
     }
 
+    fn unregister_snapshot(&mut self, stand_in: StandIn) {
+        self.targets.borrow_mut().remove(&stand_in);
+    }
+
     /// The platform window's frame, the same fact the domain reads from the
     /// real presenter. Not a rect-convergence read, so it does not touch
     /// `frame_reads`.

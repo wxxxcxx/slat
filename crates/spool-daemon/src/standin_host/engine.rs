@@ -340,15 +340,20 @@ impl ManagedStandIns {
         let mut fields = BTreeMap::new();
         fields.insert("window".into(), surface.0.to_string());
         fields.insert("reason".into(), reason.into());
+        self.last_screenshots.remove(&logical);
+        let message = if presented.is_some() {
+            "stand-in capture failed; clearing snapshot and showing blank placeholder"
+        } else {
+            "stand-in capture failed; clearing snapshot with no presented stand-in"
+        };
         self.diagnostics.report(DiagnosticEvent::new(
             DiagnosticLevel::Notice,
-            "stand-in capture failed; clearing snapshot and showing blank placeholder",
+            message,
             fields,
             BTreeMap::new(),
         ));
-        self.last_screenshots.remove(&logical);
         if let Some(rect) = presented {
-            self.presenter.present(logical, rect, StandInContent::Blank);
+            self.present(logical, rect, StandInContent::Blank);
         }
     }
 }

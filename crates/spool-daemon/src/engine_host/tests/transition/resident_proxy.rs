@@ -344,6 +344,14 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
         let mut world = state.borrow_mut();
         world.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
         world.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        // The resident proxy windows live on Space 1 with their real windows;
+        // the current Space moving to 2 does not move them.
+        world
+            .window_spaces
+            .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(1)]);
+        world
+            .window_spaces
+            .insert(standin_window_number(LogicalWindowId(2)), vec![SpaceId(1)]);
         world.displays[0].current_space = Some(SpaceId(2));
         world.current_space = SpaceId(2);
     }
@@ -355,10 +363,42 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
         "the resident flights are interrupted: {:?}",
         host.presentation.animated_windows()
     );
+    for window_id in [LogicalWindowId(1), LogicalWindowId(2)] {
+        let surface = legacy_logical_to_surface(window_id);
+        assert!(
+            recording.presented_windows().contains(&window_id),
+            "the resident cover stays presented instead of being dismissed: {:?}",
+            recording.presented_windows()
+        );
+        assert_eq!(
+            standins
+                .frames
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(frame_window, _)| *frame_window == surface)
+                .map(|(_, rect)| *rect),
+            Some(proxy_targets[&surface]),
+            "the interrupted resident cover is pinned to its newest target"
+        );
+        assert_eq!(
+            recording.modes.borrow().last().map(|(_, mode)| *mode),
+            Some(spool_domain::StandInMode::Resident),
+            "the resident cover stays in Resident mode"
+        );
+        assert!(
+            recording.targets.borrow().contains_key(&window_id),
+            "the snapshot registration survives the interruption"
+        );
+    }
     assert!(
-        standins.presented_windows().is_empty(),
-        "the covers leave with their Space: {:?}",
-        standins.presented_windows()
+        recording
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("dismiss:") && !event.starts_with("retire:")),
+        "an interrupted resident cover is never dismissed or retired: {:?}",
+        recording.events.borrow()
     );
     let writes = writer.writes();
     let resolved = &writes.borrow()[writes_before..];
@@ -384,7 +424,8 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
     }
     assert!(
         host.diagnostics.events().borrow().iter().any(|event| {
-            event.message == "layout transition cover interrupted; real window stays parked"
+            event.message
+                == "layout transition resident cover interrupted; cover kept at its target"
                 && event.fields.get("reason").map(String::as_str) == Some("space no longer visible")
         }),
         "the resident interruption path is diagnosed: {:?}",
@@ -395,6 +436,34 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
             .map(|event| &event.message)
             .collect::<Vec<_>>()
     );
+
+    // Returning to the Space shows the same resident cover at its target; no
+    // rebuild or live-window write is needed.
+    {
+        let mut world = state.borrow_mut();
+        world.displays[0].current_space = Some(SpaceId(1));
+        world.current_space = SpaceId(1);
+    }
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    for window_id in [LogicalWindowId(1), LogicalWindowId(2)] {
+        let surface = legacy_logical_to_surface(window_id);
+        assert!(
+            recording.presented_windows().contains(&window_id),
+            "the resident cover is still presented after returning to its Space"
+        );
+        assert_eq!(
+            standins
+                .frames
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(frame_window, _)| *frame_window == surface)
+                .map(|(_, rect)| *rect),
+            Some(proxy_targets[&surface]),
+            "the returned resident cover sits on its target slot rect"
+        );
+    }
 }
 
 /// A resident cover flight retires on its AppKit completion and the

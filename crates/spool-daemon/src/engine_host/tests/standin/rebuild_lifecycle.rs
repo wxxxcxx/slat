@@ -134,8 +134,8 @@ fn dismiss_all_and_stop_clear_pending_rebuilds() {
     host.on_tick();
     assert_eq!(
         standins.presentations.borrow().len(),
-        presentations_before_pause,
-        "dismiss_all must not leave a pending rebuild behind"
+        presentations_before_pause + 1,
+        "dismiss_all clears pending rebuilds, but the visible SnapshotProxy emits one fresh recovery present"
     );
 
     // `stop` clears the table as well: the next round starts from a zero

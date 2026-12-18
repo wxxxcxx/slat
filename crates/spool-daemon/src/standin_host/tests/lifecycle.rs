@@ -1,5 +1,8 @@
 use super::super::EngineStandIns;
-use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
+use super::support::{
+    Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, managed_with_diagnostics,
+    screenshot,
+};
 use crate::snapshot_worker::SnapshotWorkerEvent;
 use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::{Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId};
@@ -298,5 +301,63 @@ fn a_frame_that_lands_before_the_cover_is_presented_shows_when_it_appears() {
             .last()
             .map(|(_, content)| content.clone()),
         Some(StandInContent::Snapshot(Some(screenshot(5))))
+    );
+}
+
+/// A capture failure with no presented cover must not claim to show a blank
+/// placeholder or bypass `ManagedStandIns` to call the platform presenter.
+#[test]
+fn a_capture_failure_without_a_presented_standin_only_reports_the_cleared_snapshot() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let mut managed = managed_with_diagnostics(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+        Box::new(RecordingDiagnostics(diagnostics.clone())),
+    );
+    let window_id = WindowId(73);
+    let logical = legacy_surface_to_logical(window_id);
+    managed.register_snapshot(
+        logical,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let generation = managed.generation_for(logical).unwrap();
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Unavailable {
+            window_id,
+            generation,
+        });
+    managed.drain_events();
+
+    assert!(
+        presented.borrow().is_empty(),
+        "no presenter call is made when no cover is presented: {:?}",
+        presented.borrow()
+    );
+    assert!(
+        managed.presented_windows().is_empty(),
+        "the host state stays consistent (no presented rect was invented)"
+    );
+    let diagnostics = diagnostics.borrow();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(
+        diagnostics[0].message,
+        "stand-in capture failed; clearing snapshot with no presented stand-in"
+    );
+    assert!(
+        !diagnostics[0].message.contains("showing blank placeholder"),
+        "the diagnostic does not falsely claim a placeholder is shown"
     );
 }

@@ -728,6 +728,19 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：chrome token/布局、Transition 隐藏、红绿灯高度变化回归、旧 `blur` 键降级告警与移除整图模糊由确定性测试覆盖；真实视觉观感、AppKit 补间观感与淡出同步只能由真机人眼确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
 
+### RM-STANDIN-SPACE-RECOVERY-001 — Resident stand-in survives system Space switch round trip
+
+- Class：human-required
+- Profile：macos-27、accessibility、multi-space、physical-input、visual-observation
+- Capability：Resident stand-in survives system Space switch round trip
+- Spec basis：`.scratch/space-switch-standin-recovery/spec.md` §1–§4。
+- Status：待人工验收（未勾选，未运行）。
+
+- Method：Agent `prepare` 一个临时 daemon，在 Space 1 准备至少两个超过槽位最小尺寸的窗口，使其成为常驻替身（`SnapshotProxy`，真实窗已 park，代理窗口在屏）；人类用系统快捷键离开 Space 1 到相邻 Space，再快速切回 Space 1（可重复来回切换并穿插一次 swap/容器缩放），随后观察 Space 1 的槽位并保存截图或短录像，由 Agent `verify`。
+- Pass：系统快捷键离开 Space 1 时离开 Space 的常驻替身不主动 `dismiss`/`unregister_snapshot`，切回后代理窗口仍在原目标槽位正常显示，真实窗口保持 park；反复快速切换后每个 `SnapshotProxy` 槽位都不出现静默空洞；单 Space 可见方案保持不变（代理只绑定所属单个 Space，不跨 Space 呈现）；`spool status --windows --json` 对缺失代理不再误报 `onscreen = true`；缺少 `accessibility`、`multi-space` 或 `visual-observation` 时记录 `BLOCKED` 而不是 `PASS`；该项登记为 `待人工验收` 且保持未勾选。
+- Evidence boundary：`landing: None` 中断保留替身并贴齐目标 rect、`reconcile_standin_spaces` 对可见 Space 缺失代理的补呈现、非可见 Space 不跨 Space 呈现、`capture_failed` 状态一致与 dump 的 `onscreen` 由确定性测试覆盖；真实 macOS 系统快捷键切 Space 时 AppKit 动画中断与单 Space 原生隐藏/显现只能由真机确认。
+- Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
+
 ## Current HEAD Evidence
 
 PENDING_FINAL_ORCHESTRATION_RUN_ID

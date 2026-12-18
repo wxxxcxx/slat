@@ -249,14 +249,29 @@ where
         // A resident cover-only flight has no real-window landing frame
         // (ADR-0044 §3 two-frame separation): its visible endpoint is the
         // proxy rect, while the real window already sits at the offscreen
-        // park this flight's begin wrote. Interrupting it withdraws the
-        // cover with its Space and leaves the real window parked — never a
-        // place write at the visible proxy rect.
+        // park this flight's begin wrote. Interrupting it stops the tween and
+        // pins the resident cover to that newest target; the cover stays
+        // presented and registered so macOS hides it with its Space and shows
+        // it again when the Space returns. The real window stays parked —
+        // never a place write at the visible proxy rect.
         let Some(landing) = interruption.landing else {
-            self.standins.dismiss(window_id);
-            self.standins.unregister_snapshot(window_id);
+            self.standins
+                .set_mode(window_id, spool_domain::StandInMode::Resident);
+            let target = interruption.target;
+            if !self.standins.set_stand_in_frame(window_id, target) {
+                let mut fields = BTreeMap::new();
+                fields.insert("window".into(), self.window_label(window_id).to_string());
+                fields.insert("reason".into(), reason.into());
+                fields.insert("detail".into(), "stand-in frame write refused".into());
+                self.desktop_diagnostics.report(DiagnosticEvent::new(
+                    DiagnosticLevel::Error,
+                    "layout transition resident cover frame refused",
+                    fields,
+                    BTreeMap::new(),
+                ));
+            }
             self.report_transition_diagnostic_reason(
-                "layout transition cover interrupted; real window stays parked",
+                "layout transition resident cover interrupted; cover kept at its target",
                 BTreeSet::from([window_id]),
                 reason,
             );

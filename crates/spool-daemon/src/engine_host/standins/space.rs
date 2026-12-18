@@ -215,6 +215,10 @@ where
             .space_read_failures
             .retain(|window_id, _| presented_ids.contains(window_id));
 
+        // A visible snapshot proxy whose cover vanished must not stay a
+        // silent hole: re-present it in its visible Space before pending
+        // rebuilds consume the budget.
+        self.recover_missing_visible_standins(&tiling, &visible_spaces, &presented_ids);
         // Entries whose window left the tiling set were pruned above, so
         // every rebuild attempted here is still for a tiled window.
         self.rebuild_pending_standins(&visible_spaces);

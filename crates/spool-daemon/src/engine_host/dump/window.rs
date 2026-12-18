@@ -32,10 +32,21 @@ where
             FocusOwner::Tiling(owner) | FocusOwner::Floating(owner) => *owner == logical,
             FocusOwner::None => false,
         };
-        let onscreen = (standin || !memory.parks_real_window(logical))
-            && cached.as_ref().is_some_and(|snapshot| {
-                snapshot.is_on_screen && !snapshot.is_minimized && !snapshot.is_hidden
-            });
+        // A resident snapshot proxy's real window is parked; its on-screen
+        // fact is the presented cover, not the real window's snapshot. A
+        // proxy recorded only in Layout Memory (no presented cover) must not
+        // read as on screen.
+        let onscreen = if standin {
+            self.standins
+                .presented_standins()
+                .iter()
+                .any(|(presented, _)| *presented == logical)
+        } else {
+            !memory.parks_real_window(logical)
+                && cached.as_ref().is_some_and(|snapshot| {
+                    snapshot.is_on_screen && !snapshot.is_minimized && !snapshot.is_hidden
+                })
+        };
         // One read answers both the Space-scoped visibility and the live Space
         // attribution. `null` is "unreadable"; an empty list is a readable
         // "no Space claims this window".

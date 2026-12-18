@@ -840,6 +840,37 @@ CASES: Tuple[RegressionCase, ...] = (
         300,
         areas=("presentation", "capture", "config"),
     ),
+    RegressionCase(
+        "RM-STANDIN-SPACE-RECOVERY-001",
+        "Resident stand-in survives system Space switch round trip",
+        "human",
+        "human-required",
+        "human",
+        (
+            "macos-27",
+            "accessibility",
+            "multi-space",
+            "physical-input",
+            "visual-observation",
+        ),
+        "Verify on a real desktop that resident stand-ins stay displayed in their target slots after switching away from and back to their Space with the system Space shortcut, and that every visible SnapshotProxy slot recovers without a silent hole while remaining bound to its single Space.",
+        (
+            "Run prepare and let the Agent start a temporary daemon with at least two windows whose minimum size exceeds their slot so they park behind resident stand-in proxies on Space 1.",
+            "A human switches from Space 1 to an adjacent Space with the system Space shortcut, then quickly switches back to Space 1, optionally repeating the round trip and interleaving a swap or container resize.",
+            "A human confirms every resident stand-in is still visible at its target slot rect with the real window parked, captures screenshots or a short recording, and runs verify.",
+        ),
+        (
+            "The interrupted resident cover is not dismissed or unregistered and stays pinned to its newest target slot rect.",
+            "Returning to Space 1 shows every resident proxy in its target slot; repeated fast switches leave no visible SnapshotProxy slot without a presented cover.",
+            "Stand-ins stay bound to their single Space (no cross-Space presentation); spool status --windows --json does not report an absent proxy as onscreen.",
+            "Missing accessibility, multi-space, or visual-observation records BLOCKED rather than PASS; the item remains pending human acceptance and is not checked off.",
+        ),
+        (
+            "Quit the temporary daemon through Local IPC, restore any moved windows and Spaces, and run cleanup check.",
+        ),
+        300,
+        areas=("space", "capture", "presentation"),
+    ),
 )
 
 # Explicit prefix -> area table for `run --changed`.
@@ -982,6 +1013,18 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule("crates/spool-platform/", PLATFORM_AREAS),
     # Daemon.
     PathAreaRule("crates/spool-daemon/src/engine_host.rs", ("engine",)),
+    PathAreaRule(
+        "crates/spool-daemon/src/engine_host/standins/",
+        ("engine", "space", "capture", "presentation"),
+    ),
+    PathAreaRule(
+        "crates/spool-daemon/src/engine_host/transition/",
+        ("engine", "space", "capture"),
+    ),
+    PathAreaRule(
+        "crates/spool-daemon/src/engine_host/dump/",
+        ("engine", "space"),
+    ),
     PathAreaRule("crates/spool-daemon/src/engine_host/", ("engine",)),
     PathAreaRule("crates/spool-daemon/src/engine_loop.rs", ("engine", "perf")),
     PathAreaRule("crates/spool-daemon/src/snapshot_worker/", ("engine", "capture", "space")),

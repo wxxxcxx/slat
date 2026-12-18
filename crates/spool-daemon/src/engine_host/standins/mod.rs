@@ -14,6 +14,7 @@ mod floating;
 mod session_poll;
 mod space;
 mod space_rebuild;
+mod space_recover;
 
 pub(crate) use control_grace::ControlGrace;
 #[cfg(test)]

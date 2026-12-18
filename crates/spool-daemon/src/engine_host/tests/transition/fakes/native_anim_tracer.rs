@@ -78,6 +78,10 @@ impl StandInPresenter for FlightRecordingStandIns {
         self.inner.register_snapshot(stand_in, target);
     }
 
+    fn unregister_snapshot(&mut self, stand_in: StandIn) {
+        self.inner.unregister_snapshot(stand_in);
+    }
+
     fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, target: DomainRect) {
         self.flights.borrow_mut().push((
             legacy_logical_to_surface(stand_in),
