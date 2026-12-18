@@ -246,6 +246,10 @@ pub(crate) fn host_with_state_and_config_and_observer(
         terminated_pids: Vec::new(),
         reject_terminate: false,
         events: Rc::new(RefCell::new(Vec::new())),
+        space_lifecycle_requests: Vec::new(),
+        create_space_outcome: None,
+        destroy_space_outcome: None,
+        move_space_outcome: None,
     };
     let state = Rc::new(RefCell::new(world));
     let diagnostics = TestDiagnostics::default();

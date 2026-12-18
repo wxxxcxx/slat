@@ -1,7 +1,7 @@
 use super::types::{ReadError, WindowWriteError};
 use crate::{
-    DisplayId, Point, ProcessId, Rect, SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome,
-    TransitionKind, WindowId,
+    CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
+    SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome, TransitionKind, WindowId,
 };
 
 pub trait PointerWriting {
@@ -273,6 +273,28 @@ pub trait WindowWriting {
             "this writer cannot terminate applications".into(),
         ))
     }
+    /// Create a desktop Space on `display_id`, confirmed by live readback.
+    fn create_space_on_display(&self, _display_id: &DisplayId) -> CreateSpaceOutcome {
+        CreateSpaceOutcome::Unsupported
+    }
+    /// Destroy `space_id` (at 0-based `space_index`) on `display_id`.
+    fn destroy_space_on_display(
+        &self,
+        _display_id: &DisplayId,
+        _space_id: SpaceId,
+        _space_index: usize,
+    ) -> DestroySpaceOutcome {
+        DestroySpaceOutcome::Unsupported
+    }
+    /// Move `space_id` to 0-based `target_index` on `display_id`.
+    fn move_space_on_display(
+        &self,
+        _display_id: &DisplayId,
+        _space_id: SpaceId,
+        _target_index: usize,
+    ) -> MoveSpaceOutcome {
+        MoveSpaceOutcome::Unsupported
+    }
 }
 
 /// Borrowed writers are writers themselves, so the engine's writer-chain
@@ -317,5 +339,27 @@ impl<W: WindowWriting + ?Sized> WindowWriting for &W {
 
     fn terminate_application(&self, pid: i32) -> Result<(), WindowWriteError> {
         (**self).terminate_application(pid)
+    }
+
+    fn create_space_on_display(&self, display_id: &DisplayId) -> CreateSpaceOutcome {
+        (**self).create_space_on_display(display_id)
+    }
+
+    fn destroy_space_on_display(
+        &self,
+        display_id: &DisplayId,
+        space_id: SpaceId,
+        space_index: usize,
+    ) -> DestroySpaceOutcome {
+        (**self).destroy_space_on_display(display_id, space_id, space_index)
+    }
+
+    fn move_space_on_display(
+        &self,
+        display_id: &DisplayId,
+        space_id: SpaceId,
+        target_index: usize,
+    ) -> MoveSpaceOutcome {
+        (**self).move_space_on_display(display_id, space_id, target_index)
     }
 }

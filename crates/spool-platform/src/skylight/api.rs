@@ -28,6 +28,11 @@ struct SkyLightApi {
         unsafe extern "C" fn(*const CFType, *mut CGSize, *mut CGSize, *mut CGSize),
 }
 
+pub(super) fn main_connection_id() -> Result<i32, ReadError> {
+    let api = api()?;
+    Ok(unsafe { (api.main_connection_id)() })
+}
+
 pub(crate) fn active_space() -> Result<SpaceId, ReadError> {
     let api = api()?;
     let connection = unsafe { (api.main_connection_id)() };

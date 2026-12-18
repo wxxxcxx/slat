@@ -320,6 +320,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             terminated_pids: Vec::new(),
             reject_terminate: false,
             events: Rc::new(RefCell::new(Vec::new())),
+            ..TestWorld::default()
         };
         let state = Rc::new(RefCell::new(world));
         let standins = RecordingEngineStandIns::default();

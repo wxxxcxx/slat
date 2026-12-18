@@ -4,6 +4,7 @@ mod gesture;
 mod handover_notify;
 mod iohid;
 mod readback;
+pub(crate) mod space_lifecycle;
 mod switch;
 #[cfg(test)]
 mod tests;

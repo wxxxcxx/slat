@@ -29,6 +29,7 @@ mod reconcile;
 mod restore;
 mod rules;
 mod slot_drag;
+mod space_lifecycle;
 mod standin;
 mod standin_controls;
 mod tree;
@@ -177,6 +178,10 @@ pub use rules::{
 pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
     hovered_tiled_window, visible_rect_difference,
+};
+pub use space_lifecycle::{
+    CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget, MoveSpaceOutcome, MoveSpaceTarget,
+    plan_destroy_space, plan_move_space,
 };
 pub use standin::{
     ProxyFacts, ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding,

@@ -1,6 +1,7 @@
 //! Space switching, visible-Space sync and multi-display tests.
 
 mod duplicate_space_owner;
+mod lifecycle;
 mod multi_display_sync;
 mod space_index_rules;
 mod standin_and_rebuild;

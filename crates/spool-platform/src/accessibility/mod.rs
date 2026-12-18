@@ -10,7 +10,8 @@ mod tests;
 mod window;
 
 pub(crate) use attributes::{
-    frame as element_frame, perform_action, window_id_of, window_id_within,
+    copy_attribute, frame as element_frame, perform_action, string_attribute, window_id_of,
+    window_id_within,
 };
 #[allow(unused_imports)]
 pub(crate) use controls::{

@@ -3,6 +3,13 @@ use super::*;
 #[derive(Clone)]
 pub(crate) struct TestDesktop(pub(crate) Rc<RefCell<TestWorld>>);
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SpaceLifecycleRequest {
+    Create(DisplayId),
+    Destroy(DisplayId, SpaceId, usize),
+    Move(DisplayId, SpaceId, usize),
+}
+
 pub(crate) struct TestWorld {
     pub(crate) windows: Vec<LiveWindow>,
     pub(crate) limits: HashMap<WindowId, WindowLimits>,
@@ -168,6 +175,10 @@ pub(crate) struct TestWorld {
     pub(crate) terminated_pids: Vec<i32>,
     pub(crate) reject_terminate: bool,
     pub(crate) events: Rc<RefCell<Vec<String>>>,
+    pub(crate) space_lifecycle_requests: Vec<SpaceLifecycleRequest>,
+    pub(crate) create_space_outcome: Option<CreateSpaceOutcome>,
+    pub(crate) destroy_space_outcome: Option<DestroySpaceOutcome>,
+    pub(crate) move_space_outcome: Option<MoveSpaceOutcome>,
 }
 
 impl Default for TestWorld {
@@ -260,6 +271,10 @@ impl Default for TestWorld {
             terminated_pids: Vec::new(),
             reject_terminate: false,
             events: Rc::new(RefCell::new(Vec::new())),
+            space_lifecycle_requests: Vec::new(),
+            create_space_outcome: None,
+            destroy_space_outcome: None,
+            move_space_outcome: None,
         }
     }
 }

@@ -95,6 +95,30 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<W> {
     fn terminate_application(&self, pid: i32) -> Result<(), WindowWriteError> {
         self.0.terminate_application(pid)
     }
+
+    fn create_space_on_display(&self, display_id: &DisplayId) -> spool_domain::CreateSpaceOutcome {
+        self.0.create_space_on_display(display_id)
+    }
+
+    fn destroy_space_on_display(
+        &self,
+        display_id: &DisplayId,
+        space_id: SpaceId,
+        space_index: usize,
+    ) -> spool_domain::DestroySpaceOutcome {
+        self.0
+            .destroy_space_on_display(display_id, space_id, space_index)
+    }
+
+    fn move_space_on_display(
+        &self,
+        display_id: &DisplayId,
+        space_id: SpaceId,
+        target_index: usize,
+    ) -> spool_domain::MoveSpaceOutcome {
+        self.0
+            .move_space_on_display(display_id, space_id, target_index)
+    }
 }
 
 /// The plain registry writer: logical domain ids translated to platform

@@ -6,8 +6,9 @@
 //! capabilities are probed at engine-loop boundaries and cached per window.
 
 use spool_domain::{
-    LogicalWindowId, StandInControl, StandInControlCapabilities, StandInControlsPresentationSpec,
-    WindowId, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
+    DisplayId, LogicalWindowId, SpaceId, StandInControl, StandInControlCapabilities,
+    StandInControlsPresentationSpec, WindowId, WindowWriteError, WindowWriting, WriteIntent,
+    WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -201,6 +202,30 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
 
     fn terminate_application(&self, pid: i32) -> Result<(), WindowWriteError> {
         self.inner.terminate_application(pid)
+    }
+
+    fn create_space_on_display(&self, display_id: &DisplayId) -> spool_domain::CreateSpaceOutcome {
+        self.inner.create_space_on_display(display_id)
+    }
+
+    fn destroy_space_on_display(
+        &self,
+        display_id: &DisplayId,
+        space_id: SpaceId,
+        space_index: usize,
+    ) -> spool_domain::DestroySpaceOutcome {
+        self.inner
+            .destroy_space_on_display(display_id, space_id, space_index)
+    }
+
+    fn move_space_on_display(
+        &self,
+        display_id: &DisplayId,
+        space_id: SpaceId,
+        target_index: usize,
+    ) -> spool_domain::MoveSpaceOutcome {
+        self.inner
+            .move_space_on_display(display_id, space_id, target_index)
     }
 }
 #[cfg(test)]

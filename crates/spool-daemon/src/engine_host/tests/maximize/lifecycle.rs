@@ -185,6 +185,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         terminated_pids: Vec::new(),
         reject_terminate: false,
         events: Rc::new(RefCell::new(Vec::new())),
+        ..TestWorld::default()
     }));
 
     let make_host = || {

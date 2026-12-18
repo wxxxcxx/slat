@@ -8,11 +8,12 @@ use crate::standin_host::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
 use spool_domain::SystemEvent;
 use spool_domain::{
     BackdropPresenting, BackdropState, BackdropSurface, BackdropSurfaceKey, ContainerSwapOutcome,
-    ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
-    DisplayFocusOutcome, DisplayId, DisplayInfo, EngineCommand, EngineCommandResult,
-    FloatingMoveOutcome, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
-    InteractionPresenting, KnownSpaceView, KnownSpaces, LayoutConfig, LayoutEffect, LiveWindow,
-    ManualReconcileOutcome, PassFacts, PassOrigin, PauseReason, Point, PointerCursor, PointerEvent,
+    ContainerSwapRejection, CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget,
+    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
+    DisplayInfo, EngineCommand, EngineCommandResult, FloatingMoveOutcome, FocusCommand,
+    FocusDirection, FocusOwner, GeometryOutcome, InteractionPresenting, KnownSpaceView,
+    KnownSpaces, LayoutConfig, LayoutEffect, LiveWindow, ManualReconcileOutcome, MoveSpaceOutcome,
+    MoveSpaceTarget, PassFacts, PassOrigin, PauseReason, Point, PointerCursor, PointerEvent,
     PointerOrigin, PointerReading, PointerWriting, PresentationBegin, PresentationDecision,
     ProcessId, Reach, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome,
     RuleAction, RuleApplication, RuleDecision, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget,

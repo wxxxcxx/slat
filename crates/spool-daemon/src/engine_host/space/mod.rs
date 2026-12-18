@@ -1,5 +1,6 @@
 use super::*;
 
+mod lifecycle;
 mod membership;
 mod moves;
 mod sequencer;

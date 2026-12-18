@@ -561,6 +561,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         terminated_pids: Vec::new(),
         reject_terminate: false,
         events: Rc::new(RefCell::new(Vec::new())),
+        ..TestWorld::default()
     };
     let state = Rc::new(RefCell::new(world));
     let standins = RecordingEngineStandIns::default();
@@ -720,6 +721,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         terminated_pids: Vec::new(),
         reject_terminate: false,
         events: Rc::new(RefCell::new(Vec::new())),
+        ..TestWorld::default()
     };
     let state = Rc::new(RefCell::new(world));
     let standins = RecordingEngineStandIns::default();

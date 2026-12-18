@@ -160,7 +160,7 @@ pub(super) fn size_attribute_outcome(element: &AXUIElement, name: &str) -> Attri
     }
 }
 
-pub(super) fn string_attribute(
+pub(crate) fn string_attribute(
     element: &AXUIElement,
     name: &str,
 ) -> Result<Option<String>, ReadError> {

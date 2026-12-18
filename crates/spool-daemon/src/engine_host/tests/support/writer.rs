@@ -217,6 +217,54 @@ impl WindowWriting for TestWriter {
         Ok(())
     }
 
+    fn create_space_on_display(&self, display_id: &DisplayId) -> CreateSpaceOutcome {
+        let mut world = self.0.borrow_mut();
+        world
+            .space_lifecycle_requests
+            .push(SpaceLifecycleRequest::Create(display_id.clone()));
+        world
+            .create_space_outcome
+            .unwrap_or(CreateSpaceOutcome::Unsupported)
+    }
+
+    fn destroy_space_on_display(
+        &self,
+        display_id: &DisplayId,
+        space_id: SpaceId,
+        space_index: usize,
+    ) -> DestroySpaceOutcome {
+        let mut world = self.0.borrow_mut();
+        world
+            .space_lifecycle_requests
+            .push(SpaceLifecycleRequest::Destroy(
+                display_id.clone(),
+                space_id,
+                space_index,
+            ));
+        world
+            .destroy_space_outcome
+            .unwrap_or(DestroySpaceOutcome::Unsupported)
+    }
+
+    fn move_space_on_display(
+        &self,
+        display_id: &DisplayId,
+        space_id: SpaceId,
+        target_index: usize,
+    ) -> MoveSpaceOutcome {
+        let mut world = self.0.borrow_mut();
+        world
+            .space_lifecycle_requests
+            .push(SpaceLifecycleRequest::Move(
+                display_id.clone(),
+                space_id,
+                target_index,
+            ));
+        world
+            .move_space_outcome
+            .unwrap_or(MoveSpaceOutcome::Unsupported)
+    }
+
     fn enter_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let mut world = self.0.borrow_mut();
         world.fullscreen_attempts.push(window_id);
