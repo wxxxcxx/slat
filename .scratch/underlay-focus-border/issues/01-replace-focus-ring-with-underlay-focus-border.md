@@ -11,9 +11,10 @@ Evidence: .scratch/underlay-focus-border/evidence-01.json
 
 ## 范围
 
-1. **新增 `BackdropState::Focused`**：
-   - `crates/spool-domain/src/presentation/backdrop.rs`：新增 `Focused` 变体与默认 token（`2.0pt White @ 0.65`，极淡底托，无发光，路由到 Underlay band）。
-   - `crates/spool-domain/src/backdrop/surfaces.rs`：`BackdropCandidates` 新增 `focused: Option<LogicalWindowId>`，优先级低于 `Drag*` / `Maximized`。
+1. **新增 `BackdropState::Focused`（含同 Space 切换平移动画）**：
+   - `crates/spool-domain/src/presentation/backdrop.rs`：新增 `Focused` 变体与默认 token（`2.0pt White @ 0.65`，极淡底托，无发光，路由到 Underlay band，含焦点切换过渡时长 token 如 `200ms`）。
+   - `crates/spool-domain/src/backdrop/surfaces.rs`：`BackdropSurfaceKey` 新增 Space 级单例 `Focused`（确保同 Space 内切换平铺焦点时复用同一 Underlay `CALayer`），`BackdropCandidates` 新增 `focused: Option<LogicalWindowId>`，优先级低于 `Drag*` / `Maximized`。
+   - `crates/spool-platform/src/underlay/`：同 Space 内 `Focused` 层已存在且目标 rect 变化时，使用 Core Animation ease-out 补间动画平滑移动/缩放边框到新窗口后面；首次出现直接就位不从 `(0,0)` 飞入。
    - `crates/spool-daemon/src/engine_host/standins/floating.rs`：`present_backdrop` 传入当前 Space 真实聚焦的平铺窗口（非 `view.focus_owner` 回退）；`focus/ring.rs` 在焦点变化时触发 `present_backdrop()`。
 2. **移除闪烁 `FocusRing`**：
    - 清理 `presentation/focus_ring.rs`、`overlay/focus_ring.rs`、`engine_host/focus/ring.rs` 闪烁播放链路及 `default.toml` / `config.rs` 中的 `focusRing` 配置（确保旧配置含 `focusRing` 走未知键警告）。
