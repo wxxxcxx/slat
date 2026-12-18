@@ -152,6 +152,14 @@ impl StandInPresenter for Presenter {
             proxies,
         }
     }
+    fn animate_stand_in_frame(
+        &mut self,
+        _stand_in: StandIn,
+        _target: Rect,
+        _duration_ms: u64,
+    ) -> bool {
+        true
+    }
 }
 
 pub(super) type RecordedResizeResult = (WindowId, u64, ResizeCompletion);

@@ -1,12 +1,11 @@
 //! The stand-in half of the Frame Animation timeline (ADR-0046 as amended by
 //! Item #155).
 //!
-//! A Snapshot Proxy is Spool's own `NSWindow`, so it needs no AX write and no
-//! end-check readback: the engine interpolates its frame on the same tick,
-//! with the same [`FrameAnimationSpec`], and writes it with one direct
-//! `setFrame`. That is what makes a seam's two sides move as one motion —
-//! previously the real window followed the engine's 220 ms timeline while the
-//! stand-in followed an AppKit animation of its own.
+//! A Snapshot Proxy is Spool's own `NSWindow`: takeoff writes the exact
+//! origin, hands one `NSAnimationContext` tween to AppKit, and the engine
+//! lands the exact target at the [`FrameAnimationSpec`] deadline (ADR-0047
+//! Amendment). That is what keeps the in-flight motion cheap and smooth while
+//! the real window stays parked until the endpoint.
 //!
 //! The identity semantics are untouched: who the cover substitutes, when the
 //! endpoint switches and the cover/landing order all stay in
@@ -59,6 +58,10 @@ where
             self.complete_stand_in_cover(window_id, disposition);
             return;
         }
+        let first_takeoff = !self.frame_animator.stand_ins.contains_key(&window_id);
+        // Insert before touching the platform so a refused takeoff placement
+        // or animation hand-off still reaches `degrade_stand_in_frame_animation`
+        // and reports visibly (engineering rule 5).
         self.frame_animator.stand_ins.insert(
             window_id,
             StandInFrameAnimation {
@@ -68,6 +71,17 @@ where
                 last_written: from,
             },
         );
+        if first_takeoff && !self.standins.set_stand_in_frame(window_id, from) {
+            self.degrade_stand_in_frame_animation(window_id, to);
+            return;
+        }
+        let duration_ms = self.frame_animation_spec.duration.as_millis() as u64;
+        if !self
+            .standins
+            .animate_stand_in_frame(window_id, to, duration_ms)
+        {
+            self.degrade_stand_in_frame_animation(window_id, to);
+        }
     }
 
     /// One stand-in sits on its target and its timeline is over: hand the

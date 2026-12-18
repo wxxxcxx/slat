@@ -1,9 +1,11 @@
 //! Frame Animation: the engine's own stand-in timeline.
 //!
 //! Item #196 ticket 03 removed the real-window AX per-frame track. A changed
-//! window's visible motion is carried by a Spool-owned stand-in whose frame
-//! is interpolated on the engine loop clock; the real window only takes one
-//! instant `Park` or `Unpark` write at the episode's endpoints.
+//! window's visible motion is carried by a Spool-owned stand-in: takeoff hands
+//! one `NSAnimationContext` tween to AppKit and the engine only waits for the
+//! episode deadline before landing the exact target (ADR-0047 Amendment). The
+//! real window only takes one instant `Park` or `Unpark` write at the
+//! episode's endpoints.
 
 mod advance;
 mod interrupt;
@@ -15,7 +17,7 @@ use super::*;
 use spool_domain::LogicalWindowId;
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, FrameAnimationSpec, SpaceId, frame_rate_ceiling_hz,
-    frame_write_axes, frame_write_budget,
+    frame_write_axes,
 };
 use std::collections::BTreeSet;
 use std::time::Instant;

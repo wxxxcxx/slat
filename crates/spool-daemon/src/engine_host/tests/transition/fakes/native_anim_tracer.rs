@@ -20,6 +20,7 @@ pub(crate) struct FlightRecordingStandIns {
     pub inner: RecordingEngineStandIns,
     pub(crate) flights: Rc<RefCell<Vec<(WindowId, DomainRect, u64)>>>,
     pub(crate) frames: Rc<RefCell<Vec<(WindowId, DomainRect)>>>,
+    pub(crate) animations: Rc<RefCell<Vec<(WindowId, DomainRect, u64)>>>,
     pub(crate) cancels: Rc<RefCell<Vec<WindowId>>>,
 }
 
@@ -29,6 +30,7 @@ impl FlightRecordingStandIns {
             inner,
             flights: Rc::new(RefCell::new(Vec::new())),
             frames: Rc::new(RefCell::new(Vec::new())),
+            animations: Rc::new(RefCell::new(Vec::new())),
             cancels: Rc::new(RefCell::new(Vec::new())),
         }
     }
@@ -90,6 +92,21 @@ impl StandInPresenter for FlightRecordingStandIns {
             .borrow_mut()
             .push((legacy_logical_to_surface(stand_in), rect));
         self.inner.set_stand_in_frame(stand_in, rect)
+    }
+
+    fn animate_stand_in_frame(
+        &mut self,
+        stand_in: StandIn,
+        target: DomainRect,
+        duration_ms: u64,
+    ) -> bool {
+        self.animations.borrow_mut().push((
+            legacy_logical_to_surface(stand_in),
+            target,
+            duration_ms,
+        ));
+        self.inner
+            .animate_stand_in_frame(stand_in, target, duration_ms)
     }
 
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {

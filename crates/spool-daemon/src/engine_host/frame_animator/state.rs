@@ -5,8 +5,7 @@
 //! no ports, no writes.
 
 use spool_domain::{
-    FRAME_ANIMATION_DEFAULT_HZ, FrameAnimationSpec, LogicalWindowId, ORIGIN_TOLERANCE, Rect,
-    SIZE_TOLERANCE, frame_hz_after,
+    FRAME_ANIMATION_DEFAULT_HZ, FrameAnimationSpec, LogicalWindowId, Rect, frame_hz_after,
 };
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -16,10 +15,8 @@ use std::time::{Duration, Instant};
 pub(in crate::engine_host) struct FrameClock {
     pub(super) hz: u32,
     pub(super) last_emit: Option<Instant>,
-    pub(super) last_cost: Option<Duration>,
     pub(super) over_budget_streak: u32,
     pub(super) headroom_streak: u32,
-    pub(super) cursor: usize,
 }
 
 impl Default for FrameClock {
@@ -27,16 +24,15 @@ impl Default for FrameClock {
         Self {
             hz: FRAME_ANIMATION_DEFAULT_HZ,
             last_emit: None,
-            last_cost: None,
             over_budget_streak: 0,
             headroom_streak: 0,
-            cursor: 0,
         }
     }
 }
 
-/// One stand-in's engine-driven frame timeline. The stand-in is Spool's own
-/// window: one direct `setFrame` per tick moves it.
+/// One stand-in's frame timeline. The in-flight geometry belongs to one
+/// AppKit animation; the engine waits for the deadline and lands the exact
+/// target with one `setFrame`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::engine_host) struct StandInFrameAnimation {
     pub(super) from: Rect,
@@ -129,14 +125,5 @@ impl FrameAnimator {
             ceiling,
         );
         self.clock.last_emit = Some(now);
-        self.clock.last_cost = Some(cost);
     }
-}
-
-/// Whether two frames agree within the layout tolerances.
-pub(super) fn frames_agree(left: Rect, right: Rect) -> bool {
-    (left.origin.x - right.origin.x).abs() <= ORIGIN_TOLERANCE
-        && (left.origin.y - right.origin.y).abs() <= ORIGIN_TOLERANCE
-        && (left.size.width - right.size.width).abs() <= SIZE_TOLERANCE
-        && (left.size.height - right.size.height).abs() <= SIZE_TOLERANCE
 }

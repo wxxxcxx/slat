@@ -33,6 +33,14 @@ impl StandInPresenter for FailingStandIns {
         self.frames.borrow_mut().push((stand_in, rect));
         true
     }
+    fn animate_stand_in_frame(
+        &mut self,
+        _stand_in: StandIn,
+        _target: Rect,
+        _duration_ms: u64,
+    ) -> bool {
+        true
+    }
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
         self.timelines.borrow_mut().remove(&stand_in);
     }
@@ -121,10 +129,10 @@ fn a_refused_frame_write_stops_lands_once_and_reports_once() {
     standins.failing.borrow_mut().insert(logical);
     world.borrow_mut().reject_writes_for = Some(id);
 
-    host.advance_frame_animations(now + Duration::from_millis(10));
+    host.advance_frame_animations(now + Duration::from_millis(310));
     assert!(
         host.stand_in_frame_animation(logical).is_none(),
-        "one refused frame ends the timeline"
+        "one refused landing ends the timeline"
     );
     // The flight completion still queues its landing; the landing write is
     // refused too, so the cover is retained and the refusal is reported.
@@ -163,6 +171,37 @@ fn a_refused_frame_write_stops_lands_once_and_reports_once() {
 }
 
 #[test]
+fn a_refused_takeoff_placement_reports_and_ends_the_timeline() {
+    let (mut host, _world, standins, diagnostics) = failing_host();
+    let id = WindowId(1);
+    let logical = LogicalWindowId(1);
+    let now = Instant::now();
+    standins.failing.borrow_mut().insert(logical);
+    start_flight(
+        &mut host,
+        id,
+        rect(0.0, 0.0, 100.0, 100.0),
+        rect(400.0, 0.0, 100.0, 100.0),
+        now,
+    );
+    assert!(
+        host.stand_in_frame_animation(logical).is_none(),
+        "a refused takeoff placement leaves no timeline behind"
+    );
+    assert!(
+        standins.timelines.borrow().is_empty(),
+        "the platform timeline bookkeeping is ended"
+    );
+    let degraded = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "frame animation degraded")
+        .count();
+    assert_eq!(degraded, 1, "the refused takeoff reports once");
+}
+
+#[test]
 fn a_clamped_window_degrades_after_the_bounded_repair_and_reports_once() {
     let (mut host, world, standins, diagnostics) = failing_host();
     let id = WindowId(1);
@@ -180,9 +219,9 @@ fn a_clamped_window_degrades_after_the_bounded_repair_and_reports_once() {
         ticks += 1;
     }
     assert!(host.stand_in_frame_animation(logical).is_none());
-    assert_eq!(
-        ticks, 1,
-        "the stand-in refusal is not retried for the whole duration"
+    assert!(
+        ticks > 1,
+        "the AppKit flight runs to its deadline before the refused landing"
     );
     let events = diagnostics.0.borrow().clone();
     let degraded = events
@@ -207,7 +246,7 @@ fn an_unreadable_visual_frame_degrades_the_end_check_and_lands_once() {
     start_flight(&mut host, id, from, to, now);
     standins.failing.borrow_mut().insert(logical);
 
-    host.advance_frame_animations(now + Duration::from_millis(10));
+    host.advance_frame_animations(now + Duration::from_millis(310));
     assert!(host.stand_in_frame_animation(logical).is_none());
     host.drain_transition_completions();
     let events = diagnostics.0.borrow().clone();
@@ -280,7 +319,7 @@ fn a_repeat_degradation_reports_once_then_on_its_gate() {
             .borrow_mut()
             .insert(LogicalWindowId(u64::from(id.0)));
     }
-    host.advance_frame_animations(now + Duration::from_millis(10));
+    host.advance_frame_animations(now + Duration::from_millis(310));
     let reports = diagnostics
         .0
         .borrow()

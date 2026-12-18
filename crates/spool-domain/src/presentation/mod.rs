@@ -41,8 +41,8 @@ pub use primitives::{
     PresentationState, PresentationWindowLevel,
 };
 pub use standin::{
-    BAND_VEIL_PLATEAU_TRANSITION, STANDIN_SHEEN_STOP_COUNT, StandInControlsPresentationSpec,
-    StandInPresentationSpec, StandInSheenStop,
+    BAND_VEIL_PLATEAU_TRANSITION, STANDIN_FLIGHT_EASING_CONTROL_POINTS, STANDIN_SHEEN_STOP_COUNT,
+    StandInControlsPresentationSpec, StandInPresentationSpec, StandInSheenStop,
 };
 pub use toast::{
     TOAST_APPEAR_DURATION_MS, TOAST_BACKGROUND_ALPHA, TOAST_CORNER_RADIUS, TOAST_FADE_DURATION_MS,

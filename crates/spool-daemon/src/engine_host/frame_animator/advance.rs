@@ -1,6 +1,5 @@
 //! The per-frame driver of the stand-in Frame Animation timeline.
 
-use super::state::frames_agree;
 use super::*;
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -33,72 +32,38 @@ where
             .and_then(|display| self.desktop.display_refresh_rate_hz(&display.id));
         let ceiling = frame_rate_ceiling_hz(refresh_rate_hz, self.spaces.config().loop_hz)
             .clamp(spec.min_hz, spec.max_hz);
-        let budget = frame_write_budget(
-            &spec,
-            self.frame_animator.clock.last_cost,
-            self.frame_animator.clock.hz,
-        );
         let started = Instant::now();
-        let mut operations = 0usize;
         let stand_in_ids: Vec<LogicalWindowId> =
             self.frame_animator.stand_ins.keys().copied().collect();
-        let count = stand_in_ids.len();
-        let start = self.frame_animator.clock.cursor % count.max(1);
-        let mut written = 0usize;
-        for offset in 0..count {
-            let window_id = stand_in_ids[(start + offset) % count];
-            if operations > 0 && operations + 1 > budget {
-                break;
-            }
-            if self.write_stand_in_frame(window_id, &spec, now) {
-                operations += 1;
-                written += 1;
-            }
-        }
-        if count > 0 {
-            self.frame_animator.clock.cursor = (start + written) % count;
+        for window_id in stand_in_ids {
+            self.land_stand_in_frame(window_id, &spec, now);
         }
         let cost = started.elapsed();
         self.frame_animator.record_frame(&spec, now, cost, ceiling);
     }
 
-    /// Write one stand-in frame at `now`; `true` when the platform took it.
-    fn write_stand_in_frame(
+    /// Land one stand-in on its exact target once `now` reaches the deadline.
+    fn land_stand_in_frame(
         &mut self,
         window_id: LogicalWindowId,
         spec: &FrameAnimationSpec,
         now: Instant,
-    ) -> bool {
+    ) {
         let Some(mut animation) = self.frame_animator.stand_ins.get(&window_id).copied() else {
-            return false;
+            return;
         };
         let elapsed = animation.elapsed(now);
-        let finishing = spec.finished(elapsed);
-        let frame = if finishing {
-            animation.to
-        } else {
-            spec.frame(animation.from, animation.to, elapsed)
-        };
-        let moved = if finishing {
-            animation.last_written != frame
-        } else {
-            !frames_agree(animation.last_written, frame)
-        };
-        if !moved {
-            if finishing {
-                self.finish_stand_in_frame_animation(window_id);
-            }
-            return false;
+        if !spec.finished(elapsed) {
+            // AppKit owns the in-flight geometry; the engine only waits for
+            // the deadline and never writes per-frame `setFrame`.
+            return;
         }
-        if !self.standins.set_stand_in_frame(window_id, frame) {
+        if !self.standins.set_stand_in_frame(window_id, animation.to) {
             self.degrade_stand_in_frame_animation(window_id, animation.to);
-            return false;
+            return;
         }
-        animation.last_written = frame;
+        animation.last_written = animation.to;
         self.frame_animator.stand_ins.insert(window_id, animation);
-        if finishing {
-            self.finish_stand_in_frame_animation(window_id);
-        }
-        true
+        self.finish_stand_in_frame_animation(window_id);
     }
 }

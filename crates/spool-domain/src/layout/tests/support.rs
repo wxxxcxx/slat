@@ -243,6 +243,14 @@ impl StandInPresenter for RecordingStandIns {
             .push((stand_in, target));
         self.note(format!("standin:snapshot:{}", stand_in.0));
     }
+    fn animate_stand_in_frame(
+        &mut self,
+        _stand_in: StandIn,
+        _target: Rect,
+        _duration_ms: u64,
+    ) -> bool {
+        true
+    }
 }
 
 pub(super) struct Fixture {

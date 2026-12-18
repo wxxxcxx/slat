@@ -16,6 +16,14 @@ impl StandInPresenter for TestStandIns {
         }
     }
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
+    fn animate_stand_in_frame(
+        &mut self,
+        _stand_in: StandIn,
+        _target: Rect,
+        _duration_ms: u64,
+    ) -> bool {
+        true
+    }
 }
 
 impl EngineStandIns for TestStandIns {
@@ -77,6 +85,8 @@ pub(crate) struct RecordingEngineStandIns {
     /// serves both sides of a seam (Item #155).
     pub(crate) stand_in_timelines: Rc<RefCell<BTreeSet<StandIn>>>,
     pub(crate) stand_in_frames: Rc<RefCell<Vec<(StandIn, DomainRect)>>>,
+    /// One-shot AppKit animations the engine requested: `(window, target, duration_ms)`.
+    pub(crate) stand_in_animations: Rc<RefCell<Vec<(StandIn, DomainRect, u64)>>>,
     /// The surface each logical window's stand-in is currently bound to.
     pub(crate) surface_bindings: Rc<RefCell<BTreeMap<LogicalWindowId, WindowId>>>,
     /// Every `rebind_surface` call in order: `(logical, new_surface)`.
@@ -169,6 +179,18 @@ impl StandInPresenter for RecordingEngineStandIns {
 
     fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: DomainRect) -> bool {
         self.stand_in_frames.borrow_mut().push((stand_in, rect));
+        true
+    }
+
+    fn animate_stand_in_frame(
+        &mut self,
+        stand_in: StandIn,
+        target: DomainRect,
+        duration_ms: u64,
+    ) -> bool {
+        self.stand_in_animations
+            .borrow_mut()
+            .push((stand_in, target, duration_ms));
         true
     }
 

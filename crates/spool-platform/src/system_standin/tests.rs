@@ -3,13 +3,14 @@ use super::helpers::{
     resized_child_frames,
 };
 use super::picture::SnapshotPictureCache;
+use super::port::standin_effect_state;
 use super::types::{FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING};
 use crate::proxy::PROXY_ANIMATION_BEHAVIOR;
-use objc2_app_kit::{NSImageScaling, NSWindowAnimationBehavior};
+use objc2_app_kit::{NSImageScaling, NSVisualEffectState, NSWindowAnimationBehavior};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
-    BlurredRgba, ProcessId, ReadError, Rect, RgbaPixels, StandInContent,
+    BlurredRgba, PresentationState, ProcessId, ReadError, Rect, RgbaPixels, StandInContent,
     StandInControlsPresentationSpec, StandInMode, StandInPresentationSpec, WindowId,
     WindowScreenshot,
 };
@@ -259,6 +260,22 @@ fn frame_timeline_targets_follow_one_stand_in_at_a_time() {
     targets.begin(WindowId(2), first);
     targets.end(WindowId(1));
     assert!(targets.targets(WindowId(2), first));
+}
+
+#[test]
+fn transition_disables_live_backdrop_blur_and_resident_restores_active() {
+    let state = StandInPresentationSpec::default().state;
+    assert_eq!(state, PresentationState::Active);
+    assert_eq!(
+        standin_effect_state(StandInMode::Transition, state),
+        NSVisualEffectState::Inactive,
+        "flying proxies must not sample the live backdrop"
+    );
+    assert_eq!(
+        standin_effect_state(StandInMode::Resident, state),
+        NSVisualEffectState::Active,
+        "resident proxies restore the configured active material"
+    );
 }
 
 #[test]

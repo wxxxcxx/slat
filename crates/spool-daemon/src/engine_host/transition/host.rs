@@ -8,14 +8,14 @@ where
     G: spool_domain::DiagnosticsReporting,
 {
     /// Hand queued park-path flights to the engine's frame timeline
-    /// (ADR-0046 as amended by Item #155): the stand-in's frame is written
-    /// per tick by the same animator, on the same `now` and
-    /// [`spool_domain::FrameAnimationSpec`] as the real windows, so both
-    /// sides of a seam move as one motion. No AppKit animation starts here.
-    /// A flight the engine cannot start (no cover window, or its frame
-    /// conversion failed) drops its flight state with a diagnostic: waiting
-    /// forever would hide the failure (engineering rule 5); the next pass
-    /// re-routes from live facts exactly like a refused landing.
+    /// (ADR-0046 as amended by Item #155, ADR-0047 Amendment): takeoff places
+    /// the cover, hands one AppKit animation to the platform and starts the
+    /// deadline on the same `now` and [`spool_domain::FrameAnimationSpec`] as
+    /// the engine's stand-in timeline. A flight the engine cannot start (no
+    /// cover window, or its frame conversion failed) drops its flight state
+    /// with a diagnostic: waiting forever would hide the failure (engineering
+    /// rule 5); the next pass re-routes from live facts exactly like a refused
+    /// landing.
     pub(in crate::engine_host) fn fly_pending_stand_in_flights(&mut self, now: Instant) {
         for flight in self.presentation.pending_stand_in_flights() {
             if self.standins.stand_in_rect(flight.window_id).is_none() {

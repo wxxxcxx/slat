@@ -34,6 +34,14 @@ impl StandInPresenter for RecordingPlatformPresenter {
             .borrow_mut()
             .push((legacy_logical_to_surface(stand_in), controls));
     }
+    fn animate_stand_in_frame(
+        &mut self,
+        _stand_in: StandIn,
+        _target: Rect,
+        _duration_ms: u64,
+    ) -> bool {
+        true
+    }
 }
 
 pub(crate) struct NoopSnapshotRuntime;

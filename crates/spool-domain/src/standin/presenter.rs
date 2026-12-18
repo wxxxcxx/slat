@@ -75,25 +75,39 @@ pub trait StandInPresenter {
         }
     }
 
-    /// Begin one engine-driven frame timeline for a stand-in (ADR-0046 as
-    /// amended by Item #155). The engine interpolates the stand-in's frame
-    /// itself — same tick, same spec, same budget as the real windows — so
-    /// the platform starts no animation of its own. `target` is the rect the
-    /// timeline heads for; it is recorded so a `present` at that rect is
-    /// recognized as the episode's own endpoint bookkeeping rather than a
-    /// competing frame command.
+    /// Begin one frame timeline for a stand-in (ADR-0046 as amended by Item
+    /// #155, ADR-0047 Amendment). The engine owns the episode deadline and
+    /// hands the in-flight geometry to the platform animator. `target` is the
+    /// rect the timeline heads for; it is recorded so a `present` at that
+    /// rect is recognized as the episode's own endpoint bookkeeping rather
+    /// than a competing frame command.
     fn begin_stand_in_frame_timeline(&mut self, _stand_in: StandIn, _target: Rect) {}
 
-    /// Write one interpolated frame directly: the engine owns the stand-in's
-    /// geometry for the length of its timeline, and there is no AppKit
-    /// animation to start, cancel or complete. Returns whether a proxy window
-    /// was there to take the frame; `false` makes the caller stop the timeline
-    /// and report once (failures stay visible, engineering rule 5).
+    /// Write one exact frame directly. Used for takeoff placement, the exact
+    /// landing write and Split Handle drag tracking; in-flight transitions use
+    /// [`Self::animate_stand_in_frame`]. Returns whether a proxy window was
+    /// there to take the frame; `false` makes the caller stop the timeline and
+    /// report once (failures stay visible, engineering rule 5).
     fn set_stand_in_frame(&mut self, _stand_in: StandIn, _rect: Rect) -> bool {
         true
     }
 
+    /// Hand one stand-in transition to AppKit's window animator instead of
+    /// driving `setFrame` on the engine tick. The platform fixes the window at
+    /// its current frame to cancel any in-flight animation, then animates to
+    /// `target` over `duration_ms` with the owner-accepted ease-out curve.
+    /// Returns whether a proxy window was there to take the animation.
+    fn animate_stand_in_frame(
+        &mut self,
+        _stand_in: StandIn,
+        _target: Rect,
+        _duration_ms: u64,
+    ) -> bool {
+        true
+    }
+
     /// End a stand-in's frame timeline bookkeeping (landed, cancelled or
-    /// interrupted). The frame the last tick wrote stays where it is.
+    /// interrupted). The cover stays where the last platform write or
+    /// in-flight animation left it.
     fn end_stand_in_frame_timeline(&mut self, _stand_in: StandIn) {}
 }

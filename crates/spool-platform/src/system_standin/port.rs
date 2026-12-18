@@ -4,12 +4,19 @@ use super::helpers::{
 use super::presenter::SystemStandInPresenter;
 use super::types::StandInWindow;
 use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
-use spool_domain::{
-    LogicalWindowId, ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent,
-    StandInControlsPresentation, StandInControlsPresentationSpec, StandInLanding, StandInMode,
-    StandInPresenter,
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2_app_kit::{
+    NSAnimatablePropertyContainer, NSAnimationContext, NSVisualEffectState, NSWindow,
 };
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_quartz_core::CAMediaTimingFunction;
+use spool_domain::{
+    LogicalWindowId, PresentationState, ProxyInventory, Rect, STANDIN_FLIGHT_EASING_CONTROL_POINTS,
+    SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation,
+    StandInControlsPresentationSpec, StandInLanding, StandInMode, StandInPresenter,
+};
+use std::ptr::NonNull;
 
 impl StandInPresenter for SystemStandInPresenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
@@ -89,8 +96,9 @@ impl StandInPresenter for SystemStandInPresenter {
         let stand_in = legacy_logical_to_surface(stand_in);
         self.modes.insert(stand_in, mode);
         let controls = self.controls;
+        let effect_state = self.presentation.state;
         if let Some(window) = self.windows.get_mut(&stand_in) {
-            apply_standin_mode(window, mode, controls);
+            apply_standin_mode(window, mode, controls, effect_state);
         }
     }
 
@@ -142,13 +150,12 @@ impl StandInPresenter for SystemStandInPresenter {
         self.frame_timeline_targets.begin(stand_in, target);
     }
 
-    /// One interpolated frame, written directly to Spool's own `NSWindow`
-    /// (ADR-0046 as amended by Item #155). No AppKit animation is started, no
-    /// `animationDuration` is set and no `animator()` proxy is used: the
-    /// engine's tick is the only thing moving this window, exactly like the
-    /// real windows it shares the timeline with. The effect view resizes with
-    /// the window and its children track it by autoresizing, so the frame
-    /// write is the whole cost of a tick.
+    /// Write one exact frame directly to Spool's own `NSWindow` (ADR-0046 as
+    /// amended by Item #155): the first takeoff position and the precise
+    /// landing target, plus Split Handle drag tracking (ADR-0047 §4). In-flight
+    /// transitions use [`Self::animate_stand_in_frame`] instead, so no AppKit
+    /// animation is cancelled or started here. The effect view resizes with
+    /// the window and its children track it by autoresizing.
     fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {
         let stand_in = legacy_logical_to_surface(stand_in);
         let Some(window) = self
@@ -162,6 +169,58 @@ impl StandInPresenter for SystemStandInPresenter {
             return false;
         };
         window.setFrame_display(app_kit_rect, true);
+        true
+    }
+
+    /// Hand one stand-in flight to AppKit's animator (ADR-0047 Amendment). The
+    /// in-flight tween is first fixed at the window's current frame with a
+    /// zero-duration context (retarget/interrupt), then one `NSAnimationContext`
+    /// drives `window.animator().setFrame:display:YES` to the target over
+    /// `duration_ms` with the owner-accepted ease-out curve.
+    fn animate_stand_in_frame(
+        &mut self,
+        stand_in: StandIn,
+        target: Rect,
+        duration_ms: u64,
+    ) -> bool {
+        let stand_in = legacy_logical_to_surface(stand_in);
+        let Some(window) = self
+            .proxies
+            .get(stand_in)
+            .map(|proxy| proxy.retained_window())
+        else {
+            return false;
+        };
+        let Ok(app_kit_rect) = self.app_kit_rect(target) else {
+            return false;
+        };
+        let fixed_frame = window.frame();
+        let cancel_window: Retained<NSWindow> = window.clone();
+        NSAnimationContext::runAnimationGroup(&RcBlock::new(
+            move |context: NonNull<NSAnimationContext>| {
+                let context = unsafe { context.as_ref() };
+                context.setDuration(0.0);
+                context.setAllowsImplicitAnimation(false);
+                cancel_window.animator().setFrame_display(fixed_frame, true);
+            },
+        ));
+        let points = STANDIN_FLIGHT_EASING_CONTROL_POINTS;
+        let timing = CAMediaTimingFunction::functionWithControlPoints(
+            points[0], points[1], points[2], points[3],
+        );
+        let duration = duration_ms as f64 / 1000.0;
+        let animation_window: Retained<NSWindow> = window;
+        NSAnimationContext::runAnimationGroup(&RcBlock::new(
+            move |context: NonNull<NSAnimationContext>| {
+                let context = unsafe { context.as_ref() };
+                context.setDuration(duration);
+                context.setTimingFunction(Some(&timing));
+                context.setAllowsImplicitAnimation(true);
+                animation_window
+                    .animator()
+                    .setFrame_display(app_kit_rect, true);
+            },
+        ));
         true
     }
 
@@ -286,13 +345,29 @@ fn effective_blur_radius_pixels(
 /// Update an existing proxy's visual mode in place: hide the controls and band
 /// views for Transition, restore them for Resident, and re-render the retained
 /// capture at the newly effective blur radius.
+pub(super) fn standin_effect_state(
+    mode: StandInMode,
+    state: PresentationState,
+) -> NSVisualEffectState {
+    if mode == StandInMode::Transition {
+        // Stop live backdrop blur sampling while the stand-in flies.
+        NSVisualEffectState::Inactive
+    } else {
+        crate::presentation::state(state)
+    }
+}
+
 pub(super) fn apply_standin_mode(
     window: &mut StandInWindow,
     mode: StandInMode,
     controls_spec: StandInControlsPresentationSpec,
+    effect_state: PresentationState,
 ) {
     window.mode = mode;
     let transition = mode == StandInMode::Transition;
+    window
+        .effect_view
+        .setState(standin_effect_state(mode, effect_state));
     window.band_view.setHidden(transition);
     window.controls_view.setHidden(transition);
     let blur_radius = effective_blur_radius_points(mode, controls_spec);

@@ -84,9 +84,15 @@ fn a_layout_transition_writes_frames_and_lands_on_the_target() {
     }
     assert!(!host.frame_animator.owns(id));
     let frames = standins.stand_in_frames.borrow().clone();
-    assert!(
-        frames.len() > 2,
-        "the stand-in writes many interpolated frames"
+    assert_eq!(
+        frames.len(),
+        2,
+        "only the takeoff fix and the exact landing write touch setFrame"
+    );
+    assert_eq!(
+        standins.stand_in_animations.borrow().len(),
+        1,
+        "one AppKit animation is handed to the platform"
     );
     assert_eq!(
         frames.last().map(|(_, frame)| *frame),
@@ -125,6 +131,9 @@ fn an_axis_that_does_not_change_is_never_written() {
 
 #[test]
 fn the_per_frame_budget_limits_two_windows() {
+    // In-flight motion is owned by one AppKit animation per window, so the old
+    // per-tick write budget no longer gates stand-ins; all three windows hand
+    // off at takeoff and land their exact targets together.
     let (mut host, _world, standins) = recording_host();
     let now = Instant::now();
     let ids = [WindowId(1), WindowId(2), WindowId(3)];
@@ -138,30 +147,23 @@ fn the_per_frame_budget_limits_two_windows() {
             now,
         );
     }
+    assert_eq!(
+        standins.stand_in_animations.borrow().len(),
+        3,
+        "every window starts its AppKit animation at takeoff"
+    );
     host.advance_frame_animations(now + Duration::from_millis(5));
-    let first_frame = standins.stand_in_frames.borrow().len();
-    assert_eq!(first_frame, 2, "one frame spends the two-window budget");
-    for step in 1..=12 {
-        let before = standins.stand_in_frames.borrow().len();
-        host.advance_frame_animations(now + Duration::from_millis(5 + step * 15));
-        let delta = standins.stand_in_frames.borrow().len() - before;
-        assert!(delta <= 2, "a frame never exceeds the two-window budget");
-        if standins
-            .stand_in_frames
-            .borrow()
-            .iter()
-            .any(|(id, _)| *id == LogicalWindowId(3))
-        {
-            break;
-        }
-    }
-    assert!(
-        standins
-            .stand_in_frames
-            .borrow()
-            .iter()
-            .any(|(id, _)| *id == LogicalWindowId(3)),
-        "the third window is written on a later frame"
+    assert_eq!(
+        standins.stand_in_frames.borrow().len(),
+        3,
+        "no extra setFrame while in flight"
+    );
+    host.advance_frame_animations(now + Duration::from_millis(310));
+    assert!(host.frame_animator.is_empty());
+    assert_eq!(
+        standins.stand_in_frames.borrow().len(),
+        6,
+        "three takeoff fixes plus three exact landing writes"
     );
 }
 
@@ -268,7 +270,11 @@ fn an_interruption_stops_the_timeline() {
         "the interruption drops the timeline"
     );
     assert!(world.borrow().write_axes.is_empty());
-    assert!(standins.stand_in_frames.borrow().is_empty());
+    assert_eq!(
+        standins.stand_in_frames.borrow().len(),
+        1,
+        "only the takeoff fix was written before the interruption"
+    );
 }
 
 #[test]
@@ -331,9 +337,14 @@ fn an_animated_pass_defers_the_write_to_the_timeline() {
         "the pass hands changed windows to stand-in flights"
     );
     assert!(host.presentation.animated_windows().len() >= 2);
+    assert_eq!(
+        standins.stand_in_frames.borrow().len(),
+        standins.stand_in_animations.borrow().len(),
+        "only one takeoff fix per window is written inside the pass"
+    );
     assert!(
-        standins.stand_in_frames.borrow().is_empty(),
-        "no frame written inside the pass"
+        !standins.stand_in_animations.borrow().is_empty(),
+        "the pass hands each flight to one AppKit animation"
     );
     let events = world.borrow().events.borrow().clone();
     assert!(
@@ -437,7 +448,11 @@ fn a_gesture_that_owns_the_frames_stops_the_timeline() {
     host.cancel_frame_animations("slot drag started");
     assert!(host.frame_animator.is_empty());
     assert!(world.borrow().write_axes.is_empty());
-    assert!(standins.stand_in_frames.borrow().is_empty());
+    assert_eq!(
+        standins.stand_in_frames.borrow().len(),
+        1,
+        "only the takeoff fix was written before cancellation"
+    );
 }
 
 #[test]
@@ -489,6 +504,11 @@ fn a_retarget_starts_from_the_current_visual_frame() {
     );
     assert_eq!(animation.target_frame(), newest);
     assert_eq!(host.frame_animator.animated_windows(), BTreeSet::from([id]));
+    let duration_ms = host.frame_animation_spec.duration.as_millis() as u64;
+    let animations = standins.stand_in_animations.borrow();
+    assert_eq!(animations.len(), 2, "takeoff plus one retarget animation");
+    assert_eq!(animations[0], (logical, first_to, duration_ms));
+    assert_eq!(animations[1], (logical, newest, duration_ms));
 }
 
 #[test]

@@ -68,3 +68,8 @@ ADR-0046 曾在真实窗口上自持逐帧 AX 时间线，并依赖时间线级 
 - **配置**：`layoutTransitionDurationMs` 仅作为替身时间线时长（默认 700ms，0 = 不动画）；`layoutTransitionAnimation` / `windowFrameAnimation` 仍为总开关（false → 全部瞬时）。具体配置解析以代码为准。
 - **文档**：ADR-0044 的替身身份队列与分层保留；ADR-0046 标记 `Superseded by ADR-0047`。GLOSSARY 中 Frame Animation、Transition Kind、Stand-in 相关词条按本 ADR 口径维护。
 - **真机验收**：上述真机项统一登记为 `待人工验收`，由 owner 在最终合入后执行。
+
+## Amendment（2026-12-18）
+
+- 经主线程清障与真机验收，替身飞行期不再由引擎逐帧 `set_stand_in_frame` 插值：起飞/重定向时一次性调用 `animate_stand_in_frame`，由平台以两段 `NSAnimationContext`（0s 钉住当前帧取消旧动画，再以 `duration` 与 `CAMediaTimingFunction(0.33, 1.0, 0.68, 1.0)` 驱动 `window.animator().setFrame_display`）完成补间；到期后引擎只写一次精确目标并完成落地。首次起飞落位与落地精确对齐仍使用瞬时 `set_stand_in_frame`。
+- 过渡期停用 `NSVisualEffectView` 实时背板模糊（`Transition` 为 `Inactive`），转回 `Resident` 时恢复配置的 active state；`hasShadow`、圆角 `10.0` 与清晰截图不变。

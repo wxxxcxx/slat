@@ -2,6 +2,7 @@ use super::helpers::{
     badge_owner_pid, band_is_above_snapshot, configure_effect_layer, icon_is_above_snapshot,
 };
 use super::picture::SnapshotPictureCache;
+use super::port::standin_effect_state;
 use super::types::{
     FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING, StandInBadgeAttributes, StandInBandAttributes,
     StandInWindow, StandInWindowAttributes,
@@ -337,7 +338,7 @@ impl SystemStandInPresenter {
             NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(marker), frame);
         effect_view.setMaterial(presentation::material(presentation.material));
         effect_view.setBlendingMode(presentation::blending(presentation.blending));
-        effect_view.setState(presentation::state(presentation.state));
+        effect_view.setState(standin_effect_state(mode, presentation.state));
         effect_view.setAutoresizesSubviews(false);
         effect_view.setWantsLayer(true);
         if let Some(layer) = effect_view.layer() {

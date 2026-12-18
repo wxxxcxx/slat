@@ -4,6 +4,10 @@ use super::primitives::{
 };
 use crate::standin_controls::StandInControl;
 
+/// Cubic-bezier control points for the stand-in flight curve
+/// `CAMediaTimingFunction(0.33, 1.0, 0.68, 1.0)` (ADR-0047 Amendment).
+pub const STANDIN_FLIGHT_EASING_CONTROL_POINTS: [f32; 4] = [0.33, 1.0, 0.68, 1.0];
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandInPresentationSpec {
     pub material: PresentationMaterial,

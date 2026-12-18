@@ -122,6 +122,16 @@ impl StandInPresenter for ManagedStandIns {
         self.presenter.set_stand_in_frame(stand_in, rect)
     }
 
+    fn animate_stand_in_frame(
+        &mut self,
+        stand_in: StandIn,
+        target: Rect,
+        duration_ms: u64,
+    ) -> bool {
+        self.presenter
+            .animate_stand_in_frame(stand_in, target, duration_ms)
+    }
+
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
         self.presenter.end_stand_in_frame_timeline(stand_in);
     }

@@ -88,9 +88,16 @@ fn a_stand_in_leg_never_starves_the_real_windows_frames_in_an_exchange() {
             .iter()
             .filter(|(window, _)| *window == legacy_surface_to_logical(id))
             .count();
+        let animations = standins
+            .animations
+            .borrow()
+            .iter()
+            .filter(|(window, _, _)| *window == id)
+            .count();
         assert!(
-            frames >= 3,
-            "window {id:?} keeps its own stand-in frames: {frames}"
+            frames >= 1 && animations >= 1,
+            "window {id:?} starts an AppKit animation and keeps its frame write: \
+             frames={frames} animations={animations}"
         );
     }
     let landed_first = desktop_state
