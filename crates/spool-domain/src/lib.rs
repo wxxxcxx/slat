@@ -65,8 +65,9 @@ pub use display::{
     space_is_fullscreen, visible_space_for_window,
 };
 pub use engine::{
-    ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineFacts,
-    FullscreenOutcome, MaximizeOutcome, PauseReason,
+    CloseWindowOutcome, ContainerSwapOutcome, ContainerSwapRejection, EngineCommand,
+    EngineCommandResult, EngineFacts, FullscreenOutcome, MaximizeOutcome, PauseReason,
+    QuitAppOutcome,
 };
 pub use floating::{
     FloatingLayer, MaximizeWindowDisposition, WindowClass, WindowClassifier, WindowFacts,
@@ -129,10 +130,11 @@ pub use overlay::{
 pub use pointer::{PointerEvent, PointerOrigin};
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
-    DisplayAndSpaceReading, LiveWindowRead, PermissionReading, PermissionStatus, PointerReading,
-    PointerWriting, Reach, ReadError, RecentWindowSnapshot, SpaceSwitching, WindowControlState,
-    WindowFact, WindowFactAge, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
-    WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    DisplayAndSpaceReading, FrontmostApplication, LiveWindowRead, PermissionReading,
+    PermissionStatus, PointerReading, PointerWriting, Reach, ReadError, RecentWindowSnapshot,
+    SpaceSwitching, WindowControlState, WindowFact, WindowFactAge, WindowReading,
+    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting, WriteAxes,
+    WriteIntent, WriteKind,
 };
 pub use presentation::{
     BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BAND_VEIL_PLATEAU_TRANSITION,

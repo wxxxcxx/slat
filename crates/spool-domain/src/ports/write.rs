@@ -265,6 +265,14 @@ pub trait WindowWriting {
             "this writer cannot press the fullscreen button".into(),
         ))
     }
+    /// Ask the process to quit gracefully through AppKit's
+    /// `NSRunningApplication.terminate()`. A refusal or missing application is
+    /// a platform error; process-level protection belongs to the caller.
+    fn terminate_application(&self, _pid: i32) -> Result<(), WindowWriteError> {
+        Err(WindowWriteError::Platform(
+            "this writer cannot terminate applications".into(),
+        ))
+    }
 }
 
 /// Borrowed writers are writers themselves, so the engine's writer-chain
@@ -305,5 +313,9 @@ impl<W: WindowWriting + ?Sized> WindowWriting for &W {
 
     fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         (**self).press_fullscreen_button(window_id)
+    }
+
+    fn terminate_application(&self, pid: i32) -> Result<(), WindowWriteError> {
+        (**self).terminate_application(pid)
     }
 }

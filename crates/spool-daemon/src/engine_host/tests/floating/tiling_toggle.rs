@@ -315,6 +315,10 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             fullscreen_on_failed_write: None,
             reject_presses_for: None,
             closed: Vec::new(),
+            frontmost_application: None,
+            fail_frontmost_application: false,
+            terminated_pids: Vec::new(),
+            reject_terminate: false,
             events: Rc::new(RefCell::new(Vec::new())),
         };
         let state = Rc::new(RefCell::new(world));

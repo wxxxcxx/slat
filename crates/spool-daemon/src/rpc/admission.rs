@@ -12,7 +12,9 @@ pub(crate) fn rpc_response_timeout(method: Option<RPCMethod>) -> Duration {
             RPCMethod::Maximize
             | RPCMethod::EnterFullscreen
             | RPCMethod::ExitFullscreen
-            | RPCMethod::ToggleFullscreen,
+            | RPCMethod::ToggleFullscreen
+            | RPCMethod::CloseWindow
+            | RPCMethod::QuitApp,
         ) => MAIN_THREAD_RPC_TIMEOUT,
         Some(
             RPCMethod::Reconcile
@@ -80,6 +82,8 @@ pub(crate) fn rpc_admission(
                 | RPCMethod::EnterFullscreen
                 | RPCMethod::ExitFullscreen
                 | RPCMethod::ToggleFullscreen
+                | RPCMethod::CloseWindow
+                | RPCMethod::QuitApp
         )
     {
         return RpcAdmission::Handle;

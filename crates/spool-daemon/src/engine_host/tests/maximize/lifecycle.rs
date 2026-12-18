@@ -180,6 +180,10 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         fullscreen_on_failed_write: None,
         reject_presses_for: None,
         closed: Vec::new(),
+        frontmost_application: None,
+        fail_frontmost_application: false,
+        terminated_pids: Vec::new(),
+        reject_terminate: false,
         events: Rc::new(RefCell::new(Vec::new())),
     }));
 

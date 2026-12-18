@@ -198,6 +198,10 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
     fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.close(window_id)
     }
+
+    fn terminate_application(&self, pid: i32) -> Result<(), WindowWriteError> {
+        self.inner.terminate_application(pid)
+    }
 }
 #[cfg(test)]
 mod tests {

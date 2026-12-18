@@ -1,11 +1,13 @@
 use super::desktop::{SystemDesktop, select_standard_windows, snapshot_window_error};
 use super::spaces::rects_intersect;
 use crate::accessibility;
+use crate::appkit;
 use crate::cg;
 use crate::skylight;
 use spool_domain::{
-    DisplayAndSpaceReading, DisplayId, LiveWindow, ProcessId, ReadError, Window, WindowFact,
-    WindowFilterOptions, WindowId, WindowLimits, WindowLimitsAvailability, WindowReading,
+    DisplayAndSpaceReading, DisplayId, FrontmostApplication, LiveWindow, ProcessId, ReadError,
+    Window, WindowFact, WindowFilterOptions, WindowId, WindowLimits, WindowLimitsAvailability,
+    WindowReading,
 };
 
 impl WindowReading for SystemDesktop {
@@ -387,6 +389,10 @@ impl WindowReading for SystemDesktop {
     /// The read is written through to the retained background fact. The engine
     /// loop's pending-snapshot path reads that fact every tick; leaving it at
     /// the previous application would make the slow path undo this answer.
+    fn frontmost_application(&self) -> Result<Option<FrontmostApplication>, ReadError> {
+        Ok(appkit::frontmost_application())
+    }
+
     fn focused_window_now(&self) -> Result<Option<LiveWindow>, ReadError> {
         // Reserve the sequence before the AX read: the notification reader
         // shares the retained fact, so the read that started later owns it.

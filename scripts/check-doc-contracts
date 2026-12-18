@@ -71,7 +71,7 @@ RUNBOOK_SUITE_SECTIONS = {
     "Conditional Cases": "conditional",
     "Human-required Cases": "human",
 }
-CASE_HEADING = re.compile(r"^### (RM-[A-Z]+-\d{3})\s+—\s+(.+?)\s*$")
+CASE_HEADING = re.compile(r"^### (RM-[A-Z]+(?:-[A-Z]+)*-\d{3})\s+—\s+(.+?)\s*$")
 
 
 def parse_real_machine_runbook(document: str):
@@ -221,7 +221,7 @@ RUNTIME_COMMIT_FIELD = re.compile(
     r"^- Runtime code commit：`(?P<commit>[0-9a-f]{40})`，clean worktree。$"
 )
 CASE_EVIDENCE_FIELD = re.compile(
-    r"^- `(?P<case>RM-[A-Z]+-\d{3})`：run `(?P<run_id>[^`]+)`，PASS，"
+    r"^- `(?P<case>RM-[A-Z]+(?:-[A-Z]+)*-\d{3})`：run `(?P<run_id>[^`]+)`，PASS，"
     r"duration `(?P<duration>[0-9]+(?:\.[0-9]+)?)s`，"
     r"window IDs `(?P<windows>[0-9]+(?:,[0-9]+)*)`。$"
 )
@@ -230,7 +230,7 @@ CORE_EVIDENCE_FIELD = re.compile(
     r"(?P<passed>\d+)/(?P<total>\d+) PASS。$"
 )
 CORE_CASE_EVIDENCE_FIELD = re.compile(
-    r"^- Core `(?P<case>RM-[A-Z]+-\d{3})`："
+    r"^- Core `(?P<case>RM-[A-Z]+(?:-[A-Z]+)*-\d{3})`："
     r"duration `(?P<duration>[0-9]+(?:\.[0-9]+)?)s`，"
     r"window IDs `(?P<windows>[0-9]+(?:,[0-9]+)*)`。$"
 )

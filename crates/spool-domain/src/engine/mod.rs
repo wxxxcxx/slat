@@ -7,6 +7,6 @@ mod types;
 
 pub use facts::EngineFacts;
 pub use types::{
-    ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult,
-    FullscreenOutcome, MaximizeOutcome, PauseReason,
+    CloseWindowOutcome, ContainerSwapOutcome, ContainerSwapRejection, EngineCommand,
+    EngineCommandResult, FullscreenOutcome, MaximizeOutcome, PauseReason, QuitAppOutcome,
 };

@@ -198,6 +198,8 @@ fn stage_manager_paused_rpc_admission_rejects_layout_but_allows_status_toggle_an
         RPCMethod::Tree,
         RPCMethod::Dump,
         RPCMethod::RulesExplain,
+        RPCMethod::CloseWindow,
+        RPCMethod::QuitApp,
         RPCMethod::Quit,
         RPCMethod::EnterFullscreen,
         RPCMethod::ExitFullscreen,
@@ -280,6 +282,8 @@ fn floating_geometry_busy_outcomes_match_the_swift_dispatcher() {
         RPCMethod::EnterFullscreen,
         RPCMethod::ExitFullscreen,
         RPCMethod::ToggleFullscreen,
+        RPCMethod::CloseWindow,
+        RPCMethod::QuitApp,
     ] {
         assert_eq!(
             rpc_admission(Some(method), true, None),

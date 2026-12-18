@@ -161,6 +161,12 @@ pub(crate) struct TestWorld {
     /// expired) without failing the attribute write.
     pub(crate) reject_presses_for: Option<WindowId>,
     pub(crate) closed: Vec<WindowId>,
+    /// The fake AppKit frontmost-application answer.
+    pub(crate) frontmost_application: Option<spool_domain::FrontmostApplication>,
+    pub(crate) fail_frontmost_application: bool,
+    /// Pids the fake writer was asked to terminate, in order.
+    pub(crate) terminated_pids: Vec<i32>,
+    pub(crate) reject_terminate: bool,
     pub(crate) events: Rc<RefCell<Vec<String>>>,
 }
 
@@ -249,6 +255,10 @@ impl Default for TestWorld {
             fullscreen_on_failed_write: None,
             reject_presses_for: None,
             closed: Vec::new(),
+            frontmost_application: None,
+            fail_frontmost_application: false,
+            terminated_pids: Vec::new(),
+            reject_terminate: false,
             events: Rc::new(RefCell::new(Vec::new())),
         }
     }

@@ -77,8 +77,8 @@ pub(crate) fn maybe_recover_hotkey_tap(
 }
 
 /// Decide whether a matched hotkey is consumed, given what the engine could
-/// report about the conditional actions (`Maximize` and the native fullscreen
-/// actions) eligibility.
+/// report about the conditional actions (`Maximize`, the native fullscreen
+/// actions, `CloseWindow` and `QuitApp`) eligibility.
 ///
 /// Every other action is consumed unconditionally. A conditional action is
 /// consumed unless the engine positively said the live focus is ineligible;
@@ -95,7 +95,9 @@ pub(crate) fn hotkey_consume_decision(
         spool_domain::HotkeyAction::Maximize
         | spool_domain::HotkeyAction::EnterFullscreen
         | spool_domain::HotkeyAction::ExitFullscreen
-        | spool_domain::HotkeyAction::ToggleFullscreen => eligibility.unwrap_or(true),
+        | spool_domain::HotkeyAction::ToggleFullscreen
+        | spool_domain::HotkeyAction::CloseWindow
+        | spool_domain::HotkeyAction::QuitApp => eligibility.unwrap_or(true),
         _ => true,
     }
 }

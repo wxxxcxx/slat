@@ -36,6 +36,7 @@ mod tests;
 mod toast;
 mod transition;
 mod tween_settle;
+mod window_actions;
 mod writers;
 
 use appeared::{
@@ -73,21 +74,21 @@ use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
 use space::SpaceSwitchSequencer;
 use spool_domain::{
-    BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, ContainerId,
-    ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent,
-    DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
-    DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
-    FloatingMoveOutcome, FocusDirection, FocusOwner, FocusRingPresentationSpec, FrameAnimationSpec,
-    FullscreenOutcome, GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding,
-    KnownSpaces, LayoutConfig, LayoutPassReport, LayoutRatioAction, LayoutWindowStatus,
+    BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, CloseWindowOutcome,
+    ContainerId, ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection,
+    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
+    DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue,
+    FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner, FocusRingPresentationSpec,
+    FrameAnimationSpec, FullscreenOutcome, GeometryOutcome, HotkeyCommand, InteractionPresenting,
+    KeyBinding, KnownSpaces, LayoutConfig, LayoutPassReport, LayoutRatioAction, LayoutWindowStatus,
     LogicalWindowId, MaximizeExitPlacement, MaximizeLayer, MaximizeOutcome, PauseReason,
-    PointerEventObserving, PointerReading, PointerWriting, ProcessId, ReconcileGate,
-    ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision, RuleEvaluation, RuleFacts,
-    RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
-    StageManagerObserving, StandInLanding, StandInWrite, SurfaceId, SystemEventObserving, Window,
-    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    PointerEventObserving, PointerReading, PointerWriting, ProcessId, QuitAppOutcome,
+    ReconcileGate, ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision,
+    RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId,
+    SpaceSwitchAnimation, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
+    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInWrite, SurfaceId,
+    SystemEventObserving, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
+    WindowLayer, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
     WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
     backdrop_surfaces, current_space_is_fullscreen, resolve_display_target, resolve_space_target,
     split_handle_placements,

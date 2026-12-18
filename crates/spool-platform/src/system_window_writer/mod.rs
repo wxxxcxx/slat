@@ -75,8 +75,6 @@ impl SystemWindowWriter {
     ///
     /// `window_pid` answers from `CGWindowListCopyWindowInfo(OptionAll)`, a
     /// whole-session enumeration that costs 10-30 ms on the reference host.
-    /// A caller that just read the window from that same list would otherwise
-    /// pay for it twice.
     fn place_frame_for_pid(
         pid: spool_domain::ProcessId,
         window_id: WindowId,
@@ -371,6 +369,12 @@ impl WindowWriting for SystemWindowWriter {
     fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = element(window_id)?;
         let result = super::accessibility::press_control_result(&element, "AXFullScreenButton");
+        Self::invalidate_snapshot(super::window_snapshot::InvalidationScope::Inventory);
+        result
+    }
+
+    fn terminate_application(&self, pid: i32) -> Result<(), WindowWriteError> {
+        let result = super::appkit::terminate_application(pid);
         Self::invalidate_snapshot(super::window_snapshot::InvalidationScope::Inventory);
         result
     }

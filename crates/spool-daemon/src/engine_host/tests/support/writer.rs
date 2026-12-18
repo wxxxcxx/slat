@@ -195,11 +195,25 @@ impl WindowWriting for TestWriter {
 
     fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let mut world = self.0.borrow_mut();
+        if world.reject_writes_for == Some(window_id) {
+            return Err(WindowWriteError::Platform("synthetic close refusal".into()));
+        }
         world.closed.push(window_id);
         world
             .events
             .borrow_mut()
             .push(format!("close:{}", window_id.0));
+        Ok(())
+    }
+
+    fn terminate_application(&self, pid: i32) -> Result<(), WindowWriteError> {
+        let mut world = self.0.borrow_mut();
+        if world.reject_terminate {
+            return Err(WindowWriteError::Platform(
+                "synthetic terminate refusal".into(),
+            ));
+        }
+        world.terminated_pids.push(pid);
         Ok(())
     }
 

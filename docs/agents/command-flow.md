@@ -7,7 +7,7 @@ Use this as a navigation index before changing keybindings, RPC commands, swap/m
 `spool-cli` parses every invocation with one clap v4 derive tree in `crates/spool-cli/src/cli.rs`; `pub fn run(args: &[String]) -> i32` is still the only public facade (`crates/spool/src/main.rs` truncates the code with `as u8`). The tree has three layers:
 
 - native commands work without a daemon by default: `run`, `status [--windows] [--json]`, `rescue [--standalone]`, `config <path|check|effective|reset|show>`, `rules list`, `help`/`--help`/`-h`, `version`/`--version`/`-v`;
-- `spool action <command>` is every daemon interaction: `focus`, `swap`, `tree`, `space`, `display`, `floating`, `move`, `resize`, `layout`, `reconcile`, `toggleFloating`, `fullscreen enter|exit|toggle`, `rules explain|undo`, `rpc`;
+- `spool action <command>` is every daemon interaction: `focus`, `swap`, `tree`, `space`, `display`, `floating`, `move`, `resize`, `layout`, `reconcile`, `toggleFloating`, `fullscreen enter|exit|toggle`, `close-window`, `quit-app`, `rules explain|undo`, `rpc`;
 - `spool daemon <quit|toggle>` is daemon lifecycle and control.
 
 Old top-level spellings (`spool focus`, `spool quit`, `spool rpc`, ...) are unknown commands and exit `1`; there are no aliases.
@@ -166,6 +166,26 @@ spool action fullscreen enter|exit|toggle
 ```
 
 Native fullscreen is a system window action, not a Space-level Monocle command: the three RPC methods are intentionally absent from `rpc_blocked_while_paused`, and `hotkey_should_consume` keeps the fullscreen chords whenever `live_focused_window_id()` returns a live window, including a fullscreen Space, floating or unmanaged window, tiling off, and Stage Manager pause. A missing live focus returns `noFocusedWindow` and lets the chord pass through.
+
+### Close window and quit application command paths
+
+```text
+alt+w (default closeWindow binding)          alt+q (default quitApp binding)
+  -> RPCMethod::CloseWindow                    -> RPCMethod::QuitApp
+
+spool action close-window                    spool action quit-app
+  -> RPCMethod::CloseWindow                    -> RPCMethod::QuitApp
+  -> rpc_admission: 3s timeout, admitted while Stage Manager pauses tiling
+     and while floating geometry settles; absent from rpc_blocked_while_paused
+  -> EngineHost::execute(CloseWindow)          -> EngineHost::execute(QuitApp)
+  -> live focused window, no managed check     -> NSWorkspace frontmost application
+  -> parked/stand-in target revealed first     -> Finder / daemon pid / bundle id containing spool -> protected
+  -> writer.close (AXCloseButton)              -> NSRunningApplication.terminate()
+  -> {"outcome": "closed" |                    -> {"outcome": "terminated" | "noFrontmostApp" |
+      "noFocusedWindow" | "unsupported"}           "protected" | "unsupported"}
+```
+
+Both are system actions, not layout commands: they run with tiling off, Stage Manager paused, and floating geometry settling. `hotkey_should_consume` keeps `CloseWindow` whenever `live_focused_window_id()` names a window and `QuitApp` whenever `frontmost_application()` names an application (including a menu-bar-only app with no window); a missing focus/app returns `noFocusedWindow`/`noFrontmostApp` and lets the chord pass through. `closeWindow` never synthesizes `Cmd+W` and `quitApp` never synthesizes `Cmd+Q`; `quitApp` is isolated from `spool daemon quit`, `RPCMethod::Quit`, and `HotkeyAction::Quit`.
 
 ### Native fullscreen Space
 

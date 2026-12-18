@@ -40,6 +40,8 @@ pub(crate) fn install_hotkeys(
                     | spool_domain::HotkeyAction::EnterFullscreen
                     | spool_domain::HotkeyAction::ExitFullscreen
                     | spool_domain::HotkeyAction::ToggleFullscreen
+                    | spool_domain::HotkeyAction::CloseWindow
+                    | spool_domain::HotkeyAction::QuitApp
             );
             let eligibility = shared_engine
                 .try_borrow()

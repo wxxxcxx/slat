@@ -667,6 +667,20 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：六个 outcome、写回退与 reveal-first 由确定性测试覆盖；真实 AX 全屏过渡、全屏 Space 上的按键消费与替身视觉只能由真机/人眼确认，保持 `待人工验收` 且不勾选。
 - Cleanup：退出全屏并恢复所有 fixture 窗口、Space 与 daemon 状态，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
 
+### RM-CLOSE-QUIT-001 — Close window and quit application (alt+w / alt+q)
+
+- Class：human-required
+- Profile：macos-27、accessibility、physical-input、visual-observation
+- Capability：Close window and quit application (alt+w / alt+q)
+- Granularity：Closing tiled, stand-in, and fullscreen windows and quitting ordinary, windowless, Finder, and SpoolApp targets are ordered phases of one system focus-action capability; splitting them would not prove the same chords and protection rules end to end.
+- Spec basis：`.scratch/window-app-close-quit/spec.md` §3.1–§3.3。
+- Status：待人工验收（未勾选，未运行）。
+
+- Method：Agent `prepare` 一个临时 daemon，配置默认快捷键，准备平铺窗、替身/停车窗、原生全屏窗，以及普通应用（含无窗口菜单栏应用）、Finder 与 SpoolApp 窗口；人类依次对平铺窗、替身窗、全屏窗按 `Alt+W`（或执行 `spool action close-window`），再对普通应用、无窗口应用、Finder、SpoolApp 按 `Alt+Q`（或执行 `spool action quit-app`），并在平铺关闭与 Stage Manager 暂停态下重复一次，保存截图或短录像，Agent 再 `verify`。
+- Pass：`closeWindow` 通过原生 `AXCloseButton` 关闭实时焦点窗（含替身/停车窗先 reveal、浮窗、规则忽略窗、全屏窗），无焦点返回 `noFocusedWindow` 且按键透传，无关闭按钮或写入失败返回 `unsupported`；`quitApp` 让前台应用优雅退出（无窗口应用也可退出，未保存文档由应用正常弹确认框），无前台应用返回 `noFrontmostApp` 且按键透传，Finder（`com.apple.finder`）、daemon 自身 pid 与 bundle id 含 spool 的 SpoolApp 返回 `protected` 且不退出；平铺关闭与 Stage Manager 暂停态下命令与 `Alt+W` / `Alt+Q` 均放行；不合成 `Cmd+W` / `Cmd+Q`。该项登记为 `待人工验收`，缺少 `physical-input` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Evidence boundary：全部 outcome、替身 reveal-first、保护规则、暂停放行与默认键位由确定性测试覆盖；真实 `AXCloseButton` 命中、`NSRunningApplication.terminate()` 的未保存确认框与按键消费只能由真机/人眼确认，保持 `待人工验收` 且不勾选。
+- Cleanup：关闭所有 fixture 窗口、恢复正常应用状态，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
+
 ### RM-DISPLAY-002 — Physical display plug, unplug, and cross-display focus
 
 - Class：human-required

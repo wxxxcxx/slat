@@ -98,10 +98,20 @@ where
             .then_some(window_id)
     }
 
-    /// Whether a matched global hotkey should be consumed. Maximize and the
-    /// three native fullscreen actions have conditional contracts; every other
-    /// matched chord remains consumed.
+    /// Whether a matched global hotkey should be consumed. Maximize, the
+    /// three native fullscreen actions, CloseWindow and QuitApp have
+    /// conditional contracts; every other matched chord remains consumed.
     pub(crate) fn hotkey_should_consume(&self, action: spool_domain::HotkeyAction) -> bool {
+        if action == spool_domain::HotkeyAction::CloseWindow {
+            // Keep the chord whenever a live focused window exists; layout
+            // state and Stage Manager pause never widen that condition.
+            return self.live_focused_window_id().ok().flatten().is_some();
+        }
+        if action == spool_domain::HotkeyAction::QuitApp {
+            // The frontmost application can be a menu-bar-only app without a
+            // window, so the consume condition is AppKit's own answer.
+            return matches!(self.desktop.frontmost_application(), Ok(Some(_)));
+        }
         if matches!(
             action,
             spool_domain::HotkeyAction::EnterFullscreen

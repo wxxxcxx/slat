@@ -10,8 +10,8 @@ mod write;
 pub use diagnostics::{DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting};
 pub use read::{DisplayAndSpaceReading, PermissionReading, PointerReading, WindowReading};
 pub use types::{
-    LiveWindowRead, PermissionStatus, ReadError, RecentWindowSnapshot, WindowControlState,
-    WindowFact, WindowFactAge, WindowWriteError,
+    FrontmostApplication, LiveWindowRead, PermissionStatus, ReadError, RecentWindowSnapshot,
+    WindowControlState, WindowFact, WindowFactAge, WindowWriteError,
 };
 pub use write::{
     PointerWriting, Reach, SpaceSwitching, WindowSpaceMoveOutcome, WindowSpaceMoving,

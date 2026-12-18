@@ -9,7 +9,7 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::CFUUID;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use spool_domain::{DisplayId, Point, Rect};
+use spool_domain::{DisplayId, FrontmostApplication, Point, Rect, WindowWriteError};
 use std::ffi::c_void;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -135,6 +135,33 @@ pub(crate) fn frontmost_application_pid() -> Option<i32> {
     let workspace = NSWorkspace::sharedWorkspace();
     let application = workspace.frontmostApplication()?;
     Some(application.processIdentifier())
+}
+
+/// The frontmost application's pid and bundle identifier, read from AppKit.
+/// `None` means AppKit named no frontmost application.
+pub(crate) fn frontmost_application() -> Option<FrontmostApplication> {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let application = workspace.frontmostApplication()?;
+    Some(FrontmostApplication {
+        pid: application.processIdentifier(),
+        bundle_identifier: application.bundleIdentifier().map(|id| id.to_string()),
+    })
+}
+
+/// Ask one running application to quit gracefully through AppKit. A missing
+/// application record or a refused termination request is a platform error.
+pub(crate) fn terminate_application(pid: i32) -> Result<(), WindowWriteError> {
+    let application = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .ok_or_else(|| {
+            WindowWriteError::Platform(format!("no running application for pid {pid}"))
+        })?;
+    if application.terminate() {
+        Ok(())
+    } else {
+        Err(WindowWriteError::Platform(format!(
+            "the application refused termination for pid {pid}"
+        )))
+    }
 }
 
 /// Options shared by both activation entry points, production and probe alike.

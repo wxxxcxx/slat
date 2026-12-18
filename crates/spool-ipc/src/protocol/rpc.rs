@@ -107,13 +107,15 @@ pub enum RPCMethod {
     EnterFullscreen,
     ExitFullscreen,
     ToggleFullscreen,
+    CloseWindow,
+    QuitApp,
     Dump,
     RulesExplain,
     RulesUndo,
 }
 
 impl RPCMethod {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Status,
         Self::Reconcile,
         Self::Focus,
@@ -135,6 +137,8 @@ impl RPCMethod {
         Self::EnterFullscreen,
         Self::ExitFullscreen,
         Self::ToggleFullscreen,
+        Self::CloseWindow,
+        Self::QuitApp,
         Self::Dump,
         Self::RulesExplain,
         Self::RulesUndo,
@@ -163,6 +167,8 @@ impl RPCMethod {
             Self::EnterFullscreen => "enterFullscreen",
             Self::ExitFullscreen => "exitFullscreen",
             Self::ToggleFullscreen => "toggleFullscreen",
+            Self::CloseWindow => "closeWindow",
+            Self::QuitApp => "quitApp",
             Self::Dump => "dump",
             Self::RulesExplain => "rulesExplain",
             Self::RulesUndo => "rulesUndo",

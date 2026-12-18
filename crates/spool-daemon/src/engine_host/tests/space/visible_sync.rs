@@ -556,6 +556,10 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         fullscreen_on_failed_write: None,
         reject_presses_for: None,
         closed: Vec::new(),
+        frontmost_application: None,
+        fail_frontmost_application: false,
+        terminated_pids: Vec::new(),
+        reject_terminate: false,
         events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));
@@ -711,6 +715,10 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         fullscreen_on_failed_write: None,
         reject_presses_for: None,
         closed: Vec::new(),
+        frontmost_application: None,
+        fail_frontmost_application: false,
+        terminated_pids: Vec::new(),
+        reject_terminate: false,
         events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));

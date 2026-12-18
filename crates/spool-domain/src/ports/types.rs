@@ -1,5 +1,16 @@
 use crate::{LiveWindow, ProcessId, Rect, WindowId, WindowLimits};
 
+/// The application the user is looking at, as AppKit reports it.
+///
+/// `bundle_identifier` is `None` when the application has no bundle id
+/// (a bare executable); a read that could not establish the fact is `Err`,
+/// never a fabricated `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontmostApplication {
+    pub pid: i32,
+    pub bundle_identifier: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PermissionStatus {
     pub accessibility_granted: bool,

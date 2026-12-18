@@ -7,6 +7,7 @@ use super::navigation::{display, focus, space, swap};
 use super::rescue::rescue;
 use super::status_cmd::status;
 use super::tree::tree;
+use super::window_actions::{close_window, quit_app};
 use crate::cli::{
     ActionCommand, ActionRulesCommand, DaemonCommand, FloatingCommand, RulesCommand, TopCommand,
 };
@@ -56,6 +57,8 @@ pub(crate) fn dispatch(command: Option<TopCommand>) -> i32 {
             ActionCommand::Reconcile => reconcile(),
             ActionCommand::ToggleFloating => toggle_floating(),
             ActionCommand::Fullscreen { command } => fullscreen(command),
+            ActionCommand::CloseWindow => close_window(),
+            ActionCommand::QuitApp => quit_app(),
             ActionCommand::Rules { command } => match command {
                 ActionRulesCommand::Explain(args) => rules::explain(&args.window_id),
                 ActionRulesCommand::Undo(args) => rules::undo(&args.window_id),

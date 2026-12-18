@@ -269,6 +269,20 @@ impl HotkeyCommand {
                 )?;
                 Self::Maximize
             }
+            HotkeyAction::CloseWindow | HotkeyAction::QuitApp => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                match action {
+                    HotkeyAction::CloseWindow => Self::CloseWindow,
+                    _ => Self::QuitApp,
+                }
+            }
             HotkeyAction::EnterFullscreen
             | HotkeyAction::ExitFullscreen
             | HotkeyAction::ToggleFullscreen => {
