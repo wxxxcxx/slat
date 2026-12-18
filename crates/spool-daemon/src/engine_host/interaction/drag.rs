@@ -367,6 +367,15 @@ where
         &self,
     ) -> Option<spool_domain::SlotDragHandlePlacement> {
         let display = self.target_display()?;
+        self.current_slot_drag_handle_placement_on(&display)
+    }
+
+    /// The focused or hovered Slot's handle placement against a display the
+    /// caller already read, so one tick shares its single display query.
+    pub(in crate::engine_host) fn current_slot_drag_handle_placement_on(
+        &self,
+        display: &spool_domain::DisplayInfo,
+    ) -> Option<spool_domain::SlotDragHandlePlacement> {
         let space = self.spaces.current_space()?;
         let view = self.spaces.current_view()?;
         let tree = view.spine_tree();
@@ -399,7 +408,7 @@ where
         // A canceled gesture owns no reveal context any more: one reset for
         // both members (Q8), so the Slot cannot keep a frozen verdict the
         // gesture left behind. `present_backdrop` re-judges the pointer below.
-        self.overlay_reveal.reset_context();
+        self.reset_overlay_reveal_context();
         // The dropped Divider verdicts must not stay painted: repaint the
         // current Space's lines as `Idle` when any verdict was on screen.
         if had_divider_verdict && let Some(space) = self.spaces.current_space() {

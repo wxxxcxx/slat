@@ -247,6 +247,13 @@ where
     /// into another Slot, and kept across a leave so the exit debounce runs
     /// where the handle already is.
     slot_handle_hovered: Option<LogicalWindowId>,
+    /// The pointer coordinate the last completed overlay reveal probe read.
+    /// Together with `overlay_reveal_probe_dirty` it short-circuits ticks that
+    /// would otherwise re-run WindowServer IPC with identical inputs.
+    last_overlay_reveal_pointer: Option<spool_domain::Point>,
+    /// Whether a layout, stack, sync or context change invalidated the last
+    /// overlay reveal probe. Starts dirty so the first tick always probes.
+    overlay_reveal_probe_dirty: bool,
     /// Which producer holds the drag gate closed. Every gesture closes the
     /// gate through [`Self::set_drag_producer`], so the scheduler's gate opens
     /// only once every producer has released its half.

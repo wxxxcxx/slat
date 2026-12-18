@@ -219,6 +219,13 @@ impl DividerMember {
         verdict_change(was_presenting, self.any_presenting(), false)
     }
 
+    /// Whether any divider holds a running exit deadline.
+    pub(super) fn has_active_timer(&self) -> bool {
+        self.entries
+            .values()
+            .any(|entry| entry.timing.has_active_timer())
+    }
+
     /// Advance every exit deadline. Split Handle drags hold their state
     /// through [`DividerMember::judge`], and any gesture freezes the rest.
     pub(super) fn advance(&mut self, now: Instant, gesture_active: bool) -> RevealChange {

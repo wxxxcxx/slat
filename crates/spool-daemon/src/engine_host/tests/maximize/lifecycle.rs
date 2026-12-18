@@ -135,6 +135,8 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         backdrop_spaces: Vec::new(),
         pointer: Point::new(0.0, 0.0),
         hit_test_order: Vec::new(),
+        displays_reads: Cell::new(0),
+        hit_test_order_reads: Cell::new(0),
         fail_hit_test_order: false,
         displays: Vec::new(),
         focused_window: None,

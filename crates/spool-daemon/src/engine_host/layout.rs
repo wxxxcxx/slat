@@ -220,7 +220,7 @@ where
         // derived from may have changed (ADR-0043 §2). The mark is consumed
         // at the next tick; the present below still carries the fresh
         // placement geometry either way.
-        self.overlay_reveal.mark_stack_dirty();
+        self.mark_overlay_stack_dirty();
         self.present_current_interaction();
         self.defer_layout_if_unreadable(&report);
     }

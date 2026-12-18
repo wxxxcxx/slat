@@ -270,6 +270,8 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
             hit_test_order: Vec::new(),
+            displays_reads: Cell::new(0),
+            hit_test_order_reads: Cell::new(0),
             fail_hit_test_order: false,
             displays: Vec::new(),
             focused_window: None,

@@ -196,6 +196,8 @@ pub(crate) fn host_with_state_and_config_and_observer(
         backdrop_spaces: Vec::new(),
         pointer: Point::new(0.0, 0.0),
         hit_test_order: Vec::new(),
+        displays_reads: Cell::new(0),
+        hit_test_order_reads: Cell::new(0),
         fail_hit_test_order: false,
         displays: Vec::new(),
         focused_window: None,

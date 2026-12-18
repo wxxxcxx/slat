@@ -70,6 +70,10 @@ pub(crate) struct TestWorld {
     /// Models a WindowServer window-list read that fails, which is the
     /// adapter-level failure the guard must not mistake for "not topmost".
     pub(crate) fail_hit_test_order: bool,
+    /// Number of display-inventory reads (`displays`).
+    pub(crate) displays_reads: Cell<usize>,
+    /// Number of WindowServer hit-test order reads (`window_hit_test_order`).
+    pub(crate) hit_test_order_reads: Cell<usize>,
     pub(crate) displays: Vec<DisplayInfo>,
     pub(crate) focused_window: Option<WindowId>,
     pub(crate) fail_focused_window: bool,
@@ -191,6 +195,8 @@ impl Default for TestWorld {
             backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
             hit_test_order: Vec::new(),
+            displays_reads: Cell::new(0),
+            hit_test_order_reads: Cell::new(0),
             fail_hit_test_order: false,
             displays: Vec::new(),
             focused_window: None,

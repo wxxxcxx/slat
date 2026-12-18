@@ -136,7 +136,7 @@ where
         self.close_monocle_modes();
         self.cancel_all_pointer_interactions();
         self.reset_standin_controls();
-        self.overlay_reveal.reset_context();
+        self.reset_overlay_reveal_context();
         self.interaction.clear_interaction_presentation();
         self.standins.dismiss_all();
         self.clear_standin_space_rebuilds();
@@ -165,7 +165,7 @@ where
             // Tiling-off and global pauses have no interactive handles, even
             // when an explicit Space command triggers this refresh. The
             // windows stay resident.
-            self.overlay_reveal.reset_context();
+            self.reset_overlay_reveal_context();
             self.interaction.clear_interaction_presentation();
             return;
         }
@@ -215,19 +215,51 @@ where
         if !self.facts.effective_tiling_enabled() {
             return;
         }
+        // A flying stand-in owns the screen: its AppKit-driven cover is the
+        // visible truth, so hover probing would only pay synchronous
+        // WindowServer IPC for a layout nobody sees until the flight lands.
+        if !self.frame_animator.is_empty() {
+            // The flight moved covers over the layout: the first tick after it
+            // lands must probe again even if the pointer never moved.
+            self.mark_overlay_reveal_probe_dirty();
+            return;
+        }
         let gesture_active = self.slot_drag.is_some() || self.split_handle_drag.is_active();
-        // A window can slide under a resting pointer, or leave from under it,
-        // without a pointer event: re-resolve the hovered Slot here so the
-        // handle follows the window the pointer really is over (ticket 142).
-        if !gesture_active && let Ok(point) = self.desktop.pointer_location() {
-            self.refresh_slot_handle_hovered(point);
+        let pointer = self.desktop.pointer_location().ok();
+        // Same pointer, clean layout, no countdown: nothing this tick could
+        // change, so skip both the hit-test enumerate and the display reads.
+        if !gesture_active
+            && let Some(point) = pointer
+            && self.last_overlay_reveal_pointer == Some(point)
+            && !self.overlay_reveal_probe_dirty
+            && !self.overlay_reveal.has_active_timer(now)
+        {
+            return;
         }
         let Some(space) = self.spaces.current_space() else {
+            self.record_overlay_reveal_probe(pointer);
             return;
         };
         let judged = self.overlay_reveal.needs_divider_placements();
+        let hover_probe = !gesture_active && pointer.is_some();
+        // One display read serves both the hover target and the divider
+        // placements of this tick; never ask the WindowServer twice.
+        let display = if judged || (hover_probe && self.slot_hover_has_display_context()) {
+            self.target_display()
+        } else {
+            None
+        };
+        // A window can slide under a resting pointer, or leave from under it,
+        // without a pointer event: re-resolve the hovered Slot here so the
+        // handle follows the window the pointer really is over (ticket 142).
+        if hover_probe && let Some(point) = pointer {
+            self.refresh_slot_handle_hovered_on(point, display.as_ref());
+        }
         let mut dividers = if judged {
-            self.current_split_handle_placements()
+            display
+                .as_ref()
+                .map(|display| self.split_handle_placements_for(display))
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -247,11 +279,38 @@ where
         let update = self.overlay_reveal.advance(ctx, &self.desktop, now);
         self.report_overlay_unreadable(update.unreadable_episode_started);
         if update.slot != RevealChange::Unchanged {
-            self.deliver_slot_verdict(space, now);
+            self.deliver_slot_verdict(space, now, display.as_ref());
         }
         if judged && update.divider != RevealChange::Unchanged {
             self.present_split_handles_with_divider_state(space, &dividers);
         }
+        self.record_overlay_reveal_probe(pointer);
+    }
+
+    fn record_overlay_reveal_probe(&mut self, pointer: Option<spool_domain::Point>) {
+        if let Some(point) = pointer {
+            self.last_overlay_reveal_pointer = Some(point);
+            self.overlay_reveal_probe_dirty = false;
+        }
+    }
+
+    /// Force the next tick to probe the overlay reveal inputs even if the
+    /// pointer has not moved.
+    pub(in crate::engine_host) fn mark_overlay_reveal_probe_dirty(&mut self) {
+        self.overlay_reveal_probe_dirty = true;
+    }
+
+    /// Mark the overlay reveal snapshot stale and force the next tick to
+    /// re-probe even if the pointer has not moved.
+    pub(in crate::engine_host) fn mark_overlay_stack_dirty(&mut self) {
+        self.mark_overlay_reveal_probe_dirty();
+        self.overlay_reveal.mark_stack_dirty();
+    }
+
+    /// Reset the overlay reveal context and force the next tick to re-probe.
+    pub(in crate::engine_host) fn reset_overlay_reveal_context(&mut self) {
+        self.mark_overlay_reveal_probe_dirty();
+        self.overlay_reveal.reset_context();
     }
 
     /// One pointer fact through the single Overlay Reveal seam: the tiled Slot
@@ -333,8 +392,15 @@ where
     /// Deliver a Slot verdict the tick produced: the placement is recomputed
     /// and stamped here, and a flip to hidden with no placement is an explicit
     /// hide, never a silent drop (`.scratch/overlay-reveal/spec.md` Q8).
-    fn deliver_slot_verdict(&mut self, space: spool_domain::SpaceId, now: Instant) {
-        let Some(mut placement) = self.current_slot_drag_handle_placement() else {
+    fn deliver_slot_verdict(
+        &mut self,
+        space: spool_domain::SpaceId,
+        now: Instant,
+        display: Option<&spool_domain::DisplayInfo>,
+    ) {
+        let Some(mut placement) =
+            display.and_then(|display| self.current_slot_drag_handle_placement_on(display))
+        else {
             self.interaction
                 .update_slot_drag_handle_for_space(space, None);
             return;

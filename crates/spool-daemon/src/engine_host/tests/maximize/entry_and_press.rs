@@ -568,7 +568,6 @@ fn monocle_maximizes_a_floating_standard_target_and_hands_between_layers() {
 fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     let (mut host, world, events) = {
         let world = TestWorld {
-            live_focus_reads: 0,
             windows: vec![live_window(WindowId(1))],
             window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
@@ -612,13 +611,11 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
             hit_test_order: Vec::new(),
-            fail_hit_test_order: false,
+            displays_reads: Cell::new(0),
+            hit_test_order_reads: Cell::new(0),
             displays: Vec::new(),
-            focused_window: None,
             fail_focused_window: false,
-            focused_now: None,
             fail_focused_now: false,
-            latest_focused: None,
             latest_window_facts: HashMap::new(),
             window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
             move_window_limit: None,
@@ -653,6 +650,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             reject_presses_for: None,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
+            ..TestWorld::default()
         };
         let state = Rc::new(RefCell::new(world));
         let standins = RecordingEngineStandIns::default();
@@ -843,7 +841,6 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
 fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
     let (mut host, world, events) = {
         let world = TestWorld {
-            live_focus_reads: 0,
             windows: vec![live_window(WindowId(1))],
             window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
@@ -887,13 +884,11 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
             hit_test_order: Vec::new(),
-            fail_hit_test_order: false,
+            displays_reads: Cell::new(0),
+            hit_test_order_reads: Cell::new(0),
             displays: Vec::new(),
-            focused_window: None,
             fail_focused_window: false,
-            focused_now: None,
             fail_focused_now: false,
-            latest_focused: None,
             latest_window_facts: HashMap::new(),
             window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
             move_window_limit: None,
@@ -928,6 +923,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             reject_presses_for: None,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
+            ..TestWorld::default()
         };
         let state = Rc::new(RefCell::new(world));
         let standins = RecordingEngineStandIns::default();

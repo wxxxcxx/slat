@@ -329,6 +329,9 @@ impl WindowReading for TestDesktop {
 
     fn window_hit_test_order(&self) -> Result<Vec<Window>, ReadError> {
         let world = self.0.borrow();
+        world
+            .hit_test_order_reads
+            .set(world.hit_test_order_reads.get() + 1);
         if world.fail_hit_test_order {
             return Err(ReadError::Unavailable(
                 "synthetic window hit-test order".into(),
@@ -426,6 +429,7 @@ impl WindowSpaceMoving for TestDesktop {
 impl DisplayAndSpaceReading for TestDesktop {
     fn displays(&self) -> Result<Vec<DisplayInfo>, ReadError> {
         let world = self.0.borrow();
+        world.displays_reads.set(world.displays_reads.get() + 1);
         if world.fail_displays {
             return Err(ReadError::Unavailable("synthetic display read".into()));
         }

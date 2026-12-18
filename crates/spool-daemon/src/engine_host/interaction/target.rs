@@ -17,8 +17,8 @@
 
 use crate::engine_host::EngineHost;
 use spool_domain::{
-    DiagnosticsReporting, InteractionPresentationSpec, LogicalWindowId, Point, ProcessId,
-    WindowWriting,
+    DiagnosticsReporting, DisplayInfo, InteractionPresentationSpec, LogicalWindowId, Point,
+    ProcessId, Window, WindowWriting,
 };
 
 /// What the pointer resolved to on this event.
@@ -46,7 +46,39 @@ where
     /// Resolve the tiled Slot under the pointer and adopt it as the handle's
     /// source. Returns whether the presented bar must be re-delivered.
     pub(in crate::engine_host) fn refresh_slot_handle_hovered(&mut self, point: Point) -> bool {
-        let target = self.slot_handle_hover_target(point);
+        let display = if self.slot_hover_has_display_context() {
+            self.target_display()
+        } else {
+            None
+        };
+        self.refresh_slot_handle_hovered_on(point, display.as_ref())
+    }
+
+    /// The current Space when a hover target could exist: a maximizing Space
+    /// or a Space with no view has nothing to resolve.
+    fn hoverable_space(&self) -> Option<spool_domain::SpaceId> {
+        let space = self.spaces.current_space()?;
+        if self.space_is_maximizing(space) || self.spaces.current_view().is_none() {
+            return None;
+        }
+        Some(space)
+    }
+
+    /// Whether the hover path has any target to resolve before it needs a
+    /// display inventory: no current Space, a maximizing Space or no view all
+    /// answer "nothing hovered" without a WindowServer display read.
+    pub(in crate::engine_host) fn slot_hover_has_display_context(&self) -> bool {
+        self.hoverable_space().is_some()
+    }
+
+    /// Refresh the hover target against a display inventory the caller already
+    /// read, so one tick never asks the WindowServer twice.
+    pub(in crate::engine_host) fn refresh_slot_handle_hovered_on(
+        &mut self,
+        point: Point,
+        display: Option<&DisplayInfo>,
+    ) -> bool {
+        let target = self.slot_handle_hover_target(point, display);
         // The reveal region must stop counting while a window that must never
         // carry a bar holds the pointer; a read failure says nothing about the
         // pointer, so the previous verdict stands.
@@ -83,21 +115,45 @@ where
         self.slot_handle_hovered.take().is_some()
     }
 
-    fn slot_handle_hover_target(&self, point: Point) -> HoverTarget {
-        let Some(space) = self.spaces.current_space() else {
-            return HoverTarget::EmptyDesktop;
-        };
+    fn slot_handle_hover_target(&self, point: Point, display: Option<&DisplayInfo>) -> HoverTarget {
         // A maximizing Space parks every neighbour: the layout the pointer
         // points at is not the layout the screen shows.
-        if self.space_is_maximizing(space) {
+        if self.hoverable_space().is_none() {
             return HoverTarget::EmptyDesktop;
         }
-        let Some(display) = self.target_display() else {
+        let Some(display) = display else {
             return HoverTarget::EmptyDesktop;
         };
         let Some(view) = self.spaces.current_view() else {
             return HoverTarget::EmptyDesktop;
         };
+        let tree = view.spine_tree();
+        let presentation = InteractionPresentationSpec::default();
+        let own_process = ProcessId(std::process::id() as i32);
+        let tiled_at = |windows: &[Window]| {
+            spool_domain::hovered_tiled_window(
+                &tree,
+                display.visible_frame,
+                presentation,
+                point,
+                windows,
+                own_process,
+            )
+        };
+        // Pure geometry first: an empty window list makes `hovered_tiled_window`
+        // answer only from the Slot and handle rects. A pointer outside every
+        // Slot, handle and Divider hot zone cannot resolve any target, so skip
+        // the full WindowServer hit-test enumeration. The previous target then
+        // follows the normal exit debounce (`EmptyDesktop`), exactly like a
+        // pointer that left the tiled area.
+        let in_slot_geometry = tiled_at(&[]).is_some();
+        let in_divider_geometry =
+            spool_domain::split_handle_placements(&tree, display.visible_frame)
+                .iter()
+                .any(|placement| placement.handle_rect.contains(point));
+        if !in_slot_geometry && !in_divider_geometry {
+            return HoverTarget::EmptyDesktop;
+        }
         let windows = match self.desktop.window_hit_test_order() {
             Ok(windows) => windows,
             // A failed enumeration is not evidence that the pointer left, so
@@ -108,16 +164,7 @@ where
             // double the diagnostic for one outage.
             Err(_) => return HoverTarget::Unreadable,
         };
-        let tree = view.spine_tree();
-        let own_process = ProcessId(std::process::id() as i32);
-        if let Some(window_id) = spool_domain::hovered_tiled_window(
-            &tree,
-            display.visible_frame,
-            InteractionPresentationSpec::default(),
-            point,
-            &windows,
-            own_process,
-        ) {
+        if let Some(window_id) = tiled_at(&windows) {
             return HoverTarget::Hovered(window_id);
         }
         // No tiled Slot: tell "the pointer is over nothing of ours" (the bar

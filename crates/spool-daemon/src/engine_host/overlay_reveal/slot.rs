@@ -130,6 +130,11 @@ impl SlotMember {
         self.timing.pointer_moved(inside, now);
     }
 
+    /// Whether this member's exit deadline is still armed.
+    pub(super) const fn has_active_timer(&self) -> bool {
+        self.timing.has_active_timer()
+    }
+
     /// Advance the running exit deadline. The verdict flips here once the lag
     /// expires, which is what the caller hides on.
     pub(super) fn advance(&mut self, now: Instant) -> RevealChange {

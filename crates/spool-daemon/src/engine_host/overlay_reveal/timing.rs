@@ -70,6 +70,11 @@ impl RevealTiming {
         self.presents() != before
     }
 
+    /// Whether an exit deadline is currently armed (still waiting to flip).
+    pub(super) const fn has_active_timer(&self) -> bool {
+        self.deadline.is_some()
+    }
+
     /// Advance the running deadline to `now`. Returns whether the member
     /// stopped presenting.
     pub(super) fn advance(&mut self, now: Instant) -> bool {

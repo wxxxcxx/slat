@@ -340,7 +340,7 @@ where
         self.settle_split_handle_follow(true);
         // One reset for both members and the Space binding (Q8): a cancel must
         // never leave a `Dragging`/`Hover` layer behind on either side.
-        self.overlay_reveal.reset_context();
+        self.reset_overlay_reveal_context();
         // A cancel must not strand an `Idle` line under a pointer that still
         // rests on the seam: re-judge the pointer that actually is where it is.
         if let Some(space) = self.spaces.current_space() {

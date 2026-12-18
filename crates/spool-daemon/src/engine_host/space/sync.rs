@@ -65,6 +65,9 @@ where
         {
             return ReconcileSyncOutcome::Complete;
         }
+        // A full sync may have changed layouts or window visibility; force the
+        // next tick's overlay reveal probe rather than trusting its memo.
+        self.mark_overlay_reveal_probe_dirty();
         let Some(sync) = self.sync_visible_spaces_with_snapshot_pipeline(true, origin) else {
             return ReconcileSyncOutcome::Complete;
         };

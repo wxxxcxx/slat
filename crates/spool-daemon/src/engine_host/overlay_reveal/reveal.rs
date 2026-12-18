@@ -106,6 +106,14 @@ impl OverlayReveal {
         self.slot.reset();
     }
 
+    /// Whether either member has a reveal transition counting down. A timer
+    /// must keep the tick boundary awake even when the pointer is still; the
+    /// deadline is cleared only when `advance` consumes it, so the answer does
+    /// not depend on `now`.
+    pub(crate) fn has_active_timer(&self, _now: Instant) -> bool {
+        self.slot.has_active_timer() || self.dividers.has_active_timer()
+    }
+
     /// Whether a tick has a judged point whose reusable Divider hot zones may
     /// be re-judged. Without one the tick only refreshes the shared snapshot
     /// and advances deadlines, so the caller does not enumerate displays for
