@@ -51,6 +51,11 @@ fn monocle_freezes_when_a_sheet_owns_the_focus() {
     host.start();
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
+    let target = spool_domain::maximize_target_rect(
+        display,
+        host.spaces.config().space_padding,
+        host.spaces.config().container_padding,
+    );
     let sheet_frame = Rect::new(200.0, 200.0, 400.0, 300.0);
     world.borrow_mut().frames.insert(WindowId(31), sheet_frame);
     world.borrow_mut().events.borrow_mut().clear();
@@ -64,7 +69,7 @@ fn monocle_freezes_when_a_sheet_owns_the_focus() {
     );
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
-        Some(&display),
+        Some(&target),
         "the maximized window is not re-laid out"
     );
     assert!(
@@ -170,6 +175,11 @@ fn an_unreadable_focus_fact_freezes_the_target() {
     host.start();
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
+    let target = spool_domain::maximize_target_rect(
+        display,
+        host.spaces.config().space_padding,
+        host.spaces.config().container_padding,
+    );
 
     world.borrow_mut().fail_focused_window = true;
     host.on_system_event(SystemEvent::FocusChanged(None));
@@ -179,7 +189,7 @@ fn an_unreadable_focus_fact_freezes_the_target() {
         Some(legacy_surface_to_logical(WindowId(1))),
         "a focus event that names no window is not evidence of a change"
     );
-    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&target));
 }
 
 #[test]
@@ -199,6 +209,11 @@ fn monocle_freezes_on_an_open_panel_that_sits_in_the_floating_layer() {
     host.spaces.add_floating_window(LogicalWindowId(31));
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
+    let target = spool_domain::maximize_target_rect(
+        display,
+        host.spaces.config().space_padding,
+        host.spaces.config().container_padding,
+    );
     world.borrow_mut().events.borrow_mut().clear();
 
     focus_event(&mut host, &world, WindowId(31));
@@ -210,7 +225,7 @@ fn monocle_freezes_on_an_open_panel_that_sits_in_the_floating_layer() {
     );
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
-        Some(&display),
+        Some(&target),
         "the maximized window is not re-laid out"
     );
     assert!(host.spaces.is_maximizing());
@@ -241,6 +256,11 @@ fn monocle_freezes_on_a_readable_window_with_no_standard_subrole() {
     host.start();
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
+    let target = spool_domain::maximize_target_rect(
+        display,
+        host.spaces.config().space_padding,
+        host.spaces.config().container_padding,
+    );
     world.borrow_mut().events.borrow_mut().clear();
 
     focus_event(&mut host, &world, WindowId(32));
@@ -250,7 +270,7 @@ fn monocle_freezes_on_a_readable_window_with_no_standard_subrole() {
         Some(legacy_surface_to_logical(WindowId(1)))
     );
     assert!(host.spaces.is_maximizing());
-    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&target));
     assert!(
         world
             .borrow()
@@ -369,7 +389,8 @@ fn ticket_03_monocle_enter_handoff_exit_fly_standin_and_unpark() {
     let display = host.target_display().unwrap().visible_frame;
     let maximize_rect = spool_domain::maximize_target_rect(
         display,
-        host.spaces.config().space_padding.largest_inset(),
+        host.spaces.config().space_padding,
+        host.spaces.config().container_padding,
     );
     assert!(
         standins
@@ -648,7 +669,12 @@ fn monocle_enter_orders_cover_then_all_parks_then_flight_then_target_unpark() {
         frame < unpark && unpark < dismiss,
         "the target unpark lands after the flight and before its cover leaves: {events:?}"
     );
-    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+    let target = spool_domain::maximize_target_rect(
+        display,
+        host.spaces.config().space_padding,
+        host.spaces.config().container_padding,
+    );
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&target));
 }
 
 #[test]

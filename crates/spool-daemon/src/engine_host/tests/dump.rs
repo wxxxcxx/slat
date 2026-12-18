@@ -393,12 +393,17 @@ fn dump_reports_the_maximized_frame_from_windowserver_bounds_before_ax_refreshes
         .iter()
         .find(|window| window.window_id == 1)
         .expect("the maximized target is dumped");
+    let expected = spool_domain::maximize_target_rect(
+        display,
+        host.spaces.config().space_padding,
+        host.spaces.config().container_padding,
+    );
     let real = target.real.expect("the dump reports the real frame");
     assert!(
-        (real.x - display.origin.x).abs() <= 1.0
-            && (real.y - display.origin.y).abs() <= 1.0
-            && (real.width - display.size.width).abs() <= 2.0
-            && (real.height - display.size.height).abs() <= 2.0,
+        (real.x - expected.origin.x).abs() <= 1.0
+            && (real.y - expected.origin.y).abs() <= 1.0
+            && (real.width - expected.size.width).abs() <= 2.0
+            && (real.height - expected.size.height).abs() <= 2.0,
         "the dump reports the frame the enter write landed, not the stale AX one: {real:?}"
     );
     assert_eq!(

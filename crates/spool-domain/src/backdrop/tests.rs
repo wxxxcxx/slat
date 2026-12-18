@@ -247,8 +247,20 @@ fn maximizing_returns_only_the_applied_frame_and_nothing_when_disabled() {
 fn the_maximized_border_rect_encloses_the_ring_inset_window_frame() {
     let tree = tree();
     let visible = Rect::new(-1920.0, 25.0, 1000.0, 750.0);
-    let ring = 6.0;
-    let window = crate::maximize_target_rect(visible, ring);
+    let padding = LayoutPadding {
+        top: 4.0,
+        bottom: 10.0,
+        left: 2.0,
+        right: 8.0,
+    };
+    let container_padding = 6.0;
+    let window = crate::maximize_target_rect(visible, padding, container_padding);
+    let border_rect = crate::maximized_border_rect(
+        visible,
+        padding,
+        container_padding,
+        crate::BACKDROP_MAXIMIZED_BORDER_WIDTH,
+    );
     let candidates = BackdropCandidates {
         maximized: Some(LogicalWindowId(1)),
         ..BackdropCandidates::default()
@@ -256,7 +268,7 @@ fn the_maximized_border_rect_encloses_the_ring_inset_window_frame() {
     let surfaces = backdrop_surfaces(
         &tree,
         visible,
-        visible,
+        border_rect,
         &BackdropPresentationSpec::default(),
         &candidates,
     );
@@ -264,9 +276,10 @@ fn the_maximized_border_rect_encloses_the_ring_inset_window_frame() {
     let border = &surfaces[0];
     assert_eq!(border.state, BackdropState::Maximized);
     assert_eq!(
-        border.rect, visible,
-        "the border layer is the window frame expanded by the ring"
+        border.rect, border_rect,
+        "the border layer hugs the maximized target inside the padding ring"
     );
+    assert!(visible.contains_rect(border.rect));
     assert!(
         border.rect.contains_rect(window),
         "the border layer must contain the window frame"
@@ -277,8 +290,14 @@ fn the_maximized_border_rect_encloses_the_ring_inset_window_frame() {
          border={:?} window={window:?}",
         border.rect
     );
-    assert_eq!(window.origin.x, visible.origin.x + ring);
-    assert_eq!(window.origin.y, visible.origin.y + ring);
+    assert_eq!(
+        window.origin.x,
+        visible.origin.x + padding.left + container_padding
+    );
+    assert_eq!(
+        window.origin.y,
+        visible.origin.y + padding.top + container_padding
+    );
 }
 
 #[test]

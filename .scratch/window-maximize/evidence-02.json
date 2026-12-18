@@ -1,0 +1,73 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/window-maximize/issues/02-maximize-underlay-border.md",
+  "outcome": "PASS",
+  "runtime_commit": "7f802910842d2d9904e9681234c6411ddab061ec",
+  "note": "Deterministic implementation and tests for Ticket 02 plus the owner supplementary maximize-geometry requirement. No real-machine test was run and no daemon was started or restarted; RM-WINDOW-MAXIMIZE-001 is registered in both the runner and the runbook as pending human acceptance and stays unchecked.",
+  "profiles": {
+    "window-maximize": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "all workspace test suites passed; 0 failed"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS",
+      "detail": "15 Swift tests in 3 suites passed"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "file policy, fmt, clippy -D warnings, workspace, ledger, IPC schema, doc contracts, real-machine metadata, hook tests passed"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "detail": "deterministic fast suites passed"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "detail": "Swift and Rust IPC contract checks passed"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "Rust-only lifecycle E2E checks passed"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "detail": "staged Swift App and Rust daemon at .build/product"
+    }
+  ],
+  "deterministic_assertions": [
+    "The maximized Underlay token lives in spool-domain::presentation: Accent border 4.0pt at 0.95 opacity with glow_radius 12.0pt and glow_opacity 0.6; BackdropStyle::glow is the single domain decision consumed by the platform renderer (crates/spool-domain/src/presentation/backdrop.rs, crates/spool-domain/src/presentation/tests.rs::backdrop_layers_split_band_and_floating_overlay_paints).",
+    "The platform Underlay maps the token to CALayer border + shadowColor/shadowOpacity/shadowRadius, expands the panel frame by the glow radius so the halo is not clipped, keeps the band click-through, and hides the maximized band as soon as the mode ends (crates/spool-platform/src/underlay/panel.rs, plan.rs, tests.rs::the_maximized_border_is_a_band_layer_above_the_panel_frame, ::only_the_maximized_band_requests_a_soft_glow, ::the_maximized_border_disappears_when_the_mode_ends).",
+    "Maximize target geometry matches the single-window tiling rect exactly under symmetric and asymmetric space_padding plus container_padding; constrained targets center inside that padded target area (crates/spool-domain/src/layout/maximize/geometry.rs, crates/spool-domain/src/layout/tests/maximize.rs::maximize_target_rect_equals_single_window_tiling_for_symmetric_and_asymmetric_space_padding, ::maximize_target_rect_insets_all_four_sides_without_negative_sizes).",
+    "The maximized border band rect hugs the target inside the padding ring (target expanded by up to border_width, clamped to visibleFrame), and the panel includes the glow halo around it (crates/spool-domain/src/backdrop/tests.rs::the_maximized_border_rect_encloses_the_ring_inset_window_frame, crates/spool-platform/src/underlay/tests.rs::the_maximized_border_is_a_band_layer_above_the_panel_frame).",
+    "RM-WINDOW-MAXIMIZE-001 is registered bidirectionally in scripts/real-machine-regression and docs/agents/real-machine-regression.md as human-required, marked 待人工验收 and unchecked; README.md and docs/agents/command-flow.md describe single-window Maximize and its Underlay border."
+  ],
+  "review_reports": {
+    "normative": "/tmp/w-code-review-normative-02.md",
+    "specification": "/tmp/w-code-review-spec-02.md"
+  },
+  "review_fixes": [
+    "Added ADR-0029 and ADR-0038 2026-12-19 Amendments recording the prominent maximized token (4pt / 0.95 / glow 12pt / 0.6), the glow-radius panel-frame expansion, and the single-window-tiling maximize geometry.",
+    "Fixed the clipped-glow finding by expanding the Underlay panel frame by the glow radius and by defining maximized_border_rect to hug the target inside the padding ring; added geometry assertions that the border layer and its halo stay inside the panel.",
+    "Moved the glow decision into BackdropStyle::glow() in spool-domain::presentation and moved the glow token test from panel.rs into underlay/tests.rs; limited tint corner clipping to glow states.",
+    "Updated docs/agents/command-flow.md, README.md and GLOSSARY.md to remove stale Monocle/visibleFrame wording and describe the per-side space_padding + container_padding maximize geometry.",
+    "Handled the coordinator's supplementary requirement: maximize_target_rect now applies LayoutPadding per side then container_padding so an unconstrained maximized window equals the lone tiled window rect; added deterministic symmetric/asymmetric padding equality tests and updated engine/domain expectations.",
+    "Kept production and pure-test files within the file-policy limits (panel.rs, entry_and_press.rs, maximize_restore.rs); all seven deterministic gates reran green on the committed runtime tree.",
+    "Second dual-axis review: restored the accidentally removed impl Drop for UnderlayPanel (orderOut on drop), re-added the non-negative clamp in inset_uniform, moved the maximize test helpers into maximize/mod.rs to restore entry_and_press.rs headroom, corrected command-flow constrained-target wording, documented the constrained and zero-padding border boundaries, and added maximized_border_hugs_the_padded_target_ring_for_a_constrained_window.",
+    "Final review reports at /tmp/w-code-review-normative-02.md and /tmp/w-code-review-spec-02.md; the spec-axis BLOCK on missing evidence-02.json and gates is resolved by this evidence document and the seven recorded PASS gates."
+  ],
+  "remaining_boundaries": [
+    "No real-machine test was run and no daemon was started or restarted; RM-WINDOW-MAXIMIZE-001 remains 待人工验收 and unchecked.",
+    "The visible prominence and soft-glow judgment of the maximized border, real click-through behavior, and multi-window restore on a live desktop still require human verification.",
+    "Ticket 02 body and spec were not modified per task scope."
+  ]
+}

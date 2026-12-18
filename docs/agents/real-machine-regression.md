@@ -741,6 +741,19 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：`landing: None` 中断保留替身并贴齐目标 rect、`reconcile_standin_spaces` 对可见 Space 缺失代理的补呈现、非可见 Space 不跨 Space 呈现、`capture_failed` 状态一致与 dump 的 `onscreen` 由确定性测试覆盖；真实 macOS 系统快捷键切 Space 时 AppKit 动画中断与单 Space 原生隐藏/显现只能由真机确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
 
+### RM-WINDOW-MAXIMIZE-001 — Per-window maximize Underlay border and lifecycle
+
+- Class：human-required
+- Profile：macos-27、accessibility、visual-observation
+- Capability：Per-window maximize Underlay border and lifecycle
+- Spec basis：`.scratch/window-maximize/spec.md` §2.1、§2.3。
+- Status：待人工验收（未勾选，未运行）。
+
+- Method：Agent `prepare` 一个临时 daemon 并准备至少两个 managed 窗口；人类按 `⌥⏎` 让当前焦点窗口（平铺窗与标准浮窗各验证一次）进入单窗口最大化，确认无限制目标的 rect 与该 Space 仅有一个平铺窗口时完全一致，观察其余 managed 窗口全部停车且不显示替身、弹窗/对话框保持可见，并确认 Underlay 贴合最大化目标在 padding 环区显示清晰醒目的强调色粗边框与柔和发光；再次按 `⌥⏎`、关闭最大化窗口、或激活同 Space 另一 managed 窗口时确认边框立即隐藏且窗口按原序恢复，最大化期间点击 padding 环区不会拦截鼠标事件，保存截图或短录像后由 Agent `verify`。
+- Pass：最大化进入即显示醒目高亮描边与柔和发光边框，退出/关闭/自动退出立即隐藏；其余受管窗全部停车无替身且弹窗保持可见；再次触发、关闭或激活其他受管窗均按原 `window_chain` 顺序恢复；Underlay 不阻挡点击；缺少 `accessibility` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。该项登记为 `待人工验收` 且保持未勾选。
+- Evidence boundary：边框 token、Underlay band 进出生命周期与最大化语义由确定性测试覆盖；真实视觉显眼程度、柔和发光观感、鼠标穿透与多窗口真机恢复只能由真机人眼确认。
+- Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
+
 ## Current HEAD Evidence
 
 PENDING_FINAL_ORCHESTRATION_RUN_ID

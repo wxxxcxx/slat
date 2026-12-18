@@ -60,7 +60,8 @@ fn monocle_entry_with_empty_memory_parks_the_visible_target_before_flight() {
     assert!(
         spool_domain::maximize_target_rect(
             display,
-            host.spaces.config().space_padding.largest_inset(),
+            host.spaces.config().space_padding,
+            host.spaces.config().container_padding,
         ) == world.borrow().frames[&WindowId(1)],
         "the target ends on the maximize frame"
     );

@@ -77,7 +77,31 @@ fn backdrop_layers_split_band_and_floating_overlay_paints() {
     let maximized = backdrop
         .band_style(BackdropState::Maximized)
         .expect("maximized is an Underlay band");
-    assert_eq!(maximized.border_width, 1.0);
+    assert_eq!(
+        maximized.border_width,
+        super::BACKDROP_MAXIMIZED_BORDER_WIDTH
+    );
+    assert_eq!(
+        maximized.border.map(|paint| paint.color),
+        Some(BackdropColor::Semantic(PresentationColor::Accent))
+    );
+    assert_eq!(
+        maximized.border.map(|paint| paint.alpha),
+        Some(super::BACKDROP_MAXIMIZED_BORDER_ALPHA)
+    );
+    assert_eq!(maximized.glow_radius, super::BACKDROP_MAXIMIZED_GLOW_RADIUS);
+    assert_eq!(
+        maximized.glow_opacity,
+        super::BACKDROP_MAXIMIZED_GLOW_OPACITY
+    );
+    assert!(maximized.border_width >= 4.0);
+    assert_eq!(
+        maximized.glow(),
+        Some((
+            super::BACKDROP_MAXIMIZED_GLOW_RADIUS,
+            super::BACKDROP_MAXIMIZED_GLOW_OPACITY
+        ))
+    );
     assert!(maximized.background.is_none());
 
     // Drag outlines belong to the overlay, never to the band.
@@ -157,6 +181,12 @@ fn product_presentation_choices_are_explicit_engine_values() {
         BackdropColor::Semantic(PresentationColor::Accent)
     );
     assert_eq!(split.border_width, 1.0);
+    assert_eq!(
+        backdrop
+            .band_style(BackdropState::SplitResize)
+            .and_then(|style| style.glow()),
+        None
+    );
     assert!(split.material.is_none());
     assert!(backdrop.collection_behavior.transient);
     assert!(!backdrop.collection_behavior.can_join_all_spaces);

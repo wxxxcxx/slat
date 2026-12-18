@@ -149,6 +149,31 @@ spool action display move <direction|display-id> [--follow]
 
 The destination is the target display's *currently shown* Space (§4.1), and that Space's layout uses the target display's `visibleFrame` (§4.3). A display showing a native fullscreen Space (`SpaceType::FullscreenApp`) refuses the move with `targetSpaceFullscreen` and writes nothing (§6.3, Q11); ticket 07 reuses that outcome name for the fullscreen-and-multi-display case. A tiled container lands immediately after the target Space's Current Focused Container, or at the chain tail when that Space has no focus (§4.2). An unconfirmed membership readback returns `failed` with the engine tree unchanged; a confirmed move whose `--follow` activation fails returns `movedFollowFailed` and leaves the window in the target Space (§4.4, Q7).
 
+### Maximize command path
+
+```text
+alt+enter (default maximize binding)
+  -> EngineCommand::Maximize
+  -> live focused standard window (tiled or floating; a stand-in target is
+     revealed first, and a size-limited target is centered in the padded
+     single-window target area)
+  -> park every other managed tiled/floating window of the Space offscreen
+     without stand-ins; sheets, dialogs, and open/save panels stay visible
+  -> maximized target matches the single-window tiling rect exactly:
+     visibleFrame inset by space_padding per side, then container_padding
+  -> Underlay maximized band hugs that target in the padding ring and draws the
+     prominent border and soft glow (tokens in spool-domain::presentation)
+
+press again / target closes or hides / another managed window is activated
+  -> exit Maximize and restore the target plus parked windows in their original
+     window_chain order
+```
+
+Maximize is a per-window transient mode, not a Space-level Monocle command. While it is
+active, tiled navigation, swap, insert, and ratio edits are no-ops. The maximized Underlay
+band is click-through and enters/exits with the mode; its border and glow tokens come from
+`BackdropPresentationSpec::maximized`.
+
 ### Native fullscreen command path
 
 ```text
@@ -166,7 +191,7 @@ spool action fullscreen enter|exit|toggle
       "notFullscreen" | "noFocusedWindow" | "unsupported"}
 ```
 
-Native fullscreen is a system window action, not a Space-level Monocle command: the three RPC methods are intentionally absent from `rpc_blocked_while_paused`, and `hotkey_should_consume` keeps the fullscreen chords whenever `live_focused_window_id()` returns a live window, including a fullscreen Space, floating or unmanaged window, tiling off, and Stage Manager pause. A missing live focus returns `noFocusedWindow` and lets the chord pass through.
+Native fullscreen is a system window action, not a layout command: the three RPC methods are intentionally absent from `rpc_blocked_while_paused`, and `hotkey_should_consume` keeps the fullscreen chords whenever `live_focused_window_id()` returns a live window, including a fullscreen Space, floating or unmanaged window, tiling off, and Stage Manager pause. A missing live focus returns `noFocusedWindow` and lets the chord pass through.
 
 ### Close window and quit application command paths
 

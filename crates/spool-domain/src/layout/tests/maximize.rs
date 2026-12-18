@@ -67,37 +67,105 @@ fn animated_maximize_fixture(
 
 #[test]
 fn maximize_target_rect_insets_all_four_sides_without_negative_sizes() {
-    // A primary display: 1920x1080 inset by the default 6pt ring.
+    let uniform = LayoutPadding {
+        top: 6.0,
+        bottom: 6.0,
+        left: 6.0,
+        right: 6.0,
+    };
+    // A primary display: 1920x1080 inset by the padding ring plus the
+    // single-window container padding.
     assert_eq!(
-        maximize_target_rect(Rect::new(0.0, 0.0, 1920.0, 1080.0), 6.0),
-        Rect::new(6.0, 6.0, 1908.0, 1068.0)
+        maximize_target_rect(Rect::new(0.0, 0.0, 1920.0, 1080.0), uniform, 6.0),
+        Rect::new(12.0, 12.0, 1896.0, 1056.0)
     );
-    // A secondary display left of and above the main one keeps its
-    // negative origin; every side still moves inward.
+    // A secondary display left of and above the main one keeps its negative
+    // origin; every side still moves inward.
     assert_eq!(
-        maximize_target_rect(Rect::new(-1920.0, -200.0, 1920.0, 1080.0), 6.0),
-        Rect::new(-1914.0, -194.0, 1908.0, 1068.0)
+        maximize_target_rect(Rect::new(-1920.0, -200.0, 1920.0, 1080.0), uniform, 6.0),
+        Rect::new(-1908.0, -188.0, 1896.0, 1056.0)
     );
-    // A ring of zero reproduces the old full-visible-frame target.
+    // Zero padding reproduces the full-visible-frame target.
     let visible = Rect::new(0.0, 25.0, 1000.0, 750.0);
-    assert_eq!(maximize_target_rect(visible, 0.0), visible);
-    // An extremely narrow display clamps the inset per axis instead of
-    // producing a negative width or height.
+    let none = LayoutPadding {
+        top: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+        right: 0.0,
+    };
+    assert_eq!(maximize_target_rect(visible, none, 0.0), visible);
+    // A display narrower than the padding clamps each inset to zero size
+    // instead of producing a negative width or height.
     assert_eq!(
-        maximize_target_rect(Rect::new(10.0, 20.0, 8.0, 4.0), 6.0),
-        Rect::new(14.0, 22.0, 0.0, 0.0)
+        maximize_target_rect(Rect::new(10.0, 20.0, 8.0, 4.0), uniform, 6.0),
+        Rect::new(22.0, 32.0, 0.0, 0.0)
     );
-    // A ring larger than the display collapses to a zero-size rect centred
-    // on the visible frame.
+    // Padding larger than the display collapses per axis, never negative.
     assert_eq!(
-        maximize_target_rect(Rect::new(0.0, 0.0, 100.0, 80.0), 1000.0),
-        Rect::new(50.0, 40.0, 0.0, 0.0)
+        maximize_target_rect(
+            Rect::new(0.0, 0.0, 100.0, 80.0),
+            LayoutPadding {
+                top: 1000.0,
+                bottom: 1000.0,
+                left: 1000.0,
+                right: 1000.0,
+            },
+            6.0,
+        ),
+        Rect::new(1006.0, 1006.0, 0.0, 0.0)
     );
-    // A negative ring is not a wider target.
-    assert_eq!(
-        maximize_target_rect(visible, -6.0),
-        maximize_target_rect(visible, 0.0)
-    );
+}
+
+#[test]
+fn maximize_target_rect_equals_single_window_tiling_for_symmetric_and_asymmetric_space_padding() {
+    let screen = Rect::new(-100.0, 25.0, 1440.0, 900.0);
+    for (space_padding, container_padding) in [
+        (
+            LayoutPadding {
+                top: 6.0,
+                bottom: 6.0,
+                left: 6.0,
+                right: 6.0,
+            },
+            6.0,
+        ),
+        (
+            LayoutPadding {
+                top: 4.0,
+                bottom: 14.0,
+                left: 2.0,
+                right: 18.0,
+            },
+            6.0,
+        ),
+        (
+            LayoutPadding {
+                top: 0.0,
+                bottom: 8.0,
+                left: 12.0,
+                right: 3.0,
+            },
+            4.5,
+        ),
+    ] {
+        let id = LogicalWindowId(5_400_099);
+        let mut tree = ContainerTree::new(LayoutConfig {
+            space_padding,
+            container_padding,
+            ..LayoutConfig::default()
+        });
+        tree.insert_dwindle(&[id], screen);
+        let tiled = tree
+            .compute_layout(screen)
+            .into_values()
+            .next()
+            .expect("the single tiled window has a rect");
+        assert_eq!(
+            maximize_target_rect(screen, space_padding, container_padding),
+            tiled,
+            "space_padding={space_padding:?} container_padding={container_padding}"
+        );
+    }
 }
 
 #[test]
@@ -137,9 +205,21 @@ fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
         &mut fixture.standins,
     );
 
-    let target = Rect::new(6.0, 31.0, 988.0, 738.0);
+    let target = Rect::new(12.0, 37.0, 976.0, 726.0);
     assert_eq!(fixture.state.borrow().windows[&ids[0]].frame, Some(target));
-    assert_eq!(target, maximize_target_rect(screen, 6.0));
+    assert_eq!(
+        target,
+        maximize_target_rect(
+            screen,
+            LayoutPadding {
+                top: 6.0,
+                bottom: 6.0,
+                left: 6.0,
+                right: 6.0,
+            },
+            fixture.tree.config.container_padding,
+        )
+    );
     // Parking, the visibility check and the returned frames still use the
     // un-inset screen bounds.
     let other_size = fixture.state.borrow().windows[&ids[1]]
@@ -168,6 +248,11 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
     let target_from = Rect::new(100.0, 100.0, 640.0, 480.0);
     let (mut fixture, screen, mut memory, mut parked_return_frames) =
         animated_maximize_fixture(&ids, 0.0, target_from);
+    let target_to = maximize_target_rect(
+        screen,
+        fixture.tree.config.space_padding,
+        fixture.tree.config.container_padding,
+    );
 
     let report = apply_maximize_layout(
         crate::layout::MaximizeLayoutContext {
@@ -201,7 +286,7 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         crate::StandInCoverFlight {
             window_id: ids[0],
             from: target_from,
-            to: screen,
+            to: target_to,
             lands_real_window: true,
         }
     );
@@ -240,7 +325,7 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         .expect("the target reported");
     assert_eq!(target_result.transition.kind, TransitionKind::Instant);
     assert_eq!(target_result.transition.from, Some(target_from));
-    assert_eq!(target_result.transition.to, screen);
+    assert_eq!(target_result.transition.to, target_to);
     let parked_result = report
         .window_results
         .iter()

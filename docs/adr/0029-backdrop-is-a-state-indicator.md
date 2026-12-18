@@ -106,3 +106,15 @@ item #150（owner 三轮拍板，决策正文 `.scratch/focus-truth-monocle/spec
 - 真机观感随即变化：浮动窗口第一次有焦点视觉，平铺窗口的常态焦点提示从常驻底板换成一次淡出过渡。这两项随实现票登记为 `待人工验收`，确定性图层断言不能替代。
 
 一致性：GLOSSARY「Backdrop」「Backdrop State」「Container Rect」已去掉 `focus` 与焦点兜底表述，「Focus Backdrop（聚焦气泡底板）」词条删除，「Focus Ring（焦点发光环）」新增；ADR-0038 同日 Amendment 记录焦点环的层级与静止态判据。
+
+## Amendment（2026-12-19：`maximized` 醒目边框与单窗口平铺几何一致）
+
+`.scratch/window-maximize/spec.md` §2.3 与 Ticket 02 强化了 `maximized` 状态的视觉与几何，取代本文 2026-11-24 的「`maximized` 1pt」取值：
+
+1. **边框与发光 token**：`spool-domain::presentation` 的 `BackdropStateStyle` / `BackdropStyle` 新增 `glow_radius` / `glow_opacity`；`maximized` 默认使用 `Accent` 颜色、`0.95` 不透明度、`4.0pt` 边框宽度、`12.0pt` 发光半径与 `0.6` 发光不透明度，`background` 仍为 `none`。平台 Underlay 将 token 映射为 `CALayer` 边框与 `shadowColor`/`shadowOpacity`/`shadowRadius`，并把面板 frame 按发光半径外扩以免裁掉光晕；发光参数即后续升级为流光环动画的扩展点。
+2. **最大化几何**：`maximize_target_rect` 不再用 `space_padding.largest_inset()` 四边等距内缩，而是严格复用单窗口平铺几何：先按四边各自的 `space_padding` 内缩，再按 `container_padding` 内缩；受限窗口的居中区域也基于该 inset 矩形。边框 band 矩形为最大化目标外扩最多 `border_width`（不越过 `visible_frame`），使描边贴合目标窗口并完整落在 padding 环内。
+3. **配置面不变**：宽度、发光与圆角仍不是配置项；`backdrop.maximized` 仍只有 `background` / `border` 两个颜色字段。
+
+后果：单窗口 Space 的最大化目标与普通平铺 rect 完全一致（最大化不再改变该窗口几何，只进入模式与绘制边框）；不对称 `space_padding` 下四边各自保留配置边距。受限窗居中于该目标区域，边框仍贴合 Space 的 padding ring；`space_padding = 0` 且 `container_padding = 0` 时 ring 为空，边框与窗口边缘重合而被窗口遮住。真机视觉观感登记为 `RM-WINDOW-MAXIMIZE-001`，保持 `待人工验收`。
+
+一致性：GLOSSARY「Maximize」与「Backdrop Surface」同步为单窗口平铺几何与 BelowNormal ring 口径；ADR-0038 同日 Amendment 记录 ring 与 panel frame 的发光外扩。

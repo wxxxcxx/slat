@@ -102,14 +102,7 @@ impl ContainerTree {
     }
 
     pub(super) fn padded(&self, screen: Rect) -> Rect {
-        Rect::new(
-            screen.origin.x + self.config.space_padding.left,
-            screen.origin.y + self.config.space_padding.top,
-            (screen.size.width - self.config.space_padding.left - self.config.space_padding.right)
-                .max(0.0),
-            (screen.size.height - self.config.space_padding.top - self.config.space_padding.bottom)
-                .max(0.0),
-        )
+        self.config.space_padding.inset(screen)
     }
 
     pub(super) fn take_id(&mut self) -> NodeId {

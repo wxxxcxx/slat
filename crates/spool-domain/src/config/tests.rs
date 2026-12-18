@@ -30,6 +30,11 @@ fn the_maximize_ring_takes_the_widest_space_padding_side() {
         .largest_inset(),
         0.0
     );
+    assert_eq!(
+        asymmetric.inset(crate::Rect::new(100.0, 200.0, 1000.0, 800.0)),
+        crate::Rect::new(102.0, 204.0, 990.0, 786.0),
+        "per-side padding insets each edge independently"
+    );
 }
 
 #[test]

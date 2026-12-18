@@ -225,3 +225,14 @@ item #176（决策正文 `.scratch/toast-window/spec.md`，取代 `.scratch/toas
 - 真机项：切 Space 过渡动画期间即见、原生全屏 App 上方可见、Mission Control / Exposé 自动隐藏且不被摊开成普通窗口、无条件点击穿透、多显示器落点与跨屏 latest-wins。`RM-VISUAL-005` / `RM-VISUAL-006` 已按此改写判据并登记为 `待人工验收`。
 
 一致性：GLOSSARY 的「Toast（瞬态提示）」「Interaction Overlay」「Input Shape」与「Clear Tiling Presentation」已同步为独立常驻窗口口径；真机手册的 Toast 条目改为「目标显示器的独立常驻跨 Space Toast 窗口」。
+
+## Amendment（2026-12-19：`maximized` ring 贴合单窗口平铺几何与发光外扩）
+
+`.scratch/window-maximize/spec.md` §2.3 与 Ticket 02 调整了 §6 的 ring 几何：
+
+1. `maximized` 目标 rect 与单窗口平铺 rect 完全一致：`visible_frame` 按四边 `space_padding` 内缩后再按 `container_padding` 内缩；不再把 `space_padding` 压成 `largest_inset()`。
+2. `maximized` band 矩形是目标 rect 外扩最多 `4.0pt` 边框宽度（逐边不越过 `visible_frame`），描边贴合窗口并留在 padding ring 内；Underlay panel frame 再按发光半径 `12.0pt` 外扩，使 `CALayer` 柔和光晕不被面板窗口裁掉。边框仍属 BelowNormal Underlay 常驻 band，点击穿透与 Space 显隐规则不变。
+
+后果：不对称 `space_padding` 与 `container_padding` 下，最大化窗口与 ring 四边宽度各自成立；真机观感登记为 `RM-WINDOW-MAXIMIZE-001`（`待人工验收`）。
+
+一致性：ADR-0029 同日 Amendment 记录视觉 token 取值（4pt / 0.95 / glow 12pt / 0.6）；GLOSSARY「Maximize」「Backdrop Surface」已同步。

@@ -9,6 +9,7 @@ use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSPanel, NSVisualEffectView, NSWindowCollectionBehavior,
     NSWindowLevel, NSWindowStyleMask,
 };
+use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId};
@@ -267,19 +268,35 @@ impl UnderlayPanel {
     fn apply_style(layer: &mut PanelLayer) {
         let style = layer.style;
         let corner_radius = layer.surface.corner_radius;
+        let glow = style.glow();
         layer.layer.setCornerRadius(corner_radius);
-        layer.layer.setMasksToBounds(true);
+        // A soft glow is a shadow of the stroke; it only draws outside the
+        // layer bounds when clipping is off. States without a glow keep the
+        // historical clipped-band behavior.
+        layer.layer.setMasksToBounds(glow.is_none());
         match &style.border {
             Some(paint) => {
+                let color = presentation::backdrop_color(*paint).CGColor();
                 layer.layer.setBorderWidth(style.border_width);
-                layer
-                    .layer
-                    .setBorderColor(Some(&presentation::backdrop_color(*paint).CGColor()));
+                layer.layer.setBorderColor(Some(&color));
                 layer.border_width = style.border_width;
+                if let Some((radius, opacity)) = glow {
+                    layer.layer.setShadowColor(Some(&color));
+                    layer.layer.setShadowOpacity(opacity as f32);
+                    layer.layer.setShadowRadius(radius);
+                    layer.layer.setShadowOffset(CGSize::new(0.0, 0.0));
+                } else {
+                    layer.layer.setShadowColor(None);
+                    layer.layer.setShadowOpacity(0.0);
+                    layer.layer.setShadowRadius(0.0);
+                }
             }
             None => {
                 layer.layer.setBorderWidth(0.0);
                 layer.layer.setBorderColor(None);
+                layer.layer.setShadowColor(None);
+                layer.layer.setShadowOpacity(0.0);
+                layer.layer.setShadowRadius(0.0);
                 layer.border_width = 0.0;
             }
         }
@@ -290,6 +307,15 @@ impl UnderlayPanel {
                     layer.layer.addSublayer(&tint);
                     tint
                 });
+                if glow.is_some() {
+                    // The glow state turns off parent clipping so its shadow
+                    // can draw; the tint still keeps the band's rounded corners.
+                    tint.setCornerRadius(corner_radius);
+                    tint.setMasksToBounds(true);
+                } else {
+                    tint.setCornerRadius(0.0);
+                    tint.setMasksToBounds(false);
+                }
                 tint.setBackgroundColor(Some(&presentation::backdrop_color(*paint).CGColor()));
             }
             None => {

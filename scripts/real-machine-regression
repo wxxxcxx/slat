@@ -871,6 +871,32 @@ CASES: Tuple[RegressionCase, ...] = (
         300,
         areas=("space", "capture", "presentation"),
     ),
+    RegressionCase(
+        "RM-WINDOW-MAXIMIZE-001",
+        "Per-window maximize Underlay border and lifecycle",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "accessibility", "visual-observation"),
+        "Verify on a real desktop that Alt+Enter maximizes the focused tiled or floating window while parking every other managed window without stand-ins, that the Underlay draws a prominent accent border with a soft glow in the padding ring between the window and visibleFrame, and that the border hides immediately on exit, close, or auto-exit while clicks pass through.",
+        (
+            "Run prepare and let the Agent start a temporary daemon with at least two managed windows.",
+            "A human presses Alt+Enter on a tiled window and then on a standard floating window, confirming the focused window fills visibleFrame inset by the padding ring, every other managed window is parked without a stand-in, and sheets or dialogs stay visible.",
+            "A human observes the prominent accent border with a soft glow in the padding ring and confirms clicks in the ring pass through to the desktop underneath.",
+            "A human presses Alt+Enter again, closes the maximized window, and activates another managed window on the same Space, confirming the border disappears immediately and windows restore in original window_chain order; save screenshots or a short recording and run verify.",
+        ),
+        (
+            "Maximizing shows the prominent accent border with a soft glow in the padding ring immediately on entry.",
+            "Exit, close, and auto-exit hide the maximized border immediately and restore parked windows in original window_chain order.",
+            "Other managed windows are parked without stand-ins while sheets, dialogs, and open/save panels stay visible; the Underlay never blocks clicks.",
+            "Missing accessibility or visual-observation records BLOCKED rather than PASS; this item remains pending human acceptance and is not checked off.",
+        ),
+        (
+            "Quit the temporary daemon through Local IPC, restore any moved windows and Spaces, and run cleanup check.",
+        ),
+        300,
+        areas=("engine", "presentation", "focus"),
+    ),
 )
 
 # Explicit prefix -> area table for `run --changed`.

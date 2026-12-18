@@ -1,7 +1,7 @@
 //! User-configurable layout values shared by the daemon, CLI, and config loader.
 
-use crate::KeyBinding;
 use crate::presentation::{BackdropColor, PresentationColor};
+use crate::{KeyBinding, Rect};
 
 /// Smallest focused share a ratio shortcut may produce.
 pub const RATIO_SHARE_MIN: f64 = 0.1;
@@ -74,11 +74,20 @@ impl Default for LayoutPadding {
 }
 
 impl LayoutPadding {
-    /// The widest of the four insets.
-    ///
-    /// Maximize's ring is one width on every side, so an asymmetric
-    /// `space_padding` collapses to its widest side: the maximized window never
-    /// reaches into any side's padding band (ADR-0038 §6).
+    /// Inset `rect` by each side's own padding. Widths and heights clamp at
+    /// zero, matching the Space area calculation the tiled layout uses.
+    pub fn inset(&self, rect: Rect) -> Rect {
+        Rect::new(
+            rect.origin.x + self.left,
+            rect.origin.y + self.top,
+            (rect.size.width - self.left - self.right).max(0.0),
+            (rect.size.height - self.top - self.bottom).max(0.0),
+        )
+    }
+
+    /// The widest of the four insets, retained for compatibility with callers
+    /// that need one uniform width; maximize geometry uses [`Self::inset`] so
+    /// an asymmetric padding is respected per side.
     pub fn largest_inset(&self) -> f64 {
         self.top.max(self.bottom).max(self.left.max(self.right))
     }

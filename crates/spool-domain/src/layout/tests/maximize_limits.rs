@@ -25,8 +25,8 @@ fn constrained_maximize_target_rect_centres_the_largest_admissible_size() {
         constrained_maximize_target_rect(visible, width_only),
         Some(Rect::new(560.0, 0.0, 800.0, 1080.0))
     );
-    // A cap that reaches the visible frame constrains nothing: the ring-inset
-    // full-bleed rect stands, which is the pre-ticket behaviour.
+    // A cap that reaches the target area constrains nothing: the padded
+    // full-bleed rect stands.
     let roomy = WindowLimits::from_sizes(None, Some(crate::Size::new(1920.0, 1080.0)));
     assert_eq!(constrained_maximize_target_rect(visible, roomy), None);
     assert_eq!(
@@ -131,7 +131,11 @@ fn maximize_layout_keeps_the_full_bleed_target_when_the_limits_are_unreadable() 
     // A missing limit set is a missing fact (ADR-0032): the full-bleed target
     // stands and the refusal is reported instead of silently changing the
     // geometry.
-    let expected = maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset());
+    let expected = maximize_target_rect(
+        screen,
+        fixture.tree.config.space_padding,
+        fixture.tree.config.container_padding,
+    );
     assert_eq!(fixture.state.borrow().windows[&id].frame, Some(expected));
     assert_eq!(report.errors, 1);
     assert!(
@@ -143,4 +147,30 @@ fn maximize_layout_keeps_the_full_bleed_target_when_the_limits_are_unreadable() 
             .any(|event| event.message.contains("maximize size limits unreadable")),
         "an unreadable limit set is diagnosed"
     );
+}
+
+#[test]
+fn maximized_border_hugs_the_padded_target_ring_for_a_constrained_window() {
+    let visible = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+    let padding = crate::LayoutPadding {
+        top: 4.0,
+        bottom: 10.0,
+        left: 2.0,
+        right: 18.0,
+    };
+    let target = maximize_target_rect(visible, padding, 6.0);
+    let border = crate::maximized_border_rect(
+        visible,
+        padding,
+        6.0,
+        crate::BACKDROP_MAXIMIZED_BORDER_WIDTH,
+    );
+    assert_eq!(
+        border,
+        Rect::new(4.0, 6.0, target.size.width + 8.0, target.size.height + 8.0),
+        "the border hugs the padded target area, not the centered constrained window"
+    );
+    let limits = WindowLimits::from_sizes(None, Some(crate::Size::new(800.0, 600.0)));
+    let constrained = constrained_maximize_target_rect(target, limits).expect("capped window");
+    assert!(border.contains_rect(constrained));
 }
