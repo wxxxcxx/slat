@@ -1,0 +1,31 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "bea8453abb8f50a669f349b220059c3be8723efd",
+  "profiles": {
+    "native-fullscreen": "PASS"
+  },
+  "commands": [
+    { "command": "cargo test --workspace", "status": "PASS" },
+    { "command": "swift test --package-path .", "status": "PASS" },
+    { "command": "./scripts/check", "status": "PASS" },
+    { "command": "./scripts/test-fast", "status": "PASS" },
+    { "command": "./scripts/test-contract", "status": "PASS" },
+    { "command": "./scripts/test-e2e", "status": "PASS" },
+    { "command": "./scripts/build", "status": "PASS" }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "IPC/Swift protocol, HotkeyAction/default.toml (51 bindings, alt+shift+enter -> toggleFullscreen), daemon admission/dispatch/hotkey routing, CLI fullscreen enter|exit|toggle, and docs/runner RM-FULLSCREEN-001 are covered by deterministic tests and passed all seven verification commands on the recorded runtime commit.",
+      "status": "PASS"
+    },
+    {
+      "check": "Built-in two-axis w-code-review ran in parallel; specification-axis P1 findings (production hotkey eligibility path for fullscreen actions and RM-FULLSCREEN-001 runner registration) and norm-axis P2 findings (stale status comment, duplicate CLI response shell, duplicated parse branches, unreachable dispatch branch) were fixed before the final run. Reports: /tmp/w-code-review-t2-norm.md and /tmp/w-code-review-t2-spec.md.",
+      "status": "PASS"
+    }
+  ],
+  "remaining_boundaries": [
+    "真实 macOS 原生全屏过渡、全屏 Space 上的 Alt+Shift+Enter 消费与替身 reveal 视觉未在本轮运行真机测试，保持待人工验收，未记为 PASS。"
+  ]
+}
