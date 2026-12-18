@@ -87,6 +87,14 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<W> {
     fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.0.press_fullscreen_button(window_id)
     }
+
+    fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.0.close(window_id)
+    }
+
+    fn terminate_application(&self, pid: i32) -> Result<(), WindowWriteError> {
+        self.0.terminate_application(pid)
+    }
 }
 
 /// The plain registry writer: logical domain ids translated to platform

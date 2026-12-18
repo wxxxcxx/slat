@@ -1,6 +1,6 @@
 use super::commands::{
-    RescueCommand, RescueOutput, execute_rescue, fullscreen_at, parse_profile_ratio,
-    quit_exit_code, quit_message,
+    RescueCommand, RescueOutput, close_window_at, execute_rescue, fullscreen_at,
+    parse_profile_ratio, quit_app_at, quit_exit_code, quit_message,
 };
 use super::rpc_helpers::daemon_unreachable;
 use super::run;
@@ -71,6 +71,8 @@ fn help_at_every_depth_exits_zero() {
         vec!["action", "fullscreen", "enter", "--help"],
         vec!["action", "fullscreen", "exit", "--help"],
         vec!["action", "fullscreen", "toggle", "--help"],
+        vec!["action", "close-window", "--help"],
+        vec!["action", "quit-app", "--help"],
         vec!["action", "rules", "explain", "7", "--help"],
         vec!["action", "rules", "undo", "7", "--help"],
         vec!["action", "rpc", "status", "--help"],
@@ -490,6 +492,43 @@ fn fullscreen_cli_sends_each_method_and_accepts_the_outcome() {
                 .unwrap();
         });
         let code = fullscreen_at(command, &socket);
+        handle.join().unwrap();
+        let _ = std::fs::remove_file(&socket);
+        assert_eq!(code, 0, "{expected_method}");
+    }
+}
+
+#[test]
+fn window_action_cli_sends_each_method_and_accepts_the_outcome() {
+    for (call, expected_method, expected_outcome) in [
+        (
+            close_window_at as fn(&std::path::Path) -> i32,
+            "closeWindow",
+            "closed",
+        ),
+        (quit_app_at, "quitApp", "terminated"),
+    ] {
+        let socket = std::env::temp_dir().join(format!(
+            "spool-cli-window-action-{}-{expected_method}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&socket);
+        let server = spool_ipc::RpcServer::bind(&socket).unwrap();
+        let handle = std::thread::spawn(move || {
+            server
+                .serve_next(|request| {
+                    assert_eq!(request.method, expected_method);
+                    (
+                        RPCResponse::success(
+                            request.id,
+                            serde_json::json!({"outcome": expected_outcome}),
+                        ),
+                        spool_ipc::AfterResponse::Continue,
+                    )
+                })
+                .unwrap();
+        });
+        let code = call(&socket);
         handle.join().unwrap();
         let _ = std::fs::remove_file(&socket);
         assert_eq!(code, 0, "{expected_method}");

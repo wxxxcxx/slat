@@ -41,7 +41,7 @@ const TOP_LONG_ABOUT: &str = concat!(
 const ACTION_LONG_ABOUT: &str = concat!(
     "Window, layout and rule actions against the running daemon.\n",
     "Focus, swap, tree, space, display, floating, move, resize, layout,\n",
-    "reconcile, toggleFloating, fullscreen enter|exit|toggle, rules explain|undo, rpc.",
+    "reconcile, toggleFloating, fullscreen enter|exit|toggle, close-window, quit-app, rules explain|undo, rpc.",
 );
 
 const DAEMON_LONG_ABOUT: &str =
@@ -187,6 +187,12 @@ pub(crate) enum ActionCommand {
         #[command(subcommand)]
         command: FullscreenCommand,
     },
+    /// Close the live system-focused window through its native close button
+    #[command(name = "close-window")]
+    CloseWindow,
+    /// Gracefully quit the frontmost application (Finder and Spool protected)
+    #[command(name = "quit-app")]
+    QuitApp,
     /// Show one window's matched rule or undo a rule move (daemon needed)
     Rules {
         #[command(subcommand)]

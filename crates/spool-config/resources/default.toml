@@ -106,6 +106,8 @@ keys = [
   { chord = "alt+g", action = "focusOtherLayer" },
   { chord = "alt+enter", action = "maximize" },
   { chord = "alt+shift+enter", action = "toggleFullscreen" },
+  { chord = "alt+w", action = "closeWindow" },
+  { chord = "alt+q", action = "quitApp" },
 
   # Adjust the focused window's share of its innermost split boundary.
   { chord = "alt+0", action = "layoutRatioCycle" },

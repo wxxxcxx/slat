@@ -20,6 +20,8 @@ pub enum HotkeyCommand {
     EnterFullscreen,
     ExitFullscreen,
     ToggleFullscreen,
+    CloseWindow,
+    QuitApp,
     LayoutRatio(LayoutRatioAction),
 }
 
@@ -63,6 +65,8 @@ impl HotkeyCommand {
             Self::EnterFullscreen => HotkeyAction::EnterFullscreen,
             Self::ExitFullscreen => HotkeyAction::ExitFullscreen,
             Self::ToggleFullscreen => HotkeyAction::ToggleFullscreen,
+            Self::CloseWindow => HotkeyAction::CloseWindow,
+            Self::QuitApp => HotkeyAction::QuitApp,
             Self::LayoutRatio(LayoutRatioAction::Cycle) => HotkeyAction::LayoutRatioCycle,
             Self::LayoutRatio(LayoutRatioAction::Grow) => HotkeyAction::LayoutRatioGrow,
             Self::LayoutRatio(LayoutRatioAction::Shrink) => HotkeyAction::LayoutRatioShrink,
@@ -99,6 +103,8 @@ impl HotkeyCommand {
             Self::EnterFullscreen => "enterFullscreen".into(),
             Self::ExitFullscreen => "exitFullscreen".into(),
             Self::ToggleFullscreen => "toggleFullscreen".into(),
+            Self::CloseWindow => "closeWindow".into(),
+            Self::QuitApp => "quitApp".into(),
             Self::LayoutRatio(LayoutRatioAction::Cycle) => "layoutRatioCycle".into(),
             Self::LayoutRatio(LayoutRatioAction::Grow) => "layoutRatioGrow".into(),
             Self::LayoutRatio(LayoutRatioAction::Shrink) => "layoutRatioShrink".into(),

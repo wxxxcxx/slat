@@ -1,5 +1,6 @@
 use super::types::{
-    EngineCommand, EngineCommandResult, FullscreenOutcome, MaximizeOutcome, PauseReason,
+    CloseWindowOutcome, EngineCommand, EngineCommandResult, FullscreenOutcome, MaximizeOutcome,
+    PauseReason, QuitAppOutcome,
 };
 use crate::{
     FocusOwner, KnownSpaces, LiveWindow, LiveWindowReconcileOutcome, LogicalWindowId, Rect,
@@ -80,6 +81,8 @@ impl EngineFacts {
                     | EngineCommand::EnterFullscreen
                     | EngineCommand::ExitFullscreen
                     | EngineCommand::ToggleFullscreen
+                    | EngineCommand::CloseWindow
+                    | EngineCommand::QuitApp
             )
         {
             return EngineCommandResult::Paused { reason };
@@ -92,6 +95,12 @@ impl EngineFacts {
             | EngineCommand::ExitFullscreen
             | EngineCommand::ToggleFullscreen => EngineCommandResult::Fullscreen {
                 outcome: FullscreenOutcome::Unsupported,
+            },
+            EngineCommand::CloseWindow => EngineCommandResult::CloseWindow {
+                outcome: CloseWindowOutcome::Unsupported,
+            },
+            EngineCommand::QuitApp => EngineCommandResult::QuitApp {
+                outcome: QuitAppOutcome::Unsupported,
             },
             EngineCommand::Toggle => {
                 self.tiling_enabled = !self.tiling_enabled;

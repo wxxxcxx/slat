@@ -1,0 +1,31 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "8d2c3070b33a56473a096803dd78d3fc4c3ee526",
+  "profiles": {
+    "window-app-close-quit": "PASS"
+  },
+  "commands": [
+    { "command": "cargo test --workspace", "status": "PASS" },
+    { "command": "swift test --package-path .", "status": "PASS" },
+    { "command": "./scripts/check", "status": "PASS" },
+    { "command": "./scripts/test-fast", "status": "PASS" },
+    { "command": "./scripts/test-contract", "status": "PASS" },
+    { "command": "./scripts/test-e2e", "status": "PASS" },
+    { "command": "./scripts/build", "status": "PASS" }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "IPC/Swift protocol, HotkeyAction/default.toml (53 bindings, alt+w -> closeWindow, alt+q -> quitApp), daemon admission/dispatch/hotkey routing, CLI close-window/quit-app, and docs/runner RM-CLOSE-QUIT-001 are covered by deterministic tests and passed all seven verification commands.",
+      "status": "PASS"
+    },
+    {
+      "check": "Built-in two-axis w-code-review ran in parallel. Fixes applied: spec-axis P1 bare SpoolApp executable protection (executable_name fallback when bundle id is nil), norm-axis missing keybinding reject_extra tests, duplicate hotkey consume condition, real-machine runbook Method step, and the evidence file. Raw reports: /tmp/w-code-review-t1-norm.md and /tmp/w-code-review-t1-spec.md.",
+      "status": "PASS"
+    }
+  ],
+  "remaining_boundaries": [
+    "真实 macOS AXCloseButton 命中、NSRunningApplication.terminate() 未保存确认框与 Alt+W/Alt+Q 按键消费未在本轮运行真机测试，保持待人工验收，未记为 PASS。"
+  ]
+}

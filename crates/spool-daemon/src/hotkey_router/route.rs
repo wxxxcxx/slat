@@ -63,6 +63,8 @@ pub(crate) fn request_for_binding(binding: KeyBinding, id: impl Into<String>) ->
         HotkeyCommand::EnterFullscreen => (RPCMethod::EnterFullscreen, None),
         HotkeyCommand::ExitFullscreen => (RPCMethod::ExitFullscreen, None),
         HotkeyCommand::ToggleFullscreen => (RPCMethod::ToggleFullscreen, None),
+        HotkeyCommand::CloseWindow => (RPCMethod::CloseWindow, None),
+        HotkeyCommand::QuitApp => (RPCMethod::QuitApp, None),
         HotkeyCommand::LayoutRatio(action) => (
             RPCMethod::Layout,
             Some(HashMap::from([(

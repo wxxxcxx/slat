@@ -62,6 +62,8 @@ public enum RPCMethod: String, Codable, Sendable, CaseIterable {
 	case enterFullscreen
 	case exitFullscreen
 	case toggleFullscreen
+	case closeWindow
+	case quitApp
 	case dump
 	case rulesExplain
 	case rulesUndo

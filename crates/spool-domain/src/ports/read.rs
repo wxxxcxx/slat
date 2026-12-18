@@ -1,6 +1,6 @@
 use super::types::{
-    LiveWindowRead, PermissionStatus, ReadError, RecentWindowSnapshot, WindowControlState,
-    WindowFact,
+    FrontmostApplication, LiveWindowRead, PermissionStatus, ReadError, RecentWindowSnapshot,
+    WindowControlState, WindowFact,
 };
 use crate::{
     DisplayId, DisplayInfo, LiveWindow, Point, ProcessId, Rect, SpaceId, Window,
@@ -273,6 +273,14 @@ pub trait WindowReading {
     /// live answer before the snapshot can confirm it.
     fn focused_window_now(&self) -> Result<Option<LiveWindow>, ReadError> {
         self.focused_window()
+    }
+
+    /// The application AppKit reports as frontmost right now (pid and bundle
+    /// identifier). Does not require visible windows or Accessibility.
+    /// `Ok(None)` means AppKit named no frontmost application; adapters that
+    /// cannot answer keep the default.
+    fn frontmost_application(&self) -> Result<Option<FrontmostApplication>, ReadError> {
+        Ok(None)
     }
 
     fn window_ids_at(&self, point: Point) -> Result<Vec<WindowId>, ReadError>;

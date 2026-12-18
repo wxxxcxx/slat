@@ -52,6 +52,8 @@ spool daemon toggle         # 暂停/恢复平铺
 | 交换窗口 | `⌥⇧H` `⌥⇧J` `⌥⇧K` `⌥⇧L` |
 | Monocle（最大化/还原） | `⌥⏎` |
 | 切换 macOS 原生全屏 | `⌥⇧⏎` |
+| 关闭当前焦点窗口 | `⌥W` |
+| 退出前台应用（Finder / Spool 受保护） | `⌥Q` |
 | 平铺 ⇄ 浮动 | `⌥F` |
 | 调整窗口占比 | `⌥=` `⌥-` `⌥0` |
 | 切换 Space | `⌥[` `⌥]`，`⌥1`..`⌥9` |
@@ -68,6 +70,8 @@ containerPadding = 6
 keys = [
   { chord = "alt+enter", action = "maximize" },
   { chord = "alt+shift+enter", action = "toggleFullscreen" },
+  { chord = "alt+w", action = "closeWindow" },
+  { chord = "alt+q", action = "quitApp" },
   { chord = "alt+h", action = "focusLeft" },
 ]
 ```

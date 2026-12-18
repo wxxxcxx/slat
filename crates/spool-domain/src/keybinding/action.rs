@@ -26,13 +26,15 @@ pub enum HotkeyAction {
     EnterFullscreen,
     ExitFullscreen,
     ToggleFullscreen,
+    CloseWindow,
+    QuitApp,
     LayoutRatioCycle,
     LayoutRatioGrow,
     LayoutRatioShrink,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 31] = [
         Self::Reconcile,
         Self::FocusLeft,
         Self::FocusRight,
@@ -59,6 +61,8 @@ impl HotkeyAction {
         Self::EnterFullscreen,
         Self::ExitFullscreen,
         Self::ToggleFullscreen,
+        Self::CloseWindow,
+        Self::QuitApp,
         Self::LayoutRatioCycle,
         Self::LayoutRatioGrow,
         Self::LayoutRatioShrink,
@@ -92,6 +96,8 @@ impl HotkeyAction {
             "enterFullscreen" => Some(Self::EnterFullscreen),
             "exitFullscreen" => Some(Self::ExitFullscreen),
             "toggleFullscreen" => Some(Self::ToggleFullscreen),
+            "closeWindow" => Some(Self::CloseWindow),
+            "quitApp" => Some(Self::QuitApp),
             "layoutRatioCycle" => Some(Self::LayoutRatioCycle),
             "layoutRatioGrow" => Some(Self::LayoutRatioGrow),
             "layoutRatioShrink" => Some(Self::LayoutRatioShrink),
@@ -127,6 +133,8 @@ impl HotkeyAction {
             Self::EnterFullscreen => "enterFullscreen",
             Self::ExitFullscreen => "exitFullscreen",
             Self::ToggleFullscreen => "toggleFullscreen",
+            Self::CloseWindow => "closeWindow",
+            Self::QuitApp => "quitApp",
             Self::LayoutRatioCycle => "layoutRatioCycle",
             Self::LayoutRatioGrow => "layoutRatioGrow",
             Self::LayoutRatioShrink => "layoutRatioShrink",

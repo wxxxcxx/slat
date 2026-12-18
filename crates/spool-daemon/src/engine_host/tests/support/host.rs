@@ -241,6 +241,10 @@ pub(crate) fn host_with_state_and_config_and_observer(
         fullscreen_on_failed_write: None,
         reject_presses_for: None,
         closed: Vec::new(),
+        frontmost_application: None,
+        fail_frontmost_application: false,
+        terminated_pids: Vec::new(),
+        reject_terminate: false,
         events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));

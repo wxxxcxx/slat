@@ -56,6 +56,8 @@ where
             EngineCommand::EnterFullscreen => return self.execute_enter_fullscreen(),
             EngineCommand::ExitFullscreen => return self.execute_exit_fullscreen(),
             EngineCommand::ToggleFullscreen => return self.execute_toggle_fullscreen(),
+            EngineCommand::CloseWindow => return self.execute_close_window(),
+            EngineCommand::QuitApp => return self.execute_quit_app(),
             _ => {}
         }
         if matches!(command, EngineCommand::Maximize) {
@@ -84,6 +86,12 @@ where
                 | EngineCommand::ExitFullscreen
                 | EngineCommand::ToggleFullscreen => EngineCommandResult::Fullscreen {
                     outcome: FullscreenOutcome::Unsupported,
+                },
+                EngineCommand::CloseWindow => EngineCommandResult::CloseWindow {
+                    outcome: CloseWindowOutcome::Unsupported,
+                },
+                EngineCommand::QuitApp => EngineCommandResult::QuitApp {
+                    outcome: QuitAppOutcome::Unsupported,
                 },
                 EngineCommand::Toggle => EngineCommandResult::Toggled {
                     tiling_enabled: self.facts.tiling_enabled(),
@@ -291,7 +299,9 @@ where
                 }
             }
             EngineCommandResult::Paused { .. } => {}
-            EngineCommandResult::Fullscreen { .. } => {}
+            EngineCommandResult::Fullscreen { .. }
+            | EngineCommandResult::CloseWindow { .. }
+            | EngineCommandResult::QuitApp { .. } => {}
         }
         result
     }

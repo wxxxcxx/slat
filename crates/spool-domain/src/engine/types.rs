@@ -9,6 +9,8 @@ pub enum EngineCommand {
     EnterFullscreen,
     ExitFullscreen,
     ToggleFullscreen,
+    CloseWindow,
+    QuitApp,
     Toggle,
     ToggleFloating,
     Focus {
@@ -116,6 +118,48 @@ pub enum EngineCommandResult {
     Fullscreen {
         outcome: FullscreenOutcome,
     },
+    CloseWindow {
+        outcome: CloseWindowOutcome,
+    },
+    QuitApp {
+        outcome: QuitAppOutcome,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseWindowOutcome {
+    Closed,
+    NoFocusedWindow,
+    Unsupported,
+}
+
+impl CloseWindowOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::NoFocusedWindow => "noFocusedWindow",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitAppOutcome {
+    Terminated,
+    NoFrontmostApp,
+    Protected,
+    Unsupported,
+}
+
+impl QuitAppOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Terminated => "terminated",
+            Self::NoFrontmostApp => "noFrontmostApp",
+            Self::Protected => "protected",
+            Self::Unsupported => "unsupported",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -252,6 +252,18 @@ impl WindowReading for TestDesktop {
         Ok(live)
     }
 
+    fn frontmost_application(
+        &self,
+    ) -> Result<Option<spool_domain::FrontmostApplication>, ReadError> {
+        let world = self.0.borrow();
+        if world.fail_frontmost_application {
+            return Err(ReadError::Unavailable(
+                "synthetic frontmost-application refusal".into(),
+            ));
+        }
+        Ok(world.frontmost_application.clone())
+    }
+
     /// The live read is a different source from the snapshot: a test sets
     /// `focused_now` to model macOS already naming the clicked window while
     /// the last snapshot generation still names the previous owner.

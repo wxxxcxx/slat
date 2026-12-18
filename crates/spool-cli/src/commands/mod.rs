@@ -8,6 +8,7 @@ mod navigation;
 mod rescue;
 mod status_cmd;
 mod tree;
+mod window_actions;
 
 pub(crate) use dispatch::dispatch;
 
@@ -21,3 +22,5 @@ pub(crate) use help::help_text;
 pub(crate) use layout::parse_profile_ratio;
 #[cfg(test)]
 pub(crate) use rescue::{RescueCommand, RescueOutput, execute_rescue};
+#[cfg(test)]
+pub(crate) use window_actions::{close_window_at, quit_app_at};

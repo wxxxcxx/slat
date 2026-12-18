@@ -143,7 +143,7 @@ where
             )
     }
 
-    fn window_needs_reveal(&self, logical: LogicalWindowId) -> bool {
+    pub(super) fn window_needs_reveal(&self, logical: LogicalWindowId) -> bool {
         self.spaces.parked_window_ids().contains(&logical)
             || self.spaces.known_spaces().into_iter().any(|space| {
                 self.spaces
@@ -154,7 +154,7 @@ where
 
     /// Reveal-first: when a stand-in is presented, unpark the real window
     /// under it and activate it, reusing the stand-in green control's chain.
-    fn reveal_window_first(
+    pub(super) fn reveal_window_first(
         &mut self,
         logical: LogicalWindowId,
         surface: SurfaceId,

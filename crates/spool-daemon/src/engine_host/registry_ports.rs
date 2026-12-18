@@ -131,6 +131,10 @@ impl<W: WindowWriting> WindowWriting for RegistryWriter<'_, W> {
         };
         self.inner.press_fullscreen_button(surface)
     }
+
+    fn terminate_application(&self, pid: i32) -> Result<(), WindowWriteError> {
+        self.inner.terminate_application(pid)
+    }
 }
 
 /// Adapter over a platform desktop reader for domain layout/restore calls.
@@ -246,6 +250,12 @@ impl<D: WindowReading> WindowReading for RegistryReader<'_, D> {
         self.inner
             .focused_window()
             .map(|live| live.and_then(|live| encode_live(live, self.identity)))
+    }
+
+    fn frontmost_application(
+        &self,
+    ) -> Result<Option<spool_domain::FrontmostApplication>, ReadError> {
+        self.inner.frontmost_application()
     }
 
     fn window_ids_at(&self, point: Point) -> Result<Vec<WindowId>, ReadError> {

@@ -148,6 +148,12 @@ pub(crate) fn dispatch_value(
             engine,
             spool_domain::EngineCommand::ToggleFullscreen,
         ),
+        RPCMethod::CloseWindow => {
+            dispatch_window_action(request, engine, spool_domain::EngineCommand::CloseWindow)
+        }
+        RPCMethod::QuitApp => {
+            dispatch_window_action(request, engine, spool_domain::EngineCommand::QuitApp)
+        }
         RPCMethod::Layout => dispatch_layout(request, engine),
         RPCMethod::Focus => dispatch_focus(request, engine),
         RPCMethod::Swap => dispatch_swap(request, engine),
@@ -318,6 +324,29 @@ fn dispatch_fullscreen(
     command: spool_domain::EngineCommand,
 ) -> RPCResponse {
     fullscreen_response(request.id.clone(), engine.execute(command))
+}
+
+pub(crate) fn window_action_response(
+    id: String,
+    result: spool_domain::EngineCommandResult,
+) -> RPCResponse {
+    match result {
+        spool_domain::EngineCommandResult::CloseWindow { outcome } => {
+            RPCResponse::success(id, json!({"outcome": outcome.as_str()}))
+        }
+        spool_domain::EngineCommandResult::QuitApp { outcome } => {
+            RPCResponse::success(id, json!({"outcome": outcome.as_str()}))
+        }
+        _ => RPCResponse::failure(id, "Window action command returned an unexpected result"),
+    }
+}
+
+fn dispatch_window_action(
+    request: &RPCRequest,
+    engine: &mut ProductionEngine,
+    command: spool_domain::EngineCommand,
+) -> RPCResponse {
+    window_action_response(request.id.clone(), engine.execute(command))
 }
 
 fn dispatch_layout(request: &RPCRequest, engine: &mut ProductionEngine) -> RPCResponse {
