@@ -723,8 +723,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Spec basis：`.scratch/standin-visual-distinction/spec.md` §2–§5。
 - Status：待人工验收（未勾选，未运行）。
 
-- Method：Agent `prepare` 一个临时 daemon，至少准备一个常驻替身（Resident）与一个小于 `120×60pt` 的小槽位；人类观察常驻替身的清晰原图、轻压暗、细虚线内框与右上角 `Preview` 胶囊，并确认 hover 时红绿灯遮罩带仍正常；随后触发一次 swap 或容器缩放使替身处于 Transition 飞行态并改变高度，确认飞行态没有压暗/虚线/胶囊、落地后红绿灯与遮罩带仍紧贴顶边、淡出平滑；最后确认小槽位自动隐藏胶囊但保留压暗与虚线框，并保存截图或短录像后由 Agent `verify`。
-- Pass：Resident 替身显示清晰原图 + 轻压暗 + 细虚线内框 + 右上角 `Preview` 胶囊，且小于 `120×60pt` 时胶囊自动隐藏；Transition 态完全隐藏常驻 chrome，`dismiss_with_fade` 随整窗同步淡出；高度变化后红绿灯与遮罩带保持顶边锚定，hover 遮罩带在 `standinControls.enabled = true` 时正常；不存在整图高斯模糊，旧 `standinControls.blur` 仅告警并照常加载；缺少 `accessibility` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。该项登记为 `待人工验收` 且保持未勾选。
+- Method：Agent `prepare` 一个临时 daemon，至少准备一个常驻替身（Resident）与一个小于 `120×60pt` 的小槽位；人类观察常驻替身的清晰原图、轻压暗与右上角 `Preview` 胶囊，并确认 hover 时红绿灯遮罩带仍正常；随后触发一次 swap 或容器缩放使替身处于 Transition 飞行态并改变高度，确认飞行态没有压暗/胶囊、落地后红绿灯与遮罩带仍紧贴顶边、淡出平滑；最后确认小槽位自动隐藏胶囊但保留压暗遮罩，并保存截图或短录像后由 Agent `verify`。
+- Pass：Resident 替身显示清晰原图 + 轻压暗 + 右上角 `Preview` 胶囊，且小于 `120×60pt` 时胶囊自动隐藏；Transition 态完全隐藏常驻 chrome，`dismiss_with_fade` 随整窗同步淡出；高度变化后红绿灯与遮罩带保持顶边锚定，hover 遮罩带在 `standinControls.enabled = true` 时正常；不存在整图高斯模糊，旧 `standinControls.blur` 仅告警并照常加载；缺少 `accessibility` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。该项登记为 `待人工验收` 且保持未勾选。
 - Evidence boundary：chrome token/布局、Transition 隐藏、红绿灯高度变化回归、旧 `blur` 键降级告警与移除整图模糊由确定性测试覆盖；真实视觉观感、AppKit 补间观感与淡出同步只能由真机人眼确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
 

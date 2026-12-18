@@ -90,8 +90,8 @@ pub(super) struct StandInWindow {
     pub(super) band_view: Retained<NSView>,
     pub(super) controls_view: Retained<NSView>,
     /// Transparent overlay for the Resident-mode distinction chrome (dim veil,
-    /// dashed inner border, top-right Preview pill), ordered above the picture
-    /// and below the band and controls.
+    /// top-right Preview pill), ordered above the picture and below the band
+    /// and controls.
     pub(super) resident_chrome_view: Retained<NSView>,
     pub(super) resident_chrome: Option<ResidentChromeLayers>,
     /// The visual mode currently applied to this proxy. Mode changes update

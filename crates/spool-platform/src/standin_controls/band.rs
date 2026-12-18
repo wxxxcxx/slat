@@ -4,7 +4,7 @@ use objc2_app_kit::NSImage;
 use objc2_core_foundation::{CFData, CFRetained, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextCreateImage, CGBitmapContextGetData, CGColorSpace,
-    CGContext, CGImage, CGImageAlphaInfo, CGInterpolationQuality, CGMutablePath,
+    CGContext, CGImage, CGImageAlphaInfo, CGInterpolationQuality,
 };
 use objc2_image_io::CGImageSource;
 use spool_domain::{
@@ -335,22 +335,6 @@ pub(super) fn tinted_glyph_image(
         }
     }
     CGBitmapContextCreateImage(Some(&context))
-}
-
-/// The stroked rounded-rectangle path for a layer in its own coordinate space.
-pub(crate) fn rounded_path(rect: Rect, corner_radius: f64) -> CFRetained<CGMutablePath> {
-    let cg_rect = CGRect::new(
-        CGPoint::new(rect.origin.x, rect.origin.y),
-        CGSize::new(rect.size.width, rect.size.height),
-    );
-    let radius = corner_radius.clamp(0.0, cg_rect.size.width.min(cg_rect.size.height) / 2.0);
-    let path = CGMutablePath::new();
-    // SAFETY: `path` is a fresh mutable path and a null transform means
-    // identity; the corner radii are non-negative and clamped to the rect.
-    unsafe {
-        CGMutablePath::add_rounded_rect(Some(&path), std::ptr::null(), cg_rect, radius, radius);
-    }
-    path
 }
 
 /// Convert a stand-in-local rect (top-left origin, points) into an AppKit

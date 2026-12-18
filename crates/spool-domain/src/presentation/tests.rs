@@ -618,13 +618,6 @@ fn the_frame_rate_ceiling_follows_the_display_or_the_loop_rate() {
 fn resident_chrome_tokens_match_the_scheme_one_visual_spec() {
     let spec = StandInResidentChromeSpec::default();
     assert_eq!(spec.dim_veil_color, PresentationColor::Rgba(18, 20, 24, 41));
-    assert_eq!(spec.border_inset, 1.5);
-    assert_eq!(spec.border_width, 1.5);
-    assert_eq!(spec.border_dash_pattern, [6.0, 4.0]);
-    assert_eq!(
-        spec.border_color,
-        PresentationColor::Rgba(255, 255, 255, 140)
-    );
     assert_eq!(spec.badge_label, "Preview");
     assert_eq!(spec.badge_inset, 8.0);
     assert_eq!(
@@ -644,16 +637,10 @@ fn resident_chrome_tokens_match_the_scheme_one_visual_spec() {
 }
 
 #[test]
-fn resident_chrome_layout_insets_the_border_and_places_the_badge_top_right() {
+fn resident_chrome_layout_places_the_badge_top_right() {
     let spec = StandInResidentChromeSpec::default();
     let standin = Rect::new(0.0, 0.0, 400.0, 300.0);
-    let layout = standin_resident_chrome_layout(standin, 10.0, &spec);
-    assert_eq!(
-        layout.border_rect,
-        Rect::new(1.5, 1.5, 397.0, 297.0),
-        "the dashed border is inset 1.5pt on every side"
-    );
-    assert_eq!(layout.border_corner_radius, 8.5);
+    let layout = standin_resident_chrome_layout(standin, &spec);
     let badge = layout
         .badge_frame
         .expect("a full-size stand-in shows the badge");
@@ -676,10 +663,9 @@ fn resident_chrome_hides_the_badge_below_the_minimum_size() {
         Rect::new(0.0, 0.0, 119.0, 80.0),
         Rect::new(0.0, 0.0, 200.0, 59.0),
     ] {
-        let layout = standin_resident_chrome_layout(standin, 10.0, &spec);
+        let layout = standin_resident_chrome_layout(standin, &spec);
         assert_eq!(layout.badge_frame, None, "{standin:?}");
-        assert!(layout.border_rect.size.width > 0.0);
     }
-    let boundary = standin_resident_chrome_layout(Rect::new(0.0, 0.0, 120.0, 60.0), 10.0, &spec);
+    let boundary = standin_resident_chrome_layout(Rect::new(0.0, 0.0, 120.0, 60.0), &spec);
     assert!(boundary.badge_frame.is_some());
 }

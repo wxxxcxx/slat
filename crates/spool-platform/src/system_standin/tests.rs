@@ -306,22 +306,15 @@ fn picture_cache_wraps_predecoded_rgba_without_png_bytes() {
 }
 
 #[test]
-fn resident_chrome_layers_render_dim_border_and_top_right_badge() {
+fn resident_chrome_layers_render_dim_veil_and_top_right_badge() {
     use spool_domain::{Size, StandInResidentChromeSpec};
     let host = CALayer::new();
     let spec = StandInResidentChromeSpec::default();
-    let mut chrome = ResidentChromeLayers::new(spec, 10.0, &host);
+    let mut chrome = ResidentChromeLayers::new(spec, &host);
     chrome.set_standin_size(Size::new(400.0, 300.0));
     assert!(chrome.badge_shown());
     assert_eq!(chrome.standin_size(), Size::new(400.0, 300.0));
     assert!(chrome.dim_layer().backgroundColor().is_some());
-    assert!(chrome.border_layer().path().is_some());
-    let dashes = chrome
-        .border_layer()
-        .lineDashPattern()
-        .expect("dashed border");
-    assert_eq!(dashes.count(), 2);
-    assert!(chrome.border_color().is_some());
     let badge = chrome.badge_frame_top_left();
     assert!((badge.origin.x + badge.size.width + spec.badge_inset - 400.0).abs() < 1e-9);
     assert!((badge.origin.y - spec.badge_inset).abs() < 1e-9);

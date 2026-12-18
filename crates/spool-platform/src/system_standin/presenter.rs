@@ -428,9 +428,9 @@ impl SystemStandInPresenter {
         band_view.setWantsLayer(true);
         controls_view.setWantsLayer(true);
         resident_chrome_view.setWantsLayer(true);
-        let resident_chrome = resident_chrome_view.layer().map(|layer| {
-            ResidentChromeLayers::new(resident_chrome_spec, presentation.corner_radius, &layer)
-        });
+        let resident_chrome = resident_chrome_view
+            .layer()
+            .map(|layer| ResidentChromeLayers::new(resident_chrome_spec, &layer));
         let controls = if controls_spec.enabled {
             match (band_view.layer(), controls_view.layer()) {
                 (Some(band_layer), Some(control_layer)) => Some(StandInControlLayers::new(
