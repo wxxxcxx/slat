@@ -280,7 +280,10 @@ where
 /// A reveal frame of `size` centred on the stand-in, so an application that
 /// clamps to a larger minimum still starts its animation from the middle of
 /// what the user is looking at.
-fn centered_reveal(standin: spool_domain::Rect, size: spool_domain::Size) -> spool_domain::Rect {
+pub(in crate::engine_host) fn centered_reveal(
+    standin: spool_domain::Rect,
+    size: spool_domain::Size,
+) -> spool_domain::Rect {
     spool_domain::Rect::new(
         standin.origin.x + (standin.size.width - size.width) / 2.0,
         standin.origin.y + (standin.size.height - size.height) / 2.0,

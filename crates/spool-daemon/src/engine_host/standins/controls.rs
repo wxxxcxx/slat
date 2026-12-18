@@ -183,6 +183,14 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
         self.inner.press_minimize_button(window_id)
     }
 
+    fn enter_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.inner.enter_fullscreen(window_id)
+    }
+
+    fn exit_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.inner.exit_fullscreen(window_id)
+    }
+
     fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.press_fullscreen_button(window_id)
     }

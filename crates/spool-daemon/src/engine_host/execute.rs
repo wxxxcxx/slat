@@ -52,6 +52,12 @@ where
             None
         };
         let focus = command_focus.unwrap_or(FocusOwner::None);
+        match command {
+            EngineCommand::EnterFullscreen => return self.execute_enter_fullscreen(),
+            EngineCommand::ExitFullscreen => return self.execute_exit_fullscreen(),
+            EngineCommand::ToggleFullscreen => return self.execute_toggle_fullscreen(),
+            _ => {}
+        }
         if matches!(command, EngineCommand::Maximize) {
             let result = self.execute_maximize();
             // Monocle changes only here, and this is the press that changed it:
@@ -73,6 +79,11 @@ where
             return match command {
                 EngineCommand::Maximize => EngineCommandResult::Maximized {
                     outcome: MaximizeOutcome::Unsupported,
+                },
+                EngineCommand::EnterFullscreen
+                | EngineCommand::ExitFullscreen
+                | EngineCommand::ToggleFullscreen => EngineCommandResult::Fullscreen {
+                    outcome: FullscreenOutcome::Unsupported,
                 },
                 EngineCommand::Toggle => EngineCommandResult::Toggled {
                     tiling_enabled: self.facts.tiling_enabled(),
@@ -280,6 +291,7 @@ where
                 }
             }
             EngineCommandResult::Paused { .. } => {}
+            EngineCommandResult::Fullscreen { .. } => {}
         }
         result
     }

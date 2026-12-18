@@ -144,11 +144,19 @@ pub(crate) struct TestWorld {
     pub(crate) ignore_writes: bool,
     /// Injected Accessibility control capabilities per real window.
     pub(crate) control_capabilities: HashMap<WindowId, StandInControlCapabilities>,
+    /// Per-window override for the direct `control_state` read, modelling a live
+    /// window record whose cached `is_full_screen` still says false.
+    pub(crate) control_state_fullscreen: HashMap<WindowId, bool>,
     pub(crate) control_capability_reads: usize,
     /// Every `minimize` write the engine issued, including retries.
     pub(crate) minimize_attempts: Vec<WindowId>,
     /// Every `enter_fullscreen` write the engine issued.
     pub(crate) fullscreen_attempts: Vec<WindowId>,
+    /// Every `exit_fullscreen` write the engine issued.
+    pub(crate) fullscreen_exits: Vec<WindowId>,
+    /// When set, a rejected fullscreen attribute write still leaves this state
+    /// on the target window, modelling the system having already moved.
+    pub(crate) fullscreen_on_failed_write: Option<bool>,
     /// Makes the title-bar button fallback fail (its bounded messaging timeout
     /// expired) without failing the attribute write.
     pub(crate) reject_presses_for: Option<WindowId>,
@@ -233,9 +241,12 @@ impl Default for TestWorld {
             write_axes: Vec::new(),
             ignore_writes: false,
             control_capabilities: HashMap::new(),
+            control_state_fullscreen: HashMap::new(),
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
             fullscreen_attempts: Vec::new(),
+            fullscreen_exits: Vec::new(),
+            fullscreen_on_failed_write: None,
             reject_presses_for: None,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),

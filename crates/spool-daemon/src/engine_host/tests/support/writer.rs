@@ -1,5 +1,15 @@
 use super::*;
 
+fn set_fullscreen_state(world: &mut TestWorld, window_id: WindowId, state: bool) {
+    if let Some(window) = world
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == window_id)
+    {
+        window.is_full_screen = state;
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct TestWriter(pub(crate) Rc<RefCell<TestWorld>>);
 
@@ -201,10 +211,33 @@ impl WindowWriting for TestWriter {
             .borrow_mut()
             .push(format!("fullscreen:{}", window_id.0));
         if world.reject_writes_for == Some(window_id) {
+            if let Some(state) = world.fullscreen_on_failed_write {
+                set_fullscreen_state(&mut world, window_id, state);
+            }
             return Err(WindowWriteError::Platform(
                 "synthetic fullscreen refusal".into(),
             ));
         }
+        set_fullscreen_state(&mut world, window_id, true);
+        Ok(())
+    }
+
+    fn exit_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let mut world = self.0.borrow_mut();
+        world.fullscreen_exits.push(window_id);
+        world
+            .events
+            .borrow_mut()
+            .push(format!("exit-fullscreen:{}", window_id.0));
+        if world.reject_writes_for == Some(window_id) {
+            if let Some(state) = world.fullscreen_on_failed_write {
+                set_fullscreen_state(&mut world, window_id, state);
+            }
+            return Err(WindowWriteError::Platform(
+                "synthetic fullscreen exit refusal".into(),
+            ));
+        }
+        set_fullscreen_state(&mut world, window_id, false);
         Ok(())
     }
 

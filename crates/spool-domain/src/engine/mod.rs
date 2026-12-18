@@ -8,5 +8,5 @@ mod types;
 pub use facts::EngineFacts;
 pub use types::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult,
-    MaximizeOutcome, PauseReason,
+    FullscreenOutcome, MaximizeOutcome, PauseReason,
 };

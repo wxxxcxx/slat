@@ -15,6 +15,7 @@ mod execute;
 mod floating;
 mod focus;
 mod frame_animator;
+mod fullscreen;
 mod handover;
 mod identity_access;
 mod interaction;
@@ -77,18 +78,18 @@ use spool_domain::{
     DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
     DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
     FloatingMoveOutcome, FocusDirection, FocusOwner, FocusRingPresentationSpec, FrameAnimationSpec,
-    GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding, KnownSpaces, LayoutConfig,
-    LayoutPassReport, LayoutRatioAction, LayoutWindowStatus, LogicalWindowId,
-    MaximizeExitPlacement, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
-    PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect, RuleAction,
-    RuleApplication, RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState,
-    SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation, SpaceSwitchCommandOutcome,
-    SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving,
-    StandInLanding, StandInWrite, SurfaceId, SystemEventObserving, Window, WindowClass,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState,
-    WindowWriteError, WindowWriting, WriteIntent, WriteKind, backdrop_surfaces,
-    current_space_is_fullscreen, resolve_display_target, resolve_space_target,
+    FullscreenOutcome, GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding,
+    KnownSpaces, LayoutConfig, LayoutPassReport, LayoutRatioAction, LayoutWindowStatus,
+    LogicalWindowId, MaximizeExitPlacement, MaximizeLayer, MaximizeOutcome, PauseReason,
+    PointerEventObserving, PointerReading, PointerWriting, ProcessId, ReconcileGate,
+    ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision, RuleEvaluation, RuleFacts,
+    RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
+    StageManagerObserving, StandInLanding, StandInWrite, SurfaceId, SystemEventObserving, Window,
+    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
+    backdrop_surfaces, current_space_is_fullscreen, resolve_display_target, resolve_space_target,
     split_handle_placements,
 };
 use standins::SessionPoll;

@@ -204,3 +204,37 @@ fn switching_spaces_preserves_each_chain_and_profile() {
         vec![LogicalWindowId(8)]
     );
 }
+
+#[test]
+fn fullscreen_outcome_strings_and_domain_fallback_are_stable() {
+    use super::types::FullscreenOutcome;
+    assert_eq!(FullscreenOutcome::Entered.as_str(), "entered");
+    assert_eq!(FullscreenOutcome::Exited.as_str(), "exited");
+    assert_eq!(
+        FullscreenOutcome::AlreadyFullscreen.as_str(),
+        "alreadyFullscreen"
+    );
+    assert_eq!(FullscreenOutcome::NotFullscreen.as_str(), "notFullscreen");
+    assert_eq!(
+        FullscreenOutcome::NoFocusedWindow.as_str(),
+        "noFocusedWindow"
+    );
+    assert_eq!(FullscreenOutcome::Unsupported.as_str(), "unsupported");
+
+    let mut facts = crate::EngineFacts::new();
+    let mut spaces = spaces();
+    facts.set_stage_manager_enabled(true);
+    for command in [
+        EngineCommand::EnterFullscreen,
+        EngineCommand::ExitFullscreen,
+        EngineCommand::ToggleFullscreen,
+    ] {
+        assert_eq!(
+            facts.execute(&mut spaces, command, FocusOwner::None),
+            EngineCommandResult::Fullscreen {
+                outcome: FullscreenOutcome::Unsupported
+            },
+            "the domain fallback reports unsupported even while paused"
+        );
+    }
+}

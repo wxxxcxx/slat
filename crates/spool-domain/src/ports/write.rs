@@ -252,6 +252,13 @@ pub trait WindowWriting {
             "this writer cannot enter full screen".into(),
         ))
     }
+    /// Issue the native full-screen exit request through the settable window
+    /// attribute.
+    fn exit_fullscreen(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Err(WindowWriteError::Platform(
+            "this writer cannot exit full screen".into(),
+        ))
+    }
     /// Press the title-bar full-screen button with the short control timeout.
     fn press_fullscreen_button(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
         Err(WindowWriteError::Platform(
@@ -290,6 +297,10 @@ impl<W: WindowWriting + ?Sized> WindowWriting for &W {
 
     fn enter_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         (**self).enter_fullscreen(window_id)
+    }
+
+    fn exit_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        (**self).exit_fullscreen(window_id)
     }
 
     fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {

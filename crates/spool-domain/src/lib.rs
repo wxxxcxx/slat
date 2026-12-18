@@ -66,7 +66,7 @@ pub use display::{
 };
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineFacts,
-    MaximizeOutcome, PauseReason,
+    FullscreenOutcome, MaximizeOutcome, PauseReason,
 };
 pub use floating::{
     FloatingLayer, MaximizeWindowDisposition, WindowClass, WindowClassifier, WindowFacts,
