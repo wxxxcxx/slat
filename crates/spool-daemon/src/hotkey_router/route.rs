@@ -1,4 +1,7 @@
-use spool_domain::{DisplayTarget, HotkeyCommand, KeyBinding, LayoutRatioAction, SpaceTarget};
+use spool_domain::{
+    DestroySpaceTarget, DisplayTarget, HotkeyCommand, KeyBinding, LayoutRatioAction,
+    MoveSpaceTarget, SpaceTarget,
+};
 use spool_ipc::{RPCMethod, RPCRequest};
 use std::collections::HashMap;
 
@@ -49,6 +52,13 @@ pub(crate) fn request_for_binding(binding: KeyBinding, id: impl Into<String>) ->
             }
             (RPCMethod::MoveContainerToSpace, Some(params))
         }
+        HotkeyCommand::CreateSpace => (RPCMethod::CreateSpace, None),
+        HotkeyCommand::DestroySpace(target) => {
+            (RPCMethod::DestroySpace, destroy_space_target_params(target))
+        }
+        HotkeyCommand::MoveSpace(target) => {
+            (RPCMethod::MoveSpace, Some(move_space_target_params(target)))
+        }
         HotkeyCommand::FocusDisplay(target) => {
             (RPCMethod::FocusDisplay, Some(display_target_params(target)))
         }
@@ -91,6 +101,26 @@ fn space_target_params(target: SpaceTarget) -> HashMap<String, String> {
         SpaceTarget::Step(step) => HashMap::from([("direction".into(), step.as_str().into())]),
         SpaceTarget::Id(space) => HashMap::from([("spaceId".into(), space.0.to_string())]),
         SpaceTarget::Index(index) => HashMap::from([("index".into(), index.to_string())]),
+    }
+}
+
+fn destroy_space_target_params(target: DestroySpaceTarget) -> Option<HashMap<String, String>> {
+    match target {
+        DestroySpaceTarget::Current => None,
+        DestroySpaceTarget::SpaceId(space) => {
+            Some(HashMap::from([("spaceId".into(), space.0.to_string())]))
+        }
+        DestroySpaceTarget::Index(index) => {
+            Some(HashMap::from([("index".into(), index.to_string())]))
+        }
+    }
+}
+
+fn move_space_target_params(target: MoveSpaceTarget) -> HashMap<String, String> {
+    match target {
+        MoveSpaceTarget::Prev => HashMap::from([("direction".into(), "prev".into())]),
+        MoveSpaceTarget::Next => HashMap::from([("direction".into(), "next".into())]),
+        MoveSpaceTarget::Index(index) => HashMap::from([("index".into(), index.to_string())]),
     }
 }
 

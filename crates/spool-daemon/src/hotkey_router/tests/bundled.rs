@@ -111,6 +111,22 @@ fn bundled_default_file_loads_expected_bindings_and_routes_each_one() {
             spool_ipc::RPCMethod::MoveContainerToSpace,
             params(&[("direction", "next")]),
         ),
+        ("ctrl+alt+n", spool_ipc::RPCMethod::CreateSpace, None),
+        (
+            "ctrl+alt+backspace",
+            spool_ipc::RPCMethod::DestroySpace,
+            None,
+        ),
+        (
+            "ctrl+alt+[",
+            spool_ipc::RPCMethod::MoveSpace,
+            params(&[("direction", "prev")]),
+        ),
+        (
+            "ctrl+alt+]",
+            spool_ipc::RPCMethod::MoveSpace,
+            params(&[("direction", "next")]),
+        ),
         (
             "alt+1",
             spool_ipc::RPCMethod::SwitchSpace,
@@ -243,7 +259,7 @@ fn bundled_default_file_loads_expected_bindings_and_routes_each_one() {
         ),
         ("ctrl+alt+shift+cmd+q", spool_ipc::RPCMethod::Quit, None),
     ];
-    assert_eq!(bindings.len(), 53);
+    assert_eq!(bindings.len(), 57);
     assert_eq!(bindings.len(), expected.len());
     for (binding, (chord, method, expected_params)) in bindings.into_iter().zip(expected) {
         assert_eq!(binding.chord, KeyChord::parse(chord).unwrap());

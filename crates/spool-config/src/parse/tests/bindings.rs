@@ -1,8 +1,8 @@
 use super::super::parse_bindings;
 use super::support::parse;
 use spool_domain::{
-    DisplayId, DisplayTarget, FocusDirection, HotkeyCommand, KeyModifiers, LayoutConfig, SpaceId,
-    SpaceStep, SpaceTarget,
+    DestroySpaceTarget, DisplayId, DisplayTarget, FocusDirection, HotkeyCommand, KeyModifiers,
+    LayoutConfig, MoveSpaceTarget, SpaceId, SpaceStep, SpaceTarget,
 };
 
 #[test]
@@ -188,4 +188,58 @@ fn a_leftover_icon_only_threshold_is_ignored_without_reverting_the_config() {
         config.container_padding,
         LayoutConfig::default().container_padding
     );
+}
+
+#[test]
+fn space_lifecycle_bindings_parse_direction_index_and_default_current() {
+    let bindings = parse_bindings(
+        r#"
+        keys = [
+          { chord = "ctrl+alt+n", action = "createSpace" },
+          { chord = "ctrl+alt+backspace", action = "destroySpace" },
+          { chord = "ctrl+alt+d", action = "destroySpace", spaceId = "368" },
+          { chord = "ctrl+alt+3", action = "destroySpace", index = 3 },
+          { chord = "ctrl+alt+[", action = "moveSpace", direction = "prev" },
+          { chord = "ctrl+alt+]", action = "moveSpace", direction = "next" },
+          { chord = "alt+4", action = "moveSpace", index = 4 },
+        ]
+        "#,
+    )
+    .unwrap();
+    assert_eq!(bindings[0].command, HotkeyCommand::CreateSpace);
+    assert_eq!(
+        bindings[1].command,
+        HotkeyCommand::DestroySpace(DestroySpaceTarget::Current)
+    );
+    assert_eq!(
+        bindings[2].command,
+        HotkeyCommand::DestroySpace(DestroySpaceTarget::SpaceId(SpaceId(368)))
+    );
+    assert_eq!(
+        bindings[3].command,
+        HotkeyCommand::DestroySpace(DestroySpaceTarget::Index(3))
+    );
+    assert_eq!(
+        bindings[4].command,
+        HotkeyCommand::MoveSpace(MoveSpaceTarget::Prev)
+    );
+    assert_eq!(
+        bindings[5].command,
+        HotkeyCommand::MoveSpace(MoveSpaceTarget::Next)
+    );
+    assert_eq!(
+        bindings[6].command,
+        HotkeyCommand::MoveSpace(MoveSpaceTarget::Index(4))
+    );
+    for source in [
+        r#"keys = [ { chord = "ctrl+alt+n", action = "createSpace", direction = "next" } ]"#,
+        r#"keys = [ { chord = "ctrl+alt+b", action = "destroySpace", direction = "next" } ]"#,
+        r#"keys = [ { chord = "ctrl+alt+b", action = "destroySpace", spaceId = "368", index = 2 } ]"#,
+        r#"keys = [ { chord = "ctrl+alt+[", action = "moveSpace", direction = "left" } ]"#,
+        r#"keys = [ { chord = "ctrl+alt+[", action = "moveSpace", spaceId = "368" } ]"#,
+        r#"keys = [ { chord = "ctrl+alt+[", action = "moveSpace", direction = "prev", follow = true } ]"#,
+        r#"keys = [ { chord = "ctrl+alt+[", action = "moveSpace", index = 0 } ]"#,
+    ] {
+        assert!(parse_bindings(source).is_err(), "accepted {source}");
+    }
 }

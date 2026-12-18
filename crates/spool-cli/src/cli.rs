@@ -232,6 +232,26 @@ pub(crate) enum SpaceCommand {
     Switch(SpaceTargetArgs),
     /// Move Focused Container to a Space
     Move(SpaceTargetFollowArgs),
+    /// Create a desktop Space on the focused display
+    Create,
+    /// Destroy a desktop Space: current | <space-id> | index:<n> (default: current)
+    Destroy(SpaceDestroyArgs),
+    /// Reorder the current desktop Space: prev | next | <index>
+    Reorder(SpaceReorderArgs),
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct SpaceDestroyArgs {
+    /// current | <space-id> | index:<n>
+    #[arg(value_name = "TARGET")]
+    pub(crate) target: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct SpaceReorderArgs {
+    /// prev | next | <index>
+    #[arg(value_name = "TARGET")]
+    pub(crate) target: String,
 }
 
 #[derive(Args, Debug)]

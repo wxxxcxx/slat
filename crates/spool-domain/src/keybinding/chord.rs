@@ -211,6 +211,7 @@ fn key_for(name: &str) -> Option<(&'static str, u16)> {
             ("up", 126),
             ("home", 115),
             ("end", 119),
+            ("backspace", 51),
         ] {
             table.insert(name, (name, code));
         }

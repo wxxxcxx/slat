@@ -1,8 +1,8 @@
 use super::action::HotkeyAction;
 use super::command::{HotkeyCommand, HotkeyCommandError};
 use crate::{
-    DisplayId, DisplayTarget, FocusCommand, FocusDirection, LayoutRatioAction, SpaceId, SpaceStep,
-    SpaceTarget,
+    DestroySpaceTarget, DisplayId, DisplayTarget, FocusCommand, FocusDirection, LayoutRatioAction,
+    MoveSpaceTarget, SpaceId, SpaceStep, SpaceTarget,
 };
 
 impl HotkeyCommand {
@@ -241,6 +241,31 @@ impl HotkeyCommand {
                     follow: follow.unwrap_or(false),
                 }
             }
+            HotkeyAction::CreateSpace => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::CreateSpace
+            }
+            HotkeyAction::DestroySpace => {
+                if has_direction || has_display_id || has_follow {
+                    return Err(command_error(action, "accepts only spaceId or index"));
+                }
+                let target = destroy_space_target(action, space_id, index)?;
+                Self::DestroySpace(target)
+            }
+            HotkeyAction::MoveSpace => {
+                if has_space_id || has_display_id || has_follow {
+                    return Err(command_error(action, "accepts only direction or index"));
+                }
+                let target = move_space_target(action, direction, index)?;
+                Self::MoveSpace(target)
+            }
             HotkeyAction::FocusDisplay => {
                 if has_space_id || has_index || has_follow {
                     return Err(command_error(action, "accepts only direction or displayId"));
@@ -388,6 +413,44 @@ fn space_target(
         _ => Err(command_error(
             action,
             "requires exactly one of direction, spaceId, or index",
+        )),
+    }
+}
+
+fn destroy_space_target(
+    action: HotkeyAction,
+    space_id: Option<&str>,
+    index: Option<usize>,
+) -> Result<DestroySpaceTarget, HotkeyCommandError> {
+    match (space_id, index) {
+        (None, None) => Ok(DestroySpaceTarget::Current),
+        (Some(space_id), None) => space_id
+            .parse::<u64>()
+            .map(|id| DestroySpaceTarget::SpaceId(SpaceId(id)))
+            .map_err(|_| command_error(action, "spaceId must be an unsigned integer")),
+        (None, Some(index)) if index > 0 => Ok(DestroySpaceTarget::Index(index)),
+        (None, Some(_)) => Err(command_error(action, "index must be 1 or greater")),
+        _ => Err(command_error(
+            action,
+            "requires only one of spaceId or index",
+        )),
+    }
+}
+
+fn move_space_target(
+    action: HotkeyAction,
+    direction: Option<&str>,
+    index: Option<usize>,
+) -> Result<MoveSpaceTarget, HotkeyCommandError> {
+    match (direction, index) {
+        (Some("prev"), None) => Ok(MoveSpaceTarget::Prev),
+        (Some("next"), None) => Ok(MoveSpaceTarget::Next),
+        (Some(_), None) => Err(command_error(action, "direction must be next or prev")),
+        (None, Some(index)) if index > 0 => Ok(MoveSpaceTarget::Index(index)),
+        (None, Some(_)) => Err(command_error(action, "index must be 1 or greater")),
+        _ => Err(command_error(
+            action,
+            "requires exactly one of direction or index",
         )),
     }
 }

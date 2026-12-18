@@ -2,8 +2,8 @@ use super::support::{
     assert_request, directional_hotkey_params, layout_insert_params, make_request, params,
 };
 use spool_domain::{
-    DisplayId, DisplayTarget, FocusCommand, FocusDirection, HotkeyCommand, SpaceId, SpaceStep,
-    SpaceTarget,
+    DestroySpaceTarget, DisplayId, DisplayTarget, FocusCommand, FocusDirection, HotkeyCommand,
+    MoveSpaceTarget, SpaceId, SpaceStep, SpaceTarget,
 };
 
 #[test]
@@ -183,6 +183,49 @@ fn typed_targets_preserve_named_directions_ids_and_follow() {
             },
             spool_ipc::RPCMethod::MoveContainerToDisplay,
             params(&[("displayId", "display-uuid"), ("follow", "true")]),
+        ),
+    ] {
+        assert_request(command, method, expected_params);
+    }
+}
+
+#[test]
+fn space_lifecycle_commands_route_to_their_rpc_methods() {
+    for (command, method, expected_params) in [
+        (
+            HotkeyCommand::CreateSpace,
+            spool_ipc::RPCMethod::CreateSpace,
+            None,
+        ),
+        (
+            HotkeyCommand::DestroySpace(DestroySpaceTarget::Current),
+            spool_ipc::RPCMethod::DestroySpace,
+            None,
+        ),
+        (
+            HotkeyCommand::DestroySpace(DestroySpaceTarget::SpaceId(SpaceId(368))),
+            spool_ipc::RPCMethod::DestroySpace,
+            params(&[("spaceId", "368")]),
+        ),
+        (
+            HotkeyCommand::DestroySpace(DestroySpaceTarget::Index(2)),
+            spool_ipc::RPCMethod::DestroySpace,
+            params(&[("index", "2")]),
+        ),
+        (
+            HotkeyCommand::MoveSpace(MoveSpaceTarget::Prev),
+            spool_ipc::RPCMethod::MoveSpace,
+            params(&[("direction", "prev")]),
+        ),
+        (
+            HotkeyCommand::MoveSpace(MoveSpaceTarget::Next),
+            spool_ipc::RPCMethod::MoveSpace,
+            params(&[("direction", "next")]),
+        ),
+        (
+            HotkeyCommand::MoveSpace(MoveSpaceTarget::Index(4)),
+            spool_ipc::RPCMethod::MoveSpace,
+            params(&[("index", "4")]),
         ),
     ] {
         assert_request(command, method, expected_params);

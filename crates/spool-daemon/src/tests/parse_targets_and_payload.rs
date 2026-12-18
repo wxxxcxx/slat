@@ -1,6 +1,6 @@
 use crate::rpc::{
-    parse_display_target, parse_floating_move, parse_follow, parse_space_target,
-    swap_outcome_payload,
+    parse_destroy_space_target, parse_display_target, parse_floating_move, parse_follow,
+    parse_move_space_target, parse_space_target, swap_outcome_payload,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -199,5 +199,63 @@ fn floating_move_params_require_exactly_two_finite_numbers() {
         ])),
     ] {
         assert!(parse_floating_move(invalid.as_ref()).is_err());
+    }
+}
+
+#[test]
+fn space_lifecycle_parameters_default_and_validate_their_targets() {
+    use spool_domain::{DestroySpaceTarget, MoveSpaceTarget, SpaceId};
+    assert_eq!(
+        parse_destroy_space_target(None),
+        Some(DestroySpaceTarget::Current)
+    );
+    assert_eq!(
+        parse_destroy_space_target(Some(&HashMap::new())),
+        Some(DestroySpaceTarget::Current)
+    );
+    assert_eq!(
+        parse_destroy_space_target(Some(&HashMap::from([("spaceId".into(), "368".into())]))),
+        Some(DestroySpaceTarget::SpaceId(SpaceId(368)))
+    );
+    assert_eq!(
+        parse_destroy_space_target(Some(&HashMap::from([("index".into(), "2".into())]))),
+        Some(DestroySpaceTarget::Index(2))
+    );
+    for invalid in [
+        HashMap::from([("index".into(), "0".into())]),
+        HashMap::from([("direction".into(), "prev".into())]),
+        HashMap::from([("spaceId".into(), "1".into()), ("index".into(), "2".into())]),
+    ] {
+        assert_eq!(parse_destroy_space_target(Some(&invalid)), None);
+    }
+
+    assert_eq!(
+        parse_move_space_target(Some(&HashMap::from([("direction".into(), "prev".into())]))),
+        Some(MoveSpaceTarget::Prev)
+    );
+    assert_eq!(
+        parse_move_space_target(Some(&HashMap::from([("direction".into(), "next".into())]))),
+        Some(MoveSpaceTarget::Next)
+    );
+    assert_eq!(
+        parse_move_space_target(Some(&HashMap::from([("index".into(), "3".into())]))),
+        Some(MoveSpaceTarget::Index(3))
+    );
+    for invalid in [
+        None,
+        Some(HashMap::new()),
+        Some(HashMap::from([("direction".into(), "left".into())])),
+        Some(HashMap::from([("index".into(), "0".into())])),
+        Some(HashMap::from([("spaceId".into(), "368".into())])),
+        Some(HashMap::from([
+            ("direction".into(), "prev".into()),
+            ("index".into(), "2".into()),
+        ])),
+        Some(HashMap::from([
+            ("direction".into(), "prev".into()),
+            ("follow".into(), "true".into()),
+        ])),
+    ] {
+        assert_eq!(parse_move_space_target(invalid.as_ref()), None);
     }
 }

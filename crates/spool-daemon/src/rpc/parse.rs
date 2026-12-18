@@ -216,3 +216,55 @@ pub(crate) fn parse_floating_move(
     spool_ipc::FloatingMove::new(dx, dy)
         .ok_or_else(|| "floatingMove 'dx' and 'dy' must be finite numbers".to_string())
 }
+
+pub(crate) fn parse_destroy_space_target(
+    params: Option<&HashMap<String, String>>,
+) -> Option<spool_domain::DestroySpaceTarget> {
+    let Some(params) = params.filter(|params| !params.is_empty()) else {
+        return Some(spool_domain::DestroySpaceTarget::Current);
+    };
+    if params
+        .keys()
+        .any(|key| !matches!(key.as_str(), "spaceId" | "index"))
+    {
+        return None;
+    }
+    let space_id = params.get("spaceId");
+    let index = params.get("index");
+    match (space_id, index) {
+        (Some(space_id), None) => space_id
+            .parse::<u64>()
+            .ok()
+            .map(|id| spool_domain::DestroySpaceTarget::SpaceId(spool_domain::SpaceId(id))),
+        (None, Some(index)) => index
+            .parse::<usize>()
+            .ok()
+            .filter(|index| *index > 0)
+            .map(spool_domain::DestroySpaceTarget::Index),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_move_space_target(
+    params: Option<&HashMap<String, String>>,
+) -> Option<spool_domain::MoveSpaceTarget> {
+    let params = params?;
+    if params
+        .keys()
+        .any(|key| !matches!(key.as_str(), "direction" | "index"))
+    {
+        return None;
+    }
+    let direction = params.get("direction");
+    let index = params.get("index");
+    match (direction.map(String::as_str), index) {
+        (Some("prev"), None) => Some(spool_domain::MoveSpaceTarget::Prev),
+        (Some("next"), None) => Some(spool_domain::MoveSpaceTarget::Next),
+        (None, Some(index)) => index
+            .parse::<usize>()
+            .ok()
+            .filter(|index| *index > 0)
+            .map(spool_domain::MoveSpaceTarget::Index),
+        _ => None,
+    }
+}

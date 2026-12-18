@@ -778,6 +778,41 @@ CASES: Tuple[RegressionCase, ...] = (
         granularity_rationale="Owner-screen geometry, empty/float-only suppression, cross-screen Space-switch isolation, and duplicate-Space geometry share one two-display Visible Space fixture because each observation defines the same user-visible ownership boundary and cannot be independently set up without repeating the multi-display topology.",
         areas=("display", "presentation", "input"),
     ),
+    RegressionCase(
+        "RM-SPACE-LIFECYCLE-001",
+        "Space creation, destruction, and reorder lifecycle",
+        "human",
+        "human-required",
+        "human",
+        (
+            "macos-27",
+            "accessibility",
+            "multi-space",
+            "physical-input",
+            "visual-observation",
+        ),
+        "Verify createSpace, destroySpace, and moveSpace through the default chords and CLI on a real desktop, including Mission Control close, desktop guards, pointer stillness, and readback.",
+        (
+            "Run prepare and let the Agent start a temporary daemon with the default bindings on a display with at least two ordinary desktop Spaces.",
+            "A human triggers createSpace with ctrl+alt+n and spool action space create, and confirms a new ordinary desktop Space appears with Mission Control closed afterward.",
+            "A human triggers moveSpace with ctrl+alt+[ / ctrl+alt+], spool action space reorder prev|next|<index>, and confirms order readback while the pointer never moves.",
+            "A human triggers destroySpace with ctrl+alt+backspace, spool action space destroy current|index:<n>|<space-id>, and verifies the last-desktop and fullscreen-Space refusals.",
+            "Capture screenshots or a short recording and run verify.",
+        ),
+        (
+            "createSpace adds one ordinary desktop Space on the focused display, returns created with spaceId, and closes Mission Control with no ExposeShieldWindow or Spaces Bar residue.",
+            "destroySpace removes the requested ordinary desktop Space, refuses the display's last desktop and any fullscreen Space, returns the documented outcome, and leaves Mission Control closed.",
+            "moveSpace reorders the current ordinary desktop Space within its display, reports moved with spaceId and 1-based index, returns noChange for the current index, outOfRange for out-of-bounds destinations, refused for a fullscreen Space, and never moves the pointer.",
+            "All three commands answer through IPC and CLI with the documented JSON outcomes; missing multi-space, physical-input, or visual-observation records BLOCKED rather than PASS.",
+            "The item remains pending human acceptance and is not checked off.",
+        ),
+        (
+            "Restore the original Space order and current Space, quit the temporary daemon through Local IPC, and run cleanup check.",
+        ),
+        300,
+        granularity_rationale="Create, destroy, reorder, their default chords, Mission Control cleanup, and the desktop guards are ordered phases of one native desktop Space lifecycle fixture; splitting them would repeat the same Space strip setup without proving the shared readback and cleanup boundary.",
+        areas=("space", "input", "config"),
+    ),
 )
 
 # Explicit prefix -> area table for `run --changed`.

@@ -101,6 +101,9 @@ pub enum RPCMethod {
     Tree,
     SwitchSpace,
     MoveContainerToSpace,
+    CreateSpace,
+    DestroySpace,
+    MoveSpace,
     FocusDisplay,
     MoveContainerToDisplay,
     Maximize,
@@ -115,7 +118,7 @@ pub enum RPCMethod {
 }
 
 impl RPCMethod {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 29] = [
         Self::Status,
         Self::Reconcile,
         Self::Focus,
@@ -131,6 +134,9 @@ impl RPCMethod {
         Self::Tree,
         Self::SwitchSpace,
         Self::MoveContainerToSpace,
+        Self::CreateSpace,
+        Self::DestroySpace,
+        Self::MoveSpace,
         Self::FocusDisplay,
         Self::MoveContainerToDisplay,
         Self::Maximize,
@@ -161,6 +167,9 @@ impl RPCMethod {
             Self::Tree => "tree",
             Self::SwitchSpace => "switchSpace",
             Self::MoveContainerToSpace => "moveContainerToSpace",
+            Self::CreateSpace => "createSpace",
+            Self::DestroySpace => "destroySpace",
+            Self::MoveSpace => "moveSpace",
             Self::FocusDisplay => "focusDisplay",
             Self::MoveContainerToDisplay => "moveContainerToDisplay",
             Self::Maximize => "maximize",

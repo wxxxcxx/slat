@@ -1,5 +1,8 @@
 use super::action::HotkeyAction;
-use crate::{DisplayTarget, FocusCommand, FocusDirection, LayoutRatioAction, SpaceTarget};
+use crate::{
+    DestroySpaceTarget, DisplayTarget, FocusCommand, FocusDirection, LayoutRatioAction,
+    MoveSpaceTarget, SpaceTarget,
+};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,6 +15,9 @@ pub enum HotkeyCommand {
     Swap(FocusDirection),
     SwitchSpace(SpaceTarget),
     MoveContainerToSpace { target: SpaceTarget, follow: bool },
+    CreateSpace,
+    DestroySpace(DestroySpaceTarget),
+    MoveSpace(MoveSpaceTarget),
     FocusDisplay(DisplayTarget),
     MoveContainerToDisplay { target: DisplayTarget, follow: bool },
     InsertFirst,
@@ -57,6 +63,9 @@ impl HotkeyCommand {
             Self::Swap(_) => HotkeyAction::Swap,
             Self::SwitchSpace(_) => HotkeyAction::SwitchSpace,
             Self::MoveContainerToSpace { .. } => HotkeyAction::MoveContainerToSpace,
+            Self::CreateSpace => HotkeyAction::CreateSpace,
+            Self::DestroySpace(_) => HotkeyAction::DestroySpace,
+            Self::MoveSpace(_) => HotkeyAction::MoveSpace,
             Self::FocusDisplay(_) => HotkeyAction::FocusDisplay,
             Self::MoveContainerToDisplay { .. } => HotkeyAction::MoveContainerToDisplay,
             Self::InsertFirst => HotkeyAction::InsertFirst,
@@ -89,6 +98,17 @@ impl HotkeyCommand {
                 target_summary(target),
                 if *follow { " follow=true" } else { "" }
             ),
+            Self::CreateSpace => "createSpace".into(),
+            Self::DestroySpace(target) => match target {
+                DestroySpaceTarget::Current => "destroySpace current".into(),
+                DestroySpaceTarget::SpaceId(id) => format!("destroySpace spaceId={}", id.0),
+                DestroySpaceTarget::Index(index) => format!("destroySpace index={index}"),
+            },
+            Self::MoveSpace(target) => match target {
+                MoveSpaceTarget::Prev => "moveSpace direction=prev".into(),
+                MoveSpaceTarget::Next => "moveSpace direction=next".into(),
+                MoveSpaceTarget::Index(index) => format!("moveSpace index={index}"),
+            },
             Self::FocusDisplay(target) => {
                 format!("focusDisplay {}", display_target_summary(target))
             }

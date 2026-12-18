@@ -4,8 +4,6 @@ use spool_domain::{
     plan_destroy_space, plan_move_space,
 };
 
-// Ticket 02 wires RPC dispatch to these host primitives.
-#[allow(dead_code)]
 impl<D, W, G> EngineHost<D, W, G>
 where
     D: super::EngineDesktop,

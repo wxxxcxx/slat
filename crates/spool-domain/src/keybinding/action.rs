@@ -20,6 +20,9 @@ pub enum HotkeyAction {
     Swap,
     SwitchSpace,
     MoveContainerToSpace,
+    CreateSpace,
+    DestroySpace,
+    MoveSpace,
     FocusDisplay,
     MoveContainerToDisplay,
     Maximize,
@@ -34,7 +37,7 @@ pub enum HotkeyAction {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 34] = [
         Self::Reconcile,
         Self::FocusLeft,
         Self::FocusRight,
@@ -55,6 +58,9 @@ impl HotkeyAction {
         Self::Swap,
         Self::SwitchSpace,
         Self::MoveContainerToSpace,
+        Self::CreateSpace,
+        Self::DestroySpace,
+        Self::MoveSpace,
         Self::FocusDisplay,
         Self::MoveContainerToDisplay,
         Self::Maximize,
@@ -90,6 +96,9 @@ impl HotkeyAction {
             "swap" => Some(Self::Swap),
             "switchSpace" => Some(Self::SwitchSpace),
             "moveContainerToSpace" => Some(Self::MoveContainerToSpace),
+            "createSpace" => Some(Self::CreateSpace),
+            "destroySpace" => Some(Self::DestroySpace),
+            "moveSpace" => Some(Self::MoveSpace),
             "focusDisplay" => Some(Self::FocusDisplay),
             "moveContainerToDisplay" => Some(Self::MoveContainerToDisplay),
             "maximize" => Some(Self::Maximize),
@@ -127,6 +136,9 @@ impl HotkeyAction {
             Self::Swap => "swap",
             Self::SwitchSpace => "switchSpace",
             Self::MoveContainerToSpace => "moveContainerToSpace",
+            Self::CreateSpace => "createSpace",
+            Self::DestroySpace => "destroySpace",
+            Self::MoveSpace => "moveSpace",
             Self::FocusDisplay => "focusDisplay",
             Self::MoveContainerToDisplay => "moveContainerToDisplay",
             Self::Maximize => "maximize",

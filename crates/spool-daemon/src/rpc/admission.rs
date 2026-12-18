@@ -21,6 +21,9 @@ pub(crate) fn rpc_response_timeout(method: Option<RPCMethod>) -> Duration {
             | RPCMethod::Rescue
             | RPCMethod::SwitchSpace
             | RPCMethod::MoveContainerToSpace
+            | RPCMethod::CreateSpace
+            | RPCMethod::DestroySpace
+            | RPCMethod::MoveSpace
             | RPCMethod::MoveContainerToDisplay
             | RPCMethod::RulesUndo
             | RPCMethod::Quit,
@@ -52,6 +55,9 @@ fn rpc_blocked_while_paused(method: RPCMethod) -> bool {
             | RPCMethod::ToggleFloating
             | RPCMethod::SwitchSpace
             | RPCMethod::MoveContainerToSpace
+            | RPCMethod::CreateSpace
+            | RPCMethod::DestroySpace
+            | RPCMethod::MoveSpace
             | RPCMethod::FocusDisplay
             | RPCMethod::MoveContainerToDisplay
             | RPCMethod::RulesUndo

@@ -12,6 +12,14 @@ fn typed_methods_are_the_single_wire_vocabulary() {
             Some(method)
         );
     }
+    for (method, wire) in [
+        (RPCMethod::CreateSpace, "createSpace"),
+        (RPCMethod::DestroySpace, "destroySpace"),
+        (RPCMethod::MoveSpace, "moveSpace"),
+    ] {
+        assert_eq!(method.as_str(), wire);
+        assert_eq!(RPCMethod::parse(wire), Some(method));
+    }
     assert_eq!(RPCMethod::parse("custom"), None);
 }
 

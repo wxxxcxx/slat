@@ -106,6 +106,7 @@ crates/spool-config/resources/default.toml
 - `spool action layout insert <window-id> <slot>` and `alt+shift+Home/End` move an existing chain entry via the same `EngineCommand::Insert` path; unknown windows and out-of-range slots are rejected before mutation.
 - Legacy `spool action swap ...` and RPC `swap` retain explicit ContainerID compatibility. `spool action layout swap` and `operation=swap` remain the explicit Window Chain command and do not inherit hotkey Focus Domain dispatch; a floating focus therefore keeps the existing swap no-op.
 - `spool config show` prints the bundled default; `spool config effective` prints the active user configuration after parsing and defaulting.
+- Space lifecycle actions route through the same hotkey and RPC path: `ctrl+alt+n` / `createSpace`, `ctrl+alt+backspace` / `destroySpace` (default current desktop Space), `ctrl+alt+[` / `ctrl+alt+]` / `moveSpace` (`direction=prev|next`), matching CLI `spool action space create`, `destroy [current|space-id|index:<n>]`, and `reorder <prev|next|index>`. These RPCs use the 30s main-thread timeout and are rejected while Stage Manager pauses the engine, the same admission policy as `switchSpace` / `moveContainerToSpace`. Lifecycle outcomes are `created|destroyed|moved|noChange|refused|notFound|outOfRange|unsupported|failed`; see `.scratch/space-lifecycle/spec.md` §4.
 
 ### Floating Move command path
 

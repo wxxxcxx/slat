@@ -1,7 +1,7 @@
 use super::super::{
     HotkeyAction, HotkeyCommand, KeyBinding, KeyBindingTable, KeyChord, KeyModifiers,
 };
-use crate::{FocusCommand, SpaceStep, SpaceTarget};
+use crate::{DestroySpaceTarget, FocusCommand, MoveSpaceTarget, SpaceStep, SpaceTarget};
 
 #[test]
 fn ratio_shortcuts_parse_without_target_fields_and_accept_symbol_aliases() {
@@ -270,4 +270,128 @@ fn empty_binding_tables_match_nothing_and_summarize_explicitly() {
     assert!(table.is_empty());
     assert_eq!(table.action(KeyModifiers::empty(), 0), None);
     assert_eq!(table.summary(), "(none)");
+}
+
+#[test]
+fn space_lifecycle_actions_parse_and_reject_unexpected_fields() {
+    assert_eq!(
+        HotkeyCommand::from_parts(HotkeyAction::CreateSpace, None, None, None, None, None),
+        Ok(HotkeyCommand::CreateSpace)
+    );
+    for (space_id, index, expected) in [
+        (None, None, DestroySpaceTarget::Current),
+        (
+            Some("368"),
+            None,
+            DestroySpaceTarget::SpaceId(crate::SpaceId(368)),
+        ),
+        (None, Some(2), DestroySpaceTarget::Index(2)),
+    ] {
+        assert_eq!(
+            HotkeyCommand::from_parts(
+                HotkeyAction::DestroySpace,
+                None,
+                space_id,
+                index,
+                None,
+                None
+            ),
+            Ok(HotkeyCommand::DestroySpace(expected))
+        );
+    }
+    for (direction, index, expected) in [
+        (Some("prev"), None, MoveSpaceTarget::Prev),
+        (Some("next"), None, MoveSpaceTarget::Next),
+        (None, Some(3), MoveSpaceTarget::Index(3)),
+    ] {
+        assert_eq!(
+            HotkeyCommand::from_parts(HotkeyAction::MoveSpace, direction, None, index, None, None),
+            Ok(HotkeyCommand::MoveSpace(expected))
+        );
+    }
+    assert_eq!(
+        HotkeyCommand::DestroySpace(DestroySpaceTarget::Current).summary(),
+        "destroySpace current"
+    );
+    assert_eq!(
+        HotkeyCommand::MoveSpace(MoveSpaceTarget::Prev).summary(),
+        "moveSpace direction=prev"
+    );
+    for (action, direction, space_id, index, display_id, follow) in [
+        (
+            HotkeyAction::CreateSpace,
+            Some("left"),
+            None,
+            None,
+            None,
+            None,
+        ),
+        (
+            HotkeyAction::DestroySpace,
+            Some("left"),
+            None,
+            None,
+            None,
+            None,
+        ),
+        (
+            HotkeyAction::DestroySpace,
+            None,
+            Some("368"),
+            Some(2),
+            None,
+            None,
+        ),
+        (
+            HotkeyAction::DestroySpace,
+            None,
+            Some("x"),
+            None,
+            None,
+            None,
+        ),
+        (HotkeyAction::DestroySpace, None, None, Some(0), None, None),
+        (
+            HotkeyAction::MoveSpace,
+            Some("right"),
+            None,
+            None,
+            None,
+            None,
+        ),
+        (
+            HotkeyAction::MoveSpace,
+            Some("prev"),
+            Some("368"),
+            None,
+            None,
+            None,
+        ),
+        (
+            HotkeyAction::MoveSpace,
+            Some("prev"),
+            None,
+            None,
+            Some("d"),
+            None,
+        ),
+        (
+            HotkeyAction::MoveSpace,
+            Some("prev"),
+            None,
+            None,
+            None,
+            Some(false),
+        ),
+        (HotkeyAction::MoveSpace, None, None, Some(0), None, None),
+        (HotkeyAction::MoveSpace, None, None, None, None, None),
+    ] {
+        assert!(
+            HotkeyCommand::from_parts(action, direction, space_id, index, display_id, follow)
+                .is_err(),
+            "{} accepted unexpected fields",
+            action.as_str()
+        );
+    }
+    assert_eq!(KeyChord::parse("ctrl+alt+backspace").unwrap().key_code, 51);
 }

@@ -1,6 +1,6 @@
 use crate::cli::{
     DisplayCommand, DisplayTargetArgs, DisplayTargetFollowArgs, FocusArgs, SpaceCommand,
-    SpaceTargetArgs, SpaceTargetFollowArgs, SwapArgs,
+    SpaceDestroyArgs, SpaceReorderArgs, SpaceTargetArgs, SpaceTargetFollowArgs, SwapArgs,
 };
 use crate::rpc_helpers::{call_daemon, call_outcome, failed_line, request};
 use spool_domain::ContainerId;
@@ -111,16 +111,48 @@ pub(super) fn focus(FocusArgs { direction }: FocusArgs) -> i32 {
 
 const SPACE_USAGE: &str = concat!(
     "Usage:\n  spool action space switch <next|prev|space-id>\n  ",
-    "spool action space move <next|prev|space-id> [--follow]",
+    "spool action space move <next|prev|space-id> [--follow]\n  ",
+    "spool action space create\n  ",
+    "spool action space destroy [current|space-id|index:<n>]\n  ",
+    "spool action space reorder <prev|next|index>",
 );
 
 pub(crate) fn space(command: SpaceCommand) -> i32 {
-    let (method, target, follow) = match command {
-        SpaceCommand::Switch(SpaceTargetArgs { target }) => (RPCMethod::SwitchSpace, target, false),
-        SpaceCommand::Move(SpaceTargetFollowArgs { target, follow }) => {
-            (RPCMethod::MoveContainerToSpace, target, follow)
+    match command {
+        SpaceCommand::Create => {
+            call_space_lifecycle(RPCMethod::CreateSpace, HashMap::new(), "create", "")
         }
-    };
+        SpaceCommand::Destroy(SpaceDestroyArgs { target }) => {
+            let target = target.unwrap_or_else(|| "current".into());
+            let params = match destroy_params(&target) {
+                Some(params) => params,
+                None => {
+                    eprintln!("{SPACE_USAGE}");
+                    return 1;
+                }
+            };
+            call_space_lifecycle(RPCMethod::DestroySpace, params, "destroy", &target)
+        }
+        SpaceCommand::Reorder(SpaceReorderArgs { target }) => {
+            let params = match reorder_params(&target) {
+                Some(params) => params,
+                None => {
+                    eprintln!("{SPACE_USAGE}");
+                    return 1;
+                }
+            };
+            call_space_lifecycle(RPCMethod::MoveSpace, params, "reorder", &target)
+        }
+        SpaceCommand::Switch(SpaceTargetArgs { target }) => {
+            switch_or_move(RPCMethod::SwitchSpace, target, false)
+        }
+        SpaceCommand::Move(SpaceTargetFollowArgs { target, follow }) => {
+            switch_or_move(RPCMethod::MoveContainerToSpace, target, follow)
+        }
+    }
+}
+
+fn switch_or_move(method: RPCMethod, target: String, follow: bool) -> i32 {
     let mut params = HashMap::new();
     if matches!(target.as_str(), "next" | "prev") {
         params.insert("direction".into(), target.clone());
@@ -134,6 +166,80 @@ pub(crate) fn space(command: SpaceCommand) -> i32 {
         params.insert("follow".into(), "true".into());
     }
     call_outcome(method, params, "space", &target)
+}
+
+fn destroy_params(target: &str) -> Option<HashMap<String, String>> {
+    if target == "current" {
+        return Some(HashMap::new());
+    }
+    if let Some(index) = target.strip_prefix("index:") {
+        return index
+            .parse::<usize>()
+            .ok()
+            .filter(|index| *index > 0)
+            .map(|index| HashMap::from([("index".into(), index.to_string())]));
+    }
+    target
+        .parse::<u64>()
+        .ok()
+        .map(|_| HashMap::from([("spaceId".into(), target.to_string())]))
+}
+
+fn reorder_params(target: &str) -> Option<HashMap<String, String>> {
+    match target {
+        "prev" | "next" => Some(HashMap::from([("direction".into(), target.to_string())])),
+        _ => target
+            .parse::<usize>()
+            .ok()
+            .filter(|index| *index > 0)
+            .map(|index| HashMap::from([("index".into(), index.to_string())])),
+    }
+}
+
+fn call_space_lifecycle(
+    method: RPCMethod,
+    params: HashMap<String, String>,
+    kind: &str,
+    target: &str,
+) -> i32 {
+    let mut request = request(method);
+    request.params = Some(params);
+    let Ok(response) = call_daemon(request, Duration::from_secs(30)) else {
+        return 1;
+    };
+    if !response.success {
+        failed_line(&response);
+        return 1;
+    }
+    let data = response.data.unwrap_or_default();
+    let outcome = data
+        .get("outcome")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("failed");
+    let label = if target.is_empty() {
+        format!("space {kind}")
+    } else {
+        format!("space {kind} {target}")
+    };
+    match outcome {
+        "created" | "destroyed" | "moved" => {
+            let detail = data
+                .get("spaceId")
+                .and_then(serde_json::Value::as_u64)
+                .map(|id| format!(" (spaceId={id})"))
+                .unwrap_or_default();
+            println!("✅ {label}: {outcome}{detail}");
+            0
+        }
+        "noChange" => {
+            println!("↔️  {label}: no change");
+            0
+        }
+        other => {
+            println!("❌ {label}: {other}");
+            1
+        }
+    }
 }
 
 const DISPLAY_USAGE: &str = concat!(
@@ -163,4 +269,40 @@ pub(crate) fn display(command: DisplayCommand) -> i32 {
         params.insert("follow".into(), "true".into());
     }
     call_outcome(method, params, "display", &target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{destroy_params, reorder_params};
+    use std::collections::HashMap;
+
+    #[test]
+    fn space_lifecycle_cli_targets_map_to_rpc_parameters() {
+        assert_eq!(destroy_params("current"), Some(HashMap::new()));
+        assert_eq!(
+            destroy_params("368"),
+            Some(HashMap::from([("spaceId".into(), "368".into())]))
+        );
+        assert_eq!(
+            destroy_params("index:2"),
+            Some(HashMap::from([("index".into(), "2".into())]))
+        );
+        assert_eq!(destroy_params("index:0"), None);
+        assert_eq!(destroy_params("not-a-space"), None);
+
+        assert_eq!(
+            reorder_params("prev"),
+            Some(HashMap::from([("direction".into(), "prev".into())]))
+        );
+        assert_eq!(
+            reorder_params("next"),
+            Some(HashMap::from([("direction".into(), "next".into())]))
+        );
+        assert_eq!(
+            reorder_params("3"),
+            Some(HashMap::from([("index".into(), "3".into())]))
+        );
+        assert_eq!(reorder_params("0"), None);
+        assert_eq!(reorder_params("sideways"), None);
+    }
 }

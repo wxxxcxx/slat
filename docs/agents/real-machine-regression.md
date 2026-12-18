@@ -701,6 +701,20 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Pass：每块有平铺边界的屏只显示自己 Visible Space 的一套把手，且 frame 落在 owner display 坐标内；空 Space 或仅浮窗的屏没有把手；切换一块屏的 Space 不隐藏、移动或取消另一块屏仍可见的把手与活动拖动；同一 Space 在多块显示器数据中出现时只由活动或首块 owner display 呈现一套几何。缺少 `accessibility`、`input-monitoring`、`multi-display` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
 - Cleanup：释放任何进行中的拖动，通过 Local IPC 退出临时 daemon，恢复两块显示器原 Space，并执行 cleanup check 确认无残留 fixture、socket、helper 或 daemon。
 
+### RM-SPACE-LIFECYCLE-001 — Space creation, destruction, and reorder lifecycle
+
+- Class：human-required
+- Profile：macos-27、accessibility、multi-space、physical-input、visual-observation
+- Capability：Space creation, destruction, and reorder lifecycle
+- Granularity：Create, destroy, reorder, their default chords, Mission Control cleanup, and the desktop guards are ordered phases of one native desktop Space lifecycle fixture; splitting them would repeat the same Space strip setup without proving the shared readback and cleanup boundary.
+- Spec basis：`.scratch/space-lifecycle/spec.md` §1–§5。
+- Status：待人工验收（未勾选，未运行）。
+
+- Method：Agent `prepare` 一个临时 daemon，使用默认快捷键配置，并在至少有两个普通桌面 Space 的显示器上准备 fixture；人类用 `ctrl+alt+n` 与 `spool action space create` 创建 Space，用 `ctrl+alt+[` / `ctrl+alt+]` 与 `spool action space reorder <prev|next|<index>>` 重排，用 `ctrl+alt+backspace` 与 `spool action space destroy [current|index:<n>|<space-id>]` 销毁，并验证最后一个桌面 Space 与全屏 Space 的拒绝路径；保存截图或短录像，Agent 再 `verify`。
+- Pass：`createSpace` 在焦点显示器新建一个普通桌面 Space、返回 `created` 与 `spaceId`，结束后 Mission Control 关闭且无 `ExposeShieldWindow` / Spaces Bar 残留；`destroySpace` 销毁请求的普通桌面 Space、拒绝最后一个桌面 Space 与全屏 Space、返回文档化 outcome 且 Mission Control 关闭；`moveSpace` 在同一显示器内重排当前普通桌面 Space、返回 `moved` 及 `spaceId` 与 1-based `index`，同位置返回 `noChange`，越界返回 `outOfRange`，全屏 Space 返回 `refused`；三项操作全程不移动鼠标指针；`ctrl+alt+n/backspace/[/]` 与 CLI 子命令均可用；缺少 `multi-space`、`physical-input` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。该项登记为 `待人工验收` 且保持未勾选。
+- Evidence boundary：全部 outcome、护栏、索引计算、默认 4 条绑定、CLI 解析与 RPC 参数由确定性测试覆盖；真实 Mission Control 弹窗与关闭、AX 节点命中、私有 SPI 读回与指针不动只能由真机确认。
+- Cleanup：恢复原 Space 顺序与当前 Space，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
+
 ## Current HEAD Evidence
 
 PENDING_FINAL_ORCHESTRATION_RUN_ID

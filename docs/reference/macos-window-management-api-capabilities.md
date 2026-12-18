@@ -18,6 +18,7 @@
 6. **当前 yabai HEAD 的 SA 明确不支持 macOS 27。** daemon 的版本表认识 macOS 27，但 SA 自己的 `verify_os_version()` 只接受到 26；Golden Gate 的 offset/patch 仍在 open issue 中，不应把上游 HEAD 的 SA 当作 macOS 27 可用。
 7. **2026-11-17 的 Spool 运行时复核补充：** macOS 27.0.1 build 26A434、SIP-on 下 `SLSBridgedMoveWindowsToManagedSpaceOperation` ObjC class 仍存在，但 `__ZL54SLSPerformAsynchronousBridgedWindowManagementOperationP47SLSAsynchronousBridgedWindowManagementOperation` 不可由 `dlsym` 解析；`SLSMoveWindowsToManagedSpace` 符号仍可解析。Spool 因此采用 bridged 优先、旧 SLS 符号 fallback 和 membership 读回提交，不把 dispatch 返回当成功。
 8. **当前 yabai 的“无 SA 能力”比旧 Wiki 清单更宽。** 7.1.19 起 `space --focus` 可用合成手势在 SIP-on 下工作；7.1.25 起 `window --space` 可用 `SLSBridgedMoveWindowsToManagedSpaceOperation` 在 SIP-on 下移动窗口。旧 Wiki 中“move/swap space 需要 SIP-off”的泛化结论已部分过期，但 create/destroy/reorder Space 仍是 SA 能力。
+9. **2026-12-18 Spool macOS 27.0.1（arm64, SIP-on）原型实测补充：** 不注入 Dock、不关闭 SIP 时，Space 生命周期可通过三条路径完成：`createSpace` 经 `CoreDockSendNotification("com.apple.expose.awake")` 打开 Mission Control 后在 `WindowManager` 的 AX 树按压 `AXIdentifier == "mc.spaces.add"` 按钮并以 `SLSCopyManagedDisplaySpaces` 读回；`destroySpace` 在同一 AX 树定位 `mc.spaces.list` 对应项并执行 `AXRemoveDesktop`（先按普通桌面与最后一个桌面护栏拒绝）；`moveSpace` 直接调用 SkyLight 私有 SPI `SLSMoveManagedSpaceToDisplayIndex` 后轮询读回。三项能力均为 **owner 明确要求** 落地：已知 Mission Control 弹窗闪烁、私有 SPI 与 AX 节点随 macOS 版本演进可能失效，后续若出现稳定公开接口或更低侵入机制应优先替换。
 
 ### 1.2 证据与权限边界
 

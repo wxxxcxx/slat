@@ -177,7 +177,7 @@ fn reset_backs_up_existing_bytes_and_writes_the_single_bundled_default() {
         "containerPadding = 99\n"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), bundled_default());
-    assert_eq!(check(&path).unwrap().key_bindings.len(), 53);
+    assert_eq!(check(&path).unwrap().key_bindings.len(), 57);
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -219,7 +219,7 @@ fn startup_uses_bundled_defaults_without_creating_a_missing_file() {
     let directory = temp_dir("startup");
     let path = directory.join("spool/config.toml");
     let config = load_startup(&path);
-    assert_eq!(config.key_bindings.len(), 53);
+    assert_eq!(config.key_bindings.len(), 57);
     assert_eq!(config.container_padding, 6.0);
     assert!(!path.exists());
     assert!(!path.parent().unwrap().exists());
@@ -285,7 +285,7 @@ fn startup_invalid_file_uses_the_whole_bundled_default() {
     .unwrap();
     let config = load_startup(&path);
     assert_eq!(config.container_padding, 6.0);
-    assert_eq!(config.key_bindings.len(), 53);
+    assert_eq!(config.key_bindings.len(), 57);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "containerPadding = 40\nwindowCornerRadius = 'round'\n"
@@ -358,7 +358,7 @@ fn invalid_toml_and_yaml_fall_back_to_the_whole_bundled_default() {
         fs::write(&path, source).unwrap();
         let config = load_startup(&path);
         assert_eq!(config.container_padding, 6.0, "{name}");
-        assert_eq!(config.key_bindings.len(), 53, "{name}");
+        assert_eq!(config.key_bindings.len(), 57, "{name}");
         assert_eq!(fs::read_to_string(&path).unwrap(), source, "{name}");
     }
     fs::remove_dir_all(directory).unwrap();
@@ -397,7 +397,7 @@ fn invalid_json_falls_back_to_the_whole_bundled_default() {
     .unwrap();
     let config = load_startup(&path);
     assert_eq!(config.container_padding, 6.0);
-    assert_eq!(config.key_bindings.len(), 53);
+    assert_eq!(config.key_bindings.len(), 57);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "{\n  \"containerPadding\": 40,\n  \"windowCornerRadius\": \"round\"\n}\n"

@@ -7,6 +7,7 @@ use super::payload::{
     directional_hotkey_response, insert_outcome_payload, note_layout_deferral,
     profile_outcome_payload, swap_outcome_payload,
 };
+use super::space_lifecycle::dispatch_space_lifecycle;
 use super::status::{DaemonStatusSnapshot, status_payload};
 use crate::engine_host::{EngineHost, FileDiagnostics};
 use serde_json::json;
@@ -14,7 +15,7 @@ use spool_ipc::{EngineLoopStatus, RPCMethod, RPCRequest, RPCResponse};
 use spool_platform::HotkeyStartReport;
 use std::collections::HashMap;
 
-type ProductionEngine =
+pub(crate) type ProductionEngine =
     EngineHost<spool_platform::SystemDesktop, spool_platform::SystemWindowWriter, FileDiagnostics>;
 
 pub(crate) fn dispatch_value(
@@ -253,6 +254,9 @@ pub(crate) fn dispatch_value(
             };
             let outcome = engine.switch_space_target(target);
             RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
+        }
+        RPCMethod::CreateSpace | RPCMethod::DestroySpace | RPCMethod::MoveSpace => {
+            dispatch_space_lifecycle(method, request, engine)
         }
         RPCMethod::MoveContainerToSpace => {
             let Some(target) = parse_space_target(request.params.as_ref(), true) else {

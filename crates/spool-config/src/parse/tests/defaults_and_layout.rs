@@ -1,8 +1,8 @@
 use super::super::parse_source;
 use super::support::{parse, toml};
 use spool_domain::{
-    BackdropColor, FocusWrapping, HotkeyCommand, LayoutConfig, LayoutPadding, PresentationColor,
-    SpaceStep, SpaceTarget,
+    BackdropColor, FocusWrapping, HotkeyCommand, KeyChord, LayoutConfig, LayoutPadding,
+    PresentationColor, SpaceStep, SpaceTarget,
 };
 
 #[test]
@@ -57,7 +57,7 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
     assert_eq!(config.standin_fade_out_duration_ms, 500);
     assert_eq!(config.space_switch_animation.as_str(), "system");
     assert_eq!(config.space_stretch_duration_ms, 250);
-    assert_eq!(config.key_bindings.len(), 53);
+    assert_eq!(config.key_bindings.len(), 57);
     assert!(config.layout_transition_animation);
     assert_eq!(config.layout_transition_duration_ms, 700);
     let chords = config
@@ -72,7 +72,7 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
             .map(|binding| binding.chord)
             .collect::<std::collections::HashSet<_>>()
             .len(),
-        53
+        57
     );
     for required in [
         "alt+home",
@@ -87,6 +87,10 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
         "alt+equal",
         "alt+minus",
         "ctrl+alt+shift+cmd+q",
+        "ctrl+alt+n",
+        "ctrl+alt+backspace",
+        "ctrl+alt+leftbracket",
+        "ctrl+alt+rightbracket",
     ] {
         assert!(chords.iter().any(|chord| chord == required), "{required}");
     }
@@ -129,6 +133,30 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
             HotkeyCommand::SwitchSpace(SpaceTarget::Step(step)),
             "{chord}"
         );
+    }
+    let backspace = KeyChord::parse("ctrl+alt+backspace").unwrap();
+    assert_eq!(backspace.key_code, 51);
+    for (chord, expected) in [
+        ("ctrl+alt+n", HotkeyCommand::CreateSpace),
+        (
+            "ctrl+alt+backspace",
+            HotkeyCommand::DestroySpace(spool_domain::DestroySpaceTarget::Current),
+        ),
+        (
+            "ctrl+alt+leftbracket",
+            HotkeyCommand::MoveSpace(spool_domain::MoveSpaceTarget::Prev),
+        ),
+        (
+            "ctrl+alt+rightbracket",
+            HotkeyCommand::MoveSpace(spool_domain::MoveSpaceTarget::Next),
+        ),
+    ] {
+        let binding = config
+            .key_bindings
+            .iter()
+            .find(|binding| binding.chord.to_string() == chord)
+            .unwrap_or_else(|| panic!("{chord} binding"));
+        assert_eq!(binding.command, expected, "{chord}");
     }
 }
 
