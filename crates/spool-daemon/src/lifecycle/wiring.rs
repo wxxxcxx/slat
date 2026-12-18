@@ -162,17 +162,14 @@ pub(crate) fn wire_daemon(
     };
     let standin_controls =
         StandInControlsPresentationSpec::from_config(&engine_config.standin_controls);
-    let presenter =
-        SystemStandInPresenter::new(SystemDesktop::new(), standin_presentation, standin_controls)?;
-    // The snapshot worker bakes the configured Resident-mode blur on its own
-    // thread alongside the decoded sharp capture, so the engine loop only
-    // wraps the finished buffers and can switch Transition <-> Resident from
-    // the same capture without re-capturing.
-    let capture_blur_radius_points = if standin_controls.enabled && standin_controls.blur {
-        standin_controls.blur_radius
-    } else {
-        0.0
-    };
+    let presenter = SystemStandInPresenter::new(
+        SystemDesktop::new(),
+        standin_presentation,
+        standin_controls,
+        spool_domain::StandInResidentChromeSpec::default(),
+    )?;
+    // The snapshot worker extracts the decoded sharp capture on its own thread,
+    // so the engine loop only wraps the finished buffer in a `CGImage`.
     let snapshots = ThreadedSnapshotWorker::new(
         engine_config.snapshot_refresh_interval_ms,
         SystemDesktop::new(),
@@ -181,7 +178,6 @@ pub(crate) fn wire_daemon(
             run_config.log_path.clone(),
             spool_domain::DiagnosticCategory::Capture,
         ),
-        capture_blur_radius_points,
     );
     let standins = ManagedStandIns::new(
         Box::new(presenter),

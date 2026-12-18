@@ -6,8 +6,7 @@ use super::support::{
     screenshot,
 };
 use spool_domain::{
-    Capture, CaptureFailure, CaptureRequest, DiagnosticLevel, Rect, Size, WindowId,
-    WindowScreenshot,
+    Capture, CaptureFailure, DiagnosticLevel, Rect, Size, WindowId, WindowScreenshot,
 };
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -595,20 +594,19 @@ fn an_open_resize_request_and_a_deferred_retry_are_diagnosed() {
 }
 
 #[test]
-fn capture_target_forwards_the_configured_blur_and_point_width() {
-    struct RecordingCapture {
-        request: RefCell<Option<CaptureRequest>>,
+fn capture_target_uses_the_decoded_capture_path() {
+    struct DecodedCapture {
+        decoded_calls: RefCell<usize>,
     }
-    impl Capture for RecordingCapture {
+    impl Capture for DecodedCapture {
         fn capture(&self, _window_id: WindowId) -> Result<WindowScreenshot, CaptureFailure> {
-            panic!("worker must call capture_for with the blur request");
+            panic!("worker must ask for the decoded capture, not PNG bytes");
         }
-        fn capture_for(
+        fn capture_decoded(
             &self,
             _window_id: WindowId,
-            request: CaptureRequest,
         ) -> Result<WindowScreenshot, CaptureFailure> {
-            *self.request.borrow_mut() = Some(request);
+            *self.decoded_calls.borrow_mut() += 1;
             Ok(screenshot())
         }
     }
@@ -616,8 +614,8 @@ fn capture_target_forwards_the_configured_blur_and_point_width() {
     let desktop = Desktop {
         live: live(Rect::new(0.0, 0.0, 800.0, 400.0)),
     };
-    let capture = RecordingCapture {
-        request: RefCell::new(None),
+    let capture = DecodedCapture {
+        decoded_calls: RefCell::new(0),
     };
     let diagnostics = Diagnostics::default();
     let mut target = RefreshTarget::new(
@@ -626,7 +624,6 @@ fn capture_target_forwards_the_configured_blur_and_point_width() {
         1,
         Size::new(800.0, 400.0),
     );
-    target.blur_radius_points = 6.0;
     let request = refresh_target(&mut target, &desktop, &capture, &diagnostics);
     assert!(matches!(
         request,
@@ -640,11 +637,5 @@ fn capture_target_forwards_the_configured_blur_and_point_width() {
     );
 
     assert!(matches!(event, Some(SnapshotWorkerEvent::Ready { .. })));
-    assert_eq!(
-        *capture.request.borrow(),
-        Some(CaptureRequest {
-            blur_radius_points: 6.0,
-            point_width: 800.0,
-        })
-    );
+    assert_eq!(*capture.decoded_calls.borrow(), 1);
 }

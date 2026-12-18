@@ -30,15 +30,7 @@ fn band_starts_at_the_standin_top_left_and_clamps_to_small_bounds() {
 }
 
 #[test]
-fn band_follows_the_configuration_switches() {
-    let no_blur = StandInControlsPresentationSpec {
-        blur: false,
-        ..StandInControlsPresentationSpec::default()
-    };
-    assert_eq!(
-        standin_control_band(standin(0.0, 0.0, 400.0, 300.0), &no_blur),
-        None
-    );
+fn band_follows_the_enabled_switch() {
     let spec = StandInControlsPresentationSpec {
         enabled: false,
         ..StandInControlsPresentationSpec::default()

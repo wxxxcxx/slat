@@ -1,6 +1,6 @@
+use super::chrome::ResidentChromeLayers;
 use super::helpers::{
-    badge_owner_pid, child_visibility, configure_effect_layer, effective_blur_radius_points,
-    resized_child_frames,
+    badge_owner_pid, child_visibility, configure_effect_layer, resized_child_frames,
 };
 use super::picture::SnapshotPictureCache;
 use super::port::standin_effect_state;
@@ -10,9 +10,8 @@ use objc2_app_kit::{NSImageScaling, NSVisualEffectState, NSWindowAnimationBehavi
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
-    BlurredRgba, PresentationState, ProcessId, ReadError, Rect, RgbaPixels, StandInContent,
-    StandInControlsPresentationSpec, StandInMode, StandInPresentationSpec, WindowId,
-    WindowScreenshot,
+    PresentationState, ProcessId, ReadError, Rect, RgbaPixels, StandInContent, StandInMode,
+    StandInPresentationSpec, WindowId, WindowScreenshot,
 };
 
 fn assert_rect(actual: NSRect, expected: NSRect) {
@@ -131,9 +130,7 @@ fn standin_badge_stays_visible_before_and_after_a_snapshot_arrives() {
         data: vec![0],
         pixel_width: 1,
         pixel_height: 1,
-        blur_radius: 0,
         decoded_rgba: None,
-        blurred_rgba: None,
     })));
 
     assert!(!without_snapshot.icon_hidden);
@@ -279,37 +276,6 @@ fn transition_disables_live_backdrop_blur_and_resident_restores_active() {
 }
 
 #[test]
-fn transition_forces_a_sharp_picture_and_resident_uses_the_controls_blur() {
-    let controls = StandInControlsPresentationSpec::default();
-    assert_eq!(
-        effective_blur_radius_points(StandInMode::Transition, controls),
-        0.0,
-        "Transition always shows the sharp capture"
-    );
-    assert_eq!(
-        effective_blur_radius_points(StandInMode::Resident, controls),
-        controls.blur_radius,
-        "Resident keeps the configured blur"
-    );
-    let disabled = StandInControlsPresentationSpec {
-        enabled: false,
-        ..controls
-    };
-    assert_eq!(
-        effective_blur_radius_points(StandInMode::Resident, disabled),
-        0.0
-    );
-    let blur_off = StandInControlsPresentationSpec {
-        blur: false,
-        ..controls
-    };
-    assert_eq!(
-        effective_blur_radius_points(StandInMode::Resident, blur_off),
-        0.0
-    );
-}
-
-#[test]
 fn blank_hides_the_picture_layer_but_keeps_the_badge() {
     let blank = child_visibility(&StandInContent::Blank);
     assert!(blank.snapshot_hidden, "Blank clears the picture layer");
@@ -317,41 +283,55 @@ fn blank_hides_the_picture_layer_but_keeps_the_badge() {
 }
 
 #[test]
-fn picture_cache_wraps_predecoded_and_preblurred_rgba_without_png_bytes() {
+fn picture_cache_wraps_predecoded_rgba_without_png_bytes() {
     let sharp = vec![10u8, 20, 30, 255, 40, 50, 60, 255];
-    let softer = vec![5u8, 10, 15, 255, 20, 25, 30, 255];
     let screenshot = WindowScreenshot {
         data: Vec::new(),
         pixel_width: 2,
         pixel_height: 1,
-        blur_radius: 0,
         decoded_rgba: Some(RgbaPixels::new(sharp.clone(), 2, 1)),
-        blurred_rgba: Some(BlurredRgba {
-            radius_pixels: 3,
-            pixels: RgbaPixels::new(softer.clone(), 2, 1),
-        }),
     };
     let mut cache = SnapshotPictureCache::default();
 
-    let (decoded_now, picture) = cache.picture(&screenshot, 0).expect("sharp picture");
+    let (decoded_now, picture) = cache.picture(&screenshot).expect("sharp picture");
     assert!(decoded_now);
-    assert_eq!(picture.blur_radius, 0);
     assert_eq!(objc2_core_graphics::CGImage::width(Some(&picture.image)), 2);
     assert_eq!(
-        crate::snapshot_blur::rgba_pixels(&picture.image).expect("sharp pixels"),
+        crate::snapshot_image::rgba_pixels(&picture.image).expect("sharp pixels"),
         sharp
     );
 
-    let (decoded_now, picture) = cache.picture(&screenshot, 3).expect("pre-blurred picture");
-    assert!(decoded_now, "a new radius installs a new picture");
-    assert_eq!(picture.blur_radius, 3, "the baked radius is reported");
+    let (decoded_now, _) = cache.picture(&screenshot).expect("cached picture");
+    assert!(!decoded_now, "the same capture is reused");
+}
+
+#[test]
+fn resident_chrome_layers_render_dim_border_and_top_right_badge() {
+    use spool_domain::{Size, StandInResidentChromeSpec};
+    let host = CALayer::new();
+    let spec = StandInResidentChromeSpec::default();
+    let mut chrome = ResidentChromeLayers::new(spec, 10.0, &host);
+    chrome.set_standin_size(Size::new(400.0, 300.0));
+    assert!(chrome.badge_shown());
+    assert_eq!(chrome.standin_size(), Size::new(400.0, 300.0));
+    assert!(chrome.dim_layer().backgroundColor().is_some());
+    assert!(chrome.border_layer().path().is_some());
+    let dashes = chrome
+        .border_layer()
+        .lineDashPattern()
+        .expect("dashed border");
+    assert_eq!(dashes.count(), 2);
+    assert!(chrome.border_color().is_some());
+    let badge = chrome.badge_frame_top_left();
+    assert!((badge.origin.x + badge.size.width + spec.badge_inset - 400.0).abs() < 1e-9);
+    assert!((badge.origin.y - spec.badge_inset).abs() < 1e-9);
+    assert!(chrome.badge_text_layer().string().is_some());
     assert_eq!(
-        crate::snapshot_blur::rgba_pixels(&picture.image).expect("blurred pixels"),
-        softer
+        chrome.badge_layer().cornerRadius(),
+        spec.badge_size.height / 2.0
     );
 
-    let (decoded_now, _) = cache
-        .picture(&screenshot, 3)
-        .expect("cached pre-blurred picture");
-    assert!(!decoded_now, "the same capture and radius are reused");
+    chrome.set_standin_size(Size::new(100.0, 50.0));
+    assert!(!chrome.badge_shown());
+    assert!(chrome.badge_layer().isHidden());
 }

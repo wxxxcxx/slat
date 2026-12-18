@@ -24,13 +24,12 @@ windowCornerRadius = 10
 # reserved for the later Floating overlay stage that draws the drag outlines.
 backdrop = { enabled = true, dragSource = { background = "none", border = "white" }, dragTarget = { background = "none", border = "accent" }, dragTargetActive = { background = "none", border = "white" }, splitResize = { background = "accent", border = "accent" }, maximized = { background = "none", border = "accent" } }
 
-# Snapshot Proxy traffic lights, the blur band that covers the lights baked
-# into the snapshot, and the blur over the whole snapshot picture.
-# `enabled = false` restores the plain stand-in. `blur` takes a boolean or an
-# object: `blur = false` keeps the buttons but leaves the snapshot's lights
-# visible and the picture unblurred; `blur = { enabled = true, radius = 6 }`
-# sets the snapshot's blur radius in points (0 = off, clamped at 40).
-standinControls = { enabled = true, blur = { enabled = true, radius = 6 } }
+# Snapshot Proxy traffic lights and the hover band that covers the lights
+# baked into the snapshot. `enabled = false` restores the plain stand-in.
+# The snapshot picture is always the sharp capture (the whole-picture blur was
+# removed); an older config still carrying `standinControls.blur` loads with an
+# unknown-key warning.
+standinControls = { enabled = true }
 
 focusWrapping = "off"
 

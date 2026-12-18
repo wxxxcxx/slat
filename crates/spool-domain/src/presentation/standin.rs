@@ -3,6 +3,7 @@ use super::primitives::{
     PresentationState, PresentationWindowLevel,
 };
 use crate::standin_controls::StandInControl;
+use crate::{Rect, Size};
 
 /// Cubic-bezier control points for the stand-in flight curve
 /// `CAMediaTimingFunction(0.33, 1.0, 0.68, 1.0)` (ADR-0047 Amendment).
@@ -81,10 +82,6 @@ pub struct StandInSheenStop {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandInControlsPresentationSpec {
     pub enabled: bool,
-    pub blur: bool,
-    /// Blur radius applied to the whole snapshot picture, in points (Item
-    /// #159). `0` shows the decoded capture pixel for pixel.
-    pub blur_radius: f64,
     pub button_diameter: f64,
     /// Gap between two adjacent button edges, not their centres: the system
     /// lights are 12pt wide with 8pt between neighbours (20pt centre pitch).
@@ -110,10 +107,11 @@ pub struct StandInControlsPresentationSpec {
     /// this value; only the fade past it does.
     pub band_veil_alpha: f64,
     pub band_fade_exponent: f64,
-    pub band_blur_downscale: f64,
-    /// Smallest downscale used for the blurred copy; below this a stretched
-    /// copy stops reading as blur.
-    pub minimum_blur_downscale: f64,
+    /// Downscale factor applied to the sharp snapshot crop that fills the hover
+    /// band overlay.
+    pub band_snapshot_downscale: f64,
+    /// Smallest downscale used for the band's snapshot crop.
+    pub minimum_snapshot_downscale: f64,
     /// Resolution of the generated veil/ramp bitmap, in pixels.
     pub veil_bitmap_width: u32,
     pub veil_bitmap_height: u32,
@@ -152,8 +150,6 @@ impl Default for StandInControlsPresentationSpec {
     fn default() -> Self {
         Self {
             enabled: true,
-            blur: true,
-            blur_radius: crate::config::STANDIN_BLUR_RADIUS_DEFAULT,
             button_diameter: 14.0,
             button_gap: 9.0,
             leading_inset: 9.0,
@@ -165,8 +161,8 @@ impl Default for StandInControlsPresentationSpec {
             band_corner_radius: 10.0,
             band_veil_alpha: 0.85,
             band_fade_exponent: 1.2,
-            band_blur_downscale: 14.0,
-            minimum_blur_downscale: 2.0,
+            band_snapshot_downscale: 14.0,
+            minimum_snapshot_downscale: 2.0,
             veil_bitmap_width: 64,
             veil_bitmap_height: 24,
             band_veil_color: PresentationColor::Rgba(28, 28, 30, 255),
@@ -192,8 +188,6 @@ impl StandInControlsPresentationSpec {
     pub fn from_config(config: &crate::config::StandInControlsConfig) -> Self {
         Self {
             enabled: config.enabled,
-            blur: config.blur,
-            blur_radius: config.blur_radius,
             ..Self::default()
         }
     }
@@ -270,6 +264,112 @@ impl StandInControlsPresentationSpec {
             location: stop.location,
             color: self.disabled_color,
         })
+    }
+}
+
+/// Product visual tokens for the resident stand-in's distinction chrome:
+/// a light dim veil, a fine dashed inner border, and a small `Preview` badge
+/// pill at the top-right corner (Item 202, Scheme 1).
+///
+/// Every colour, opacity, line width, dash rhythm, inset, badge size and the
+/// minimum stand-in size that hides the badge lives here; the Apple adapter
+/// maps these values to Core Animation layers without inventing constants.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandInResidentChromeSpec {
+    /// Light dimming laid over the whole sharp picture in Resident mode.
+    pub dim_veil_color: PresentationColor,
+    /// Inset of the dashed border from the stand-in bounds, in points.
+    pub border_inset: f64,
+    /// Stroke width of the dashed border, in points.
+    pub border_width: f64,
+    /// Dash / gap rhythm of the border, in points.
+    pub border_dash_pattern: [f64; 2],
+    pub border_color: PresentationColor,
+    /// Text drawn in the top-right badge pill.
+    pub badge_label: &'static str,
+    /// Inset of the badge pill from the stand-in's top-right corner, in points.
+    pub badge_inset: f64,
+    /// Fixed badge pill size; the pill stays a compact capsule at any size.
+    pub badge_size: Size,
+    pub badge_bg_color: PresentationColor,
+    pub badge_border_color: PresentationColor,
+    pub badge_border_width: f64,
+    pub badge_text_color: PresentationColor,
+    pub badge_font_size: f64,
+    /// Line-height multiplier used to vertically centre the badge label.
+    pub badge_text_line_height_ratio: f64,
+    /// The badge hides when the stand-in is smaller than either threshold.
+    pub badge_min_standin_width: f64,
+    pub badge_min_standin_height: f64,
+}
+
+impl Default for StandInResidentChromeSpec {
+    fn default() -> Self {
+        Self {
+            dim_veil_color: PresentationColor::Rgba(18, 20, 24, 41),
+            border_inset: 1.5,
+            border_width: 1.5,
+            border_dash_pattern: [6.0, 4.0],
+            border_color: PresentationColor::Rgba(255, 255, 255, 140),
+            badge_label: "Preview",
+            badge_inset: 8.0,
+            badge_size: Size::new(58.0, 22.0),
+            badge_bg_color: PresentationColor::Rgba(24, 26, 30, 184),
+            badge_border_color: PresentationColor::Rgba(255, 255, 255, 64),
+            badge_border_width: 0.5,
+            badge_text_color: PresentationColor::Rgba(255, 255, 255, 224),
+            badge_font_size: 11.0,
+            badge_text_line_height_ratio: 1.35,
+            badge_min_standin_width: 120.0,
+            badge_min_standin_height: 60.0,
+        }
+    }
+}
+
+/// Pure geometry of the resident chrome for one stand-in rect (top-left local
+/// points).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandInResidentChromeLayout {
+    /// The dashed border rectangle, inset from the stand-in bounds.
+    pub border_rect: Rect,
+    /// Corner radius of the dashed border.
+    pub border_corner_radius: f64,
+    /// The badge pill's frame, or `None` when the stand-in is below the
+    /// configured minimum size.
+    pub badge_frame: Option<Rect>,
+    /// Corner radius of the badge pill (a full capsule).
+    pub badge_corner_radius: f64,
+}
+
+/// Lay out the resident chrome for `standin` (top-left origin, local points)
+/// and the stand-in's `corner_radius`.
+pub fn standin_resident_chrome_layout(
+    standin: Rect,
+    corner_radius: f64,
+    spec: &StandInResidentChromeSpec,
+) -> StandInResidentChromeLayout {
+    let inset = spec.border_inset;
+    let border_rect = Rect::new(
+        standin.origin.x + inset,
+        standin.origin.y + inset,
+        (standin.size.width - inset * 2.0).max(0.0),
+        (standin.size.height - inset * 2.0).max(0.0),
+    );
+    let badge_fits = standin.size.width >= spec.badge_min_standin_width
+        && standin.size.height >= spec.badge_min_standin_height;
+    let badge_frame = badge_fits.then(|| {
+        Rect::new(
+            standin.origin.x + standin.size.width - spec.badge_inset - spec.badge_size.width,
+            standin.origin.y + spec.badge_inset,
+            spec.badge_size.width,
+            spec.badge_size.height,
+        )
+    });
+    StandInResidentChromeLayout {
+        border_rect,
+        border_corner_radius: (corner_radius - inset).max(0.0),
+        badge_frame,
+        badge_corner_radius: spec.badge_size.height / 2.0,
     }
 }
 

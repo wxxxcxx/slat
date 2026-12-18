@@ -292,7 +292,7 @@ PUBLIC_FILE_ALLOWLIST = {
 EXPECTED_PUBLIC_FACADE = {
     "spool-domain": {
         "pub use backdrop::{",
-        "pub use capture::{",
+        "pub use capture::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};",
         "pub use chain::{",
         "pub use config::{",
         "pub use display::{",

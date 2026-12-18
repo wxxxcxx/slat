@@ -8,7 +8,7 @@
         clippy::print_stderr
     )
 )]
-//! First-present smoke test for the stand-in blur band.
+//! First-present smoke test for the stand-in hover band and resident chrome.
 //!
 //! The band is built from the stand-in's snapshot and hosted by a dedicated
 //! overlay view above the picture. Both facts were silently lost before
@@ -33,13 +33,14 @@ use objc2_core_graphics::{
 };
 use objc2_image_io::CGImageDestination;
 use spool_domain::{
-    LogicalWindowId, Rect, StandInContent, StandInControlsPresentationSpec, StandInMode,
+    LogicalWindowId, Rect, StandInContent, StandInControl, StandInControlState,
+    StandInControlsPresentation, StandInControlsPresentationSpec, StandInMode,
     StandInPresentationSpec, StandInPresenter, WindowId, WindowScreenshot,
 };
 use spool_platform::{StandInWindowAttributes, SystemDesktop, SystemStandInPresenter};
 use std::time::Instant;
 
-fn screenshot(width: usize, height: usize, blur_radius: u32) -> WindowScreenshot {
+fn screenshot(width: usize, height: usize) -> WindowScreenshot {
     let space = CGColorSpace::new_device_rgb().expect("device RGB");
     let context = unsafe {
         CGBitmapContextCreate(
@@ -77,9 +78,7 @@ fn screenshot(width: usize, height: usize, blur_radius: u32) -> WindowScreenshot
         data: png.to_vec(),
         pixel_width: width as u32,
         pixel_height: height as u32,
-        blur_radius,
         decoded_rgba: None,
-        blurred_rgba: None,
     }
 }
 
@@ -104,6 +103,15 @@ fn attributes(
         .unwrap_or_else(|| panic!("{stage}: stand-in window was not created"))
 }
 
+fn close_frame(attributes: &StandInWindowAttributes, stage: &str) -> Rect {
+    attributes
+        .button_frames
+        .iter()
+        .find(|(control, _)| *control == StandInControl::Close)
+        .unwrap_or_else(|| panic!("close button missing {stage}"))
+        .1
+}
+
 fn main() {
     let marker = MainThreadMarker::new()
         .expect("the first-present band smoke test must run on the AppKit main thread");
@@ -118,6 +126,7 @@ fn main() {
         SystemDesktop::new(),
         StandInPresentationSpec::default(),
         StandInControlsPresentationSpec::default(),
+        spool_domain::StandInResidentChromeSpec::default(),
     )
     .expect("stand-in presenter");
 
@@ -139,7 +148,7 @@ fn main() {
     presenter.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(800, 600, 12))),
+        StandInContent::Snapshot(Some(screenshot(800, 600))),
     );
     let after = attributes(&presenter, surface, "first snapshot");
     assert!(after.band.enabled, "the band stays enabled: {after:?}");
@@ -152,18 +161,30 @@ fn main() {
         "the first snapshot must build the band contents: {after:?}"
     );
 
-    // Ticket 02: Transition shows the sharp capture with the controls and
-    // title band forced hidden, even when hover asks for them. Switching back
-    // to Resident restores the blurred picture and controls in place, keeping
-    // the same proxy window number and resident count.
+    // Ticket 02: Transition shows the sharp capture with the controls, title
+    // band and resident chrome forced hidden, even when hover asks for them.
+    // Switching back to Resident restores them in place, keeping the same
+    // proxy window number and resident count.
     let window_number_before_mode = after.window_id;
+    assert!(
+        after.resident_chrome_visible,
+        "Resident shows the dim/dashed/badge chrome: {after:?}"
+    );
+    assert!(
+        after.resident_chrome_badge_visible,
+        "a full-size stand-in shows the Preview badge: {after:?}"
+    );
     presenter.set_mode(stand_in, StandInMode::Transition);
     presenter.set_controls_visible(stand_in, true);
     let transition = attributes(&presenter, surface, "transition mode");
     assert_eq!(transition.mode, StandInMode::Transition);
-    assert_eq!(
-        transition.snapshot_blur_radius, 0,
-        "Transition must show the sharp capture: {transition:?}"
+    assert!(
+        !transition.resident_chrome_visible,
+        "Transition hides the resident chrome: {transition:?}"
+    );
+    assert!(
+        !transition.resident_chrome_badge_visible,
+        "Transition hides the Preview badge: {transition:?}"
     );
     assert!(
         transition.band.hidden,
@@ -177,9 +198,9 @@ fn main() {
     presenter.set_mode(stand_in, StandInMode::Resident);
     let resumed = attributes(&presenter, surface, "resident mode again");
     assert_eq!(resumed.mode, StandInMode::Resident);
-    assert_eq!(
-        resumed.snapshot_blur_radius, 12,
-        "Resident restores the configured blur from the retained capture: {resumed:?}"
+    assert!(
+        resumed.resident_chrome_visible,
+        "Resident restores the resident chrome: {resumed:?}"
     );
     assert_eq!(resumed.window_id, window_number_before_mode);
     assert_eq!(presenter.resident_count(), 1);
@@ -199,19 +220,11 @@ fn main() {
          snapshot view's own layer: {revealed:?}"
     );
     assert_rect_close(revealed.band.frame, Rect::new(0.0, 0.0, 120.0, 44.0));
-    // Item #159: the picture in the layer is the blurred one. The capture is
-    // 800px wide for a 400pt stand-in, so the default 6pt radius lands on 12
-    // pixels.
-    assert_eq!(
-        after.snapshot_blur_radius, 12,
-        "the default radius must reach the picture: {after:?}"
-    );
-
     // Item #162: the same capture applied again is answered from the decoded
-    // picture cache. This PNG-only fixture exercises the legacy fallback
-    // decode/blur path; the worker pre-decoded/pre-blurred path is covered by
-    // the unit tests in picture.rs/system_capture.rs. Either way the engine
-    // loop must not redo that work for a repeated present.
+    // picture cache. This PNG-only fixture exercises the decode fallback; the
+    // worker pre-decoded path is covered by the unit tests in
+    // picture.rs/system_capture.rs. Either way the engine loop must not redo
+    // that work for a repeated present.
     let installed = presenter
         .snapshot_picture_installed(surface)
         .expect("a presented stand-in");
@@ -219,7 +232,7 @@ fn main() {
     presenter.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(800, 600, 12))),
+        StandInContent::Snapshot(Some(screenshot(800, 600))),
     );
     let repeated = repeated_started.elapsed();
     assert_eq!(
@@ -233,36 +246,13 @@ fn main() {
     presenter.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(801, 600, 12))),
+        StandInContent::Snapshot(Some(screenshot(801, 600))),
     );
     assert_eq!(
         presenter.snapshot_picture_installed(surface),
         Some(installed + 1),
         "a new capture must decode once"
     );
-
-    // Blur off puts the decoded capture into the layer instead: the fact reads
-    // 0, which is how a first-present regression in the off path shows up.
-    let mut plain = SystemStandInPresenter::new(
-        SystemDesktop::new(),
-        StandInPresentationSpec::default(),
-        StandInControlsPresentationSpec {
-            blur_radius: 0.0,
-            ..StandInControlsPresentationSpec::default()
-        },
-    )
-    .expect("unblurred stand-in presenter");
-    plain.present(
-        stand_in,
-        rect,
-        StandInContent::Snapshot(Some(screenshot(800, 600, 0))),
-    );
-    let unblurred = attributes(&plain, surface, "blur radius 0");
-    assert_eq!(
-        unblurred.snapshot_blur_radius, 0,
-        "a zero radius must leave the capture unblurred: {unblurred:?}"
-    );
-    plain.retire_all();
 
     // Item #162, the size that actually stalled the daemon: the owner's
     // 1143x1025pt window at 2x is 2286x2050 pixels. A new capture costs one
@@ -273,7 +263,7 @@ fn main() {
     presenter.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(2286, 2050, 12))),
+        StandInContent::Snapshot(Some(screenshot(2286, 2050))),
     );
     let large_first = large_started.elapsed();
     let large_installed = presenter
@@ -283,7 +273,7 @@ fn main() {
     presenter.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(2286, 2050, 12))),
+        StandInContent::Snapshot(Some(screenshot(2286, 2050))),
     );
     let large_repeat = large_repeat_started.elapsed();
     assert_eq!(
@@ -293,7 +283,7 @@ fn main() {
     );
     println!(
         "item162 present 2286x2050 (debug): first {large_first:?} (one decode), \
-         repeat {large_repeat:?} (no decode, no blur)"
+         repeat {large_repeat:?} (no decode)"
     );
     // The repeat still writes the frame and lets AppKit draw the scaled picture
     // (a 2286x2050 image into a 400x300 view cost ~66ms in a debug AppKit build
@@ -303,6 +293,49 @@ fn main() {
         large_repeat < std::time::Duration::from_millis(150),
         "a repeated present of one capture must not redo engine-loop picture work: {large_repeat:?}"
     );
+
+    // Item 202 regression: changing the stand-in height through
+    // `set_stand_in_frame` must keep the traffic-light band pinned to the top
+    // edge, not leave it at the old height's bottom-left y in the middle.
+    presenter.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(800, 600))),
+    );
+    presenter.set_controls_visible(stand_in, true);
+    presenter.present_controls(
+        stand_in,
+        StandInControlsPresentation {
+            controls: StandInControl::ALL
+                .iter()
+                .map(|control| StandInControlState {
+                    control: *control,
+                    enabled: true,
+                })
+                .collect(),
+            hovered: Some(StandInControl::Close),
+            pressed: None,
+            focused: true,
+        },
+    );
+    let before_resize = attributes(&presenter, surface, "before height resize");
+    assert_eq!(before_resize.band.frame.origin.y, 0.0);
+    let resized_rect = Rect::new(80.0, 80.0, 400.0, 520.0);
+    assert!(presenter.set_stand_in_frame(stand_in, resized_rect));
+    let after_resize = attributes(&presenter, surface, "after height resize");
+    assert_eq!(
+        after_resize.band.frame.origin.y, 0.0,
+        "the band stays pinned to the top edge after set_stand_in_frame changes height"
+    );
+    let close_before = close_frame(&before_resize, "before resize");
+    let close_after = close_frame(&after_resize, "after resize");
+    let top_y = |frame: Rect, height: f64| height - frame.origin.y - frame.size.height;
+    assert_eq!(
+        top_y(close_after, resized_rect.size.height),
+        top_y(close_before, rect.size.height),
+        "the traffic light keeps its top-left y after set_stand_in_frame changes height"
+    );
+    presenter.present(stand_in, rect, StandInContent::Snapshot(None));
 
     // Item #170: dismissal is a hide. The resident proxy keeps its window
     // number and the picture it decoded, so a cover that comes back before a
@@ -354,7 +387,7 @@ fn main() {
     presenter.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(800, 600, 12))),
+        StandInContent::Snapshot(Some(screenshot(800, 600))),
     );
     assert_eq!(presenter.presented_count(), 1);
     assert_eq!(presenter.resident_count(), 1);
@@ -365,14 +398,13 @@ fn main() {
     presenter.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(800, 600, 0))),
+        StandInContent::Snapshot(Some(screenshot(800, 600))),
     );
     presenter.present(stand_in, rect, StandInContent::Blank);
     let blank = attributes(&presenter, surface, "blank placeholder");
-    assert_eq!(blank.snapshot_blur_radius, 0);
+    assert!(!blank.band.has_contents, "Blank clears the band contents");
     presenter.present(stand_in, rect, StandInContent::Snapshot(None));
     let still_blank = attributes(&presenter, surface, "snapshot none after blank");
-    assert_eq!(still_blank.snapshot_blur_radius, 0);
     assert!(
         !still_blank.band.has_contents,
         "a successful Blank must not leave an old band picture behind: {still_blank:?}"

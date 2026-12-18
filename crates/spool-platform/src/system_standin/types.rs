@@ -3,6 +3,7 @@ use objc2_app_kit::{NSImageScaling, NSImageView, NSView, NSVisualEffectView};
 use spool_domain::{ProcessId, Rect, StandInControl, StandInMode, WindowId};
 use std::collections::BTreeMap;
 
+use super::chrome::ResidentChromeLayers;
 use super::picture::SnapshotPictureCache;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -18,11 +19,9 @@ pub struct StandInWindowAttributes {
     pub corner_radius: f64,
     pub masks_to_bounds: bool,
     pub stretches_snapshot: bool,
+    pub resident_chrome_visible: bool,
+    pub resident_chrome_badge_visible: bool,
     pub snapshot_fills_bounds: bool,
-    /// Pixel radius the snapshot picture was blurred with on its way to this
-    /// layer (Item #159). `0` means the picture is the decoded capture: blur
-    /// off, or the blur could not be applied.
-    pub snapshot_blur_radius: usize,
     pub badge: StandInBadgeAttributes,
     pub band: StandInBandAttributes,
     pub controls_visible: bool,
@@ -32,7 +31,8 @@ pub struct StandInWindowAttributes {
     pub button_frames: Vec<(StandInControl, Rect)>,
 }
 
-/// Facts about the blur band, read from the live layer tree.
+/// Facts about the hover band that covers the snapshot's baked-in traffic
+/// lights, read from the live layer tree.
 ///
 /// The band must sit in a dedicated overlay view above the snapshot picture:
 /// a raw sublayer of the snapshot image view is re-covered by AppKit's own
@@ -41,15 +41,15 @@ pub struct StandInWindowAttributes {
 /// the presenter's public facts instead of only from a screenshot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandInBandAttributes {
-    /// The band layers exist (controls enabled and blur on).
+    /// The band layers exist (controls enabled).
     pub enabled: bool,
-    /// The blurred layer is hidden while no captured frame supplies contents.
+    /// The band layer is hidden while no captured frame supplies contents.
     pub hidden: bool,
-    /// The blurred layer holds a decoded snapshot crop.
+    /// The band layer holds a decoded snapshot crop.
     pub has_contents: bool,
     /// Band rect in stand-in-local top-left points.
     pub frame: Rect,
-    /// The blurred layer is hosted by the band overlay view, and that view is
+    /// The band layer is hosted by the band overlay view, and that view is
     /// ordered above the snapshot picture.
     pub above_snapshot: bool,
 }
@@ -89,16 +89,15 @@ pub(super) struct StandInWindow {
     /// subview order instead.
     pub(super) band_view: Retained<NSView>,
     pub(super) controls_view: Retained<NSView>,
+    /// Transparent overlay for the Resident-mode distinction chrome (dim veil,
+    /// dashed inner border, top-right Preview pill), ordered above the picture
+    /// and below the band and controls.
+    pub(super) resident_chrome_view: Retained<NSView>,
+    pub(super) resident_chrome: Option<ResidentChromeLayers>,
     /// The visual mode currently applied to this proxy. Mode changes update
-    /// visibility and picture blur in place; they never retire the window.
+    /// visibility and resident chrome in place; they never retire the window.
     pub(super) mode: StandInMode,
     pub(super) owner_pid: Option<ProcessId>,
-    /// Pixel radius the picture currently in `snapshot_view` was blurred with.
-    ///
-    /// It comes from the capture itself (Item #162): the picture arrives
-    /// already blurred, and the radius it was blurred with travels with it. `0`
-    /// means the bytes are the decoded capture, pixel for pixel.
-    pub(super) snapshot_blur_radius: usize,
     /// The decoded picture the view shows, so a repeated present of one capture
     /// decodes no further (Item #162).
     pub(super) snapshot_picture: SnapshotPictureCache,

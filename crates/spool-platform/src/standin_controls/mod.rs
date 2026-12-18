@@ -1,4 +1,4 @@
-//! AppKit drawing for the stand-in controls and their blur band.
+//! AppKit drawing for the stand-in controls and their hover band.
 //!
 //! Everything in this module consumes `spool_domain::presentation` tokens; it
 //! never invents sizes, colours, or timings. The band is built from the
@@ -7,7 +7,7 @@
 //! research prototype proved hides the snapshot's baked-in traffic lights
 //! without a per-frame window-server filter.
 
-mod band;
+pub(crate) mod band;
 mod layers;
 #[cfg(test)]
 mod tests;

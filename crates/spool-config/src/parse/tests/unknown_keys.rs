@@ -269,3 +269,30 @@ fn toast_defaults_and_parses_its_three_fields() {
         );
     }
 }
+
+/// The whole-snapshot blur was removed in Item 202. An older config that still
+/// carries `standinControls.blur` (boolean or the historical object form) loads
+/// with an unknown-key warning and keeps its sibling values.
+#[test]
+fn a_legacy_standin_blur_key_only_warns_and_keeps_its_siblings() {
+    for source in [
+        "standinControls = { enabled = false, blur = true }",
+        "standinControls = { blur = { enabled = true, radius = 10 } }",
+    ] {
+        let document = load_document(source, ConfigFormat::Toml, "config.toml")
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+        let paths: Vec<&str> = document
+            .warnings
+            .iter()
+            .map(crate::ConfigWarning::path)
+            .collect();
+        assert_eq!(paths, ["standinControls.blur"], "{source}");
+    }
+    let document = load_document(
+        "standinControls = { enabled = false, blur = true }",
+        ConfigFormat::Toml,
+        "config.toml",
+    )
+    .unwrap();
+    assert!(!document.layout.standin_controls.enabled);
+}

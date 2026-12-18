@@ -103,25 +103,6 @@ pub(super) fn child_visibility(content: &StandInContent) -> ChildVisibility {
     }
 }
 
-/// Effective blur radius in points from the stand-in mode and controls spec.
-/// Transition always shows the sharp capture; Resident uses the configured
-/// blur only while controls and blur are both enabled.
-pub(super) fn effective_blur_radius_points(
-    mode: spool_domain::StandInMode,
-    controls: spool_domain::StandInControlsPresentationSpec,
-) -> f64 {
-    match mode {
-        spool_domain::StandInMode::Transition => 0.0,
-        spool_domain::StandInMode::Resident => {
-            if controls.enabled && controls.blur {
-                controls.blur_radius
-            } else {
-                0.0
-            }
-        }
-    }
-}
-
 pub(super) fn configure_effect_layer(layer: &CALayer, corner_radius: f64) {
     layer.setMasksToBounds(true);
     layer.setCornerRadius(corner_radius);
