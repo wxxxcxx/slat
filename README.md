@@ -51,6 +51,7 @@ spool daemon toggle         # 暂停/恢复平铺
 | 焦点移动 | `⌥H` `⌥J` `⌥K` `⌥L` |
 | 交换窗口 | `⌥⇧H` `⌥⇧J` `⌥⇧K` `⌥⇧L` |
 | Monocle（最大化/还原） | `⌥⏎` |
+| 切换 macOS 原生全屏 | `⌥⇧⏎` |
 | 平铺 ⇄ 浮动 | `⌥F` |
 | 调整窗口占比 | `⌥=` `⌥-` `⌥0` |
 | 切换 Space | `⌥[` `⌥]`，`⌥1`..`⌥9` |
@@ -66,6 +67,7 @@ containerPadding = 6
 
 keys = [
   { chord = "alt+enter", action = "maximize" },
+  { chord = "alt+shift+enter", action = "toggleFullscreen" },
   { chord = "alt+h", action = "focusLeft" },
 ]
 ```

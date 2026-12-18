@@ -6,7 +6,14 @@ const LONG_MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) fn rpc_response_timeout(method: Option<RPCMethod>) -> Duration {
     match method {
-        Some(RPCMethod::Maximize) => MAIN_THREAD_RPC_TIMEOUT,
+        // Fullscreen stays on the normal main-thread budget; the explicit
+        // arm documents the contract even though `_` also uses this timeout.
+        Some(
+            RPCMethod::Maximize
+            | RPCMethod::EnterFullscreen
+            | RPCMethod::ExitFullscreen
+            | RPCMethod::ToggleFullscreen,
+        ) => MAIN_THREAD_RPC_TIMEOUT,
         Some(
             RPCMethod::Reconcile
             | RPCMethod::Rescue
@@ -70,6 +77,9 @@ pub(crate) fn rpc_admission(
                 | RPCMethod::Rescue
                 | RPCMethod::Dump
                 | RPCMethod::RulesExplain
+                | RPCMethod::EnterFullscreen
+                | RPCMethod::ExitFullscreen
+                | RPCMethod::ToggleFullscreen
         )
     {
         return RpcAdmission::Handle;

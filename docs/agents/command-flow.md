@@ -7,7 +7,7 @@ Use this as a navigation index before changing keybindings, RPC commands, swap/m
 `spool-cli` parses every invocation with one clap v4 derive tree in `crates/spool-cli/src/cli.rs`; `pub fn run(args: &[String]) -> i32` is still the only public facade (`crates/spool/src/main.rs` truncates the code with `as u8`). The tree has three layers:
 
 - native commands work without a daemon by default: `run`, `status [--windows] [--json]`, `rescue [--standalone]`, `config <path|check|effective|reset|show>`, `rules list`, `help`/`--help`/`-h`, `version`/`--version`/`-v`;
-- `spool action <command>` is every daemon interaction: `focus`, `swap`, `tree`, `space`, `display`, `floating`, `move`, `resize`, `layout`, `reconcile`, `toggleFloating`, `rules explain|undo`, `rpc`;
+- `spool action <command>` is every daemon interaction: `focus`, `swap`, `tree`, `space`, `display`, `floating`, `move`, `resize`, `layout`, `reconcile`, `toggleFloating`, `fullscreen enter|exit|toggle`, `rules explain|undo`, `rpc`;
 - `spool daemon <quit|toggle>` is daemon lifecycle and control.
 
 Old top-level spellings (`spool focus`, `spool quit`, `spool rpc`, ...) are unknown commands and exit `1`; there are no aliases.
@@ -147,6 +147,25 @@ spool action display move <direction|display-id> [--follow]
 `moveContainerToDisplay` is tiling-only for both directional and exact-DisplayID selectors. A Floating Focus returns `requiresTilingContainer`; it must not reuse `unsupported`, `noFocusedContainer`, or a silent no-op, and must leave Space membership, frame, Focus Owner, Window Chain, Slot Profile, Floating Layer, and follow state unchanged. Tiling display moves retain membership readback, follow, activation, and restore behavior. Floating cross-Space moves through `alt+shift+[` / `alt+shift+]` remain a separate `moveContainerToSpace` path.
 
 The destination is the target display's *currently shown* Space (§4.1), and that Space's layout uses the target display's `visibleFrame` (§4.3). A display showing a native fullscreen Space (`SpaceType::FullscreenApp`) refuses the move with `targetSpaceFullscreen` and writes nothing (§6.3, Q11); ticket 07 reuses that outcome name for the fullscreen-and-multi-display case. A tiled container lands immediately after the target Space's Current Focused Container, or at the chain tail when that Space has no focus (§4.2). An unconfirmed membership readback returns `failed` with the engine tree unchanged; a confirmed move whose `--follow` activation fails returns `movedFollowFailed` and leaves the window in the target Space (§4.4, Q7).
+
+### Native fullscreen command path
+
+```text
+alt+shift+enter (default toggleFullscreen binding)
+  -> hotkey_router request_for_binding -> RPCMethod::ToggleFullscreen
+
+spool action fullscreen enter|exit|toggle
+  -> RPCMethod::EnterFullscreen | ExitFullscreen | ToggleFullscreen
+  -> rpc_admission: MAIN_THREAD_RPC_TIMEOUT (3s), admitted while Stage Manager
+     pauses tiling and while floating geometry settles
+  -> EngineHost::execute(EngineCommand::EnterFullscreen | ExitFullscreen | ToggleFullscreen)
+  -> live focused window (any window, not just the tiling tree)
+  -> EngineCommandResult::Fullscreen { outcome }
+  -> {"outcome": "entered" | "exited" | "alreadyFullscreen" |
+      "notFullscreen" | "noFocusedWindow" | "unsupported"}
+```
+
+Native fullscreen is a system window action, not a Space-level Monocle command: the three RPC methods are intentionally absent from `rpc_blocked_while_paused`, and `hotkey_should_consume` keeps the fullscreen chords whenever `live_focused_window_id()` returns a live window, including a fullscreen Space, floating or unmanaged window, tiling off, and Stage Manager pause. A missing live focus returns `noFocusedWindow` and lets the chord pass through.
 
 ### Native fullscreen Space
 

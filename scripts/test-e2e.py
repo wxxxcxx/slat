@@ -1516,6 +1516,22 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
         enabled = rpc(socket_path, "toggle", "engine-toggle-on")
         assert enabled["success"] is True and enabled["data"] == {"tiling": True}
 
+        for fullscreen_method in (
+            "enterFullscreen",
+            "exitFullscreen",
+            "toggleFullscreen",
+        ):
+            fullscreen = rpc(
+                socket_path,
+                fullscreen_method,
+                f"engine-{fullscreen_method}",
+            )
+            assert fullscreen == {
+                "id": f"engine-{fullscreen_method}",
+                "success": True,
+                "data": {"outcome": "unsupported"},
+            }, fullscreen
+
         no_focus_swap = rpc(
             socket_path,
             "layout",
@@ -1531,8 +1547,8 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
             "engine-layout-insert",
             params={"operation": "insert", "windowId": "42", "slot": "0"},
         )
-        assert unknown_insert["success"] is True
-        assert unknown_insert["data"] == {"outcome": "noActiveSpace"}
+        assert unknown_insert["success"] is False
+        assert unknown_insert["error"] == "window #42 is not a known logical window"
 
         invalid = rpc(
             socket_path,
@@ -1714,7 +1730,7 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
             [str(binary), "action", "layout", "insert", "999", "0"], env
         )
         assert unknown_code == 1 and not unknown_error
-        assert "unknownWindow" in unknown_output
+        assert "not a known logical window" in unknown_output
         invalid_code, invalid_output, invalid_error = capture(
             [str(binary), "action", "layout", "insert", "3", "99"], env
         )
@@ -1883,7 +1899,7 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
             params={"direction": "floating"},
         )
         assert focused["success"] is True
-        assert focused["data"] == {"focusedWindow": "102"}
+        assert focused["data"] == {"focusedWindow": "4"}
 
         for method, identity, expected in (
             ("moveWindow", "floating-move-applied", "applied"),

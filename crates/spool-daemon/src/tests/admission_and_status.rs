@@ -199,6 +199,9 @@ fn stage_manager_paused_rpc_admission_rejects_layout_but_allows_status_toggle_an
         RPCMethod::Dump,
         RPCMethod::RulesExplain,
         RPCMethod::Quit,
+        RPCMethod::EnterFullscreen,
+        RPCMethod::ExitFullscreen,
+        RPCMethod::ToggleFullscreen,
     ] {
         assert_eq!(
             rpc_admission(Some(method), false, reason),
@@ -273,6 +276,22 @@ fn floating_geometry_busy_outcomes_match_the_swift_dispatcher() {
         rpc_admission(Some(RPCMethod::Toggle), false, None),
         RpcAdmission::Handle
     );
+    for method in [
+        RPCMethod::EnterFullscreen,
+        RPCMethod::ExitFullscreen,
+        RPCMethod::ToggleFullscreen,
+    ] {
+        assert_eq!(
+            rpc_admission(Some(method), true, None),
+            RpcAdmission::Handle,
+            "{method:?} stays available while floating geometry settles"
+        );
+        assert_eq!(
+            rpc_response_timeout(Some(method)),
+            Duration::from_secs(3),
+            "{method:?}"
+        );
+    }
 }
 
 /// A Space switch pumps the main run loop so its own chord can clear the
@@ -292,12 +311,23 @@ fn hotkey_decisions_consume_every_action_even_when_the_engine_is_engaged() {
     );
     assert!(
         hotkey_consume_decision(HotkeyAction::SwitchSpace, None),
-        "every non-Maximize action consumes regardless of the engine"
+        "every unconditional action consumes regardless of the engine"
     );
-    // A reachable engine still narrows Maximize to its eligibility.
-    assert!(hotkey_consume_decision(HotkeyAction::Maximize, Some(true)));
-    assert!(!hotkey_consume_decision(
+    // A reachable engine still narrows conditional actions to their eligibility.
+    for action in [
         HotkeyAction::Maximize,
-        Some(false)
-    ));
+        HotkeyAction::EnterFullscreen,
+        HotkeyAction::ExitFullscreen,
+        HotkeyAction::ToggleFullscreen,
+    ] {
+        assert!(
+            hotkey_consume_decision(action, None),
+            "an engaged engine must still consume {action:?}"
+        );
+        assert!(hotkey_consume_decision(action, Some(true)), "{action:?}");
+        assert!(
+            !hotkey_consume_decision(action, Some(false)),
+            "{action:?} passes through only on an explicit ineligible focus"
+        );
+    }
 }

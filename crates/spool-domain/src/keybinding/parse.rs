@@ -269,6 +269,23 @@ impl HotkeyCommand {
                 )?;
                 Self::Maximize
             }
+            HotkeyAction::EnterFullscreen
+            | HotkeyAction::ExitFullscreen
+            | HotkeyAction::ToggleFullscreen => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                match action {
+                    HotkeyAction::EnterFullscreen => Self::EnterFullscreen,
+                    HotkeyAction::ExitFullscreen => Self::ExitFullscreen,
+                    _ => Self::ToggleFullscreen,
+                }
+            }
             HotkeyAction::LayoutRatioCycle => {
                 reject_extra(
                     action,

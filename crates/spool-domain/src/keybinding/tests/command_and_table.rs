@@ -29,6 +29,24 @@ fn ratio_shortcuts_parse_without_target_fields_and_accept_symbol_aliases() {
 }
 
 #[test]
+fn fullscreen_actions_parse_and_reject_target_fields() {
+    for (name, action) in [
+        ("enterFullscreen", HotkeyAction::EnterFullscreen),
+        ("exitFullscreen", HotkeyAction::ExitFullscreen),
+        ("toggleFullscreen", HotkeyAction::ToggleFullscreen),
+    ] {
+        assert_eq!(HotkeyAction::parse(name), Some(action));
+        let command = HotkeyCommand::from_parts(action, None, None, None, None, None).unwrap();
+        assert_eq!(command.action(), action);
+        assert_eq!(command.summary(), name);
+        assert!(
+            HotkeyCommand::from_parts(action, Some("left"), None, None, None, None).is_err(),
+            "{name} rejects target fields"
+        );
+    }
+}
+
+#[test]
 fn every_action_round_trips() {
     for action in HotkeyAction::ALL {
         assert_eq!(HotkeyAction::parse(action.as_str()), Some(action));

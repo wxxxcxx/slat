@@ -105,6 +105,7 @@ keys = [
   { chord = "alt+f", action = "toggleWindowLayer" },
   { chord = "alt+g", action = "focusOtherLayer" },
   { chord = "alt+enter", action = "maximize" },
+  { chord = "alt+shift+enter", action = "toggleFullscreen" },
 
   # Adjust the focused window's share of its innermost split boundary.
   { chord = "alt+0", action = "layoutRatioCycle" },

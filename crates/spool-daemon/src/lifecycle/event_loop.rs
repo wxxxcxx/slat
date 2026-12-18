@@ -34,11 +34,18 @@ pub(crate) fn install_hotkeys(
             // clear the hotkey tap, so this callback can run while the RPC
             // handler already holds the engine. `try_borrow` avoids the
             // panic; `hotkey_consume_decision` then never drops the press.
-            let maximize_eligible = shared_engine.try_borrow().ok().and_then(|engine| {
-                (action_id == spool_domain::HotkeyAction::Maximize)
-                    .then(|| engine.hotkey_should_consume(action_id))
-            });
-            let consume = hotkey_consume_decision(action_id, maximize_eligible);
+            let conditional = matches!(
+                action_id,
+                spool_domain::HotkeyAction::Maximize
+                    | spool_domain::HotkeyAction::EnterFullscreen
+                    | spool_domain::HotkeyAction::ExitFullscreen
+                    | spool_domain::HotkeyAction::ToggleFullscreen
+            );
+            let eligibility = shared_engine
+                .try_borrow()
+                .ok()
+                .and_then(|engine| conditional.then(|| engine.hotkey_should_consume(action_id)));
+            let consume = hotkey_consume_decision(action_id, eligibility);
             if consume {
                 if action_id == spool_domain::HotkeyAction::SwitchSpace {
                     // A switch press redirects the in-flight switch

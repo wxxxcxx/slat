@@ -135,6 +135,19 @@ pub(crate) fn dispatch_value(
             };
             note_layout_deferral(response, deferred)
         }
+        RPCMethod::EnterFullscreen => dispatch_fullscreen(
+            request,
+            engine,
+            spool_domain::EngineCommand::EnterFullscreen,
+        ),
+        RPCMethod::ExitFullscreen => {
+            dispatch_fullscreen(request, engine, spool_domain::EngineCommand::ExitFullscreen)
+        }
+        RPCMethod::ToggleFullscreen => dispatch_fullscreen(
+            request,
+            engine,
+            spool_domain::EngineCommand::ToggleFullscreen,
+        ),
         RPCMethod::Layout => dispatch_layout(request, engine),
         RPCMethod::Focus => dispatch_focus(request, engine),
         RPCMethod::Swap => dispatch_swap(request, engine),
@@ -285,6 +298,26 @@ pub(crate) fn dispatch_value(
             )
         }
     }
+}
+
+pub(crate) fn fullscreen_response(
+    id: String,
+    result: spool_domain::EngineCommandResult,
+) -> RPCResponse {
+    match result {
+        spool_domain::EngineCommandResult::Fullscreen { outcome } => {
+            RPCResponse::success(id, json!({"outcome": outcome.as_str()}))
+        }
+        _ => RPCResponse::failure(id, "Fullscreen command returned an unexpected result"),
+    }
+}
+
+fn dispatch_fullscreen(
+    request: &RPCRequest,
+    engine: &mut ProductionEngine,
+    command: spool_domain::EngineCommand,
+) -> RPCResponse {
+    fullscreen_response(request.id.clone(), engine.execute(command))
 }
 
 fn dispatch_layout(request: &RPCRequest, engine: &mut ProductionEngine) -> RPCResponse {

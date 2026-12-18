@@ -41,7 +41,7 @@ const TOP_LONG_ABOUT: &str = concat!(
 const ACTION_LONG_ABOUT: &str = concat!(
     "Window, layout and rule actions against the running daemon.\n",
     "Focus, swap, tree, space, display, floating, move, resize, layout,\n",
-    "reconcile, toggleFloating, rules explain|undo, rpc.",
+    "reconcile, toggleFloating, fullscreen enter|exit|toggle, rules explain|undo, rpc.",
 );
 
 const DAEMON_LONG_ABOUT: &str =
@@ -182,6 +182,11 @@ pub(crate) enum ActionCommand {
     /// Toggle the focused window between the Window Chain and Floating Layer
     #[command(name = "toggleFloating")]
     ToggleFloating,
+    /// Enter, exit, or toggle macOS native fullscreen for the focused window
+    Fullscreen {
+        #[command(subcommand)]
+        command: FullscreenCommand,
+    },
     /// Show one window's matched rule or undo a rule move (daemon needed)
     Rules {
         #[command(subcommand)]
@@ -348,6 +353,16 @@ pub(crate) struct ProfileSetArgs {
 
     /// The ratio, a finite number with 0 < ratio < 1
     pub(crate) ratio: String,
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum FullscreenCommand {
+    /// Put the focused window into macOS native fullscreen
+    Enter,
+    /// Take the focused window out of macOS native fullscreen
+    Exit,
+    /// Toggle macOS native fullscreen based on the focused window's live state
+    Toggle,
 }
 
 #[derive(Subcommand, Debug)]

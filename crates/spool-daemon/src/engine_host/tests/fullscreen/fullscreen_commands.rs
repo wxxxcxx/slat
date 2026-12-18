@@ -270,3 +270,61 @@ fn a_stale_live_fact_resolves_fullscreen_state_from_control_state() {
     );
     assert_eq!(world.borrow().fullscreen_exits, vec![WindowId(1)]);
 }
+
+#[test]
+fn fullscreen_hotkeys_are_consumed_for_any_live_focus() {
+    use spool_domain::HotkeyAction;
+    let actions = [
+        HotkeyAction::EnterFullscreen,
+        HotkeyAction::ExitFullscreen,
+        HotkeyAction::ToggleFullscreen,
+    ];
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    system_focused(&world, Some(WindowId(1)));
+    for action in actions {
+        assert!(host.hotkey_should_consume(action), "{action:?}");
+    }
+
+    world.borrow_mut().windows.push(live_window(WindowId(99)));
+    system_focused(&world, Some(WindowId(99)));
+    for action in actions {
+        assert!(
+            host.hotkey_should_consume(action),
+            "unmanaged window still consumes {action:?}"
+        );
+    }
+
+    let (mut host, world, _) = focused_host();
+    assert_eq!(
+        host.execute(EngineCommand::Toggle),
+        EngineCommandResult::Toggled {
+            tiling_enabled: false
+        }
+    );
+    system_focused(&world, Some(WindowId(1)));
+    for action in actions {
+        assert!(
+            host.hotkey_should_consume(action),
+            "tiling off still consumes {action:?}"
+        );
+    }
+
+    let (mut host, world, _) = focused_host();
+    host.on_stage_manager_observation(spool_domain::StageManagerObservation::Enabled(true));
+    system_focused(&world, Some(WindowId(1)));
+    for action in actions {
+        assert!(
+            host.hotkey_should_consume(action),
+            "Stage Manager pause still consumes {action:?}"
+        );
+    }
+
+    system_focused(&world, None);
+    for action in actions {
+        assert!(
+            !host.hotkey_should_consume(action),
+            "no live focus passes {action:?} through"
+        );
+    }
+}

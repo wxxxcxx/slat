@@ -98,9 +98,21 @@ where
             .then_some(window_id)
     }
 
-    /// Whether a matched global hotkey should be consumed. Only Maximize has a
-    /// conditional contract; every other matched chord remains consumed.
+    /// Whether a matched global hotkey should be consumed. Maximize and the
+    /// three native fullscreen actions have conditional contracts; every other
+    /// matched chord remains consumed.
     pub(crate) fn hotkey_should_consume(&self, action: spool_domain::HotkeyAction) -> bool {
+        if matches!(
+            action,
+            spool_domain::HotkeyAction::EnterFullscreen
+                | spool_domain::HotkeyAction::ExitFullscreen
+                | spool_domain::HotkeyAction::ToggleFullscreen
+        ) {
+            // Native fullscreen belongs to the system, not the tiling tree:
+            // keep the chord whenever a live focused window exists so a
+            // fullscreen Space can always be left with the same hotkey.
+            return self.live_focused_window_id().ok().flatten().is_some();
+        }
         if action != spool_domain::HotkeyAction::Maximize {
             return true;
         }

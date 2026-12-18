@@ -77,21 +77,25 @@ pub(crate) fn maybe_recover_hotkey_tap(
 }
 
 /// Decide whether a matched hotkey is consumed, given what the engine could
-/// report about `Maximize` eligibility.
+/// report about the conditional actions (`Maximize` and the native fullscreen
+/// actions) eligibility.
 ///
-/// Every action except `Maximize` is consumed unconditionally. `Maximize` is
-/// consumed unless the engine positively said the focused window is not
-/// managed; `None` (the engine was already mutably borrowed by another
-/// main-thread callback) also consumes, because leaking the press to the app
-/// underneath is worse than reusing the previous eligibility answer. A Space
-/// switch now pumps the main run loop, so that engaged-engine case is reachable
-/// and must not panic or drop the hotkey.
+/// Every other action is consumed unconditionally. A conditional action is
+/// consumed unless the engine positively said the live focus is ineligible;
+/// `None` (the engine was already mutably borrowed by another main-thread
+/// callback) also consumes, because leaking the press to the app underneath is
+/// worse than reusing the previous eligibility answer. A Space switch now
+/// pumps the main run loop, so that engaged-engine case is reachable and must
+/// not panic or drop the hotkey.
 pub(crate) fn hotkey_consume_decision(
     action: spool_domain::HotkeyAction,
-    maximize_eligible: Option<bool>,
+    eligibility: Option<bool>,
 ) -> bool {
-    if action != spool_domain::HotkeyAction::Maximize {
-        return true;
+    match action {
+        spool_domain::HotkeyAction::Maximize
+        | spool_domain::HotkeyAction::EnterFullscreen
+        | spool_domain::HotkeyAction::ExitFullscreen
+        | spool_domain::HotkeyAction::ToggleFullscreen => eligibility.unwrap_or(true),
+        _ => true,
     }
-    maximize_eligible.unwrap_or(true)
 }

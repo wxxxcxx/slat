@@ -60,6 +60,9 @@ pub(crate) fn request_for_binding(binding: KeyBinding, id: impl Into<String>) ->
             (RPCMethod::MoveContainerToDisplay, Some(params))
         }
         HotkeyCommand::Maximize => (RPCMethod::Maximize, None),
+        HotkeyCommand::EnterFullscreen => (RPCMethod::EnterFullscreen, None),
+        HotkeyCommand::ExitFullscreen => (RPCMethod::ExitFullscreen, None),
+        HotkeyCommand::ToggleFullscreen => (RPCMethod::ToggleFullscreen, None),
         HotkeyCommand::LayoutRatio(action) => (
             RPCMethod::Layout,
             Some(HashMap::from([(

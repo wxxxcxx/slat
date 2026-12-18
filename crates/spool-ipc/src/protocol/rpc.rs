@@ -104,13 +104,16 @@ pub enum RPCMethod {
     FocusDisplay,
     MoveContainerToDisplay,
     Maximize,
+    EnterFullscreen,
+    ExitFullscreen,
+    ToggleFullscreen,
     Dump,
     RulesExplain,
     RulesUndo,
 }
 
 impl RPCMethod {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 24] = [
         Self::Status,
         Self::Reconcile,
         Self::Focus,
@@ -129,6 +132,9 @@ impl RPCMethod {
         Self::FocusDisplay,
         Self::MoveContainerToDisplay,
         Self::Maximize,
+        Self::EnterFullscreen,
+        Self::ExitFullscreen,
+        Self::ToggleFullscreen,
         Self::Dump,
         Self::RulesExplain,
         Self::RulesUndo,
@@ -154,6 +160,9 @@ impl RPCMethod {
             Self::FocusDisplay => "focusDisplay",
             Self::MoveContainerToDisplay => "moveContainerToDisplay",
             Self::Maximize => "maximize",
+            Self::EnterFullscreen => "enterFullscreen",
+            Self::ExitFullscreen => "exitFullscreen",
+            Self::ToggleFullscreen => "toggleFullscreen",
             Self::Dump => "dump",
             Self::RulesExplain => "rulesExplain",
             Self::RulesUndo => "rulesUndo",

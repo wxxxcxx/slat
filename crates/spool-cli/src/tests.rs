@@ -1,5 +1,6 @@
 use super::commands::{
-    RescueCommand, RescueOutput, execute_rescue, parse_profile_ratio, quit_exit_code, quit_message,
+    RescueCommand, RescueOutput, execute_rescue, fullscreen_at, parse_profile_ratio,
+    quit_exit_code, quit_message,
 };
 use super::rpc_helpers::daemon_unreachable;
 use super::run;
@@ -66,6 +67,10 @@ fn help_at_every_depth_exits_zero() {
         vec!["action", "layout", "profile", "set", "0", "0.5", "--help"],
         vec!["action", "reconcile", "--help"],
         vec!["action", "toggleFloating", "--help"],
+        vec!["action", "fullscreen", "--help"],
+        vec!["action", "fullscreen", "enter", "--help"],
+        vec!["action", "fullscreen", "exit", "--help"],
+        vec!["action", "fullscreen", "toggle", "--help"],
         vec!["action", "rules", "explain", "7", "--help"],
         vec!["action", "rules", "undo", "7", "--help"],
         vec!["action", "rpc", "status", "--help"],
@@ -92,6 +97,8 @@ fn usage_errors_exit_one() {
         vec!["action", "display"],
         vec!["action", "layout"],
         vec!["action", "floating"],
+        vec!["action", "fullscreen"],
+        vec!["action", "fullscreen", "bogus"],
         vec!["action", "rules"],
         vec!["action", "layout", "profile"],
         vec!["config", "show", "--format", "lua"],
@@ -453,5 +460,38 @@ fn profile_ratio_validation_is_strict_and_finite() {
     assert_eq!(parse_profile_ratio("0.999999"), Some(0.999999));
     for invalid in ["0", "1", "-0.1", "1.1", "NaN", "inf", "not-a-number"] {
         assert_eq!(parse_profile_ratio(invalid), None, "{invalid}");
+    }
+}
+
+#[test]
+fn fullscreen_cli_sends_each_method_and_accepts_the_outcome() {
+    use super::cli::FullscreenCommand;
+    use spool_ipc::{AfterResponse, RpcServer};
+    for (command, expected_method) in [
+        (FullscreenCommand::Enter, "enterFullscreen"),
+        (FullscreenCommand::Exit, "exitFullscreen"),
+        (FullscreenCommand::Toggle, "toggleFullscreen"),
+    ] {
+        let socket = std::env::temp_dir().join(format!(
+            "spool-cli-fullscreen-{}-{expected_method}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&socket);
+        let server = RpcServer::bind(&socket).unwrap();
+        let handle = std::thread::spawn(move || {
+            server
+                .serve_next(|request| {
+                    assert_eq!(request.method, expected_method);
+                    (
+                        RPCResponse::success(request.id, serde_json::json!({"outcome": "entered"})),
+                        AfterResponse::Continue,
+                    )
+                })
+                .unwrap();
+        });
+        let code = fullscreen_at(command, &socket);
+        handle.join().unwrap();
+        let _ = std::fs::remove_file(&socket);
+        assert_eq!(code, 0, "{expected_method}");
     }
 }

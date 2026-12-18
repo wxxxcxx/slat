@@ -1,5 +1,6 @@
 use super::daemon::{quit, reconcile, rpc, toggle};
 use super::floating::{floating, move_floating, resize_floating, toggle_floating};
+use super::fullscreen::fullscreen;
 use super::help::print_help;
 use super::layout::layout;
 use super::navigation::{display, focus, space, swap};
@@ -54,6 +55,7 @@ pub(crate) fn dispatch(command: Option<TopCommand>) -> i32 {
             ActionCommand::Layout { command } => layout(command),
             ActionCommand::Reconcile => reconcile(),
             ActionCommand::ToggleFloating => toggle_floating(),
+            ActionCommand::Fullscreen { command } => fullscreen(command),
             ActionCommand::Rules { command } => match command {
                 ActionRulesCommand::Explain(args) => rules::explain(&args.window_id),
                 ActionRulesCommand::Undo(args) => rules::undo(&args.window_id),

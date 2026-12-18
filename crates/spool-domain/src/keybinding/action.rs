@@ -23,13 +23,16 @@ pub enum HotkeyAction {
     FocusDisplay,
     MoveContainerToDisplay,
     Maximize,
+    EnterFullscreen,
+    ExitFullscreen,
+    ToggleFullscreen,
     LayoutRatioCycle,
     LayoutRatioGrow,
     LayoutRatioShrink,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 29] = [
         Self::Reconcile,
         Self::FocusLeft,
         Self::FocusRight,
@@ -53,6 +56,9 @@ impl HotkeyAction {
         Self::FocusDisplay,
         Self::MoveContainerToDisplay,
         Self::Maximize,
+        Self::EnterFullscreen,
+        Self::ExitFullscreen,
+        Self::ToggleFullscreen,
         Self::LayoutRatioCycle,
         Self::LayoutRatioGrow,
         Self::LayoutRatioShrink,
@@ -83,6 +89,9 @@ impl HotkeyAction {
             "focusDisplay" => Some(Self::FocusDisplay),
             "moveContainerToDisplay" => Some(Self::MoveContainerToDisplay),
             "maximize" => Some(Self::Maximize),
+            "enterFullscreen" => Some(Self::EnterFullscreen),
+            "exitFullscreen" => Some(Self::ExitFullscreen),
+            "toggleFullscreen" => Some(Self::ToggleFullscreen),
             "layoutRatioCycle" => Some(Self::LayoutRatioCycle),
             "layoutRatioGrow" => Some(Self::LayoutRatioGrow),
             "layoutRatioShrink" => Some(Self::LayoutRatioShrink),
@@ -115,6 +124,9 @@ impl HotkeyAction {
             Self::FocusDisplay => "focusDisplay",
             Self::MoveContainerToDisplay => "moveContainerToDisplay",
             Self::Maximize => "maximize",
+            Self::EnterFullscreen => "enterFullscreen",
+            Self::ExitFullscreen => "exitFullscreen",
+            Self::ToggleFullscreen => "toggleFullscreen",
             Self::LayoutRatioCycle => "layoutRatioCycle",
             Self::LayoutRatioGrow => "layoutRatioGrow",
             Self::LayoutRatioShrink => "layoutRatioShrink",

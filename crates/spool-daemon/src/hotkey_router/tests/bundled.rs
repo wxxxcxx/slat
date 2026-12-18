@@ -40,6 +40,11 @@ fn bundled_default_file_loads_expected_bindings_and_routes_each_one() {
         ),
         ("alt+enter", spool_ipc::RPCMethod::Maximize, None),
         (
+            "alt+shift+enter",
+            spool_ipc::RPCMethod::ToggleFullscreen,
+            None,
+        ),
+        (
             "alt+0",
             spool_ipc::RPCMethod::Layout,
             params(&[("operation", "ratioCycle")]),
@@ -236,7 +241,7 @@ fn bundled_default_file_loads_expected_bindings_and_routes_each_one() {
         ),
         ("ctrl+alt+shift+cmd+q", spool_ipc::RPCMethod::Quit, None),
     ];
-    assert_eq!(bindings.len(), 50);
+    assert_eq!(bindings.len(), 51);
     assert_eq!(bindings.len(), expected.len());
     for (binding, (chord, method, expected_params)) in bindings.into_iter().zip(expected) {
         assert_eq!(binding.chord, KeyChord::parse(chord).unwrap());

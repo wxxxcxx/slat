@@ -57,7 +57,7 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
     assert_eq!(config.standin_fade_out_duration_ms, 500);
     assert_eq!(config.space_switch_animation.as_str(), "system");
     assert_eq!(config.space_stretch_duration_ms, 250);
-    assert_eq!(config.key_bindings.len(), 50);
+    assert_eq!(config.key_bindings.len(), 51);
     assert!(config.layout_transition_animation);
     assert_eq!(config.layout_transition_duration_ms, 700);
     let chords = config
@@ -72,7 +72,7 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
             .map(|binding| binding.chord)
             .collect::<std::collections::HashSet<_>>()
             .len(),
-        50
+        51
     );
     for required in [
         "alt+home",

@@ -654,6 +654,19 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Granularity：Stage Manager on, paused command/write suppression, visual hiding, off, and the single recovery reconcile are ordered phases of one system-mode transition on the same daemon chain/profile fixture; splitting them would not prove the preserved state or the exactly-once resume behavior.
 - Cleanup：恢复 Stage Manager 与 System Settings 原状态，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
 
+### RM-FULLSCREEN-001 — Native fullscreen commands and Alt+Shift+Enter
+
+- Class：human-required
+- Profile：macos-27、accessibility、multi-space、physical-input、visual-observation
+- Capability：Native fullscreen commands and Alt+Shift+Enter
+- Granularity：Enter, exit, toggle, the default chord, and the fullscreen-Space escape path are ordered phases of one system-window capability on the same fixture; splitting them would not prove the same chord enters and leaves a fullscreen Space.
+- Spec basis：`.scratch/native-fullscreen/spec.md` §3.1–§3.4。
+
+- Method：Agent `prepare` 一个临时 daemon，配置默认快捷键，准备普通平铺窗、替身/停车窗、浮窗与一个已全屏窗；人类依次对平铺窗执行 `spool action fullscreen enter`、`exit`、`toggle`，再按 `Alt+Shift+Enter` 验证默认切换，分别对替身窗、浮窗与已全屏窗触发进入与退出，在平铺关闭与 Stage Manager 暂停态下按 `Alt+Shift+Enter` 进入并退出全屏 Space，最后对无焦点状态触发一次并观察按键透传；保存截图或短录像，Agent 再 `verify`。
+- Pass：`enterFullscreen` 让当前系统焦点窗进入独立 FullscreenApp Space，`exitFullscreen` 退出，`toggleFullscreen` 按实时全屏状态切换；替身/停车窗先 reveal 再进入；已全屏进入返回 `alreadyFullscreen`，未全屏退出返回 `notFullscreen`，无焦点返回 `noFocusedWindow` 且无副作用，不支持全屏返回 `unsupported`；平铺关闭与 Stage Manager 暂停态下命令与 `Alt+Shift+Enter` 均放行并在全屏 Space 内可退出；Monocle 标志不被清除且原生全屏 Space 不进入平铺树、不画焦点环。该项登记为 `待人工验收`，缺少 `multi-space`、`physical-input` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Evidence boundary：六个 outcome、写回退与 reveal-first 由确定性测试覆盖；真实 AX 全屏过渡、全屏 Space 上的按键消费与替身视觉只能由真机/人眼确认，保持 `待人工验收` 且不勾选。
+- Cleanup：退出全屏并恢复所有 fixture 窗口、Space 与 daemon 状态，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
+
 ### RM-DISPLAY-002 — Physical display plug, unplug, and cross-display focus
 
 - Class：human-required

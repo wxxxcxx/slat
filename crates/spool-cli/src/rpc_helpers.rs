@@ -87,6 +87,25 @@ pub(crate) fn call_outcome(
     }
 }
 
+/// Send one outcome-returning method to an explicit socket and return its
+/// `data.outcome` string, or the shared failure exit code.
+pub(crate) fn call_outcome_string_at(method: RPCMethod, socket: &Path) -> Result<String, i32> {
+    let Ok(response) = call_daemon_at(socket, request(method), Duration::from_secs(3)) else {
+        return Err(1);
+    };
+    if !response.success {
+        failed_line(&response);
+        return Err(1);
+    }
+    Ok(response
+        .data
+        .as_ref()
+        .and_then(|data| data.get("outcome"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("unknown")
+        .to_string())
+}
+
 pub(crate) fn request(method: RPCMethod) -> RPCRequest {
     RPCRequest::with_method(format!("cli-{}", std::process::id()), method)
 }

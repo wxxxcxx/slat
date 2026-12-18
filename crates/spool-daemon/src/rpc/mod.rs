@@ -8,6 +8,8 @@ pub(crate) use admission::rpc_response_timeout;
 #[cfg(test)]
 pub(crate) use admission::{RpcAdmission, rpc_admission};
 pub(crate) use dispatch::dispatch_value;
+#[cfg(test)]
+pub(crate) use dispatch::fullscreen_response;
 pub(crate) use parse::{
     DIRECTIONAL_HOTKEY_OPERATION, RATIO_CYCLE_OPERATION, RATIO_GROW_OPERATION,
     RATIO_SHRINK_OPERATION,
