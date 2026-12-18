@@ -9,6 +9,10 @@ use crate::layout::{
 use crate::{LogicalWindowId, Rect, StandInContent, StandInPresenter, WindowLimits};
 use std::collections::BTreeMap;
 
+fn maximize_rect(screen: Rect, config: &crate::LayoutConfig) -> Rect {
+    maximize_target_rect(screen, config.space_padding, config.container_padding)
+}
+
 fn set_live_frame(fixture: &Fixture, id: LogicalWindowId, frame: Rect) {
     let mut state = fixture.state.borrow_mut();
     state.windows.get_mut(&id).unwrap().frame = Some(frame);
@@ -63,7 +67,7 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
         &mut fixture.standins,
     );
 
-    let expected = maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset());
+    let expected = maximize_rect(screen, &fixture.tree.config);
     // Item #167: the covered target's visible face is its cover, so the pass
     // hands the enlarge to a cover flight instead of writing the real window.
     // Writing it here would expose it past the still-small cover.
@@ -150,7 +154,7 @@ fn maximize_entry_unparks_a_target_an_earlier_layout_parked() {
         &mut fixture.standins,
     );
 
-    let expected = maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset());
+    let expected = maximize_rect(screen, &fixture.tree.config);
     assert_eq!(
         fixture.state.borrow().windows[&id].frame,
         Some(expected),
@@ -205,7 +209,7 @@ fn maximize_entry_restores_a_recorded_proxy_target_and_stops_rewriting_it() {
         &mut memory,
         &mut fixture.standins,
     );
-    let expected = maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset());
+    let expected = maximize_rect(screen, &fixture.tree.config);
     assert_eq!(fixture.state.borrow().windows[&id].frame, Some(expected));
     // No presented cover to read a visible face from: the placement writes the
     // target directly and the remembered dismissal drops whatever cover is up.
@@ -303,9 +307,9 @@ fn maximize_entry_hands_a_refused_restore_to_the_cover_flight_endpoint() {
     assert_eq!(report.standin_cover_flights.len(), 1);
     assert_eq!(
         memory.last_applied.get(&id),
-        Some(&LayoutEffect::PlaceRealWindow(maximize_target_rect(
+        Some(&LayoutEffect::PlaceRealWindow(maximize_rect(
             screen,
-            fixture.tree.config.space_padding.largest_inset()
+            &fixture.tree.config
         ))),
         "the record hands the placement to the endpoint write"
     );
@@ -362,7 +366,7 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
         &mut fixture.standins,
     );
 
-    let expected = maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset());
+    let expected = maximize_rect(screen, &fixture.tree.config);
     assert_eq!(
         report.standin_cover_flights.as_slice(),
         [crate::StandInCoverFlight {
@@ -505,7 +509,11 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         [crate::StandInCoverFlight {
             window_id: target,
             from: proxy_rect,
-            to: maximize_target_rect(screen, fixture.tree.config.space_padding.largest_inset()),
+            to: maximize_target_rect(
+                screen,
+                fixture.tree.config.space_padding,
+                fixture.tree.config.container_padding
+            ),
             lands_real_window: true,
         }],
         "the target's cover flies to the Maximize frame"
@@ -533,10 +541,7 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
         layout_transition_duration_ms: 300,
         ..crate::LayoutConfig::default()
     });
-    let maximized = crate::layout::maximize::maximize_target_rect(
-        screen,
-        fixture.tree.config.space_padding.largest_inset(),
-    );
+    let maximized = maximize_rect(screen, &fixture.tree.config);
     let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
     let offscreen_rect = crate::layout::calculate_offscreen_rect(
         maximized.size,
@@ -616,10 +621,7 @@ fn exit_capture_fixture(id: LogicalWindowId) -> (Fixture, Rect) {
         layout_transition_duration_ms: 300,
         ..crate::LayoutConfig::default()
     });
-    let maximized = crate::layout::maximize::maximize_target_rect(
-        screen,
-        fixture.tree.config.space_padding.largest_inset(),
-    );
+    let maximized = maximize_rect(screen, &fixture.tree.config);
     fixture
         .standins
         .present(id, maximized, StandInContent::Snapshot(None));
@@ -772,10 +774,7 @@ fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
         layout_transition_duration_ms: 300,
         ..crate::LayoutConfig::default()
     });
-    let maximized = crate::layout::maximize::maximize_target_rect(
-        screen,
-        fixture.tree.config.space_padding.largest_inset(),
-    );
+    let maximized = maximize_rect(screen, &fixture.tree.config);
     let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
     let mut memory = LayoutMemory::default();
     memory.record_applied(id, LayoutEffect::PlaceRealWindow(maximized));
@@ -843,10 +842,7 @@ fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_win
         layout_transition_duration_ms: 300,
         ..crate::LayoutConfig::default()
     });
-    let maximized = crate::layout::maximize::maximize_target_rect(
-        screen,
-        fixture.tree.config.space_padding.largest_inset(),
-    );
+    let maximized = maximize_rect(screen, &fixture.tree.config);
     let proxy_rect = Rect::new(100.0, 100.0, 640.0, 480.0);
     let offscreen_rect = crate::layout::calculate_offscreen_rect(
         proxy_rect.size,

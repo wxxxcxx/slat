@@ -117,7 +117,7 @@ Spine Tree 内部使用的派生比例权重。用户可编辑的源事实是 **
 旧模型里相邻窗口之间的完整距离，数值上等于 `2 × Container Padding`。新配置不再读取 `gap`；旧配置里的 `gap` 被忽略。**不得**再用 Gap 描述新几何或写进新配置；查旧文档时把它读作「2 × Container Padding」，换算为 `containerPadding = gap / 2`。
 
 **Maximize（放大）**：
-现有快捷键与配置动作名（`maximize`，`Alt+Enter`）触发的单窗口最大化：锁定当前 Space 的实时焦点窗口（受管平铺窗或标准浮窗），把它铺满 `visibleFrame` 内缩 Space Padding 的矩形（受限窗按 limits 居中），同 Space 其余受管窗口全部临时停车到屏外且不显示替身，非标准窗口保持可见。再次按键、关闭目标、激活同 Space 另一受管窗或新窗加入时退出并按原 `window_chain` 顺序恢复；最大化期间平铺导航与布局编辑为无操作。会话内有效、不持久化。见 ADR-0023。
+现有快捷键与配置动作名（`maximize`，`Alt+Enter`）触发的单窗口最大化：锁定当前 Space 的实时焦点窗口（受管平铺窗或标准浮窗），把它放大到与该 Space 仅有一个平铺窗口时完全一致的矩形（`visibleFrame` 按四边 `space_padding` 再按 `container_padding` 内缩；受限窗在该目标区域内按 limits 居中），同 Space 其余受管窗口全部临时停车到屏外且不显示替身，非标准窗口保持可见。再次按键、关闭目标、激活同 Space 另一受管窗或新窗加入时退出并按原 `window_chain` 顺序恢复；最大化期间平铺导航与布局编辑为无操作。会话内有效、不持久化。见 ADR-0023。
 _避免_：zoom（指浏览器/窗口缩放或旧称）、Native Fullscreen（原生全屏，不是本模式）、单窗布局（暗示第二套布局树）
 
 **Monocle（单窗显示模式，已退役）**：
@@ -293,8 +293,8 @@ _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一�
 不改变窗口层级的 AppKit 窗口。按稳定 key（`Window(WindowID)` 或单例 `SplitResize`）去重，
 所以布局趟次重建 Spine Tree 时不会重建窗口；Space 切换时显隐归 macOS，daemon 只在
 Known Space 集合收缩或停止时退休窗口。矩形一律取 **Container Rect**（`splitResize` 取
-被拖动 Split 的父容器矩形），唯一例外是 `maximized`——最大化窗口铺满 `visibleFrame`，
-band 会被它完全遮住，因此该状态画在窗口之上、矩形取窗口实际 frame。
+被拖动 Split 的父容器矩形），`maximized` 取最大化目标外扩边框宽度后的矩形并在
+BelowNormal Underlay 的 padding ring 内绘制（最大化窗口覆盖其内部，边框与柔和发光留在环里）。
 
 **Focus Ring（焦点发光环）**：
 每次跨窗口焦点变化在目标窗口**真实外缘**画一圈柔和发光并淡出的一次性图层，属于所属 Space 的

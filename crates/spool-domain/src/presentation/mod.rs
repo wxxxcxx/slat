@@ -15,8 +15,10 @@ mod tests;
 mod toast;
 
 pub use backdrop::{
-    BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BackdropColor, BackdropOverlayPaint,
-    BackdropPaint, BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
+    BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BACKDROP_MAXIMIZED_BORDER_ALPHA,
+    BACKDROP_MAXIMIZED_BORDER_WIDTH, BACKDROP_MAXIMIZED_GLOW_OPACITY,
+    BACKDROP_MAXIMIZED_GLOW_RADIUS, BackdropColor, BackdropOverlayPaint, BackdropPaint,
+    BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
 };
 pub use focus_ring::{
     FOCUS_RING_ALPHA, FOCUS_RING_MAX_CONCURRENT, FOCUS_RING_PEAK_OPACITY,

@@ -95,12 +95,19 @@ where
             drag_target_active,
             split_resize,
         };
+        // The maximized border hugs the single-window tiling rect: its layer
+        // is the target rect expanded by the border width, inside the padding
+        // ring between the window and `visible_frame`.
+        let maximized_border_rect = spool_domain::maximized_border_rect(
+            display.visible_frame,
+            tree.config.space_padding,
+            tree.config.container_padding,
+            spool_domain::BACKDROP_MAXIMIZED_BORDER_WIDTH,
+        );
         let surfaces = backdrop_surfaces(
             &tree,
             display.visible_frame,
-            // The maximized border lives in the ring: its layer is the window
-            // frame expanded by the ring, which is exactly `visible_frame`.
-            display.visible_frame,
+            maximized_border_rect,
             &self.backdrop_presentation,
             &candidates,
         );

@@ -3,6 +3,9 @@
 use super::super::*;
 use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
 use spool_domain::LogicalWindowId;
+
+use super::{border_rect, maximize_rect};
+
 #[test]
 fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise() {
     let (mut host, world, _) = host_with_state();
@@ -65,6 +68,7 @@ fn maximize_focus_on_another_window_exits_and_restores_the_layout() {
     let (mut host, world, _) = host_with_state();
     host.start();
     let display = host.target_display().unwrap().visible_frame;
+    let target = maximize_rect(host.spaces.config(), display);
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -78,7 +82,7 @@ fn maximize_focus_on_another_window_exits_and_restores_the_layout() {
         }
     );
     assert_eq!(host.spaces.maximize_target(), Some(LogicalWindowId(1)));
-    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&target));
 
     // Activating the other managed window of the Space ends Maximize and
     // restores the ordinary layout instead of handing the frame over.
@@ -163,6 +167,8 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
+    let target = maximize_rect(host.spaces.config(), display);
+    let border_rect = border_rect(host.spaces.config(), display);
     let chain_before = layout_truth_snapshot(&host);
     let writes_before = world.borrow().writes;
     let interactive_before = world.borrow().interactive_writes;
@@ -182,8 +188,8 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     );
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
-        Some(&display),
-        "the focused window owns the visible frame"
+        Some(&target),
+        "the focused window owns the single-window tiling rect"
     );
     assert!(
         world.borrow().interactive_writes > interactive_before,
@@ -206,8 +212,8 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
         BackdropSurfaceKey::Window(LogicalWindowId(1))
     );
     assert_eq!(
-        maximized_surface.rect, display,
-        "the maximized surface follows the applied visible frame"
+        maximized_surface.rect, border_rect,
+        "the maximized surface hugs the applied target inside the padding ring"
     );
     assert_eq!(
         surfaces.len(),
@@ -253,15 +259,7 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
 #[test]
 fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_layer_visible() {
     let (mut host, world, _) = host_with_state_and_config(
-        LayoutConfig {
-            space_padding: spool_domain::LayoutPadding {
-                top: 6.0,
-                bottom: 6.0,
-                left: 6.0,
-                right: 6.0,
-            },
-            ..LayoutConfig::default()
-        },
+        LayoutConfig::default(),
         Box::new(TestStandIns::default()),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
@@ -273,7 +271,9 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
-    let target = spool_domain::maximize_target_rect(display, 6.0);
+    let config = spool_domain::LayoutConfig::default();
+    let target = maximize_rect(&config, display);
+    let border_rect = border_rect(&config, display);
     let return_frame = world
         .borrow()
         .frames
@@ -304,8 +304,8 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
         .find(|surface| surface.state == BackdropState::Maximized)
         .expect("maximize presents its border surface");
     assert_eq!(
-        border.rect, display,
-        "the border layer is the window frame expanded by the ring"
+        border.rect, border_rect,
+        "the border layer hugs the window frame inside the ring"
     );
     assert!(
         border.rect.contains_rect(target),
@@ -499,6 +499,7 @@ fn maximize_floating_standard_target_and_focus_on_tiled_window_exits() {
     world.borrow_mut().focused_now = Some(WindowId(3));
     host.note_focus_event(Some(WindowId(3)));
     let display = host.target_display().unwrap().visible_frame;
+    let target = maximize_rect(host.spaces.config(), display);
     let space = host.spaces.current_space().expect("a current Space");
 
     assert_eq!(
@@ -519,7 +520,7 @@ fn maximize_floating_standard_target_and_focus_on_tiled_window_exits() {
             .map(|state| state.layer),
         Some(spool_domain::MaximizeLayer::Floating)
     );
-    assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&display));
+    assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&target));
     assert!(
         !spool_domain::frame_is_visible(world.borrow().frames[&WindowId(1)], &[display])
             && !spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
@@ -550,7 +551,7 @@ fn maximize_floating_standard_target_and_focus_on_tiled_window_exits() {
 fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     let (mut host, world, events) = {
         let world = TestWorld {
-            windows: vec![live_window(WindowId(1))],
+            windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
             window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
                 WindowId(1),
@@ -560,8 +561,14 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
                     ..WindowLimits::unconstrained()
                 },
             )]),
-            frames: HashMap::from([(WindowId(1), Rect::new(0.0, 25.0, 640.0, 480.0))]),
-            spaces: HashMap::from([(WindowId(1), vec![SpaceId(7)])]),
+            frames: HashMap::from([
+                (WindowId(1), Rect::new(0.0, 25.0, 640.0, 480.0)),
+                (WindowId(2), Rect::new(500.0, 400.0, 480.0, 350.0)),
+            ]),
+            spaces: HashMap::from([
+                (WindowId(1), vec![SpaceId(7)]),
+                (WindowId(2), vec![SpaceId(7)]),
+            ]),
             space: SpaceId(7),
             reads: 0,
             live_read_ids: Vec::new(),
@@ -679,6 +686,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
+    let target = maximize_rect(host.spaces.config(), display);
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -704,8 +712,8 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     let cover_animation = host
         .stand_in_frame_animation(LogicalWindowId(1))
         .expect("the cover owns the enlarge timeline");
-    assert_eq!(cover_animation.target_frame(), display);
-    assert_ne!(cover_animation.origin_frame(), display);
+    assert_eq!(cover_animation.target_frame(), target);
+    assert_ne!(cover_animation.origin_frame(), target);
 
     // The cover's timeline endpoint writes the real window and drops the cover.
     settle_frame_animations(&mut host);
@@ -722,7 +730,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
         write < dismiss,
         "the dismiss follows the accepted write: {later:?}"
     );
-    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&target));
 
     let exit_baseline = events.borrow().len();
     assert_eq!(
@@ -779,6 +787,7 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
+    let target = maximize_rect(host.spaces.config(), display);
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -790,8 +799,8 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
     // the loop's live-fact settlement.
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
-        Some(&display),
-        "the real window owns the visible frame"
+        Some(&target),
+        "the real window owns the single-window tiling rect"
     );
     assert!(
         !events.borrow().iter().any(|event| event == "dismiss:1"),
@@ -814,7 +823,7 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
     );
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
-        Some(&display),
+        Some(&target),
         "the real window stays maximized"
     );
 }

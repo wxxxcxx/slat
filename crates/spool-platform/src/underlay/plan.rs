@@ -78,7 +78,22 @@ impl UnderlayPlan {
 /// inert. Handles no longer extend the frame: both handle kinds live on the
 /// Floating Overlay (ADR-0045).
 pub(crate) fn panel_frame(plan: &UnderlayPlan) -> Option<Rect> {
-    union_of(plan.iter().map(|(_, layer)| layer.surface.rect))
+    union_of(plan.iter().map(|(_, layer)| layer_panel_rect(layer)))
+}
+
+/// The panel must include the glow halo around a band, not only the layer
+/// rect, or the panel window clips the shadow before it can render.
+fn layer_panel_rect(layer: &UnderlayLayer) -> Rect {
+    let Some((glow_radius, _)) = layer.style.glow() else {
+        return layer.surface.rect;
+    };
+    let rect = layer.surface.rect;
+    Rect::new(
+        rect.origin.x - glow_radius,
+        rect.origin.y - glow_radius,
+        rect.size.width + glow_radius * 2.0,
+        rect.size.height + glow_radius * 2.0,
+    )
 }
 
 fn union_of(rects: impl Iterator<Item = Rect>) -> Option<Rect> {

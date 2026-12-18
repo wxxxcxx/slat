@@ -321,6 +321,11 @@ fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readba
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
+    let target = spool_domain::maximize_target_rect(
+        display,
+        host.spaces.config().space_padding,
+        host.spaces.config().container_padding,
+    );
     let settled_writes_before = world.borrow().writes;
 
     world.borrow_mut().reject_writes_for = Some(WindowId(1));
@@ -352,7 +357,7 @@ fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readba
 
     assert_eq!(
         world.borrow().frames.get(&WindowId(1)),
-        Some(&display),
+        Some(&target),
         "the dirty reconcile retries the same idempotent maximize target"
     );
     assert!(

@@ -61,6 +61,20 @@ impl BackdropColor {
 /// signal and the tint only supports it.
 pub const BACKDROP_BACKGROUND_ALPHA: f64 = 0.12;
 
+/// Width of the prominent maximized-state Underlay border, in points. It sits
+/// in the padding ring between the maximized window and `visibleFrame`.
+pub const BACKDROP_MAXIMIZED_BORDER_WIDTH: f64 = 4.0;
+
+/// Opacity of the maximized-state border stroke.
+pub const BACKDROP_MAXIMIZED_BORDER_ALPHA: f64 = 0.95;
+
+/// Soft glow radius around the maximized border, in points. A future flow-ring
+/// animation can animate these glow fields without changing the state model.
+pub const BACKDROP_MAXIMIZED_GLOW_RADIUS: f64 = 12.0;
+
+/// Opacity of the maximized border's soft glow.
+pub const BACKDROP_MAXIMIZED_GLOW_OPACITY: f64 = 0.6;
+
 /// The window level every Underlay band is drawn on.
 ///
 /// The level belongs to the per-Space panel, not to a state: every band state
@@ -76,6 +90,12 @@ pub struct BackdropStateStyle {
     pub border: BackdropColor,
     pub border_alpha: f64,
     pub border_width: f64,
+    /// Soft glow radius drawn around a border, in points. `0.0` disables the
+    /// glow; the maximized border uses it for its prominent halo.
+    pub glow_radius: f64,
+    /// Opacity of the soft glow. Kept separate from [`Self::glow_radius`] so a
+    /// future flow-ring animation can pulse one without redefining geometry.
+    pub glow_opacity: f64,
     pub window_level: PresentationWindowLevel,
 }
 
@@ -102,8 +122,21 @@ pub struct BackdropStyle {
     pub background: Option<BackdropPaint>,
     pub border: Option<BackdropPaint>,
     pub border_width: f64,
+    pub glow_radius: f64,
+    pub glow_opacity: f64,
     pub window_level: PresentationWindowLevel,
     pub collection_behavior: PresentationCollectionBehavior,
+}
+
+impl BackdropStyle {
+    /// The soft glow the platform paints around this style's border, if any.
+    /// The domain owns the on/off decision and sanitisation; the platform only
+    /// maps the returned `(radius, opacity)` onto the layer shadow.
+    pub fn glow(self) -> Option<(f64, f64)> {
+        let radius = self.glow_radius.max(0.0);
+        let opacity = self.glow_opacity.max(0.0);
+        (self.border.is_some() && radius > 0.0 && opacity > 0.0).then_some((radius, opacity))
+    }
 }
 
 /// The only paint the Floating overlay owns for a state: its outline.
@@ -136,6 +169,8 @@ impl Default for BackdropPresentationSpec {
                 border,
                 border_alpha,
                 border_width,
+                glow_radius: 0.0,
+                glow_opacity: 0.0,
                 window_level,
             }
         };
@@ -178,15 +213,21 @@ impl Default for BackdropPresentationSpec {
             ),
             // The maximized border is a resident member: it is drawn in the
             // ring the real window leaves uncovered, on the Underlay panel
-            // below normal windows (ADR-0038 §6).
-            maximized: state(
-                None,
-                BackdropColor::None,
-                BackdropColor::Semantic(PresentationColor::Accent),
-                1.0,
-                1.0,
-                band,
-            ),
+            // below normal windows (ADR-0038 §6). It carries a thick accent
+            // stroke plus a soft glow so the mode reads at a glance; the glow
+            // fields are the extension point for a future flow-ring animation.
+            maximized: BackdropStateStyle {
+                glow_radius: BACKDROP_MAXIMIZED_GLOW_RADIUS,
+                glow_opacity: BACKDROP_MAXIMIZED_GLOW_OPACITY,
+                ..state(
+                    None,
+                    BackdropColor::None,
+                    BackdropColor::Semantic(PresentationColor::Accent),
+                    BACKDROP_MAXIMIZED_BORDER_WIDTH,
+                    BACKDROP_MAXIMIZED_BORDER_ALPHA,
+                    band,
+                )
+            },
             blending: PresentationBlending::BehindWindow,
             effect_state: PresentationState::Active,
             collection_behavior: PresentationCollectionBehavior {
@@ -262,6 +303,8 @@ impl BackdropPresentationSpec {
                 alpha: style.border.alpha(style.border_alpha),
             }),
             border_width: style.border_width,
+            glow_radius: style.glow_radius,
+            glow_opacity: style.glow_opacity,
             window_level: style.window_level,
             collection_behavior: self.collection_behavior,
         }
@@ -282,6 +325,8 @@ impl BackdropPresentationSpec {
             BackdropStyle {
                 border: None,
                 border_width: 0.0,
+                glow_radius: 0.0,
+                glow_opacity: 0.0,
                 ..style
             }
         } else {

@@ -1,7 +1,8 @@
 use super::plan::{UnderlayPlan, panel_frame, panel_layer_rect, union};
 use spool_domain::{
-    BackdropColor, BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey,
-    LogicalWindowId, Rect,
+    BACKDROP_MAXIMIZED_BORDER_WIDTH, BACKDROP_MAXIMIZED_GLOW_RADIUS, BackdropColor,
+    BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, LayoutPadding,
+    LogicalWindowId, Rect, maximize_target_rect, maximized_border_rect,
 };
 
 fn surface(key: BackdropSurfaceKey, state: BackdropState, rect: Rect) -> BackdropSurface {
@@ -132,7 +133,11 @@ fn the_panel_frame_is_the_union_of_its_bands() {
             ),
         ],
     );
-    assert_eq!(panel_frame(&plan), Some(Rect::new(0.0, 10.0, 120.0, 200.0)));
+    assert_eq!(
+        panel_frame(&plan),
+        Some(Rect::new(0.0, 10.0, 132.0, 200.0)),
+        "the panel includes the maximized border's glow halo"
+    );
     assert_eq!(
         union(
             Rect::new(0.0, 0.0, 10.0, 10.0),
@@ -240,32 +245,59 @@ fn the_maximized_border_is_a_band_layer_above_the_panel_frame() {
     // than the window and the window never covers it (ADR-0038 §6).
     let presentation = BackdropPresentationSpec::default();
     let visible = Rect::new(0.0, 25.0, 1000.0, 750.0);
-    let window = spool_domain::maximize_target_rect(visible, 6.0);
+    let padding = LayoutPadding::default();
+    let container_padding = 6.0;
+    let window = maximize_target_rect(visible, padding, container_padding);
+    let border_rect = maximized_border_rect(
+        visible,
+        padding,
+        container_padding,
+        BACKDROP_MAXIMIZED_BORDER_WIDTH,
+    );
     let mut plan = UnderlayPlan::default();
     assert!(plan.replace(
         &presentation,
         &[surface(
             BackdropSurfaceKey::Window(LogicalWindowId(7)),
             BackdropState::Maximized,
-            visible,
+            border_rect,
         )],
     ));
     assert_eq!(plan.len(), 1, "maximized is an Underlay band now");
     let border = plan.iter().next().map(|(_, layer)| layer).unwrap();
     assert_eq!(border.surface.state, BackdropState::Maximized);
-    assert_eq!(border.surface.rect, visible);
+    assert_eq!(border.surface.rect, border_rect);
     assert!(border.style.border.is_some());
+    assert!(border.style.border_width >= 4.0);
+    assert!(
+        border
+            .style
+            .glow()
+            .is_some_and(|(radius, opacity)| radius > 0.0 && opacity > 0.0),
+        "the maximized border carries a soft glow from the domain token"
+    );
     assert!(border.style.background.is_none());
+    assert!(visible.contains_rect(border.surface.rect));
     assert!(
         border.surface.rect.contains_rect(window)
             && border.surface.rect.size.width > window.size.width
             && border.surface.rect.size.height > window.size.height,
         "the border layer must not be fully covered by the window"
     );
+    let expected_panel = Rect::new(
+        border_rect.origin.x - BACKDROP_MAXIMIZED_GLOW_RADIUS,
+        border_rect.origin.y - BACKDROP_MAXIMIZED_GLOW_RADIUS,
+        border_rect.size.width + BACKDROP_MAXIMIZED_GLOW_RADIUS * 2.0,
+        border_rect.size.height + BACKDROP_MAXIMIZED_GLOW_RADIUS * 2.0,
+    );
     assert_eq!(
         panel_frame(&plan),
-        Some(visible),
-        "the panel covers the ring"
+        Some(expected_panel),
+        "the panel includes the glow radius so the shadow is not clipped"
+    );
+    assert!(
+        panel_frame(&plan).is_some_and(|panel| panel.contains_rect(border_rect)),
+        "the border layer stays inside its panel"
     );
     assert!(
         presentation
@@ -309,7 +341,11 @@ fn a_handle_rectangle_never_enlarges_the_panel_frame() {
     let mut plan = UnderlayPlan::default();
     plan.replace(
         &presentation,
-        &[band(1, Rect::new(100.0, 100.0, 200.0, 100.0))],
+        &[surface(
+            BackdropSurfaceKey::Window(LogicalWindowId(1)),
+            BackdropState::SplitResize,
+            Rect::new(100.0, 100.0, 200.0, 100.0),
+        )],
     );
     assert_eq!(
         panel_frame(&plan),
@@ -317,4 +353,28 @@ fn a_handle_rectangle_never_enlarges_the_panel_frame() {
         "the divider hot zone must not grow the panel"
     );
     assert_eq!(panel_frame(&UnderlayPlan::default()), None);
+}
+
+#[test]
+fn only_the_maximized_band_requests_a_soft_glow() {
+    let presentation = BackdropPresentationSpec::default();
+    let maximized = presentation
+        .band_style(BackdropState::Maximized)
+        .expect("maximized is an Underlay band");
+    assert_eq!(
+        maximized.glow(),
+        Some((
+            spool_domain::BACKDROP_MAXIMIZED_GLOW_RADIUS,
+            spool_domain::BACKDROP_MAXIMIZED_GLOW_OPACITY
+        ))
+    );
+    for state in [
+        BackdropState::DragSource,
+        BackdropState::DragTarget,
+        BackdropState::DragTargetActive,
+        BackdropState::SplitResize,
+    ] {
+        let style = presentation.surface_style(state);
+        assert_eq!(style.glow(), None, "{state:?}");
+    }
 }

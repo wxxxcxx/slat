@@ -103,7 +103,7 @@ pub use layout::{
     apply_settled_preview_with_transitions, calculate_offscreen_rect, classify_settle_write_axes,
     constrained_maximize_target_rect, cover_transition, evaluate_window_state,
     evaluate_window_state_with_frame, land_transition_window, land_transition_window_off_space,
-    maximize_target_rect, planned_window_write, preview_interactive_layout,
+    maximize_target_rect, maximized_border_rect, planned_window_write, preview_interactive_layout,
     rectangles_within_tolerance,
 };
 pub use layout_presentation::{
@@ -135,8 +135,10 @@ pub use ports::{
     WriteIntent, WriteKind,
 };
 pub use presentation::{
-    BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BAND_VEIL_PLATEAU_TRANSITION,
-    BackdropColor, BackdropOverlayPaint, BackdropPaint, BackdropPresentationSpec, BackdropState,
+    BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BACKDROP_MAXIMIZED_BORDER_ALPHA,
+    BACKDROP_MAXIMIZED_BORDER_WIDTH, BACKDROP_MAXIMIZED_GLOW_OPACITY,
+    BACKDROP_MAXIMIZED_GLOW_RADIUS, BAND_VEIL_PLATEAU_TRANSITION, BackdropColor,
+    BackdropOverlayPaint, BackdropPaint, BackdropPresentationSpec, BackdropState,
     BackdropStateStyle, BackdropStyle, FOCUS_RING_ALPHA, FOCUS_RING_MAX_CONCURRENT,
     FOCUS_RING_PEAK_OPACITY, FOCUS_RING_PULSE_BAND_FRACTION, FOCUS_RING_PULSE_TROUGH_OPACITY,
     FRAME_ANIMATION_DEFAULT_HZ, FRAME_ANIMATION_GUARD_MARGIN, FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ,

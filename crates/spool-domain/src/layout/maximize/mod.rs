@@ -26,7 +26,7 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub use exit_placements::{MaximizeExitPlacement, apply_maximize_exit_placements};
-pub use geometry::{constrained_maximize_target_rect, maximize_target_rect};
+pub use geometry::{constrained_maximize_target_rect, maximize_target_rect, maximized_border_rect};
 use transition::{cover_visible_frame, maximize_transition};
 
 /// The window facts and ports for one transient Maximize pass.
@@ -144,7 +144,8 @@ pub fn apply_maximize_layout(
     let target_rect = geometry::target_rect_for(
         target,
         screen_bounds,
-        config.space_padding.largest_inset(),
+        config.space_padding,
+        config.container_padding,
         desktop,
         diagnostics,
         memory,
