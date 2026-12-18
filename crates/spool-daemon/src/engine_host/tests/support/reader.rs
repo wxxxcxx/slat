@@ -209,7 +209,11 @@ impl WindowReading for TestDesktop {
             .find(|live| live.id() == window_id)
             .map(|live| spool_domain::WindowControlState {
                 is_minimized: live.is_minimized,
-                is_full_screen: live.is_full_screen,
+                is_full_screen: world
+                    .control_state_fullscreen
+                    .get(&window_id)
+                    .copied()
+                    .unwrap_or(live.is_full_screen),
             }))
     }
 

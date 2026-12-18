@@ -118,6 +118,13 @@ impl<W: WindowWriting> WindowWriting for RegistryWriter<'_, W> {
         self.inner.enter_fullscreen(surface)
     }
 
+    fn exit_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let Some(surface) = self.surface(window_id) else {
+            return Err(WindowWriteError::WindowNotFound(window_id));
+        };
+        self.inner.exit_fullscreen(surface)
+    }
+
     fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let Some(surface) = self.surface(window_id) else {
             return Err(WindowWriteError::WindowNotFound(window_id));

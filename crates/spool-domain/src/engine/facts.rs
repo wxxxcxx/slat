@@ -1,4 +1,6 @@
-use super::types::{EngineCommand, EngineCommandResult, MaximizeOutcome, PauseReason};
+use super::types::{
+    EngineCommand, EngineCommandResult, FullscreenOutcome, MaximizeOutcome, PauseReason,
+};
 use crate::{
     FocusOwner, KnownSpaces, LiveWindow, LiveWindowReconcileOutcome, LogicalWindowId, Rect,
 };
@@ -71,13 +73,25 @@ impl EngineFacts {
         focus: FocusOwner,
     ) -> EngineCommandResult {
         if let Some(reason) = self.pause_reason
-            && !matches!(command, EngineCommand::Toggle | EngineCommand::Maximize)
+            && !matches!(
+                command,
+                EngineCommand::Toggle
+                    | EngineCommand::Maximize
+                    | EngineCommand::EnterFullscreen
+                    | EngineCommand::ExitFullscreen
+                    | EngineCommand::ToggleFullscreen
+            )
         {
             return EngineCommandResult::Paused { reason };
         }
         match command {
             EngineCommand::Maximize => EngineCommandResult::Maximized {
                 outcome: MaximizeOutcome::Unsupported,
+            },
+            EngineCommand::EnterFullscreen
+            | EngineCommand::ExitFullscreen
+            | EngineCommand::ToggleFullscreen => EngineCommandResult::Fullscreen {
+                outcome: FullscreenOutcome::Unsupported,
             },
             EngineCommand::Toggle => {
                 self.tiling_enabled = !self.tiling_enabled;

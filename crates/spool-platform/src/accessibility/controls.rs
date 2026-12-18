@@ -298,9 +298,19 @@ pub(crate) fn write_minimize(window: &AXUIElement) -> Result<(), WindowWriteErro
 /// system transition and its fact are confirmed by the caller on a later
 /// engine-loop generation.
 pub(crate) fn write_fullscreen(window: &AXUIElement) -> Result<(), WindowWriteError> {
+    write_fullscreen_state(window, true)
+}
+
+/// Issue the native full-screen exit request.
+pub(crate) fn write_exit_fullscreen(window: &AXUIElement) -> Result<(), WindowWriteError> {
+    write_fullscreen_state(window, false)
+}
+
+/// Set the `AXFullScreen` attribute when the element exposes it as settable.
+fn write_fullscreen_state(window: &AXUIElement, target: bool) -> Result<(), WindowWriteError> {
     bound_control_messaging_timeout(window);
     match is_attribute_settable(window, "AXFullScreen") {
-        Ok(true) => set_boolean(window, "AXFullScreen", true),
+        Ok(true) => set_boolean(window, "AXFullScreen", target),
         Ok(false) => Err(WindowWriteError::Platform(
             "AXFullScreen is not settable".into(),
         )),

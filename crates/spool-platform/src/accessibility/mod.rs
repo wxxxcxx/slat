@@ -15,7 +15,7 @@ pub(crate) use attributes::{
 #[allow(unused_imports)]
 pub(crate) use controls::{
     control_capabilities, control_state, press_control_result, press_window_button, set_boolean,
-    set_position, set_size, write_fullscreen, write_minimize,
+    set_position, set_size, write_exit_fullscreen, write_fullscreen, write_minimize,
 };
 pub(crate) use element::{
     AXWindowFacts, WindowElement, accessibility_granted, application_element,

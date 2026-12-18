@@ -6,6 +6,9 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EngineCommand {
     Maximize,
+    EnterFullscreen,
+    ExitFullscreen,
+    ToggleFullscreen,
     Toggle,
     ToggleFloating,
     Focus {
@@ -110,6 +113,9 @@ pub enum EngineCommandResult {
     SlotProfileEdited {
         outcome: SlotProfileEditOutcome,
     },
+    Fullscreen {
+        outcome: FullscreenOutcome,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +131,29 @@ impl MaximizeOutcome {
         match self {
             Self::Entered => "entered",
             Self::Exited => "exited",
+            Self::NoFocusedWindow => "noFocusedWindow",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullscreenOutcome {
+    Entered,
+    Exited,
+    AlreadyFullscreen,
+    NotFullscreen,
+    NoFocusedWindow,
+    Unsupported,
+}
+
+impl FullscreenOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Entered => "entered",
+            Self::Exited => "exited",
+            Self::AlreadyFullscreen => "alreadyFullscreen",
+            Self::NotFullscreen => "notFullscreen",
             Self::NoFocusedWindow => "noFocusedWindow",
             Self::Unsupported => "unsupported",
         }

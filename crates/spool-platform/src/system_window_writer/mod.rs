@@ -361,6 +361,13 @@ impl WindowWriting for SystemWindowWriter {
         result
     }
 
+    fn exit_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let element = element(window_id)?;
+        let result = super::accessibility::write_exit_fullscreen(&element);
+        Self::invalidate_snapshot(super::window_snapshot::InvalidationScope::Inventory);
+        result
+    }
+
     fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = element(window_id)?;
         let result = super::accessibility::press_control_result(&element, "AXFullScreenButton");
