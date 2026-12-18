@@ -3,7 +3,7 @@ use super::band::{
     band_crop_pixels, flipped_frame, ramp_image, unflipped_frame, veil_alpha, veil_alpha_at,
     veil_plateau_fractions,
 };
-use crate::snapshot_blur::decode_png;
+use crate::snapshot_image::decode_png;
 use objc2_core_foundation::{CFMutableData, CFString};
 use objc2_image_io::CGImageDestination;
 use objc2_quartz_core::CALayer;
@@ -24,9 +24,7 @@ fn encode_png(image: &objc2_core_graphics::CGImage) -> WindowScreenshot {
         data: data.to_vec(),
         pixel_width: objc2_core_graphics::CGImage::width(Some(image)) as u32,
         pixel_height: objc2_core_graphics::CGImage::height(Some(image)) as u32,
-        blur_radius: 0,
         decoded_rgba: None,
-        blurred_rgba: None,
     }
 }
 
@@ -464,4 +462,47 @@ fn appkit_frames_flip_the_top_left_domain_origin() {
     assert_eq!(frame.origin.x, 10.0);
     assert_eq!(frame.origin.y, 300.0 - 9.0 - 44.0);
     assert_eq!(unflipped_frame(frame, 300.0), rect);
+}
+
+#[test]
+fn height_change_keeps_band_and_buttons_at_the_top_left() {
+    let spec = StandInControlsPresentationSpec::default();
+    let band_layer = CALayer::new();
+    let control_layer = CALayer::new();
+    let mut layers = StandInControlLayers::new(spec, &band_layer, &control_layer);
+    layers.set_standin_size(Size::new(400.0, 300.0));
+    layers.present(&StandInControlsPresentation {
+        controls: cluster_states(),
+        hovered: Some(StandInControl::Close),
+        pressed: None,
+        focused: true,
+    });
+    let band_before = layers.band_frame().expect("band frame");
+    let buttons_before = layers.button_frames();
+    assert_eq!(band_before.origin.y, 0.0);
+    let close_before = buttons_before
+        .iter()
+        .find(|(control, _)| *control == StandInControl::Close)
+        .expect("close button")
+        .1;
+    let top_y = |frame: Rect, height: f64| height - frame.origin.y - frame.size.height;
+    assert_eq!(top_y(close_before, 300.0), 15.0);
+
+    layers.set_standin_size(Size::new(400.0, 520.0));
+    let band_after = layers.band_frame().expect("band frame after resize");
+    assert_eq!(
+        band_after.origin.y, 0.0,
+        "the band stays pinned to the top edge after a height change"
+    );
+    let close_after = layers
+        .button_frames()
+        .into_iter()
+        .find(|(control, _)| *control == StandInControl::Close)
+        .expect("close button after resize")
+        .1;
+    assert_eq!(
+        top_y(close_after, 520.0),
+        top_y(close_before, 300.0),
+        "the traffic light stays at the same top-left y after a height change"
+    );
 }

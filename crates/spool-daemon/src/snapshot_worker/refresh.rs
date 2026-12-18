@@ -133,7 +133,7 @@ where
     C: Capture,
     G: DiagnosticsReporting,
 {
-    match capture.capture_for(target.window_id, target.capture_request()) {
+    match capture.capture_decoded(target.window_id) {
         Ok(screenshot) => {
             target.last_captured_ratio = Some(target.target.target_aspect_ratio);
             Some(SnapshotWorkerEvent::Ready {

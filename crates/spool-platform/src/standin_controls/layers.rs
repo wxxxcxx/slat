@@ -1,5 +1,5 @@
 use super::band::{
-    blurred_band_image, flipped_frame, image_contents, ramp_image, tinted_glyph_image,
+    band_snapshot_image, flipped_frame, image_contents, ramp_image, tinted_glyph_image,
     unflipped_frame,
 };
 use crate::presentation;
@@ -8,11 +8,11 @@ use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGColor, CGImage};
 use objc2_foundation::{NSArray, NSNumber};
-use objc2_quartz_core::{CAGradientLayer, CALayer, CATransaction};
+use objc2_quartz_core::{CAAutoresizingMask, CAGradientLayer, CALayer, CATransaction};
 use spool_domain::{
-    PresentationColor, Rect, Size, StandInControl, StandInControlsPresentation,
-    StandInControlsPresentationSpec, StandInSheenStop, standin_control_band,
-    standin_control_cluster,
+    PresentationColor, Rect, Size, StandInControl, StandInControlClusterLayout,
+    StandInControlsPresentation, StandInControlsPresentationSpec, StandInSheenStop,
+    standin_control_band, standin_control_cluster,
 };
 
 /// One control's layers: the sheen gradient and its glyph.
@@ -53,8 +53,8 @@ fn set_sheen(layer: &CAGradientLayer, stops: &[StandInSheenStop]) {
 pub(crate) struct StandInControlLayers {
     spec: StandInControlsPresentationSpec,
     pub(super) band: Option<Retained<CALayer>>,
-    /// Alpha ramp that fades the blurred copy out towards the band's right and
-    /// bottom edges.
+    /// Alpha ramp that fades the snapshot crop out towards the band's right
+    /// and bottom edges.
     pub(super) band_mask: Option<Retained<CALayer>>,
     pub(super) veil: Option<Retained<CALayer>>,
     container: Retained<CALayer>,
@@ -67,6 +67,9 @@ pub(crate) struct StandInControlLayers {
     /// 73pt wide on screen.
     pub(super) ramp_band: Option<Size>,
     controls_visible: bool,
+    /// The controls currently presented, kept so a resize can re-lay the
+    /// already-drawn buttons without waiting for another `present`.
+    presented_controls: Vec<StandInControl>,
 }
 
 impl StandInControlLayers {
@@ -87,16 +90,18 @@ impl StandInControlLayers {
         band_layer: &CALayer,
         control_layer: &CALayer,
     ) -> Self {
-        let (band, band_mask, veil) = if spec.enabled && spec.blur {
+        let (band, band_mask, veil) = if spec.enabled {
             let band = CALayer::new();
             band.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResize });
             band.setMagnificationFilter(unsafe { objc2_quartz_core::kCAFilterLinear });
             band.setMasksToBounds(true);
+            band.setAutoresizingMask(CAAutoresizingMask::LayerMinYMargin);
             let veil = CALayer::new();
             veil.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResize });
             veil.setMagnificationFilter(unsafe { objc2_quartz_core::kCAFilterLinear });
             veil.setCornerRadius(spec.band_corner_radius);
             veil.setMasksToBounds(true);
+            veil.setAutoresizingMask(CAAutoresizingMask::LayerMinYMargin);
             // The whole title band is hidden in the resting state; it fades
             // in with the cluster on hover or focus (set_visible).
             band.setOpacity(0.0);
@@ -112,6 +117,9 @@ impl StandInControlLayers {
 
         let container = CALayer::new();
         container.setOpacity(0.0);
+        container.setAutoresizingMask(
+            CAAutoresizingMask::LayerWidthSizable | CAAutoresizingMask::LayerHeightSizable,
+        );
         control_layer.addSublayer(&container);
 
         let controls = if spec.enabled {
@@ -132,6 +140,7 @@ impl StandInControlLayers {
                 // Without this the gradient would paint outside the rounded
                 // corners instead of being clipped to the circle.
                 circle.setMasksToBounds(true);
+                circle.setAutoresizingMask(CAAutoresizingMask::LayerMinYMargin);
                 circle.setHidden(true);
                 let glyph = CALayer::new();
                 glyph.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspect });
@@ -158,6 +167,7 @@ impl StandInControlLayers {
             standin_size: Size::new(0.0, 0.0),
             ramp_band: None,
             controls_visible: false,
+            presented_controls: Vec::new(),
         };
         // The stand-in size is not known yet; start with the design band so
         // the veil has contents before the first layout pass.
@@ -169,7 +179,7 @@ impl StandInControlLayers {
         self.band.is_some()
     }
 
-    /// The blurred band layer is hidden while no captured frame supplies its
+    /// The band layer is hidden while no captured frame supplies its
     /// contents. The veil layer is created with the band and stays visible, so
     /// a stand-in without a snapshot still shows the band's shape.
     pub(crate) fn band_hidden(&self) -> bool {
@@ -247,9 +257,8 @@ impl StandInControlLayers {
         Some((colors.count(), (start.x, start.y), (end.x, end.y)))
     }
 
-    /// Install the decoded snapshot the band crops from. The presenter decodes
-    /// the capture once and blurs it before this call, so the band's crop and
-    /// the picture are the same already-blurred source (Item #159).
+    /// Install the decoded snapshot the band crops from. The band's crop and
+    /// the picture are the same sharp source.
     pub(crate) fn set_snapshot_image(&mut self, snapshot: Option<CFRetained<CGImage>>) {
         self.snapshot = snapshot;
         self.rebuild_band();
@@ -263,19 +272,50 @@ impl StandInControlLayers {
         let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size.width, size.height));
         self.container.setFrame(bounds);
         self.layout_band();
+        self.layout_buttons();
         if resized {
             self.rebuild_band();
         }
     }
 
-    pub(crate) fn present(&mut self, presentation: &StandInControlsPresentation) {
+    fn cluster_layout(&self, controls: &[StandInControl]) -> Option<StandInControlClusterLayout> {
         let standin = Rect::new(0.0, 0.0, self.standin_size.width, self.standin_size.height);
+        standin_control_cluster(standin, controls, &self.spec)
+    }
+
+    /// Re-place every already-drawn button against the current stand-in size.
+    ///
+    /// `present` decides which buttons exist and their states; the geometry
+    /// itself depends on the stand-in height, so a height change must re-run
+    /// it without waiting for another `present_controls`.
+    fn layout_buttons(&mut self) {
+        let layout = self.cluster_layout(&self.presented_controls);
+        let container_height = self.standin_size.height;
+        for button in &self.buttons {
+            if button.circle.isHidden() {
+                continue;
+            }
+            let Some(frame) = layout
+                .as_ref()
+                .and_then(|layout| layout.button(button.control))
+            else {
+                button.circle.setHidden(true);
+                continue;
+            };
+            button
+                .circle
+                .setFrame(flipped_frame(frame, container_height));
+        }
+    }
+
+    pub(crate) fn present(&mut self, presentation: &StandInControlsPresentation) {
         let controls = presentation
             .controls
             .iter()
             .map(|state| state.control)
             .collect::<Vec<_>>();
-        let layout = standin_control_cluster(standin, &controls, &self.spec);
+        let layout = self.cluster_layout(&controls);
+        self.presented_controls = controls;
         let spec = self.spec;
         let container_height = self.standin_size.height;
         // One hover judgement for the whole cluster: the pointer on any one
@@ -340,7 +380,8 @@ impl StandInControlLayers {
         CATransaction::setAnimationDuration(duration);
         // The title band hides with the cluster: in the resting state the
         // stand-in shows the snapshot's own traffic lights, not a covering
-        // band. Blurring still owns the band's contents; this only fades it.
+        // band. The band's contents are the sharp snapshot crop; this only
+        // fades the overlay in and out.
         let opacity = if visible { 1.0 } else { 0.0 };
         self.container.setOpacity(opacity);
         if let Some(layer) = &self.band {
@@ -410,12 +451,12 @@ impl StandInControlLayers {
             layer.setHidden(true);
             return;
         };
-        match blurred_band_image(
+        match band_snapshot_image(
             snapshot,
             standin.size,
             band,
-            self.spec.band_blur_downscale,
-            self.spec.minimum_blur_downscale,
+            self.spec.band_snapshot_downscale,
+            self.spec.minimum_snapshot_downscale,
         ) {
             Some(image) => {
                 unsafe { layer.setContents(Some(image_contents(&image))) };

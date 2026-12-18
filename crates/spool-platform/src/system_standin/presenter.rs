@@ -1,3 +1,4 @@
+use super::chrome::ResidentChromeLayers;
 use super::helpers::{
     badge_owner_pid, band_is_above_snapshot, configure_effect_layer, icon_is_above_snapshot,
 };
@@ -20,7 +21,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
     DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandInControlsPresentationSpec,
-    StandInMode, StandInPresentationSpec, WindowId, WindowReading,
+    StandInMode, StandInPresentationSpec, StandInResidentChromeSpec, WindowId, WindowReading,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -31,6 +32,7 @@ pub struct SystemStandInPresenter {
     pub(super) desktop: SystemDesktop,
     pub(super) presentation: StandInPresentationSpec,
     pub(super) controls: StandInControlsPresentationSpec,
+    pub(super) resident_chrome: StandInResidentChromeSpec,
     /// Proxy window shell keyed by managed window id. The registry owns the
     /// `Hidden`/`Shown` state machine and the `show`/`hide`/`retire` API.
     ///
@@ -63,6 +65,7 @@ impl SystemStandInPresenter {
         desktop: SystemDesktop,
         presentation: StandInPresentationSpec,
         controls: StandInControlsPresentationSpec,
+        resident_chrome: StandInResidentChromeSpec,
     ) -> Result<Self, String> {
         let marker = MainThreadMarker::new().ok_or_else(|| {
             "SystemStandInPresenter must be constructed on the main thread".to_string()
@@ -72,6 +75,7 @@ impl SystemStandInPresenter {
             desktop,
             presentation,
             controls,
+            resident_chrome,
             proxies: ProxyRegistry::new(),
             windows: BTreeMap::new(),
             frame_timeline_targets: FrameTimelineTargets::default(),
@@ -105,7 +109,12 @@ impl SystemStandInPresenter {
             corner_radius: layer.as_ref().map_or(0.0, |layer| layer.cornerRadius()),
             masks_to_bounds: layer.as_ref().is_some_and(|layer| layer.masksToBounds()),
             stretches_snapshot: standin.snapshot_view.imageScaling() == SNAPSHOT_IMAGE_SCALING,
-            snapshot_blur_radius: standin.snapshot_blur_radius,
+            resident_chrome_visible: !standin.resident_chrome_view.isHidden(),
+            resident_chrome_badge_visible: !transition
+                && standin
+                    .resident_chrome
+                    .as_ref()
+                    .is_some_and(|chrome| chrome.badge_shown()),
             snapshot_fills_bounds: {
                 let frame = standin.snapshot_view.frame();
                 let bounds = standin.effect_view.bounds();
@@ -359,6 +368,7 @@ impl SystemStandInPresenter {
         let marker = self.marker;
         let presentation = self.presentation;
         let controls_spec = self.controls;
+        let resident_chrome_spec = self.resident_chrome;
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
         let effect_view =
             NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(marker), frame);
@@ -378,8 +388,10 @@ impl SystemStandInPresenter {
         // above the picture and below the badge, the cluster above all.
         let band_view = NSView::initWithFrame(NSView::alloc(marker), frame);
         let controls_view = NSView::initWithFrame(NSView::alloc(marker), frame);
+        let resident_chrome_view = NSView::initWithFrame(NSView::alloc(marker), frame);
         band_view.setAutoresizesSubviews(false);
         controls_view.setAutoresizesSubviews(false);
+        resident_chrome_view.setAutoresizesSubviews(false);
         // During an AppKit-native flight (ADR-0044 §3) only the window frame
         // animates; the content view resizes with it and the children must
         // track it by autoresizing, or the flight shows yesterday's layout
@@ -397,11 +409,14 @@ impl SystemStandInPresenter {
         icon_view.setAutoresizingMask(centered);
         band_view.setAutoresizingMask(fill);
         controls_view.setAutoresizingMask(fill);
+        resident_chrome_view.setAutoresizingMask(fill);
         snapshot_view.setHidden(true);
         let transition = mode == StandInMode::Transition;
         band_view.setHidden(transition);
         controls_view.setHidden(transition);
+        resident_chrome_view.setHidden(transition);
         effect_view.addSubview(&snapshot_view);
+        effect_view.addSubview(&resident_chrome_view);
         effect_view.addSubview(&band_view);
         effect_view.addSubview(&icon_view);
         effect_view.addSubview(&controls_view);
@@ -412,6 +427,10 @@ impl SystemStandInPresenter {
         snapshot_view.setWantsLayer(true);
         band_view.setWantsLayer(true);
         controls_view.setWantsLayer(true);
+        resident_chrome_view.setWantsLayer(true);
+        let resident_chrome = resident_chrome_view.layer().map(|layer| {
+            ResidentChromeLayers::new(resident_chrome_spec, presentation.corner_radius, &layer)
+        });
         let controls = if controls_spec.enabled {
             match (band_view.layer(), controls_view.layer()) {
                 (Some(band_layer), Some(control_layer)) => Some(StandInControlLayers::new(
@@ -453,9 +472,10 @@ impl SystemStandInPresenter {
                 icon_view,
                 band_view,
                 controls_view,
+                resident_chrome_view,
+                resident_chrome,
                 owner_pid,
                 mode,
-                snapshot_blur_radius: 0,
                 snapshot_picture: SnapshotPictureCache::default(),
                 controls,
             },

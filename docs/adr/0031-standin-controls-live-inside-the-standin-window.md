@@ -28,7 +28,7 @@ Snapshot Proxy 替身是真实窗口被 park 到屏幕外之后的唯一可见�
 ## 后果
 
 - 替身窗口增加 band、veil、控件 layer 与一个共享菜单 panel；`StandInPresenter` 增加带默认实现的控件呈现方法，现有 fake 不受影响。
-- `spool-domain::presentation` 增加 `StandInControlsPresentationSpec`；`standinControls.enabled/blur` 是唯一新增配置。平台层不得硬编码视觉 token。
+- `spool-domain::presentation` 增加 `StandInControlsPresentationSpec`；最初新增 `standinControls.enabled/blur` 配置（Item 202 已移除 `blur`，见后续修订）。平台层不得硬编码视觉 token。
 - `WindowReading` 增加按需能力读取；`WindowWriting` 增加 close / enter_fullscreen。能力探测只在 reconcile 边界，pointer 路径保持零 AX 读。
 - 全屏继续沿用「窗口离开布局、替身 dismiss、退出后成员对账重新加入」的既有语义；Spool 不管理 FullscreenApp Space。
 - 真机验收必须覆盖第三方 app（Chrome / Telegram / Notes）与带未保存改动的关闭；原型只覆盖 Spool 自己的 AppKit 进程。
@@ -36,3 +36,5 @@ Snapshot Proxy 替身是真实窗口被 park 到屏幕外之后的唯一可见�
 ## 后续修订
 
 - 2026-11-25：真机实测 0.85 在控件簇区域仍留约 15% 残差（聚焦窗口彩灯仍可辨认），平台期（控件簇命中包络）改为**完全不透明 α = 1.0**，作为固定规格；`band_veil_alpha`（默认 0.85）只控制平台期外的 fade。第 2 条中的「簇处 α≈0.8」是当时的原型取值，保留为历史记录。
+
+- 2026-12-08（Item 202）：整图 CPU 高斯模糊流水线与 `standinControls.blur`/`blur_radius` 配置被彻底移除；旧配置中的 `standinControls.blur` 仅触发未知键警告并照常加载。截图始终是清晰原图，第 2 条的遮罩带保留但改由 `standinControls.enabled` 控制，band 内容改用清晰截图裁剪。常驻替身的新区分视觉（轻压暗、细虚线内框、右上角 `Preview` 胶囊）由领域层 `StandInResidentChromeSpec` 与 `standin_resident_chrome_layout` 定义，在 `Resident` 态显示、`Transition` 态隐藏；同时修复高度变化后红绿灯与遮罩带错位，所有尺寸同步点重排控件并让顶边元素顶部锚定。

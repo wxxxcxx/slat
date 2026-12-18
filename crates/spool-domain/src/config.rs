@@ -176,37 +176,21 @@ impl Default for BackdropConfig {
     }
 }
 
-/// Default radius of the stand-in snapshot's blur, in points (Item #159).
-///
-/// Light on purpose: the snapshot must read as a stand-in at a glance without
-/// becoming unreadable.
-pub const STANDIN_BLUR_RADIUS_DEFAULT: f64 = 6.0;
-
-/// Upper clamp for the configured blur radius, in points.
-pub const STANDIN_BLUR_RADIUS_MAX: f64 = 40.0;
-
-/// User-facing switch for the stand-in controls, their blur band, and the blur
-/// over the whole snapshot.
+/// User-facing switch for the stand-in controls and their hover band.
 ///
 /// `enabled = false` restores the pre-controls stand-in exactly: no band, no
-/// buttons, no snapshot blur, no capability reads. `blur = false` keeps the
-/// buttons but leaves the snapshot unblurred, its own traffic lights visible.
-/// `blur_radius` is the snapshot's blur strength in points; `0` shows the
-/// decoded capture pixel for pixel.
+/// buttons, no capability reads. The snapshot picture is always the sharp
+/// capture; the whole-picture Gaussian blur and its `blur`/`blur_radius`
+/// configuration were removed in Item 202. Older configs that still carry a
+/// `standinControls.blur` key load with an unknown-key warning.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandInControlsConfig {
     pub enabled: bool,
-    pub blur: bool,
-    pub blur_radius: f64,
 }
 
 impl Default for StandInControlsConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            blur: true,
-            blur_radius: STANDIN_BLUR_RADIUS_DEFAULT,
-        }
+        Self { enabled: true }
     }
 }
 

@@ -150,9 +150,7 @@ fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
         data: vec![7],
         pixel_width: 10,
         pixel_height: 5,
-        blur_radius: 0,
         decoded_rgba: None,
-        blurred_rgba: None,
     };
     standins.content.borrow_mut().insert(
         LogicalWindowId(1),

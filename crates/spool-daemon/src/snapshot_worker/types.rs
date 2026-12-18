@@ -1,4 +1,4 @@
-use spool_domain::{CaptureRequest, Rect, SnapshotTarget, WindowId, WindowScreenshot};
+use spool_domain::{Rect, SnapshotTarget, WindowId, WindowScreenshot};
 
 #[derive(Debug, Clone)]
 pub(crate) struct RefreshTarget {
@@ -20,9 +20,6 @@ pub(crate) struct RefreshTarget {
     /// `Notice` that says the capture itself failed.
     pub(super) last_unavailable_report: Option<std::time::Instant>,
     pub(super) title: Option<String>,
-    /// Configured Resident-mode snapshot blur in points; `0` keeps captures
-    /// sharp. Set from the worker configuration, not the main thread.
-    pub(super) blur_radius_points: f64,
 }
 
 impl RefreshTarget {
@@ -41,14 +38,13 @@ impl RefreshTarget {
             },
             best_capture_size,
         };
-        Self::with_target(window_id, generation, target, 0.0)
+        Self::with_target(window_id, generation, target)
     }
 
     pub(super) fn with_target(
         window_id: WindowId,
         generation: u64,
         target: SnapshotTarget,
-        blur_radius_points: f64,
     ) -> Self {
         Self {
             window_id,
@@ -61,16 +57,6 @@ impl RefreshTarget {
             last_starvation_report: None,
             last_unavailable_report: None,
             title: None,
-            blur_radius_points,
-        }
-    }
-
-    /// The capture request this target hands the capture port: the configured
-    /// blur in points and the parked window's point width.
-    pub(super) fn capture_request(&self) -> CaptureRequest {
-        CaptureRequest {
-            blur_radius_points: self.blur_radius_points,
-            point_width: self.target.best_capture_size.width,
         }
     }
 }

@@ -260,6 +260,7 @@ pub(crate) fn probe_capture_and_standin(
         SystemDesktop::new(),
         presentation,
         spool_domain::StandInControlsPresentationSpec::default(),
+        spool_domain::StandInResidentChromeSpec::default(),
     )
     .map_err(ProbeFailure::Failed)?;
     let standin_rect = Rect::new(

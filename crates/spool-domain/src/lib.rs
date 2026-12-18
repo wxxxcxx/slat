@@ -39,9 +39,7 @@ pub use backdrop::{
     BackdropCandidates, BackdropPresenting, BackdropRouting, BackdropSurface, BackdropSurfaceKey,
     backdrop_surfaces, route_backdrop_surfaces, surface_window,
 };
-pub use capture::{
-    BlurredRgba, Capture, CaptureFailure, CaptureRequest, RgbaPixels, WindowScreenshot,
-};
+pub use capture::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};
 pub use chain::{
     DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id,
     spine_slot_for_split_id, spine_split_id, spine_split_orientation, spine_tree,
@@ -54,10 +52,9 @@ pub use config::{
     LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig,
     LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
     SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
-    SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, STANDIN_BLUR_RADIUS_DEFAULT, STANDIN_BLUR_RADIUS_MAX,
-    STANDIN_FADE_OUT_DURATION_DEFAULT_MS, STANDIN_FADE_OUT_DURATION_MAX_MS, SpaceSwitchAnimation,
-    StandInControlsConfig, TOAST_DEFAULT_DURATION_MS, ToastConfig, ToastPosition,
-    ToastStrokeConfig,
+    SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
+    STANDIN_FADE_OUT_DURATION_MAX_MS, SpaceSwitchAnimation, StandInControlsConfig,
+    TOAST_DEFAULT_DURATION_MS, ToastConfig, ToastPosition, ToastStrokeConfig,
 };
 pub use display::{
     DisplayInfo, OwnedDisplay, OwnerRule, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
@@ -149,17 +146,19 @@ pub use presentation::{
     PresentationWindowLevel, REFRESH_RATE_SANITY_MAX_HZ, SLOT_DRAG_HANDLE_ENTER_DELAY,
     SLOT_DRAG_HANDLE_EXIT_DELAY, SPLIT_DIVIDER_EXIT_DELAY, STANDIN_FLIGHT_EASING_CONTROL_POINTS,
     STANDIN_SHEEN_STOP_COUNT, SlotDragHandlePresentationSpec, SplitDividerPresentationSpec,
-    StandInControlsPresentationSpec, StandInPresentationSpec, StandInSheenStop,
-    TOAST_APPEAR_DURATION_MS, TOAST_BACKGROUND_ALPHA, TOAST_CORNER_RADIUS, TOAST_FADE_DURATION_MS,
-    TOAST_FLOATING, TOAST_FONT_SIZE_RATIO, TOAST_LINE_HEIGHT_RATIO, TOAST_MIN_FONT_SIZE,
-    TOAST_MONOCLE_OFF, TOAST_MONOCLE_ON, TOAST_PADDING_X, TOAST_PADDING_Y,
-    TOAST_REASON_STAGE_MANAGER, TOAST_SHADOW_COLOR, TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY,
-    TOAST_SHADOW_RADIUS, TOAST_SHARE_DECIMALS, TOAST_SLIDE_DISTANCE_RATIO, TOAST_STROKE_COLOR,
-    TOAST_STROKE_WIDTH_OFF, TOAST_TILING, TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED,
-    TOAST_TOP_INSET, TOAST_WIDTH_RATIO, ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec,
-    ToastText, ToastWindowPresentationSpec, ease_out_cubic, frame_hz_after, frame_rate_ceiling_hz,
+    StandInControlsPresentationSpec, StandInPresentationSpec, StandInResidentChromeLayout,
+    StandInResidentChromeSpec, StandInSheenStop, TOAST_APPEAR_DURATION_MS, TOAST_BACKGROUND_ALPHA,
+    TOAST_CORNER_RADIUS, TOAST_FADE_DURATION_MS, TOAST_FLOATING, TOAST_FONT_SIZE_RATIO,
+    TOAST_LINE_HEIGHT_RATIO, TOAST_MIN_FONT_SIZE, TOAST_MONOCLE_OFF, TOAST_MONOCLE_ON,
+    TOAST_PADDING_X, TOAST_PADDING_Y, TOAST_REASON_STAGE_MANAGER, TOAST_SHADOW_COLOR,
+    TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY, TOAST_SHADOW_RADIUS, TOAST_SHARE_DECIMALS,
+    TOAST_SLIDE_DISTANCE_RATIO, TOAST_STROKE_COLOR, TOAST_STROKE_WIDTH_OFF, TOAST_TILING,
+    TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED, TOAST_TOP_INSET, TOAST_WIDTH_RATIO,
+    ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec, ToastText,
+    ToastWindowPresentationSpec, ease_out_cubic, frame_hz_after, frame_rate_ceiling_hz,
     frame_write_axes, frame_write_budget, frame_write_operations, interpolate_frame,
     is_layout_animation_enabled, landing_write_axes, sane_refresh_rate_hz,
+    standin_resident_chrome_layout,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,

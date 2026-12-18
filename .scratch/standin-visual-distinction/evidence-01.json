@@ -1,0 +1,83 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/standin-visual-distinction/issues/01-remove-blur-and-add-resident-chrome.md",
+  "outcome": "PASS",
+  "runtime_commit": "f50ee4df714a08254cfc0ea1777b1d8f6c594e6b",
+  "note": "Deterministic implementation and tests for ticket 01. No real-machine test was run and no daemon was started or restarted; RM-STANDIN-VISUAL-001 is registered as pending human acceptance in both docs/agents/real-machine-regression.md and scripts/real-machine-regression and remains unchecked.",
+  "profiles": {
+    "standin-visual-distinction": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "2125 passed across 23 suites"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS",
+      "detail": "15 tests in 3 suites passed"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "file policy, clippy -D warnings, workspace boundary, test ledger, IPC schema, doc contracts, real-machine metadata and hook tests passed"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "detail": "Rust and Swift fast test suites passed"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "detail": "Swift and Rust IPC contract checks passed"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "Rust-only lifecycle E2E checks passed"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "detail": "Staged Swift App and Rust daemon at .build/product"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Whole-picture Gaussian blur pipeline and config removed; legacy standinControls.blur only warns and still loads.",
+      "status": "PASS",
+      "detail": "snapshot_blur module and kernel deleted, snapshot_image keeps sharp decode/wrap only; domain capture/config/presentation fields removed; default.toml is standinControls = { enabled = true }; legacy warning test added."
+    },
+    {
+      "check": "Resident chrome tokens, layout, Transition hiding and fade synchronization implemented.",
+      "status": "PASS",
+      "detail": "StandInResidentChromeSpec and standin_resident_chrome_layout in spool-domain; ResidentChromeLayers on resident_chrome_view between snapshot and band/controls; Transition hides it; tests cover tokens, badge thresholds, dim/border/badge layers and mode switching."
+    },
+    {
+      "check": "Height-change traffic-light anchoring fixed across present/set_stand_in_frame/animate/end_timeline/set_mode.",
+      "status": "PASS",
+      "detail": "StandInControlLayers::set_standin_size re-lays buttons; port syncs controls and chrome on every size path; top-edge layers use kCALayerMinYMargin; unit and real-presenter regression tests assert top-left y stays fixed."
+    },
+    {
+      "check": "RM-STANDIN-VISUAL-001 is registered in docs/agents/real-machine-regression.md and scripts/real-machine-regression as pending human acceptance and remains unchecked.",
+      "status": "PASS",
+      "detail": "real-machine runner check reports 46 cases, 27 core, 14 human; docs section carries 待人工验收 and remains unchecked."
+    },
+    {
+      "check": "Built-in dual-axis /w-code-review completed with two parallel reviewer subagents and findings addressed.",
+      "status": "PASS",
+      "detail": "Spec axis report /tmp/w-review-spec.md and normative axis report /tmp/w-review-norm.md; fixed badge corner radius duplication, injected chrome spec through presenter, deduplicated button layout, stored control list, restored capture test comments, corrected config comment and test helper."
+    }
+  ],
+  "needs_real_machine": [
+    "RM-STANDIN-VISUAL-001 remains 待人工验收: real visual observation of sharp capture + dim veil + dashed border + Preview pill, small-slot badge hiding, Transition chrome absence, smooth fade-out, hover band/traffic-light top-edge anchoring across height changes, and absence of whole-picture blur have not been run."
+  ],
+  "remaining_boundaries": [
+    "spec.md and ticket 01 body were not modified per dispatch constraint.",
+    "No real-machine tests were run and no daemon was started or restarted.",
+    "Dual-axis review artifacts live under /tmp (/tmp/w-review-spec.md, /tmp/w-review-norm.md) and are not committed."
+  ]
+}

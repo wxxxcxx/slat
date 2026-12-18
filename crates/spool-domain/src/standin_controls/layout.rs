@@ -2,13 +2,13 @@ use super::types::{StandInControl, StandInControlClusterLayout};
 use crate::presentation::StandInControlsPresentationSpec;
 use crate::{Rect, Size};
 
-/// The blur band that permanently covers the snapshot's own traffic lights.
+/// The hover band that covers the snapshot's own traffic lights.
 ///
 /// The band is clamped to the stand-in bounds and is returned even when the
 /// stand-in is too small for the control cluster: covering the snapshot's
 /// lights must not depend on the buttons fitting.
 pub fn standin_control_band(standin: Rect, spec: &StandInControlsPresentationSpec) -> Option<Rect> {
-    if !spec.enabled || !spec.blur {
+    if !spec.enabled {
         return None;
     }
     let width = spec.band_width.min(standin.size.width).max(0.0);

@@ -1,6 +1,6 @@
-//! Pixels and `CGImage`s the blur tests build by hand.
+//! Pixels and `CGImage`s the image tests build by hand.
 
-use objc2_core_foundation::{CFMutableData, CFRetained, CFString, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFMutableData, CFRetained, CFString};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextCreateImage, CGBitmapContextGetData, CGColorSpace,
     CGImage, CGImageAlphaInfo,
@@ -56,36 +56,6 @@ pub(crate) fn bitmap(width: usize, height: usize, rgba: &[u8]) -> CFRetained<CGI
     assert!(!data.is_null());
     unsafe { std::slice::from_raw_parts_mut(data, width * height * 4) }.copy_from_slice(rgba);
     CGBitmapContextCreateImage(Some(&context)).unwrap()
-}
-
-pub(crate) fn pixels(image: &CGImage) -> Vec<u8> {
-    let width = CGImage::width(Some(image));
-    let height = CGImage::height(Some(image));
-    let space = CGColorSpace::new_device_rgb().unwrap();
-    let context = unsafe {
-        CGBitmapContextCreate(
-            std::ptr::null_mut(),
-            width,
-            height,
-            8,
-            width * 4,
-            Some(&space),
-            CGImageAlphaInfo::PremultipliedLast.0,
-        )
-    }
-    .unwrap();
-    objc2_core_graphics::CGContext::draw_image(
-        Some(&context),
-        CGRect::new(
-            CGPoint::new(0.0, 0.0),
-            CGSize::new(width as f64, height as f64),
-        ),
-        Some(image),
-    );
-    let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
-    assert!(!data.is_null());
-    let length = width * height * 4;
-    unsafe { std::slice::from_raw_parts(data, length) }.to_vec()
 }
 
 pub(crate) fn png_bytes(image: &CGImage) -> Vec<u8> {

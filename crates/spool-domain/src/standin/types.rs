@@ -3,8 +3,8 @@ use crate::{LogicalWindowId, Size, WindowScreenshot};
 pub type StandIn = LogicalWindowId;
 
 /// How a stand-in is styled. A transitioning stand-in shows the capture sharp
-/// with no traffic lights or title band; a resident stand-in keeps the blurred
-/// picture and its controls.
+/// with no traffic lights, title band or resident chrome; a resident stand-in
+/// keeps the sharp picture with its resident chrome and controls.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum StandInMode {
     Transition,

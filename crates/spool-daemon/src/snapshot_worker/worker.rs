@@ -27,7 +27,6 @@ pub(crate) struct ThreadedSnapshotWorker<D, C, G> {
     capture: C,
     diagnostics: G,
     refresh_interval: Duration,
-    blur_radius_points: f64,
     command_tx: Option<Sender<SnapshotCommand>>,
     event_rx: Receiver<SnapshotWorkerEvent>,
     event_tx: Sender<SnapshotWorkerEvent>,
@@ -40,20 +39,13 @@ where
     C: Capture + Clone + Send + 'static,
     G: DiagnosticsReporting + Clone + Send + 'static,
 {
-    pub(crate) fn new(
-        refresh_interval_ms: i64,
-        desktop: D,
-        capture: C,
-        diagnostics: G,
-        blur_radius_points: f64,
-    ) -> Self {
+    pub(crate) fn new(refresh_interval_ms: i64, desktop: D, capture: C, diagnostics: G) -> Self {
         let (event_tx, event_rx) = mpsc::channel();
         Self {
             desktop,
             capture,
             diagnostics,
             refresh_interval: Duration::from_millis(refresh_interval_ms.max(50) as u64),
-            blur_radius_points,
             command_tx: None,
             event_rx,
             event_tx,
@@ -71,17 +63,8 @@ where
         let diagnostics = self.diagnostics.clone();
         let events = self.event_tx.clone();
         let interval = self.refresh_interval;
-        let blur_radius_points = self.blur_radius_points;
         self.join = Some(thread::spawn(move || {
-            run_worker(
-                command_rx,
-                events,
-                desktop,
-                capture,
-                diagnostics,
-                interval,
-                blur_radius_points,
-            );
+            run_worker(command_rx, events, desktop, capture, diagnostics, interval);
         }));
         self.command_tx = Some(command_tx);
     }
@@ -136,7 +119,6 @@ fn run_worker<D, C, G>(
     capture: C,
     diagnostics: G,
     interval: Duration,
-    blur_radius_points: f64,
 ) where
     D: WindowReading,
     C: Capture,
@@ -152,8 +134,7 @@ fn run_worker<D, C, G>(
                 generation,
                 target,
             }) => {
-                let mut target =
-                    RefreshTarget::with_target(window_id, generation, target, blur_radius_points);
+                let mut target = RefreshTarget::with_target(window_id, generation, target);
                 if let Some(event) = refresh_target(&mut target, &desktop, &capture, &diagnostics) {
                     let _ = events.send(event);
                 }

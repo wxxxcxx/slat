@@ -42,7 +42,8 @@ pub use primitives::{
 };
 pub use standin::{
     BAND_VEIL_PLATEAU_TRANSITION, STANDIN_FLIGHT_EASING_CONTROL_POINTS, STANDIN_SHEEN_STOP_COUNT,
-    StandInControlsPresentationSpec, StandInPresentationSpec, StandInSheenStop,
+    StandInControlsPresentationSpec, StandInPresentationSpec, StandInResidentChromeLayout,
+    StandInResidentChromeSpec, StandInSheenStop, standin_resident_chrome_layout,
 };
 pub use toast::{
     TOAST_APPEAR_DURATION_MS, TOAST_BACKGROUND_ALPHA, TOAST_CORNER_RADIUS, TOAST_FADE_DURATION_MS,

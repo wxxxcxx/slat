@@ -20,7 +20,7 @@ mod presentation;
 mod proxy;
 mod skylight;
 mod slot_grip;
-mod snapshot_blur;
+mod snapshot_image;
 mod standin_controls;
 mod system_capture;
 mod system_desktop;
