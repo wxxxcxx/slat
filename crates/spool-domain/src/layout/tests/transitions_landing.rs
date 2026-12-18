@@ -21,6 +21,7 @@ fn landing_writes_one_unpark_then_withdraws_the_cover() {
         &fixture.diagnostics,
         &mut fixture.standins,
         &mut memory,
+        500,
     );
 
     assert!(landed);
@@ -28,6 +29,11 @@ fn landing_writes_one_unpark_then_withdraws_the_cover() {
         fixture.state.borrow().writes,
         vec![(id, target)],
         "the landing is one instant Unpark placement"
+    );
+    assert_eq!(
+        fixture.standins.faded.borrow().as_slice(),
+        &[(id, 500)],
+        "a visible restore fades the stand-in out"
     );
     assert!(
         fixture
@@ -109,6 +115,7 @@ fn a_refused_landing_retains_the_cover_with_diagnostics() {
         &fixture.diagnostics,
         &mut fixture.standins,
         &mut memory,
+        500,
     );
 
     assert!(!landed);
@@ -320,6 +327,11 @@ fn preview_traversal_matches_the_landing_when_a_window_crosses_out_of_a_proxy() 
         &mut memory,
     );
     assert_eq!(report.written_windows, vec![id]);
+    assert_eq!(
+        fixture.standins.faded.borrow().as_slice(),
+        &[(id, 500)],
+        "the direct-write restore fades the stand-in out"
+    );
     // Item #164: the unpark arm moves the parked window off screen at the
     // landing size, then the placement writes the real frame; only then does
     // the stand-in retreat.
@@ -408,4 +420,74 @@ fn a_refused_restore_write_leaves_the_proxy_standin_covering() {
             .is_some_and(|effect| matches!(effect, LayoutEffect::SnapshotProxy { .. })),
         "the refused restore leaves the remembered proxy effect for the next pass"
     );
+}
+
+/// Off-Space landing hides the cover immediately even with the fade configured.
+#[test]
+fn off_space_landing_hides_immediately_without_fading() {
+    let id = LogicalWindowId(5_200_097);
+    let target = Rect::new(200.0, 100.0, 300.0, 200.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    let mut memory = LayoutMemory::default();
+
+    let landed = land_transition_window_off_space(
+        id,
+        LayoutEffect::PlaceRealWindow(target),
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+    );
+
+    assert!(landed);
+    assert!(fixture.standins.faded.borrow().is_empty());
+    assert!(fixture.standins.dismissals.borrow().contains(&id));
+}
+
+/// A parked real window (offscreen) is not a visible restore and never fades.
+#[test]
+fn parked_real_window_effect_dismisses_immediately() {
+    let id = LogicalWindowId(5_200_098);
+    let offscreen = Rect::new(-1000.0, -1000.0, 300.0, 200.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    let mut memory = LayoutMemory::default();
+
+    let landed = land_transition_window(
+        id,
+        LayoutEffect::ParkedRealWindow {
+            offscreen_rect: offscreen,
+        },
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+        500,
+    );
+
+    assert!(landed);
+    assert!(fixture.standins.faded.borrow().is_empty());
+    assert!(fixture.standins.dismissals.borrow().contains(&id));
+}
+
+/// A zero fade duration keeps the historical immediate hide on a visible restore.
+#[test]
+fn zero_fade_duration_dismisses_immediately() {
+    let id = LogicalWindowId(5_200_099);
+    let target = Rect::new(200.0, 100.0, 300.0, 200.0);
+    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    let mut memory = LayoutMemory::default();
+
+    let landed = land_transition_window(
+        id,
+        LayoutEffect::PlaceRealWindow(target),
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+        0,
+    );
+
+    assert!(landed);
+    assert!(fixture.standins.faded.borrow().is_empty());
+    assert!(fixture.standins.dismissals.borrow().contains(&id));
 }

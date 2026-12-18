@@ -64,6 +64,7 @@ impl KnownSpaces {
         diagnostics: &dyn DiagnosticsReporting,
         standins: &mut dyn StandInPresenter,
     ) -> bool {
+        let fade_out_ms = self.config.standin_fade_out_duration_ms;
         let Some(state) = self.spaces.get_mut(&space) else {
             return false;
         };
@@ -74,6 +75,7 @@ impl KnownSpaces {
             diagnostics,
             standins,
             &mut state.layout_memory,
+            fade_out_ms,
         )
     }
 

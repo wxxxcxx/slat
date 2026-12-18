@@ -38,6 +38,16 @@ impl StandInPresenter for ManagedStandIns {
         }
     }
 
+    fn dismiss_with_fade(&mut self, stand_in: StandIn, duration_ms: u64) {
+        if duration_ms == 0 {
+            self.dismiss(stand_in);
+            return;
+        }
+        if self.forget_presentation(stand_in) {
+            self.presenter.dismiss_with_fade(stand_in, duration_ms);
+        }
+    }
+
     fn retire(&mut self, stand_in: StandIn) {
         // Destroy path: the ADR-0024 wrong-Space rebuild and a window that
         // left management. The screenshot cache survives for the rebuild; the

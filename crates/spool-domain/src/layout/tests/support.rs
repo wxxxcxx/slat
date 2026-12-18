@@ -193,6 +193,8 @@ pub(super) struct RecordingStandIns {
     /// The face each shown stand-in window currently occupies. It is the
     /// platform truth `exit_cover_flight` reads (Item #170 H1).
     pub(super) shown: RefCell<HashMap<LogicalWindowId, Rect>>,
+    /// Visible restores dismissed through `dismiss_with_fade`, with duration.
+    pub(super) faded: RefCell<Vec<(LogicalWindowId, u64)>>,
     /// Every capture registration, in order, so a test can assert which
     /// geometry the exit's cover asks the worker for (Item #170 H1).
     pub(super) snapshot_registrations: RefCell<Vec<(LogicalWindowId, SnapshotTarget)>>,
@@ -226,6 +228,11 @@ impl StandInPresenter for RecordingStandIns {
         self.note(format!("standin:dismiss:{}", stand_in.0));
         self.shown.borrow_mut().remove(&stand_in);
         self.dismissals.borrow_mut().push(stand_in);
+    }
+
+    fn dismiss_with_fade(&mut self, stand_in: StandIn, duration_ms: u64) {
+        self.faded.borrow_mut().push((stand_in, duration_ms));
+        self.dismiss(stand_in);
     }
 
     fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<Rect> {
@@ -280,6 +287,7 @@ pub(super) fn apply_interactive_layout(
         origin: crate::layout_presentation::PassOrigin::Background,
         screen_bounds,
         offscreen_corner: tree.config.offscreen_corner,
+        standin_fade_out_duration_ms: 500,
     };
     let mut presentation = InstantPresentation;
     crate::layout::interactive::apply_interactive_preview_with_transitions(
@@ -368,6 +376,7 @@ pub(super) fn run(
         origin: PassOrigin::Background,
         screen_bounds: fixture.screen,
         offscreen_corner: fixture.tree.config.offscreen_corner,
+        standin_fade_out_duration_ms: 500,
     };
     let mut presentation = InstantPresentation;
     apply_settled_layout_with_transitions(

@@ -97,6 +97,10 @@ pub(crate) fn validate_document(
         Some(value) => validator.space_stretch_duration_ms(value)?,
         None => built_in.space_stretch_duration_ms,
     };
+    let standin_fade_out_duration_ms = match Validator::field(entries, "standInFadeOutDurationMs") {
+        Some(value) => validator.standin_fade_out_duration_ms(value)?,
+        None => built_in.standin_fade_out_duration_ms,
+    };
     let focus_ring = match Validator::field(entries, "focusRing") {
         Some(value) => validator.focus_ring(value, "focusRing", built_in.focus_ring)?,
         None => built_in.focus_ring,
@@ -131,6 +135,7 @@ pub(crate) fn validate_document(
             layout_transition_duration_ms,
             space_switch_animation,
             space_stretch_duration_ms,
+            standin_fade_out_duration_ms,
             focus_ring,
             toast,
             key_bindings,
@@ -141,7 +146,7 @@ pub(crate) fn validate_document(
 }
 
 /// Every top-level key this build reads; anything else only warns.
-const TOP_LEVEL_FIELDS: [&str; 23] = [
+const TOP_LEVEL_FIELDS: [&str; 24] = [
     "schemaVersion",
     "spacePadding",
     "containerPadding",
@@ -163,6 +168,7 @@ const TOP_LEVEL_FIELDS: [&str; 23] = [
     "layoutTransitionDurationMs",
     "spaceSwitchAnimation",
     "spaceStretchDurationMs",
+    "standInFadeOutDurationMs",
     "keys",
     "windowRules",
 ];

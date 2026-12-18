@@ -5,7 +5,7 @@ use spool_domain::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FOCUS_RING_PULSE_COUNT_MAX,
     FocusRingConfig, FocusWrapping, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutPadding,
     OffscreenCorner, PresentationColor, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
-    SPACE_STRETCH_DURATION_MAX_MS, Size, SpaceSwitchAnimation,
+    SPACE_STRETCH_DURATION_MAX_MS, STANDIN_FADE_OUT_DURATION_MAX_MS, Size, SpaceSwitchAnimation,
 };
 
 impl Validator<'_> {
@@ -379,6 +379,25 @@ impl Validator<'_> {
                 format!(
                     "expected an integer from 0 through {}, found {number}",
                     SPACE_STRETCH_DURATION_MAX_MS
+                ),
+            ));
+        }
+        Ok(number as u32)
+    }
+
+    pub(super) fn standin_fade_out_duration_ms(
+        &self,
+        value: &ConfigValue,
+    ) -> Result<u32, ConfigError> {
+        let path = "standInFadeOutDurationMs";
+        let number = self.whole_number(value, path)?;
+        if number < 0 || number > STANDIN_FADE_OUT_DURATION_MAX_MS as i64 {
+            return Err(self.value_error(
+                value,
+                path,
+                format!(
+                    "expected an integer from 0 through {}, found {number}",
+                    STANDIN_FADE_OUT_DURATION_MAX_MS
                 ),
             ));
         }

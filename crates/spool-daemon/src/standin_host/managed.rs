@@ -49,6 +49,8 @@ pub(crate) struct ManagedStandIns {
     /// The `standin-space` diagnostic sink for suppressed parking and other
     /// presentation decisions this wrapper makes on the engine's behalf.
     pub(super) diagnostics: Box<dyn DiagnosticsReporting>,
+    /// Configured fade-out duration for visible restores (`0` hides at once).
+    pub(super) standin_fade_out_duration_ms: u32,
 }
 
 impl ManagedStandIns {
@@ -60,6 +62,7 @@ impl ManagedStandIns {
         window_reading: Box<dyn WindowReading>,
         display_reading: Box<dyn DisplayAndSpaceReading>,
         diagnostics: Box<dyn DiagnosticsReporting>,
+        standin_fade_out_duration_ms: u32,
     ) -> Self {
         Self {
             presenter,
@@ -79,6 +82,7 @@ impl ManagedStandIns {
             control_grace: ControlGrace::empty(),
             transition_resize_parking_suppressed: BTreeSet::new(),
             diagnostics,
+            standin_fade_out_duration_ms,
         }
     }
 

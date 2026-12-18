@@ -193,6 +193,7 @@ fn a_resize_deferred_by_a_control_action_grace_is_written_once_the_grace_ends() 
         Box::new(ScriptedDesktop::default()),
         Box::new(ScriptedDesktop::default()),
         Box::new(TestDiagnostics::default()),
+        500,
     );
     managed.present(
         LogicalWindowId(1),

@@ -75,6 +75,12 @@ windowFrameAnimation = true
 layoutTransitionAnimation = true
 layoutTransitionDurationMs = 700
 
+# Stand-in fade-out when a restored real window takes over the container,
+# in milliseconds (0..2000). `0` disables the fade and hides the stand-in
+# immediately; non-restore hides (Space switch, tiling off, shutdown) never
+# fade.
+standInFadeOutDurationMs = 500
+
 # Space Switch transition. `system` plays macOS's own transition; `stretch`
 # plays a controllable swipe of spaceStretchDurationMs milliseconds (0..1000);
 # `instant` uses the original single-step swipe. Misspelled or unknown keys at

@@ -12,6 +12,14 @@ pub trait StandInPresenter {
     /// its proxy window.
     fn set_mode(&mut self, _stand_in: StandIn, _mode: StandInMode) {}
     fn dismiss(&mut self, stand_in: StandIn);
+    /// Withdraw a stand-in whose real window has just been restored, fading
+    /// its opacity to zero over `duration_ms`. `dismiss` stays the immediate
+    /// hide every non-restore path uses (Space switch, tiling off, shutdown,
+    /// retire); presenters without fade support fall back to it.
+    fn dismiss_with_fade(&mut self, stand_in: StandIn, duration_ms: u64) {
+        let _ = duration_ms;
+        self.dismiss(stand_in);
+    }
     /// Destroy the proxy window and forget its instance. Dismissal only hides
     /// (ADR-0038 §5), so only three paths retire: daemon shutdown, the ADR-0024
     /// wrong-Space rebuild (a resident window keeps the Space it was ordered in

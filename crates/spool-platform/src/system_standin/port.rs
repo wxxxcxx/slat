@@ -21,6 +21,7 @@ use std::ptr::NonNull;
 impl StandInPresenter for SystemStandInPresenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
         let stand_in = legacy_logical_to_surface(stand_in);
+        self.cancel_fade(stand_in);
         let presentation = self.presentation;
         let app_kit_rect = match self.app_kit_rect(rect) {
             Ok(rect) => rect,
@@ -94,6 +95,7 @@ impl StandInPresenter for SystemStandInPresenter {
     /// traffic lights / title band and the picture's blur are updated.
     fn set_mode(&mut self, stand_in: StandIn, mode: StandInMode) {
         let stand_in = legacy_logical_to_surface(stand_in);
+        self.cancel_fade(stand_in);
         self.modes.insert(stand_in, mode);
         let controls = self.controls;
         let effect_state = self.presentation.state;
@@ -107,9 +109,13 @@ impl StandInPresenter for SystemStandInPresenter {
         // A timeline of a dismissed stand-in can never land: drop its
         // bookkeeping with the window.
         self.frame_timeline_targets.end(stand_in);
+        self.cancel_fade(stand_in);
         self.hide(stand_in);
     }
 
+    fn dismiss_with_fade(&mut self, stand_in: StandIn, duration_ms: u64) {
+        super::fade::dismiss_with_fade(self, stand_in, duration_ms);
+    }
     /// Destroy one proxy and its stand-in content. The daemon's wrong-Space
     /// rebuild re-presents afterwards so the new window binds to the target
     /// Space: a resident proxy keeps the Space it was first ordered in on,
@@ -118,6 +124,7 @@ impl StandInPresenter for SystemStandInPresenter {
     fn retire(&mut self, stand_in: StandIn) {
         let stand_in = legacy_logical_to_surface(stand_in);
         self.frame_timeline_targets.end(stand_in);
+        self.cancel_fade(stand_in);
         self.modes.remove(&stand_in);
         self.windows.remove(&stand_in);
         self.proxies.retire(stand_in);
@@ -158,6 +165,7 @@ impl StandInPresenter for SystemStandInPresenter {
     /// the window and its children track it by autoresizing.
     fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {
         let stand_in = legacy_logical_to_surface(stand_in);
+        self.cancel_fade(stand_in);
         let Some(window) = self
             .proxies
             .get(stand_in)
@@ -184,6 +192,7 @@ impl StandInPresenter for SystemStandInPresenter {
         duration_ms: u64,
     ) -> bool {
         let stand_in = legacy_logical_to_surface(stand_in);
+        self.cancel_fade(stand_in);
         let Some(window) = self
             .proxies
             .get(stand_in)

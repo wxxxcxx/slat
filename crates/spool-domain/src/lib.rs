@@ -54,8 +54,9 @@ pub use config::{
     LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
     SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
     SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, STANDIN_BLUR_RADIUS_DEFAULT, STANDIN_BLUR_RADIUS_MAX,
-    SpaceSwitchAnimation, StandInControlsConfig, TOAST_DEFAULT_DURATION_MS, ToastConfig,
-    ToastPosition, ToastStrokeConfig,
+    STANDIN_FADE_OUT_DURATION_DEFAULT_MS, STANDIN_FADE_OUT_DURATION_MAX_MS, SpaceSwitchAnimation,
+    StandInControlsConfig, TOAST_DEFAULT_DURATION_MS, ToastConfig, ToastPosition,
+    ToastStrokeConfig,
 };
 pub use display::{
     DisplayInfo, OwnedDisplay, OwnerRule, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,

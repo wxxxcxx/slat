@@ -217,6 +217,7 @@ fn a_settled_pass_leaves_an_in_flight_window_alone() {
         origin: PassOrigin::Command,
         screen_bounds: screen,
         offscreen_corner: host.spaces.config().offscreen_corner,
+        standin_fade_out_duration_ms: 500,
     };
     let decision = host.presentation.decide(
         logical,

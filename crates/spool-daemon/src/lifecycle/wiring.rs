@@ -198,6 +198,7 @@ pub(crate) fn wire_daemon(
             run_config.log_path.clone(),
             spool_domain::DiagnosticCategory::StandinSpace,
         )),
+        engine_config.standin_fade_out_duration_ms,
     );
     let hotkey_bindings = engine_config.key_bindings.clone();
     let loop_hz = engine_config.loop_hz;

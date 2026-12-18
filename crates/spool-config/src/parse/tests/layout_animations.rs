@@ -183,3 +183,35 @@ fn focus_wrapping_accepts_i3_spellings_and_booleans() {
         FocusWrapping::Workspace
     );
 }
+
+#[test]
+fn standin_fade_out_defaults_to_500_and_accepts_its_whole_range() {
+    assert_eq!(parse("").unwrap().standin_fade_out_duration_ms, 500);
+    for (source, expected) in [
+        ("standInFadeOutDurationMs = 0", 0),
+        ("standInFadeOutDurationMs = 2000", 2000),
+    ] {
+        let config = parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert_eq!(config.standin_fade_out_duration_ms, expected, "{source}");
+    }
+}
+
+#[test]
+fn invalid_standin_fade_out_values_reject_the_whole_chunk() {
+    for source in [
+        "standInFadeOutDurationMs = 2001",
+        "standInFadeOutDurationMs = -1",
+        "standInFadeOutDurationMs = 2.5",
+        "standInFadeOutDurationMs = true",
+    ] {
+        let error = parse(&toml(&format!("{source}\ncontainerPadding = 12\n"))).unwrap_err();
+        assert!(
+            error.to_string().contains("standInFadeOutDurationMs"),
+            "{source}: {error}"
+        );
+    }
+    assert_eq!(
+        parse("containerPadding = 12").unwrap().container_padding,
+        12.0
+    );
+}

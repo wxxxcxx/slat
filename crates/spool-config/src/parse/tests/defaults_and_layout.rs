@@ -50,6 +50,11 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
         config.space_stretch_duration_ms,
         defaults.space_stretch_duration_ms
     );
+    assert_eq!(
+        config.standin_fade_out_duration_ms,
+        defaults.standin_fade_out_duration_ms
+    );
+    assert_eq!(config.standin_fade_out_duration_ms, 500);
     assert_eq!(config.space_switch_animation.as_str(), "system");
     assert_eq!(config.space_stretch_duration_ms, 250);
     assert_eq!(config.key_bindings.len(), 50);

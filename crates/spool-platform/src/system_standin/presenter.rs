@@ -22,7 +22,9 @@ use spool_domain::{
     DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandInControlsPresentationSpec,
     StandInMode, StandInPresentationSpec, WindowId, WindowReading,
 };
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub struct SystemStandInPresenter {
     pub(super) marker: MainThreadMarker,
@@ -47,6 +49,13 @@ pub struct SystemStandInPresenter {
     /// Per-stand-in visual mode, including stand-ins whose proxy window has
     /// not been created yet (the mode is applied when `ensure_standin` runs).
     pub(super) modes: BTreeMap<WindowId, StandInMode>,
+    /// Per-stand-in fade generation tokens. Every fade-out captures its token
+    /// and only the completion that still matches may order the window out, so
+    /// an interrupted fade can never hide a proxy that has been reused.
+    pub(super) fade_generations: Rc<RefCell<BTreeMap<WindowId, u64>>>,
+    /// Monotonic token source for fade-outs, so a token removed on cancel is
+    /// never reused while an old completion may still be in flight.
+    pub(super) next_fade_generation: u64,
 }
 
 impl SystemStandInPresenter {
@@ -67,6 +76,8 @@ impl SystemStandInPresenter {
             windows: BTreeMap::new(),
             frame_timeline_targets: FrameTimelineTargets::default(),
             modes: BTreeMap::new(),
+            fade_generations: Rc::new(RefCell::new(BTreeMap::new())),
+            next_fade_generation: 0,
         })
     }
 
@@ -189,6 +200,20 @@ impl SystemStandInPresenter {
         ))
     }
 
+    /// The proxy window's current opacity, if the proxy exists.
+    pub fn stand_in_window_alpha(&self, stand_in: WindowId) -> Option<f64> {
+        self.proxies
+            .get(stand_in)
+            .map(|proxy| proxy.window().alphaValue())
+    }
+
+    /// Whether the proxy window currently ignores pointer events.
+    pub fn stand_in_window_ignores_mouse_events(&self, stand_in: WindowId) -> Option<bool> {
+        self.proxies
+            .get(stand_in)
+            .map(|proxy| proxy.window().ignoresMouseEvents())
+    }
+
     /// How many stand-ins are on screen. A hidden-but-resident proxy is not
     /// presented (see `resident_count` for existence).
     pub fn presented_count(&self) -> usize {
@@ -253,6 +278,7 @@ impl SystemStandInPresenter {
     pub fn retire_all(&mut self) {
         self.windows.clear();
         self.modes.clear();
+        self.fade_generations.borrow_mut().clear();
         self.proxies.retire_all();
     }
 

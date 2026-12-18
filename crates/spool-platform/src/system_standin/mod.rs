@@ -1,5 +1,6 @@
 //! AppKit implementation of the StandInPresenter engine port.
 
+mod fade;
 mod helpers;
 mod picture;
 mod port;

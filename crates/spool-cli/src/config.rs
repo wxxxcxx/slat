@@ -67,6 +67,10 @@ pub(crate) fn run(command: ConfigCommand) -> i32 {
                         document.layout.space_stretch_duration_ms
                     );
                     println!(
+                        "standInFadeOutDurationMs: {}",
+                        document.layout.standin_fade_out_duration_ms
+                    );
+                    println!(
                         "focusRing: enabled={} color={} durationMs={} strokeWidth={} \
                          outset={} glowRadius={} glowOpacity={} pulseCount={}",
                         focus_ring.enabled,

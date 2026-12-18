@@ -171,8 +171,16 @@ impl EngineStandIns for ManagedStandIns {
         });
         if landing == StandInLanding::Hide {
             self.forget_presentation(logical);
+            let fade_out_ms = self.standin_fade_out_duration_ms;
+            if fade_out_ms > 0 {
+                self.presenter
+                    .dismiss_with_fade(logical, u64::from(fade_out_ms));
+            } else {
+                self.presenter.dismiss(logical);
+            }
+        } else {
+            self.presenter.settle(logical, landing);
         }
-        self.presenter.settle(logical, landing);
         landing
     }
 

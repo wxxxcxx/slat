@@ -142,13 +142,19 @@ pub(super) fn finish_effect(
     window_id: LogicalWindowId,
     effect: LayoutEffect,
     standins: &mut dyn StandInPresenter,
+    fade_out_ms: u32,
 ) {
     // Write first, cover second (ADR-0021): a placed window dismisses the
     // cover it landed under, and a parked window dismisses the cover only
     // after its park write succeeded — never before, which would expose the
-    // real window.
+    // real window. Only a visible real-window restore fades out; an offscreen
+    // park keeps the immediate hide.
     if !matches!(effect, LayoutEffect::SnapshotProxy { .. }) {
-        standins.dismiss(window_id);
+        if matches!(effect, LayoutEffect::PlaceRealWindow(_)) && fade_out_ms > 0 {
+            standins.dismiss_with_fade(window_id, u64::from(fade_out_ms));
+        } else {
+            standins.dismiss(window_id);
+        }
         standins.unregister_snapshot(window_id);
     }
 }
@@ -290,6 +296,7 @@ fn write_effect_with(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_effect(
     window_id: LogicalWindowId,
     intent: WriteNote<'_>,
@@ -298,11 +305,12 @@ pub(super) fn apply_effect(
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
     report: &mut LayoutPassReport,
+    fade_out_ms: u32,
 ) -> Result<(), WindowWriteError> {
     prepare_effect(window_id, effect, standins);
     let result = write_effect(window_id, effect, intent, writer, diagnostics, report);
     if result.is_ok() {
-        finish_effect(window_id, effect, standins);
+        finish_effect(window_id, effect, standins, fade_out_ms);
     }
     result
 }
@@ -370,6 +378,7 @@ pub(super) fn apply_effect_from_park(
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
     report: &mut LayoutPassReport,
+    fade_out_ms: u32,
 ) -> Result<(), WindowWriteError> {
     prepare_effect(window_id, effect, standins);
     let result = write_effect_from_park(
@@ -382,7 +391,7 @@ pub(super) fn apply_effect_from_park(
         report,
     );
     if result.is_ok() {
-        finish_effect(window_id, effect, standins);
+        finish_effect(window_id, effect, standins, fade_out_ms);
     }
     result
 }

@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 /// cover are both diagnosed, never silent (engineering rule 5).
 // The landing's facts: window, effect, and the ports it needs (restore.rs
 // precedent).
+#[allow(clippy::too_many_arguments)]
 pub fn land_transition_window(
     window_id: LogicalWindowId,
     effect: LayoutEffect,
@@ -23,6 +24,7 @@ pub fn land_transition_window(
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
+    fade_out_ms: u32,
 ) -> bool {
     let target = effect.frame();
     match writer.write(
@@ -30,7 +32,7 @@ pub fn land_transition_window(
         WriteIntent::unpark(target),
     ) {
         Ok(()) => {
-            finish_effect(window_id, effect, standins);
+            finish_effect(window_id, effect, standins, fade_out_ms);
             memory.record_applied(window_id, effect);
             true
         }
@@ -66,5 +68,6 @@ pub fn land_transition_window_off_space(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
 ) -> bool {
-    land_transition_window(window_id, effect, writer, diagnostics, standins, memory)
+    // Off-Space landing is not a visible restore: hide the cover at once.
+    land_transition_window(window_id, effect, writer, diagnostics, standins, memory, 0)
 }

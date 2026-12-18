@@ -78,7 +78,7 @@ keys = [
             concat!(
                 "config: {}\nformat: toml\nwindowFrameAnimation: true\n",
                 "layoutTransitionAnimation: true\nlayoutTransitionDurationMs: 700\n",
-                "spaceSwitchAnimation: system\nspaceStretchDurationMs: 250\n",
+                "spaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nstandInFadeOutDurationMs: 500\n",
                 "focusRing: enabled=true color=accent durationMs=900 strokeWidth=3 outset=3 \
                  glowRadius=6 glowOpacity=0.35 pulseCount=2\n",
                 "toast: enabled=true durationMs=800 position=top shadow=true strokeWidth=0 strokeColor=white\n",

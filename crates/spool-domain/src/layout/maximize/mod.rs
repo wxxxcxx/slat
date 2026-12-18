@@ -317,7 +317,12 @@ pub fn apply_maximize_layout(
         if in_place_now {
             if !already_applied {
                 prepare_effect(window_id, effect, standins);
-                finish_effect(window_id, effect, standins);
+                finish_effect(
+                    window_id,
+                    effect,
+                    standins,
+                    config.standin_fade_out_duration_ms,
+                );
             }
             memory.clear_mismatch(window_id);
             memory.reaffirm_applied(window_id, effect);
@@ -374,6 +379,7 @@ pub fn apply_maximize_layout(
                 diagnostics,
                 standins,
                 &mut report,
+                config.standin_fade_out_duration_ms,
             ),
             None => apply_effect(
                 window_id,
@@ -383,6 +389,7 @@ pub fn apply_maximize_layout(
                 diagnostics,
                 standins,
                 &mut report,
+                config.standin_fade_out_duration_ms,
             ),
         };
         let accepted = result.is_ok();

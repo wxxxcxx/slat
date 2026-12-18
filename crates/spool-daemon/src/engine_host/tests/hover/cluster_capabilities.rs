@@ -20,6 +20,7 @@ fn hover_reaches_the_platform_presenter_through_the_production_standin_wrapper()
         Box::new(ScriptedDesktop::default()),
         Box::new(ScriptedDesktop::default()),
         Box::new(TestDiagnostics::default()),
+        500,
     );
     managed.present(
         LogicalWindowId(1),

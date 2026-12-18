@@ -99,6 +99,7 @@ fn start_flight(host: &mut Host, window_id: WindowId, _from: Rect, _to: Rect, no
         origin: PassOrigin::Command,
         screen_bounds: display.visible_frame,
         offscreen_corner: host.spaces.config().offscreen_corner,
+        standin_fade_out_duration_ms: 500,
     };
     let decision = host.presentation.decide(
         logical,

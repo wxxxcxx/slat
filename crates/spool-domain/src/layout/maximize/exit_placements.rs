@@ -196,6 +196,7 @@ pub fn apply_maximize_exit_placements(
                 diagnostics,
                 standins,
                 &mut report,
+                config.standin_fade_out_duration_ms,
             ),
             None => apply_effect(
                 window_id,
@@ -205,6 +206,7 @@ pub fn apply_maximize_exit_placements(
                 diagnostics,
                 standins,
                 &mut report,
+                config.standin_fade_out_duration_ms,
             ),
         };
         let status = match result {

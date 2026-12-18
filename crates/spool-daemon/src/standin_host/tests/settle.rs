@@ -53,6 +53,14 @@ type SettleFixture = (
 );
 
 fn settle_fixture(desktop: &spool_testkit::ScriptedDesktop, presenter: Presenter) -> SettleFixture {
+    settle_fixture_with_fade(desktop, presenter, 500)
+}
+
+fn settle_fixture_with_fade(
+    desktop: &spool_testkit::ScriptedDesktop,
+    presenter: Presenter,
+    standin_fade_out_duration_ms: u32,
+) -> SettleFixture {
     let dismissed = presenter.dismissed.clone();
     let events = presenter.events.clone();
     let managed = ManagedStandIns::new(
@@ -62,6 +70,7 @@ fn settle_fixture(desktop: &spool_testkit::ScriptedDesktop, presenter: Presenter
         Box::new(desktop.clone()),
         Box::new(desktop.clone()),
         Box::new(RecordingDiagnostics::default()),
+        standin_fade_out_duration_ms,
     );
     (managed, dismissed, events)
 }
@@ -331,4 +340,54 @@ fn a_hidden_proxy_is_resident_but_present_nowhere_else() {
         .map(|(window_id, _)| window_id)
         .collect();
     assert!(reconciliation.is_empty());
+}
+
+#[test]
+fn settle_hide_uses_the_configured_fade_duration() {
+    let window_id = WindowId(82);
+    let desktop =
+        spool_testkit::ScriptedDesktop::new(scripted_state(Some(live_window(window_id, COVER))));
+    let presenter = Presenter::default();
+    let faded = presenter.faded.clone();
+    let (mut managed, dismissed, _) = settle_fixture_with_fade(&desktop, presenter, 500);
+    managed.present(
+        legacy_surface_to_logical(window_id),
+        COVER,
+        StandInContent::Snapshot(None),
+    );
+    assert_eq!(
+        EngineStandIns::settle(
+            &mut managed,
+            legacy_surface_to_logical(window_id),
+            StandInWrite::Written
+        ),
+        StandInLanding::Hide
+    );
+    assert_eq!(*faded.borrow(), vec![(window_id, 500)]);
+    assert_eq!(*dismissed.borrow(), vec![window_id]);
+}
+
+#[test]
+fn settle_hide_with_zero_fade_dismisses_immediately() {
+    let window_id = WindowId(83);
+    let desktop =
+        spool_testkit::ScriptedDesktop::new(scripted_state(Some(live_window(window_id, COVER))));
+    let presenter = Presenter::default();
+    let faded = presenter.faded.clone();
+    let (mut managed, dismissed, _) = settle_fixture_with_fade(&desktop, presenter, 0);
+    managed.present(
+        legacy_surface_to_logical(window_id),
+        COVER,
+        StandInContent::Snapshot(None),
+    );
+    assert_eq!(
+        EngineStandIns::settle(
+            &mut managed,
+            legacy_surface_to_logical(window_id),
+            StandInWrite::Written
+        ),
+        StandInLanding::Hide
+    );
+    assert!(faded.borrow().is_empty());
+    assert_eq!(*dismissed.borrow(), vec![window_id]);
 }

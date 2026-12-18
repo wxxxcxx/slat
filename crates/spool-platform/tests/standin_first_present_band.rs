@@ -378,6 +378,58 @@ fn main() {
         "a successful Blank must not leave an old band picture behind: {still_blank:?}"
     );
 
+    // Item #168: restoring a real window fades a shown stand-in out. The
+    // logical state goes Hidden at once (facts say absent) and the window
+    // ignores pointer events while the fade runs.
+    presenter.present(stand_in, rect, StandInContent::Snapshot(None));
+    assert_eq!(presenter.presented_count(), 1);
+    presenter.dismiss_with_fade(stand_in, 500);
+    assert!(
+        presenter.window_attributes(surface).is_none(),
+        "a fading stand-in is logically hidden"
+    );
+    assert_eq!(presenter.presented_count(), 0);
+    assert_eq!(
+        presenter.stand_in_window_ignores_mouse_events(surface),
+        Some(true),
+        "a fading stand-in passes pointer events through"
+    );
+
+    // Interrupting mid-fade with a new present restores full opacity and
+    // pointer handling at once and keeps the reused window on screen.
+    presenter.present(stand_in, rect, StandInContent::Snapshot(None));
+    assert_eq!(
+        presenter.stand_in_window_alpha(surface),
+        Some(1.0),
+        "a present cancels the fade and restores full opacity"
+    );
+    assert_eq!(
+        presenter.stand_in_window_ignores_mouse_events(surface),
+        Some(false)
+    );
+    assert_eq!(presenter.presented_count(), 1);
+
+    // A short fade that finishes after an interrupting present must not hide
+    // the reused window: the generation token invalidates its completion.
+    presenter.dismiss_with_fade(stand_in, 20);
+    presenter.present(stand_in, rect, StandInContent::Snapshot(None));
+    let deadline = Instant::now() + std::time::Duration::from_millis(120);
+    while Instant::now() < deadline {
+        let until = objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(0.01);
+        objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(&until);
+    }
+    assert_eq!(
+        presenter.presented_count(),
+        1,
+        "the cancelled fade completion must not hide the reused window"
+    );
+    assert_eq!(presenter.stand_in_window_alpha(surface), Some(1.0));
+    assert_eq!(
+        presenter.stand_in_window_ignores_mouse_events(surface),
+        Some(false)
+    );
+    assert!(presenter.window_attributes(surface).is_some());
+
     presenter.retire_all();
     assert_eq!(presenter.presented_count(), 0);
     assert_eq!(presenter.resident_count(), 0, "retire_all drops the proxy");

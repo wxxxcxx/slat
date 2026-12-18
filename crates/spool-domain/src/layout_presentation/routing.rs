@@ -71,6 +71,8 @@ pub struct PassFacts {
     pub screen_bounds: Rect,
     /// Where parked windows wait offscreen.
     pub offscreen_corner: crate::OffscreenCorner,
+    /// Configured stand-in fade-out duration for visible restores.
+    pub standin_fade_out_duration_ms: u32,
 }
 
 /// Which of the ADR-0044 §1 accommodation branches one changed window takes.

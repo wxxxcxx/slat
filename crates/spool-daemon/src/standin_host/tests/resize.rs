@@ -145,6 +145,7 @@ fn a_resize_request_under_a_layout_transition_is_suppressed_until_the_animation_
         Box::new(spool_testkit::ScriptedDesktop::default()),
         Box::new(spool_testkit::ScriptedDesktop::default()),
         Box::new(diagnostics),
+        500,
     );
     let window_id = WindowId(59);
     managed.register_snapshot(

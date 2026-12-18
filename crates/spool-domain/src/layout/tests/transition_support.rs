@@ -147,5 +147,6 @@ pub(super) fn command_pass(screen: Rect, offscreen_corner: OffscreenCorner) -> P
         origin: PassOrigin::Command,
         screen_bounds: screen,
         offscreen_corner,
+        standin_fade_out_duration_ms: 500,
     }
 }

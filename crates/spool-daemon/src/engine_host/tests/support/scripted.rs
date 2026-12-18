@@ -181,6 +181,7 @@ pub(crate) fn seed_stand_in_flight_at(
         origin: PassOrigin::Command,
         screen_bounds: display,
         offscreen_corner: corner,
+        standin_fade_out_duration_ms: 500,
     };
     // The target fits, so the unified route takes the landing intent.
     let limits = WindowLimits::unconstrained();

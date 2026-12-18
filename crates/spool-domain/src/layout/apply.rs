@@ -230,6 +230,7 @@ pub(in crate::layout) fn land(
                         memory,
                         &mut report,
                         &mut begins,
+                        facts.standin_fade_out_duration_ms,
                     );
                     continue;
                 }
@@ -301,6 +302,7 @@ pub(in crate::layout) fn land(
                         diagnostics,
                         standins,
                         &mut report,
+                        facts.standin_fade_out_duration_ms,
                     ),
                     None => apply_effect(
                         window_id,
@@ -310,6 +312,7 @@ pub(in crate::layout) fn land(
                         diagnostics,
                         standins,
                         &mut report,
+                        facts.standin_fade_out_duration_ms,
                     ),
                 };
                 let accepted = result.is_ok();
@@ -347,7 +350,12 @@ pub(in crate::layout) fn land(
             } => {
                 if needs_standin_settle {
                     prepare_effect(window_id, effect, standins);
-                    finish_effect(window_id, effect, standins);
+                    finish_effect(
+                        window_id,
+                        effect,
+                        standins,
+                        facts.standin_fade_out_duration_ms,
+                    );
                 }
                 skip_entry(
                     &mut report,

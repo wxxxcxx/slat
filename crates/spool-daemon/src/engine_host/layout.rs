@@ -91,6 +91,7 @@ where
             origin,
             screen_bounds: display.visible_frame,
             offscreen_corner: self.spaces.config().offscreen_corner,
+            standin_fade_out_duration_ms: self.spaces.config().standin_fade_out_duration_ms,
         };
         // The interactive pass runs directly against the current Known
         // Space's state, like the settled pass below (see the wiring note
@@ -190,6 +191,7 @@ where
             origin,
             screen_bounds: display.visible_frame,
             offscreen_corner: self.spaces.config().offscreen_corner,
+            standin_fade_out_duration_ms: self.spaces.config().standin_fade_out_duration_ms,
         };
         // The layout pass runs directly against the current Known Space's
         // state (ADR-0042: the daemon owns origin, writer wrapping and the

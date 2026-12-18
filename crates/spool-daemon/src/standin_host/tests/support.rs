@@ -58,6 +58,7 @@ pub(super) fn managed_with_diagnostics(
         Box::new(spool_testkit::ScriptedDesktop::default()),
         Box::new(spool_testkit::ScriptedDesktop::default()),
         diagnostics,
+        500,
     )
 }
 
@@ -69,6 +70,7 @@ pub(super) struct Presenter {
     /// stale pre-flight rect.
     pub(super) rects: Rc<RefCell<Vec<(WindowId, Rect)>>>,
     pub(super) dismissed: Rc<RefCell<Vec<WindowId>>>,
+    pub(super) faded: Rc<RefCell<Vec<(WindowId, u64)>>>,
     /// Windows whose platform proxy was destroyed (wrong-Space rebuild or
     /// leaving management), as opposed to merely hidden by `dismiss`.
     pub(super) retired: Rc<RefCell<Vec<WindowId>>>,
@@ -111,6 +113,13 @@ impl StandInPresenter for Presenter {
         self.proxies
             .borrow_mut()
             .insert(legacy_logical_to_surface(stand_in), false);
+    }
+
+    fn dismiss_with_fade(&mut self, stand_in: StandIn, duration_ms: u64) {
+        self.faded
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), duration_ms));
+        self.dismiss(stand_in);
     }
 
     fn retire(&mut self, stand_in: StandIn) {

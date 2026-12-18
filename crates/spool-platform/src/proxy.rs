@@ -109,6 +109,9 @@ pub(crate) trait Proxy {
     /// Order the window out and keep the instance. This is what `dismiss`
     /// does; only a wrong-Space rebuild or shutdown `retire`s.
     fn hide(&mut self);
+    /// Mark the proxy logically hidden without ordering the window out, so a
+    /// visible fade-out can keep drawing the window while facts report it gone.
+    fn mark_hidden(&mut self);
     /// Order the window out and drop the instance.
     fn retire(self);
 }
@@ -125,6 +128,10 @@ impl Proxy for ProxyWindow {
 
     fn hide(&mut self) {
         self.window.orderOut(None);
+        self.state = self.state.after_hide();
+    }
+
+    fn mark_hidden(&mut self) {
         self.state = self.state.after_hide();
     }
 
@@ -185,6 +192,15 @@ impl<P: Proxy> ProxyRegistry<P> {
             return false;
         };
         proxy.hide();
+        true
+    }
+
+    /// Marks one proxy logically hidden without ordering its window out.
+    pub(crate) fn mark_hidden(&mut self, id: WindowId) -> bool {
+        let Some(proxy) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        proxy.mark_hidden();
         true
     }
 
@@ -266,6 +282,10 @@ mod tests {
 
         fn hide(&mut self) {
             self.calls.borrow_mut().push(Call::Hide);
+            self.state = self.state.after_hide();
+        }
+
+        fn mark_hidden(&mut self) {
             self.state = self.state.after_hide();
         }
 
@@ -393,5 +413,55 @@ mod tests {
                 .count(),
             2
         );
+    }
+}
+
+#[cfg(test)]
+mod mark_hidden_tests {
+    use super::{Proxy, ProxyRegistry, ProxyState};
+    use spool_domain::WindowId;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct Fake {
+        state: ProxyState,
+        hides: Rc<RefCell<usize>>,
+    }
+
+    impl Proxy for Fake {
+        fn state(&self) -> ProxyState {
+            self.state
+        }
+        fn show(&mut self) {
+            self.state = ProxyState::Shown;
+        }
+        fn hide(&mut self) {
+            *self.hides.borrow_mut() += 1;
+            self.state = ProxyState::Hidden;
+        }
+        fn mark_hidden(&mut self) {
+            self.state = ProxyState::Hidden;
+        }
+        fn retire(self) {}
+    }
+
+    #[test]
+    fn mark_hidden_hides_logically_without_ordering_the_window_out() {
+        let hides = Rc::new(RefCell::new(0));
+        let mut proxies = ProxyRegistry::new();
+        let id = WindowId(11);
+        let hides_for_proxy = Rc::clone(&hides);
+        proxies.ensure(id, || Fake {
+            state: ProxyState::Hidden,
+            hides: hides_for_proxy,
+        });
+        proxies.show(id);
+        assert!(proxies.is_shown(id));
+
+        assert!(proxies.mark_hidden(id));
+        assert_eq!(proxies.state(id), Some(ProxyState::Hidden));
+        assert_eq!(*hides.borrow(), 0, "mark_hidden keeps the window on screen");
+        assert!(proxies.contains(id));
+        assert!(!proxies.mark_hidden(WindowId(999)));
     }
 }

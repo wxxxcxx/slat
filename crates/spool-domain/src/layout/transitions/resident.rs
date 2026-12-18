@@ -27,6 +27,7 @@ pub(in crate::layout) fn resident_proxy_begin(
     memory: &mut LayoutMemory,
     report: &mut LayoutPassReport,
     begins: &mut Vec<PresentationBegin>,
+    fade_out_ms: u32,
 ) {
     match effect {
         LayoutEffect::SnapshotProxy { .. } => {
@@ -47,6 +48,7 @@ pub(in crate::layout) fn resident_proxy_begin(
                 diagnostics,
                 standins,
                 report,
+                fade_out_ms,
             );
             if result.is_ok() {
                 memory.record_applied(window_id, effect);

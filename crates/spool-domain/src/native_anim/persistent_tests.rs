@@ -44,6 +44,7 @@ fn command_pass_with(screen: Rect) -> crate::PassFacts {
         origin: crate::PassOrigin::Swap,
         screen_bounds: screen,
         offscreen_corner: crate::OffscreenCorner::BottomRight,
+        standin_fade_out_duration_ms: 500,
     }
 }
 
@@ -238,6 +239,7 @@ fn resident_proxy_background_pass_writes_instantly() {
         origin: crate::PassOrigin::Background,
         screen_bounds: screen,
         offscreen_corner: crate::OffscreenCorner::BottomRight,
+        standin_fade_out_duration_ms: 500,
     };
     let decision = native.decide_for_pass(
         LogicalWindowId(25),
@@ -278,6 +280,7 @@ fn resident_flight_retargets_from_background() {
         origin: crate::PassOrigin::Background,
         screen_bounds: screen,
         offscreen_corner: crate::OffscreenCorner::BottomRight,
+        standin_fade_out_duration_ms: 500,
     };
     let decision = native.decide_for_pass(
         LogicalWindowId(27),

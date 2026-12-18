@@ -81,6 +81,7 @@ pub(crate) fn run_settled_pass_on_engine(
         origin: spool_domain::PassOrigin::Background,
         screen_bounds,
         offscreen_corner: host.spaces.config().offscreen_corner,
+        standin_fade_out_duration_ms: 500,
     };
     let focus = host.focus_owner();
     let Some((tree, memory)) = host.spaces.layout_pass_state(space, focus) else {

@@ -270,6 +270,7 @@ fn animation_off_starts_no_stand_in_timeline() {
         origin: PassOrigin::Command,
         screen_bounds: display.visible_frame,
         offscreen_corner: host.spaces.config().offscreen_corner,
+        standin_fade_out_duration_ms: 500,
     };
     let decision = host.presentation.decide(
         LogicalWindowId(1),

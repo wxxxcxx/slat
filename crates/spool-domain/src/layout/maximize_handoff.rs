@@ -88,6 +88,7 @@ pub fn apply_maximize_handoff(
             standins,
             memory,
             &mut report,
+            config.standin_fade_out_duration_ms,
         );
     }
     // Incoming target flies a stand-in from its return frame to the maximize
@@ -118,6 +119,7 @@ pub fn apply_maximize_handoff(
             standins,
             memory,
             &mut report,
+            config.standin_fade_out_duration_ms,
         );
         let mut park_ok = true;
         if !already_parked {
@@ -177,6 +179,7 @@ pub fn apply_maximize_handoff(
             diagnostics,
             standins,
             &mut report,
+            config.standin_fade_out_duration_ms,
         ),
         None => apply_effect(
             target,
@@ -186,6 +189,7 @@ pub fn apply_maximize_handoff(
             diagnostics,
             standins,
             &mut report,
+            config.standin_fade_out_duration_ms,
         ),
     };
     let accepted = result.is_ok();
@@ -212,6 +216,7 @@ pub fn apply_maximize_handoff(
 
 /// Park the outgoing handoff target through the shared effect path (park
 /// write first, then dismiss any cover it holds).
+#[allow(clippy::too_many_arguments)]
 fn park_outgoing_via_effect(
     previous_target: LogicalWindowId,
     effect: LayoutEffect,
@@ -220,6 +225,7 @@ fn park_outgoing_via_effect(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
     report: &mut LayoutPassReport,
+    fade_out_ms: u32,
 ) {
     let from = memory
         .last_applied
@@ -237,6 +243,7 @@ fn park_outgoing_via_effect(
         diagnostics,
         standins,
         report,
+        fade_out_ms,
     );
     let status = match result {
         Ok(()) => {

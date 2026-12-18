@@ -248,6 +248,7 @@ fn the_off_screen_rule_does_not_consult_the_pass_origin() {
             origin,
             screen_bounds: screen,
             offscreen_corner: OffscreenCorner::BottomRight,
+            standin_fade_out_duration_ms: 500,
         };
         let _ = facts;
         assert_eq!(
