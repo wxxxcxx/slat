@@ -106,9 +106,6 @@ impl EngineFacts {
                 self.tiling_enabled = !self.tiling_enabled;
                 if !self.tiling_enabled {
                     spaces.clear_all_layout_memory();
-                    // Monocle is a tiling display mode: switching tiling off
-                    // retires it with the rest of the transient layout state.
-                    spaces.clear_all_monocle();
                 }
                 EngineCommandResult::Toggled {
                     tiling_enabled: self.tiling_enabled,

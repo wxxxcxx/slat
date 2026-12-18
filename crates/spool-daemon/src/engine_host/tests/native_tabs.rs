@@ -269,8 +269,8 @@ fn monocle_survives_a_tab_switch_even_when_focus_arrives_first() {
     host.request_reconcile();
 
     assert!(
-        host.spaces.is_monocle_in_space(SpaceId(7)),
-        "the tab switch must not leave Monocle"
+        host.spaces.maximize_for_space(SpaceId(7)).is_some(),
+        "the tab switch must not leave Maximize"
     );
     assert_eq!(
         host.spaces.maximize_target(),
@@ -416,7 +416,7 @@ fn ax_early_surface_folds_its_temporary_logical_slot_back_after_40ms() {
         mark.is_none_or(|mark| !mark.contains(DirtyReason::WindowVanished)),
         "folding the temporary slot must not schedule a WindowGone reflow"
     );
-    assert!(host.spaces.is_monocle_in_space(HANDOVER_SPACE));
+    assert!(host.spaces.maximize_for_space(HANDOVER_SPACE).is_some());
     assert_eq!(host.spaces.maximize_target(), Some(original));
     host.request_reconcile();
     assert_eq!(chain_ids(&host), chain_before);

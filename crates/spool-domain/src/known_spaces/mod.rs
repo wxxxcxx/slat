@@ -9,7 +9,7 @@ mod types;
 mod view;
 
 pub use monocle::{MonocleDecision, MonocleFocusFact, monocle_decision};
-pub use spaces::{KnownSpaces, MonocleHandoff};
+pub use spaces::KnownSpaces;
 pub use state::KnownSpaceState;
 pub use types::{
     ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,

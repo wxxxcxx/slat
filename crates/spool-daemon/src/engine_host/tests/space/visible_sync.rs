@@ -193,19 +193,13 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
         "the deferred exit is diagnosed: {:?}",
         diagnostics.0.borrow()
     );
-    // The readable Space exited and then re-evaluated its own Monocle, so its
-    // tiled focus holds the frame again and its neighbour parks once more.
-    assert!(host.spaces.is_monocle_in_space(SpaceId(8)));
-    assert_eq!(
-        host.spaces
-            .maximize_for_space(SpaceId(8))
-            .map(|state| state.target),
-        Some(legacy_surface_to_logical(WindowId(3)))
-    );
+    // Space 8's topology exit ends Maximize and restores its parked neighbour.
+    assert!(!host.spaces.is_maximizing());
+    assert!(host.spaces.maximize_for_space(SpaceId(8)).is_none());
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        !spool_domain::frame_is_visible(world.borrow().frames[&WindowId(4)], &[display]),
-        "the re-evaluated Monocle parks the neighbour again: {:?}",
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(4)], &[display]),
+        "the exited maximize restores the parked neighbour: {:?}",
         world.borrow().frames[&WindowId(4)]
     );
 
@@ -222,26 +216,13 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
         world.borrow().frames[&WindowId(2)]
     );
 
-    // Both exits are done: the chord now turns Space 8's Monocle off, and
-    // later dirty ticks never revive a mode the user ended.
-    world.borrow_mut().focused_window = Some(WindowId(3));
-    host.note_focus_event(Some(WindowId(3)));
-    world.borrow_mut().focused_window = Some(WindowId(3));
-    world.borrow_mut().focused_now = Some(WindowId(3));
-    assert_eq!(
-        host.execute(EngineCommand::Maximize),
-        EngineCommandResult::Maximized {
-            outcome: spool_domain::MaximizeOutcome::Exited,
-        }
-    );
-    assert!(!host.spaces.is_monocle_in_space(SpaceId(8)));
+    // Both exits are done: Maximize stays off and later dirty ticks never
+    // revive it without a press.
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
-    host.on_tick();
-    host.on_window_fact(WindowFactChange::Appeared(WindowId(4)));
     host.on_tick();
     assert!(
         host.spaces.maximize_for_space(SpaceId(8)).is_none(),
-        "once the mode is off, later Maximize state is never revived"
+        "once the topology exit ended Maximize, later ticks never revive it"
     );
 }
 

@@ -33,7 +33,7 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
     // application has no managed window, because that press is how the user
     // turns the mode off again.
     let space = host.spaces.current_space().expect("a current Space");
-    assert!(host.spaces.is_monocle_in_space(space));
+    assert!(host.spaces.is_maximizing());
     world.borrow_mut().focused_window = Some(WindowId(99));
     world.borrow_mut().focused_now = Some(WindowId(99));
     host.on_system_event(spool_domain::SystemEvent::FocusChanged(Some(WindowId(99))));
@@ -45,6 +45,7 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
         Some(LogicalWindowId(1)),
         "an unreadable focus fact freezes the target"
     );
+    assert!(host.spaces.is_maximizing());
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
@@ -52,7 +53,6 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
         },
         "the press that keeps the chord is the toggle-off"
     );
-    assert!(!host.spaces.is_monocle_in_space(space));
     assert!(!host.spaces.is_maximizing());
     assert!(
         host.hotkey_should_consume(spool_domain::HotkeyAction::Reconcile),
@@ -61,7 +61,7 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
 }
 
 #[test]
-fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() {
+fn maximize_focus_on_another_window_exits_and_restores_the_layout() {
     let (mut host, world, _) = host_with_state();
     host.start();
     let display = host.target_display().unwrap().visible_frame;
@@ -80,32 +80,12 @@ fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() 
     assert_eq!(host.spaces.maximize_target(), Some(LogicalWindowId(1)));
     assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
 
-    // The user activates a different tiled window. The focus event itself
-    // hands the maximize frame over: no second press is involved.
+    // Activating the other managed window of the Space ends Maximize and
+    // restores the ordinary layout instead of handing the frame over.
     world.borrow_mut().focused_window = Some(WindowId(2));
     world.borrow_mut().focused_now = Some(WindowId(2));
     host.on_system_event(spool_domain::SystemEvent::FocusChanged(Some(WindowId(2))));
 
-    assert_eq!(
-        host.spaces.maximize_target(),
-        Some(LogicalWindowId(2)),
-        "the focus event hands the maximize frame to the newly focused window"
-    );
-    assert_eq!(world.borrow().frames.get(&WindowId(2)), Some(&display));
-    let previous_frame = world.borrow().frames[&WindowId(1)];
-    assert!(
-        !spool_domain::frame_is_visible(previous_frame, &[display]),
-        "the previous target is parked behind the new one: {previous_frame:?}"
-    );
-
-    // Pressing again on the new target is the plain toggle-off, and the
-    // previous target comes back to its chain frame.
-    assert_eq!(
-        host.execute(EngineCommand::Maximize),
-        EngineCommandResult::Maximized {
-            outcome: spool_domain::MaximizeOutcome::Exited,
-        }
-    );
     assert_eq!(host.spaces.maximize_target(), None);
     let tree = current_view(&host.spaces).spine_tree();
     let layouts = tree.compute_layout(display);
@@ -113,15 +93,23 @@ fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() 
         let node_id = tree
             .find_leaf(legacy_surface_to_logical(window_id))
             .map(|(node_id, _)| node_id)
-            .expect("the toggled windows stay in the chain");
+            .expect("both windows stay in the chain");
         assert_eq!(
             world.borrow().frames.get(&window_id),
             layouts.get(&node_id),
             "{window_id:?} returns to its chain frame"
         );
     }
-}
 
+    // A new press maximizes the live focused window.
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert_eq!(host.spaces.maximize_target(), Some(LogicalWindowId(2)));
+}
 #[test]
 fn maximize_press_with_an_auxiliary_window_focused_still_exits() {
     let (mut host, world, _) = host_with_state();
@@ -486,7 +474,7 @@ fn maximize_clears_tiled_split_and_slot_controls_and_exit_restores_them() {
 }
 
 #[test]
-fn monocle_maximizes_a_floating_standard_target_and_hands_between_layers() {
+fn maximize_floating_standard_target_and_focus_on_tiled_window_exits() {
     let (mut host, world, _) = host_with_state();
     let floating = live_window(WindowId(3));
     world.borrow_mut().windows.push(floating);
@@ -508,6 +496,7 @@ fn monocle_maximizes_a_floating_standard_target_and_hands_between_layers() {
         .frame = Some(float_frame);
     let layer_before = current_view(&host.spaces).floating_layer().clone();
     world.borrow_mut().focused_window = Some(WindowId(3));
+    world.borrow_mut().focused_now = Some(WindowId(3));
     host.note_focus_event(Some(WindowId(3)));
     let display = host.target_display().unwrap().visible_frame;
     let space = host.spaces.current_space().expect("a current Space");
@@ -518,14 +507,11 @@ fn monocle_maximizes_a_floating_standard_target_and_hands_between_layers() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    assert!(
-        host.spaces.is_monocle_in_space(space),
-        "the press puts the Space in Monocle"
-    );
+    assert!(host.spaces.is_maximizing());
     assert_eq!(
         host.spaces.maximize_target(),
         Some(LogicalWindowId(3)),
-        "a floating standard window is a Monocle target"
+        "a floating standard window is a Maximize target"
     );
     assert_eq!(
         host.spaces
@@ -534,34 +520,30 @@ fn monocle_maximizes_a_floating_standard_target_and_hands_between_layers() {
         Some(spool_domain::MaximizeLayer::Floating)
     );
     assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&display));
+    assert!(
+        !spool_domain::frame_is_visible(world.borrow().frames[&WindowId(1)], &[display])
+            && !spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "the tiled neighbours park behind the maximized floating target"
+    );
 
-    // The focus moves to a tiled window: Monocle hands the frame over without
-    // moving the Floating Layer membership.
+    // Focusing a tiled window of the same Space exits Maximize and restores
+    // the floating frame and the tiled chain layout.
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(1));
     host.on_system_event(spool_domain::SystemEvent::FocusChanged(Some(WindowId(1))));
-    assert_eq!(host.spaces.maximize_target(), Some(LogicalWindowId(1)));
-    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
-
-    // The focus returns to the floating window: it becomes the target again.
-    world.borrow_mut().focused_window = Some(WindowId(3));
-    world.borrow_mut().focused_now = Some(WindowId(3));
-    host.on_system_event(spool_domain::SystemEvent::FocusChanged(Some(WindowId(3))));
-    assert_eq!(host.spaces.maximize_target(), Some(LogicalWindowId(3)));
-    assert!(host.spaces.is_monocle_in_space(space));
-    assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&display));
+    assert_eq!(host.spaces.maximize_target(), None);
+    assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&float_frame));
     assert_eq!(current_view(&host.spaces).floating_layer(), &layer_before);
-
-    // Leaving the mode restores the floating frame and keeps the layer.
-    host.execute(EngineCommand::Maximize);
-    assert_eq!(
-        world.borrow().frames.get(&WindowId(3)),
-        Some(&float_frame),
-        "exit returns the floating target to its own frame"
-    );
-    assert_eq!(current_view(&host.spaces).floating_layer(), &layer_before);
+    let tree = current_view(&host.spaces).spine_tree();
+    let layouts = tree.compute_layout(display);
+    for window_id in [WindowId(1), WindowId(2)] {
+        let node = tree
+            .find_leaf(legacy_surface_to_logical(window_id))
+            .map(|(node_id, _)| node_id)
+            .expect("tiled windows stay in the chain");
+        assert_eq!(world.borrow().frames.get(&window_id), layouts.get(&node));
+    }
 }
-
 /// Item #167: a proxied target's Maximize entry enlarges the *cover*; the real
 /// window is written at that timeline's endpoint, the same tick the cover lands.
 #[test]

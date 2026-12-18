@@ -5,24 +5,6 @@ use crate::{
     SpaceId, StandInPresenter, WindowReading, WindowWriting,
 };
 
-/// One Monocle target handoff, addressed to the Known Space it happens in.
-///
-/// The caller resolves both container frames from engine truth (the same
-/// Spine Tree layout the ordinary pass uses), so the domain never re-derives
-/// geometry from live window facts.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MonocleHandoff {
-    pub space: SpaceId,
-    pub previous_target: LogicalWindowId,
-    pub previous_return_frame: Rect,
-    pub target: LogicalWindowId,
-    pub target_return_frame: Rect,
-    /// The target's live frame when the handoff was decided, used to verify
-    /// it is really parked offscreen. `None` when the read failed.
-    pub target_live_frame: Option<Rect>,
-    pub screen_bounds: Rect,
-}
-
 impl KnownSpaces {
     /// The layout pass's per-Space state: the current (or named) Known
     /// Space's Spine Tree and Layout Memory, assembled for a layout pass.
@@ -132,48 +114,6 @@ impl KnownSpaces {
             standins,
             &mut state.layout_memory,
         )
-    }
-
-    /// Hand the maximize frame from one tiling window to another inside
-    /// `space` (Monocle's direct handoff, ADR-0023 Amendment §3): retarget the
-    /// Space's transient Maximize record and write exactly the two windows.
-    ///
-    /// The caller resolves both container frames from engine truth before
-    /// calling; `None` means the Space holds no Maximize to hand over, so
-    /// nothing was written.
-    pub fn apply_monocle_handoff(
-        &mut self,
-        handoff: &MonocleHandoff,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-    ) -> Option<LayoutPassReport> {
-        let config = self.config.clone();
-        let departed = (handoff.previous_target, handoff.previous_return_frame);
-        let state = self.spaces.get_mut(&handoff.space)?.retarget_maximize(
-            handoff.target,
-            handoff.target_return_frame,
-            Some(departed),
-        )?;
-        // The handoff's writes belong to this Space's Layout Memory, the same
-        // record the entry and the exit record into.
-        let memory = &mut self.spaces.get_mut(&handoff.space)?.layout_memory;
-        let report = crate::apply_maximize_handoff(
-            crate::MaximizeHandoffContext {
-                previous_target: handoff.previous_target,
-                previous_return_frame: handoff.previous_return_frame,
-                target: state.target,
-                target_return_frame: handoff.target_return_frame,
-                target_live_frame: handoff.target_live_frame,
-                screen_bounds: handoff.screen_bounds,
-                config: &config,
-                writer,
-                diagnostics,
-            },
-            memory,
-            standins,
-        );
-        Some(report)
     }
 
     pub fn apply_maximize_layout(

@@ -11,8 +11,8 @@ use crate::{PauseReason, WindowClass};
 pub const TOAST_TILING_ON: &str = "TILING ON";
 pub const TOAST_TILING_OFF: &str = "TILING OFF";
 pub const TOAST_TILING_PAUSED: &str = "TILING PAUSED";
-pub const TOAST_MONOCLE_ON: &str = "MONOCLE ON";
-pub const TOAST_MONOCLE_OFF: &str = "MONOCLE OFF";
+pub const TOAST_MAXIMIZE_ON: &str = "MAXIMIZE ON";
+pub const TOAST_MAXIMIZE_OFF: &str = "MAXIMIZE OFF";
 pub const TOAST_FLOATING: &str = "FLOATING";
 pub const TOAST_TILING: &str = "TILING";
 /// Decimal places for the ratio scene (`0.618`). Trailing zeros are trimmed
@@ -66,13 +66,12 @@ impl ToastText {
         Self::switch(TOAST_TILING_ON, TOAST_TILING_OFF, enabled)
     }
 
-    /// The Monocle switch scene: `MONOCLE ON` / `MONOCLE OFF`.
+    /// The Maximize switch scene: `MAXIMIZE ON` / `MAXIMIZE OFF`.
     ///
-    /// The Maximize hotkey toggles Monocle per Space (ADR-0023 2026-12-06
-    /// Amendment); this is what the press says once the mode flag really
-    /// changed.
-    pub fn monocle(enabled: bool) -> Self {
-        Self::switch(TOAST_MONOCLE_ON, TOAST_MONOCLE_OFF, enabled)
+    /// The Maximize hotkey enters per-window Maximize and exits it again
+    /// (ADR-0023 2026-12-19 Amendment); this is what a real transition says.
+    pub fn maximize(enabled: bool) -> Self {
+        Self::switch(TOAST_MAXIMIZE_ON, TOAST_MAXIMIZE_OFF, enabled)
     }
 
     /// The boolean-switch shape both switch scenes share: the copy a flag

@@ -104,7 +104,7 @@ fn the_tiling_switch_announces_what_it_reached() {
 }
 
 #[test]
-fn the_monocle_toggle_announces_which_way_the_mode_went() {
+fn the_maximize_toggle_announces_which_way_the_mode_went() {
     let (mut host, world, interaction) = recording_host();
     {
         let mut world = world.borrow_mut();
@@ -122,8 +122,8 @@ fn the_monocle_toggle_announces_which_way_the_mode_went() {
     );
     assert_eq!(
         primaries(&interaction),
-        vec![spool_domain::TOAST_MONOCLE_ON.to_string()],
-        "the press really turned Monocle on, so the hint says so"
+        vec![spool_domain::TOAST_MAXIMIZE_ON.to_string()],
+        "the press really turned Maximize on, so the hint says so"
     );
     assert_eq!(
         toasts(&interaction)[0].0,
@@ -140,12 +140,12 @@ fn the_monocle_toggle_announces_which_way_the_mode_went() {
     );
     assert_eq!(
         primaries(&interaction),
-        vec![spool_domain::TOAST_MONOCLE_OFF.to_string()]
+        vec![spool_domain::TOAST_MAXIMIZE_OFF.to_string()]
     );
 }
 
 #[test]
-fn a_refused_monocle_toggle_sends_nothing() {
+fn a_refused_maximize_toggle_sends_nothing() {
     let (mut host, world, interaction) = recording_host();
     {
         let mut world = world.borrow_mut();

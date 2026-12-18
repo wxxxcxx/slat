@@ -91,12 +91,12 @@ where
         // the pointer is elsewhere). Re-present every cover before the ring's
         // early returns so a focus event that plays no ring still recolours.
         self.refresh_standin_control_visibility();
-        // Monocle follows the same trace and runs on the event, before the
-        // reconcile: the handoff is the user's click landing, not a dirty-tick
+        // Maximize follows the same trace and runs on the event, before the
+        // reconcile: focusing a parked managed window ends Maximize, not a dirty-tick
         // afterthought. A repeated event names no new target, so it evaluates
         // nothing.
         if previous.is_none_or(|previous| previous != focused) {
-            self.evaluate_monocle_for_current_space();
+            self.evaluate_maximize_for_current_space();
         }
         let Some(window) = self.focus_ring.observe_event(previous, focused) else {
             return;

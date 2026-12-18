@@ -76,3 +76,22 @@ item #164 真机（owner）：① 有最大尺寸限制的窗口（如「系统�
 4. 退出路径不变：仍按 `MaximizeState` 记录的 layer 与 return frame 回位。
 
 一致性：GLOSSARY「Monocle」补一句「目标受尺寸限制时按 limits 的最大值居中」。ADR-0038 §6 的 ring 几何仍适用于允许铺满的目标。
+
+## Amendment（2026-12-19：Alt+Enter 从 Space 级 Monocle 改为单窗口最大化）
+
+`.scratch/window-maximize/spec.md` 与 ticket 01 把 `Alt+Enter`（`EngineCommand::Maximize`）从「让整个 Space 跟随焦点」改回**针对当前活跃窗口的单窗口最大化**，并保留本文的布局真值结论：不新建第二套布局树，不改 Window Chain、Slot Profile、Focus Owner 或 Floating Layer 顺序，其余受管窗只用临时 offscreen park（无替身）。
+
+裁决：
+
+1. **进入与退出**：当前 Space 未处于最大化态时，按 `Alt+Enter` 通过实时焦点读取锁定当前窗口，支持受管平铺窗与标准浮窗（浮窗在替身态先还原真窗，受限窗在 `visibleFrame` 内居中）。当前 Space 内其余所有可停车的受管平铺窗与标准浮窗全部停车到屏外，不显示替身；sheets、dialogs、open/save panels 等非标准窗口保持可见。当前 Space 已最大化时再按一次退出，还原目标窗口（平铺窗回原槽位、浮窗回最大化前的 `target_return_frame`）并按原 `window_chain` 顺序恢复全部停车窗口。无合格焦点或目标不可写时返回 `NoFocusedWindow` / `Unsupported`，不产生副作用。
+2. **焦点与事件响应**：焦点切到当前最大化目标、非标准窗口、其他 Space 的窗口或不可读事实时保持最大化；用户激活同 Space 另一个受管窗口（平铺或标准浮窗）时自动退出并恢复。最大化目标关闭/隐藏时立即退出并按原 `window_chain` 顺序恢复全部停车窗口，**不再**像旧 Monocle 那样保持模式并放大下一个焦点窗口。新窗口加入正在最大化的 Space 平铺树时自动退出并按原序铺开。
+3. **导航与编辑**：最大化期间平铺方向聚焦、交换、插入、调整比例/尺寸等布局命令为无操作，不改变焦点、不触发重排、不破坏最大化态。
+4. **状态与提示**：移除 `KnownSpaceState.monocle` 标志与 Monocle 直接交接（handoff）路径；`MaximizeState` 仍按 Space 记录目标、返回 frame、停放窗口返回信息与进入时的 Window Chain 快照。Toast 文案改为 `MAXIMIZE ON` / `MAXIMIZE OFF`；`hotkey_should_consume(Maximize)` 在存在受管焦点窗或当前 Space 处于最大化态时消费。
+5. **边界**：原生全屏语义不变；`Toggle` 关闭平铺、显示拓扑变化与 Stage Manager 暂停仍退出全部最大化并恢复停车窗口。Underlay 最大化醒目边框由 Ticket 02 落地；本节只更新 maximized surface 的有无与行为。
+
+后果：
+
+- 「按一次最大化当前窗口、再按一次还原」的用户可见行为恢复；Space 级 Monocle 的焦点跟随与自动换目标行为退役。
+- 退出恢复顺序由 Window Chain 自身决定，目标关闭/新窗加入后的布局仍只有一份持久真值。
+
+一致性：GLOSSARY「Maximize」改写为单窗口最大化，「Monocle」标记为已退役旧称；`hotkey_should_consume` 与 Toast 文案随本修订同步。
