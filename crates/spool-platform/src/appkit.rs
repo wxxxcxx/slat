@@ -145,6 +145,10 @@ pub(crate) fn frontmost_application() -> Option<FrontmostApplication> {
     Some(FrontmostApplication {
         pid: application.processIdentifier(),
         bundle_identifier: application.bundleIdentifier().map(|id| id.to_string()),
+        executable_name: application
+            .executableURL()
+            .and_then(|url| url.lastPathComponent())
+            .map(|name| name.to_string()),
     })
 }
 

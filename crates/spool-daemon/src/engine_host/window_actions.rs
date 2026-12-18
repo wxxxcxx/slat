@@ -16,17 +16,25 @@ fn quit_result(outcome: QuitAppOutcome) -> EngineCommandResult {
 }
 
 /// Whether `quitApp` must refuse to terminate the frontmost application.
-/// Finder and Spool itself (the daemon by pid, the app by bundle id) are
-/// protected; the comparison is case-insensitive because bundle ids are.
-fn quit_app_protected(pid: i32, bundle_identifier: Option<&str>) -> bool {
-    if pid == std::process::id() as i32 {
+/// Finder and Spool itself (the daemon by pid, SpoolApp by bundle id or bare
+/// executable name) are protected; comparison is case-insensitive.
+fn quit_app_protected(application: &spool_domain::FrontmostApplication) -> bool {
+    if application.pid == std::process::id() as i32 {
         return true;
     }
-    let Some(identifier) = bundle_identifier else {
-        return false;
-    };
-    let lower = identifier.to_ascii_lowercase();
-    lower == "com.apple.finder" || lower.contains("spool")
+    let bundle = application
+        .bundle_identifier
+        .as_deref()
+        .map(str::to_ascii_lowercase);
+    if let Some(identifier) = bundle
+        && (identifier == "com.apple.finder" || identifier.contains("spool"))
+    {
+        return true;
+    }
+    application
+        .executable_name
+        .as_deref()
+        .is_some_and(|name| name.to_ascii_lowercase().contains("spool"))
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -76,7 +84,7 @@ where
                 return quit_result(QuitAppOutcome::NoFrontmostApp);
             }
         };
-        if quit_app_protected(frontmost.pid, frontmost.bundle_identifier.as_deref()) {
+        if quit_app_protected(&frontmost) {
             return quit_result(QuitAppOutcome::Protected);
         }
         match self.writer.terminate_application(frontmost.pid) {

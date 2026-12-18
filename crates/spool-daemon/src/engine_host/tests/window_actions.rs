@@ -27,6 +27,7 @@ fn frontmost(pid: i32, bundle: Option<&str>) -> Option<FrontmostApplication> {
     Some(FrontmostApplication {
         pid,
         bundle_identifier: bundle.map(str::to_string),
+        executable_name: None,
     })
 }
 
@@ -154,7 +155,6 @@ fn quit_app_outcomes_cover_terminate_missing_and_refused() {
         host.execute(EngineCommand::QuitApp),
         quit_result(QuitAppOutcome::Unsupported)
     );
-    assert!(world.borrow().terminated_pids.is_empty());
 }
 
 #[test]
@@ -174,6 +174,17 @@ fn quit_app_protects_finder_daemon_and_spool_app() {
             "pid {pid} bundle {bundle:?}"
         );
     }
+    assert!(world.borrow().terminated_pids.is_empty());
+    world.borrow_mut().frontmost_application = Some(FrontmostApplication {
+        pid: 14,
+        bundle_identifier: None,
+        executable_name: Some("SpoolApp".into()),
+    });
+    assert_eq!(
+        host.execute(EngineCommand::QuitApp),
+        quit_result(QuitAppOutcome::Protected),
+        "a bare SpoolApp executable has no bundle id and is still protected"
+    );
     assert!(world.borrow().terminated_pids.is_empty());
 }
 

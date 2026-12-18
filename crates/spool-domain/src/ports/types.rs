@@ -9,6 +9,9 @@ use crate::{LiveWindow, ProcessId, Rect, WindowId, WindowLimits};
 pub struct FrontmostApplication {
     pub pid: i32,
     pub bundle_identifier: Option<String>,
+    /// The running executable's file name, e.g. `SpoolApp`. A bare Mach-O
+    /// has no bundle identifier, so this is the one fact that still names it.
+    pub executable_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

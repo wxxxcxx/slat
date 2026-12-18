@@ -47,6 +47,23 @@ fn fullscreen_actions_parse_and_reject_target_fields() {
 }
 
 #[test]
+fn close_and_quit_actions_parse_and_reject_target_fields() {
+    for (name, action) in [
+        ("closeWindow", HotkeyAction::CloseWindow),
+        ("quitApp", HotkeyAction::QuitApp),
+    ] {
+        assert_eq!(HotkeyAction::parse(name), Some(action));
+        let command = HotkeyCommand::from_parts(action, None, None, None, None, None).unwrap();
+        assert_eq!(command.action(), action);
+        assert_eq!(command.summary(), name);
+        assert!(
+            HotkeyCommand::from_parts(action, Some("left"), None, None, None, None).is_err(),
+            "{name} rejects target fields"
+        );
+    }
+}
+
+#[test]
 fn every_action_round_trips() {
     for action in HotkeyAction::ALL {
         assert_eq!(HotkeyAction::parse(action.as_str()), Some(action));
