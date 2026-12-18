@@ -25,6 +25,8 @@ fn encode_png(image: &objc2_core_graphics::CGImage) -> WindowScreenshot {
         pixel_width: objc2_core_graphics::CGImage::width(Some(image)) as u32,
         pixel_height: objc2_core_graphics::CGImage::height(Some(image)) as u32,
         blur_radius: 0,
+        decoded_rgba: None,
+        blurred_rgba: None,
     }
 }
 

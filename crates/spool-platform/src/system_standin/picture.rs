@@ -1,14 +1,12 @@
 //! The decoded picture one stand-in's snapshot view shows (Item #162).
 //!
-//! Captures arrive sharp: the blur is decided by the stand-in's current
-//! [`StandInMode`](spool_domain::StandInMode) and the controls presentation
-//! spec, so switching between `Transition` and `Resident` needs no re-capture.
-//! The decode (and, when needed, blur) happens at most once per capture and
-//! effective radius: a layout episode presents the same capture many times,
-//! and re-decoding a 2286x2050 PNG on the engine thread for each of those is
-//! the remaining synchronous cost. The cache is keyed by the capture and the
-//! effective radius, so handing back a picture at the wrong softness is
-//! impossible.
+//! The snapshot worker hands over the capture already decoded and, when
+//! Resident blur is configured, already softened; the main thread only wraps
+//! those pixels in a `CGImage`/`NSImage`. Switching between `Transition` and
+//! `Resident` picks the sharp or pre-blurred variant without re-capturing or
+//! blurring on the engine loop. Pure PNG fixtures (tests, legacy callers)
+//! still take the decode/blur fallback, and the picture is cached per capture
+//! and effective radius so a repeated present does no extra work.
 
 use crate::snapshot_blur;
 use objc2::AnyThread;
@@ -59,14 +57,13 @@ impl SnapshotPictureCache {
         self.source = None;
     }
 
-    /// The decoded picture for `screenshot` at `blur_radius`, decoding and
-    /// blurring at most once per capture and radius, and whether it was
-    /// decoded now.
+    /// The decoded picture for `screenshot` at `blur_radius`, built at most
+    /// once per capture and radius, and whether it was built now.
     ///
-    /// Blur off keeps the capture's own PNG byte for byte: the capture's own
-    /// bytes are handed to `NSImage` unchanged, so the picture is the capture's
-    /// pixels and not a re-encode of them. With blur on, the decoded capture is
-    /// softened once and the same `CGImage` feeds the view and the band.
+    /// Worker captures carry pre-decoded sharp RGBA and, when blur is enabled,
+    /// a pre-baked blurred variant; both are wrapped directly with no PNG
+    /// decode or blur on the main thread. Pure PNG fixtures fall back to the
+    /// decode/blur path. The same `CGImage` feeds the view and the band.
     ///
     /// A reused picture is not installed again: assigning a large image to the
     /// view makes AppKit re-render it for display, which cost the engine loop
@@ -83,36 +80,7 @@ impl SnapshotPictureCache {
             .is_some_and(|(cached, radius, _)| cached == screenshot && *radius == blur_radius);
         let decoded_now = !cached;
         if decoded_now {
-            let decoded = snapshot_blur::decode_png(&screenshot.data)?;
-            let (image, view_image, applied_radius) = if blur_radius == 0 {
-                let view_image = Self::view_image_from_data(screenshot).or_else(|| {
-                    Some(NSImage::initWithCGImage_size(
-                        NSImage::alloc(),
-                        &decoded,
-                        Self::point_size(screenshot),
-                    ))
-                })?;
-                (decoded, view_image, 0)
-            } else {
-                match snapshot_blur::blur_image(&decoded, blur_radius) {
-                    Some(blurred) => {
-                        let view_image = NSImage::initWithCGImage_size(
-                            NSImage::alloc(),
-                            &blurred,
-                            Self::point_size(screenshot),
-                        );
-                        (blurred, view_image, blur_radius)
-                    }
-                    None => {
-                        let view_image = NSImage::initWithCGImage_size(
-                            NSImage::alloc(),
-                            &decoded,
-                            Self::point_size(screenshot),
-                        );
-                        (decoded, view_image, 0)
-                    }
-                }
-            };
+            let (image, view_image, applied_radius) = Self::build_picture(screenshot, blur_radius)?;
             self.current = Some((
                 screenshot.clone(),
                 blur_radius,
@@ -127,6 +95,77 @@ impl SnapshotPictureCache {
         self.current
             .as_ref()
             .map(|(_, _, picture)| (decoded_now, picture))
+    }
+
+    /// Build the picture for one capture and radius. Pre-decoded / pre-blurred
+    /// buffers from the snapshot worker are wrapped directly; only a pure PNG
+    /// fixture (no pre-decoded fields) falls back to PNG decode and CPU blur.
+    fn build_picture(
+        screenshot: &WindowScreenshot,
+        blur_radius: usize,
+    ) -> Option<(CFRetained<CGImage>, Retained<NSImage>, usize)> {
+        if blur_radius > 0
+            && let Some(blurred) = &screenshot.blurred_rgba
+            && let Some(image) = Self::wrap_rgba(&blurred.pixels)
+        {
+            let view_image = NSImage::initWithCGImage_size(
+                NSImage::alloc(),
+                &image,
+                Self::point_size(screenshot),
+            );
+            return Some((image, view_image, blurred.radius_pixels as usize));
+        }
+        if blur_radius == 0
+            && let Some(rgba) = &screenshot.decoded_rgba
+            && let Some(image) = Self::wrap_rgba(rgba)
+        {
+            let view_image = NSImage::initWithCGImage_size(
+                NSImage::alloc(),
+                &image,
+                Self::point_size(screenshot),
+            );
+            return Some((image, view_image, 0));
+        }
+        let decoded = screenshot
+            .decoded_rgba
+            .as_ref()
+            .and_then(Self::wrap_rgba)
+            .or_else(|| snapshot_blur::decode_png(&screenshot.data))?;
+        if blur_radius == 0 {
+            let view_image = Self::view_image_from_data(screenshot).or_else(|| {
+                Some(NSImage::initWithCGImage_size(
+                    NSImage::alloc(),
+                    &decoded,
+                    Self::point_size(screenshot),
+                ))
+            })?;
+            return Some((decoded, view_image, 0));
+        }
+        match snapshot_blur::blur_image(&decoded, blur_radius) {
+            Some(blurred) => {
+                let view_image = NSImage::initWithCGImage_size(
+                    NSImage::alloc(),
+                    &blurred,
+                    Self::point_size(screenshot),
+                );
+                Some((blurred, view_image, blur_radius))
+            }
+            None => {
+                let view_image = NSImage::initWithCGImage_size(
+                    NSImage::alloc(),
+                    &decoded,
+                    Self::point_size(screenshot),
+                );
+                Some((decoded, view_image, 0))
+            }
+        }
+    }
+
+    fn wrap_rgba(pixels: &spool_domain::RgbaPixels) -> Option<CFRetained<CGImage>> {
+        if !pixels.is_well_formed() {
+            return None;
+        }
+        snapshot_blur::image_from_rgba(&pixels.bytes, pixels.width as usize, pixels.height as usize)
     }
 
     /// Re-render the retained sharp capture at `blur_radius`. Returns `None`

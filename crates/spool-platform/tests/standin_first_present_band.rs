@@ -78,6 +78,8 @@ fn screenshot(width: usize, height: usize, blur_radius: u32) -> WindowScreenshot
         pixel_width: width as u32,
         pixel_height: height as u32,
         blur_radius,
+        decoded_rgba: None,
+        blurred_rgba: None,
     }
 }
 

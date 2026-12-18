@@ -164,9 +164,15 @@ pub(crate) fn wire_daemon(
         StandInControlsPresentationSpec::from_config(&engine_config.standin_controls);
     let presenter =
         SystemStandInPresenter::new(SystemDesktop::new(), standin_presentation, standin_controls)?;
-    // Captures stay sharp at the capture layer: the stand-in presenter decides
-    // the effective blur from each proxy's current `StandInMode` and the
-    // controls spec, so Transition <-> Resident switches need no re-capture.
+    // The snapshot worker bakes the configured Resident-mode blur on its own
+    // thread alongside the decoded sharp capture, so the engine loop only
+    // wraps the finished buffers and can switch Transition <-> Resident from
+    // the same capture without re-capturing.
+    let capture_blur_radius_points = if standin_controls.enabled && standin_controls.blur {
+        standin_controls.blur_radius
+    } else {
+        0.0
+    };
     let snapshots = ThreadedSnapshotWorker::new(
         engine_config.snapshot_refresh_interval_ms,
         SystemDesktop::new(),
@@ -175,6 +181,7 @@ pub(crate) fn wire_daemon(
             run_config.log_path.clone(),
             spool_domain::DiagnosticCategory::Capture,
         ),
+        capture_blur_radius_points,
     );
     let standins = ManagedStandIns::new(
         Box::new(presenter),

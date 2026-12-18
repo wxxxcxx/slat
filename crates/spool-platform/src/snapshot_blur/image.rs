@@ -1,15 +1,74 @@
-//! The capture's bitmap side: decode the PNG, blur the pixels and hand the
-//! picture back at the capture's own size. The pixel budget bounds the work;
-//! the kernel does it.
+//! The capture's bitmap side: decode the PNG or wrap pre-decoded RGBA, blur
+//! the pixels and hand the picture back at the capture's own size. The pixel
+//! budget bounds the work; the kernel does it.
 
 use super::kernel::gaussian_like_blur;
 use super::{CHANNELS, MAX_BLUR_PIXELS};
 use objc2_core_foundation::{CFData, CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGBitmapContextCreateImage, CGBitmapContextGetData, CGColorSpace,
-    CGContext, CGImage, CGImageAlphaInfo,
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGBitmapContextGetData, CGBitmapInfo,
+    CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider, CGImage, CGImageAlphaInfo,
 };
 use objc2_image_io::CGImageSource;
+
+/// Extract the capture's pixels as premultiplied RGBA8888 at its own pixel
+/// size. Runs on the capture thread so the presenter never decodes or draws a
+/// bitmap on the engine loop.
+pub(crate) fn rgba_pixels(image: &CGImage) -> Option<Vec<u8>> {
+    let width = CGImage::width(Some(image));
+    let height = CGImage::height(Some(image));
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let space = CGColorSpace::new_device_rgb()?;
+    let context = bitmap_context(width, height, &space)?;
+    CGContext::draw_image(Some(&context), pixel_rect(width, height), Some(image));
+    let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
+    if data.is_null() {
+        return None;
+    }
+    let pixels = unsafe { std::slice::from_raw_parts(data, width * height * CHANNELS) };
+    Some(pixels.to_vec())
+}
+
+/// The softened RGBA pixels of `image` at its own pixel size, ready to be
+/// wrapped directly into a picture on the main thread.
+pub(crate) fn blurred_rgba_pixels(image: &CGImage, radius: usize) -> Option<Vec<u8>> {
+    let blurred = blur_image(image, radius)?;
+    rgba_pixels(&blurred)
+}
+
+/// Wrap pre-decoded premultiplied RGBA8888 bytes into a `CGImage` without
+/// decoding or blurring anything.
+pub(crate) fn image_from_rgba(
+    bytes: &[u8],
+    width: usize,
+    height: usize,
+) -> Option<CFRetained<CGImage>> {
+    let expected = width.checked_mul(height)?.checked_mul(CHANNELS)?;
+    if width == 0 || height == 0 || bytes.len() != expected {
+        return None;
+    }
+    let data = unsafe { CFData::new(None, bytes.as_ptr(), bytes.len() as isize) }?;
+    let provider = CGDataProvider::with_cf_data(Some(&data))?;
+    let space = CGColorSpace::new_device_rgb()?;
+    let info = CGBitmapInfo(CGImageAlphaInfo::PremultipliedLast.0);
+    unsafe {
+        CGImage::new(
+            width,
+            height,
+            8,
+            CHANNELS * 8,
+            width * CHANNELS,
+            Some(&space),
+            info,
+            Some(&provider),
+            std::ptr::null(),
+            true,
+            CGColorRenderingIntent::RenderingIntentDefault,
+        )
+    }
+}
 
 /// Decode the capture bytes into a `CGImage`. One decode feeds both the
 /// picture and the band's crop.
