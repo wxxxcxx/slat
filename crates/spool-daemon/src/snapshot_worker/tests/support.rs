@@ -122,6 +122,8 @@ pub(super) fn screenshot() -> WindowScreenshot {
         pixel_width: 800,
         pixel_height: 400,
         blur_radius: 0,
+        decoded_rgba: None,
+        blurred_rgba: None,
     }
 }
 

@@ -15,17 +15,21 @@
 //! The capture's bitmap side (decode, blur, pixel budget) is the child module
 //! [`image`]; the kernel and its guards stay here.
 //!
-//! The pass runs **on the capture thread**, not on the engine loop (Item
-//! #162): a 2286x2050 debug blur costs hundreds of milliseconds, which on the
-//! reconcile thread stalled every RPC until clients timed out. The pass is
-//! bounded by [`MAX_BLUR_PIXELS`] so a bigger capture downscales first.
+//! The pass runs **on the snapshot worker thread**, not on the engine loop
+//! (Item #162): a 2286x2050 debug blur costs hundreds of milliseconds, which on
+//! the reconcile thread stalled every RPC until clients timed out. The worker
+//! hands the presenter both the sharp RGBA and, when Resident blur is
+//! configured, the already-blurred RGBA. The pass is bounded by
+//! [`MAX_BLUR_PIXELS`] so a bigger capture downscales first.
 
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 mod image;
 mod kernel;
 
-pub(crate) use image::{blur_image, decode_png};
+pub(crate) use image::{
+    blur_image, blurred_rgba_pixels_from_sharp, decode_png, image_from_rgba, rgba_pixels,
+};
 
 /// Channels per pixel in the RGBA buffer (`PremultipliedLast`).
 const CHANNELS: usize = 4;
@@ -66,7 +70,10 @@ pub(crate) fn blur_radius_pixels(radius_points: f64, pixel_width: u32, point_wid
 #[cfg(test)]
 mod tests {
     use super::fixtures::{bitmap, edge_sharpness, pixels, png_bytes, step_edge};
-    use super::image::{blur_bitmap_size, blur_image, blur_radius_at_scale, decode_png};
+    use super::image::{
+        blur_bitmap_size, blur_image, blur_radius_at_scale, decode_png, image_from_rgba,
+        rgba_pixels,
+    };
     use super::kernel::gaussian_like_blur;
     use super::{MAX_BLUR_PIXELS, blur_radius_pixels};
     use objc2_core_graphics::CGImage;
@@ -291,5 +298,17 @@ mod tests {
         let decoded = decode_png(&png).unwrap();
         assert_eq!(CGImage::width(Some(&decoded)), width);
         assert_eq!(CGImage::height(Some(&decoded)), height);
+    }
+
+    #[test]
+    fn image_from_rgba_wraps_pre_decoded_pixels_without_a_png() {
+        let width = 40;
+        let height = 8;
+        let rgba = step_edge(width, height);
+        let image = image_from_rgba(&rgba, width, height).expect("RGBA wraps into a CGImage");
+        assert_eq!(CGImage::width(Some(&image)), width);
+        assert_eq!(CGImage::height(Some(&image)), height);
+        assert_eq!(rgba_pixels(&image).expect("pixels extract"), rgba);
+        assert!(image_from_rgba(&rgba[..rgba.len() - 1], width, height).is_none());
     }
 }

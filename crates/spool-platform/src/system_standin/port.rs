@@ -231,10 +231,11 @@ impl StandInPresenter for SystemStandInPresenter {
 /// child geometry) and the flight-aware branch (whose frame AppKit owns for
 /// the length of the animation).
 ///
-/// Captures arrive sharp. The effective blur is derived from the stand-in's
-/// current mode and the controls spec, then cached by `(capture, radius)` so a
-/// repeated present or a mode switch over the same capture does no extra
-/// worker capture.
+/// Captures arrive from the snapshot worker already decoded, with the
+/// Resident blur pre-baked alongside the sharp pixels. The effective radius is
+/// still chosen from the stand-in's current mode and the controls spec, then
+/// cached by `(capture, radius)` so a repeated present or a mode switch over
+/// the same capture does no extra worker capture or main-thread blur.
 fn apply_content(
     window: &mut StandInWindow,
     content: StandInContent,

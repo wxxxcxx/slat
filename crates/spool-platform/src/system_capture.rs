@@ -30,7 +30,9 @@ use objc2_screen_capture_kit::{
     SCCaptureResolutionType, SCContentFilter, SCScreenshotManager, SCShareableContent,
     SCStreamConfiguration,
 };
-use spool_domain::{Capture, CaptureFailure, WindowId, WindowScreenshot};
+use spool_domain::{
+    BlurredRgba, Capture, CaptureFailure, CaptureRequest, RgbaPixels, WindowId, WindowScreenshot,
+};
 use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::sync::mpsc;
@@ -48,9 +50,10 @@ thread_local! {
 pub struct SystemCapture;
 
 impl SystemCapture {
-    /// A capture that hands over the decoded window unchanged. The presenter
-    /// decides any blur from the stand-in's visual mode, so captures are always
-    /// sharp and switching modes never needs a re-capture.
+    /// A capture that extracts the window pixels on the calling (worker)
+    /// thread. `Capture::capture` keeps the encoded PNG for probes;
+    /// `Capture::capture_for` returns pre-decoded sharp RGBA with the
+    /// configured Resident blur pre-baked alongside it.
     pub const fn new() -> Self {
         Self
     }
@@ -148,8 +151,8 @@ impl SystemCapture {
     }
 }
 
-impl Capture for SystemCapture {
-    fn capture(&self, window_id: WindowId) -> Result<WindowScreenshot, CaptureFailure> {
+impl SystemCapture {
+    fn capture_cg_image(&self, window_id: WindowId) -> Result<CFRetained<CGImage>, CaptureFailure> {
         if !super::cg::screen_capture_granted() {
             return Err(CaptureFailure::PermissionDenied);
         }
@@ -189,8 +192,26 @@ impl Capture for SystemCapture {
             content
         };
         let _ = content_points;
-        let image = Self::capture_image(&filter, &configuration)?;
+        Self::capture_image(&filter, &configuration)
+    }
+}
+
+impl Capture for SystemCapture {
+    fn capture(&self, window_id: WindowId) -> Result<WindowScreenshot, CaptureFailure> {
+        let image = self.capture_cg_image(window_id)?;
         encode_png(&image)
+    }
+
+    /// Production capture: extract the RGBA pixels and, when Resident blur is
+    /// requested, bake the blurred copy here on the snapshot worker thread.
+    /// The main thread only wraps the finished buffers in `CGImage`.
+    fn capture_for(
+        &self,
+        window_id: WindowId,
+        request: CaptureRequest,
+    ) -> Result<WindowScreenshot, CaptureFailure> {
+        let image = self.capture_cg_image(window_id)?;
+        screenshot_from_image(&image, request)
     }
 }
 
@@ -258,12 +279,52 @@ fn encode_png(image: &CGImage) -> Result<WindowScreenshot, CaptureFailure> {
             "could not encode captured image as PNG".into(),
         ));
     }
+    let width = CGImage::width(Some(image)) as u32;
+    let height = CGImage::height(Some(image)) as u32;
     Ok(WindowScreenshot {
         data: data.to_vec(),
-        pixel_width: CGImage::width(Some(image)) as u32,
-        pixel_height: CGImage::height(Some(image)) as u32,
-        // Captures are always sharp; the presenter owns any blur.
+        pixel_width: width,
+        pixel_height: height,
         blur_radius: 0,
+        decoded_rgba: None,
+        blurred_rgba: None,
+    })
+}
+
+/// Build the production screenshot from one captured `CGImage`: sharp RGBA,
+/// plus the pre-baked Resident-mode blur when the request asks for one.
+fn screenshot_from_image(
+    image: &CGImage,
+    request: CaptureRequest,
+) -> Result<WindowScreenshot, CaptureFailure> {
+    let width = CGImage::width(Some(image)) as u32;
+    let height = CGImage::height(Some(image)) as u32;
+    let sharp = super::snapshot_blur::rgba_pixels(image)
+        .ok_or_else(|| CaptureFailure::Unavailable("could not extract captured pixels".into()))?;
+    let radius = super::snapshot_blur::blur_radius_pixels(
+        request.blur_radius_points,
+        width,
+        request.point_width,
+    );
+    let blurred_rgba = if radius == 0 {
+        None
+    } else {
+        let bytes = super::snapshot_blur::blurred_rgba_pixels_from_sharp(image, &sharp, radius)
+            .ok_or_else(|| {
+                CaptureFailure::Unavailable("could not bake the capture's blurred copy".into())
+            })?;
+        Some(BlurredRgba {
+            radius_pixels: radius as u32,
+            pixels: RgbaPixels::new(bytes, width, height),
+        })
+    };
+    Ok(WindowScreenshot {
+        data: Vec::new(),
+        pixel_width: width,
+        pixel_height: height,
+        blur_radius: 0,
+        decoded_rgba: Some(RgbaPixels::new(sharp, width, height)),
+        blurred_rgba,
     })
 }
 
@@ -276,7 +337,11 @@ fn error_message(error: *mut NSError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{capture_content_size, capture_pixel_size, usable_content_size};
+    use super::{
+        capture_content_size, capture_pixel_size, screenshot_from_image, usable_content_size,
+    };
+    use crate::snapshot_blur::fixtures::{bitmap, edge_sharpness, step_edge};
+    use spool_domain::CaptureRequest;
 
     #[test]
     fn capture_buffer_follows_the_live_window_after_a_shrink() {
@@ -364,5 +429,53 @@ mod tests {
         assert_eq!(usable_content_size(-1.0, 180.0), None);
         assert_eq!(usable_content_size(f64::NAN, 180.0), None);
         assert_eq!(usable_content_size(f64::INFINITY, 180.0), None);
+    }
+
+    #[test]
+    fn screenshot_from_image_carries_sharp_and_prebaked_blur_pixels() {
+        let (width, height) = (40, 8);
+        let rgba = step_edge(width, height);
+        let image = bitmap(width, height, &rgba);
+        let screenshot = screenshot_from_image(
+            &image,
+            CaptureRequest {
+                blur_radius_points: 2.0,
+                point_width: 20.0,
+            },
+        )
+        .expect("capture screenshot");
+        assert!(screenshot.data.is_empty(), "production skips PNG encoding");
+        assert_eq!((screenshot.pixel_width, screenshot.pixel_height), (40, 8));
+        let decoded = screenshot.decoded_rgba.as_ref().expect("sharp RGBA");
+        assert_eq!((decoded.width, decoded.height), (40, 8));
+        assert_eq!(decoded.bytes.len(), width * height * 4);
+        assert_eq!(
+            edge_sharpness(&decoded.bytes, width, height),
+            edge_sharpness(&rgba, width, height)
+        );
+        let blurred = screenshot.blurred_rgba.as_ref().expect("pre-baked blur");
+        assert_eq!(blurred.radius_pixels, 4, "2pt at 2x is 4px");
+        assert_eq!((blurred.pixels.width, blurred.pixels.height), (40, 8));
+        assert_eq!(blurred.pixels.bytes.len(), width * height * 4);
+        assert!(
+            edge_sharpness(&blurred.pixels.bytes, width, height)
+                < edge_sharpness(&decoded.bytes, width, height),
+            "the pre-baked copy must be the softened one"
+        );
+    }
+
+    #[test]
+    fn screenshot_from_image_without_blur_carries_only_sharp_pixels() {
+        let image = bitmap(12, 6, &step_edge(12, 6));
+        let screenshot = screenshot_from_image(
+            &image,
+            CaptureRequest {
+                blur_radius_points: 0.0,
+                point_width: 6.0,
+            },
+        )
+        .expect("capture screenshot");
+        assert!(screenshot.decoded_rgba.is_some());
+        assert!(screenshot.blurred_rgba.is_none());
     }
 }

@@ -14,6 +14,8 @@ fn three_failed_rebuilds_abandon_the_window_with_a_snapshotless_placeholder() {
         pixel_width: 4,
         pixel_height: 2,
         blur_radius: 0,
+        decoded_rgba: None,
+        blurred_rgba: None,
     };
     standins.content.borrow_mut().insert(
         LogicalWindowId(1),
@@ -300,6 +302,8 @@ fn a_second_rect_mismatch_dismisses_and_rebuilds_from_the_cached_rect() {
         pixel_width: 10,
         pixel_height: 5,
         blur_radius: 0,
+        decoded_rgba: None,
+        blurred_rgba: None,
     };
     standins.content.borrow_mut().insert(
         LogicalWindowId(1),

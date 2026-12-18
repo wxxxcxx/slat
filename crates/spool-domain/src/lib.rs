@@ -38,7 +38,9 @@ pub use backdrop::{
     BackdropCandidates, BackdropPresenting, BackdropRouting, BackdropSurface, BackdropSurfaceKey,
     backdrop_surfaces, route_backdrop_surfaces, surface_window,
 };
-pub use capture::{Capture, CaptureFailure, WindowScreenshot};
+pub use capture::{
+    BlurredRgba, Capture, CaptureFailure, CaptureRequest, RgbaPixels, WindowScreenshot,
+};
 pub use chain::{
     DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id,
     spine_slot_for_split_id, spine_split_id, spine_split_orientation, spine_tree,

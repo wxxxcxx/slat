@@ -30,6 +30,7 @@ fn a_deferred_resize_still_yields_a_ready_event_through_the_worker_thread() {
         ))))),
         CountingCapture(captures.clone()),
         SendDiagnostics,
+        0.0,
     );
     worker.start();
     worker.register(
@@ -107,6 +108,7 @@ fn capture_runs_off_the_calling_thread_and_returns_only_value_events() {
         ))))),
         capture,
         SendDiagnostics,
+        0.0,
     );
     worker.start();
     let register_started = Instant::now();

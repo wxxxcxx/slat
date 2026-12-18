@@ -2,14 +2,16 @@ use super::helpers::{
     badge_owner_pid, child_visibility, configure_effect_layer, effective_blur_radius_points,
     resized_child_frames,
 };
+use super::picture::SnapshotPictureCache;
 use super::types::{FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING};
 use crate::proxy::PROXY_ANIMATION_BEHAVIOR;
 use objc2_app_kit::{NSImageScaling, NSWindowAnimationBehavior};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
-    ProcessId, ReadError, Rect, StandInContent, StandInControlsPresentationSpec, StandInMode,
-    StandInPresentationSpec, WindowId, WindowScreenshot,
+    BlurredRgba, ProcessId, ReadError, Rect, RgbaPixels, StandInContent,
+    StandInControlsPresentationSpec, StandInMode, StandInPresentationSpec, WindowId,
+    WindowScreenshot,
 };
 
 fn assert_rect(actual: NSRect, expected: NSRect) {
@@ -129,6 +131,8 @@ fn standin_badge_stays_visible_before_and_after_a_snapshot_arrives() {
         pixel_width: 1,
         pixel_height: 1,
         blur_radius: 0,
+        decoded_rgba: None,
+        blurred_rgba: None,
     })));
 
     assert!(!without_snapshot.icon_hidden);
@@ -293,4 +297,44 @@ fn blank_hides_the_picture_layer_but_keeps_the_badge() {
     let blank = child_visibility(&StandInContent::Blank);
     assert!(blank.snapshot_hidden, "Blank clears the picture layer");
     assert!(!blank.icon_hidden, "the placeholder keeps the badge");
+}
+
+#[test]
+fn picture_cache_wraps_predecoded_and_preblurred_rgba_without_png_bytes() {
+    let sharp = vec![10u8, 20, 30, 255, 40, 50, 60, 255];
+    let softer = vec![5u8, 10, 15, 255, 20, 25, 30, 255];
+    let screenshot = WindowScreenshot {
+        data: Vec::new(),
+        pixel_width: 2,
+        pixel_height: 1,
+        blur_radius: 0,
+        decoded_rgba: Some(RgbaPixels::new(sharp.clone(), 2, 1)),
+        blurred_rgba: Some(BlurredRgba {
+            radius_pixels: 3,
+            pixels: RgbaPixels::new(softer.clone(), 2, 1),
+        }),
+    };
+    let mut cache = SnapshotPictureCache::default();
+
+    let (decoded_now, picture) = cache.picture(&screenshot, 0).expect("sharp picture");
+    assert!(decoded_now);
+    assert_eq!(picture.blur_radius, 0);
+    assert_eq!(objc2_core_graphics::CGImage::width(Some(&picture.image)), 2);
+    assert_eq!(
+        crate::snapshot_blur::rgba_pixels(&picture.image).expect("sharp pixels"),
+        sharp
+    );
+
+    let (decoded_now, picture) = cache.picture(&screenshot, 3).expect("pre-blurred picture");
+    assert!(decoded_now, "a new radius installs a new picture");
+    assert_eq!(picture.blur_radius, 3, "the baked radius is reported");
+    assert_eq!(
+        crate::snapshot_blur::rgba_pixels(&picture.image).expect("blurred pixels"),
+        softer
+    );
+
+    let (decoded_now, _) = cache
+        .picture(&screenshot, 3)
+        .expect("cached pre-blurred picture");
+    assert!(!decoded_now, "the same capture and radius are reused");
 }

@@ -7,7 +7,7 @@ use objc2_core_graphics::{
 };
 use objc2_image_io::CGImageDestination;
 
-pub(super) fn step_edge(width: usize, height: usize) -> Vec<u8> {
+pub(crate) fn step_edge(width: usize, height: usize) -> Vec<u8> {
     let mut rgba = vec![0u8; width * height * 4];
     for y in 0..height {
         for x in 0..width {
@@ -26,7 +26,7 @@ pub(super) fn step_edge(width: usize, height: usize) -> Vec<u8> {
 /// the sharper the edge, the larger this is. (Total variation is invariant
 /// under a monotone blur — it stays 255 for any step edge — so the metric
 /// has to be the *steepest* step, not their sum.)
-pub(super) fn edge_sharpness(rgba: &[u8], width: usize, height: usize) -> u32 {
+pub(crate) fn edge_sharpness(rgba: &[u8], width: usize, height: usize) -> u32 {
     let row = height / 2;
     let mut steepest = 0;
     let mut previous = u32::from(rgba[(row * width) * 4]);
@@ -38,7 +38,7 @@ pub(super) fn edge_sharpness(rgba: &[u8], width: usize, height: usize) -> u32 {
     steepest
 }
 
-pub(super) fn bitmap(width: usize, height: usize, rgba: &[u8]) -> CFRetained<CGImage> {
+pub(crate) fn bitmap(width: usize, height: usize, rgba: &[u8]) -> CFRetained<CGImage> {
     let space = CGColorSpace::new_device_rgb().unwrap();
     let context = unsafe {
         CGBitmapContextCreate(
@@ -58,7 +58,7 @@ pub(super) fn bitmap(width: usize, height: usize, rgba: &[u8]) -> CFRetained<CGI
     CGBitmapContextCreateImage(Some(&context)).unwrap()
 }
 
-pub(super) fn pixels(image: &CGImage) -> Vec<u8> {
+pub(crate) fn pixels(image: &CGImage) -> Vec<u8> {
     let width = CGImage::width(Some(image));
     let height = CGImage::height(Some(image));
     let space = CGColorSpace::new_device_rgb().unwrap();
@@ -88,7 +88,7 @@ pub(super) fn pixels(image: &CGImage) -> Vec<u8> {
     unsafe { std::slice::from_raw_parts(data, length) }.to_vec()
 }
 
-pub(super) fn png_bytes(image: &CGImage) -> Vec<u8> {
+pub(crate) fn png_bytes(image: &CGImage) -> Vec<u8> {
     let png = CFMutableData::new(None, 0).unwrap();
     let destination = unsafe {
         CGImageDestination::with_data(&png, &CFString::from_static_str("public.png"), 1, None)

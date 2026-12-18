@@ -5,7 +5,10 @@ use super::support::{
     AbsentDesktop, Desktop, Diagnostics, Shot, live, live_without_any_frame, live_without_ax_frame,
     screenshot,
 };
-use spool_domain::{CaptureFailure, DiagnosticLevel, Rect, Size, WindowId};
+use spool_domain::{
+    Capture, CaptureFailure, CaptureRequest, DiagnosticLevel, Rect, Size, WindowId,
+    WindowScreenshot,
+};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -588,5 +591,60 @@ fn an_open_resize_request_and_a_deferred_retry_are_diagnosed() {
         }),
         "a deferral that keeps the captured ratio is diagnosed: {:?}",
         deferred_diagnostics.events.borrow()
+    );
+}
+
+#[test]
+fn capture_target_forwards_the_configured_blur_and_point_width() {
+    struct RecordingCapture {
+        request: RefCell<Option<CaptureRequest>>,
+    }
+    impl Capture for RecordingCapture {
+        fn capture(&self, _window_id: WindowId) -> Result<WindowScreenshot, CaptureFailure> {
+            panic!("worker must call capture_for with the blur request");
+        }
+        fn capture_for(
+            &self,
+            _window_id: WindowId,
+            request: CaptureRequest,
+        ) -> Result<WindowScreenshot, CaptureFailure> {
+            *self.request.borrow_mut() = Some(request);
+            Ok(screenshot())
+        }
+    }
+
+    let desktop = Desktop {
+        live: live(Rect::new(0.0, 0.0, 800.0, 400.0)),
+    };
+    let capture = RecordingCapture {
+        request: RefCell::new(None),
+    };
+    let diagnostics = Diagnostics::default();
+    let mut target = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+    target.blur_radius_points = 6.0;
+    let request = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+    assert!(matches!(
+        request,
+        Some(SnapshotWorkerEvent::ResizeRequest { .. })
+    ));
+    let event = finish_resize(
+        &mut target,
+        ResizeCompletion::Completed,
+        &capture,
+        &diagnostics,
+    );
+
+    assert!(matches!(event, Some(SnapshotWorkerEvent::Ready { .. })));
+    assert_eq!(
+        *capture.request.borrow(),
+        Some(CaptureRequest {
+            blur_radius_points: 6.0,
+            point_width: 800.0,
+        })
     );
 }
