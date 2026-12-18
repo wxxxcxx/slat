@@ -1,0 +1,62 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/space-switch-standin-recovery/issues/01-fix-interrupted-resident-standin-recovery.md",
+  "outcome": "PASS",
+  "runtime_commit": "2b3c22890adfb3876d4b4714c85bb577852d6c7e",
+  "note": "Deterministic implementation and tests for ticket 01. No real-machine test was run and no daemon was started or restarted; RM-STANDIN-SPACE-RECOVERY-001 is registered in both docs/agents/real-machine-regression.md and scripts/real-machine-regression as pending human acceptance and remains unchecked. can_join_all_spaces stays false (single-Space binding preserved).",
+  "profiles": {
+    "space-switch-standin-recovery": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "2129 passed across workspace test binaries, 0 failed"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS",
+      "detail": "15 tests in 3 suites passed"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "file policy, workspace boundary, test ledger, IPC schema, doc contracts, real-machine metadata and hook tests passed"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "detail": "Rust and Swift fast test suites passed"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "detail": "Swift and Rust IPC contract checks passed"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "Rust-only lifecycle E2E checks passed"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "detail": "Staged Swift App and Rust daemon at .build/product"
+    }
+  ],
+  "deterministic_assertions": [
+    "SpaceChanged interruption of a landing:None resident cover flight no longer dismisses/unregisters the cover, sets StandInMode::Resident and pins the frame to interruption.target; returning to the Space keeps the cover presented at the target slot rect without any real-window write (engine_host::tests::transition::resident_proxy::a_space_interrupt_leaves_resident_real_windows_parked)",
+    "a visible LayoutMemory SnapshotProxy whose presented cover is missing queues a pending rebuild in its visible Space and is re-presented with the remembered rect and snapshot target (engine_host::tests::standin::space_recovery::a_visible_snapshot_proxy_with_no_presented_cover_is_re_presented)",
+    "a missing SnapshotProxy on a non-visible Space is not presented in the current visible Space, preserving single-Space binding (engine_host::tests::standin::space_recovery::a_missing_proxy_on_a_non_visible_space_is_not_presented_in_the_current_space)",
+    "capture_failed reports the blank-placeholder message only when a presented rect exists and then presents through ManagedStandIns state; without a presented rect it reports the no-presented-stand-in diagnostic and calls no presenter (standin_host::tests::lifecycle::a_capture_failure_without_a_presented_standin_only_reports_the_cleared_snapshot)",
+    "dump onscreen for a standin tracks presented_standins, so a LayoutMemory-only proxy reports onscreen = false (engine_host::tests::standin::space_recovery::dump_onscreen_for_a_standin_tracks_the_presented_cover_not_layout_memory)",
+    "dismiss_all clears pending rebuilds, and the visible SnapshotProxy recovery first presents fresh from Layout Memory (engine_host::tests::standin::rebuild_lifecycle::dismiss_all_and_stop_clear_pending_rebuilds)",
+    "RM-STANDIN-SPACE-RECOVERY-001 is registered in docs/agents/real-machine-regression.md and scripts/real-machine-regression and ./scripts/real-machine-regression check passes (47 cases)"
+  ],
+  "needs_real_machine": [
+    "system Space shortcut switching away from and back to Space 1 keeps every resident stand-in visible in its slot with no silent hole after repeated fast switches",
+    "AppKit mid-flight animation interruption and macOS single-Space native hide/show behavior of the resident proxy window",
+    "spool status --windows --json reflects the real presented cover state on a live desktop"
+  ],
+  "real_machine": "pending: RM-STANDIN-SPACE-RECOVERY-001 stays 待人工验收 (unchecked) in docs/agents/real-machine-regression.md and scripts/real-machine-regression; no real-machine test was run."
+}
