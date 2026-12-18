@@ -1,0 +1,87 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/space-lifecycle/issues/02-ipc-cli-hotkey-space-lifecycle.md",
+  "outcome": "PASS",
+  "runtime_commit": "f12ca612d223c2f0f1d396b5c94a6bcb90bda367",
+  "note": "Deterministic implementation and tests for ticket 02. No real-machine test was run and no live Mission Control or Space was touched; RM-SPACE-LIFECYCLE-001 is registered as pending human acceptance and remains unchecked.",
+  "profiles": {
+    "space-lifecycle": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "2132 passed across 23 suites"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS",
+      "detail": "15 tests in 3 suites passed, including generated RPCMethod wire spelling"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "workspace boundary, file policy, clippy denied lints, IPC schema, doc contracts and hook tests passed"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "detail": "Rust and Swift fast test suites passed"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "detail": "Swift and Rust IPC contract checks passed"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "Rust-only lifecycle E2E checks passed"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "detail": "Staged Swift App and Rust daemon at .build/product"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "RPCMethod creates createSpace, destroySpace and moveSpace and the generated Swift protocol stays in sync.",
+      "status": "PASS",
+      "detail": "crates/spool-ipc/src/protocol/rpc.rs, Sources/SpoolIPCClient/Generated/SpoolProtocol.generated.swift and ./scripts/check-ipc-schema passed."
+    },
+    {
+      "check": "HotkeyAction/HotkeyCommand parse createSpace, destroySpace and moveSpace with field validation, and default.toml ships four new bindings (57 total).",
+      "status": "PASS",
+      "detail": "crates/spool-domain/src/keybinding/*, crates/spool-config/resources/default.toml, default assertions in spool-config/spool-daemon tests and contract docs updated."
+    },
+    {
+      "check": "Daemon RPC admission uses the 30s timeout and rejects lifecycle mutations while Stage Manager pauses, matching SwitchSpace.",
+      "status": "PASS",
+      "detail": "crates/spool-daemon/src/rpc/admission.rs and daemon admission tests."
+    },
+    {
+      "check": "RPC dispatch and hotkey routing expose documented JSON outcomes for createSpace, destroySpace and moveSpace.",
+      "status": "PASS",
+      "detail": "crates/spool-daemon/src/rpc/space_lifecycle.rs, rpc/parse.rs, hotkey_router/route.rs and unit tests."
+    },
+    {
+      "check": "CLI adds spool action space create, destroy [current|space-id|index:<n>] and reorder <prev|next|index> with 30s timeout.",
+      "status": "PASS",
+      "detail": "crates/spool-cli/src/cli.rs, commands/navigation.rs and CLI positive/negative parsing tests."
+    },
+    {
+      "check": "RM-SPACE-LIFECYCLE-001 is registered in both docs/agents/real-machine-regression.md and scripts/real-machine-regression as pending human acceptance and remains unchecked.",
+      "status": "PASS",
+      "detail": "runner check passed with 45 cases (27 core, 13 human); docs record the macOS 27.0.1 SIP-on owner-requested SPI/AX paths and version risk."
+    }
+  ],
+  "needs_real_machine": [
+    "RM-SPACE-LIFECYCLE-001 remains 待人工验收: real Mission Control create/destroy, AX nodes, SLSMoveManagedSpaceToDisplayIndex readback, pointer stillness and Mission Control close cleanup have not been run."
+  ],
+  "remaining_boundaries": [
+    "spec.md and ticket 02 body were not modified per dispatch constraint.",
+    "No real-machine tests were run and no live Space or Mission Control state was touched."
+  ]
+}
