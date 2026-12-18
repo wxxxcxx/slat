@@ -754,6 +754,19 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：边框 token、Underlay band 进出生命周期与最大化语义由确定性测试覆盖；真实视觉显眼程度、柔和发光观感、鼠标穿透与多窗口真机恢复只能由真机人眼确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
 
+### RM-SPLIT-HANDLE-001 — Split Divider rail and grip without the press border, steady through a drag pause
+
+- Class：human-required
+- Profile：macos-27、accessibility、physical-input、visual-observation
+- Capability：Split Divider rail and grip without the press border, steady through a drag pause
+- Spec basis：`.scratch/split-handle-polish/spec.md` §2.1、§2.2、§2.3。
+- Status：待人工验收（未勾选，未运行）。
+
+- Method：Agent `prepare` 一个临时 daemon 并在同一 Space 准备两个平铺窗口；人类把指针移到两窗之间的缝上，确认出现一条两端渐隐的细亮导轨线与正中一个深色圆角胶囊握把，屏幕其余部分无任何变化；按下该缝并拖动一小段距离后按住鼠标不动，确认全程任何窗口与 Space 四周都不出现蓝色或强调色边框、导轨线变为带柔和微光的强调色且胶囊拉长，两个窗口替身在此后数秒内保持停在拖动后的位置不回跳；松开鼠标后确认真实窗口立刻落到松手时的缝位、分隔线回到 Hover 或 Idle 外观；重复「按下并停顿」两次确认替身不回跳、不闪烁，保存截图或短录像后由 Agent `verify`。
+- Pass：Hover 显示 `1pt` 两端渐隐导轨线与居中深色胶囊握把，Idle 无任何分隔线像素；按下与拖动显示带柔和微光的强调色导轨线与更长的胶囊，全程不出现任何窗口或 Space 边框；按住停顿期间两个替身保持在拖动后位置、不回跳、不写回真实窗口，仅松手后还原；缺少 `accessibility`、`physical-input` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。该项登记为 `待人工验收` 且保持未勾选。
+- Evidence boundary：导轨线与胶囊的 token 与几何、Idle 零图层、按下不产生 `SplitResize` 底板、拖动停顿期间 `Ready`/`ResizeRequest` 不拉回替身且不写真实窗口由确定性测试覆盖；导轨渐隐与微光的实际观感、是否出现蓝框、停顿期间的真实闪烁与松手后的真机还原只能由真机人眼确认。
+- Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
+
 ## Current HEAD Evidence
 
 PENDING_FINAL_ORCHESTRATION_RUN_ID

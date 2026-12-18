@@ -24,13 +24,38 @@ pub fn divider_thickness(gap: f64, floor: f64) -> f64 {
     gap.max(floor).max(0.0)
 }
 
-/// The painted line thickness: thin enough to read as a seam, never thinner
-/// than the spec's floor nor thicker than its cap.
-pub fn divider_line_thickness(gap: f64, spec: SplitDividerPresentationSpec) -> f64 {
-    gap.max(spec.min_line_thickness)
-        .min(spec.max_line_thickness)
-        .max(0.0)
+/// The painted rail line's thickness in one divider state.
+///
+/// The rail is a token, not a clamp of the seam gap: a 1pt hover line and a
+/// 2pt dragging line read as hairlines against any padding, where the old
+/// `min(gap.max(4), 8)` slab grew with the gap.
+pub fn divider_line_thickness(state: SplitDividerState, spec: SplitDividerPresentationSpec) -> f64 {
+    match state {
+        SplitDividerState::Idle => spec.hover_line_thickness,
+        SplitDividerState::Hover => spec.hover_line_thickness,
+        SplitDividerState::Dragging => spec.dragging_line_thickness,
+    }
+    .max(0.0)
 }
+
+/// The centred grip pill's length along the seam in one divider state.
+pub fn divider_pill_length(state: SplitDividerState, spec: SplitDividerPresentationSpec) -> f64 {
+    match state {
+        SplitDividerState::Idle | SplitDividerState::Hover => spec.hover_pill_length,
+        SplitDividerState::Dragging => spec.dragging_pill_length,
+    }
+    .max(0.0)
+}
+
+/// Where a divider's rail fades out at each end, as `0.0..=1.0` fractions of
+/// the painted run: opaque from here to `1.0 - RAIL_FADE_INSET`, transparent
+/// at `0.0` and `1.0`.
+pub const RAIL_FADE_INSET: f64 = 0.15;
+
+/// The rail's gradient stop locations: transparent, opaque plateau, opaque
+/// plateau, transparent. Shared by every run so two strips of one seam fade
+/// the same way.
+pub const RAIL_FADE_LOCATIONS: [f64; 4] = [0.0, RAIL_FADE_INSET, 1.0 - RAIL_FADE_INSET, 1.0];
 
 /// The full-seam rectangle for one sibling boundary.
 ///
@@ -66,14 +91,6 @@ pub enum SplitDividerState {
 }
 
 impl SplitDividerState {
-    pub fn alpha(self, spec: SplitDividerPresentationSpec) -> f64 {
-        match self {
-            Self::Idle => spec.idle_alpha,
-            Self::Hover => spec.hover_alpha,
-            Self::Dragging => spec.dragging_alpha,
-        }
-    }
-
     pub const fn is_visible(self) -> bool {
         !matches!(self, Self::Idle)
     }
@@ -153,8 +170,8 @@ impl SplitDividerHover {
 #[cfg(test)]
 mod tests {
     use super::{
-        SplitDividerHover, SplitDividerState, divider_line_thickness, divider_rect,
-        divider_thickness, seam_gap,
+        RAIL_FADE_LOCATIONS, SplitDividerHover, SplitDividerState, divider_line_thickness,
+        divider_pill_length, divider_rect, divider_thickness, seam_gap,
     };
     use crate::{Rect, SplitDividerPresentationSpec, SplitOrientation};
     use std::time::{Duration, Instant};
@@ -194,32 +211,51 @@ mod tests {
         assert_eq!(divider_thickness(0.0, spec.min_hot_thickness), 8.0);
     }
 
+    /// The rail is a hairline that does not grow with the window gap: Hover
+    /// paints 1pt, Dragging 2pt, whatever the seam's padding.
     #[test]
-    fn the_painted_line_stays_between_its_floor_and_its_cap() {
+    fn the_rail_is_a_hairline_in_every_state_whatever_the_gap() {
         let spec = SplitDividerPresentationSpec::default();
-        assert_eq!(divider_line_thickness(seam_gap(0.0), spec), 4.0);
-        assert_eq!(divider_line_thickness(seam_gap(6.0), spec), 8.0);
-        assert_eq!(divider_line_thickness(seam_gap(40.0), spec), 8.0);
+        assert_eq!(divider_line_thickness(SplitDividerState::Hover, spec), 1.0);
+        assert_eq!(
+            divider_line_thickness(SplitDividerState::Dragging, spec),
+            2.0
+        );
+        assert_eq!(divider_line_thickness(SplitDividerState::Idle, spec), 1.0);
+    }
+
+    /// The grip pill stretches while the drag holds it and returns to its
+    /// resting length otherwise.
+    #[test]
+    fn the_pill_stretches_only_while_dragging() {
+        let spec = SplitDividerPresentationSpec::default();
+        assert_eq!(divider_pill_length(SplitDividerState::Hover, spec), 36.0);
+        assert_eq!(divider_pill_length(SplitDividerState::Dragging, spec), 48.0);
+        assert_eq!(divider_pill_length(SplitDividerState::Idle, spec), 36.0);
+    }
+
+    /// The fade stops are symmetric and strictly increasing, as a gradient
+    /// requires, with an opaque plateau across the middle 70% of the run.
+    #[test]
+    fn the_rail_fades_symmetrically_at_both_ends() {
+        assert_eq!(RAIL_FADE_LOCATIONS, [0.0, 0.15, 0.85, 1.0]);
+        assert!(RAIL_FADE_LOCATIONS.windows(2).all(|pair| pair[0] < pair[1]));
     }
 
     #[test]
     fn a_pointer_inside_the_hot_zone_reveals_with_no_delay() {
-        let spec = SplitDividerPresentationSpec::default();
         let now = Instant::now();
         let mut hover = SplitDividerHover::default();
         assert_eq!(hover.state(), SplitDividerState::Idle);
-        assert_eq!(hover.state().alpha(spec), 0.0);
         assert!(!hover.presents());
 
         hover.pointer_moved(true, now);
         assert_eq!(hover.state(), SplitDividerState::Hover);
-        assert_eq!(hover.state().alpha(spec), 0.6);
         assert!(hover.presents());
     }
 
     #[test]
     fn leaving_the_hot_zone_hides_after_one_hundred_and_twenty_milliseconds() {
-        let spec = SplitDividerPresentationSpec::default();
         let now = Instant::now();
         let mut hover = SplitDividerHover::default();
         hover.pointer_moved(true, now);
@@ -230,7 +266,6 @@ mod tests {
         assert_eq!(hover.state(), SplitDividerState::Hover);
         hover.advance(now + Duration::from_millis(120));
         assert_eq!(hover.state(), SplitDividerState::Idle);
-        assert_eq!(hover.state().alpha(spec), 0.0);
     }
 
     #[test]
@@ -255,13 +290,11 @@ mod tests {
 
     #[test]
     fn dragging_outranks_hover_and_hides_everything_on_release() {
-        let spec = SplitDividerPresentationSpec::default();
         let now = Instant::now();
         let mut hover = SplitDividerHover::default();
         hover.pointer_moved(true, now);
         hover.set_dragging(true);
         assert_eq!(hover.state(), SplitDividerState::Dragging);
-        assert_eq!(hover.state().alpha(spec), 0.9);
         // Hover verdicts cannot pull a drag out of its state.
         hover.pointer_moved(false, now);
         hover.advance(now + Duration::from_secs(1));

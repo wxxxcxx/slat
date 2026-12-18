@@ -1,6 +1,6 @@
 use crate::engine_host::ControlGrace;
 use spool_domain::{
-    LogicalWindowId, ProxyInventory, Rect, SnapshotTarget, StandInContent, StandInLanding,
+    LogicalWindowId, ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent, StandInLanding,
     StandInPresenter, StandInWrite, WindowId,
 };
 use std::collections::BTreeSet;
@@ -64,6 +64,26 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     /// independent owners — ending one presentation never lifts the other's
     /// suppression. Passing an empty set restores the linkage.
     fn set_transition_resize_parking_suppressed(&mut self, _windows: &BTreeSet<LogicalWindowId>) {}
+    /// The Split Handle drag's own parking suppression (split-handle-polish
+    /// ticket 01). Independent of the transition set above: that one is
+    /// rewritten at every layout boundary and would otherwise lift this one
+    /// whenever a drag paused with no animation in flight.
+    fn set_split_handle_follow_suppressed(&mut self, _windows: &BTreeSet<LogicalWindowId>) {}
+    /// The Split Handle drag's current suppression set, for the regression
+    /// tests that pin "the release alone lifts it".
+    #[cfg(test)]
+    fn split_handle_follow_suppressed(&self) -> BTreeSet<LogicalWindowId> {
+        BTreeSet::new()
+    }
+    /// Move a stand-in the Split Handle drag follows and record the new rect
+    /// as its presented one. Unlike `set_stand_in_frame` (a timeline's
+    /// per-tick drift, whose endpoint `presented_rects` must keep), a follow
+    /// has no timeline: its frame *is* the endpoint, so a snapshot worker's
+    /// `Ready` re-presenting at the recorded rect lands on the current drag
+    /// position instead of dragging the cover back to its pre-drag rect.
+    fn follow_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {
+        self.set_stand_in_frame(stand_in, rect)
+    }
     /// Every presented stand-in as `(logical window id, Spool-owned platform
     /// window number)`. Space reconciliation reads the platform window's actual
     /// Spaces from this number; stand-ins without a platform window are absent.

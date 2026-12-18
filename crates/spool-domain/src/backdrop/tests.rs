@@ -3,8 +3,9 @@ use super::{
     route_backdrop_surfaces, surface_window,
 };
 use crate::{
-    BackdropColor, BackdropPresentationSpec, BackdropState, ContainerNode, ContainerTree,
-    LayoutConfig, LayoutPadding, LogicalWindowId, NodeId, Rect, SplitOrientation,
+    BackdropColor, BackdropPresentationSpec, BackdropState, BackdropStateStyle, ContainerNode,
+    ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, NodeId, PresentationColor, Rect,
+    SplitOrientation,
 };
 
 fn tree() -> ContainerTree {
@@ -162,17 +163,20 @@ fn a_disabled_state_falls_through_to_the_next_applicable_one() {
 #[test]
 fn split_resize_owns_one_region_and_suppresses_bands_inside_it() {
     let tree = tree();
+    // A configured (opt-in) resize band owns its region; the default style
+    // is invisible, so a Split Handle press alone never gets here.
+    let presentation = BackdropPresentationSpec {
+        split_resize: BackdropStateStyle {
+            background: BackdropColor::Semantic(PresentationColor::Accent),
+            ..BackdropPresentationSpec::default().split_resize
+        },
+        ..BackdropPresentationSpec::default()
+    };
     let candidates = BackdropCandidates {
         split_resize: Some(Rect::new(0.0, 0.0, 500.0, 800.0)),
         ..drag_source(1)
     };
-    let surfaces = backdrop_surfaces(
-        &tree,
-        screen(),
-        screen(),
-        &BackdropPresentationSpec::default(),
-        &candidates,
-    );
+    let surfaces = backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates);
     // The resize region owns its padding band; the drag source inside it is
     // suppressed rather than stacked on the same rectangle.
     assert_eq!(surfaces.len(), 1);
@@ -185,31 +189,45 @@ fn split_resize_owns_one_region_and_suppresses_bands_inside_it() {
         split_resize: Some(Rect::new(0.0, 0.0, 500.0, 800.0)),
         ..drag_source(2)
     };
+    let surfaces = backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates);
+    assert_eq!(surfaces.len(), 2);
+}
+
+/// The default `splitResize` style is invisible, so a candidate rect alone
+/// produces no surface: the press never outlines the split's parent rect.
+#[test]
+fn an_invisible_split_resize_style_paints_no_resize_surface() {
+    let candidates = BackdropCandidates {
+        split_resize: Some(Rect::new(0.0, 0.0, 500.0, 800.0)),
+        ..drag_source(1)
+    };
     let surfaces = backdrop_surfaces(
-        &tree,
+        &tree(),
         screen(),
         screen(),
         &BackdropPresentationSpec::default(),
         &candidates,
     );
-    assert_eq!(surfaces.len(), 2);
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(surfaces[0].state, BackdropState::DragSource);
 }
 
 #[test]
 fn split_resize_outranks_the_maximize_mode() {
     let tree = tree();
+    let presentation = BackdropPresentationSpec {
+        split_resize: BackdropStateStyle {
+            border: BackdropColor::Semantic(PresentationColor::Accent),
+            ..BackdropPresentationSpec::default().split_resize
+        },
+        ..BackdropPresentationSpec::default()
+    };
     let candidates = BackdropCandidates {
         split_resize: Some(Rect::new(100.0, 100.0, 300.0, 300.0)),
         maximized: Some(LogicalWindowId(1)),
         ..BackdropCandidates::default()
     };
-    let surfaces = backdrop_surfaces(
-        &tree,
-        screen(),
-        screen(),
-        &BackdropPresentationSpec::default(),
-        &candidates,
-    );
+    let surfaces = backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates);
     assert_eq!(surfaces.len(), 1);
     assert_eq!(surfaces[0].state, BackdropState::SplitResize);
     assert_eq!(surfaces[0].rect, Rect::new(100.0, 100.0, 300.0, 300.0));
@@ -323,6 +341,15 @@ fn targets_outside_the_tiling_tree_never_produce_a_surface() {
 
 #[test]
 fn routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay() {
+    // An opted-in resize band: the default style is invisible (split-handle-
+    // polish ticket 01), so the routing needs a visible one to carry it.
+    let presentation = BackdropPresentationSpec {
+        split_resize: BackdropStateStyle {
+            border: BackdropColor::Semantic(PresentationColor::Accent),
+            ..BackdropPresentationSpec::default().split_resize
+        },
+        ..BackdropPresentationSpec::default()
+    };
     let surfaces = [
         BackdropSurface {
             key: BackdropSurfaceKey::Window(LogicalWindowId(2)),
@@ -337,7 +364,7 @@ fn routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay() {
             corner_radius: 16.0,
         },
     ];
-    let routing = route_backdrop_surfaces(&BackdropPresentationSpec::default(), &surfaces);
+    let routing = route_backdrop_surfaces(&presentation, &surfaces);
     assert_eq!(routing.band.len(), 2);
     assert!(
         routing

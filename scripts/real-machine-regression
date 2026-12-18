@@ -897,6 +897,32 @@ CASES: Tuple[RegressionCase, ...] = (
         300,
         areas=("engine", "presentation", "focus"),
     ),
+    RegressionCase(
+        "RM-SPLIT-HANDLE-001",
+        "Split Divider rail and grip without the press border, steady through a drag pause",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "accessibility", "physical-input", "visual-observation"),
+        "Verify on a real desktop that hovering a tiled seam reveals a hairline rail fading out at both ends with a centred dark grip pill, that pressing it lights the accent rail with a soft glow and stretches the pill without outlining any window, and that holding the drag still with the button down keeps every stand-in where the drag left it until the release alone restores the real windows.",
+        (
+            "Run prepare and let the Agent start a temporary daemon with two tiled windows on one Space.",
+            "A human moves the pointer onto the seam between the two windows and confirms a thin light rail fading out at both ends appears with a small dark rounded grip at its centre, with no other change on screen.",
+            "A human presses the seam, drags it a short distance, and then holds the mouse button down without moving: no blue or accent border appears around either window or around the Space at any point, the rail turns accent with a soft glow and the grip stretches, and the two window stand-ins stay exactly where the drag left them for several seconds.",
+            "A human releases the button and confirms the real windows land at the released seam at once and the divider drops back to its hover or idle look; repeat the press-and-pause twice to confirm the covers never snap back or flicker; save screenshots or a short recording and run verify.",
+        ),
+        (
+            "Hover shows a 1pt rail fading at both ends with a centred dark grip pill; Idle shows no divider pixel.",
+            "Press and drag show the accent rail with a soft glow and a longer grip, and no window or Space border at any point.",
+            "A held pause keeps both stand-ins at the dragged position with no snap-back and no real window written until the release.",
+            "Missing accessibility, physical-input or visual-observation records BLOCKED rather than PASS; this item remains pending human acceptance and is not checked off.",
+        ),
+        (
+            "Quit the temporary daemon through Local IPC, restore any moved windows and Spaces, and run cleanup check.",
+        ),
+        300,
+        areas=("engine", "presentation", "input", "capture"),
+    ),
 )
 
 # Explicit prefix -> area table for `run --changed`.

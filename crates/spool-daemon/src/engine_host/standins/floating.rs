@@ -66,15 +66,11 @@ where
             });
         self.present_slot_drag_handle(current_space, slot_drag_handle);
 
-        let split_resize = self.spaces.current_space().and_then(|space| {
-            if self.split_handle_drag.space_id() != Some(space) || self.space_is_maximizing(space) {
-                return None;
-            }
-            let placements = split_handle_placements(&tree, display.visible_frame);
-            self.split_handle_drag
-                .current_placement(&placements)
-                .map(|placement| placement.parent_rect)
-        });
+        // A Split Handle press draws only the highlighted divider on the
+        // Overlay: no `SplitResize` band, so pressing a root seam never
+        // outlines every window on the Space (`.scratch/split-handle-polish/`
+        // spec §2.2).
+        let split_resize = None;
         let (drag_source, drag_targets, drag_target_active) = match self
             .slot_drag
             .as_ref()

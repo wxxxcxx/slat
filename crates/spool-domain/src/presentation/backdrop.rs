@@ -203,10 +203,16 @@ impl Default for BackdropPresentationSpec {
                 1.0,
                 band,
             ),
+            // `SplitResize` paints nothing by default: a Split Handle press
+            // highlights the divider itself on the Overlay (Overlay ticket 01,
+            // `.scratch/split-handle-polish/`), and the accent band it used to
+            // draw around the split's parent rect read as a blue border on
+            // every window of the Space. The state stays configurable so a
+            // user can opt back in.
             split_resize: state(
                 None,
-                BackdropColor::Semantic(PresentationColor::Accent),
-                BackdropColor::Semantic(PresentationColor::Accent),
+                BackdropColor::None,
+                BackdropColor::None,
                 1.0,
                 1.0,
                 band,

@@ -12,8 +12,8 @@ mod split_divider;
 mod tests;
 
 pub use split_divider::{
-    SplitDividerHover, SplitDividerState, divider_line_thickness, divider_rect, divider_thickness,
-    seam_gap,
+    RAIL_FADE_LOCATIONS, SplitDividerHover, SplitDividerState, divider_line_thickness,
+    divider_pill_length, divider_rect, divider_thickness, seam_gap,
 };
 
 use crate::{

@@ -44,6 +44,58 @@ impl StandInPresenter for RecordingPlatformPresenter {
     }
 }
 
+/// The platform-side presenter as a frame ledger: every `present` rect and
+/// every per-frame write, in order. A snapshot worker `Ready` re-presents the
+/// cover at the rect the wrapper believes it shows, so the last entry is the
+/// frame a viewer would see.
+#[derive(Clone, Default)]
+pub(crate) struct FrameLedgerPresenter {
+    pub(crate) frames: Rc<RefCell<Vec<(WindowId, StandInWriteKind, DomainRect)>>>,
+    pub(crate) live_frames: Rc<RefCell<BTreeMap<WindowId, DomainRect>>>,
+}
+
+/// Which platform call moved a cover: a `present` or a frame write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StandInWriteKind {
+    Present,
+    Frame,
+}
+
+impl StandInPresenter for FrameLedgerPresenter {
+    fn present(&mut self, stand_in: StandIn, rect: DomainRect, _content: StandInContent) {
+        self.frames.borrow_mut().push((
+            legacy_logical_to_surface(stand_in),
+            StandInWriteKind::Present,
+            rect,
+        ));
+        self.live_frames
+            .borrow_mut()
+            .insert(legacy_logical_to_surface(stand_in), rect);
+    }
+
+    fn dismiss(&mut self, stand_in: StandIn) {
+        self.live_frames
+            .borrow_mut()
+            .remove(&legacy_logical_to_surface(stand_in));
+    }
+
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<LogicalWindowId> {
+        Some(legacy_surface_to_logical(standin_window_number(stand_in)))
+    }
+
+    fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: DomainRect) -> bool {
+        let surface = legacy_logical_to_surface(stand_in);
+        if !self.live_frames.borrow().contains_key(&surface) {
+            return false;
+        }
+        self.frames
+            .borrow_mut()
+            .push((surface, StandInWriteKind::Frame, rect));
+        self.live_frames.borrow_mut().insert(surface, rect);
+        true
+    }
+}
+
 pub(crate) struct NoopSnapshotRuntime;
 impl SnapshotRuntime for NoopSnapshotRuntime {
     fn start(&mut self) {}
@@ -94,6 +146,21 @@ impl RecordingSnapshotRuntime {
                 generation,
                 frame,
             });
+    }
+
+    /// Queue the capture the worker delivers on its own clock: what lands on
+    /// the engine loop while a drag holds still and no pointer event arrives.
+    pub(crate) fn queue_ready(&self, window_id: WindowId, generation: u64) {
+        self.events.borrow_mut().push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation,
+            screenshot: WindowScreenshot {
+                data: vec![1],
+                pixel_width: 100,
+                pixel_height: 50,
+                decoded_rgba: None,
+            },
+        });
     }
 }
 

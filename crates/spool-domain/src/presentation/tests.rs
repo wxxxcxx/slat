@@ -61,12 +61,13 @@ fn split_handle_windows_stay_out_of_the_application_window_cycle() {
 fn backdrop_layers_split_band_and_floating_overlay_paints() {
     let backdrop = BackdropPresentationSpec::default();
 
-    // splitResize stays on the band.
-    let split = backdrop
-        .band_style(BackdropState::SplitResize)
-        .expect("split resize is a band state");
-    assert!(split.background.is_some());
-    assert!(split.border.is_some());
+    // splitResize paints nothing by default (split-handle-polish ticket 01):
+    // the press highlights the divider itself, so the band has no surface.
+    assert!(
+        backdrop.band_style(BackdropState::SplitResize).is_none(),
+        "a Split Handle press must not outline the split's parent rect"
+    );
+    assert!(!backdrop.style(BackdropState::SplitResize).is_visible());
 
     // The maximized border is a resident band: the Underlay draws it in
     // the ring the real window leaves uncovered (ADR-0038 §6).
@@ -172,14 +173,10 @@ fn product_presentation_choices_are_explicit_engine_values() {
     let backdrop = BackdropPresentationSpec::default();
     let split = backdrop.style(BackdropState::SplitResize);
     assert_eq!(split.window_level, PresentationWindowLevel::BelowNormal(1));
-    assert_eq!(
-        split.background,
-        BackdropColor::Semantic(PresentationColor::Accent)
-    );
-    assert_eq!(
-        split.border,
-        BackdropColor::Semantic(PresentationColor::Accent)
-    );
+    // Both colours are `none` by default: the state is absent, so no pass
+    // ever draws the accent band around a pressed seam.
+    assert_eq!(split.background, BackdropColor::None);
+    assert_eq!(split.border, BackdropColor::None);
     assert_eq!(split.border_width, 1.0);
     assert_eq!(
         backdrop
@@ -226,7 +223,7 @@ fn product_presentation_choices_are_explicit_engine_values() {
     }
     assert_eq!(
         backdrop.style(BackdropState::SplitResize).background,
-        BackdropColor::Semantic(PresentationColor::Accent)
+        BackdropColor::None
     );
 
     let interaction = InteractionPresentationSpec::default();

@@ -79,41 +79,68 @@ pub const SLOT_DRAG_HANDLE_EXIT_DELAY: std::time::Duration = std::time::Duration
 pub const SPLIT_DIVIDER_EXIT_DELAY: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// The Split Divider's look and reveal proportions
-/// (`.scratch/split-divider/spec.md`, `.scratch/split-divider/issues/01`).
+/// (`.scratch/split-divider/spec.md`, `.scratch/split-handle-polish/spec.md`).
 ///
-/// The control is a full-length line on the seam between two sibling
-/// containers, carried by the resident BelowNormal Underlay panel (ADR-0038,
-/// ADR-0043 §1) rather than the Floating Interaction Overlay, so real windows
-/// occlude it naturally.
+/// The control is a full-length rail line on the seam between two sibling
+/// containers with a centred grip pill, carried by the Floating Interaction
+/// Overlay (ADR-0045) so a neighbouring window's resize edge cannot take the
+/// click. Every colour, width and length of the rail and the pill comes from
+/// here; the platform only maps them onto layers. The hot zone is geometry,
+/// not paint, and is the one field the redesign left untouched.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SplitDividerPresentationSpec {
     /// The hot zone never gets thinner than this across the seam, so a
     /// zero-padding layout still has a reachable band.
     pub min_hot_thickness: f64,
-    /// The painted line never gets thinner than this.
-    pub min_line_thickness: f64,
-    /// The painted line never gets thicker than this; a large window gap stays
-    /// a thin, precise line instead of a slab.
-    pub max_line_thickness: f64,
-    pub color: PresentationColor,
-    /// Idle: the divider is painted nothing at all.
-    pub idle_alpha: f64,
-    /// Hover: pointer inside an un-occluded hot-zone pixel.
-    pub hover_alpha: f64,
-    /// Dragging: mouse down on the revealed divider.
-    pub dragging_alpha: f64,
+    /// The rail line's thickness while the pointer hovers it.
+    pub hover_line_thickness: f64,
+    /// The rail line's thickness while the user drags it.
+    pub dragging_line_thickness: f64,
+    /// Hover rail colour; the line fades out towards both seam ends.
+    pub hover_line_color: PresentationColor,
+    pub hover_line_alpha: f64,
+    /// Dragging rail colour: the accent line reads as the active control.
+    pub dragging_line_color: PresentationColor,
+    pub dragging_line_alpha: f64,
+    /// Soft glow around the dragging rail, in points. `0.0` disables it.
+    pub dragging_glow_radius: f64,
+    pub dragging_glow_opacity: f64,
+    /// The centred grip pill's thickness across the seam; its own alpha is
+    /// baked into the fill and border colours.
+    pub pill_thickness: f64,
+    /// The pill's length along the seam while hovering.
+    pub hover_pill_length: f64,
+    /// The pill's length along the seam while dragging: longer, so the
+    /// stretch reads as the control taking the gesture.
+    pub dragging_pill_length: f64,
+    /// The pill's hairline highlight border, in points.
+    pub pill_border_width: f64,
+    pub hover_pill_fill: PresentationColor,
+    pub hover_pill_border: PresentationColor,
+    pub dragging_pill_fill: PresentationColor,
+    pub dragging_pill_border: PresentationColor,
 }
 
 impl Default for SplitDividerPresentationSpec {
     fn default() -> Self {
         Self {
             min_hot_thickness: 8.0,
-            min_line_thickness: 4.0,
-            max_line_thickness: 8.0,
-            color: PresentationColor::White,
-            idle_alpha: 0.0,
-            hover_alpha: 0.6,
-            dragging_alpha: 0.9,
+            hover_line_thickness: 1.0,
+            dragging_line_thickness: 2.0,
+            hover_line_color: PresentationColor::White,
+            hover_line_alpha: 0.45,
+            dragging_line_color: PresentationColor::Accent,
+            dragging_line_alpha: 0.90,
+            dragging_glow_radius: 4.0,
+            dragging_glow_opacity: 0.45,
+            pill_thickness: 4.0,
+            hover_pill_length: 36.0,
+            dragging_pill_length: 48.0,
+            pill_border_width: 0.5,
+            hover_pill_fill: PresentationColor::Rgba(24, 26, 30, 184),
+            hover_pill_border: PresentationColor::White.with_alpha(0.35),
+            dragging_pill_fill: PresentationColor::Accent.with_alpha(0.95),
+            dragging_pill_border: PresentationColor::White.with_alpha(0.65),
         }
     }
 }
@@ -126,10 +153,9 @@ pub struct InteractionPresentationSpec {
     pub decoration_layer_z: f64,
     pub collection_behavior: PresentationCollectionBehavior,
     pub slot_drag_handle: SlotDragHandlePresentationSpec,
-    /// The Split Divider's look and reveal proportions. It replaced the
-    /// historical 64pt `handle_thumb_*` pill entirely (Split Divider ticket 02):
-    /// the painted line's length, width, colour and three-state alpha all come
-    /// from here, so no other field describes the divider.
+    /// The Split Divider's look and reveal proportions: the rail line and
+    /// the grip pill's width, length, colour and glow all come from here, so
+    /// no other field describes the divider.
     pub split_divider: SplitDividerPresentationSpec,
 }
 

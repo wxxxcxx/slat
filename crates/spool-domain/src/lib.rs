@@ -121,9 +121,10 @@ pub use observation::{
     SystemEvent, SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
 };
 pub use overlay::{
-    InteractionPresenting, PointerCursor, SplitDividerHover, SplitDividerState, SplitHandleDelta,
-    SplitHandleDrag, SplitHandlePlacement, divider_line_thickness, divider_rect, divider_thickness,
-    seam_gap, split_handle_at, split_handle_placements,
+    InteractionPresenting, PointerCursor, RAIL_FADE_LOCATIONS, SplitDividerHover,
+    SplitDividerState, SplitHandleDelta, SplitHandleDrag, SplitHandlePlacement,
+    divider_line_thickness, divider_pill_length, divider_rect, divider_thickness, seam_gap,
+    split_handle_at, split_handle_placements,
 };
 pub use pointer::{PointerEvent, PointerOrigin};
 pub use ports::{

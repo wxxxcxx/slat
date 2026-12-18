@@ -1,8 +1,9 @@
 use super::plan::{UnderlayPlan, panel_frame, panel_layer_rect, union};
 use spool_domain::{
     BACKDROP_MAXIMIZED_BORDER_WIDTH, BACKDROP_MAXIMIZED_GLOW_RADIUS, BackdropColor,
-    BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, LayoutPadding,
-    LogicalWindowId, Rect, maximize_target_rect, maximized_border_rect,
+    BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropSurface,
+    BackdropSurfaceKey, LayoutPadding, LogicalWindowId, PresentationColor, Rect,
+    maximize_target_rect, maximized_border_rect,
 };
 
 fn surface(key: BackdropSurfaceKey, state: BackdropState, rect: Rect) -> BackdropSurface {
@@ -21,6 +22,19 @@ fn band(window: u64, rect: Rect) -> BackdropSurface {
         BackdropState::Maximized,
         rect,
     )
+}
+
+/// The default presentation with the `SplitResize` band opted back in. The
+/// default style is invisible (split-handle-polish ticket 01), so the layer
+/// planning tests that use a resize surface need one that paints.
+fn with_resize_band() -> BackdropPresentationSpec {
+    BackdropPresentationSpec {
+        split_resize: BackdropStateStyle {
+            border: BackdropColor::Semantic(PresentationColor::Accent),
+            ..BackdropPresentationSpec::default().split_resize
+        },
+        ..BackdropPresentationSpec::default()
+    }
 }
 
 // ---- Band planning (the Underlay keeps bands only; ADR-0045). ----
@@ -56,7 +70,7 @@ fn a_key_owns_exactly_one_layer_and_the_last_surface_wins() {
 
 #[test]
 fn distinct_keys_become_distinct_layers() {
-    let presentation = BackdropPresentationSpec::default();
+    let presentation = with_resize_band();
     let mut plan = UnderlayPlan::default();
     plan.replace(
         &presentation,
@@ -119,7 +133,7 @@ fn an_unchanged_plan_reports_reuse_and_an_empty_plan_clears_it() {
 
 #[test]
 fn the_panel_frame_is_the_union_of_its_bands() {
-    let presentation = BackdropPresentationSpec::default();
+    let presentation = with_resize_band();
     let mut plan = UnderlayPlan::default();
     assert_eq!(panel_frame(&plan), None);
     plan.replace(
@@ -178,7 +192,7 @@ fn an_idle_space_draws_no_layer_and_installs_no_shape() {
 
 #[test]
 fn the_band_layer_set_is_exactly_the_surface_set() {
-    let presentation = BackdropPresentationSpec::default();
+    let presentation = with_resize_band();
     let window_key = BackdropSurfaceKey::Window(LogicalWindowId(1));
     let resize_key = BackdropSurfaceKey::SplitResize;
     let mut plan = UnderlayPlan::default();
@@ -337,7 +351,7 @@ fn a_handle_rectangle_never_enlarges_the_panel_frame() {
     // The divider used to expand the panel so it could draw outside every
     // band. The Overlay owns the divider now, so the panel frame is exactly
     // the band union — and a Space with no band has no panel at all.
-    let presentation = BackdropPresentationSpec::default();
+    let presentation = with_resize_band();
     let mut plan = UnderlayPlan::default();
     plan.replace(
         &presentation,

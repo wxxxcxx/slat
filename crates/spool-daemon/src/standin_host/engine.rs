@@ -4,8 +4,8 @@ use crate::engine_host::ControlGrace;
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, LogicalWindowId, ProxyInventory, Rect, SnapshotTarget,
-    StandInContent, StandInLanding, StandInLandingFacts, StandInPresenter, StandInWrite, WindowId,
-    WriteIntent, stand_in_landing,
+    StandIn, StandInContent, StandInLanding, StandInLandingFacts, StandInPresenter, StandInWrite,
+    WindowId, WriteIntent, stand_in_landing,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,6 +23,7 @@ impl EngineStandIns for ManagedStandIns {
         self.last_screenshots.clear();
         self.modes.clear();
         self.transition_resize_parking_suppressed.clear();
+        self.split_handle_follow_suppressed.clear();
     }
 
     fn bind_identity(&mut self, logical: LogicalWindowId, surface: WindowId) {
@@ -71,7 +72,9 @@ impl EngineStandIns for ManagedStandIns {
                     );
                     continue;
                 }
-                if self.transition_resize_parking_suppressed.contains(&logical) {
+                if self.transition_resize_parking_suppressed.contains(&logical)
+                    || self.split_handle_follow_suppressed.contains(&logical)
+                {
                     // An active presentation owns this window's frame: parking
                     // the real window now would write behind a drag the user
                     // holds (ADR-0040) or behind a transition timeline animat-
@@ -196,6 +199,7 @@ impl EngineStandIns for ManagedStandIns {
         // Stage Manager keep the windows managed, so resuming a cover reuses
         // its last picture instead of showing blank glass (Item #170).
         self.transition_resize_parking_suppressed.clear();
+        self.split_handle_follow_suppressed.clear();
     }
 
     fn retire_all(&mut self) {
@@ -291,6 +295,28 @@ impl EngineStandIns for ManagedStandIns {
 
     fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<LogicalWindowId>) {
         self.transition_resize_parking_suppressed = windows.clone();
+    }
+
+    fn set_split_handle_follow_suppressed(&mut self, windows: &BTreeSet<LogicalWindowId>) {
+        self.split_handle_follow_suppressed = windows.clone();
+    }
+
+    #[cfg(test)]
+    fn split_handle_follow_suppressed(&self) -> BTreeSet<LogicalWindowId> {
+        self.split_handle_follow_suppressed.clone()
+    }
+
+    fn follow_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {
+        // Only a cover that is already on screen follows: an unrecorded rect
+        // would present a cover the drag never raised.
+        if !self.presented_rects.contains_key(&stand_in) {
+            return self.set_stand_in_frame(stand_in, rect);
+        }
+        let moved = self.presenter.set_stand_in_frame(stand_in, rect);
+        if moved {
+            self.presented_rects.insert(stand_in, rect);
+        }
+        moved
     }
 
     fn presented_standins(&self) -> Vec<(LogicalWindowId, WindowId)> {

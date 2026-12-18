@@ -53,9 +53,9 @@ pub(crate) fn verify_split_divider_contract() -> Result<(), ProbeFailure> {
     })?;
     let visible = display.visible_frame;
     // A synthetic vertical seam down the middle of the display's visible
-    // frame: the painted line is the seam thickness, the hot zone is floored
+    // frame: the painted rail is the hover hairline, the hot zone is floored
     // at the presentation's minimum.
-    let seam_thickness = presentation.split_divider.min_line_thickness;
+    let seam_thickness = presentation.split_divider.hover_line_thickness;
     let seam = Rect::new(
         visible.origin.x + (visible.size.width - seam_thickness) / 2.0,
         visible.origin.y,

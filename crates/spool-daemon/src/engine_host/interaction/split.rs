@@ -160,6 +160,13 @@ where
             }
             covered.push(entry);
         }
+        // From the press until the settle, no snapshot worker `ResizeRequest`
+        // may park a followed window's real surface: the drag owns its frame,
+        // and a pause with no pointer motion is exactly when the worker's
+        // own clock asks (split-handle-polish ticket 01).
+        self.standins.set_split_handle_follow_suppressed(
+            &covered.iter().map(|entry| entry.window_id).collect(),
+        );
         self.split_handle_follow = Some(SplitHandleFollow {
             space,
             previous_profile,
@@ -183,7 +190,10 @@ where
             let Some(target) = targets.get(&window_id).copied() else {
                 continue;
             };
-            if !self.standins.set_stand_in_frame(window_id, target) {
+            // A follow records the frame as the presented rect too, so a
+            // snapshot worker `Ready` landing during a pause re-presents the
+            // cover where the drag left it, never at the pre-drag rect.
+            if !self.standins.follow_stand_in_frame(window_id, target) {
                 self.report_error(
                     "split handle drag stand-in frame refused",
                     window_id.0.to_string(),
@@ -200,6 +210,10 @@ where
         let Some(follow) = self.split_handle_follow.take() else {
             return;
         };
+        // The release (or cancel) is the one event that restores the real
+        // windows; from here the snapshot worker may park them again.
+        self.standins
+            .set_split_handle_follow_suppressed(&BTreeSet::new());
         if restore_profile {
             self.spaces
                 .set_slot_profile(follow.space, follow.previous_profile);

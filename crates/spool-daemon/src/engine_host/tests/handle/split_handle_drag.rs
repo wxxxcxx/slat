@@ -299,8 +299,12 @@ fn focus_change_within_a_visible_space_does_not_cancel_its_split_handle_drag() {
     );
 }
 
+/// split-handle-polish ticket 01: pressing and dragging a Split Handle draws
+/// only the highlighted divider on the Overlay. No `SplitResize` surface is
+/// ever presented, so pressing a root seam never outlines every window on the
+/// Space with a blue border.
 #[test]
-fn split_handle_drag_presents_one_resize_surface_until_release() {
+fn split_handle_drag_presents_no_resize_surface_at_any_point() {
     let (mut host, world, _) = host_with_state();
     host.start();
     host.note_focus_event(Some(WindowId(1)));
@@ -323,39 +327,38 @@ fn split_handle_drag_presents_one_resize_surface_until_release() {
         origin: PointerOrigin::Local,
         point: start,
     });
-
-    let surfaces = last_backdrop_surfaces(&world);
-    let resize = surfaces
-        .iter()
-        .find(|surface| surface.state == BackdropState::SplitResize)
-        .expect("starting a Split Handle drag presents the resize surface");
-    assert_eq!(resize.key, BackdropSurfaceKey::SplitResize);
-    assert_eq!(resize.rect, handle.parent_rect);
-    assert_eq!(
-        surfaces
-            .iter()
-            .filter(|surface| surface.state == BackdropState::SplitResize)
-            .count(),
-        1,
-        "the resized region owns exactly one surface"
+    assert!(
+        host.split_handle_drag.is_active(),
+        "the press starts the drag"
     );
-    assert_eq!(surfaces.len(), 1, "the resize region owns the only surface");
+    assert!(
+        last_backdrop_surfaces(&world)
+            .iter()
+            .all(|surface| surface.state != BackdropState::SplitResize),
+        "pressing the handle presents no resize surface: {:?}",
+        last_backdrop_surfaces(&world)
+    );
 
     host.on_pointer_event(PointerEvent::MouseDragged {
         origin: PointerOrigin::Local,
         point: Point::new(start.x + 20.0, start.y),
     });
+    assert!(
+        last_backdrop_surfaces(&world)
+            .iter()
+            .all(|surface| surface.state != BackdropState::SplitResize),
+        "dragging the handle presents no resize surface: {:?}",
+        last_backdrop_surfaces(&world)
+    );
     host.on_pointer_event(PointerEvent::MouseUp {
         origin: PointerOrigin::Local,
         point: Point::new(start.x + 20.0, start.y),
     });
-
-    let surfaces = last_backdrop_surfaces(&world);
     assert!(
-        surfaces
+        last_backdrop_surfaces(&world)
             .iter()
             .all(|surface| surface.state != BackdropState::SplitResize),
-        "releasing the handle clears the resize surface"
+        "releasing the handle presents no resize surface"
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
@@ -364,12 +367,11 @@ fn split_handle_drag_presents_one_resize_surface_until_release() {
         point: start,
     });
     host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
-    let surfaces = last_backdrop_surfaces(&world);
     assert!(
-        surfaces
+        last_backdrop_surfaces(&world)
             .iter()
             .all(|surface| surface.state != BackdropState::SplitResize),
-        "an invisible Space cancels the gesture and clears its resize surface"
+        "an invisible Space cancels the gesture without a resize surface"
     );
 }
 
@@ -496,7 +498,7 @@ fn follow_host(
     )
 }
 
-fn axis_point(handle: Point, horizontal: bool, offset: f64) -> Point {
+pub(super) fn axis_point(handle: Point, horizontal: bool, offset: f64) -> Point {
     if horizontal {
         Point::new(handle.x + offset, handle.y)
     } else {

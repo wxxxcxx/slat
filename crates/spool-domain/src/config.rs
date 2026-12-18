@@ -173,10 +173,7 @@ impl Default for BackdropConfig {
                 BackdropColor::None,
                 BackdropColor::Semantic(PresentationColor::White),
             ),
-            split_resize: BackdropStateConfig::new(
-                BackdropColor::Semantic(PresentationColor::Accent),
-                BackdropColor::Semantic(PresentationColor::Accent),
-            ),
+            split_resize: BackdropStateConfig::new(BackdropColor::None, BackdropColor::None),
             maximized: BackdropStateConfig::new(
                 BackdropColor::None,
                 BackdropColor::Semantic(PresentationColor::Accent),

@@ -23,6 +23,7 @@
 
 mod affinity;
 mod divider;
+mod divider_paint;
 mod facts;
 mod feedback;
 mod focus_ring;

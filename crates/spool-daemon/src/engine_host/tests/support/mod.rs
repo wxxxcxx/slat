@@ -33,8 +33,8 @@ pub(crate) use drag_worlds::{
     host_with_stand_in_click_target_and_diagnostics, native_press_mouse_down, native_press_world,
 };
 pub(crate) use fakes::{
-    NoopSnapshotRuntime, NoopWriter, RecordingParkWriter, RecordingPlatformPresenter,
-    RecordingSnapshotRuntime,
+    FrameLedgerPresenter, NoopSnapshotRuntime, NoopWriter, RecordingParkWriter,
+    RecordingPlatformPresenter, RecordingSnapshotRuntime, StandInWriteKind,
 };
 pub(crate) use frame_animations::settle_frame_animations;
 pub(crate) use helpers::*;

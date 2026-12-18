@@ -18,20 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::rc::Rc;
 
-use objc2_quartz_core::CALayer;
-
 use super::input_shape::{self, ShapeModel};
-
-/// The layer one Split Divider paints. Geometry, corner radius and colour are
-/// written by the Overlay panel from the presentation spec on every present, so
-/// this helper only builds the empty, mask-bounded layer and seeds its order
-/// (ADR-0045 moved the painter out of the Underlay).
-pub(crate) fn divider_line_layer(z: f64) -> Retained<CALayer> {
-    let layer = CALayer::new();
-    layer.setMasksToBounds(true);
-    layer.setZPosition(z);
-    layer
-}
 
 /// The installed shape plus the state machine that decides when to reinstall.
 pub(crate) struct ShapeState {

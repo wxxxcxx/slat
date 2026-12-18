@@ -35,6 +35,15 @@ impl PresentationColor {
             Self::Rgba(red, green, blue, alpha) => (red, green, blue, alpha),
         }
     }
+
+    /// The same sRGB colour at `alpha` (`0.0..=1.0`), for a token that is a
+    /// system colour seen through a translucent fill. An explicit `Rgba`
+    /// keeps its own channels and only takes the new alpha.
+    pub const fn with_alpha(self, alpha: f64) -> Self {
+        let (red, green, blue, _) = self.rgba8();
+        let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round();
+        Self::Rgba(red, green, blue, alpha as u8)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

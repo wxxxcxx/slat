@@ -426,3 +426,256 @@ fn a_resize_request_from_an_invisible_window_is_deferred_instead_of_dropped() {
         ]
     );
 }
+
+/// A cover the Split Handle drag follows records every followed frame as its
+/// presented rect: a snapshot worker `Ready` landing while the pointer pauses
+/// (no motion, no tick) re-presents the cover where the drag left it, never
+/// at the pre-drag rect the drag raised it at (split-handle-polish ticket 01).
+#[test]
+fn snapshot_ready_during_a_split_handle_pause_presents_at_the_followed_frame() {
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let presenter = Presenter::default();
+    let rects = presenter.rects.clone();
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+    );
+    let logical = legacy_surface_to_logical(WindowId(59));
+    let before_drag = Rect::new(0.0, 0.0, 400.0, 300.0);
+    let dragged_to = Rect::new(120.0, 0.0, 280.0, 300.0);
+    managed.present(
+        logical,
+        before_drag,
+        StandInContent::Snapshot(Some(screenshot(1))),
+    );
+    managed.register_snapshot(
+        logical,
+        SnapshotTarget {
+            target_aspect_ratio: 4.0 / 3.0,
+            best_capture_size: Size::new(400.0, 300.0),
+        },
+    );
+    let generation = runtime
+        .borrow()
+        .registrations
+        .borrow()
+        .last()
+        .expect("the snapshot registration")
+        .1;
+
+    assert!(
+        managed.follow_stand_in_frame(logical, dragged_to),
+        "the followed frame is written"
+    );
+    assert_eq!(
+        managed.stand_in_rect(logical),
+        Some(dragged_to),
+        "a follow records the frame as the presented rect"
+    );
+    // The pointer pauses mid-drag: the worker's own clock delivers a capture.
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id: WindowId(59),
+            generation,
+            screenshot: screenshot(2),
+        });
+    managed.drain_events();
+
+    assert_eq!(
+        rects.borrow().last().copied(),
+        Some((WindowId(59), dragged_to)),
+        "the Ready presents at the followed frame, never the pre-drag rect"
+    );
+}
+
+/// The plain per-tick `set_stand_in_frame` keeps the timeline's endpoint as
+/// the presented rect: a flight's `Ready` must not be re-framed to an
+/// intermediate frame. The two writes stay distinct.
+#[test]
+fn a_timeline_frame_write_still_keeps_the_endpoint_as_the_presented_rect() {
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let presenter = Presenter::default();
+    let rects = presenter.rects.clone();
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+    );
+    let logical = legacy_surface_to_logical(WindowId(60));
+    let endpoint = Rect::new(240.0, 40.0, 400.0, 300.0);
+    managed.present(
+        logical,
+        Rect::new(0.0, 0.0, 400.0, 300.0),
+        StandInContent::Snapshot(Some(screenshot(1))),
+    );
+    managed.register_snapshot(
+        logical,
+        SnapshotTarget {
+            target_aspect_ratio: 4.0 / 3.0,
+            best_capture_size: Size::new(400.0, 300.0),
+        },
+    );
+    let generation = runtime
+        .borrow()
+        .registrations
+        .borrow()
+        .last()
+        .expect("the snapshot registration")
+        .1;
+    managed.begin_stand_in_frame_timeline(logical, endpoint);
+    assert!(managed.set_stand_in_frame(logical, Rect::new(100.0, 10.0, 400.0, 300.0)));
+
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id: WindowId(60),
+            generation,
+            screenshot: screenshot(3),
+        });
+    managed.drain_events();
+
+    assert_eq!(
+        rects.borrow().last().copied(),
+        Some((WindowId(60), endpoint)),
+        "a per-tick frame never replaces the timeline's endpoint"
+    );
+}
+
+/// A Split Handle drag's parking suppression is its own owner: it defers the
+/// snapshot worker's `ResizeRequest` (no real-window write) for exactly the
+/// followed windows, the layout transition set cannot lift it, and clearing
+/// it — the release — lets the same request through.
+#[test]
+fn a_resize_request_under_a_split_handle_drag_is_deferred_until_the_release() {
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let writer = RecordingWriter::default();
+    let writes = writer.writes.clone();
+    let mut managed = managed(
+        Box::new(Presenter::default()),
+        Box::new(runtime.clone()),
+        Box::new(writer),
+    );
+    let followed = legacy_surface_to_logical(WindowId(61));
+    let other = legacy_surface_to_logical(WindowId(62));
+    for logical in [followed, other] {
+        managed.present(
+            logical,
+            Rect::new(0.0, 0.0, 400.0, 300.0),
+            StandInContent::Snapshot(None),
+        );
+        managed.register_snapshot(
+            logical,
+            SnapshotTarget {
+                target_aspect_ratio: 4.0 / 3.0,
+                best_capture_size: Size::new(400.0, 300.0),
+            },
+        );
+    }
+    let generation_of = |id: WindowId| {
+        runtime
+            .borrow()
+            .registrations
+            .borrow()
+            .iter()
+            .find(|(window, _)| *window == id)
+            .expect("registered")
+            .1
+    };
+    let park_frame = Rect::new(1919.0, 1079.0, 400.0, 300.0);
+    let request = SnapshotWorkerEvent::ResizeRequest {
+        window_id: WindowId(61),
+        generation: generation_of(WindowId(61)),
+        frame: park_frame,
+    };
+    managed.set_split_handle_follow_suppressed(&BTreeSet::from([followed]));
+
+    // A drag pause: the layout boundary rewrites the (empty) transition set,
+    // which must not lift the drag's own suppression.
+    managed.set_transition_resize_parking_suppressed(&BTreeSet::new());
+    runtime.borrow().events.borrow_mut().push(request.clone());
+    managed.drain_events();
+    assert!(
+        writes.borrow().is_empty(),
+        "the followed window's real surface is not written while the drag holds it"
+    );
+    assert_eq!(
+        runtime.borrow().resize_results.borrow().as_slice(),
+        &[(
+            WindowId(61),
+            request.generation(),
+            ResizeCompletion::Deferred
+        )],
+        "the request is answered, so the worker asks again after the release"
+    );
+
+    managed.set_split_handle_follow_suppressed(&BTreeSet::new());
+    runtime.borrow().events.borrow_mut().push(request.clone());
+    managed.drain_events();
+    assert_eq!(
+        writes.borrow().as_slice(),
+        &[(std::thread::current().id(), WindowId(61), park_frame)],
+        "the release lifts the suppression and the same request is written"
+    );
+}
+
+/// The drag's suppression is scoped to the followed windows: another window's
+/// `ResizeRequest` is written during the drag as before.
+#[test]
+fn a_resize_request_for_an_unfollowed_window_is_written_during_a_split_handle_drag() {
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let writer = RecordingWriter::default();
+    let writes = writer.writes.clone();
+    let mut managed = managed(
+        Box::new(Presenter::default()),
+        Box::new(runtime.clone()),
+        Box::new(writer),
+    );
+    let followed = legacy_surface_to_logical(WindowId(63));
+    let other = legacy_surface_to_logical(WindowId(64));
+    for logical in [followed, other] {
+        managed.present(
+            logical,
+            Rect::new(0.0, 0.0, 400.0, 300.0),
+            StandInContent::Snapshot(None),
+        );
+        managed.register_snapshot(
+            logical,
+            SnapshotTarget {
+                target_aspect_ratio: 4.0 / 3.0,
+                best_capture_size: Size::new(400.0, 300.0),
+            },
+        );
+    }
+    let generation = runtime
+        .borrow()
+        .registrations
+        .borrow()
+        .iter()
+        .find(|(window, _)| *window == WindowId(64))
+        .expect("registered")
+        .1;
+    managed.set_split_handle_follow_suppressed(&BTreeSet::from([followed]));
+
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::ResizeRequest {
+            window_id: WindowId(64),
+            generation,
+            frame: Rect::new(1919.0, 1079.0, 400.0, 300.0),
+        });
+    managed.drain_events();
+
+    assert_eq!(
+        writes.borrow().len(),
+        1,
+        "an unfollowed window parks as before"
+    );
+}

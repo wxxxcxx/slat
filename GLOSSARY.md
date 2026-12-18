@@ -328,10 +328,10 @@ Toast 描述状态变化）、Overlay Toast（旧模型，指挂在每个 Space 
 它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何。
 长度取整条接缝的 `available_length`，不再是一小段药丸；横向排列的两列之间是一条**竖直**的分割线，纵向堆叠的两行之间是一条**水平**的分割线。
 点击热区宽度为 `max(gap, 8pt)` 并居中于接缝，`Container Padding = 0` 时窗口相接，热区仍以接缝为中心覆盖两侧窗口边缘；
-画出来的线更细，为 `min(gap.max(4pt), 8pt)`。
-显示分三态：默认 **Idle** 全透明（`alpha = 0`），鼠标移入**未被任何窗口遮挡**的热区像素时 **Hover** 立即显形（`0ms` 延迟，`alpha = 0.6`）并显示方向对应的 resize 光标，移出后延迟 `120ms` 回到 Idle；按住拖动期间为 **Dragging**（`alpha = 0.9`），并配合 `splitResize` 容器高亮。
+画出来的部分比热区细：**导轨线（rail）**是一条居中的细线，Hover `1pt`、Dragging `2pt`，宽度是固定 token，不随 `gap` 变化；线两端各 `15%` 渐隐（`alpha 0 → 1 → 1 → 0`），被浮窗或普通窗口盖住的段不进可达集。
+显示分三态：默认 **Idle** 不建任何图层（零像素），鼠标移入**未被任何窗口遮挡**的热区像素时 **Hover** 立即显形（`0ms` 延迟）并显示方向对应的 resize 光标，移出后延迟 `120ms` 回到 Idle；按住拖动期间为 **Dragging**。Hover 与 Dragging 的差别全在 token 上：Hover 导轨 `White @ 0.45`，胶囊为半透明深色底（`Rgba(24, 26, 30, 184)`）加 `White @ 0.35` 细描边；Dragging 导轨为 `Accent @ 0.90` 并带柔和微光（半径 `4pt`、不透明度 `0.45`），胶囊拉长并提亮为 `Accent @ 0.95` 底加 `White @ 0.65` 描边。按下或拖动分隔线**不**再显示 `splitResize` 容器高亮：拖动期间屏幕上只有高亮后的分隔线本身，不给任何窗口加框（`.scratch/split-handle-polish/spec.md` §2.2）。
 热区被完全遮挡时不显形、不变光标、点击穿透给上方窗口；只要还有一小段未被遮挡，移入该段就能显形并拖动。
-它是所属 Space 的 **Interaction Overlay**（Floating）上的成员（ADR-0045）：`Hover`/`Dragging` 时按**可达段**逐段绘制——每段一个 `CALayer`，被浮窗或普通窗口盖住的段不进可达集，因此线不会被画在窗口上；`Idle` 时**不建任何图层**，也不进 `input_shape`，静止态整窗穿透。它原先住在 Underlay 面板（`BelowNormal`），迁出原因是接缝两端被旁窗的 resize 边缘抢走点击、且画在下面的线会被两侧窗口盖住（ADR-0045 §1）。Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。
+它是所属 Space 的 **Interaction Overlay**（Floating）上的成员（ADR-0045），由两层组成：**导轨线**按**可达段**逐段绘制——每段一个 `CAGradientLayer`，被浮窗或普通窗口盖住的段不进可达集，因此线不会被画在窗口上；**胶囊握把（pill）**是接缝正中的一个 `CALayer`，长 `36pt`（Dragging `48pt`）、粗 `4pt`，只有整段落在某一可达段内时才建层；`Idle` 时**不建任何图层**，也不进 `input_shape`，静止态整窗穿透。它原先住在 Underlay 面板（`BelowNormal`），迁出原因是接缝两端被旁窗的 resize 边缘抢走点击、且画在下面的线会被两侧窗口盖住（ADR-0045 §1）。Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。
 只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才**可见**；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。
 光标方向按**拖动轴**而非接缝轴取：`SplitOrientation::Horizontal`（两列并排）用 `HorizontalResize`（左右缩放，窄形），`Vertical`（两行堆叠）用 `VerticalResize`（上下缩放，扁形）。
 _避免_：Split Handle、分割把手、药丸（旧名与旧形态，都指那段 64pt 上限的把手）；Space Handle、global overlay（前者把所有权拆成第二个对象，后者抹掉所属 Space）
@@ -411,7 +411,7 @@ Slot Drag Handle、Split Divider，以及一个瞬态过渡成员——**Focus R
 **Toast** 已升格为每块显示器一个的独立常驻跨 Space 窗口，不再属于 Overlay 的成员（ADR-0038 的
 2026-12-10 Amendment）；
 背景带（drag band、
-`splitResize`、最大化边框）属于 BelowNormal 的 **Underlay panel**（ADR-0038）。ADR-0043 把 Slot
+`splitResize`、最大化边框）属于 BelowNormal 的 **Underlay panel**（ADR-0038）；其中 `splitResize` 自 split-handle-polish 起默认不可见（`background = none`、`border = none`），按下分隔线不再发射它，仅保留为可配置状态。ADR-0043 把 Slot
 Drag Handle 因系统性遮挡迁回 Overlay，ADR-0045 又因「旁窗 resize 边缘抢点击 + 线被两侧窗口盖住」
 把 Split Divider 一并迁上 Overlay，并把豁免规则从单例点名改成三条判据；同一块 Overlay 上的
 可交互成员共用一个 `input_shape`，装入的是各成员 `visible_rects` 的并集。

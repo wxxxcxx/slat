@@ -77,6 +77,7 @@ Important distinctions:
 
 - Every asynchronous source only enqueues a value. AX callbacks, pointer callbacks, RPC server threads, and the snapshot worker do not mutate Window Chain/Slot Profile, write real windows, or run reconcile.
 - The snapshot worker may read window facts and capture screenshots on its thread. A required resize is a `ResizeRequest` value processed at LoopBoundary; the real `WindowWriter::place` call and its acknowledgement happen on the Engine Loop/AppKit main thread.
+- A `ResizeRequest` for a window a Split Handle drag follows is deferred (answered `Deferred`, no real-window write) from the press until the release or cancel, including while the pointer holds still. The drag's suppression is a separate owner from the layout-transition set, so a loop boundary that clears the transition set does not lift it; a `Ready` landing during the pause re-presents the cover at the dragged frame, never at its pre-drag rect (`.scratch/split-handle-polish/spec.md` §2.3).
 - `loopHz` controls scheduling opportunities, not a guarantee that every Loop performs AX work. A full reconcile can overrun the target interval; the next Loop starts after the work completes and overdue deadlines are not replayed.
 - `maxFrameMilliseconds` is a daemon-lifetime maximum. Scenario evidence must use before/after deltas and must not describe it as a per-scene maximum.
 

@@ -46,6 +46,12 @@ pub(crate) struct ManagedStandIns {
     /// (ADR-0041): the timeline's per-tick drift must not park the parked
     /// real window mid-animation. A separate owner from the drag set.
     pub(super) transition_resize_parking_suppressed: BTreeSet<LogicalWindowId>,
+    /// The same suppression for windows a Split Handle drag follows
+    /// (split-handle-polish ticket 01). A third, independent owner: the
+    /// transition set is rewritten by every layout boundary, so the drag
+    /// keeps its own set or a drag pause would let the snapshot worker's
+    /// `ResizeRequest` park the real window behind the held gesture.
+    pub(super) split_handle_follow_suppressed: BTreeSet<LogicalWindowId>,
     /// The `standin-space` diagnostic sink for suppressed parking and other
     /// presentation decisions this wrapper makes on the engine's behalf.
     pub(super) diagnostics: Box<dyn DiagnosticsReporting>,
@@ -81,6 +87,7 @@ impl ManagedStandIns {
             next_generation: 0,
             control_grace: ControlGrace::empty(),
             transition_resize_parking_suppressed: BTreeSet::new(),
+            split_handle_follow_suppressed: BTreeSet::new(),
             diagnostics,
             standin_fade_out_duration_ms,
         }

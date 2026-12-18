@@ -1,39 +1,32 @@
 //! What one Split Divider paints, as pure geometry.
 //!
-//! The Overlay draws the Split Divider (调比分割线) as a full-seam line, not as
-//! the historical centred 32pt pill: the line spans the whole hot zone along the
-//! seam and is narrowed across it to `min(gap.max(4), 8)` (ADR-0045,
-//! `.scratch/split-divider/spec.md`). Everything here is arithmetic on
+//! A revealed divider (调比分割线) is two shapes on the seam between two sibling
+//! containers: a full-length rail line that fades out at both ends, and a
+//! centred grip pill (`.scratch/split-handle-polish/spec.md` §2.1). The rail
+//! is cut down to the hot-zone pixels no window covers (ADR-0045), so a
+//! covered stretch simply has no strip; the pill is one layer and shows only
+//! where its whole rect is reachable. Everything here is arithmetic on
 //! `spool-domain` rectangles and the presentation spec, so the rules are
 //! testable without AppKit; [`super::split`] only applies the results to
 //! `CALayer`s.
 
 use spool_domain::{
-    Rect, SplitDividerPresentationSpec, SplitDividerState, SplitHandlePlacement, SplitOrientation,
-    divider_line_thickness, divider_rect,
+    PresentationColor, Rect, SplitDividerPresentationSpec, SplitDividerState, SplitHandlePlacement,
+    SplitOrientation, divider_line_thickness, divider_pill_length, divider_rect,
 };
 
-/// The painted line thickness for one divider.
+/// The rail line one divider paints: the full seam length of its hot zone,
+/// narrowed across the seam to the state's hairline and centred on it.
 ///
-/// The clamp takes the raw seam gap (`placement.seam_gap`), never the hot
-/// zone's short side: the hot zone is floored at 8pt so it stays reachable, and
-/// clamping that floor would paint the 8pt cap over a zero-length gap — the spec
-/// asks for `min(gap.max(4), 8)`, i.e. 4pt when the windows meet.
-pub(super) fn line_thickness(
-    placement: &SplitHandlePlacement,
-    spec: SplitDividerPresentationSpec,
-) -> f64 {
-    divider_line_thickness(placement.seam_gap, spec)
-}
-
-/// The line one divider paints: the full seam length of its hot zone, narrowed
-/// across the seam and centred on it.
+/// The thickness is the state's token, not the seam gap: the hot zone is
+/// floored at 8pt so it stays reachable, and painting that floor would put a
+/// slab over a zero-length gap.
 pub(super) fn line_rect(
     placement: &SplitHandlePlacement,
     spec: SplitDividerPresentationSpec,
 ) -> Rect {
     let handle = placement.handle_rect;
-    let thickness = line_thickness(placement, spec);
+    let thickness = divider_line_thickness(placement.state, spec);
     match placement.orientation {
         SplitOrientation::Horizontal => divider_rect(
             SplitOrientation::Horizontal,
@@ -52,36 +45,71 @@ pub(super) fn line_rect(
     }
 }
 
-/// The paint of one divider: the alpha its state asks for, and whether the
-/// strip shows at all.
-///
-/// An `Idle` divider owns no strip (see [`painted_segments`]), so this only
-/// ever colours a revealed one; `visible` stays in the result because a state
-/// that paints no pixel must not be able to keep a fully transparent layer
-/// around either.
-pub(super) fn paint(state: SplitDividerState, spec: SplitDividerPresentationSpec) -> DividerPaint {
-    DividerPaint {
-        alpha: state.alpha(spec),
-        visible: state.is_visible(),
+/// The centred grip pill: `pill_thickness` across the seam and the state's
+/// length along it, clamped to the hot zone's length so a short seam still
+/// shows a pill that fits inside it.
+pub(super) fn pill_rect(
+    placement: &SplitHandlePlacement,
+    spec: SplitDividerPresentationSpec,
+) -> Rect {
+    let handle = placement.handle_rect;
+    let along_length = seam_length(placement);
+    let length = divider_pill_length(placement.state, spec)
+        .min(along_length)
+        .max(0.0);
+    let (along_start, across) = match placement.orientation {
+        SplitOrientation::Horizontal => {
+            (handle.origin.y, handle.origin.x + handle.size.width / 2.0)
+        }
+        SplitOrientation::Vertical => (handle.origin.x, handle.origin.y + handle.size.height / 2.0),
+    };
+    divider_rect(
+        placement.orientation,
+        along_start + (along_length - length) / 2.0,
+        along_start + (along_length + length) / 2.0,
+        across,
+        spec.pill_thickness,
+    )
+}
+
+/// The hot zone's extent along the seam.
+fn seam_length(placement: &SplitHandlePlacement) -> f64 {
+    match placement.orientation {
+        SplitOrientation::Horizontal => placement.handle_rect.size.height,
+        SplitOrientation::Vertical => placement.handle_rect.size.width,
     }
 }
 
-/// The resolved look of one divider layer.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct DividerPaint {
-    pub(super) alpha: f64,
-    pub(super) visible: bool,
+/// Whether the divider's pill is on screen: the whole pill must lie in the
+/// reachable set, so the grip never floats over a covering window.
+pub(super) fn pill_is_visible(
+    placement: &SplitHandlePlacement,
+    spec: SplitDividerPresentationSpec,
+) -> bool {
+    placement.state.is_visible() && pill_fits_a_reachable_run(placement, spec)
 }
 
-/// The segments one divider actually paints: the painted line cut down to the
+/// Whether one reachable run contains the whole pill rect.
+fn pill_fits_a_reachable_run(
+    placement: &SplitHandlePlacement,
+    spec: SplitDividerPresentationSpec,
+) -> bool {
+    let pill = pill_rect(placement, spec);
+    placement
+        .visible_rects
+        .iter()
+        .any(|reachable| intersect(*reachable, pill) == Some(pill))
+}
+
+/// The rail strips one divider actually paints: the rail line cut down to the
 /// hot-zone pixels no window covers (ADR-0045 §3).
 ///
 /// The line is always thinner than the hot zone and centred on it, so
-/// intersecting each visible hot-zone segment with the line yields one straight
-/// strip per reachable run. A covered middle section produces no strip at all —
-/// the divider is never painted over a covering window — and a divider whose
-/// visible set is empty paints nothing, which is exactly the Idle rendering the
-/// spec asks for.
+/// intersecting each visible hot-zone segment with the line yields one strip
+/// per reachable run. A covered middle section produces no strip at all — the
+/// rail is never painted over a covering window — and a divider whose visible
+/// set is empty paints nothing, which is exactly the Idle rendering the spec
+/// asks for.
 ///
 /// Segments are expressed in engine space; the caller converts them to layer
 /// frames through the ordinary geometry funnel.
@@ -117,6 +145,62 @@ pub(super) fn painted_segments(
     }
 }
 
+/// The resolved look of one divider's rail and pill in its current state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct DividerPaint {
+    pub(super) rail_color: PresentationColor,
+    pub(super) rail_alpha: f64,
+    pub(super) glow_radius: f64,
+    pub(super) glow_opacity: f64,
+    pub(super) pill_fill: PresentationColor,
+    pub(super) pill_border: PresentationColor,
+    pub(super) pill_border_width: f64,
+    /// The pill's thickness across the seam, carried through so the painter
+    /// can round it into a capsule without reading the spec again.
+    pub(super) pill_thickness: f64,
+}
+
+/// The paint of one divider: the colours its state asks for. An `Idle`
+/// divider owns no layer (see [`painted_segments`]), so this only ever colours
+/// a revealed one; Hover and Idle share the hover tokens.
+pub(super) fn paint(state: SplitDividerState, spec: SplitDividerPresentationSpec) -> DividerPaint {
+    let dragging = state == SplitDividerState::Dragging;
+    DividerPaint {
+        rail_color: if dragging {
+            spec.dragging_line_color
+        } else {
+            spec.hover_line_color
+        },
+        rail_alpha: if dragging {
+            spec.dragging_line_alpha
+        } else {
+            spec.hover_line_alpha
+        },
+        glow_radius: if dragging {
+            spec.dragging_glow_radius
+        } else {
+            0.0
+        },
+        glow_opacity: if dragging {
+            spec.dragging_glow_opacity
+        } else {
+            0.0
+        },
+        pill_fill: if dragging {
+            spec.dragging_pill_fill
+        } else {
+            spec.hover_pill_fill
+        },
+        pill_border: if dragging {
+            spec.dragging_pill_border
+        } else {
+            spec.hover_pill_border
+        },
+        pill_border_width: spec.pill_border_width,
+        pill_thickness: spec.pill_thickness,
+    }
+}
+
 /// The overlap of two engine-space rectangles, or `None` when they do not
 /// overlap. Half-open on every edge, matching [`Rect::intersects`]: two rects
 /// that only share an edge produce no segment.
@@ -133,9 +217,12 @@ fn intersect(left: Rect, right: Rect) -> Option<Rect> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DividerPaint, line_rect, line_thickness, painted_segments, visible_segments};
-    use spool_domain::{NodeId, Rect, SplitDividerPresentationSpec, SplitOrientation};
-    use spool_domain::{SplitDividerState, SplitHandlePlacement};
+    use super::{
+        DividerPaint, line_rect, paint, painted_segments, pill_is_visible, pill_rect,
+        visible_segments,
+    };
+    use spool_domain::{NodeId, PresentationColor, Rect, SplitHandlePlacement, SplitOrientation};
+    use spool_domain::{SplitDividerPresentationSpec, SplitDividerState};
 
     fn placement(orientation: SplitOrientation, handle: Rect) -> SplitHandlePlacement {
         SplitHandlePlacement {
@@ -145,67 +232,48 @@ mod tests {
             handle_rect: handle,
             parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
             available_length: 1000.0,
-            state: SplitDividerState::Idle,
+            state: SplitDividerState::Hover,
             seam_gap: 12.0,
             visible_rects: Vec::new(),
         }
     }
 
-    /// Ticket 02: the layer covers the whole seam. A vertical seam keeps the
-    /// full 800pt height of its hot zone and paints only the 8pt line.
+    // ---- The rail (两端渐隐导轨线) ----
+
+    /// Hover paints a 1pt rail and Dragging a 2pt rail; the line covers the
+    /// whole seam and stays centred on it.
     #[test]
-    fn a_vertical_seam_paints_the_whole_height_and_only_the_line_width() {
+    fn the_rail_is_a_hairline_centred_on_the_whole_seam() {
         let spec = SplitDividerPresentationSpec::default();
-        let seam = placement(
+        let mut seam = placement(
             SplitOrientation::Horizontal,
             Rect::new(494.0, 0.0, 12.0, 800.0),
         );
-        assert_eq!(line_thickness(&seam, spec), 8.0);
-        assert_eq!(line_rect(&seam, spec), Rect::new(496.0, 0.0, 8.0, 800.0));
-    }
-
-    /// The horizontal mirror: full 960pt width, 8pt tall.
-    #[test]
-    fn a_horizontal_seam_paints_the_whole_width_and_only_the_line_height() {
-        let spec = SplitDividerPresentationSpec::default();
-        let seam = placement(
-            SplitOrientation::Vertical,
-            Rect::new(20.0, 396.0, 960.0, 12.0),
+        assert_eq!(
+            line_rect(&seam, spec),
+            Rect::new(499.5, 0.0, 1.0, 800.0),
+            "hover paints a 1pt line"
         );
-        assert_eq!(line_rect(&seam, spec), Rect::new(20.0, 398.0, 960.0, 8.0));
+        seam.state = SplitDividerState::Dragging;
+        assert_eq!(
+            line_rect(&seam, spec),
+            Rect::new(499.0, 0.0, 2.0, 800.0),
+            "dragging paints a 2pt line"
+        );
+        let horizontal = placement(
+            SplitOrientation::Vertical,
+            Rect::new(20.0, 394.0, 960.0, 12.0),
+        );
+        assert_eq!(
+            line_rect(&horizontal, spec),
+            Rect::new(20.0, 399.5, 960.0, 1.0)
+        );
     }
 
-    /// The line is never thinner than the spec's 4pt floor nor wider than its
-    /// 8pt cap, and it stays centred on the seam either way. A wide gap does
-    /// not thicken the line into a slab.
+    /// The rail ignores the seam gap: a flush seam and a wide one paint the
+    /// same hairline.
     #[test]
-    fn the_line_is_clamped_to_the_spec_floor_and_cap() {
-        let spec = SplitDividerPresentationSpec::default();
-        let tight = SplitHandlePlacement {
-            seam_gap: 2.0,
-            ..placement(
-                SplitOrientation::Horizontal,
-                Rect::new(10.0, 0.0, 8.0, 300.0),
-            )
-        };
-        assert_eq!(line_thickness(&tight, spec), 4.0);
-        assert_eq!(line_rect(&tight, spec), Rect::new(12.0, 0.0, 4.0, 300.0));
-        let wide = SplitHandlePlacement {
-            seam_gap: 40.0,
-            ..placement(
-                SplitOrientation::Horizontal,
-                Rect::new(0.0, 0.0, 40.0, 300.0),
-            )
-        };
-        assert_eq!(line_thickness(&wide, spec), 8.0);
-        assert_eq!(line_rect(&wide, spec), Rect::new(16.0, 0.0, 8.0, 300.0));
-    }
-
-    /// A zero window gap keeps the hot zone at its 8pt floor — the seam must
-    /// stay reachable — but the painted line still clamps the *raw* gap, so it
-    /// stays 4pt instead of covering each window by 4pt.
-    #[test]
-    fn a_narrow_gap_paints_the_floor_while_the_hot_zone_stays_eight_points() {
+    fn the_rail_ignores_the_seam_gap() {
         let spec = SplitDividerPresentationSpec::default();
         let flush = SplitHandlePlacement {
             seam_gap: 0.0,
@@ -214,125 +282,106 @@ mod tests {
                 Rect::new(496.0, 0.0, 8.0, 800.0),
             )
         };
-        assert_eq!(
-            flush.handle_rect.size.width, 8.0,
-            "hot zone keeps its floor"
-        );
-        assert_eq!(line_thickness(&flush, spec), 4.0, "line clamps the raw gap");
-        assert_eq!(line_rect(&flush, spec), Rect::new(498.0, 0.0, 4.0, 800.0));
-        // A 4pt gap is still under the floor, so it paints 4pt too.
-        let narrow = SplitHandlePlacement {
-            seam_gap: 4.0,
+        assert_eq!(line_rect(&flush, spec), Rect::new(499.5, 0.0, 1.0, 800.0));
+        let wide = SplitHandlePlacement {
+            seam_gap: 40.0,
             ..placement(
                 SplitOrientation::Horizontal,
-                Rect::new(496.0, 0.0, 8.0, 800.0),
+                Rect::new(0.0, 0.0, 40.0, 300.0),
             )
         };
-        assert_eq!(line_thickness(&narrow, spec), 4.0);
-        // The default 12pt Container Padding reaches the 8pt cap.
-        let padded = placement(
-            SplitOrientation::Horizontal,
-            Rect::new(494.0, 0.0, 12.0, 800.0),
-        );
-        assert_eq!(line_thickness(&padded, spec), 8.0);
+        assert_eq!(line_rect(&wide, spec), Rect::new(19.5, 0.0, 1.0, 300.0));
     }
 
-    /// Idle paints alpha 0 but stays resident; Hover and Dragging paint their
-    /// own alpha. This is the tri-state contract the daemon's verdict feeds.
+    // ---- The pill (居中胶囊握把) ----
+
+    /// The pill is centred on the seam: 4pt across, 36pt along while hovering
+    /// and 48pt while dragging.
     #[test]
-    fn the_three_states_paint_their_own_alpha_and_only_idle_hides() {
+    fn the_pill_is_centred_and_stretches_while_dragging() {
         let spec = SplitDividerPresentationSpec::default();
-        // Idle keeps no layer at all (ADR-0045 §4): the zero alpha and the
-        // "not visible" flag are the two halves of that one rule, not a
-        // resident transparent layer.
-        assert_eq!(
-            super::paint(SplitDividerState::Idle, spec),
-            DividerPaint {
-                alpha: 0.0,
-                visible: false
-            }
-        );
-        assert_eq!(
-            super::paint(SplitDividerState::Hover, spec),
-            DividerPaint {
-                alpha: 0.6,
-                visible: true
-            }
-        );
-        assert_eq!(
-            super::paint(SplitDividerState::Dragging, spec),
-            DividerPaint {
-                alpha: 0.9,
-                visible: true
-            }
-        );
-    }
-
-    /// The state changes the paint, never the geometry.
-    #[test]
-    fn the_state_never_moves_or_resizes_the_line() {
-        let spec = SplitDividerPresentationSpec::default();
-        let handle = Rect::new(494.0, 0.0, 12.0, 800.0);
-        let mut placement = placement(SplitOrientation::Horizontal, handle);
-        let idle = line_rect(&placement, spec);
-        for state in [
-            SplitDividerState::Hover,
-            SplitDividerState::Dragging,
-            SplitDividerState::Idle,
-        ] {
-            placement.state = state;
-            assert_eq!(line_rect(&placement, spec), idle, "{state:?}");
-        }
-    }
-
-    // ---- Painting is cut down to the reachable pixels (ADR-0045 §3). ----
-
-    /// The line is never painted where a window covers the seam: the covered
-    /// run simply has no strip.
-    /// ADR-0045 §4: the `Idle` state owns no strip. This is the assertion the
-    /// panel's `painted == 0` fact depends on, so it is stated at the geometry
-    /// level where it cannot be masked by layer opacity.
-    #[test]
-    fn an_idle_divider_owns_no_strip_even_with_reachable_pixels() {
-        let mut idle = placement(
-            SplitOrientation::Horizontal,
-            Rect::new(494.0, 25.0, 12.0, 750.0),
-        );
-        idle.visible_rects = vec![Rect::new(494.0, 25.0, 12.0, 750.0)];
-        assert_eq!(idle.state, SplitDividerState::Idle);
-        assert_eq!(
-            visible_segments(&idle, SplitDividerPresentationSpec::default()).len(),
-            1,
-            "the reachable run itself is geometry, not state"
-        );
-        assert!(
-            painted_segments(&idle, SplitDividerPresentationSpec::default()).is_empty(),
-            "an idle divider must own no strip, or it would insulate a click"
-        );
-
-        idle.state = SplitDividerState::Hover;
-        assert_eq!(
-            painted_segments(&idle, SplitDividerPresentationSpec::default()).len(),
-            1,
-            "revealing the same geometry grows exactly one strip back"
-        );
-    }
-
-    #[test]
-    fn a_covered_run_paints_no_line_at_all() {
-        let spec = SplitDividerPresentationSpec::default();
-        // Vertical seam at x = 500, hot zone 12pt wide, 800pt tall.
         let mut seam = placement(
             SplitOrientation::Horizontal,
             Rect::new(494.0, 0.0, 12.0, 800.0),
         );
-        // A floating window covers y 300..500 of the seam.
+        assert_eq!(
+            pill_rect(&seam, spec),
+            Rect::new(498.0, 382.0, 4.0, 36.0),
+            "hover pill: 4pt across, 36pt along"
+        );
+        seam.state = SplitDividerState::Dragging;
+        assert_eq!(pill_rect(&seam, spec), Rect::new(498.0, 376.0, 4.0, 48.0));
+        let horizontal = placement(
+            SplitOrientation::Vertical,
+            Rect::new(20.0, 394.0, 960.0, 12.0),
+        );
+        assert_eq!(
+            pill_rect(&horizontal, spec),
+            Rect::new(482.0, 398.0, 36.0, 4.0)
+        );
+    }
+
+    /// A seam shorter than the pill still shows a pill that fits inside it.
+    #[test]
+    fn a_short_seam_clamps_the_pill_to_its_length() {
+        let spec = SplitDividerPresentationSpec::default();
+        let short = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 100.0, 12.0, 20.0),
+        );
+        assert_eq!(pill_rect(&short, spec), Rect::new(498.0, 100.0, 4.0, 20.0));
+    }
+
+    /// The pill shows only where its whole rect is reachable: a window over
+    /// the middle of the seam hides the grip while the rail keeps two strips.
+    #[test]
+    fn the_pill_hides_where_the_seam_centre_is_covered() {
+        let spec = SplitDividerPresentationSpec::default();
+        let mut seam = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 0.0, 12.0, 800.0),
+        );
+        seam.visible_rects = seam.visible_rects_against(&[Rect::new(0.0, 300.0, 1000.0, 200.0)]);
+        assert!(
+            !pill_is_visible(&seam, spec),
+            "a covered centre hides the pill even though the rail has strips"
+        );
+        assert_eq!(visible_segments(&seam, spec).len(), 2);
+        seam.visible_rects = vec![seam.handle_rect];
+        assert!(pill_is_visible(&seam, spec));
+    }
+
+    /// An idle divider shows neither rail nor pill.
+    #[test]
+    fn an_idle_divider_shows_no_pill() {
+        let spec = SplitDividerPresentationSpec::default();
+        let mut seam = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 0.0, 12.0, 800.0),
+        );
+        seam.state = SplitDividerState::Idle;
+        seam.visible_rects = vec![seam.handle_rect];
+        assert!(!pill_is_visible(&seam, spec));
+        assert!(painted_segments(&seam, spec).is_empty());
+    }
+
+    // ---- Cutting the paint down to the reachable pixels (ADR-0045 §3) ----
+
+    /// The line is never painted where a window covers the seam: the covered
+    /// run simply has no strip.
+    #[test]
+    fn a_covered_run_paints_no_line_at_all() {
+        let spec = SplitDividerPresentationSpec::default();
+        let mut seam = placement(
+            SplitOrientation::Horizontal,
+            Rect::new(494.0, 0.0, 12.0, 800.0),
+        );
         seam.visible_rects = seam.visible_rects_against(&[Rect::new(480.0, 300.0, 40.0, 200.0)]);
         assert_eq!(
             visible_segments(&seam, spec),
             vec![
-                Rect::new(496.0, 0.0, 8.0, 300.0),
-                Rect::new(496.0, 500.0, 8.0, 300.0),
+                Rect::new(499.5, 0.0, 1.0, 300.0),
+                Rect::new(499.5, 500.0, 1.0, 300.0),
             ],
             "the covered middle produces no strip, so the line is never drawn \
              over the covering window"
@@ -353,19 +402,18 @@ mod tests {
         assert!(visible_segments(&seam, spec).is_empty());
     }
 
-    /// An unstamped placement (geometry production, or another Space) carries
-    /// no reachable pixel and therefore paints nothing, even though its state
-    /// may say `Hover`.
+    /// An unstamped placement carries no reachable pixel and therefore paints
+    /// nothing, even though its state may say `Hover`.
     #[test]
     fn a_placement_without_reachable_pixels_paints_nothing() {
         let spec = SplitDividerPresentationSpec::default();
-        let mut seam = placement(
+        let seam = placement(
             SplitOrientation::Vertical,
-            Rect::new(20.0, 396.0, 960.0, 12.0),
+            Rect::new(20.0, 394.0, 960.0, 12.0),
         );
-        seam.state = SplitDividerState::Hover;
         assert!(seam.visible_rects.is_empty());
         assert!(visible_segments(&seam, spec).is_empty());
+        assert!(!pill_is_visible(&seam, spec));
     }
 
     /// The strips stay inside the painted line, never the whole hot zone: a
@@ -380,25 +428,51 @@ mod tests {
         seam.visible_rects = vec![Rect::new(494.0, 100.0, 12.0, 50.0)];
         assert_eq!(
             visible_segments(&seam, spec),
-            vec![Rect::new(496.0, 100.0, 8.0, 50.0)]
+            vec![Rect::new(499.5, 100.0, 1.0, 50.0)]
         );
     }
 
-    /// Two dividers keep their own boundaries: the geometry is per placement,
-    /// so a Space with two seams paints two distinct lines.
+    // ---- The paint tokens ----
+
+    /// Hover: a faint white rail with no glow over a dark translucent pill.
     #[test]
-    fn two_placements_paint_two_distinct_lines() {
-        let spec = SplitDividerPresentationSpec::default();
-        let first = placement(
-            SplitOrientation::Horizontal,
-            Rect::new(494.0, 0.0, 12.0, 800.0),
+    fn hover_paints_a_faint_rail_and_a_dark_pill() {
+        assert_eq!(
+            paint(
+                SplitDividerState::Hover,
+                SplitDividerPresentationSpec::default()
+            ),
+            DividerPaint {
+                rail_color: PresentationColor::White,
+                rail_alpha: 0.45,
+                glow_radius: 0.0,
+                glow_opacity: 0.0,
+                pill_fill: PresentationColor::Rgba(24, 26, 30, 184),
+                pill_border: PresentationColor::Rgba(255, 255, 255, 89),
+                pill_border_width: 0.5,
+                pill_thickness: 4.0,
+            }
         );
-        let mut second = placement(
-            SplitOrientation::Vertical,
-            Rect::new(20.0, 396.0, 960.0, 12.0),
+    }
+
+    /// Dragging: the accent rail with a soft glow over a lit accent pill.
+    #[test]
+    fn dragging_paints_an_accent_rail_with_glow_and_a_lit_pill() {
+        assert_eq!(
+            paint(
+                SplitDividerState::Dragging,
+                SplitDividerPresentationSpec::default()
+            ),
+            DividerPaint {
+                rail_color: PresentationColor::Accent,
+                rail_alpha: 0.90,
+                glow_radius: 4.0,
+                glow_opacity: 0.45,
+                pill_fill: PresentationColor::Rgba(0, 122, 255, 242),
+                pill_border: PresentationColor::Rgba(255, 255, 255, 166),
+                pill_border_width: 0.5,
+                pill_thickness: 4.0,
+            }
         );
-        second.split_id = NodeId(4);
-        assert_eq!(line_rect(&first, spec), Rect::new(496.0, 0.0, 8.0, 800.0));
-        assert_eq!(line_rect(&second, spec), Rect::new(20.0, 398.0, 960.0, 8.0));
     }
 }

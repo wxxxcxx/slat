@@ -127,8 +127,9 @@ fn zero_padding_still_leaves_an_eight_point_hot_zone() {
     assert_eq!(handles[0].handle_rect, Rect::new(496.0, 0.0, 8.0, 800.0));
 }
 
-/// The placement carries the raw window gap so the platform can clamp the
-/// painted line with `min(gap.max(4), 8)` instead of the floored hot zone.
+/// The placement carries the raw window gap beside its floored hot zone. The
+/// rail is a state token that ignores both (Hover 1pt), so the gap only
+/// widens the reachable band, never the paint.
 #[test]
 fn a_placement_reports_the_raw_seam_gap_beside_its_floored_hot_zone() {
     for (padding, gap, hot) in [(0.0, 0.0, 8.0), (2.0, 4.0, 8.0), (6.0, 12.0, 12.0)] {
@@ -138,15 +139,15 @@ fn a_placement_reports_the_raw_seam_gap_beside_its_floored_hot_zone() {
         assert_eq!(handles[0].seam_gap, gap, "padding {padding}");
         assert_eq!(handles[0].handle_rect.size.width, hot, "padding {padding}");
         assert_eq!(
-            crate::divider_line_thickness(handles[0].seam_gap, Default::default()),
-            gap.clamp(4.0, 8.0),
+            crate::divider_line_thickness(crate::SplitDividerState::Hover, Default::default()),
+            1.0,
             "padding {padding}"
         );
     }
 }
 
 /// A wide window gap must not make the control look like a slab: the hot
-/// zone follows the gap, but the painted line stops at 8pt.
+/// zone follows the gap, but the rail stays the spec's hairline.
 #[test]
 fn the_painted_line_is_thinner_than_a_wide_hot_zone() {
     let mut tree = split_tree();
@@ -155,8 +156,8 @@ fn the_painted_line_is_thinner_than_a_wide_hot_zone() {
     let thickness = handles[0].handle_rect.size.width;
     assert_eq!(thickness, 40.0);
     assert_eq!(
-        crate::divider_line_thickness(thickness, Default::default()),
-        8.0
+        crate::divider_line_thickness(crate::SplitDividerState::Dragging, Default::default()),
+        2.0
     );
 }
 
