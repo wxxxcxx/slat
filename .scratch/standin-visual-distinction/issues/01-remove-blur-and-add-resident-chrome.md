@@ -16,9 +16,10 @@ Evidence: .scratch/standin-visual-distinction/evidence-01.json
    - 清理 `spool-daemon` 中 `capture_blur_radius_points` 透传。
    - 清理 `spool-platform` 中整图高斯模糊核与模糊缓存路径（保留 sharp RGBA 解码与 `standin_controls/band.rs` 的红绿灯遮罩带，改由 `spec.enabled` 控制）。
    - 更新 `default.toml` 为 `standinControls = { enabled = true }`，确保旧配置含 `blur` 键仅产生未知键警告且照常加载。
-2. **新增常驻替身视觉区分（方案 1）**：
+2. **新增常驻替身视觉区分（方案 1）并修复高度变化红绿灯错位**：
    - `spool-domain::presentation::standin` 新增常驻替身 chrome 视觉 token（轻压暗、虚线框、右上角 `Preview` 胶囊及小尺寸隐藏阈值）与纯几何布局/可见性计算函数。
-   - `spool-platform::system_standin` 在 `effect_view` 内新增 `resident_chrome_view`（位于 `snapshot_view` 之上、`band_view`/`controls_view` 之下），渲染轻压暗层、`CAShapeLayer` 细虚线内框、右上角胶囊；在 `StandInMode::Transition` 自动隐藏、在 `StandInMode::Resident` 显示、在 resize 时更新路径与胶囊位置、在 `dismiss_with_fade` 时随整窗 `alphaValue` 同步淡出。
+   - `spool-platform::system_standin` 在 `effect_view` 内新增 `resident_chrome_view`（位于 `snapshot_view` 之上、`band_view`/`controls_view` 之下），渲染轻压暗层、`CAShapeLayer` 细虚线内框、右上角胶囊；在 `StandInMode::Transition` 自动隐藏、在 `StandInMode::Resident` 显示、在 `dismiss_with_fade` 时随整窗 `alphaValue` 同步淡出。
+   - 修复红绿灯高度变化错位：`StandInControlLayers::set_standin_size` 同步重排按钮 frame；在 `present`、`set_stand_in_frame`、`animate_stand_in_frame`、`end_stand_in_frame_timeline`、`set_mode(Resident)` 全部路径同步 `controls` 与 `resident_chrome_view` 尺寸，并为顶边元素设顶部锚定确保动画期间与落地后始终固定在左上角/右上角（附回归单测）。
 3. **测试、文档与全量门禁**：
    - 更新/替换既有模糊单测（同步更新 `.scratch/rust-core-rewrite/test-ledger.toml` 若涉及删改测试！），新增 chrome token/布局/Transition 隐藏/旧 `blur` 键降级警告单测。
    - 更新文档并在 `docs/agents/real-machine-regression.md` 与 `scripts/real-machine-regression` 双向登记 `RM-STANDIN-VISUAL-001`（`待人工验收`）。

@@ -25,7 +25,13 @@
 | **细虚线内框（Dashed Border）** | `CAShapeLayer` | 沿替身圆角矩形内缩 `1.5pt`，圆角 `(corner_radius - 1.5).max(0)`，线宽 `1.5pt`，虚线 `[6.0, 4.0]`，颜色 `rgba(255, 255, 255, 0.55)`；与外置彩色实线焦点环形成鲜明区分 |
 | **右上角极简小胶囊（Badge Pill）** | `resident_chrome_view` 顶层 | 距右上角内缩 `8pt`（避开左上角红绿灯），深色半透明胶囊底板 `rgba(24, 26, 30, 0.72)` + `0.5pt` 细白描边 `rgba(255, 255, 255, 0.25)` + 简洁标签 `Preview`（清晰浅灰白字 `rgba(255, 255, 255, 0.88)`）；当替身尺寸小于最小阈值（`width < 120pt` 或 `height < 60pt`）时自动隐藏胶囊，仅保留压暗与虚线框 |
 
-## 4. 清理范围
+## 4. 红绿灯与常驻视觉顶边锚定修复（同步修复高度变化错位）
+
+既有红绿灯与遮罩带在替身高度变化时（如 `set_stand_in_frame`、`animate_stand_in_frame` 补间动画、`end_stand_in_frame_timeline`、或 timeline 早退 `present`）会停留在旧高度的 bottom-left `y` 坐标，导致窗口变高后红绿灯掉到窗口中间。本次一并彻底修复：
+- `StandInControlLayers::set_standin_size` 同步重排 `container`、`band`/`veil` **以及**红绿灯按钮位置（不再等下一次 `present_controls`）；
+- 在 `present`、`set_stand_in_frame`、`animate_stand_in_frame`、`end_stand_in_frame_timeline` 与 `set_mode(Resident)` 全部尺寸/状态同步点统一更新 `controls` 与 `resident_chrome_view` 布局，并对顶边固定元素（红绿灯/遮罩带/右上角胶囊）配置顶部锚定（`kCALayerMinYMargin` / top-left 锚定），保证补间动画期间与落地后始终紧贴左上角/右上角。
+
+## 5. 清理范围
 
 - 移除 `crates/spool-platform/src/snapshot_blur/kernel.rs` 及整图模糊逻辑（保留 `image.rs` 中 PNG 解码与 sharp `RgbaPixels` 转换所需的最小公共工具，或重命名为语义化图像解码模块）。
 - 移除 `spool-domain` 中 `BlurredRgba`、`STANDIN_BLUR_RADIUS_DEFAULT`、`STANDIN_BLUR_RADIUS_MAX`、`CaptureRequest.blur_radius_points`、`WindowScreenshot.blur_radius`/`blurred_rgba`、`StandInControlsConfig.blur`/`blur_radius`、`StandInControlsPresentationSpec.blur`/`blur_radius`。
