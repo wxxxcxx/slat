@@ -400,6 +400,15 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     host.on_window_fact(WindowFactChange::Appeared(window_id));
     host.on_tick();
 
+    // A new standard window joining the Space ends Maximize.
+    assert_eq!(host.spaces.maximize_target(), None);
+    // Pressing again re-enters on the still-focused target and parks window 37.
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
     let parked = world.borrow().frames[&window_id];
     assert!(
         !spool_domain::frame_is_visible(parked, &[display]),

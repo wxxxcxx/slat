@@ -39,9 +39,7 @@ where
         self.apply_maximize_layout_in_space(space, display);
     }
 
-    /// One transient maximize pass over a named Known Space. Monocle evaluates
-    /// the Space a display shows, so the pass is addressed by Space rather than
-    /// by whatever the engine last adopted.
+    /// One transient maximize pass over a named Known Space.
     pub(in crate::engine_host) fn apply_maximize_layout_in_space(
         &mut self,
         space: spool_domain::SpaceId,
@@ -326,12 +324,42 @@ where
             }
         };
 
-        let mut placements = vec![spool_domain::MaximizeExitPlacement {
-            window_id: exit.target,
-            state: target_state,
-        }];
-        for (window_id, frame) in &exit.parked_return_frames {
+        let mut placements = Vec::new();
+        if self.spaces.contains_window_in_space(space, exit.target) {
+            placements.push(spool_domain::MaximizeExitPlacement {
+                window_id: exit.target,
+                state: target_state,
+            });
+        }
+        let chain_ids = self
+            .spaces
+            .view(space)
+            .map(|view| view.window_chain().window_ids())
+            .unwrap_or_default();
+        // Restore tiled windows in their original Window Chain order, then any
+        // parked Floating Layer windows. A Window Chain window that joined
+        // while Maximize was active has no parked entry yet and is restored
+        // from its fresh chain container.
+        for window_id in &chain_ids {
             if *window_id == exit.target {
+                continue;
+            }
+            let recorded = exit.parked_return_states.get(window_id).cloned();
+            let state = if let Some(frame) = exit.parked_return_frames.get(window_id) {
+                resolve_tiled(*window_id, recorded, *frame)
+            } else {
+                match tiled_state(*window_id) {
+                    Some(state) => state,
+                    None => continue,
+                }
+            };
+            placements.push(spool_domain::MaximizeExitPlacement {
+                window_id: *window_id,
+                state,
+            });
+        }
+        for (window_id, frame) in &exit.parked_return_frames {
+            if *window_id == exit.target || chain_ids.contains(window_id) {
                 continue;
             }
             // A sheet/dialog/panel that was never parked keeps the frame the

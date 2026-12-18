@@ -7,5 +7,4 @@ mod ratios;
 mod reconcile;
 mod transfers;
 
-pub use layout_bridge::MonocleHandoff;
 pub use lifecycle::KnownSpaces;

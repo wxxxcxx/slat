@@ -1,7 +1,6 @@
 //! Two-display sync: replugging, owner frames, rebuilds and rule display fallback.
 
 use super::super::*;
-use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
 #[test]
@@ -134,19 +133,14 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
         host.maximize_exits.pending_spaces.is_empty(),
         "the pending topology exit runs once the display inventory is readable"
     );
-    // Monocle keeps the Space's mode, so its own evaluation maximizes the
-    // tiled focus again at the geometry the readable inventory reports.
-    assert!(host.spaces.is_monocle_in_space(SpaceId(7)));
-    assert_eq!(
-        host.spaces
-            .maximize_for_space(SpaceId(7))
-            .map(|state| state.target),
-        Some(legacy_surface_to_logical(WindowId(1)))
-    );
+    // The topology exit ends Maximize; it does not re-enter on the readable
+    // inventory. Both windows return to the ordinary layout.
+    assert!(!host.spaces.is_maximizing());
+    assert!(host.spaces.maximize_for_space(SpaceId(7)).is_none());
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        !spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
-        "the re-evaluated Monocle parks the neighbour again: {:?}",
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "the exited maximize restores its parked neighbour: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
 }

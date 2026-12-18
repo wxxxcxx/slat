@@ -221,17 +221,26 @@ fn fullscreen_runs_with_tiling_off_and_stage_manager_pause() {
 }
 
 #[test]
-fn fullscreen_keeps_the_monocle_flag_and_exits_windows_outside_the_tree() {
-    let (mut host, _world, _) = focused_host();
+fn fullscreen_keeps_maximize_and_exits_windows_outside_the_tree() {
+    let (mut host, world, _) = focused_host();
     let space = host.spaces.current_space().expect("a current Space");
-    host.spaces.set_monocle_in_space(space, true);
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    host.note_focus_event(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
     assert_eq!(
         host.execute(EngineCommand::EnterFullscreen),
         fullscreen_result(FullscreenOutcome::Entered)
     );
     assert!(
-        host.spaces.is_monocle_in_space(space),
-        "native fullscreen never clears the Space's Monocle flag"
+        host.spaces.maximize_for_space(space).is_some(),
+        "native fullscreen never clears the Space's Maximize"
     );
 
     let (mut host, world, _) = host_with_state();

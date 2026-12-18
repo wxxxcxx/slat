@@ -238,12 +238,12 @@ where
         self.announce_switch(ToastText::tiling(enabled));
     }
 
-    /// The Monocle switch scene: `MONOCLE ON` / `MONOCLE OFF`.
+    /// The Maximize switch scene: `MAXIMIZE ON` / `MAXIMIZE OFF`.
     ///
     /// A global scene like the tiling switch: it draws on the current Space's
-    /// panel. Callers present it only after the mode flag really changed.
-    pub(in crate::engine_host) fn announce_monocle_toggle(&mut self, enabled: bool) {
-        self.announce_switch(ToastText::monocle(enabled));
+    /// panel. Callers present it only after Maximize really changed.
+    pub(in crate::engine_host) fn announce_maximize_toggle(&mut self, enabled: bool) {
+        self.announce_switch(ToastText::maximize(enabled));
     }
 
     /// The boolean-switch shape both switch scenes share: a global scene, so it

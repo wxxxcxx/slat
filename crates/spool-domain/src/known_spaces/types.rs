@@ -103,6 +103,9 @@ pub struct MaximizeState {
     pub target_return_state: Option<crate::WindowTileState>,
     pub parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
     pub parked_return_states: BTreeMap<LogicalWindowId, crate::WindowTileState>,
+    /// The Window Chain when Maximize began. A parkable standard window that
+    /// joins the chain later ends Maximize.
+    pub chain_at_entry: Vec<LogicalWindowId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

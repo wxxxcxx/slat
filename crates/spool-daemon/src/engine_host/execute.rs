@@ -39,6 +39,14 @@ where
 {
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
         self.layout_deferred = false;
+        // While the current Space is maximizing, tiling navigation and every
+        // layout edit are no-ops: the ordinary tree is parked behind the
+        // maximized window and must not move until Maximize exits.
+        if self.spaces.is_maximizing()
+            && let Some(result) = self.maximized_layout_noop(&command)
+        {
+            return result;
+        }
         // A command that needs a Focus Owner resolves it from the system now.
         // The engine keeps no focus, so an unreadable read, no focused window,
         // or a focused window this Space does not manage refuses the command
@@ -62,13 +70,12 @@ where
         }
         if matches!(command, EngineCommand::Maximize) {
             let result = self.execute_maximize();
-            // Monocle changes only here, and this is the press that changed it:
-            // the outcome says which way, and `Unsupported` means the mode did
-            // not move, so it owes no hint.
+            // Maximize changes only here, and this is the press that changed
+            // it: the outcome says which way, and `Unsupported` owes no hint.
             if let EngineCommandResult::Maximized { outcome } = result {
                 match outcome {
-                    MaximizeOutcome::Entered => self.announce_monocle_toggle(true),
-                    MaximizeOutcome::Exited => self.announce_monocle_toggle(false),
+                    MaximizeOutcome::Entered => self.announce_maximize_toggle(true),
+                    MaximizeOutcome::Exited => self.announce_maximize_toggle(false),
                     MaximizeOutcome::NoFocusedWindow | MaximizeOutcome::Unsupported => {}
                 }
             }
@@ -348,6 +355,11 @@ where
         // entry point must clear the deferral itself instead of inheriting the
         // previous command's flag through `layout_deferred()`.
         self.layout_deferred = false;
+        // Directional navigation, swap and movement are no-ops while Maximize
+        // owns the layout.
+        if self.spaces.is_maximizing() {
+            return DirectionalHotkeyOutcome::NoFocus;
+        }
         let Some(focus) = self.resolve_command_focus(&EngineCommand::Swap(direction)) else {
             return DirectionalHotkeyOutcome::NoFocus;
         };

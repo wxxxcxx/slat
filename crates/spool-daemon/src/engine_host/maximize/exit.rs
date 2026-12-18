@@ -129,11 +129,9 @@ where
 
     /// [`Self::exit_maximize_in_space`] with the focus decision spelled out.
     ///
-    /// `restore_focus` is false for the exits the focus itself caused (Monocle
-    /// restoring the layout because the user selected a floating or unmanaged
-    /// window): re-activating the old target there would take the focus back
-    /// from the window the user just chose, and the next focus event would
-    /// maximize it again.
+    /// `restore_focus` is false for the exits the focus itself caused (focusing
+    /// another managed window of the Space): re-activating the old target
+    /// there would take the focus back from the window the user just chose.
     pub(in crate::engine_host) fn exit_maximize_in_space_with_focus(
         &mut self,
         space: spool_domain::SpaceId,

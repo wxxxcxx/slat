@@ -133,7 +133,7 @@ where
         // included: the active maximize exits (the toggle already restored the
         // parked windows, this lands the target back in its slot) and no Space
         // keeps the flag for a tiling that is off.
-        self.close_monocle_modes();
+        self.close_maximize_modes();
         self.cancel_all_pointer_interactions();
         self.reset_standin_controls();
         self.reset_overlay_reveal_context();

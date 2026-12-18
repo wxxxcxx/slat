@@ -5,7 +5,6 @@ mod containment;
 mod effect;
 mod interactive;
 mod maximize;
-mod maximize_handoff;
 mod reconcile;
 mod report;
 mod settled;
@@ -29,7 +28,6 @@ pub use maximize::{
     MaximizeExitPlacement, MaximizeLayoutContext, apply_maximize_exit_placements,
     apply_maximize_layout, constrained_maximize_target_rect, maximize_target_rect,
 };
-pub use maximize_handoff::{MaximizeHandoffContext, apply_maximize_handoff};
 pub use reconcile::LayoutMemory;
 #[cfg(test)]
 use reconcile::{CLAMPED_RETRY_LIMIT, MismatchProgress};

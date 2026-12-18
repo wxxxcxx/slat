@@ -1,6 +1,5 @@
-//! Monocle's own behavior: the direct handoff's write set, the exit paths that
-//! keep the mode on, and the freeze branches of the target rule
-//! (ADR-0023 2026-12-06 Amendment, `.scratch/focus-truth-monocle` §E).
+//! Per-window Maximize behavior: focus-response exit, freeze branches,
+//! restoration order and animated enter/exit (ADR-0023 2026-12-19 Amendment).
 
 use super::super::*;
 use crate::engine_host::EngineDesktop;
@@ -41,103 +40,6 @@ fn focus_event<D, W, G>(
     world.borrow_mut().focused_window = Some(window);
     world.borrow_mut().focused_now = Some(window);
     host.on_system_event(SystemEvent::FocusChanged(Some(window)));
-}
-
-#[test]
-fn monocle_handoff_writes_exactly_the_outgoing_and_incoming_windows() {
-    let (mut host, world, _) = host_with_state();
-    host.start();
-    press_monocle_on(&mut host, &world, WindowId(1));
-    let display = host.target_display().unwrap().visible_frame;
-    assert_eq!(
-        host.spaces.maximize_target(),
-        Some(legacy_surface_to_logical(WindowId(1)))
-    );
-    let before = world.borrow().events.borrow().len();
-
-    focus_event(&mut host, &world, WindowId(2));
-
-    let writes = world
-        .borrow()
-        .events
-        .borrow()
-        .iter()
-        .skip(before)
-        .filter(|event| event.starts_with("write:"))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    assert_eq!(
-        writes,
-        ["write:1", "write:2"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>(),
-        "the handoff touches only the outgoing and incoming windows: {writes:?}"
-    );
-    assert_eq!(
-        host.spaces.maximize_target(),
-        Some(legacy_surface_to_logical(WindowId(2))),
-        "the incoming window holds the frame"
-    );
-    assert_eq!(world.borrow().frames.get(&WindowId(2)), Some(&display));
-    let previous = world.borrow().frames[&WindowId(1)];
-    assert!(
-        !spool_domain::frame_is_visible(previous, &[display]),
-        "the outgoing window parks: {previous:?}"
-    );
-    // The outgoing target is now a parked neighbour, so the mode's own exit
-    // restores it into whatever the chain gives it.
-    assert!(
-        host.spaces
-            .maximize_for_space(SpaceId(7))
-            .is_some_and(|state| state.parked_return_frames.contains_key(&LogicalWindowId(1)),)
-    );
-}
-
-#[test]
-fn closing_the_monocle_target_leaves_the_mode_on_for_the_next_tiled_focus() {
-    let (mut host, world, _) = host_with_state();
-    host.start();
-    press_monocle_on(&mut host, &world, WindowId(1));
-    assert!(host.spaces.is_monocle_in_space(SpaceId(7)));
-
-    world
-        .borrow_mut()
-        .windows
-        .retain(|window| window.id() != WindowId(1));
-    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
-    host.on_tick();
-
-    assert_eq!(
-        host.spaces.maximize_target(),
-        None,
-        "a closed target leaves no maximize behind"
-    );
-    assert!(
-        host.spaces.is_monocle_in_space(SpaceId(7)),
-        "the mode itself stays on"
-    );
-    let display = host.target_display().unwrap().visible_frame;
-    let tree = current_view(&host.spaces).spine_tree();
-    let layouts = tree.compute_layout(display);
-    let node = tree
-        .find_leaf(LogicalWindowId(2))
-        .map(|(node_id, _)| node_id)
-        .expect("window 2 remains in the chain");
-    assert_eq!(
-        world.borrow().frames.get(&WindowId(2)),
-        layouts.get(&node),
-        "the surviving window sits in the ordinary layout meanwhile"
-    );
-
-    // The system focuses the surviving tiled window: the mode maximizes it
-    // without another press.
-    focus_event(&mut host, &world, WindowId(2));
-    assert_eq!(
-        host.spaces.maximize_target(),
-        Some(legacy_surface_to_logical(WindowId(2)))
-    );
-    assert_eq!(world.borrow().frames.get(&WindowId(2)), Some(&display));
 }
 
 #[test]
@@ -224,8 +126,11 @@ fn monocle_restores_an_unmaximizable_standard_window_without_stealing_focus() {
     let (mut host, world, _) = host_with_state();
     // An ordinary AX standard window that no Known Space manages and whose
     // live frame is unreadable: it cannot carry the maximize write.
-    world.borrow_mut().windows.push(live_window(WindowId(77)));
+    let mut unreadable = live_window(WindowId(77));
+    unreadable.frame = None;
+    world.borrow_mut().windows.push(unreadable);
     host.start();
+    host.spaces.add_floating_window(LogicalWindowId(77));
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
     let activated_before = world.borrow().activated.len();
@@ -237,10 +142,7 @@ fn monocle_restores_an_unmaximizable_standard_window_without_stealing_focus() {
         None,
         "a standard window without a readable frame has no target to maximize, so the active maximize is restored"
     );
-    assert!(
-        host.spaces.is_monocle_in_space(SpaceId(7)),
-        "the mode stays on for the next standard focus"
-    );
+    assert!(!host.spaces.is_maximizing());
     let tree = current_view(&host.spaces).spine_tree();
     let layouts = tree.compute_layout(display);
     for window_id in [WindowId(1), WindowId(2)] {
@@ -311,7 +213,7 @@ fn monocle_freezes_on_an_open_panel_that_sits_in_the_floating_layer() {
         Some(&display),
         "the maximized window is not re-laid out"
     );
-    assert!(host.spaces.is_monocle_in_space(SpaceId(7)));
+    assert!(host.spaces.is_maximizing());
     assert!(
         world
             .borrow()
@@ -321,159 +223,6 @@ fn monocle_freezes_on_an_open_panel_that_sits_in_the_floating_layer() {
             .all(|event| !event.starts_with("write:")),
         "an Open panel produces no layout write: {:?}",
         world.borrow().events.borrow()
-    );
-}
-
-#[test]
-fn monocle_maximizes_a_floating_standard_window_and_restores_its_frame_on_exit() {
-    let (mut host, world, _) = host_with_state();
-    let floating_frame = Rect::new(80.0, 60.0, 320.0, 240.0);
-    world.borrow_mut().windows.push(live_window(WindowId(9)));
-    world
-        .borrow_mut()
-        .frames
-        .insert(WindowId(9), floating_frame);
-    host.start();
-    host.spaces.add_floating_window(LogicalWindowId(9));
-    press_monocle_on(&mut host, &world, WindowId(1));
-    let display = host.target_display().unwrap().visible_frame;
-
-    focus_event(&mut host, &world, WindowId(9));
-
-    assert_eq!(
-        host.spaces.maximize_target(),
-        Some(legacy_surface_to_logical(WindowId(9))),
-        "a Floating Layer standard window becomes the target"
-    );
-    assert_eq!(
-        host.spaces
-            .maximize_for_space(SpaceId(7))
-            .map(|state| state.layer),
-        Some(spool_domain::MaximizeLayer::Floating),
-        "the record keeps the Floating Layer it was entered with"
-    );
-    assert_eq!(world.borrow().frames.get(&WindowId(9)), Some(&display));
-
-    // Leaving the mode restores the floating frame, not a Window Chain slot.
-    assert_eq!(
-        host.execute(EngineCommand::Maximize),
-        EngineCommandResult::Maximized {
-            outcome: spool_domain::MaximizeOutcome::Exited,
-        }
-    );
-    assert_eq!(
-        world.borrow().frames.get(&WindowId(9)),
-        Some(&floating_frame),
-        "the floating target returns to its own frame"
-    );
-    assert!(
-        current_view(&host.spaces)
-            .floating_layer()
-            .contains(LogicalWindowId(9)),
-        "the durable Floating Layer membership survives the Maximize"
-    );
-}
-
-#[test]
-fn monocle_handoff_between_tiling_and_floating_targets_writes_only_those_two() {
-    let (mut host, world, _) = host_with_state();
-    let floating_frame = Rect::new(80.0, 60.0, 320.0, 240.0);
-    world.borrow_mut().windows.push(live_window(WindowId(9)));
-    world
-        .borrow_mut()
-        .frames
-        .insert(WindowId(9), floating_frame);
-    host.start();
-    host.spaces.add_floating_window(LogicalWindowId(9));
-    press_monocle_on(&mut host, &world, WindowId(1));
-    let display = host.target_display().unwrap().visible_frame;
-
-    // Tiling -> floating.
-    world.borrow_mut().events.borrow_mut().clear();
-    focus_event(&mut host, &world, WindowId(9));
-    let writes = world
-        .borrow()
-        .events
-        .borrow()
-        .iter()
-        .filter(|event| event.starts_with("write:"))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    assert_eq!(
-        writes,
-        ["write:1", "write:9"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>(),
-        "the handoff touches only the outgoing and incoming windows: {writes:?}"
-    );
-    assert_eq!(
-        host.spaces.maximize_target(),
-        Some(legacy_surface_to_logical(WindowId(9)))
-    );
-    assert_eq!(world.borrow().frames.get(&WindowId(9)), Some(&display));
-
-    // Floating -> tiling hands the record back to the chain layer.
-    world.borrow_mut().events.borrow_mut().clear();
-    focus_event(&mut host, &world, WindowId(2));
-    let writes = world
-        .borrow()
-        .events
-        .borrow()
-        .iter()
-        .filter(|event| event.starts_with("write:"))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    assert_eq!(
-        writes,
-        ["write:2", "write:9"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>(),
-        "handing back writes only the two targets: {writes:?}"
-    );
-    assert_eq!(
-        host.spaces
-            .maximize_for_space(SpaceId(7))
-            .map(|state| state.layer),
-        Some(spool_domain::MaximizeLayer::Tiling)
-    );
-
-    // Exit restores both targets into their durable layers.
-    host.execute(EngineCommand::Maximize);
-    assert_eq!(
-        world.borrow().frames.get(&WindowId(9)),
-        Some(&floating_frame)
-    );
-}
-
-#[test]
-fn monocle_maximizes_an_unmanaged_standard_window_with_a_readable_frame() {
-    let (mut host, world, _) = host_with_state();
-    let unmanaged_frame = Rect::new(40.0, 40.0, 200.0, 150.0);
-    world.borrow_mut().windows.push(live_window(WindowId(77)));
-    world
-        .borrow_mut()
-        .frames
-        .insert(WindowId(77), unmanaged_frame);
-    host.start();
-    press_monocle_on(&mut host, &world, WindowId(1));
-    let display = host.target_display().unwrap().visible_frame;
-
-    focus_event(&mut host, &world, WindowId(77));
-
-    assert_eq!(
-        host.spaces.maximize_target(),
-        Some(legacy_surface_to_logical(WindowId(77))),
-        "a standard window no Space manages yet is still a target when it can be written"
-    );
-    assert_eq!(world.borrow().frames.get(&WindowId(77)), Some(&display));
-
-    host.execute(EngineCommand::Maximize);
-    assert_eq!(
-        world.borrow().frames.get(&WindowId(77)),
-        Some(&unmanaged_frame),
-        "exit returns the unmanaged target to its own frame"
     );
 }
 
@@ -500,7 +249,7 @@ fn monocle_freezes_on_a_readable_window_with_no_standard_subrole() {
         host.spaces.maximize_target(),
         Some(legacy_surface_to_logical(WindowId(1)))
     );
-    assert!(host.spaces.is_monocle_in_space(SpaceId(7)));
+    assert!(host.spaces.is_maximizing());
     assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
     assert!(
         world
@@ -528,6 +277,7 @@ fn monocle_restores_for_a_standard_window_that_cannot_take_a_write() {
         .frames
         .insert(WindowId(78), Rect::new(20.0, 20.0, 180.0, 120.0));
     host.start();
+    host.spaces.add_floating_window(LogicalWindowId(78));
     press_monocle_on(&mut host, &world, WindowId(1));
     let activated_before = world.borrow().activated.len();
 
@@ -538,7 +288,7 @@ fn monocle_restores_for_a_standard_window_that_cannot_take_a_write() {
         None,
         "a standard window that cannot take the write restores the active maximize"
     );
-    assert!(host.spaces.is_monocle_in_space(SpaceId(7)));
+    assert!(!host.spaces.is_maximizing());
     assert_eq!(
         world.borrow().activated.len(),
         activated_before,
@@ -585,7 +335,7 @@ fn monocle_enters_a_size_limited_target_centred_on_its_largest_admissible_frame(
     );
 }
 
-/// Ticket 03 acceptance: Monocle enter, focus handoff and exit all fly the
+/// Ticket 03 acceptance: Maximize enter and exit both fly the
 /// stand-in track and land through one Unpark, with zero real-window per-frame
 /// AX writes.
 #[test]
@@ -653,43 +403,6 @@ fn ticket_03_monocle_enter_handoff_exit_fly_standin_and_unpark() {
     );
     assert_eq!(desktop_state.borrow().windows[0].frame, Some(maximize_rect));
 
-    // Focus handoff: window 2 takes the maximize frame via a stand-in flight.
-    writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
-    standins.modes.borrow_mut().clear();
-    scripted_focus(&desktop, Some(WindowId(2)));
-    host.note_focus_event(Some(WindowId(2)));
-    host.on_system_event(SystemEvent::FocusChanged(Some(WindowId(2))));
-    host.evaluate_monocle_for_current_space();
-    assert_eq!(
-        host.spaces.maximize_target(),
-        Some(LogicalWindowId(2)),
-        "handoff target moved to window 2"
-    );
-    assert!(
-        standins
-            .modes
-            .borrow()
-            .iter()
-            .any(|(id, mode)| *id == LogicalWindowId(2) && *mode == StandInMode::Transition)
-            || standins
-                .presentations
-                .borrow()
-                .iter()
-                .any(|(id, _, _)| *id == LogicalWindowId(2)),
-        "Monocle handoff presents the incoming target cover"
-    );
-    settle_frame_animations(&mut host);
-    assert!(
-        writer
-            .writes()
-            .borrow()
-            .iter()
-            .any(|write| write.window_id == WindowId(2) && write.kind.is_unpark()),
-        "Monocle handoff lands the incoming real window through Unpark"
-    );
-    assert_eq!(desktop_state.borrow().windows[1].frame, Some(maximize_rect));
-
     // Exit restores the focused target through its own stand-in flight.
     writer.writes().borrow_mut().clear();
     assert_eq!(
@@ -716,6 +429,140 @@ fn ticket_03_monocle_enter_handoff_exit_fly_standin_and_unpark() {
             .all(|event| !event.starts_with("retire:")),
         "Monocle flights hide only, never retire covers"
     );
+}
+
+#[test]
+fn closing_the_maximized_target_restores_all_parked_windows_in_chain_order() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.push(live_window(WindowId(3)));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(3), Rect::new(500.0, 25.0, 500.0, 750.0));
+    host.start();
+    let display = host.target_display().unwrap().visible_frame;
+    let chain_before: Vec<_> = current_view(&host.spaces).window_chain().window_ids();
+    assert!(
+        chain_before.len() >= 3,
+        "the fixture keeps three chain windows: {chain_before:?}"
+    );
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    for parked in [WindowId(2), WindowId(3)] {
+        assert!(
+            is_offscreen(world.borrow().frames[&parked], &[display]),
+            "{parked:?} is parked during Maximize"
+        );
+    }
+
+    world
+        .borrow_mut()
+        .windows
+        .retain(|window| window.id() != WindowId(1));
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.on_tick();
+
+    assert_eq!(host.spaces.maximize_target(), None);
+    let expected_order: Vec<_> = chain_before
+        .into_iter()
+        .filter(|window_id| *window_id != legacy_surface_to_logical(WindowId(1)))
+        .collect();
+    assert_eq!(
+        current_view(&host.spaces).window_chain().window_ids(),
+        expected_order,
+        "closing the target never reorders the surviving Window Chain"
+    );
+    let tree = current_view(&host.spaces).spine_tree();
+    let layouts = tree.compute_layout(display);
+    for window_id in [WindowId(2), WindowId(3)] {
+        let node = tree
+            .find_leaf(legacy_surface_to_logical(window_id))
+            .map(|(node_id, _)| node_id)
+            .expect("the parked neighbours stay in the chain");
+        assert_eq!(
+            world.borrow().frames.get(&window_id),
+            layouts.get(&node),
+            "{window_id:?} returns to its original chain slot"
+        );
+    }
+}
+
+#[test]
+fn tiling_navigation_and_layout_commands_are_noops_during_maximize() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    host.note_focus_event(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    let frames_before = world.borrow().frames.clone();
+    let chain_before = current_view(&host.spaces).window_chain().window_ids();
+    let ratios_before = current_view(&host.spaces).slot_profile().clone();
+    let focus_before = host.focus_event();
+
+    assert_eq!(
+        host.execute(EngineCommand::Focus {
+            command: spool_domain::FocusCommand::Right,
+            floating_entry: None,
+        }),
+        EngineCommandResult::Focused {
+            command: spool_domain::FocusCommand::Right,
+            owner: FocusOwner::None,
+            focused_window: None,
+            changed: false,
+        }
+    );
+    assert_eq!(
+        host.execute(EngineCommand::Swap(spool_domain::FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: spool_domain::ContainerSwapOutcome::Rejected(
+                spool_domain::ContainerSwapRejection::Busy,
+            ),
+        }
+    );
+    assert_eq!(
+        host.execute(EngineCommand::InsertFocused(spool_domain::ChainEdge::First)),
+        EngineCommandResult::Inserted {
+            outcome: Err(spool_domain::WindowInsertError::Busy),
+        }
+    );
+    assert_eq!(
+        host.execute(EngineCommand::AdjustLayoutRatio(
+            spool_domain::LayoutRatioAction::Cycle,
+        )),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Busy,
+        }
+    );
+    assert_eq!(
+        host.execute_directional_hotkey(spool_domain::FocusDirection::Right),
+        super::super::DirectionalHotkeyOutcome::NoFocus
+    );
+
+    assert_eq!(host.spaces.maximize_target(), Some(LogicalWindowId(1)));
+    assert_eq!(host.focus_event(), focus_before);
+    assert_eq!(world.borrow().frames, frames_before);
+    assert_eq!(
+        current_view(&host.spaces).window_chain().window_ids(),
+        chain_before
+    );
+    assert_eq!(current_view(&host.spaces).slot_profile(), &ratios_before);
 }
 
 /// Item #196: an animated Monocle host whose stand-in events share one ordered
@@ -802,44 +649,6 @@ fn monocle_enter_orders_cover_then_all_parks_then_flight_then_target_unpark() {
         "the target unpark lands after the flight and before its cover leaves: {events:?}"
     );
     assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
-}
-
-#[test]
-fn monocle_handoff_orders_new_cover_then_old_park_then_flight_then_unpark() {
-    let (mut host, world, _) = animated_monocle_host();
-    host.start();
-    press_monocle_on(&mut host, &world, WindowId(1));
-    settle_frame_animations(&mut host);
-    world.borrow_mut().events.borrow_mut().clear();
-
-    focus_event(&mut host, &world, WindowId(2));
-
-    let before_settle = world.borrow().events.borrow().clone();
-    let present = event_position(&before_settle, "standin-present:2");
-    let park_old = event_position(&before_settle, "park:1");
-    let frame = event_position(&before_settle, "standin-frame:2");
-    assert!(
-        present < park_old,
-        "the incoming cover presents before the outgoing target parks: {before_settle:?}"
-    );
-    assert!(
-        park_old < frame,
-        "the outgoing park completes before the incoming animation starts: {before_settle:?}"
-    );
-    assert!(
-        !before_settle.iter().any(|event| event == "unpark:2"),
-        "the incoming target does not unpark before its animation completes: {before_settle:?}"
-    );
-
-    settle_frame_animations(&mut host);
-
-    let events = world.borrow().events.borrow().clone();
-    let unpark = event_position(&events, "unpark:2");
-    let dismiss = event_position(&events, "standin-dismiss:2");
-    assert!(
-        frame < unpark && unpark < dismiss,
-        "the incoming target lands through unpark then dismiss: {events:?}"
-    );
 }
 
 #[test]

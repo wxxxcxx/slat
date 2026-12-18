@@ -24,7 +24,7 @@ pub use spec::{
     ToastWindowPresentationSpec,
 };
 pub use text::{
-    TOAST_FLOATING, TOAST_MONOCLE_OFF, TOAST_MONOCLE_ON, TOAST_REASON_STAGE_MANAGER,
+    TOAST_FLOATING, TOAST_MAXIMIZE_OFF, TOAST_MAXIMIZE_ON, TOAST_REASON_STAGE_MANAGER,
     TOAST_SHARE_DECIMALS, TOAST_TILING, TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED,
     ToastText,
 };
@@ -212,9 +212,12 @@ mod tests {
     }
 
     #[test]
-    fn the_monocle_scene_reports_which_way_the_mode_went() {
-        assert_eq!(ToastText::monocle(true), ToastText::new(TOAST_MONOCLE_ON));
-        assert_eq!(ToastText::monocle(false), ToastText::new(TOAST_MONOCLE_OFF));
+    fn the_maximize_scene_reports_which_way_the_mode_went() {
+        assert_eq!(ToastText::maximize(true), ToastText::new(TOAST_MAXIMIZE_ON));
+        assert_eq!(
+            ToastText::maximize(false),
+            ToastText::new(TOAST_MAXIMIZE_OFF)
+        );
     }
 
     #[test]

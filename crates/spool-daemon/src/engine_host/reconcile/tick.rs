@@ -117,12 +117,13 @@ where
             // (`.scratch/toast-window/spec.md`). The Toast itself is drawn at
             // the two event entry points, never here.
             self.seed_space_toast_if_uninitialized();
-            // Monocle's remaining triggers (a Space change, a vanished target,
-            // a display topology change and the toggle itself) all converge
+            // Maximize's remaining triggers (a Space change, a vanished target,
+            // a new window and a display topology change) all converge
             // here, after the pass adopted the Space and its facts. A
             // nonstandard focus, another Space's window or an unreadable fact
             // decides `Keep`, so this costs no write in the steady state.
-            self.evaluate_monocle_for_current_space();
+            self.exit_maximize_for_changed_windows();
+            self.evaluate_maximize_for_current_space();
             if outcome.is_complete() {
                 self.completed_reconciles += 1;
             }
