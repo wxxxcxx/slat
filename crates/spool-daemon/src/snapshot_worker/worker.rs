@@ -152,8 +152,8 @@ fn run_worker<D, C, G>(
                 generation,
                 target,
             }) => {
-                let mut target = RefreshTarget::with_target(window_id, generation, target);
-                target.blur_radius_points = blur_radius_points;
+                let mut target =
+                    RefreshTarget::with_target(window_id, generation, target, blur_radius_points);
                 if let Some(event) = refresh_target(&mut target, &desktop, &capture, &diagnostics) {
                     let _ = events.send(event);
                 }

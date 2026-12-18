@@ -50,9 +50,10 @@ thread_local! {
 pub struct SystemCapture;
 
 impl SystemCapture {
-    /// A capture that hands over the decoded window unchanged. The presenter
-    /// decides any blur from the stand-in's visual mode, so captures are always
-    /// sharp and switching modes never needs a re-capture.
+    /// A capture that extracts the window pixels on the calling (worker)
+    /// thread. `Capture::capture` keeps the encoded PNG for probes;
+    /// `Capture::capture_for` returns pre-decoded sharp RGBA with the
+    /// configured Resident blur pre-baked alongside it.
     pub const fn new() -> Self {
         Self
     }
@@ -285,8 +286,7 @@ fn encode_png(image: &CGImage) -> Result<WindowScreenshot, CaptureFailure> {
         pixel_width: width,
         pixel_height: height,
         blur_radius: 0,
-        decoded_rgba: super::snapshot_blur::rgba_pixels(image)
-            .map(|bytes| RgbaPixels::new(bytes, width, height)),
+        decoded_rgba: None,
         blurred_rgba: None,
     })
 }
@@ -309,9 +309,10 @@ fn screenshot_from_image(
     let blurred_rgba = if radius == 0 {
         None
     } else {
-        let bytes = super::snapshot_blur::blurred_rgba_pixels(image, radius).ok_or_else(|| {
-            CaptureFailure::Unavailable("could not bake the capture's blurred copy".into())
-        })?;
+        let bytes = super::snapshot_blur::blurred_rgba_pixels_from_sharp(image, &sharp, radius)
+            .ok_or_else(|| {
+                CaptureFailure::Unavailable("could not bake the capture's blurred copy".into())
+            })?;
         Some(BlurredRgba {
             radius_pixels: radius as u32,
             pixels: RgbaPixels::new(bytes, width, height),

@@ -32,8 +32,31 @@ pub(crate) fn rgba_pixels(image: &CGImage) -> Option<Vec<u8>> {
 }
 
 /// The softened RGBA pixels of `image` at its own pixel size, ready to be
-/// wrapped directly into a picture on the main thread.
-pub(crate) fn blurred_rgba_pixels(image: &CGImage, radius: usize) -> Option<Vec<u8>> {
+/// wrapped directly into a picture on the main thread. `sharp` is the same
+/// image's already-extracted RGBA so an in-budget blur avoids redrawing the
+/// source; past the pixel budget the downscale/upscale path still runs.
+pub(crate) fn blurred_rgba_pixels_from_sharp(
+    image: &CGImage,
+    sharp: &[u8],
+    radius: usize,
+) -> Option<Vec<u8>> {
+    if radius == 0 {
+        return None;
+    }
+    let width = CGImage::width(Some(image));
+    let height = CGImage::height(Some(image));
+    if width == 0
+        || height == 0
+        || sharp.len() != width.checked_mul(height)?.checked_mul(CHANNELS)?
+    {
+        return None;
+    }
+    let (blur_width, blur_height) = blur_bitmap_size(width, height);
+    if (blur_width, blur_height) == (width, height) {
+        let mut pixels = sharp.to_vec();
+        gaussian_like_blur(&mut pixels, width, height, radius);
+        return Some(pixels);
+    }
     let blurred = blur_image(image, radius)?;
     rgba_pixels(&blurred)
 }

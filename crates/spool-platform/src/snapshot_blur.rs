@@ -27,7 +27,9 @@ pub(crate) mod fixtures;
 mod image;
 mod kernel;
 
-pub(crate) use image::{blur_image, blurred_rgba_pixels, decode_png, image_from_rgba, rgba_pixels};
+pub(crate) use image::{
+    blur_image, blurred_rgba_pixels_from_sharp, decode_png, image_from_rgba, rgba_pixels,
+};
 
 /// Channels per pixel in the RGBA buffer (`PremultipliedLast`).
 const CHANNELS: usize = 4;

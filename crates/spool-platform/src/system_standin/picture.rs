@@ -108,29 +108,19 @@ impl SnapshotPictureCache {
             && let Some(blurred) = &screenshot.blurred_rgba
             && let Some(image) = Self::wrap_rgba(&blurred.pixels)
         {
-            let view_image = NSImage::initWithCGImage_size(
-                NSImage::alloc(),
-                &image,
-                Self::point_size(screenshot),
-            );
+            let view_image = Self::view_image(&image, screenshot);
             return Some((image, view_image, blurred.radius_pixels as usize));
         }
-        if blur_radius == 0
-            && let Some(rgba) = &screenshot.decoded_rgba
+        if let Some(rgba) = &screenshot.decoded_rgba
             && let Some(image) = Self::wrap_rgba(rgba)
         {
-            let view_image = NSImage::initWithCGImage_size(
-                NSImage::alloc(),
-                &image,
-                Self::point_size(screenshot),
-            );
+            // A pre-decoded capture is never blurred on the main thread: the
+            // worker bakes the Resident variant, so a missing or mismatched
+            // variant falls back to the sharp picture instead.
+            let view_image = Self::view_image(&image, screenshot);
             return Some((image, view_image, 0));
         }
-        let decoded = screenshot
-            .decoded_rgba
-            .as_ref()
-            .and_then(Self::wrap_rgba)
-            .or_else(|| snapshot_blur::decode_png(&screenshot.data))?;
+        let decoded = snapshot_blur::decode_png(&screenshot.data)?;
         if blur_radius == 0 {
             let view_image = Self::view_image_from_data(screenshot).or_else(|| {
                 Some(NSImage::initWithCGImage_size(
@@ -143,22 +133,18 @@ impl SnapshotPictureCache {
         }
         match snapshot_blur::blur_image(&decoded, blur_radius) {
             Some(blurred) => {
-                let view_image = NSImage::initWithCGImage_size(
-                    NSImage::alloc(),
-                    &blurred,
-                    Self::point_size(screenshot),
-                );
+                let view_image = Self::view_image(&blurred, screenshot);
                 Some((blurred, view_image, blur_radius))
             }
             None => {
-                let view_image = NSImage::initWithCGImage_size(
-                    NSImage::alloc(),
-                    &decoded,
-                    Self::point_size(screenshot),
-                );
+                let view_image = Self::view_image(&decoded, screenshot);
                 Some((decoded, view_image, 0))
             }
         }
+    }
+
+    fn view_image(image: &CGImage, screenshot: &WindowScreenshot) -> Retained<NSImage> {
+        NSImage::initWithCGImage_size(NSImage::alloc(), image, Self::point_size(screenshot))
     }
 
     fn wrap_rgba(pixels: &spool_domain::RgbaPixels) -> Option<CFRetained<CGImage>> {

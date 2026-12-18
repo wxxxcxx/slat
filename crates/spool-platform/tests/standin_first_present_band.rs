@@ -208,9 +208,10 @@ fn main() {
     );
 
     // Item #162: the same capture applied again is answered from the decoded
-    // picture cache. The engine loop must not decode a 2286x2050 PNG per
-    // present, and must never blur one: the blur happened once, on the capture
-    // thread, before the pair of assertions above.
+    // picture cache. This PNG-only fixture exercises the legacy fallback
+    // decode/blur path; the worker pre-decoded/pre-blurred path is covered by
+    // the unit tests in picture.rs/system_capture.rs. Either way the engine
+    // loop must not redo that work for a repeated present.
     let installed = presenter
         .snapshot_picture_installed(surface)
         .expect("a presented stand-in");

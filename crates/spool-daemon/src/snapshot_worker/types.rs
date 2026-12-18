@@ -41,13 +41,14 @@ impl RefreshTarget {
             },
             best_capture_size,
         };
-        Self::with_target(window_id, generation, target)
+        Self::with_target(window_id, generation, target, 0.0)
     }
 
     pub(super) fn with_target(
         window_id: WindowId,
         generation: u64,
         target: SnapshotTarget,
+        blur_radius_points: f64,
     ) -> Self {
         Self {
             window_id,
@@ -60,7 +61,7 @@ impl RefreshTarget {
             last_starvation_report: None,
             last_unavailable_report: None,
             title: None,
-            blur_radius_points: 0.0,
+            blur_radius_points,
         }
     }
 
