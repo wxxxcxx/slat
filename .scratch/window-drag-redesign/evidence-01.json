@@ -1,0 +1,92 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/window-drag-redesign/issues/01-drag-handle-standin-follow-and-target-overlay.md",
+  "outcome": "PASS",
+  "runtime_commit": "a1841efd4df5a22ee3c6859a4b7cf21615959d4f",
+  "note": "Deterministic implementation, dual-axis review fixes and all 7 deterministic gates passed. No real-machine test was run and no daemon was started or restarted; RM-WINDOW-DRAG-001 stays 待人工验收 and unchecked.",
+  "profiles": {
+    "window-drag-redesign": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "workspace tests passed, 0 failed (spool-daemon 924 passed)"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS",
+      "detail": "15 Swift tests in 3 suites passed"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "file policy, fmt, clippy, workspace, ledger, IPC schema, doc contracts and real-machine metadata (50 cases, 27 core, 18 human) passed"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "detail": "deterministic fast suites passed"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "detail": "Swift and Rust IPC contract checks passed"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "Rust-only lifecycle E2E checks passed"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "detail": "staged Swift App and Rust daemon at .build/product"
+    }
+  ],
+  "deterministic_assertions": [
+    "The Slot Drag Handle is a floating pill: SlotDragHandlePresentationSpec defaults are hit_size 48x14, corner_radius 7.0 (a full capsule: radius = height/2), plate_fill Rgba(24,26,30,184), plate_border White@0.25 at 0.5pt, a 3x2 grid of 2.0pt dots 3.0pt apart; the platform paints the plate, its hairline border and the dots in slot_grip.rs, and apply_state recolors only the dots across Rest/Hover/Pressed (crates/spool-domain/src/presentation/tests.rs::slot_drag_handle_grip_constants_match_the_pill_table; crates/spool-platform/src/slot_grip.rs::the_pill_plate_carries_its_fill_border_and_capsule_radius, ::dot_grid_is_centered_and_spaced_by_the_spec, ::the_grip_layer_draws_one_dot_per_spec_dot, ::apply_state_recolors_every_dot).",
+    "The pill still ends exactly on the Slot's top edge and covers zero pixels of it: handle_rect clamps its height to the Top Gap, so the default 12pt gap shows a 48x12 pill and a 14pt gap shows the full 48x14 (crates/spool-domain/src/slot_drag/tests/drag_state.rs::handle_sits_above_the_slot_top_edge_horizontally_centered, ::a_narrow_top_gap_shrinks_the_bar_instead_of_intruding, ::the_shrunk_bar_hangs_from_the_spaces_top_edge).",
+    "While a Slot Drag is live the source Slot's handle is retracted: the presenter receives no handle placement between MouseDown and MouseUp, and the release re-judges the pointer before the next presentation so the handle returns to hover in the frame the drag ends, not one delivery later (crates/spool-daemon/src/engine_host/tests/drag/drag_diagnostics.rs::enter_down_up_and_leave_drive_the_three_grip_states_through_the_presenter).",
+    "MouseDown lifts the source: it is covered by a Transition stand-in presented on its Slot, its real window is parked exactly once through the engine writer at calculate_offscreen_rect, the cover's opacity is written once at the lift alpha 0.92, and it is raised at 95% of the Slot under the pointer; the source is the only window in the Slot Drag's parking-suppression set (crates/spool-daemon/src/engine_host/tests/drag/slot_drag_lift.rs::pressing_the_handle_lifts_the_source_as_a_translucent_cover_and_parks_its_window).",
+    "Each drag tick writes only the cover's frame through follow_stand_in_frame and keeps the grab point under the pointer; no real window is written (crates/spool-daemon/src/engine_host/tests/drag/slot_drag_lift.rs::dragging_moves_only_the_lifted_cover_and_keeps_the_grab_point_under_the_pointer).",
+    "A mid-drag pause keeps the cover on the followed frame: the snapshot worker's Ready re-presents it there and not on the source Slot, the ResizeRequest is answered Deferred with no park, every layout pass defers while the lift is live, and no real window is written until the release (crates/spool-daemon/src/engine_host/tests/drag/slot_drag_lift.rs::a_slot_drag_pause_keeps_the_cover_followed_and_defers_the_resize_request; crates/spool-daemon/src/engine_host/layout.rs gates both the interactive and the settled pass on slot_drag_lift).",
+    "Release over a target exchanges only the source and the target: the tree puts the source on the target's old Slot and the target on the source's, the real window lands there through the interactive pass's write-through, the lifted cover flies from the release point to that Slot at the 180ms landing duration, and opacity returns to 1.0 and the suppression set empties (crates/spool-daemon/src/engine_host/tests/drag/slot_drag_lift.rs::releasing_on_a_target_lands_the_source_on_the_target_slot_and_flies_the_cover_there). The whole gesture costs exactly one ordinary write beyond the pre-lift behaviour, the MouseDown park; the landing is still the single interactive pass writing the two swapped windows (crates/spool-daemon/src/engine_host/tests/drag/slot_drag_commit.rs::slot_drag_swaps_only_source_and_target_and_commits_once_interactively, ::invalid_slot_drag_release_has_no_effect_and_reopens_the_gate).",
+    "A release on no target and a cancel swap nothing: the real window is written back to its own Slot and the cover flies home, with full opacity and no suppression left behind (crates/spool-daemon/src/engine_host/tests/drag/slot_drag_lift.rs::releasing_on_no_target_flies_the_cover_home_and_restores_the_window, ::cancelling_the_drag_restores_the_window_and_leaves_no_suppression_behind; crates/spool-daemon/src/engine_host/tests/drag/slot_drag_cancel.rs::slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark).",
+    "Scheme A removes the thick white outlines and no drag state reaches the BelowNormal band any more: DragSource is a 1.0pt White@0.20 hairline placeholder, an unhovered DragTarget paints nothing, and DragTargetActive is a Rgba(18,20,24,72) veil under a 2.0pt Accent@0.85 hairline carrying the centred swap badge. The bundled defaults agree with the spec: BackdropConfig::default() and default.toml carry the same three states as BackdropPresentationSpec::default() (crates/spool-domain/src/presentation/tests.rs::backdrop_layers_split_band_and_floating_overlay_paints, ::product_presentation_choices_are_explicit_engine_values, ::configured_backdrop_colors_replace_only_the_configured_state; crates/spool-domain/src/backdrop/tests.rs::a_drag_state_splits_its_band_tint_and_overlay_outline, ::a_disabled_state_falls_through_to_the_next_applicable_one; crates/spool-platform/src/overlay/tests.rs::the_drag_source_is_a_pale_placeholder_with_a_hairline_border, ::an_unhovered_drag_target_draws_nothing, ::the_active_drag_target_is_a_veil_with_an_accent_hairline_and_a_swap_badge; crates/spool-platform/src/underlay/tests.rs::a_surface_with_no_band_paint_produces_no_layer).",
+    "The swap badge is the two-arrow exchange glyph in a capsule centred in its host whatever the host's size; every layer geometry write in the overlay, the badge included, goes through place_layer, and swap_badge.rs is in the structural scans' file list (crates/spool-platform/src/overlay/swap_badge.rs::the_glyph_is_the_two_arrow_exchange, ::the_capsule_is_centred_in_its_host; crates/spool-platform/src/overlay/tests.rs::every_layer_geometry_write_goes_through_the_funnel, ::no_overlay_refcell_borrow_is_taken_in_a_conditional_scrutinee).",
+    "Crossing a target never turns the target window into a stand-in before the release: the hover only changes slot_drag_hover and the backdrop surfaces, and the target's own cover begins with the swap's interactive pass (crates/spool-daemon/src/engine_host/interaction/drag.rs update_pointer_drag; crates/spool-daemon/src/engine_host/tests/drag/slot_drag_lift.rs::dragging_moves_only_the_lifted_cover_and_keeps_the_grab_point_under_the_pointer asserts one frame write, to the source, per tick).",
+    "RM-WINDOW-DRAG-001 is registered bidirectionally in scripts/real-machine-regression and docs/agents/real-machine-regression.md as human-required, marked 待人工验收 and unchecked; the runner and the runbook agree field for field (./scripts/check reports 50 cases, 27 core, 18 human; scripts/test-real-machine-doc-contracts.py passes). GLOSSARY.md and docs/agents/command-flow.md describe the pill, the lift and the scheme A feedback."
+  ],
+  "review_reports": {
+    "normative": "/tmp/w-code-review-207-norm.md",
+    "specification": "/tmp/w-code-review-207-spec.md"
+  },
+  "review_mode": "Both axes ran in parallel reviewer subagents with separate contexts against HEAD aee339b0 plus the working tree; the implementing agent applied the fixes.",
+  "review_fixes": [
+    "Normative P1: fixed docs/agents/command-flow.md self-contradiction (cancellation now lands the lifted real window back to its own Slot instead of claiming no window writes) and added interaction/lift.rs to the pointer-flow diagram.",
+    "Normative P1: restored the release/cancel cursor contract; cancel_slot_drag now restores the Arrow cursor after the landing pass and slot_drag_cancel asserts cursor:Arrow is the final pointer event.",
+    "Normative P2: updated GLOSSARY Backdrop/Backdrop State to state that all drag feedback is drawn by the Floating Overlay and the band paints no drag state.",
+    "Normative P2: removed the inert drag_target_active background_alpha 0.08 override so BACKDROP_BACKGROUND_ALPHA (0.12) and the configured Rgba alpha stay the only sources.",
+    "Spec P2: moved the swap glyph constant into spool-domain::presentation::SwapBadgePaint (SWAP_BADGE.glyph) so the platform no longer hardcodes a visual constant.",
+    "Spec P2: the swap badge is now emitted for DragTargetActive regardless of whether a border is configured.",
+    "Spec P2: slot_grip::fit_rendered_size re-centers the dot grid in the clamped rendered pill height (48x12 default gap) and clamps the capsule radius to rendered height/2, with a deterministic test.",
+    "Normative judgment: removed the dead target_point from parameter and the tautological slot_drag_hover or assertion in slot_drag_lift tests.",
+    "Spec P2 rejected with rationale: dot_count (3,2) is columns x rows = 2 rows x 3 columns, matching the spec 2x3 (rows x columns) change from the retired 3x2 grip; no token change."
+  ],
+  "deviations": [
+    "The spec writes the pill as 如 48×14pt (for example). The pill stays entirely inside the Top Gap and ends on the Slot's top edge, as ADR-0043 requires, so handle_rect clamps its 14pt height to the gap: the default 12pt gap shows a 48x12 pill. The token keeps the 48x14 design size.",
+    "The spec asks for a floating window level for the lifted cover (高于普通窗口、低于 Overlay 提示或贴合手势层) and for a deepened shadow (加深阴影). Neither was implemented: the lift changes only the cover's alpha, frame and mode, and the cover keeps the stand-in window's existing level and shadow. The Floating Interaction Overlay that draws the target feedback already sits above normal windows.",
+    "The Split Handle keeps its own suppression set and its diagnostic text byte for byte; the Slot Drag lift uses a fourth, independent set (slot_drag_follow_suppressed) for the same reason the Split Handle one exists: the layout-transition set is rewritten at every layout boundary."
+  ],
+  "unverified": [
+    "No real-machine test was run and no daemon was started or restarted; RM-WINDOW-DRAG-001 remains 待人工验收 and unchecked.",
+    "Session-window poll risk, read from code and NOT proven: poll_session_window_set snapshots (window_id, is_on_screen) and cancels the drag when that set changes. On a real WindowServer the lift's park would flip the source's is_on_screen, which may cancel any drag that outlives the one-second poll (ADR-0011). spool-testkit hardcodes is_on_screen to true, so no deterministic test can confirm or refute it; the lift tests establish a poll baseline before the drag for exactly that reason. A speculative fix was written and then reverted because the tests could not justify it. This needs a real-machine check before the lift is trusted on a long drag.",
+    "Whether the landing is flicker-free on a real display: the release writes the real window onto its Slot before the translucent cover arrives, and the fade-out runs for the configured duration while the cover flies. The deterministic tests assert the write order, the flight and the fade request, not what the screen shows.",
+    "The visible look of the pill, the 0.92 lift, the veil, the accent hairline and the swap glyph, and the real zero-delay crossing of a target, still need human verification."
+  ],
+  "remaining_boundaries": [
+    "Ticket body and spec were not modified per task scope.",
+    "BackdropState::Maximized and the Split Divider style were not touched."
+  ]
+}
