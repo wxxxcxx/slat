@@ -38,9 +38,7 @@ impl StandInPresenter for SystemStandInPresenter {
             return;
         }
         // An instant present wins over a timeline in progress: drop the
-        // timeline's target bookkeeping first, so the frame write below is the
-        // standing command and no later tick re-frames this stand-in toward a
-        // stale target (ADR-0044 §2).
+        // timeline's target so no later tick re-frames toward a stale target (ADR-0044 §2).
         self.frame_timeline_targets.end(stand_in);
         self.ensure_standin(stand_in);
         let Some(proxy) = self.proxies.get(stand_in) else {
@@ -493,8 +491,9 @@ fn install_picture(
     if decoded_now {
         window.snapshot_view.setImage(Some(&view_image));
         if let Some(controls) = window.controls.as_mut() {
-            // The band crops the same source the picture shows.
-            controls.set_snapshot_image(Some(band_image));
+            controls.set_snapshot_image(Some(band_image)); // Same source as picture.
         }
     }
+    // Cached hits reuse the installed image; either way a picture is shown.
+    window.snapshot_view.setHidden(false);
 }

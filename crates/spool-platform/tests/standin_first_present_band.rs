@@ -133,6 +133,11 @@ fn main() {
     // The daemon covers the container before the real window is parked: the
     // first present carries no snapshot.
     presenter.present(stand_in, rect, StandInContent::Snapshot(None));
+    assert_eq!(
+        presenter.snapshot_view_hidden(surface),
+        Some(true),
+        "a stand-in without a picture keeps its snapshot view hidden"
+    );
     let before = attributes(&presenter, surface, "first present");
     assert!(before.band.enabled, "the band layers exist from creation");
     assert!(
@@ -149,6 +154,11 @@ fn main() {
         stand_in,
         rect,
         StandInContent::Snapshot(Some(screenshot(800, 600))),
+    );
+    assert_eq!(
+        presenter.snapshot_view_hidden(surface),
+        Some(false),
+        "the first installed picture must unhide the snapshot view"
     );
     let after = attributes(&presenter, surface, "first snapshot");
     assert!(after.band.enabled, "the band stays enabled: {after:?}");
@@ -239,6 +249,22 @@ fn main() {
         presenter.snapshot_picture_installed(surface),
         Some(installed),
         "a repeated present of one capture must reuse the decoded picture"
+    );
+    assert_eq!(
+        presenter.snapshot_view_hidden(surface),
+        Some(false),
+        "a cached picture hit must keep the snapshot view visible"
+    );
+    presenter.present(stand_in, rect, StandInContent::Snapshot(None));
+    assert_eq!(
+        presenter.snapshot_view_hidden(surface),
+        Some(false),
+        "a snapshot-less refresh must keep the last picture visible"
+    );
+    presenter.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(800, 600))),
     );
     println!("item162 repeated present (same 800x600 capture, debug): {repeated:?}");
     // Another capture is another picture: it decodes once, and the cache

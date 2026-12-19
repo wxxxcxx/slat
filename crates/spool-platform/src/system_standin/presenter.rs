@@ -341,6 +341,14 @@ impl SystemStandInPresenter {
             .map(|window| window.snapshot_picture.installed())
     }
 
+    /// Whether the stand-in's picture view is hidden. `None` means the
+    /// stand-in has no window here.
+    pub fn snapshot_view_hidden(&self, stand_in: WindowId) -> Option<bool> {
+        self.windows
+            .get(&stand_in)
+            .map(|window| window.snapshot_view.isHidden())
+    }
+
     /// Ensures the resident proxy window and the stand-in content exist.
     ///
     /// The proxy and its content are created once and kept until `retire`
@@ -410,6 +418,7 @@ impl SystemStandInPresenter {
         band_view.setAutoresizingMask(fill);
         controls_view.setAutoresizingMask(fill);
         resident_chrome_view.setAutoresizingMask(fill);
+        // No picture yet; `install_picture` unhides the view.
         snapshot_view.setHidden(true);
         let transition = mode == StandInMode::Transition;
         band_view.setHidden(transition);
