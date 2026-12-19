@@ -116,6 +116,8 @@ where
                 continue;
             };
             let registry = super::super::writers::registry_writer(&self.writer, &self.identity);
+            let reader =
+                super::super::registry_ports::RegistryReader::new(&self.desktop, &self.identity);
             let landed_ok = self.spaces.land_transition_window(
                 space,
                 tick.window_id,
@@ -123,6 +125,7 @@ where
                 &registry,
                 &self.desktop_diagnostics,
                 self.standins.as_mut(),
+                Some(&reader),
             );
             if landed_ok {
                 self.presentation
@@ -285,6 +288,8 @@ where
             // longer lists it: the landing takes the off-Space entry point.
             // Same single-`Unpark` landing, same ADR-0021 cover order.
             let registry = super::super::writers::registry_writer(&self.writer, &self.identity);
+            let reader =
+                super::super::registry_ports::RegistryReader::new(&self.desktop, &self.identity);
             if self.spaces.land_transition_window_off_space(
                 space,
                 window_id,
@@ -292,6 +297,7 @@ where
                 &registry,
                 &self.desktop_diagnostics,
                 self.standins.as_mut(),
+                Some(&reader),
             ) {
                 self.report_transition_diagnostic_reason(
                     "layout transition landed at its newest target",

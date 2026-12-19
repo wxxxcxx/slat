@@ -299,6 +299,7 @@ pub(super) fn apply_interactive_layout(
         &mut presentation,
         facts,
         &BTreeSet::new(),
+        None,
     )
     .0
 }

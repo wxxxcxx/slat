@@ -294,6 +294,7 @@ where
                     &registry,
                     &self.desktop_diagnostics,
                     self.standins.as_mut(),
+                    None,
                 ) {
                     self.arm_landing_echo(source, home);
                 } else {

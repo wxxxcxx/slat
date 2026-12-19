@@ -50,6 +50,7 @@ fn the_interactive_transition_landing_retargets_running_flights_and_defers_the_w
             before.iter().map(|(window_id, frame)| (*window_id, *frame)),
         )),
         &BTreeSet::new(),
+        None,
     );
 
     assert_eq!(
@@ -113,6 +114,7 @@ fn the_interactive_transition_landing_writes_follow_windows_through() {
         &mut memory,
         &mut animated(&BTreeMap::new()),
         &write_through,
+        None,
     );
 
     assert!(begins.is_empty(), "a follow window never begins a timeline");
@@ -163,6 +165,7 @@ fn the_interactive_transition_landing_retargets_running_timelines() {
         &mut flying_to_current,
         command_pass(screen, OffscreenCorner::BottomRight),
         &BTreeSet::new(),
+        None,
     );
 
     assert_eq!(begins.len(), 1, "the running timeline re-begins");
@@ -196,6 +199,7 @@ fn the_interactive_transition_landing_retargets_running_timelines() {
         &mut flying_to_target,
         command_pass(screen, OffscreenCorner::BottomRight),
         &BTreeSet::new(),
+        None,
     );
     assert!(begins.is_empty(), "the unchanged target holds");
     assert_eq!(report.writes, 0);
@@ -228,6 +232,7 @@ fn the_interactive_transition_landing_writes_instantly_under_the_instant_present
         &mut memory,
         &mut InstantPresentation,
         &BTreeSet::new(),
+        None,
     );
 
     assert!(begins.is_empty());
@@ -281,6 +286,7 @@ fn a_refused_interactive_park_reports_and_defers_to_reconcile() {
         &mut animated(&BTreeMap::new()),
         command_pass(screen, OffscreenCorner::BottomRight),
         &BTreeSet::new(),
+        None,
     );
 
     assert!(

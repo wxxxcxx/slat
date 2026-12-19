@@ -1,9 +1,9 @@
 use super::super::effect::{LayoutEffect, finish_effect};
 use super::super::reconcile::{LayoutMemory, emit_window_error};
-use super::resident::report_retained_standin;
+use super::resident::{effect_landed, report_retained_standin};
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, StandInPresenter,
-    WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
+    WindowReading, WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
 };
 use std::collections::BTreeMap;
 
@@ -26,6 +26,7 @@ pub fn land_transition_window(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
     fade_out_ms: u32,
+    reader: Option<&dyn WindowReading>,
 ) -> bool {
     let target = effect.frame();
     match writer.write(
@@ -33,13 +34,11 @@ pub fn land_transition_window(
         WriteIntent::unpark(target),
     ) {
         Ok(()) => {
-            if matches!(effect, LayoutEffect::PlaceRealWindow(_))
-                && memory.has_standin_proxy(window_id)
-            {
-                // A resident proxy's real placement is not proven by AX
-                // acceptance alone: keep the proxy and its stand-in until a
-                // settle pass reads the frame back, so an application-clamped
-                // landing never exposes an empty container.
+            let from_proxy = matches!(effect, LayoutEffect::PlaceRealWindow(_))
+                && memory.has_standin_proxy(window_id);
+            if from_proxy && !effect_landed(reader, window_id, effect) {
+                // AX acceptance is not proof of a clamped landing: keep the
+                // proxy and its stand-in until a readback confirms the frame.
                 if memory.record_landing_attempt(window_id, effect) {
                     report_retained_standin(
                         diagnostics,
@@ -84,7 +83,17 @@ pub fn land_transition_window_off_space(
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
+    reader: Option<&dyn WindowReading>,
 ) -> bool {
     // Off-Space landing is not a visible restore: hide the cover at once.
-    land_transition_window(window_id, effect, writer, diagnostics, standins, memory, 0)
+    land_transition_window(
+        window_id,
+        effect,
+        writer,
+        diagnostics,
+        standins,
+        memory,
+        0,
+        reader,
+    )
 }

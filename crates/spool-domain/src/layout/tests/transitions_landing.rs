@@ -22,6 +22,7 @@ fn landing_writes_one_unpark_then_withdraws_the_cover() {
         &mut fixture.standins,
         &mut memory,
         500,
+        None,
     );
 
     assert!(landed);
@@ -71,6 +72,7 @@ fn an_off_space_landing_writes_one_unpark_through_the_off_space_locator() {
         &fixture.diagnostics,
         &mut fixture.standins,
         &mut memory,
+        None,
     );
 
     assert!(landed);
@@ -116,6 +118,7 @@ fn a_refused_landing_retains_the_cover_with_diagnostics() {
         &mut fixture.standins,
         &mut memory,
         500,
+        None,
     );
 
     assert!(!landed);
@@ -158,6 +161,7 @@ fn a_refused_off_space_landing_retains_the_cover_with_diagnostics() {
         &fixture.diagnostics,
         &mut fixture.standins,
         &mut memory,
+        None,
     );
 
     assert!(!landed, "a refused write is not a landing");
@@ -437,6 +441,7 @@ fn off_space_landing_hides_immediately_without_fading() {
         &fixture.diagnostics,
         &mut fixture.standins,
         &mut memory,
+        None,
     );
 
     assert!(landed);
@@ -462,6 +467,7 @@ fn parked_real_window_effect_dismisses_immediately() {
         &mut fixture.standins,
         &mut memory,
         500,
+        None,
     );
 
     assert!(landed);
@@ -485,6 +491,7 @@ fn zero_fade_duration_dismisses_immediately() {
         &mut fixture.standins,
         &mut memory,
         0,
+        None,
     );
 
     assert!(landed);

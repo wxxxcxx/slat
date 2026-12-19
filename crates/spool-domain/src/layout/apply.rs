@@ -364,6 +364,18 @@ pub(in crate::layout) fn land(
                 // proxy leaves the parked record standing, so the proxy
                 // survives into the next pass.
                 let would_unpark_proxy = unpark.is_some();
+                if accepted
+                    && matches!(effect, LayoutEffect::SnapshotProxy { .. })
+                    && !memory.has_standin_proxy(window_id)
+                {
+                    // A real window parked under a proxy is a state fall-back
+                    // to SnapshotProxy; diagnose the transition once.
+                    report_retained_standin(
+                        diagnostics,
+                        window_id,
+                        "layout fell back to snapshot-proxy; stand-in presented",
+                    );
+                }
                 if !retained_standin
                     && (accepted || (policy.record_on_refuse && !would_unpark_proxy))
                 {

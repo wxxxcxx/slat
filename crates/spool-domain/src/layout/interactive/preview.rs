@@ -6,7 +6,7 @@ use super::super::transitions::FrameTransition;
 use super::apply::apply_interactive_preview_with_transitions;
 use crate::{
     ContainerTree, DiagnosticsReporting, LayoutPresentation, LogicalWindowId, PassFacts,
-    PresentationBegin, Rect, StandInPresenter, WindowWriting,
+    PresentationBegin, Rect, StandInPresenter, WindowReading, WindowWriting,
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -120,6 +120,7 @@ pub fn apply_interactive_layout_with_presentation(
     memory: &mut LayoutMemory,
     presentation: &mut dyn LayoutPresentation,
     write_through: &BTreeSet<LogicalWindowId>,
+    reader: Option<&dyn WindowReading>,
 ) -> (LayoutPassReport, Vec<PresentationBegin>) {
     let preview = preview_interactive_layout(tree, facts.screen_bounds, memory);
     apply_interactive_preview_with_transitions(
@@ -131,5 +132,6 @@ pub fn apply_interactive_layout_with_presentation(
         presentation,
         facts,
         write_through,
+        reader,
     )
 }

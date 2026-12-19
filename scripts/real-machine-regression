@@ -908,7 +908,7 @@ CASES: Tuple[RegressionCase, ...] = (
             "Quit the temporary daemon through Local IPC, restore any moved windows and Spaces, and run cleanup check.",
         ),
         300,
-        areas=("presentation", "capture"),
+        areas=("presentation", "capture", "engine"),
     ),
     RegressionCase(
         "RM-WINDOW-MAXIMIZE-001",

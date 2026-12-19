@@ -244,6 +244,7 @@ where
                     &registry,
                     &self.desktop_diagnostics,
                     self.standins.as_mut(),
+                    None,
                 );
                 if landed && let Some(surface) = self.active_surface(window_id) {
                     self.echo_ledger.arm_pass_writes(
