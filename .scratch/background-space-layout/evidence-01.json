@@ -1,0 +1,74 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/background-space-layout/issues/01-standin-direct-space-move.md",
+  "outcome": "PASS",
+  "runtime_commit": "0e0f6b8c73149d765245abcff8521e05321719ea",
+  "note": "Deterministic implementation, dual-axis review fixes and all 7 deterministic gates passed. No real-machine test was run; RM-STANDIN-SPACE-MOVE-001 stays 待人工验收 and unchecked.",
+  "profiles": {
+    "background-space-layout": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "workspace tests passed, 0 failed (spool-daemon 925 passed, 3 new tests; spool-platform 363 passed, 2 new sequence tests)"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS",
+      "detail": "15 Swift tests in 3 suites passed"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "file policy, fmt, clippy, workspace, ledger, IPC schema, doc contracts and real-machine metadata (54 cases, 27 core, 22 human) passed"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "detail": "deterministic fast suites passed"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "detail": "Swift and Rust IPC contract checks passed"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "Rust-only lifecycle E2E checks passed"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "detail": "staged Swift App and Rust daemon at .build/product"
+    }
+  ],
+  "deterministic_assertions": [
+    "ADR-0024 is amended (original decision preserved plus dated Amendment) to document macOS 27.0.1 SLSMoveWindowsToManagedSpace + SLSCopySpacesForWindows readback on Spool's own Shown Transient|IgnoresCycle windows, the off-screen (-10000,-10000) alpha=0 zero-flash sequence, the forbidden hidden-window move, and retire + PendingRebuild fallback; can_join_all_spaces=false and managed=false remain unchanged; ADR-0038 has a cross Amendment (docs/adr/0024-*.md, docs/adr/0038-*.md).",
+    "StandInPresenter exposes move_to_space and present_on_space with false defaults; EngineStandIns exposes move_standin_to_space and present_on_space; ManagedStandIns forwards both while preserving screenshot cache and presentation bookkeeping (crates/spool-domain/src/standin/presenter.rs, crates/spool-daemon/src/standin_host/{traits,presenter,engine}.rs).",
+    "skylight::move_window_to_space calls SLSMoveWindowsToManagedSpace as void and verifies SLSCopySpacesForWindows equals exactly [target_space], reporting any failure to stderr while returning ReadError; SystemStandInPresenter::move_to_space only moves an already-shown proxy (crates/spool-platform/src/skylight/api.rs, crates/spool-platform/src/proxy.rs, crates/spool-platform/src/system_standin/port.rs).",
+    "present_on_space for an unshown/new proxy uses the zero-flash sequence and retires the created proxy on move failure; the order and auto-retire are pinned by space_move.rs tests zero_flash_sequence_orders_steps_and_restores_alpha and zero_flash_sequence_retires_created_window_on_move_failure (crates/spool-platform/src/system_standin/space_move.rs, port.rs).",
+    "Cross-Space window moves attempt move_standin_to_space first; success keeps the stand-in (no retire/rebuild) and emits Notice stand-in moved to target Space; failure falls back to retire_standin_for_space_move and PendingRebuild (crates/spool-daemon/src/engine_host/space/membership.rs, standins/floating.rs; tests a_cross_space_move_reuses_the_presented_standin_when_direct_move_succeeds, a_cross_space_move_falls_back_to_retire_and_pending_rebuild_when_move_fails).",
+    "Misplaced stand-in Space reconciliation tries move_standin_to_space before retire + rebuild, while Rect-tier mismatch never attempts a Space move; success preserves the stand-in and emits bounded Notice (crates/spool-daemon/src/engine_host/standins/space.rs; test a_misplaced_standin_moves_directly_before_retire_when_move_succeeds).",
+    "RM-STANDIN-SPACE-MOVE-001 is registered bidirectionally in scripts/real-machine-regression and docs/agents/real-machine-regression.md as human-required with matching Granularity rationale, marked 待人工验收 and unchecked; GLOSSARY Stand-In Space Reconcile is updated."
+  ],
+  "review_reports": {
+    "normative": "/tmp/w-review-213-t1-norm.md",
+    "specification": "/tmp/w-review-213-t1-spec.md"
+  },
+  "review_mode": "Two reviewer subagents ran in parallel with separate contexts against 0eb744bc plus the working tree; the implementing agent applied the fixes.",
+  "review_fixes": [
+    "Normative P0: added dated cross Amendment to ADR-0038 §5 and updated GLOSSARY Stand-In Space Reconcile to match the ADR-0024 amendment.",
+    "Normative/Spec P0/P1: dismiss_misplaced_standin now only attempts direct Space move for StandInMismatch::Space, preserving two-tier Rect convergence.",
+    "Spec P1: SLSMoveWindowsToManagedSpace is declared and called as void, with readback verification as the sole success/failure criterion.",
+    "Normative/Spec P1: move_window_to_space failures are reported visibly to stderr with window/Space/error and returned as ReadError; callers keep the witnessed failure path.",
+    "Normative P1: ADR-0024 preserved its original decision text and uses a dated Amendment section instead of rewriting the original body.",
+    "Normative P1: RM-STANDIN-SPACE-MOVE-001 carries matching Granularity rationale in runner and runbook; evidence-01.json added as the ticket evidence path.",
+    "Normative P2: the dead_code allow on EngineStandIns::present_on_space now carries a reason comment and notes ticket 03 wiring; removed the dead screenshot binding from the reuse test."
+  ],
+  "deviations": [
+    "Real-machine case RM-STANDIN-SPACE-MOVE-001 is registered and left pending human acceptance; no real-machine GUI test was run and no daemon was restarted.",
+    "present_on_space is implemented and unit-tested at the presenter contract but not yet wired into the daemon background-Space presentation path; the ticket keeps background Space window discovery and pre-layout for later tickets."
+  ]
+}
