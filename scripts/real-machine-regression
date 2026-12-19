@@ -886,6 +886,37 @@ CASES: Tuple[RegressionCase, ...] = (
         areas=("space", "capture", "presentation"),
     ),
     RegressionCase(
+        "RM-STANDIN-REAPPEAR-001",
+        "Stand-in keeps its last snapshot on capture failure and reappears on the first Space return",
+        "human",
+        "human-required",
+        "human",
+        (
+            "macos-27",
+            "accessibility",
+            "multi-space",
+            "physical-input",
+            "visual-observation",
+        ),
+        "Verify on a real desktop that a presented resident stand-in keeps its last valid snapshot when capture fails during a Space switch, that silent retire paths emit bounded Notice diagnostics and never withdraw another Known Space's stand-in, and that returning to its Space recovers any missing cover on the first SpaceChanged reconcile.",
+        (
+            "Run prepare and let the Agent start a temporary daemon with at least one window whose minimum size exceeds its slot so it parks behind a resident stand-in proxy on Space 1.",
+            "A human switches from Space 1 to an adjacent Space with the system Space shortcut, pauses long enough for a capture stream failure during the switch, then switches back to Space 1.",
+            "A human confirms the stand-in still shows the last valid snapshot instead of a blank placeholder and is in place on the first reconcile after returning, checks the bounded Notice diagnostics for capture failure and silent retire with window and reason, captures screenshots or a short recording, and runs verify.",
+        ),
+        (
+            "A presented stand-in keeps its last valid snapshot on a capture failure and is not cleared to Blank.",
+            "Switching away does not retire or dismiss another Known Space's resident stand-in, and the silent retire/dismiss paths named in the spec emit a bounded Notice diagnostic carrying window and reason.",
+            "Returning to the visible Space recovers a missing cover on the first SpaceChanged reconcile with no multi-second delay; single-Space binding is unchanged.",
+            "Missing accessibility, multi-space, or visual-observation records BLOCKED rather than PASS; the item remains pending human acceptance and is not checked off.",
+        ),
+        (
+            "Quit the temporary daemon through Local IPC, restore any moved windows and Spaces, and run cleanup check.",
+        ),
+        300,
+        areas=("space", "capture", "presentation", "engine"),
+    ),
+    RegressionCase(
         "RM-STANDIN-CLAMP-RETAIN-001",
         "Resident stand-in retained when real window placement is application-clamped",
         "human",

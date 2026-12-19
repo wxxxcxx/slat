@@ -753,6 +753,19 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：`landing: None` 中断保留替身并贴齐目标 rect、`reconcile_standin_spaces` 对可见 Space 缺失代理的补呈现、非可见 Space 不跨 Space 呈现、`capture_failed` 状态一致与 dump 的 `onscreen` 由确定性测试覆盖；真实 macOS 系统快捷键切 Space 时 AppKit 动画中断与单 Space 原生隐藏/显现只能由真机确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
 
+### RM-STANDIN-REAPPEAR-001 — Stand-in keeps its last snapshot on capture failure and reappears on the first Space return
+
+- Class：human-required
+- Profile：macos-27、accessibility、multi-space、physical-input、visual-observation
+- Capability：Stand-in keeps its last snapshot on capture failure and reappears on the first Space return
+- Spec basis：`.scratch/standin-capture-and-recovery-polish/spec.md` §1–§3。
+- Status：待人工验收（未勾选，未运行）。
+
+- Method：Agent `prepare` 一个临时 daemon，在 Space 1 准备至少一个因最小尺寸成为常驻替身（`SnapshotProxy`）的窗口；人类用系统快捷键离开 Space 1 到相邻 Space，停留片刻让截图流在切换期间可能失败，再切回 Space 1，确认替身始终显示上一张有效截图而非空白占位，并在首次 `SpaceChanged` reconcile 后立即就位；同时观察日志出现有界 `Notice` 诊断（截图失败保留快照、静默 retire/dismiss 带 window 与 reason），保存截图或短录像后由 Agent `verify`。
+- Pass：切 Space 期间截图流失败时已呈现的替身保留上一次有效截图、不清成 `Blank`；切走 Space 不误撤其他 Known Space 的常驻替身，spec 点名的静默 `retire`/`dismiss` 路径（`retain_presented`、`forget_windows_from_other_spaces_and_dismiss`；`reconcile/mod.rs` 与 `transition/host.rs` 原有诊断保留）均带 `window` 与 `reason` 的 Notice 诊断可追踪；切回可见 Space 的首次 `SpaceChanged` reconcile 即刻检查并恢复缺失替身，无多秒延迟；单 Space 可见方案保持不变；缺少 `accessibility`、`multi-space` 或 `visual-observation` 时记录 `BLOCKED` 而不是 `PASS`；该项登记为 `待人工验收` 且保持未勾选。
+- Evidence boundary：`capture_failed` 保留旧快照、`retain_presented` 与跨 Space 迁移的 Notice 诊断及截图失败 episode 有界上报、切走保留其他 Known Space 替身、切回首次 reconcile 立即补呈现由确定性测试覆盖；真实 ScreenCaptureKit 在系统切 Space 时失败后的画面保留、静默移除追踪与首次切回的实际观感只能由真机确认。
+- Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
+
 ### RM-STANDIN-CLAMP-RETAIN-001 — Resident stand-in retained when real window placement is application-clamped
 
 - Class：human-required

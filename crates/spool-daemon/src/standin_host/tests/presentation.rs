@@ -222,13 +222,13 @@ fn a_denied_refresh_keeps_the_existing_standin_and_reports_no_new_frame() {
             .borrow()
             .last()
             .map(|(_, content)| content.clone()),
-        Some(StandInContent::Blank),
-        "the denied refresh clears the stale screenshot instead of keeping it"
+        Some(StandInContent::Snapshot(Some(screenshot(3)))),
+        "the denied refresh keeps the existing screenshot instead of blanking the cover"
     );
     assert_eq!(
         managed.standin_content(legacy_surface_to_logical(window_id)),
-        Some(StandInContent::Snapshot(None)),
-        "the host cache no longer holds the old screenshot after the failure"
+        Some(StandInContent::Snapshot(Some(screenshot(3)))),
+        "the host cache still holds the last valid screenshot after the failure"
     );
     assert!(
         dismissed.borrow().is_empty(),
@@ -442,7 +442,7 @@ fn capture_failure_records_a_visible_diagnostic_and_clears_the_picture_cache() {
             .borrow()
             .last()
             .map(|(_, content)| content.clone()),
-        Some(StandInContent::Blank)
+        Some(StandInContent::Snapshot(Some(screenshot(9))))
     );
     {
         let diagnostics = diagnostics.borrow();
@@ -452,6 +452,10 @@ fn capture_failure_records_a_visible_diagnostic_and_clears_the_picture_cache() {
             diagnostics[0].fields.get("reason").map(String::as_str),
             Some("unavailable")
         );
+        assert_eq!(
+            diagnostics[0].message,
+            "stand-in capture failed; keeping last snapshot"
+        );
     }
     managed.dismiss(logical);
     managed.present(logical, rect, StandInContent::Snapshot(None));
@@ -460,7 +464,7 @@ fn capture_failure_records_a_visible_diagnostic_and_clears_the_picture_cache() {
             .borrow()
             .last()
             .map(|(_, content)| content.clone()),
-        Some(StandInContent::Snapshot(None)),
-        "a failure must not leave an old screenshot for a later present to reuse"
+        Some(StandInContent::Snapshot(Some(screenshot(9)))),
+        "the last valid screenshot survives for a later present to reuse"
     );
 }

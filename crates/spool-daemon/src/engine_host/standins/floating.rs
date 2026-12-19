@@ -225,7 +225,19 @@ where
                 .is_some_and(|space| space != keep)
             {
                 // Forgotten from its other Space (ADR-0024).
+                let was_presented = self.standins.stand_in_rect(*window_id).is_some();
                 self.standins.retire(*window_id);
+                if was_presented {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("window".into(), self.window_label(*window_id).to_string());
+                    fields.insert("reason".into(), "window moved to another Space".into());
+                    fields.insert("space".into(), keep.0.to_string());
+                    self.report_standin_space(
+                        spool_domain::DiagnosticLevel::Notice,
+                        "stand-in retired; window moved to another Space",
+                        fields,
+                    );
+                }
                 // Forgotten from its other Space: no frame timeline may write
                 // it there.
                 if let Some(surface) = self.active_surface(*window_id) {

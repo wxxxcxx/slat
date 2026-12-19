@@ -21,6 +21,7 @@ impl EngineStandIns for ManagedStandIns {
         self.active_worker_targets.clear();
         self.visible_windows.clear();
         self.last_screenshots.clear();
+        self.capture_failure_reported.clear();
         self.modes.clear();
         self.transition_resize_parking_suppressed.clear();
         self.split_handle_follow_suppressed.clear();
@@ -131,6 +132,7 @@ impl EngineStandIns for ManagedStandIns {
             match event {
                 SnapshotWorkerEvent::ResizeRequest { .. } => unreachable!(),
                 SnapshotWorkerEvent::Ready { screenshot, .. } => {
+                    self.capture_failure_reported.remove(&logical);
                     self.last_screenshots.insert(logical, screenshot.clone());
                     if let Some(rect) = presented {
                         self.presenter.present(
@@ -211,6 +213,7 @@ impl EngineStandIns for ManagedStandIns {
         // window number from the previous daemon run.
         self.dismiss_all();
         self.last_screenshots.clear();
+        self.capture_failure_reported.clear();
         self.modes.clear();
         self.presenter.retire_all();
     }
@@ -226,8 +229,24 @@ impl EngineStandIns for ManagedStandIns {
             if !keep.contains(&logical) {
                 // No longer managed: drop the platform window and the picture
                 // that belonged to it (Item #170).
+                let was_presented = self.presented_rects.contains_key(&logical);
+                let window = self
+                    .surface_for(logical)
+                    .map(|surface| surface.0.to_string())
+                    .unwrap_or_else(|| logical.0.to_string());
                 self.retire(logical);
                 self.last_screenshots.remove(&logical);
+                if was_presented {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("window".into(), window);
+                    fields.insert("reason".into(), "window left management".into());
+                    self.diagnostics.report(DiagnosticEvent::new(
+                        DiagnosticLevel::Notice,
+                        "stand-in retired; window left management",
+                        fields,
+                        BTreeMap::new(),
+                    ));
+                }
             }
         }
     }
@@ -365,9 +384,11 @@ impl EngineStandIns for ManagedStandIns {
 }
 
 impl ManagedStandIns {
-    /// A denied or failed capture clears the stale picture and presents the
-    /// explicit blank placeholder instead of reusing the last frame. The
-    /// failure is recorded visibly even when the stand-in is not on screen.
+    /// A failed capture keeps the last valid snapshot when one is already on
+    /// screen, so a transient ScreenCaptureKit failure during a Space switch
+    /// never blanks the stand-in. Only a cover with no picture yet falls back
+    /// to the explicit blank placeholder. The failure is recorded visibly
+    /// even when the stand-in is not on screen.
     fn capture_failed(
         &mut self,
         logical: LogicalWindowId,
@@ -378,6 +399,17 @@ impl ManagedStandIns {
         let mut fields = BTreeMap::new();
         fields.insert("window".into(), surface.0.to_string());
         fields.insert("reason".into(), reason.into());
+        if presented.is_some() && self.last_screenshots.contains_key(&logical) {
+            if self.capture_failure_reported.insert(logical) {
+                self.diagnostics.report(DiagnosticEvent::new(
+                    DiagnosticLevel::Notice,
+                    "stand-in capture failed; keeping last snapshot",
+                    fields,
+                    BTreeMap::new(),
+                ));
+            }
+            return;
+        }
         self.last_screenshots.remove(&logical);
         let message = if presented.is_some() {
             "stand-in capture failed; clearing snapshot and showing blank placeholder"

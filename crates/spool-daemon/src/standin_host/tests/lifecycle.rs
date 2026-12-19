@@ -361,3 +361,225 @@ fn a_capture_failure_without_a_presented_standin_only_reports_the_cleared_snapsh
         "the diagnostic does not falsely claim a placeholder is shown"
     );
 }
+
+/// A transient capture failure must not blank an already presented stand-in:
+/// the last valid snapshot stays on screen and is still the cached picture.
+#[test]
+fn a_capture_failure_keeps_the_last_snapshot_of_a_presented_standin() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let mut managed = managed_with_diagnostics(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+        Box::new(RecordingDiagnostics(diagnostics.clone())),
+    );
+    let window_id = WindowId(74);
+    let logical = legacy_surface_to_logical(window_id);
+    managed.present(
+        logical,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(Some(screenshot(7))),
+    );
+    managed.register_snapshot(
+        logical,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let generation = managed.generation_for(logical).unwrap();
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Unavailable {
+            window_id,
+            generation,
+        });
+    managed.drain_events();
+
+    let events = presented.borrow();
+    assert_eq!(
+        events.len(),
+        1,
+        "no Blank present replaces the last snapshot"
+    );
+    assert_eq!(
+        events[0].1,
+        StandInContent::Snapshot(Some(screenshot(7))),
+        "the presented picture is still the last valid snapshot"
+    );
+    assert_eq!(
+        managed.standin_content(logical),
+        Some(StandInContent::Snapshot(Some(screenshot(7)))),
+        "the cached snapshot survives the failure"
+    );
+    let diagnostics = diagnostics.borrow();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(
+        diagnostics[0].message,
+        "stand-in capture failed; keeping last snapshot"
+    );
+    assert_eq!(diagnostics[0].level, spool_domain::DiagnosticLevel::Notice);
+    assert_eq!(
+        diagnostics[0].fields.get("reason").map(String::as_str),
+        Some("unavailable")
+    );
+}
+
+/// The worker repeats `Unavailable` every refresh; a failure episode reports
+/// one bounded Notice and a fresh `Ready` re-arms the next episode.
+#[test]
+fn repeated_capture_failures_report_one_bounded_notice_per_episode() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let mut managed = managed_with_diagnostics(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+        Box::new(RecordingDiagnostics(diagnostics.clone())),
+    );
+    let window_id = WindowId(77);
+    let logical = legacy_surface_to_logical(window_id);
+    managed.present(
+        logical,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(Some(screenshot(8))),
+    );
+    managed.register_snapshot(
+        logical,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let generation = managed.generation_for(logical).unwrap();
+    for _ in 0..3 {
+        runtime
+            .borrow()
+            .events
+            .borrow_mut()
+            .push(SnapshotWorkerEvent::Unavailable {
+                window_id,
+                generation,
+            });
+        managed.drain_events();
+    }
+    assert_eq!(diagnostics.borrow().len(), 1, "{diagnostics:?}");
+
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation,
+            screenshot: screenshot(10),
+        });
+    managed.drain_events();
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Unavailable {
+            window_id,
+            generation,
+        });
+    managed.drain_events();
+    assert_eq!(
+        diagnostics.borrow().len(),
+        2,
+        "a fresh frame ends the episode so the next failure is reported once"
+    );
+}
+
+/// Dropping an unmanaged window's presented stand-in is diagnostic, so a
+/// silent retire can never be the cause of a disappeared cover again.
+#[test]
+fn retaining_presented_reports_each_retired_window_with_reason() {
+    let retired = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        retired: retired.clone(),
+        ..Presenter::default()
+    };
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let mut managed = managed_with_diagnostics(
+        Box::new(presenter),
+        Box::new(Rc::new(RefCell::new(Runtime::default()))),
+        Box::new(RecordingWriter::default()),
+        Box::new(RecordingDiagnostics(diagnostics.clone())),
+    );
+    let window_id = WindowId(75);
+    let logical = legacy_surface_to_logical(window_id);
+    managed.present(
+        logical,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(None),
+    );
+
+    managed.retain_presented(&std::collections::BTreeSet::new());
+
+    assert_eq!(retired.borrow().as_slice(), &[window_id]);
+    let diagnostics = diagnostics.borrow();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].level, spool_domain::DiagnosticLevel::Notice);
+    assert_eq!(
+        diagnostics[0].message,
+        "stand-in retired; window left management"
+    );
+    assert_eq!(
+        diagnostics[0].fields.get("reason").map(String::as_str),
+        Some("window left management")
+    );
+    assert!(
+        diagnostics[0]
+            .fields
+            .get("window")
+            .is_some_and(|window| !window.is_empty()),
+        "the diagnostic names the retired window: {:?}",
+        diagnostics[0].fields
+    );
+}
+
+/// A retained window is not retired and produces no diagnostic noise.
+#[test]
+fn retaining_presented_keeps_still_managed_windows_silent() {
+    let retired = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        retired: retired.clone(),
+        ..Presenter::default()
+    };
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let mut managed = managed_with_diagnostics(
+        Box::new(presenter),
+        Box::new(Rc::new(RefCell::new(Runtime::default()))),
+        Box::new(RecordingWriter::default()),
+        Box::new(RecordingDiagnostics(diagnostics.clone())),
+    );
+    let window_id = WindowId(76);
+    let logical = legacy_surface_to_logical(window_id);
+    managed.present(
+        logical,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(None),
+    );
+    let mut keep = std::collections::BTreeSet::new();
+    keep.insert(logical);
+
+    managed.retain_presented(&keep);
+
+    assert!(retired.borrow().is_empty());
+    assert!(diagnostics.borrow().is_empty());
+    assert!(managed.presented_windows().contains(&logical));
+}

@@ -28,6 +28,10 @@ pub(crate) struct ManagedStandIns {
     pub(super) active_worker_targets: BTreeSet<LogicalWindowId>,
     pub(super) visible_windows: BTreeSet<LogicalWindowId>,
     pub(super) last_screenshots: BTreeMap<LogicalWindowId, spool_domain::WindowScreenshot>,
+    /// One bounded capture-failure Notice per window and failure episode: the
+    /// worker re-sends `Unavailable` every refresh, so only the first one of a
+    /// keep-last-snapshot episode is reported. Cleared by a fresh `Ready`.
+    pub(super) capture_failure_reported: BTreeSet<LogicalWindowId>,
     /// Per-stand-in visual mode; absent means `Resident`. Ticket 03 reads this
     /// owner to route discrete animations; Ticket 02 keeps it cleared on
     /// `retire` so a rebound stand-in starts Resident.
@@ -85,6 +89,7 @@ impl ManagedStandIns {
             active_worker_targets: BTreeSet::new(),
             visible_windows: BTreeSet::new(),
             last_screenshots: BTreeMap::new(),
+            capture_failure_reported: BTreeSet::new(),
             modes: BTreeMap::new(),
             surface_by_logical: BTreeMap::new(),
             logical_by_surface: BTreeMap::new(),
@@ -145,6 +150,7 @@ impl ManagedStandIns {
     pub(super) fn forget_presentation(&mut self, stand_in: StandIn) -> bool {
         self.unregister_snapshot(stand_in);
         self.visible_windows.remove(&stand_in);
+        self.capture_failure_reported.remove(&stand_in);
         self.presented_rects.remove(&stand_in).is_some()
     }
 
