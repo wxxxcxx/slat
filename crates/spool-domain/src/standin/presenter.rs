@@ -1,5 +1,5 @@
 use super::{ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding, StandInMode};
-use crate::{LogicalWindowId, Rect};
+use crate::{LogicalWindowId, Rect, SpaceId};
 
 /// Engine-facing side effects for the snapshot proxy state.
 ///
@@ -8,6 +8,26 @@ use crate::{LogicalWindowId, Rect};
 /// worker results without moving that policy into the platform adapter.
 pub trait StandInPresenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent);
+    /// Move an already-shown Spool-owned stand-in window to `target_space`
+    /// directly (ADR-0024 amendment). Returns `true` only when the platform
+    /// readback confirms the window now belongs to `target_space` alone.
+    fn move_to_space(&mut self, _stand_in: StandIn, _target_space: SpaceId) -> bool {
+        false
+    }
+    /// Present a stand-in directly on a non-active `target_space` without
+    /// flashing the active Space (ADR-0024 zero-flash sequence). Returns
+    /// `false` when the platform cannot verify the move; the presenter then
+    /// retires any window it created.
+    fn present_on_space(
+        &mut self,
+        _stand_in: StandIn,
+        _target_space: SpaceId,
+        _rect: Rect,
+        _mode: StandInMode,
+        _content: StandInContent,
+    ) -> bool {
+        false
+    }
     /// Change a stand-in's visual mode in place without retiring or rebuilding
     /// its proxy window.
     fn set_mode(&mut self, _stand_in: StandIn, _mode: StandInMode) {}

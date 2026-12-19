@@ -196,8 +196,8 @@ _避免_：占位图标、降级图标（两者会把徽标误读成「无截图
 _避免_：窗口替换、proxy swap（两者没有表达覆盖与撤离的次序）
 
 **Stand-In Space Reconcile（替身 Space 对账）**：
-在每趟消费 Dirty Mark 的 reconcile 末尾，把已呈现替身的实际 Space 与 engine 的 `window_space` 真值比较；不一致就销毁该替身并标记待重建，等目标 Space 成为 Visible Space 时重新呈现。它只查 Spool 自有替身窗口的事实，不写焦点，也不回读真实窗口几何。
-_避免_：替身迁移、Space 重绑（平台没有绑定接口，这条路径只销毁后重建）
+在每趟消费 Dirty Mark 的 reconcile 末尾，把已呈现替身的实际 Space 与 engine 的 `window_space` 真值比较；不一致时优先用 `SLSMoveWindowsToManagedSpace` + 读回直接搬移复用，失败才销毁该替身并标记待重建，等目标 Space 成为 Visible Space 时重新呈现。它只查 Spool 自有替身窗口的事实，不写焦点，也不回读真实窗口几何。
+_避免_：把错位替身留在错误 Space；把直接搬移等同于 `CanJoinAllSpaces` 或 `Managed`（单 Space 绑定不变）
 
 **Stand-In Controls（替身控件）**：
 画在替身窗口内、映射到真实窗口关闭 / 最小化 / 原生全屏的红黄绿控件。它们默认隐藏，指针进入替身时才淡入；只在显示时占用命中，隐藏时点击回到替身原有的聚焦行为。控件只表达会改变布局资格的动作；zoom 与半屏不提供，因为可写窗口的新 frame 会被下一趟布局覆盖。

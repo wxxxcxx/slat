@@ -93,6 +93,10 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) rebinds: Rc<RefCell<Vec<(LogicalWindowId, WindowId)>>>,
     /// Every `order_in_standin` call, in order.
     pub(crate) order_ins: Rc<RefCell<Vec<LogicalWindowId>>>,
+    /// Every direct Space move call: `(logical, target_space)`.
+    pub(crate) space_move_calls: Rc<RefCell<Vec<(LogicalWindowId, spool_domain::SpaceId)>>>,
+    /// Whether the fake platform move/readback succeeds (default false).
+    pub(crate) space_move_succeeds: Rc<RefCell<bool>>,
 }
 
 /// Stand-in platform window numbers are derived from the engine window so a
@@ -132,6 +136,13 @@ impl StandInPresenter for RecordingEngineStandIns {
         if self.presented.borrow().contains_key(&stand_in) {
             self.order_ins.borrow_mut().push(stand_in);
         }
+    }
+
+    fn move_to_space(&mut self, stand_in: StandIn, target_space: spool_domain::SpaceId) -> bool {
+        self.space_move_calls
+            .borrow_mut()
+            .push((stand_in, target_space));
+        self.presented.borrow().contains_key(&stand_in) && *self.space_move_succeeds.borrow()
     }
 
     /// Hides: the resident proxy (and its window number) is kept, exactly like

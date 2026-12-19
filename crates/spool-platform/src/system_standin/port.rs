@@ -1,5 +1,6 @@
 use super::helpers::{configure_effect_layer, resized_child_frames};
 use super::presenter::SystemStandInPresenter;
+use super::space_move::{ZeroFlashOps, present_zero_flash};
 use super::types::StandInWindow;
 use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 use block2::RcBlock;
@@ -11,8 +12,8 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CAMediaTimingFunction;
 use spool_domain::{
     LogicalWindowId, PresentationState, ProxyInventory, Rect, STANDIN_FLIGHT_EASING_CONTROL_POINTS,
-    Size, SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation, StandInLanding,
-    StandInMode, StandInPresenter,
+    Size, SnapshotTarget, SpaceId, StandIn, StandInContent, StandInControlsPresentation,
+    StandInLanding, StandInMode, StandInPresenter, WindowId,
 };
 use std::ptr::NonNull;
 
@@ -25,22 +26,9 @@ impl StandInPresenter for SystemStandInPresenter {
             Ok(rect) => rect,
             Err(_) => return,
         };
-        // Timeline-aware present (ADR-0044 §2, 2026-12-04 Amendment
-        // adjudication 4, Item #155): a present whose rect is an active
-        // frame timeline's target is that episode's own endpoint
-        // bookkeeping — the same layout episode decided the flight and
-        // re-presented the cover. Re-framing here would teleport the stand-in
-        // away from the frame the engine's next tick writes; content updates
-        // alone must not touch the frame either way. Anything else (a rect no
-        // timeline wants, a dismiss-side settle) is a genuine frame command
-        // and ends the timeline's bookkeeping, the iron rule below.
+        // Timeline-aware present (ADR-0044 §2, Item #155): an active target is
+        // the timeline's own endpoint bookkeeping; apply content, never frame.
         if self.frame_timeline_targets.targets(stand_in, rect) {
-            // Endpoint bookkeeping or a content refresh arriving while the
-            // timeline runs (for example a snapshot worker `Ready`): apply
-            // the content, never the frame. The engine owns geometry for the
-            // length of the timeline, and dropping the content would lose the
-            // fresh capture (2026-12-04 Amendment adjudication 4; review
-            // finding 1).
             self.ensure_standin(stand_in);
             if let Some(window) = self.windows.get_mut(&stand_in) {
                 apply_content(window, content);
@@ -78,14 +66,49 @@ impl StandInPresenter for SystemStandInPresenter {
         window.resident_chrome_view.setFrame(bounds);
         sync_overlay_size(window, Size::new(bounds.size.width, bounds.size.height));
         apply_content(window, content);
-        // Showing a resident proxy: same order call as the old create-and-show
-        // path, but the instance survives a later dismiss.
+        // Showing a resident proxy; the instance survives a later dismiss.
         self.proxies.show(stand_in);
     }
 
-    /// Change a stand-in's visual mode in place. The proxy window, its number
-    /// and its retained capture stay untouched; only the visibility of the
-    /// traffic lights / title band / resident chrome is updated.
+    fn move_to_space(&mut self, stand_in: StandIn, target_space: SpaceId) -> bool {
+        let stand_in = legacy_logical_to_surface(stand_in);
+        if !self.proxies.is_shown(stand_in) {
+            return false;
+        }
+        self.proxies.move_to_space(stand_in, target_space)
+    }
+
+    fn present_on_space(
+        &mut self,
+        stand_in: StandIn,
+        target_space: SpaceId,
+        rect: Rect,
+        mode: StandInMode,
+        content: StandInContent,
+    ) -> bool {
+        let surface = legacy_logical_to_surface(stand_in);
+        if self.proxies.is_shown(surface) {
+            if !self.move_to_space(stand_in, target_space) {
+                return false;
+            }
+            self.set_mode(stand_in, mode);
+            self.present(stand_in, rect, content);
+            return true;
+        }
+        self.cancel_fade(surface);
+        self.frame_timeline_targets.end(surface);
+        let mut ops = ZeroFlash {
+            presenter: self,
+            logical: stand_in,
+            surface,
+            rect,
+            mode,
+            content,
+        };
+        present_zero_flash(&mut ops, target_space)
+    }
+
+    /// Change a stand-in's visual mode in place; proxy and capture untouched.
     fn set_mode(&mut self, stand_in: StandIn, mode: StandInMode) {
         let stand_in = legacy_logical_to_surface(stand_in);
         self.cancel_fade(stand_in);
@@ -116,11 +139,7 @@ impl StandInPresenter for SystemStandInPresenter {
     fn dismiss_with_fade(&mut self, stand_in: StandIn, duration_ms: u64) {
         super::fade::dismiss_with_fade(self, stand_in, duration_ms);
     }
-    /// Destroy one proxy and its stand-in content. The daemon's wrong-Space
-    /// rebuild re-presents afterwards so the new window binds to the target
-    /// Space: a resident proxy keeps the Space it was first ordered in on,
-    /// and ordering it in again does not rebind it (ADR-0024, which ADR-0038
-    /// §5 keeps as the resident-proxy rule's only exception).
+    /// Destroy one proxy and its stand-in content (wrong-Space fallback).
     fn retire(&mut self, stand_in: StandIn) {
         let stand_in = legacy_logical_to_surface(stand_in);
         self.frame_timeline_targets.end(stand_in);
@@ -320,14 +339,77 @@ impl StandInPresenter for SystemStandInPresenter {
         self.window_frame(stand_in)
     }
 
-    /// Order every proxy out and drop it. Daemon shutdown retires windows;
-    /// pause and Stage Manager only dismiss (hide) them.
+    /// Order every proxy out and drop it (daemon shutdown).
     fn retire_all(&mut self) {
         SystemStandInPresenter::retire_all(self);
     }
 
     fn proxy_inventory(&self) -> ProxyInventory {
         SystemStandInPresenter::proxy_inventory(self)
+    }
+}
+
+struct ZeroFlash<'a> {
+    presenter: &'a mut SystemStandInPresenter,
+    logical: StandIn,
+    surface: WindowId,
+    rect: Rect,
+    mode: StandInMode,
+    content: StandInContent,
+}
+
+impl ZeroFlashOps for ZeroFlash<'_> {
+    fn create_at_offscreen(&mut self) {
+        self.presenter.modes.insert(self.surface, self.mode);
+        self.presenter.ensure_standin(self.surface);
+        if let Some(proxy) = self.presenter.proxies.get(self.surface) {
+            let frame = NSRect::new(
+                NSPoint::new(-10000.0, -10000.0),
+                NSSize::new(self.rect.size.width, self.rect.size.height),
+            );
+            proxy.window().setFrame_display(frame, false);
+        }
+    }
+
+    fn set_alpha(&mut self, alpha: f64) {
+        if let Some(proxy) = self.presenter.proxies.get(self.surface) {
+            proxy.window().setAlphaValue(alpha);
+        }
+    }
+
+    fn apply_content_and_chrome(&mut self) {
+        let state = self.presenter.presentation.state;
+        let mode = self.mode;
+        if let Some(window) = self.presenter.windows.get_mut(&self.surface) {
+            apply_content(window, self.content.clone());
+            apply_standin_mode(window, mode, state);
+        }
+    }
+
+    fn order_front(&mut self) {
+        self.presenter.proxies.show(self.surface);
+    }
+
+    fn move_to_space(&mut self, target_space: SpaceId) -> bool {
+        let Some(number) = self
+            .presenter
+            .proxies
+            .get(self.surface)
+            .map(|proxy| proxy.window().windowNumber())
+            .filter(|number| *number > 0)
+        else {
+            return false;
+        };
+        crate::skylight::move_window_to_space(WindowId(number as u32), target_space).is_ok()
+    }
+
+    fn set_frame(&mut self) {
+        self.presenter
+            .present(self.logical, self.rect, self.content.clone());
+    }
+
+    fn retire_created(&mut self) {
+        StandInPresenter::retire(self.presenter, self.logical);
     }
 }
 

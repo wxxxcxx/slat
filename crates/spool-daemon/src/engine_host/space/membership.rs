@@ -292,11 +292,16 @@ where
                 .mark_dirty(spool_domain::DirtyReason::WindowVanished);
         }
         for (window_id, target_space, was_floating) in moves {
-            // The window changed Space (ADR-0024). Only a move to a
-            // different Space retires the stand-in: retiring the previous
-            // Owned Space's cover from a fullscreen Space was the silent
-            // disappearance Item 211 diagnosed.
-            if target_space != current_space {
+            // The window changed Space (ADR-0024): move the stand-in directly
+            // first; fallback retires it (Item 211 silent disappearance).
+            if target_space != current_space
+                && !self.move_standin_for_space_change(
+                    window_id,
+                    Some(current_space),
+                    target_space,
+                    "window changed Space",
+                )
+            {
                 self.retire_standin_for_space_move(window_id, current_space, target_space);
             }
             if was_floating {

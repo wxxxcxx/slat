@@ -942,6 +942,32 @@ CASES: Tuple[RegressionCase, ...] = (
         areas=("presentation", "capture", "engine"),
     ),
     RegressionCase(
+        "RM-STANDIN-SPACE-MOVE-001",
+        "Stand-in direct Space move and zero-flash background creation",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "accessibility", "multi-space", "visual-observation"),
+        "Verify on a real desktop that a presented resident stand-in is moved directly to the target Space without retire or rebuild, and that a freshly created stand-in on a background Space uses the zero-flash sequence without appearing on the active Space.",
+        (
+            "Run prepare and let the Agent start a temporary daemon on Space 1 with a resident SnapshotProxy stand-in and trigger a cross-Space window move while also creating a stand-in for a background Space 2.",
+            "A human watches the active Space for any stand-in flash, then switches to the target Space and confirms the moved stand-in keeps its screenshot/chrome in the target slot and bounded Notice diagnostics are present.",
+            "A human captures screenshots or a short recording and runs verify.",
+        ),
+        (
+            "A cross-Space window move directly reuses the presented stand-in with no retire or empty-slot rebuild.",
+            "A background-Space stand-in is created off-screen at alpha 0, ordered front, moved with readback, framed, then shown without flashing the active Space.",
+            "A failed move visibly falls back to retire plus PendingRebuild while managed=false and can_join_all_spaces=false stay unchanged.",
+            "Missing accessibility, multi-space, or visual-observation records BLOCKED rather than PASS; the item remains pending human acceptance and is not checked off.",
+        ),
+        (
+            "Quit the temporary daemon through Local IPC, restore any moved windows and Spaces, and run cleanup check.",
+        ),
+        300,
+        granularity_rationale="Direct Space move and zero-flash background creation share one temporary daemon with two Spaces because both are the same ADR-0024 Space-binding capability observed from one Space transition: the moved stand-in must appear on the target Space while the background creation must never flash the active Space; splitting them would duplicate the two-Space fixture without isolating an independent setup.",
+        areas=("space", "capture", "presentation", "engine"),
+    ),
+    RegressionCase(
         "RM-WINDOW-MAXIMIZE-001",
         "Per-window maximize Underlay border and lifecycle",
         "human",

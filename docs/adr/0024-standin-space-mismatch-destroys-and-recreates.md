@@ -20,3 +20,18 @@
 - `EngineStandIns` 需要暴露「已呈现替身的 NSWindow number 与自有 frame」两项只读事实；Space 归属仍经既有 `spaces_of_window` 读取，不新增 SkyLight 直调。
 - ADR-0011 的 category 表增加 `standin-space`；诊断级别保持五档不变，用户口中的 `warn` 落为 `Notice`。
 - 本决策不改变 Window Chain、Slot Profile、Focus Owner、Layout Memory 或真实窗口的写入路径。
+
+## Amendment（2026-12-10：替身直接跨 Space 搬移与后台零闪现创建，Item 213 Ticket 01）
+
+macOS 27.0.1 (26A434) 实测修订：Spool 本进程自有的已上屏 `NSWindow`（`Borderless`、`hasShadow = true`、`level = normal`、`collectionBehavior = [.transient, .ignoresCycle]`，raw = 72）支持 `SLSMoveWindowsToManagedSpace(SLSMainConnectionID(), [wid], targetSpace)`，并可通过 `SLSCopySpacesForWindows(cid, 0x7, [wid])` 读回校验归属等于 `[targetSpace]`。仍然保持 `can_join_all_spaces = false`、`managed = false` 的单 Space 绑定不变量不变。
+
+- 已上屏（`is_shown`）的替身窗口：`move_to_space` 直接调用 `SLSMoveWindowsToManagedSpace`（按 void 调用），并用 `SLSCopySpacesForWindows` 读回；读回精确等于 `[targetSpace]` 才返回 `true`，否则记录可见错误并返回 `false`。
+- 后台 Space 零闪现新建序列（目标 Space 非当前活动 Space）：在屏外 `(-10000, -10000)` 创建替身并设 `alphaValue = 0.0` → 应用内容/chrome → `orderFrontRegardless()` → `SLSMoveWindowsToManagedSpace` + 读回校验 → `setFrame(targetRect)` → `alphaValue = 1.0`。禁止对未 `orderFront` 的隐藏窗口先搬后显：AppKit 在该窗口首次上屏时会把它拉回当前活动 Space。
+- 搬移失败（SPI 失败或读回不等于 `[targetSpace]`）时，新创建的窗口立即 `retire`；daemon 侧自动回退到 `retire` + `PendingRebuild` 路径，不静默跳过也不把失败报成成功。
+- 跨 Space 移窗与错位 Space 对账优先直接复用替身：保留截图与 chrome，不 `retire`，并发一条有界 `Notice`（`stand-in moved to target Space`）；失败再回退原有销毁重建。矩形不一致的两级收敛（先重写 frame，仍不一致才销毁重建）不变。
+
+### 修订原因
+
+早期结论「平台层没有可用的绑定点」已被 macOS 27.0.1 实测推翻；`Transient | IgnoresCycle` 单 Space 绑定与 `managed = false` 契约不变，直接搬移替换原「唯一可靠方式是销毁重建」的首选路径，`retire` + `PendingRebuild` 保留为失败兜底。
+
+一致性：GLOSSARY 的 `Stand-In Space Reconcile` 已同步；ADR-0038 §5 的交叉限制已追加 Amendment。

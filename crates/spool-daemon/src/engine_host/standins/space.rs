@@ -1,9 +1,7 @@
 //! Space reconciliation for Spool-owned stand-in windows.
 //!
-//! A stand-in's Space is decided by the Space frontmost when its platform
-//! window first orders on screen. The platform has no Space-binding interface,
-//! so the only convergence path is to dismiss and re-present once the target
-//! Space is visible (ADR-0024).
+//! Stand-ins try a direct Space move first and fall back to dismiss/rebuild
+//! once the target Space is visible (ADR-0024 amendment).
 
 use super::EngineHost;
 use spool_domain::{
@@ -17,10 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const MAX_REBUILDS_PER_RECONCILE: usize = 2;
 /// Consecutive failed rebuilds before this window is abandoned for the round.
 pub(super) const MAX_REBUILD_FAILURES: u32 = 3;
-/// Reconciles a presented stand-in's Space membership may stay unreadable
-/// before the state stops being the expected post-present transient. A newly
-/// presented Spool-owned window may not be listed on the first read; past this
-/// bound the read is failing for a real reason and is reported as an `Error`.
+/// Unreadable Space reads allowed as post-present transient before `Error`.
 pub(super) const MAX_TRANSIENT_SPACE_READ_FAILURES: u32 = 3;
 
 #[derive(Debug, Clone)]
@@ -308,10 +303,7 @@ where
         );
     }
 
-    /// Two-tier rect convergence: the first mismatch rewrites the Spool-owned
-    /// window's frame in place; a second consecutive mismatch on the same
-    /// presented stand-in takes the destroy-and-rebuild path. Both values are
-    /// Spool's own facts, so the real application window is never read.
+    /// Two-tier rect convergence: rewrite once, then retire and rebuild.
     fn check_standin_rect(
         &mut self,
         window_id: LogicalWindowId,
@@ -416,6 +408,19 @@ where
         target_visible: bool,
         mismatch: StandInMismatch,
     ) {
+        if mismatch == StandInMismatch::Space
+            && self.move_standin_for_space_change(
+                window_id,
+                None,
+                expected_space,
+                "misplaced stand-in moved",
+            )
+        {
+            self.standin_space.pending.remove(&window_id);
+            self.standin_space.rect_deviations.remove(&window_id);
+            self.standin_space.space_read_failures.remove(&window_id);
+            return;
+        }
         let (failures, rebuilds) =
             self.standin_space
                 .pending
@@ -430,9 +435,8 @@ where
                         entry.rebuilds,
                     )
                 });
-        // Capture the screenshot before the proxy goes away. The snapshot
-        // registration is not kept: the rebuild recomputes it from Layout
-        // Memory, so a target captured here could only go stale.
+        // Capture the screenshot before the proxy goes away; the rebuild
+        // recomputes its snapshot target from Layout Memory.
         let content = self.standin_content_to_keep(window_id);
         self.dismiss_misplaced_proxy(window_id, mismatch);
         // The rebuild ended this rect observation round.

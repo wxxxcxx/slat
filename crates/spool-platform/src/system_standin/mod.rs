@@ -6,6 +6,7 @@ mod helpers;
 mod picture;
 mod port;
 mod presenter;
+mod space_move;
 #[cfg(test)]
 mod tests;
 mod types;

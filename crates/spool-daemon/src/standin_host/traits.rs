@@ -1,7 +1,7 @@
 use crate::engine_host::ControlGrace;
 use spool_domain::{
-    LogicalWindowId, ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent, StandInLanding,
-    StandInPresenter, StandInWrite, WindowId,
+    LogicalWindowId, ProxyInventory, Rect, SnapshotTarget, SpaceId, StandIn, StandInContent,
+    StandInLanding, StandInMode, StandInPresenter, StandInWrite, WindowId,
 };
 use std::collections::BTreeSet;
 
@@ -33,6 +33,26 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     /// them. Pause/Stage Manager paths keep using `dismiss_all` (hide only).
     fn retire_all(&mut self) {}
     fn retain_presented(&mut self, keep: &BTreeSet<LogicalWindowId>);
+    /// Move an already-shown stand-in window to `target_space` directly
+    /// (ADR-0024 amendment). False when absent or when the platform move
+    /// readback fails, so the caller falls back to retire + PendingRebuild.
+    fn move_standin_to_space(&mut self, window_id: LogicalWindowId, target_space: SpaceId) -> bool {
+        StandInPresenter::move_to_space(self, window_id, target_space)
+    }
+    /// Present a stand-in directly on `target_space` without flashing the
+    /// active Space (ADR-0024 zero-flash sequence).
+    // Exposed for the background-Space presentation path (ticket 03 wires it).
+    #[allow(dead_code)]
+    fn present_on_space(
+        &mut self,
+        stand_in: StandIn,
+        target_space: SpaceId,
+        rect: Rect,
+        mode: StandInMode,
+        content: StandInContent,
+    ) -> bool {
+        StandInPresenter::present_on_space(self, stand_in, target_space, rect, mode, content)
+    }
     /// Re-order the presented proxies whose windows belong to a currently
     /// visible Space. Only already-shown proxies are touched.
     fn order_in_visible_standins(&mut self, visible: &BTreeSet<LogicalWindowId>) {

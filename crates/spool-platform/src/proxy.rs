@@ -1,18 +1,15 @@
 //! Generic Spool-owned proxy window shell.
 //!
-//! A proxy is the borderless `NSWindow` Spool owns on behalf of one managed
-//! application window. It is lazily created and then *resident*: hiding it
-//! keeps the instance (and its window number) alive, so showing the same id
-//! again reuses the same window. Only `retire` removes it.
+//! A borderless `NSWindow` Spool owns for one managed window. It is lazily
+//! created and *resident*: hiding keeps the instance; only `retire` removes it.
 //!
 //! The stand-in is the first caller of this shell; it adds the snapshot,
 //! badge, band and control layers on top. The shell itself knows only presence
 //! — `Hidden` / `Shown` — and the AppKit window configuration every Spool proxy
 //! shares (ADR-0038 §5).
 //!
-//! The stand-in presenter hides on dismissal: a resident proxy keeps its Space
-//! on dismissal, and the daemon's wrong-Space rebuild `retire`s it explicitly
-//! before presenting in the target Space (ADR-0024, ADR-0038 §5).
+//! Dismissal hides; the daemon moves a shown proxy directly or retires it on
+//! failure (ADR-0024 amendment, ADR-0038 §5).
 
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
@@ -20,12 +17,11 @@ use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSWindow, NSWindowAnimationBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use spool_domain::{PresentationCollectionBehavior, PresentationWindowLevel, WindowId};
+use spool_domain::{PresentationCollectionBehavior, PresentationWindowLevel, SpaceId, WindowId};
 use std::collections::BTreeMap;
 
-/// Spool-owned proxy windows must never inherit AppKit's automatic orderFront
-/// or orderOut animation. External application windows are handled by the AX
-/// enhanced-UI write scope instead (ADR-0021).
+/// Spool-owned proxy windows never inherit AppKit's orderFront/orderOut
+/// animation (ADR-0021).
 pub(crate) const PROXY_ANIMATION_BEHAVIOR: NSWindowAnimationBehavior =
     NSWindowAnimationBehavior::None;
 
@@ -94,20 +90,17 @@ impl ProxyWindow {
         &self.window
     }
 
-    /// A retained handle for callers that must own the window (child panels).
+    /// A retained handle for callers that must own the window.
     pub(crate) fn retained_window(&self) -> Retained<NSWindow> {
         self.window.clone()
     }
 }
 
-/// The presence operations a proxy registry needs. Kept separate from
-/// `ProxyWindow` so the registry's identity and state machine are testable
-/// without an AppKit main thread.
+/// Presence operations a proxy registry needs (testable without a main thread).
 pub(crate) trait Proxy {
     fn state(&self) -> ProxyState;
     fn show(&mut self);
-    /// Re-order an already-shown window on its current Space without changing
-    /// its rect or content. Keeps the state `Shown`.
+    /// Re-order an already-shown window on its current Space.
     fn order_in(&mut self) {
         self.show();
     }
@@ -119,6 +112,10 @@ pub(crate) trait Proxy {
     fn mark_hidden(&mut self);
     /// Order the window out and drop the instance.
     fn retire(self);
+    /// Move an already-shown window to `target_space`; false unless verified.
+    fn move_to_space(&mut self, _target_space: SpaceId) -> bool {
+        false
+    }
 }
 
 impl Proxy for ProxyWindow {
@@ -148,13 +145,20 @@ impl Proxy for ProxyWindow {
     fn retire(self) {
         self.window.orderOut(None);
     }
+
+    fn move_to_space(&mut self, target_space: SpaceId) -> bool {
+        if self.state != ProxyState::Shown {
+            return false;
+        }
+        let number = self.window.windowNumber();
+        if number <= 0 {
+            return false;
+        }
+        crate::skylight::move_window_to_space(WindowId(number as u32), target_space).is_ok()
+    }
 }
 
-/// Resident proxies keyed by the managed window id.
-///
-/// The registry is the single source of truth for proxy existence and
-/// presence. A `Hidden` proxy stays resident; `retire` is the only operation
-/// that drops an instance.
+/// Resident proxies keyed by managed window id. `retire` drops instances.
 pub(crate) struct ProxyRegistry<P: Proxy> {
     entries: BTreeMap<WindowId, P>,
 }
@@ -166,7 +170,7 @@ impl<P: Proxy> ProxyRegistry<P> {
         }
     }
 
-    /// Returns the resident proxy for `id`, creating it only when absent.
+    /// Returns the resident proxy, creating it only when absent.
     pub(crate) fn ensure(&mut self, id: WindowId, create: impl FnOnce() -> P) -> &mut P {
         self.entries.entry(id).or_insert_with(create)
     }
@@ -187,7 +191,7 @@ impl<P: Proxy> ProxyRegistry<P> {
         self.state(id) == Some(ProxyState::Shown)
     }
 
-    /// Shows a resident proxy. Returns false when no proxy exists for `id`.
+    /// Shows a resident proxy; false when absent.
     pub(crate) fn show(&mut self, id: WindowId) -> bool {
         let Some(proxy) = self.entries.get_mut(&id) else {
             return false;
@@ -215,7 +219,7 @@ impl<P: Proxy> ProxyRegistry<P> {
         true
     }
 
-    /// Marks one proxy logically hidden without ordering its window out.
+    /// Marks one proxy hidden without ordering out.
     pub(crate) fn mark_hidden(&mut self, id: WindowId) -> bool {
         let Some(proxy) = self.entries.get_mut(&id) else {
             return false;
@@ -224,9 +228,16 @@ impl<P: Proxy> ProxyRegistry<P> {
         true
     }
 
-    /// Orders one proxy out and drops its instance. Only an explicit retire
-    /// does this: the wrong-Space rebuild ADR-0038 §5 allows, and a window that
-    /// left management. Dismissal hides the instance instead.
+    /// Moves an already-shown proxy to another Space. False when absent or
+    /// when the platform move/readback fails.
+    pub(crate) fn move_to_space(&mut self, id: WindowId, target_space: SpaceId) -> bool {
+        let Some(proxy) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        proxy.move_to_space(target_space)
+    }
+
+    /// Orders one proxy out and drops its instance (retire only).
     pub(crate) fn retire(&mut self, id: WindowId) -> bool {
         let Some(proxy) = self.entries.remove(&id) else {
             return false;
@@ -235,14 +246,14 @@ impl<P: Proxy> ProxyRegistry<P> {
         true
     }
 
-    /// Orders every proxy out and drops all instances.
+    /// Orders every proxy out and drops it.
     pub(crate) fn retire_all(&mut self) {
         for (_, proxy) in std::mem::take(&mut self.entries) {
             proxy.retire();
         }
     }
 
-    /// Every existing proxy, shown or hidden.
+    /// Every existing proxy.
     pub(crate) fn resident_count(&self) -> usize {
         self.entries.len()
     }

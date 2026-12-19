@@ -11,7 +11,8 @@ mod tests;
 
 #[allow(unused_imports)]
 pub(crate) use api::{
-    ManagedDisplaySpaces, active_space, constraints, managed_display_spaces, spaces_for_window,
+    ManagedDisplaySpaces, active_space, constraints, managed_display_spaces, move_window_to_space,
+    spaces_for_window,
 };
 pub(crate) use handover_notify::{HandoverNotify, subscribe as subscribe_handover_notifications};
 pub(crate) use switch::switch_space;

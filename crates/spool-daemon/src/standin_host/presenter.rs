@@ -1,7 +1,7 @@
 use super::managed::ManagedStandIns;
 use spool_domain::{
-    LogicalWindowId, Rect, SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation,
-    StandInMode, StandInPresenter,
+    LogicalWindowId, Rect, SnapshotTarget, SpaceId, StandIn, StandInContent,
+    StandInControlsPresentation, StandInMode, StandInPresenter,
 };
 
 impl StandInPresenter for ManagedStandIns {
@@ -21,6 +21,36 @@ impl StandInPresenter for ManagedStandIns {
         if !self.control_grace.contains(stand_in) {
             self.presenter.present(stand_in, rect, effective_content);
         }
+    }
+
+    fn move_to_space(&mut self, stand_in: StandIn, target_space: SpaceId) -> bool {
+        if !self.presented_rects.contains_key(&stand_in) {
+            return false;
+        }
+        self.presenter.move_to_space(stand_in, target_space)
+    }
+
+    fn present_on_space(
+        &mut self,
+        stand_in: StandIn,
+        target_space: SpaceId,
+        rect: Rect,
+        mode: StandInMode,
+        content: StandInContent,
+    ) -> bool {
+        if !self
+            .presenter
+            .present_on_space(stand_in, target_space, rect, mode, content.clone())
+        {
+            return false;
+        }
+        self.visible_windows.insert(stand_in);
+        self.modes.insert(stand_in, mode);
+        self.presented_rects.insert(stand_in, rect);
+        if let StandInContent::Snapshot(Some(screenshot)) = content {
+            self.last_screenshots.insert(stand_in, screenshot);
+        }
+        true
     }
 
     fn set_mode(&mut self, stand_in: StandIn, mode: StandInMode) {

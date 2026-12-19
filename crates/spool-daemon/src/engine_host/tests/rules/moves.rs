@@ -473,3 +473,107 @@ fn a_deferred_window_that_becomes_writable_in_the_rule_target_space_is_applied()
         Some(RuleApplication::Applied)
     );
 }
+
+fn rule_move_two_space_world(
+    standins: &RecordingEngineStandIns,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    let (host, world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    world.borrow_mut().displays = vec![DisplayInfo {
+        id: DisplayId("test".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![
+            SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            },
+            SpaceInfo {
+                id: SpaceId(8),
+                kind: SpaceType::UserDesktop,
+            },
+        ]),
+        current_space: Some(SpaceId(7)),
+        name: "Test".into(),
+        is_active: true,
+    }];
+    (host, world, diagnostics)
+}
+
+#[test]
+fn a_cross_space_move_reuses_the_presented_standin_when_direct_move_succeeds() {
+    let standins = RecordingEngineStandIns::default();
+    *standins.space_move_succeeds.borrow_mut() = true;
+    let (mut host, world, diagnostics) = rule_move_two_space_world(&standins);
+    host.start();
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    assert_eq!(
+        standins.space_move_calls.borrow().as_slice(),
+        &[(LogicalWindowId(1), SpaceId(8))],
+        "the daemon tries the direct Space move first"
+    );
+    assert!(
+        standins
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !event.starts_with("retire:")),
+        "a successful direct move never retires or rebuilds the stand-in"
+    );
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        1,
+        "the stand-in keeps its original presentation instead of rebuilding"
+    );
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "stand-in moved to target Space"),
+        "a direct move emits a bounded Notice"
+    );
+}
+
+#[test]
+fn a_cross_space_move_falls_back_to_retire_and_pending_rebuild_when_move_fails() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, _diagnostics) = rule_move_two_space_world(&standins);
+    host.start();
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    assert_eq!(
+        standins.space_move_calls.borrow().as_slice(),
+        &[(LogicalWindowId(1), SpaceId(8))],
+        "the failed direct move was attempted before falling back"
+    );
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "retire:1"],
+        "a failed move falls back to the retire path"
+    );
+    assert!(
+        !host
+            .standins
+            .presented_standins()
+            .iter()
+            .any(|(window, _)| *window == LogicalWindowId(1)),
+        "the fallback leaves the stand-in retired for PendingRebuild"
+    );
+}

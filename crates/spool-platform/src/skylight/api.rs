@@ -20,6 +20,7 @@ struct SkyLightApi {
     get_active_space: unsafe extern "C" fn(i32) -> u64,
     copy_managed_display_spaces: unsafe extern "C" fn(i32) -> *mut CFArray,
     copy_spaces_for_windows: unsafe extern "C" fn(i32, i32, *const CFArray) -> *mut CFArray,
+    move_windows_to_managed_space: unsafe extern "C" fn(i32, *const CFArray, u64),
     window_query_windows: unsafe extern "C" fn(i32, *const CFArray, isize) -> *mut CFType,
     window_query_result_copy_windows: unsafe extern "C" fn(*const CFType) -> *mut CFType,
     window_iterator_advance: unsafe extern "C" fn(*const CFType) -> bool,
@@ -116,6 +117,49 @@ pub(crate) fn spaces_for_window(window_id: WindowId) -> Result<Vec<SpaceId>, Rea
     Ok(spaces)
 }
 
+/// Move one Spool-owned window to `target_space` and verify with
+/// `SLSCopySpacesForWindows` that its Space set is exactly `[target_space]`.
+pub(crate) fn move_window_to_space(
+    window_id: WindowId,
+    target_space: SpaceId,
+) -> Result<(), ReadError> {
+    let api = api()?;
+    let connection = unsafe { (api.main_connection_id)() };
+    let window_number = CFNumber::new_i32(window_id.0 as i32);
+    let windows = CFArray::from_retained_objects(&[window_number]);
+    unsafe {
+        (api.move_windows_to_managed_space)(connection, windows.as_opaque(), target_space.0);
+    }
+    if let Err(error) = verify_space_after_move(window_id, target_space) {
+        report_space_move_failure(window_id, target_space, &error);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn verify_space_after_move(window_id: WindowId, target_space: SpaceId) -> Result<(), ReadError> {
+    let spaces = spaces_for_window(window_id)?;
+    if spaces != [target_space] {
+        return Err(ReadError::Platform(format!(
+            "window #{} Space readback mismatch after move: expected [{}], got {spaces:?}",
+            window_id.0, target_space.0
+        )));
+    }
+    Ok(())
+}
+
+/// Failure must be visible, never silently swallowed (AGENTS.md rule 5).
+fn report_space_move_failure(window_id: WindowId, target_space: SpaceId, error: &ReadError) {
+    let message = format!(
+        "spool: move stand-in window #{} to Space {} failed: {error}\n",
+        window_id.0, target_space.0
+    );
+    let bytes = message.as_bytes();
+    unsafe {
+        libc::write(2, bytes.as_ptr().cast(), bytes.len());
+    }
+}
+
 pub(crate) fn constraints(window_id: WindowId) -> Result<WindowLimits, ReadError> {
     let api = api()?;
     let connection = unsafe { (api.main_connection_id)() };
@@ -192,6 +236,10 @@ fn load_api() -> Result<SkyLightApi, String> {
         copy_spaces_for_windows: symbol!(
             "SLSCopySpacesForWindows",
             unsafe extern "C" fn(i32, i32, *const CFArray) -> *mut CFArray
+        ),
+        move_windows_to_managed_space: symbol!(
+            "SLSMoveWindowsToManagedSpace",
+            unsafe extern "C" fn(i32, *const CFArray, u64)
         ),
         window_query_windows: symbol!(
             "SLSWindowQueryWindows",

@@ -468,3 +468,50 @@ fn space_change_never_presents_surfaces_for_a_space_no_display_shows() {
         world.backdrop_spaces
     );
 }
+
+#[test]
+fn a_misplaced_standin_moves_directly_before_retire_when_move_succeeds() {
+    let standins = RecordingEngineStandIns::default();
+    *standins.space_move_succeeds.borrow_mut() = true;
+    let (mut host, _world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(8)), standins.clone());
+
+    host.start();
+    let screenshot = WindowScreenshot {
+        data: vec![7],
+        pixel_width: 10,
+        pixel_height: 5,
+        decoded_rgba: None,
+    };
+    standins.content.borrow_mut().insert(
+        LogicalWindowId(1),
+        StandInContent::Snapshot(Some(screenshot.clone())),
+    );
+
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert_eq!(
+        standins.space_move_calls.borrow().as_slice(),
+        &[(LogicalWindowId(1), SpaceId(7))],
+        "misplaced reconciliation tries the direct move to the expected Space"
+    );
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1"],
+        "the direct move preserves the stand-in without retire or rebuild"
+    );
+    assert_eq!(
+        standins.content.borrow().get(&LogicalWindowId(1)),
+        Some(&StandInContent::Snapshot(Some(screenshot))),
+        "the screenshot survives the misplaced reconciliation move"
+    );
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "stand-in moved to target Space"),
+        "the misplaced move records a bounded Notice"
+    );
+}

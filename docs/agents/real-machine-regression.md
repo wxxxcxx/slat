@@ -779,6 +779,20 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：clamped 保留替身、正常落位淡出替身、`Notice` 诊断与有界重试由确定性测试覆盖；真实应用 clamp 行为与切 Space 时 AppKit 原生隐藏/显现只能由真机确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
 
+### RM-STANDIN-SPACE-MOVE-001 — Stand-in direct Space move and zero-flash background creation
+
+- Class：human-required
+- Profile：macos-27、accessibility、multi-space、visual-observation
+- Capability：Stand-in direct Space move and zero-flash background creation
+- Spec basis：`.scratch/background-space-layout/issues/01-standin-direct-space-move.md`；ADR-0024 修订。
+- Granularity：Direct Space move and zero-flash background creation share one temporary daemon with two Spaces because both are the same ADR-0024 Space-binding capability observed from one Space transition: the moved stand-in must appear on the target Space while the background creation must never flash the active Space; splitting them would duplicate the two-Space fixture without isolating an independent setup.
+- Status：待人工验收（未勾选，未运行）。
+
+- Method：Agent `prepare` 一个临时 daemon，在 Space 1 准备至少一个常驻替身（`SnapshotProxy`）的窗口并触发其跨 Space 移窗（规则或命令均可），同时在 Space 2 触发一个后台 Space 的新建替身；人类观察移窗前后的当前 Space 无该替身在当前 Space 闪现，切到目标 Space 后确认原替身（保留截图/chrome）已直接出现在目标槽位，且 `spool status --windows --json` 与 `standin-space` 诊断可见有界 `Notice`，保存截图或短录像后由 Agent `verify`。
+- Pass：跨 Space 移窗复用已上屏替身，不出现 `retire`/空白重建；后台 Space 零闪现新建序列（屏外 + `alpha=0` → `orderFront` → 搬移读回 → `setFrame` → `alpha=1`）不在当前 Space 闪现；搬移失败时自动回退 `retire` + `PendingRebuild` 并可见报错；`managed=false` 与 `can_join_all_spaces=false` 保持不变；缺少 `accessibility`、`multi-space` 或 `visual-observation` 时记录 `BLOCKED` 而不是 `PASS`；该项登记为 `待人工验收` 且保持未勾选。
+- Evidence boundary：跨 Space 复用与回退、错位对账先搬后回退、零闪现步骤顺序与失败自清理由确定性测试覆盖；真实 macOS Space 切换下的可见性、无闪现观感与 `SLSMoveWindowsToManagedSpace` 跨全屏/Mission Control 行为只能由真机确认。
+- Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
+
 ### RM-WINDOW-MAXIMIZE-001 — Per-window maximize Underlay border and lifecycle
 
 - Class：human-required

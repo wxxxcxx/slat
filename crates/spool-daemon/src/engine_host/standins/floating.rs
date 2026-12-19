@@ -252,6 +252,34 @@ where
         );
     }
 
+    /// Try the direct Space move first (ADR-0024 amendment). Success emits one
+    /// bounded `Notice` and keeps the stand-in alive; false lets the caller
+    /// take its retire + PendingRebuild fallback.
+    pub(in crate::engine_host) fn move_standin_for_space_change(
+        &mut self,
+        window_id: LogicalWindowId,
+        from_space: Option<spool_domain::SpaceId>,
+        to_space: spool_domain::SpaceId,
+        reason: &str,
+    ) -> bool {
+        if !self.standins.move_standin_to_space(window_id, to_space) {
+            return false;
+        }
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), self.window_label(window_id).to_string());
+        if let Some(from_space) = from_space {
+            fields.insert("fromSpace".into(), from_space.0.to_string());
+        }
+        fields.insert("toSpace".into(), to_space.0.to_string());
+        fields.insert("reason".into(), reason.into());
+        self.report_standin_space(
+            spool_domain::DiagnosticLevel::Notice,
+            "stand-in moved to target Space",
+            fields,
+        );
+        true
+    }
+
     pub(in crate::engine_host) fn sync_standin_visibility_from_current_displays(&mut self) {
         if let Ok(visible) = self.visible_spaces() {
             self.sync_standin_visibility(&visible);

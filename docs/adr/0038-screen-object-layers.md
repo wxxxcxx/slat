@@ -247,3 +247,7 @@ Item 208 推翻了 2026-12-06 Amendment 的焦点环部分：
 3. **同 Space 焦点切换动画**：同一 Space 的现有 `Focused` 层在目标 container rect 变化时，以 200ms ease-out Core Animation 补间平滑移动/缩放；新建层（首次出现或跨 Space）直接就位，绝不从 `(0,0)` 飞入。
 4. **静止态判据恢复**：没有手势且没有焦点边框时，Overlay 仍为零可见图层、零输入形状；Underlay 可持有 `Focused` 常驻层。
 5. 真机项 `RM-UNDERLAY-FOCUS-001` 登记为 `待人工验收`。
+
+## Amendment（2026-12-10：ADR-0024 修订后替身可直接跨 Space 搬移）
+
+本节修订正文 §5「与 ADR-0024 的边界」中「错位只能销毁重建、不能靠搬移复用常驻窗口」的表述。ADR-0024 已于同日修订：对已上屏的 Spool 自有 `Transient | IgnoresCycle` 代理窗口，`SLSMoveWindowsToManagedSpace` + `SLSCopySpacesForWindows` 读回可以把它直接搬到目标 Space 并复用（保留截图与 chrome）；搬移失败时才走 `retire` + 在目标 Space 重建。`managed = false`、`can_join_all_spaces = false` 与同一 Space 内 `Hidden`/`Shown` 只改属性的常驻规则不变。
