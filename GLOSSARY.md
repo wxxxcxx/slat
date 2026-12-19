@@ -273,42 +273,34 @@ _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一�
 
 **Backdrop（状态底板）**：
 表达「Spool 现在认为哪个窗口处于什么状态」的一圈 padding 带与边框。只在状态成立时出现，
-不是每个窗口常驻的装饰。四个状态（拖动源、拖动目标——含候选与悬停两种表现、调整比例、
-最大化）共用一套几何与一套颜色配置；视觉常量（材质、层级、边框宽度、圆角）
-仍由 `spool-domain::presentation` 拥有。焦点不占底板面：焦点视觉由 **Focus Ring** 表达，
-可过渡、对平铺与浮动窗口一视同仁。见 ADR-0029 与 ADR-0038。
+不是每个窗口都有的装饰，只有当前聚焦的受管平铺窗口带常驻 **Focused Border**。五个状态
+（拖动源、拖动目标——含候选与悬停两种表现、调整比例、最大化、平铺焦点）共用一套几何与颜色配置；
+视觉常量（材质、层级、边框宽度、圆角）仍由 `spool-domain::presentation` 拥有。见 ADR-0029 与 ADR-0038。
 
 **Backdrop State（底板状态）**：
-`dragSource` / `dragTarget` / `dragTargetActive` / `splitResize` / `maximized`。
+`dragSource` / `dragTarget` / `dragTargetActive` / `splitResize` / `maximized` / `focused`。
 一个窗口同时满足多个状态时，按
-`dragTargetActive > dragTarget > dragSource > splitResize > maximized`
-取最高者，因此一个窗口在任意时刻**至多一块底板面**。直接操纵压过模式；
-焦点不参与这条链，四个状态都不成立时该窗口没有底板面。某个状态的两个颜色都被关掉时，
-优先级**下沉**到下一个适用状态。
+`dragTargetActive > dragTarget > dragSource > splitResize > maximized > focused`
+取最高者，因此一个窗口在任意时刻**至多一块底板面**。直接操纵与最大化压过常驻焦点边框；
+所有状态都不成立时该窗口没有底板面。某个状态的两个颜色都被关掉时，优先级**下沉**到下一个适用状态。
 拖动三态（`dragSource` / `dragTarget` / `dragTargetActive`）的全部视觉——占位底板、暗色遮罩、
 描边与居中 `⇄` 交换胶囊——都由 Floating overlay（窗口之上的 T 层）绘制，padding 带不画任何
 拖动状态；`dragTarget` 默认不绘制任何内容。
 
 **Backdrop Surface（底板面）**：
 一块由引擎算出的 `(rect, state, corner_radius)`，平台侧映射成一个透明、不接收鼠标事件、
-不改变窗口层级的 AppKit 窗口。按稳定 key（`Window(WindowID)` 或单例 `SplitResize`）去重，
+不改变窗口层级的 AppKit 窗口。按稳定 key（`Window(WindowID)`、单例 `SplitResize` 或 Space 级单例 `Focused`）去重，
 所以布局趟次重建 Spine Tree 时不会重建窗口；Space 切换时显隐归 macOS，daemon 只在
 Known Space 集合收缩或停止时退休窗口。矩形一律取 **Container Rect**（`splitResize` 取
 被拖动 Split 的父容器矩形），`maximized` 取最大化目标外扩边框宽度后的矩形并在
 BelowNormal Underlay 的 padding ring 内绘制（最大化窗口覆盖其内部，边框与柔和发光留在环里）。
 
-**Focus Ring（焦点发光环）**：
-每次跨窗口焦点变化在目标窗口**真实外缘**画一圈柔和发光并淡出的一次性图层，属于所属 Space 的
-**Interaction Overlay**（ADR-0038）。每次变化各起一层、动画完成自删，多环并发互不打断；
-它**永不进入 Input Shape**，不吃点击、不挡输入，也不是新的事件源。平铺窗口与浮动窗口走同一条
-路径，因此浮动焦点也有焦点视觉。`focusRing` 段配置**全部外观与节奏**：开关 `enabled`、颜色 `color`、
-粗细 `strokeWidth`（默认 3.0pt）、外扩 `outset`（默认 3.0pt，贴窗）、光晕半径 `glowRadius`（默认 6.0pt）、
-光晕强度 `glowOpacity`（默认 0.35）、脉冲次数 `pulseCount`（默认 2，范围 0..=8，0 = 只淡出）、
-时长 `durationMs`（默认 900ms，脉冲占 60%、收尾淡出占 40%）。
-见 ADR-0038 与 ADR-0029。
-_避免_：Focus Backdrop（已退役的常驻焦点底板）、focus band（旧标签，指那块 padding 带）、
-光环特效（暗示装饰而非状态提示）
-
+**Focused Border（常驻平铺焦点边框）**：
+当前 Space 实时聚焦的受管平铺窗口背后绘制的常驻 Underlay 边框：2pt 柔和亮白细边（White @ 0.65）
+加极淡底托（White @ 0.06），无发光。它使用 Space 级单例 `BackdropSurfaceKey::Focused`，同 Space
+焦点切换时同一图层以 ~200ms ease-out 平滑移动，首次出现或跨 Space 直接就位。浮窗、非受管窗、
+全屏窗或无焦点时隐藏，最大化或拖放进行中让位。旧 `focusRing` 配置已退役，仅按未知键警告。
+见 ADR-0029 与 ADR-0038。
 **Toast（瞬态提示）**：
 绘制在目标显示器上一块**独立常驻跨 Space** 的 `Floating` 透明窗口里、停留后自动淡出的一次性大字文本，只描述「刚发生了什么」的
 一个状态：Space 条里的位置（`3 / 4`）、Monocle 与平铺开关、暂停原因、当前 share、窗口层级、显示器名。

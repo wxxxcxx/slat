@@ -236,3 +236,14 @@ item #176（决策正文 `.scratch/toast-window/spec.md`，取代 `.scratch/toas
 后果：不对称 `space_padding` 与 `container_padding` 下，最大化窗口与 ring 四边宽度各自成立；真机观感登记为 `RM-WINDOW-MAXIMIZE-001`（`待人工验收`）。
 
 一致性：ADR-0029 同日 Amendment 记录视觉 token 取值（4pt / 0.95 / glow 12pt / 0.6）；GLOSSARY「Maximize」「Backdrop Surface」已同步。
+
+
+## Amendment（2026-12-20：常驻平铺焦点边框回到 Underlay）
+
+Item 208 推翻了 2026-12-06 Amendment 的焦点环部分：
+
+1. **Focus Ring 退役**：`overlay/focus_ring.rs`、`FocusRingRegistry`、`play_focus_ring`、`presentation/focus_ring.rs`、`OverlayPanelFacts.active_focus_ring_count` 与 `focusRing` 配置全部删除。Overlay 不再承担任何焦点绘制。
+2. **Underlay 新增常驻成员 `Focused`**：Space 级单例 `BackdropSurfaceKey::Focused`，只对当前 Space 实时聚焦的受管平铺窗口绘制 2pt 柔和亮白细边 + 极淡底托（无发光），层级 BelowNormal(1)，纯绘制且永久 click-through。
+3. **同 Space 焦点切换动画**：同一 Space 的现有 `Focused` 层在目标 container rect 变化时，以 200ms ease-out Core Animation 补间平滑移动/缩放；新建层（首次出现或跨 Space）直接就位，绝不从 `(0,0)` 飞入。
+4. **静止态判据恢复**：没有手势且没有焦点边框时，Overlay 仍为零可见图层、零输入形状；Underlay 可持有 `Focused` 常驻层。
+5. 真机项 `RM-UNDERLAY-FOCUS-001` 登记为 `待人工验收`。

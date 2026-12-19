@@ -118,3 +118,14 @@ item #150（owner 三轮拍板，决策正文 `.scratch/focus-truth-monocle/spec
 后果：单窗口 Space 的最大化目标与普通平铺 rect 完全一致（最大化不再改变该窗口几何，只进入模式与绘制边框）；不对称 `space_padding` 下四边各自保留配置边距。受限窗居中于该目标区域，边框仍贴合 Space 的 padding ring；`space_padding = 0` 且 `container_padding = 0` 时 ring 为空，边框与窗口边缘重合而被窗口遮住。真机视觉观感登记为 `RM-WINDOW-MAXIMIZE-001`，保持 `待人工验收`。
 
 一致性：GLOSSARY「Maximize」与「Backdrop Surface」同步为单窗口平铺几何与 BelowNormal ring 口径；ADR-0038 同日 Amendment 记录 ring 与 panel frame 的发光外扩。
+
+
+## Amendment（2026-12-20：恢复常驻平铺焦点边框，退役闪烁焦点环）
+
+Item 208：闪烁的 Overlay 焦点环整体退役（`FocusRingRegistry`、`focusRing` 配置与相关呈现模块全部删除；旧配置残留 `focusRing` 走未知键警告）。焦点视觉重新回到 Underlay：
+
+1. **恢复 `Focused` 状态**：新增 `BackdropState::Focused`，绘制在 BelowNormal(1) Underlay band，只在实时焦点落在当前 Space 的受管平铺窗口时出现；浮窗、非受管窗、全屏、无焦点立即隐藏。
+2. **优先级**：`dragTargetActive > dragTarget > dragSource > splitResize > maximized > focused`；最大化或拖放进行中不发射 `Focused`。
+3. **视觉 token**：2.0pt `White @ 0.65` 细边、`White @ 0.06` 极淡底托、无发光，与最大化 4pt 强调色粗发光边明显区分。
+4. **单例图层与切换动画**：`BackdropSurfaceKey::Focused` 为 Space 级单例；同 Space 内焦点切换复用同一 Underlay `CALayer`，以 200ms ease-out 补间平移到新窗口；首次出现或跨 Space 直接就位。
+5. **配置面**：`Focused` 样式不是用户配置项；`focusRing` 段不存在于内置默认文档。

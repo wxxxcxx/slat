@@ -4,7 +4,6 @@
 //! color, level, and proportions live here as explicit engine-owned specs.
 
 mod backdrop;
-mod focus_ring;
 mod frame_animation;
 mod frame_rate;
 mod interaction;
@@ -15,16 +14,13 @@ mod tests;
 mod toast;
 
 pub use backdrop::{
-    BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BACKDROP_MAXIMIZED_BORDER_ALPHA,
+    BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BACKDROP_FOCUSED_BACKGROUND_ALPHA,
+    BACKDROP_FOCUSED_BORDER_ALPHA, BACKDROP_FOCUSED_BORDER_WIDTH,
+    BACKDROP_FOCUSED_TRANSITION_DURATION_MS, BACKDROP_MAXIMIZED_BORDER_ALPHA,
     BACKDROP_MAXIMIZED_BORDER_WIDTH, BACKDROP_MAXIMIZED_GLOW_OPACITY,
     BACKDROP_MAXIMIZED_GLOW_RADIUS, BackdropColor, BackdropOverlayPaint, BackdropPaint,
     BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle, SWAP_BADGE,
     SlotDragLiftSpec, SwapBadgePaint,
-};
-pub use focus_ring::{
-    FOCUS_RING_ALPHA, FOCUS_RING_MAX_CONCURRENT, FOCUS_RING_PEAK_OPACITY,
-    FOCUS_RING_PULSE_BAND_FRACTION, FOCUS_RING_PULSE_TROUGH_OPACITY, FocusRingAnimation,
-    FocusRingEasing, FocusRingKeyframe, FocusRingPresentationSpec,
 };
 pub use frame_animation::{
     FRAME_ANIMATION_DEFAULT_HZ, FRAME_ANIMATION_GUARD_MARGIN, FrameAnimationSpec, ease_out_cubic,
@@ -55,6 +51,6 @@ pub use toast::{
     TOAST_REASON_STAGE_MANAGER, TOAST_SHADOW_COLOR, TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY,
     TOAST_SHADOW_RADIUS, TOAST_SHARE_DECIMALS, TOAST_SLIDE_DISTANCE_RATIO, TOAST_STROKE_COLOR,
     TOAST_STROKE_WIDTH_OFF, TOAST_TILING, TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED,
-    TOAST_TOP_INSET, TOAST_WIDTH_RATIO, ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec,
-    ToastText, ToastWindowPresentationSpec,
+    TOAST_TOP_INSET, TOAST_WIDTH_RATIO, ToastEasing, ToastPresentationSpec, ToastShadowSpec,
+    ToastStrokeSpec, ToastText, ToastWindowPresentationSpec,
 };

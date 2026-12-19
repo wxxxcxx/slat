@@ -127,6 +127,7 @@ impl SystemUnderlay {
             let space_visible = visible.as_ref().map(|spaces| spaces.contains(space));
             match space_visible {
                 Some(false) => {
+                    panel.clear();
                     panel.hide();
                     if let Some(affinity) = self.affinity.get_mut(space) {
                         affinity.mark_ordered_out();

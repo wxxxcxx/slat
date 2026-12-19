@@ -114,10 +114,16 @@ fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
         Some(WindowId(2)),
         "the live focus fact must be adopted in the event handler itself"
     );
-    assert_eq!(
-        world.borrow().backdrop.last(),
-        Some(&None),
-        "the backdrop pass runs before any reconcile and paints no band"
+    assert!(
+        world
+            .borrow()
+            .backdrop
+            .last()
+            .and_then(|entry| entry.as_ref())
+            .is_some_and(|surfaces| surfaces
+                .iter()
+                .any(|surface| surface.state == spool_domain::BackdropState::Focused)),
+        "the backdrop pass runs before any reconcile and carries the focused border"
     );
 }
 

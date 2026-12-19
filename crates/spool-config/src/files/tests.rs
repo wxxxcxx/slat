@@ -249,14 +249,13 @@ fn startup_keeps_a_file_with_unknown_keys_and_carries_its_warnings() {
     .unwrap();
     let document = super::io::load_startup_document(&path);
     assert_eq!(document.layout.container_padding, 30.0);
-    assert!(!document.layout.focus_ring.enabled);
     assert_eq!(document.layout.key_bindings.len(), 0);
     let paths: Vec<&str> = document
         .warnings
         .iter()
         .map(crate::ConfigWarning::path)
         .collect();
-    assert_eq!(paths, ["focusRing.glow", "futureField"]);
+    assert_eq!(paths, ["focusRing", "futureField"]);
     assert!(document.warnings.iter().all(
         |warning| warning.file() == path.display().to_string() && warning.position().is_some()
     ));
@@ -268,10 +267,6 @@ fn the_bundled_default_has_no_unknown_keys() {
     let document =
         crate::load_document(bundled_default(), ConfigFormat::Toml, "default.toml").unwrap();
     assert_eq!(document.warnings, Vec::new());
-    assert_eq!(
-        document.layout.focus_ring,
-        spool_domain::FocusRingConfig::default()
-    );
 }
 
 #[test]

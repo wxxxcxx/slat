@@ -10,15 +10,17 @@ pub enum BackdropState {
     DragTargetActive,
     SplitResize,
     Maximized,
+    Focused,
 }
 
 impl BackdropState {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::DragSource,
         Self::DragTarget,
         Self::DragTargetActive,
         Self::SplitResize,
         Self::Maximized,
+        Self::Focused,
     ];
 
     /// Direct-manipulation states produced by a pointer gesture.
@@ -74,6 +76,20 @@ pub const BACKDROP_MAXIMIZED_GLOW_RADIUS: f64 = 12.0;
 
 /// Opacity of the maximized border's soft glow.
 pub const BACKDROP_MAXIMIZED_GLOW_OPACITY: f64 = 0.6;
+
+/// Width of the resident focused-tiling border, in points. It is a quiet
+/// hairline, deliberately thinner than the 4pt maximized border.
+pub const BACKDROP_FOCUSED_BORDER_WIDTH: f64 = 2.0;
+
+/// Opacity of the focused border stroke (`White @ 0.65`).
+pub const BACKDROP_FOCUSED_BORDER_ALPHA: f64 = 0.65;
+
+/// Opacity of the focused border's faint neutral tint (`White @ 0.06`).
+pub const BACKDROP_FOCUSED_BACKGROUND_ALPHA: f64 = 0.06;
+
+/// Tween duration when the resident focused border slides between tiling
+/// windows in the same Space, in milliseconds.
+pub const BACKDROP_FOCUSED_TRANSITION_DURATION_MS: u64 = 200;
 
 /// The centred `⇄` swap capsule the active drop target paints over the window
 /// underneath (`.scratch/window-drag-redesign/spec.md` §2.3): a dark
@@ -213,6 +229,7 @@ pub struct BackdropPresentationSpec {
     pub drag_target_active: BackdropStateStyle,
     pub split_resize: BackdropStateStyle,
     pub maximized: BackdropStateStyle,
+    pub focused: BackdropStateStyle,
     pub blending: PresentationBlending,
     pub effect_state: PresentationState,
     pub collection_behavior: PresentationCollectionBehavior,
@@ -295,6 +312,20 @@ impl Default for BackdropPresentationSpec {
                     band,
                 )
             },
+            // The resident focus border is a quiet 2pt white hairline with a
+            // faint neutral tint and no glow, so it stays clearly distinct
+            // from the 4pt accent maximized border.
+            focused: BackdropStateStyle {
+                background_alpha: BACKDROP_FOCUSED_BACKGROUND_ALPHA,
+                ..state(
+                    None,
+                    BackdropColor::Semantic(PresentationColor::White),
+                    BackdropColor::Semantic(PresentationColor::White),
+                    BACKDROP_FOCUSED_BORDER_WIDTH,
+                    BACKDROP_FOCUSED_BORDER_ALPHA,
+                    band,
+                )
+            },
             blending: PresentationBlending::BehindWindow,
             effect_state: PresentationState::Active,
             collection_behavior: PresentationCollectionBehavior {
@@ -342,6 +373,7 @@ impl BackdropPresentationSpec {
             BackdropState::DragTargetActive => self.drag_target_active,
             BackdropState::SplitResize => self.split_resize,
             BackdropState::Maximized => self.maximized,
+            BackdropState::Focused => self.focused,
         }
     }
 
@@ -352,6 +384,7 @@ impl BackdropPresentationSpec {
             BackdropState::DragTargetActive => &mut self.drag_target_active,
             BackdropState::SplitResize => &mut self.split_resize,
             BackdropState::Maximized => &mut self.maximized,
+            BackdropState::Focused => &mut self.focused,
         }
     }
 

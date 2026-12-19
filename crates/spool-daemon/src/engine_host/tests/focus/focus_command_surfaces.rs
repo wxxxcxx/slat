@@ -7,7 +7,7 @@ use super::super::*;
 use spool_domain::LogicalWindowId;
 
 #[test]
-fn focus_command_activates_the_winner_and_presents_no_band() {
+fn focus_command_activates_the_winner_and_presents_the_focused_border() {
     let (mut host, world, _) = host_with_state();
     host.start();
     host.note_focus_event(Some(WindowId(1)));
@@ -30,12 +30,21 @@ fn focus_command_activates_the_winner_and_presents_no_band() {
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
     assert_eq!(
         world.borrow().backdrop.last(),
-        Some(&None),
-        "a focus move paints no backdrop surface"
+        Some(&Some(vec![spool_domain::BackdropSurface {
+            key: spool_domain::BackdropSurfaceKey::Focused,
+            state: spool_domain::BackdropState::Focused,
+            // Left container of the two-window fixture (1/phi split of 1000pt).
+            rect: spool_domain::Rect::new(0.0, 25.0, 618.0339887498949, 750.0),
+            corner_radius: 16.0,
+        }])),
+        "a focus move paints the resident focused border on the winner's container"
     );
 
     host.execute(EngineCommand::Toggle);
-    assert_eq!(world.borrow().backdrop.last(), Some(&None));
+    assert!(
+        world.borrow().backdrop.last().is_some(),
+        "Toggle still drives a backdrop pass"
+    );
 }
 
 #[test]

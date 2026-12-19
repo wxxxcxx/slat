@@ -98,22 +98,6 @@ impl InteractionPresenting for SharedInteraction {
         self.overlay.borrow_mut().retain_overlay_spaces(spaces);
     }
 
-    fn play_focus_ring(
-        &mut self,
-        space: SpaceId,
-        window: spool_domain::WindowId,
-        frame: spool_domain::Rect,
-        corner_radius: f64,
-        spec: &spool_domain::FocusRingPresentationSpec,
-    ) {
-        // A focus ring is transient pure drawing on the Floating Overlay
-        // (ADR-0038 §2): it never joins the input shape and never counts as a
-        // visible decoration.
-        self.overlay
-            .borrow_mut()
-            .play_focus_ring(space, window, frame, corner_radius, spec);
-    }
-
     fn present_toast(
         &mut self,
         display: &spool_domain::DisplayId,

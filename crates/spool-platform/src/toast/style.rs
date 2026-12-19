@@ -24,7 +24,7 @@ use objc2_quartz_core::{
     kCAMediaTimingFunctionLinear,
 };
 use spool_domain::{
-    BackdropPaint, FocusRingEasing, TOAST_SHADOW_COLOR, ToastPresentationSpec, ToastShadowSpec,
+    BackdropPaint, TOAST_SHADOW_COLOR, ToastEasing, ToastPresentationSpec, ToastShadowSpec,
     ToastStrokeSpec, ToastText,
 };
 
@@ -195,7 +195,7 @@ fn keyframe(
     path: &str,
     values: &[f64],
     key_times: &[f64],
-    easing: FocusRingEasing,
+    easing: ToastEasing,
     lifetime: f64,
 ) -> Retained<CAKeyframeAnimation> {
     let animation = CAKeyframeAnimation::animationWithKeyPath(Some(&NSString::from_str(path)));
@@ -217,14 +217,14 @@ fn keyframe(
     // The slide-in is a constant rate; the hold is flat; the slide-out follows
     // the spec's easing, like the fade it accompanies.
     let (appear_easing, hold_easing, leave_easing) = match easing {
-        FocusRingEasing::Linear => unsafe {
+        ToastEasing::Linear => unsafe {
             (
                 kCAMediaTimingFunctionLinear,
                 kCAMediaTimingFunctionLinear,
                 kCAMediaTimingFunctionLinear,
             )
         },
-        FocusRingEasing::EaseOut => unsafe {
+        ToastEasing::EaseOut => unsafe {
             (
                 kCAMediaTimingFunctionEaseOut,
                 kCAMediaTimingFunctionLinear,
@@ -266,7 +266,7 @@ mod tests {
     use super::{build_toast, lifetime_animation, opacity_values, slide_values};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use objc2_quartz_core::CAMediaTiming;
-    use spool_domain::{FocusRingEasing, ToastPresentationSpec, ToastStrokeSpec, ToastText};
+    use spool_domain::{ToastEasing, ToastPresentationSpec, ToastStrokeSpec, ToastText};
 
     fn plate_frame() -> NSRect {
         NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 100.0))
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(travel, 60.0, "Δ is 0.6 × the plate's height");
         assert_eq!(slide_values(100.0, travel), [160.0, 100.0, 100.0, 160.0]);
         let linear = ToastPresentationSpec {
-            easing: FocusRingEasing::Linear,
+            easing: ToastEasing::Linear,
             ..ToastPresentationSpec::default()
         };
         assert_eq!(

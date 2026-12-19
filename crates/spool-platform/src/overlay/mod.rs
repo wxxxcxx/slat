@@ -26,7 +26,6 @@ mod divider;
 mod divider_paint;
 mod facts;
 mod feedback;
-mod focus_ring;
 mod layout;
 mod panel;
 mod split;

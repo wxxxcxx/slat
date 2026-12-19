@@ -6,7 +6,7 @@ use objc2_app_kit::NSCursor;
 use spool_domain::{
     BackdropPresentationSpec, BackdropSurface, DiagnosticEvent, DiagnosticLevel,
     DiagnosticsReporting, InteractionPresentationSpec, PointerCursor, Rect,
-    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, ToastWindowPresentationSpec, WindowId,
+    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, ToastWindowPresentationSpec,
 };
 use std::collections::BTreeMap;
 
@@ -242,7 +242,6 @@ impl SystemInteraction {
             overlay.clear_split_handles();
             // A pause is not a focus change: every in-flight ring is retired
             // with the rest of the transient presentation.
-            overlay.clear_focus_rings();
         }
         // A Toast is the same kind of transient, but it lives on its own
         // window: a pause retires every in-flight Toast and keeps the resident
@@ -314,45 +313,6 @@ impl SystemInteraction {
                 fields,
                 BTreeMap::new(),
             ));
-        }
-    }
-
-    /// Play one focus ring on `space`'s resident Overlay (ticket 03 of the
-    /// focus-truth-monocle spec).
-    ///
-    /// The daemon has already decided that a ring is owed; this only forwards
-    /// the declarative request. A drawing failure is reported once and never
-    /// turns the panel click-through: a ring is pure decoration, so the
-    /// fail-closed shape rules of the Slot Drag Handle do not apply.
-    pub fn play_focus_ring(
-        &mut self,
-        space: SpaceId,
-        window: WindowId,
-        frame: Rect,
-        corner_radius: f64,
-        spec: &spool_domain::FocusRingPresentationSpec,
-    ) {
-        let Some(overlay) = self.ensure_overlay(space) else {
-            return;
-        };
-        if let Err(error) = overlay.play_focus_ring(window, frame, corner_radius, spec) {
-            self.last_error = Some(error.clone());
-            if let Some(diagnostics) = &self.diagnostics {
-                let mut fields = BTreeMap::new();
-                fields.insert("space".into(), space.0.to_string());
-                fields.insert("reason".into(), error);
-                diagnostics.report(DiagnosticEvent::new(
-                    DiagnosticLevel::Error,
-                    "focus ring draw failed",
-                    fields,
-                    BTreeMap::new(),
-                ));
-            }
-            // A ring layer that cannot be created must not linger as a
-            // half-built member: drop whatever this panel admitted.
-            if let Some(overlay) = self.overlays.get_mut(&space) {
-                overlay.clear_focus_rings();
-            }
         }
     }
 

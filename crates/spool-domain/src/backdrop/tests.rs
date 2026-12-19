@@ -463,3 +463,42 @@ fn disabled_feature_and_unknown_windows_produce_no_surface() {
         .is_empty()
     );
 }
+
+#[test]
+fn focused_border_uses_the_singleton_key_and_yields_to_drag_and_maximize() {
+    let tree = tree();
+    let presentation = BackdropPresentationSpec::default();
+    let candidates = BackdropCandidates {
+        focused: Some(LogicalWindowId(1)),
+        ..BackdropCandidates::default()
+    };
+    let surfaces = backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates);
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(surfaces[0].key, BackdropSurfaceKey::Focused);
+    assert_eq!(surfaces[0].state, BackdropState::Focused);
+    assert_eq!(surfaces[0].rect.origin.x, 0.0);
+    assert_eq!(surface_window(&surfaces[0]), None);
+
+    let dragged = BackdropCandidates {
+        focused: Some(LogicalWindowId(1)),
+        drag_source: Some(LogicalWindowId(2)),
+        ..BackdropCandidates::default()
+    };
+    let dragged_surfaces = backdrop_surfaces(&tree, screen(), screen(), &presentation, &dragged);
+    assert!(
+        dragged_surfaces
+            .iter()
+            .all(|surface| surface.state != BackdropState::Focused),
+        "drag states outrank the focused border"
+    );
+
+    let maximized = BackdropCandidates {
+        focused: Some(LogicalWindowId(1)),
+        maximized: Some(LogicalWindowId(1)),
+        ..BackdropCandidates::default()
+    };
+    let maximized_surfaces =
+        backdrop_surfaces(&tree, screen(), screen(), &presentation, &maximized);
+    assert_eq!(maximized_surfaces.len(), 1);
+    assert_eq!(maximized_surfaces[0].state, BackdropState::Maximized);
+}

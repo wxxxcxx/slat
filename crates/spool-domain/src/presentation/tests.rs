@@ -706,3 +706,43 @@ fn resident_chrome_hides_the_badge_below_the_minimum_size() {
     let boundary = standin_resident_chrome_layout(Rect::new(0.0, 0.0, 120.0, 60.0), &spec);
     assert!(boundary.badge_frame.is_some());
 }
+
+#[test]
+fn the_focused_border_is_a_quiet_resident_underlay_hairline() {
+    let backdrop = BackdropPresentationSpec::default();
+    let focused = backdrop.style(BackdropState::Focused);
+    assert_eq!(
+        focused.border,
+        BackdropColor::Semantic(PresentationColor::White)
+    );
+    assert_eq!(focused.border_alpha, 0.65);
+    assert_eq!(focused.border_width, 2.0);
+    assert_eq!(
+        focused.background,
+        BackdropColor::Semantic(PresentationColor::White)
+    );
+    assert_eq!(focused.background_alpha, 0.06);
+    assert_eq!(
+        focused.window_level,
+        PresentationWindowLevel::BelowNormal(1)
+    );
+    assert!(focused.material.is_none());
+    let band = backdrop
+        .band_style(BackdropState::Focused)
+        .expect("the focused border lives on the Underlay band");
+    assert_eq!(band.glow(), None, "the focused border has no glow");
+    assert_eq!(backdrop.overlay_paint(BackdropState::Focused), None);
+    assert_eq!(crate::BACKDROP_FOCUSED_TRANSITION_DURATION_MS, 200);
+    let maximized = backdrop.style(BackdropState::Maximized);
+    assert_eq!(maximized.border_width, 4.0);
+    assert_eq!(
+        maximized.border,
+        BackdropColor::Semantic(PresentationColor::Accent)
+    );
+    assert!(
+        backdrop
+            .surface_style(BackdropState::Maximized)
+            .glow()
+            .is_some()
+    );
+}

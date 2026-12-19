@@ -76,13 +76,6 @@ impl FocusGuard {
         self.last_focus_event.flatten()
     }
 
-    /// Whether any focus event has arrived yet. Consumers that fall back to
-    /// their own entry point care about the difference between "reported no
-    /// focus" and "never reported".
-    pub(in crate::engine_host) fn has_focus_event(&self) -> bool {
-        self.last_focus_event.is_some()
-    }
-
     /// A command resolved the Focus Owner from a live read. The refusal memo
     /// re-arms so a later refusal in a new episode reports once.
     pub(in crate::engine_host) fn note_command_focus_read(&mut self) {

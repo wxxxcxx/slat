@@ -124,8 +124,6 @@ fn json_config_is_discovered_with_its_format_and_reports_shadowed_candidates() {
                 "config: {}\nformat: json\nwindowFrameAnimation: true\n",
                 "layoutTransitionAnimation: true\nlayoutTransitionDurationMs: 700\n",
                 "spaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nstandInFadeOutDurationMs: 500\n",
-                "focusRing: enabled=true color=accent durationMs=900 strokeWidth=3 outset=3 \
-                 glowRadius=6 glowOpacity=0.35 pulseCount=2\n",
                 "toast: enabled=true durationMs=800 position=top shadow=true strokeWidth=0 strokeColor=white\n",
                 "keys: 1\n  alt+r -> reconcile\n{}",
             ),
@@ -187,8 +185,6 @@ fn toml_and_yaml_configs_are_discovered_and_checked_with_their_formats() {
                 "config: {}\nformat: yaml\nwindowFrameAnimation: true\n",
                 "layoutTransitionAnimation: true\nlayoutTransitionDurationMs: 700\n",
                 "spaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nstandInFadeOutDurationMs: 500\n",
-                "focusRing: enabled=true color=accent durationMs=900 strokeWidth=3 outset=3 \
-                 glowRadius=6 glowOpacity=0.35 pulseCount=2\n",
                 "toast: enabled=true durationMs=800 position=top shadow=true strokeWidth=0 strokeColor=white\n",
                 "keys: 0\n",
                 "{}",

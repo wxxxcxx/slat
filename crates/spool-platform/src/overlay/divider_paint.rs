@@ -10,7 +10,7 @@
 //!   fade as a single line.
 //! * Only the `Dragging` rail has a glow. Core Animation derives a layer's
 //!   shadow from its own alpha channel, and no `shadowPath` is ever supplied
-//!   (see `focus_ring`): a path would cast the shadow of a solid rectangle.
+//!   (as the retired focus ring did): a path would cast the shadow of a solid rectangle.
 
 use super::divider::DividerPaint;
 use crate::presentation;

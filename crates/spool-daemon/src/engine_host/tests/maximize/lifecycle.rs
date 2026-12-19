@@ -447,9 +447,15 @@ fn focus_moves_from_a_parked_standin_to_a_visible_window_and_maximize_follows() 
         Some(WindowId(2)),
         "Maximize must read the same focus fact as the backdrop"
     );
-    assert_eq!(
-        world.borrow().backdrop.last(),
-        Some(&None),
-        "the backdrop pass runs after the adopted focus and paints no band"
+    assert!(
+        world
+            .borrow()
+            .backdrop
+            .last()
+            .and_then(|entry| entry.as_ref())
+            .is_some_and(|surfaces| surfaces
+                .iter()
+                .any(|surface| surface.state == spool_domain::BackdropState::Focused)),
+        "the backdrop pass runs after the adopted focus and carries the focused border"
     );
 }

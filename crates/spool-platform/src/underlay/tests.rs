@@ -408,3 +408,22 @@ fn only_the_maximized_band_requests_a_soft_glow() {
         assert_eq!(style.glow(), None, "{state:?}");
     }
 }
+
+#[test]
+fn focused_layer_animates_only_when_reused_and_moved_within_a_space() {
+    let production = include_str!("panel.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split yields production source");
+    assert!(production.contains("CATransaction::setDisableActions(false)"));
+    assert!(production.contains("BACKDROP_FOCUSED_TRANSITION_DURATION_MS"));
+    assert!(production.contains("kCAMediaTimingFunctionEaseOut"));
+    assert!(
+        production.contains("previous_focused.is_some_and"),
+        "only an already-existing Focused layer may animate; a new layer lands in place"
+    );
+    assert!(
+        production.contains("BackdropSurfaceKey::Focused"),
+        "the animation is scoped to the Focused singleton"
+    );
+}

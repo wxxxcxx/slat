@@ -10,6 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum BackdropSurfaceKey {
     Window(LogicalWindowId),
     SplitResize,
+    /// Space-level singleton for the resident focused-tiling border: one
+    /// layer per Space so focus changes reuse the same layer and tween.
+    Focused,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,17 +37,20 @@ pub struct BackdropCandidates {
     /// The parent container rect of the split currently being resized.
     pub split_resize: Option<Rect>,
     pub maximized: Option<LogicalWindowId>,
+    /// The live-focused managed tiling window of the current Space. Lower
+    /// priority than any drag state, split resize, or maximize.
+    pub focused: Option<LogicalWindowId>,
 }
 
 /// Highest first, for the states a *window* can carry. A window takes the
 /// first state that is both applicable and configured; a window in no gesture
 /// produces no surface at all.
 ///
-/// `SplitResize` and `Maximized` are singleton modes rather than per-window
-/// states: the resize region and the maximized ring own their rectangles, so
-/// the function resolves them before consulting this table. The overall
-/// ordering is `dragTargetActive > dragTarget > dragSource > splitResize >
-/// maximized`, and a window that is only focused draws nothing.
+/// `SplitResize`, `Maximized` and `Focused` are singleton modes rather than
+/// per-window states: the resize region, the maximized ring and the resident
+/// focus border own their rectangles, so the function resolves them before
+/// consulting this table. The overall ordering is `dragTargetActive >
+/// dragTarget > dragSource > splitResize > maximized > focused`.
 const WINDOW_STATE_PRIORITY: [BackdropState; 3] = [
     BackdropState::DragTargetActive,
     BackdropState::DragTarget,
@@ -145,6 +151,26 @@ pub fn backdrop_surfaces(
         });
     }
 
+    // The resident focus border yields to every active drag state and to any
+    // resize region; it only paints for a live-focused managed tiling window.
+    if !surfaces.iter().any(|surface| surface.state.is_drag())
+        && let Some(window) = candidates.focused
+        && presentation.style(BackdropState::Focused).is_visible()
+        && let Some((node_id, _)) = tree.find_leaf(window)
+        && let Some(container) = layouts.get(&node_id).copied()
+        && !split_rect.is_some_and(|split| split.contains_rect(container))
+        && !surfaces
+            .iter()
+            .any(|surface| surface.key == BackdropSurfaceKey::Window(window))
+    {
+        surfaces.push(BackdropSurface {
+            key: BackdropSurfaceKey::Focused,
+            state: BackdropState::Focused,
+            rect: container,
+            corner_radius: window_radius,
+        });
+    }
+
     surfaces
 }
 
@@ -193,6 +219,6 @@ pub trait BackdropPresenting {
 pub fn surface_window(surface: &BackdropSurface) -> Option<LogicalWindowId> {
     match surface.key {
         BackdropSurfaceKey::Window(window) => Some(window),
-        BackdropSurfaceKey::SplitResize => None,
+        BackdropSurfaceKey::SplitResize | BackdropSurfaceKey::Focused => None,
     }
 }

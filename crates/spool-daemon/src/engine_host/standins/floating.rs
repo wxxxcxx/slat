@@ -47,6 +47,13 @@ where
         };
         let tree = view.spine_tree();
         let focus_owner = view.focus_owner(self.focus_event());
+        // Only a live focus event that names a tiled window of this Space
+        // draws the resident focus border. Floating, unmanaged, fullscreen and
+        // unfocused windows pass `None`; `view.focus_owner`'s entry fallback
+        // must never be used here.
+        let focused = self
+            .focus_event()
+            .filter(|window| view.window_chain().contains(*window));
         let hovered = self.slot_handle_hovered();
         // Maximize keeps the target focused but parks every neighbour, so the
         // Slot Drag Handle would still point at the target's old Slot inside a
@@ -97,6 +104,7 @@ where
             drag_targets,
             drag_target_active,
             split_resize,
+            focused,
         };
         // The maximized border hugs the single-window tiling rect: its layer
         // is the target rect expanded by the border width, inside the padding

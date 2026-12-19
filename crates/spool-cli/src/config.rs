@@ -42,7 +42,6 @@ pub(crate) fn run(command: ConfigCommand) -> i32 {
                 Ok(document) => {
                     report_warnings(&document.warnings);
                     let format = discovery.selected_format();
-                    let focus_ring = document.layout.focus_ring;
                     let toast = document.layout.toast;
                     println!("config: {}", path.display());
                     println!("format: {}", format.as_str());
@@ -69,18 +68,6 @@ pub(crate) fn run(command: ConfigCommand) -> i32 {
                     println!(
                         "standInFadeOutDurationMs: {}",
                         document.layout.standin_fade_out_duration_ms
-                    );
-                    println!(
-                        "focusRing: enabled={} color={} durationMs={} strokeWidth={} \
-                         outset={} glowRadius={} glowOpacity={} pulseCount={}",
-                        focus_ring.enabled,
-                        color_name(focus_ring.color),
-                        focus_ring.duration_ms,
-                        focus_ring.stroke_width,
-                        focus_ring.outset,
-                        focus_ring.glow_radius,
-                        focus_ring.glow_opacity,
-                        focus_ring.pulse_count
                     );
                     println!(
                         "toast: enabled={} durationMs={} position={} shadow={} strokeWidth={} strokeColor={}",

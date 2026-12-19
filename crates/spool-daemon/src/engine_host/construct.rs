@@ -30,10 +30,6 @@ where
         let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
         let controls_presentation =
             spool_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
-        // `focusRing.enabled == false` resolves to no spec, so the ring is
-        // never drawn and the focus events still drive the reconcile.
-        let focus_ring =
-            focus::FocusRingEdge::new(FocusRingPresentationSpec::from_config(&config.focus_ring));
         // The Space Toast is resolved per landing, not once at startup: a
         // `toast.enabled`/`durationMs` change applies without a restart. The
         // edge starts empty, so the startup Space is not announced.
@@ -129,7 +125,6 @@ where
                 space_switch_animation,
                 space_stretch_duration_ms,
             ),
-            focus_ring,
             space_toast,
             rule_ledgers: RuleLedgers::new(),
         };

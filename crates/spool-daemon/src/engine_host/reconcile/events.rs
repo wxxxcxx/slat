@@ -84,7 +84,7 @@ where
                 self.present_space_toast_on_space_changed();
                 // A landing is the moment the live focus fact is re-judged for
                 // the ring; the tick never reads focus.
-                self.replay_focus_ring_after_space_change();
+                self.replay_focus_after_space_change();
                 // A Space the user left ends any refused-click episode that
                 // happened while looking at it: write the one aggregated
                 // `Notice` now instead of waiting for another click in a new

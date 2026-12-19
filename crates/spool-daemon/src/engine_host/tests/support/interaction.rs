@@ -44,9 +44,6 @@ pub(crate) struct RecordingInteraction {
     pub(crate) slot_handle_windows: Rc<RefCell<BTreeMap<SpaceId, u64>>>,
     pub(crate) split_handle_windows: SplitHandleWindows,
     pub(crate) next_handle_window: Rc<RefCell<u64>>,
-    /// Every focus ring this presenter was asked to play: the Space, the
-    /// window, the live frame and the corner radius.
-    pub(crate) focus_rings: Rc<RefCell<Vec<(SpaceId, WindowId, Rect, f64)>>>,
     /// Every Toast this presenter was asked to play: the target display, the
     /// text, the visible frame it is placed against and the display's own
     /// frame.
@@ -205,19 +202,6 @@ impl InteractionPresenting for RecordingInteraction {
             ));
         }
     }
-    fn play_focus_ring(
-        &mut self,
-        space: SpaceId,
-        window: WindowId,
-        frame: Rect,
-        corner_radius: f64,
-        _spec: &spool_domain::FocusRingPresentationSpec,
-    ) {
-        self.focus_rings
-            .borrow_mut()
-            .push((space, window, frame, corner_radius));
-    }
-
     fn present_toast(
         &mut self,
         display: &DisplayId,

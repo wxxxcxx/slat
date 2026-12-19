@@ -13,8 +13,7 @@ use spool_domain::SpaceId;
 impl OverlayWindow {
     /// Idle-state facts for this panel. `visible_layer_count` counts the
     /// decorations the panel is actually drawing right now; the input shape is
-    /// reported empty unless a revealed member owns clicks right now. In-flight
-    /// focus rings are counted by `active_focus_ring_count` instead.
+    /// reported empty unless a revealed member owns clicks right now.
     pub(crate) fn panel_facts(&self, space: SpaceId) -> OverlayPanelFacts {
         let layer_revealed = self
             .slot_layer
@@ -59,9 +58,6 @@ impl OverlayWindow {
             slot_handle,
             split_dividers,
             shape_rects,
-            // Rings are transient, pure-drawing members: they are never part of
-            // `visible_layer_count` (ADR-0038 §2) and are reported separately.
-            self.active_focus_ring_count(),
         )
     }
 

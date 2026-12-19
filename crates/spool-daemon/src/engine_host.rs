@@ -78,9 +78,9 @@ use spool_domain::{
     ContainerId, ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection,
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
     DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue,
-    FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner, FocusRingPresentationSpec,
-    FrameAnimationSpec, FullscreenOutcome, GeometryOutcome, HotkeyCommand, InteractionPresenting,
-    KeyBinding, KnownSpaces, LayoutConfig, LayoutPassReport, LayoutRatioAction, LayoutWindowStatus,
+    FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner, FrameAnimationSpec,
+    FullscreenOutcome, GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding,
+    KnownSpaces, LayoutConfig, LayoutPassReport, LayoutRatioAction, LayoutWindowStatus,
     LogicalWindowId, MaximizeExitPlacement, MaximizeLayer, MaximizeOutcome, PauseReason,
     PointerEventObserving, PointerReading, PointerWriting, ProcessId, QuitAppOutcome,
     ReconcileGate, ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision,
@@ -323,9 +323,6 @@ where
     /// SpaceSwitchSequencer`] owns every entry; adding switch state means
     /// extending that struct, not this one.
     space_switch: SpaceSwitchSequencer,
-    /// The focus ring's edge bookkeeping and resolved presentation spec
-    /// (ticket 03 of the focus-truth-monocle spec).
-    focus_ring: focus::FocusRingEdge,
     /// The Space-switch Toast's landing edge (`.scratch/toast/spec.md`): the
     /// last Space the engine presented, so only a real adoption is announced.
     space_toast: toast::SpaceToastEdge,

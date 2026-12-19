@@ -25,10 +25,16 @@ fn background_focus_adoption_follows_a_changed_focused_window() {
         Some(WindowId(2)),
         "a background fact never rewrites the focus event trace"
     );
-    assert_eq!(
-        world.borrow().backdrop.last(),
-        Some(&None),
-        "adopting the background focus paints no backdrop band"
+    assert!(
+        world
+            .borrow()
+            .backdrop
+            .last()
+            .and_then(|entry| entry.as_ref())
+            .is_some_and(|surfaces| surfaces
+                .iter()
+                .any(|surface| surface.state == spool_domain::BackdropState::Focused)),
+        "adopting the background focus keeps the resident focused border on the live tiled window"
     );
 }
 

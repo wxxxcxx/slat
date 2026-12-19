@@ -7,11 +7,17 @@
 //! its own.
 
 use super::super::backdrop::BackdropColor;
-use super::super::focus_ring::FocusRingEasing;
 use super::super::primitives::{
     PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel,
 };
 use crate::{Rect, TOAST_DEFAULT_DURATION_MS, ToastConfig};
+
+/// Easing curve for the Toast's fade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastEasing {
+    Linear,
+    EaseOut,
+}
 
 /// The fade's length. The dwell in [`ToastPresentationSpec::duration_ms`]
 /// ends first, then the text fades over this window.
@@ -177,9 +183,9 @@ pub struct ToastPresentationSpec {
     pub line_height_ratio: f64,
     /// The text box's width as a fraction of the visible frame's width.
     pub width_ratio: f64,
-    /// The fade's easing curve. The same enumeration the focus ring uses, so
-    /// the platform never invents a timing function of its own.
-    pub easing: FocusRingEasing,
+    /// The fade's easing curve, so the platform never invents a timing
+    /// function of its own.
+    pub easing: ToastEasing,
 }
 
 impl Default for ToastPresentationSpec {
@@ -200,7 +206,7 @@ impl Default for ToastPresentationSpec {
             min_font_size: TOAST_MIN_FONT_SIZE,
             line_height_ratio: TOAST_LINE_HEIGHT_RATIO,
             width_ratio: TOAST_WIDTH_RATIO,
-            easing: FocusRingEasing::EaseOut,
+            easing: ToastEasing::EaseOut,
         }
     }
 }

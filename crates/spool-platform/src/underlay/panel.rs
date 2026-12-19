@@ -11,8 +11,13 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::CALayer;
-use spool_domain::{BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId};
+use objc2_quartz_core::{
+    CALayer, CAMediaTimingFunction, CATransaction, kCAMediaTimingFunctionEaseOut,
+};
+use spool_domain::{
+    BACKDROP_FOCUSED_TRANSITION_DURATION_MS, BackdropStyle, BackdropSurface, BackdropSurfaceKey,
+    Rect, SpaceId, WindowId,
+};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -151,17 +156,42 @@ impl UnderlayPanel {
     /// events: after ADR-0045 it owns no interactive member at all, so a click
     /// on a band still reaches the window underneath.
     pub(super) fn apply(&mut self, plan: &UnderlayPlan) -> Result<(), UnderlayError> {
+        let previous_focused = self
+            .layers
+            .get(&BackdropSurfaceKey::Focused)
+            .map(|layer| layer.surface.rect);
         self.apply_bands(plan)?;
+        let focused_moves = previous_focused.is_some_and(|previous| {
+            self.layers
+                .get(&BackdropSurfaceKey::Focused)
+                .is_some_and(|layer| layer.surface.rect != previous)
+        });
         let Some(frame) = panel_frame(plan) else {
             return Err(UnderlayError::Layer(
                 "an underlay panel needs at least one member".into(),
             ));
         };
-        if frame != self.frame {
-            self.set_frame(frame);
+        let transition_frame = if focused_moves {
+            Some(union_rect(self.frame, frame))
+        } else {
+            None
+        };
+        let target_frame = transition_frame.unwrap_or(frame);
+        if target_frame != self.frame {
+            self.set_frame(target_frame);
         }
-        for layer in self.layers.values_mut() {
-            Self::place(layer, self.frame);
+        if let Some(previous) = previous_focused.filter(|_| focused_moves)
+            && let Some(layer) = self.layers.get_mut(&BackdropSurfaceKey::Focused)
+        {
+            // Keep the reused layer visually at its old screen rect inside the
+            // enlarged transition panel before Core Animation tweens it to the
+            // new rect, so the border both moves and resizes instead of
+            // jumping with the panel frame.
+            Self::place_rect(layer, previous, self.frame);
+        }
+        for (key, layer) in self.layers.iter_mut() {
+            let animate = focused_moves && *key == BackdropSurfaceKey::Focused;
+            Self::place(layer, self.frame, animate);
         }
         Ok(())
     }
@@ -327,8 +357,8 @@ impl UnderlayPanel {
         layer.corner_radius = corner_radius;
     }
 
-    fn place(layer: &mut PanelLayer, panel: Rect) {
-        let rect = panel_layer_rect(layer.surface.rect, panel);
+    fn place_rect(layer: &mut PanelLayer, engine_rect: Rect, panel: Rect) {
+        let rect = panel_layer_rect(engine_rect, panel);
         let frame = NSRect::new(
             NSPoint::new(rect.origin.x, rect.origin.y),
             NSSize::new(rect.size.width, rect.size.height),
@@ -343,6 +373,40 @@ impl UnderlayPanel {
                 NSSize::new(rect.size.width, rect.size.height),
             ));
         }
+    }
+
+    fn place(layer: &mut PanelLayer, panel: Rect, animate: bool) {
+        let rect = panel_layer_rect(layer.surface.rect, panel);
+        let frame = NSRect::new(
+            NSPoint::new(rect.origin.x, rect.origin.y),
+            NSSize::new(rect.size.width, rect.size.height),
+        );
+        let tint_frame = NSRect::new(
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(rect.size.width, rect.size.height),
+        );
+        if animate {
+            // Same-Space focus move: one ease-out tween carries the reused
+            // `Focused` layer and its tint to the new container rect.
+            let timing =
+                unsafe { CAMediaTimingFunction::functionWithName(kCAMediaTimingFunctionEaseOut) };
+            CATransaction::begin();
+            CATransaction::setDisableActions(false);
+            CATransaction::setAnimationDuration(
+                BACKDROP_FOCUSED_TRANSITION_DURATION_MS as f64 / 1000.0,
+            );
+            CATransaction::setAnimationTimingFunction(Some(&timing));
+            match &layer.effect_view {
+                Some(view) => view.setFrame(frame),
+                None => layer.layer.setFrame(frame),
+            }
+            if let Some(tint) = &layer.tint {
+                tint.setFrame(tint_frame);
+            }
+            CATransaction::commit();
+            return;
+        }
+        Self::place_rect(layer, layer.surface.rect, panel);
     }
 
     fn set_frame(&mut self, frame: Rect) {
@@ -371,4 +435,12 @@ impl Drop for UnderlayPanel {
     fn drop(&mut self) {
         self.window.orderOut(None);
     }
+}
+
+fn union_rect(a: Rect, b: Rect) -> Rect {
+    let left = a.origin.x.min(b.origin.x);
+    let top = a.origin.y.min(b.origin.y);
+    let right = (a.origin.x + a.size.width).max(b.origin.x + b.size.width);
+    let bottom = (a.origin.y + a.size.height).max(b.origin.y + b.size.height);
+    Rect::new(left, top, right - left, bottom - top)
 }

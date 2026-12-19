@@ -34,22 +34,12 @@ standinControls = { enabled = true }
 
 focusWrapping = "off"
 
-# Focus ring around the focused window. `color` is a semantic name ("white",
-# "label", "accent") or "#RRGGBB"/"#RRGGBBAA". `strokeWidth` is the
-# outline's width in points (>= 0); `outset` is how far the ring's outer edge
-# sits outside the window (>= 0); `glowRadius` is the halo's blur radius (>=
-# 0); `glowOpacity` is the halo's strength (0..1). `pulseCount` is how many
-# times the ring dips and returns to full strength before it fades (0..8; 0
-# draws a plain fade), and `durationMs` is the whole lifetime, pulse and fade
-# included (0..; 0 hides it immediately).
-focusRing = { enabled = true, color = "accent", durationMs = 900, strokeWidth = 3.0, outset = 3.0, glowRadius = 6.0, glowOpacity = 0.35, pulseCount = 2 }
-
 # Transient Toast hint drawn on the Interaction Overlay (e.g. "3 / 4" after a
 # Space switch). `durationMs` is how long the block stays fully opaque between
 # its 180ms slide-in and its 300ms slide-out/fade; `position` accepts only
 # "top" in this build. `shadow` casts the default plate shadow; `stroke` draws
 # a border only when `width` is greater than 0, and its `color` takes the same
-# forms as `focusRing.color`.
+# forms as `stroke.color`.
 toast = { enabled = true, durationMs = 800, position = "top", shadow = true, stroke = { color = "white", width = 0 } }
 
 # Preset focused-window shares visited by the ratio cycle shortcut. Values must

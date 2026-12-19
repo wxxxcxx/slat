@@ -166,40 +166,6 @@ impl Validator<'_> {
         Ok(number)
     }
 
-    /// A whole number at or above zero, for counts and durations.
-    pub(super) fn non_negative_whole_number(
-        &self,
-        value: &ConfigValue,
-        path: &str,
-    ) -> Result<u32, ConfigError> {
-        let number = self.whole_number(value, path)?;
-        u32::try_from(number).map_err(|_| {
-            self.value_error(
-                value,
-                path,
-                format!("expected a non-negative whole number, found {number}"),
-            )
-        })
-    }
-
-    /// A number in the closed `0..=1` interval. The range is refused instead of
-    /// clamped: a typo must not silently become a fully opaque halo.
-    pub(super) fn unit_interval_number(
-        &self,
-        value: &ConfigValue,
-        path: &str,
-    ) -> Result<f64, ConfigError> {
-        let number = self.number(value, path)?;
-        if !number.is_finite() || !(0.0..=1.0).contains(&number) {
-            return Err(self.value_error(
-                value,
-                path,
-                format!("expected a number between 0 and 1, found {number}"),
-            ));
-        }
-        Ok(number)
-    }
-
     pub(super) fn whole_number(&self, value: &ConfigValue, path: &str) -> Result<i64, ConfigError> {
         let number = self.number(value, path)?;
         if !number.is_finite() || number.fract() != 0.0 || number.abs() >= i64::MAX as f64 {

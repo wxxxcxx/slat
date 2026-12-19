@@ -643,6 +643,18 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：Monocle 的目标求值、交接写入集合与退出路径由确定性测试覆盖；交接时的视觉连续性（旧窗口退回、其余窗口不闪现）与 sheet 抢焦点时的稳定性只能人眼判定，Agent 不得据 status 字段记为 `PASS`。
 - Cleanup：关闭 Monocle，恢复 fixture 窗口的 tile 布局与 Space，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
 
+### RM-UNDERLAY-FOCUS-001 — Resident Underlay focus border
+
+- Class：human-required
+- Profile：macos-27、accessibility、multi-space、visual-observation
+- Capability：Resident Underlay focus border
+- 状态：待人工验收
+
+- Method：Agent `prepare` 一个临时 daemon：当前 Space 一条两窗口 Window Chain、一个 Floating 窗口与一个非受管窗口；人类在平铺窗口间切换焦点、切到浮窗与非受管窗、打开最大化再退出、拖动窗口进入 Slot Drag、切到另一个 Space 再切回。保存截图或短录像，Agent 再 `verify`。
+- Pass：仅实时聚焦的受管平铺窗口背后出现 2pt 柔和亮白细边和极淡底托、无发光，且与最大化 4pt 强调色粗发光边清晰区分；同 Space 内切换焦点时同一图层平滑滑移/缩放到新窗口，首次出现与跨 Space 切换直接就位不从 `(0,0)` 飞入；切到浮窗、非受管窗或无焦点时边框立即隐藏；最大化或拖放进行中自动让位；旧 `focusRing` 配置只产生未知键警告并照常加载。缺少 `multi-space` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Evidence boundary：确定性测试只能证明 `Focused` token、优先级、实时焦点门控与 `BackdropSurfaceKey::Focused` 单例复用/动画分支，实际观感与平滑动效必须人眼确认，登记为 `待人工验收`。
+- Cleanup：关闭临时 fixture、还原 Space 与窗口布局，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
+
 ### RM-STAGE-001 — Stage Manager global pause and recovery
 
 - Class：human-required

@@ -5,7 +5,7 @@ use super::surface::overlay_decorations;
 use super::window::slot_handle_facts;
 use spool_domain::{
     BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, LogicalWindowId,
-    Rect, SlotDragHandlePlacement, SpaceId,
+    Rect, SlotDragHandlePlacement,
 };
 use std::time::{Duration, Instant};
 
@@ -27,13 +27,12 @@ fn surface(key: BackdropSurfaceKey, state: BackdropState) -> BackdropSurface {
 /// The files are stripped **before** concatenation: joining them first and
 /// splitting once would truncate at the first file that has tests, silently
 /// dropping every later file from the guard.
-fn module_sources() -> [(&'static str, &'static str); 13] {
+fn module_sources() -> [(&'static str, &'static str); 12] {
     [
         ("affinity", include_str!("affinity.rs")),
         ("divider", include_str!("divider.rs")),
         ("divider_paint", include_str!("divider_paint.rs")),
         ("facts", include_str!("facts.rs")),
-        ("focus_ring", include_str!("focus_ring.rs")),
         ("layout", include_str!("layout.rs")),
         ("feedback", include_str!("feedback.rs")),
         ("mod", include_str!("mod.rs")),
@@ -69,96 +68,8 @@ fn no_surfaces_means_no_overlay_layers() {
     assert!(overlay_decorations(&presentation, &[]).is_empty());
 }
 
-/// Focus rings are transient, pure-drawing members (ticket 03 of the
-/// focus-truth-monocle spec): the idle facts must count them separately
-/// and never count them as visible layers or as an input shape.
-#[test]
-fn focus_rings_are_counted_separately_from_visible_layers_and_the_shape() {
-    use super::facts::{OverlayPanelFacts, OverlayPanelWindowFacts};
-
-    for rings in [0_usize, 1, 3] {
-        let facts = OverlayPanelFacts::from_parts(
-            OverlayPanelWindowFacts {
-                space: SpaceId(1),
-                // Zero skips the WindowServer lookup; these facts are about
-                // the in-flight ring count, not the window itself.
-                number: 0,
-                frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
-                level: 3,
-                is_visible: true,
-                ignores_mouse_events: true,
-            },
-            Vec::new(),
-            None,
-            None,
-            Vec::new(),
-            rings,
-        );
-        assert_eq!(
-            facts.visible_layer_count, 0,
-            "a ring must never count as a visible layer"
-        );
-        assert_eq!(
-            facts.active_focus_ring_count, rings,
-            "the panel must report every in-flight ring"
-        );
-        assert!(
-            facts.input_shape_rects.is_empty(),
-            "a ring must never install an input shape"
-        );
-    }
-}
-
-/// The ring's halo must come from the stroke itself, never from a filled
-/// silhouette. Apple documents that a supplied `shadowPath` is filled with the
-/// non-zero winding rule; pointing it at the ring's own outline makes Core
-/// Animation cast the shadow of a *solid rectangle* the size of the ring, which
-/// is the blue mask this ticket removes (ticket 06). Core Animation's shadow is
-/// not reachable from a deterministic test, so the rule is structural.
-#[test]
-fn the_ring_casts_its_halo_from_the_stroke_not_a_filled_shadow() {
-    let production = module_production();
-    assert!(
-        !production.contains(".setShadowPath("),
-        "`shadowPath` must stay nil so the shadow is derived from the stroke's \
-         alpha channel instead of a filled rectangle"
-    );
-}
-
-/// The ring enters at full strength: the layer's model opacity is its *end*
-/// state, so the frames around the fade's begin time must be filled from the
-/// fade's start value (`fillMode = backwards`), and the layer must already be
-/// in the panel before its fade is attached. Otherwise the first visible frame
-/// presents the model opacity and the ring pops from invisible to full
-/// strength (ticket 06's "闪一下").
-#[test]
-fn the_ring_enters_at_full_strength_without_a_first_frame_step() {
-    let production = module_production();
-    assert!(
-        production.contains("setFillMode("),
-        "the fade must fill the frames before its begin time from the plan's start"
-    );
-    let fill_mode = production
-        .find("kCAFillModeBackwards")
-        .expect("the fade fills backwards");
-    let layer_inserted = production
-        .find("root.addSublayer(&layer)")
-        .expect("the ring layer is inserted through the panel's root");
-    let fade_attached = production
-        .find(".addAnimation_forKey(")
-        .expect("the fade is attached to the ring layer");
-    assert!(
-        layer_inserted < fade_attached,
-        "the layer must join the panel before its fade starts"
-    );
-    assert!(
-        fill_mode < layer_inserted,
-        "the fill mode is part of the fade the layer then starts"
-    );
-}
-
-/// A focus ring is a layer, never a decoration: the focus state produces no
-/// Overlay decoration at all (the Focus Backdrop was removed in ticket 02).
+/// The resident focused border is a band on the Underlay, never an Overlay
+/// decoration: only drag states may reach the transient Overlay.
 #[test]
 fn no_decoration_state_is_a_focus_surface() {
     let presentation = BackdropPresentationSpec::default();
@@ -166,10 +77,17 @@ fn no_decoration_state_is_a_focus_surface() {
         .iter()
         .enumerate()
         .map(|(index, state)| {
-            surface(
-                BackdropSurfaceKey::Window(LogicalWindowId(index as u64 + 1)),
-                *state,
-            )
+            let key = match state {
+                BackdropState::Focused => BackdropSurfaceKey::Focused,
+                BackdropState::DragSource
+                | BackdropState::DragTarget
+                | BackdropState::DragTargetActive
+                | BackdropState::SplitResize
+                | BackdropState::Maximized => {
+                    BackdropSurfaceKey::Window(LogicalWindowId(index as u64 + 1))
+                }
+            };
+            surface(key, *state)
         })
         .collect();
     let plan = overlay_decorations(&presentation, &surfaces);
@@ -181,7 +99,8 @@ fn no_decoration_state_is_a_focus_surface() {
         !plan
             .values()
             .any(|decoration| decoration.state == BackdropState::SplitResize
-                || decoration.state == BackdropState::Maximized),
+                || decoration.state == BackdropState::Maximized
+                || decoration.state == BackdropState::Focused),
         "resident band states belong to the Underlay"
     );
 }
@@ -199,6 +118,7 @@ fn resident_band_states_never_reach_the_overlay() {
             BackdropSurfaceKey::Window(LogicalWindowId(2)),
             BackdropState::Maximized,
         ),
+        surface(BackdropSurfaceKey::Focused, BackdropState::Focused),
     ];
     let plan = overlay_decorations(&presentation, &surfaces);
     assert!(
@@ -515,8 +435,8 @@ fn no_overlay_refcell_borrow_is_taken_in_a_conditional_scrutinee() {
     assert!(
         unexplained.is_empty(),
         "a `RefCell` borrow in a conditional scrutinee outlives the body; read \
-         the state in its own statement (block-scoped, as `focus_ring` and \
-         `feedback` do) and only then mutate; found: {unexplained:?}"
+         the state in its own statement (block-scoped, as `feedback` does) \
+         and only then mutate; found: {unexplained:?}"
     );
 }
 
