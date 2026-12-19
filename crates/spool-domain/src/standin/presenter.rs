@@ -12,6 +12,10 @@ pub trait StandInPresenter {
     /// its proxy window.
     fn set_mode(&mut self, _stand_in: StandIn, _mode: StandInMode) {}
     fn dismiss(&mut self, stand_in: StandIn);
+    /// Raise an already-shown resident proxy window on its visible Space
+    /// without changing its rect, content or Space binding. Used when a Space
+    /// switch may have hidden a `Transient` window.
+    fn order_in_standin(&mut self, _stand_in: StandIn) {}
     /// Withdraw a stand-in whose real window has just been restored, fading
     /// its opacity to zero over `duration_ms`. `dismiss` stays the immediate
     /// hide every non-restore path uses (Space switch, tiling off, shutdown,

@@ -96,6 +96,14 @@ impl StandInPresenter for SystemStandInPresenter {
         }
     }
 
+    fn order_in_standin(&mut self, stand_in: StandIn) {
+        let stand_in = legacy_logical_to_surface(stand_in);
+        if !self.proxies.is_shown(stand_in) {
+            return;
+        }
+        self.proxies.order_in(stand_in);
+    }
+
     fn dismiss(&mut self, stand_in: StandIn) {
         let stand_in = legacy_logical_to_surface(stand_in);
         // A timeline of a dismissed stand-in can never land: drop its

@@ -33,6 +33,18 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     /// them. Pause/Stage Manager paths keep using `dismiss_all` (hide only).
     fn retire_all(&mut self) {}
     fn retain_presented(&mut self, keep: &BTreeSet<LogicalWindowId>);
+    /// Re-order the presented proxies whose windows belong to a currently
+    /// visible Space. Only already-shown proxies are touched.
+    fn order_in_visible_standins(&mut self, visible: &BTreeSet<LogicalWindowId>) {
+        let targets = self
+            .presented_windows()
+            .into_iter()
+            .filter(|logical| visible.contains(logical))
+            .collect::<Vec<_>>();
+        for logical in targets {
+            self.order_in_standin(logical);
+        }
+    }
     fn set_visible_windows(&mut self, _visible: &BTreeSet<LogicalWindowId>) {}
     fn stand_in_at(&self, _point: spool_domain::Point) -> Option<LogicalWindowId> {
         None

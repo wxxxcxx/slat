@@ -32,6 +32,12 @@ impl StandInPresenter for ManagedStandIns {
         self.presenter.set_mode(stand_in, mode);
     }
 
+    fn order_in_standin(&mut self, stand_in: StandIn) {
+        if self.presented_rects.contains_key(&stand_in) {
+            self.presenter.order_in_standin(stand_in);
+        }
+    }
+
     fn dismiss(&mut self, stand_in: StandIn) {
         if self.forget_presentation(stand_in) {
             self.presenter.dismiss(stand_in);

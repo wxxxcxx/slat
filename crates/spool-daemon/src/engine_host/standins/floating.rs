@@ -187,11 +187,11 @@ where
     }
 
     /// Which stand-ins stand in for a window the user can see.
-    pub(in crate::engine_host) fn sync_standin_visibility(
-        &mut self,
+    fn visible_window_ids(
+        &self,
         visible: &[(spool_domain::SpaceId, DisplayInfo)],
-    ) {
-        let visible_tiling = visible
+    ) -> BTreeSet<LogicalWindowId> {
+        visible
             .iter()
             .flat_map(|(space, _)| {
                 self.spaces
@@ -203,8 +203,52 @@ where
                     .map(|view| view.window_ids())
                     .unwrap_or_default()
             })
-            .collect::<BTreeSet<_>>();
+            .collect()
+    }
+
+    pub(in crate::engine_host) fn sync_standin_visibility(
+        &mut self,
+        visible: &[(spool_domain::SpaceId, DisplayInfo)],
+    ) {
+        let visible_tiling = self.visible_window_ids(visible);
         self.standins.set_visible_windows(&visible_tiling);
+    }
+
+    /// Re-order the presented stand-ins whose windows belong to a visible
+    /// Space. macOS may hide `Transient` windows on a Space switch; ordering
+    /// them in immediately avoids waiting for the snapshot gate and a fresh
+    /// SCK `Ready`.
+    pub(in crate::engine_host) fn order_in_visible_standins(&mut self) {
+        let visible = match self.visible_spaces() {
+            Ok(visible) => visible,
+            Err(error) => {
+                self.report_error("visible display Spaces unreadable", error);
+                return;
+            }
+        };
+        let visible_windows = self.visible_window_ids(&visible);
+        self.standins.order_in_visible_standins(&visible_windows);
+    }
+
+    /// Retire a stand-in whose real window moved to another Space and report
+    /// the move with a bounded `Notice` so no retire path is silent.
+    pub(in crate::engine_host) fn retire_standin_for_space_move(
+        &mut self,
+        window_id: LogicalWindowId,
+        from_space: spool_domain::SpaceId,
+        to_space: spool_domain::SpaceId,
+    ) {
+        self.standins.retire(window_id);
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), self.window_label(window_id).to_string());
+        fields.insert("fromSpace".into(), from_space.0.to_string());
+        fields.insert("toSpace".into(), to_space.0.to_string());
+        fields.insert("reason".into(), "window changed Space".into());
+        self.report_standin_space(
+            spool_domain::DiagnosticLevel::Notice,
+            "stand-in retired; window changed Space",
+            fields,
+        );
     }
 
     pub(in crate::engine_host) fn sync_standin_visibility_from_current_displays(&mut self) {

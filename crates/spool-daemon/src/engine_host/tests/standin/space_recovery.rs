@@ -1,4 +1,4 @@
-//! Visible-Space recovery for snapshot proxies whose cover went missing.
+//! Visible-Space recovery and ordering for snapshot-proxy covers.
 
 use super::super::*;
 use spool_domain::LogicalWindowId;
@@ -229,4 +229,123 @@ fn forgetting_a_window_from_another_space_reports_its_retired_standin() {
         Some("window moved to another Space")
     );
     assert!(retired.fields.contains_key("window"));
+}
+
+fn assert_no_retire_or_dismiss(standins: &RecordingEngineStandIns) {
+    assert!(
+        !standins
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("retire:") || event.starts_with("dismiss:")),
+        "no retire or dismiss happened: {:?}",
+        standins.events.borrow()
+    );
+}
+
+fn world_with_fullscreen_sibling(current_space: SpaceId) -> TestWorld {
+    let mut world = proxied_window_world(SpaceId(7));
+    let mut display = single_display_with_spaces(7, 7);
+    display.spaces = Some(vec![
+        SpaceInfo {
+            id: SpaceId(7),
+            kind: SpaceType::UserDesktop,
+        },
+        SpaceInfo {
+            id: SpaceId(9),
+            kind: SpaceType::FullscreenApp,
+        },
+    ]);
+    display.current_space = Some(current_space);
+    world.displays = vec![display];
+    world.space = current_space;
+    world
+}
+
+/// Item 211 root cause 1: reconciling a fullscreen Space must not read the
+/// previous Owned Space as `managed_before` and silently retire its stand-ins.
+#[test]
+fn visiting_a_fullscreen_space_never_retires_the_previous_spaces_standin() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) =
+        host_with_standin_space_probe(world_with_fullscreen_sibling(SpaceId(7)), standins.clone());
+    host.start();
+    assert!(standins.presented_windows().contains(&LogicalWindowId(1)));
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
+
+    // The user enters a native fullscreen Space: the engine keeps pointing at
+    // Owned Space 7 while reconciling Space 9.
+    world.borrow_mut().space = SpaceId(9);
+    world.borrow_mut().displays[0].current_space = Some(SpaceId(9));
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert_eq!(
+        host.spaces.current_space(),
+        Some(SpaceId(7)),
+        "the engine keeps its Owned Space while a fullscreen Space is active"
+    );
+    assert_no_retire_or_dismiss(&standins);
+    assert!(
+        standins.presented_windows().contains(&LogicalWindowId(1)),
+        "the resident stand-in survives the fullscreen visit: {:?}",
+        standins.presented_windows()
+    );
+
+    world.borrow_mut().space = SpaceId(7);
+    world.borrow_mut().displays[0].current_space = Some(SpaceId(7));
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert!(
+        standins.presented_windows().contains(&LogicalWindowId(1)),
+        "the stand-in is still presented on return: {:?}",
+        standins.presented_windows()
+    );
+    assert!(
+        !diagnostics.0.borrow().iter().any(|event| event.message
+            == "stand-in missing for snapshot proxy; rebuild queued in visible Space"),
+        "returning does not need missing-stand-in recovery: {:?}",
+        diagnostics.0.borrow()
+    );
+    assert_no_retire_or_dismiss(&standins);
+}
+
+/// Item 211 root cause 2: `SpaceChanged` immediately orders in only the
+/// presented stand-ins on visible Spaces, leaving non-visible Spaces alone.
+#[test]
+fn space_changed_orders_in_only_visible_presented_standins() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, _) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    assert!(standins.presented_windows().contains(&LogicalWindowId(1)));
+
+    // Leaving Space 7 for Space 8 must not touch Space 7's stand-in.
+    world.borrow_mut().space = SpaceId(8);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    assert!(
+        standins.order_ins.borrow().is_empty(),
+        "a non-visible Space's stand-in is not ordered in: {:?}",
+        standins.order_ins.borrow()
+    );
+    assert!(
+        standins.presented_windows().contains(&LogicalWindowId(1)),
+        "the single-Space binding keeps Space 7's cover presented: {:?}",
+        standins.presented_windows()
+    );
+
+    // Returning to Space 7 orders its presented cover in immediately.
+    world.borrow_mut().space = SpaceId(7);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    assert_eq!(
+        standins.order_ins.borrow().as_slice(),
+        &[LogicalWindowId(1)],
+        "the visible Space's presented stand-in is ordered in on SpaceChanged"
+    );
+    assert!(
+        standins.presented_windows().contains(&LogicalWindowId(1)),
+        "ordering in does not dismiss or rebuild the cover: {:?}",
+        standins.presented_windows()
+    );
 }

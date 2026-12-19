@@ -106,6 +106,11 @@ impl ProxyWindow {
 pub(crate) trait Proxy {
     fn state(&self) -> ProxyState;
     fn show(&mut self);
+    /// Re-order an already-shown window on its current Space without changing
+    /// its rect or content. Keeps the state `Shown`.
+    fn order_in(&mut self) {
+        self.show();
+    }
     /// Order the window out and keep the instance. This is what `dismiss`
     /// does; only a wrong-Space rebuild or shutdown `retire`s.
     fn hide(&mut self);
@@ -122,6 +127,11 @@ impl Proxy for ProxyWindow {
     }
 
     fn show(&mut self) {
+        self.window.orderFrontRegardless();
+        self.state = self.state.after_show();
+    }
+
+    fn order_in(&mut self) {
         self.window.orderFrontRegardless();
         self.state = self.state.after_show();
     }
@@ -183,6 +193,16 @@ impl<P: Proxy> ProxyRegistry<P> {
             return false;
         };
         proxy.show();
+        true
+    }
+
+    /// Re-orders an already-shown resident proxy. Returns false when none
+    /// exists.
+    pub(crate) fn order_in(&mut self, id: WindowId) -> bool {
+        let Some(proxy) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        proxy.order_in();
         true
     }
 

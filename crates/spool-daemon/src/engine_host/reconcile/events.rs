@@ -112,6 +112,10 @@ where
                 // leaving Space instead of ordering its windows in on top of
                 // the visible one (ADR-0024).
                 self.present_backdrop();
+                // Stand-in proxies are `Transient | IgnoresCycle` too: raise
+                // the visible Space's already-shown covers now instead of
+                // waiting for the snapshot gate and a fresh capture.
+                self.order_in_visible_standins();
             }
             // One App-internal window switch reports this event without an
             // application activation. The ring is played here, before the

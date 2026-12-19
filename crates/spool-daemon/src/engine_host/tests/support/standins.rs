@@ -91,6 +91,8 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) surface_bindings: Rc<RefCell<BTreeMap<LogicalWindowId, WindowId>>>,
     /// Every `rebind_surface` call in order: `(logical, new_surface)`.
     pub(crate) rebinds: Rc<RefCell<Vec<(LogicalWindowId, WindowId)>>>,
+    /// Every `order_in_standin` call, in order.
+    pub(crate) order_ins: Rc<RefCell<Vec<LogicalWindowId>>>,
 }
 
 /// Stand-in platform window numbers are derived from the engine window so a
@@ -123,6 +125,12 @@ impl StandInPresenter for RecordingEngineStandIns {
             self.events
                 .borrow_mut()
                 .push(format!("present:{}", stand_in.0));
+        }
+    }
+
+    fn order_in_standin(&mut self, stand_in: StandIn) {
+        if self.presented.borrow().contains_key(&stand_in) {
+            self.order_ins.borrow_mut().push(stand_in);
         }
     }
 

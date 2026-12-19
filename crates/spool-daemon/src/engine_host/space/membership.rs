@@ -118,9 +118,7 @@ where
         let managed_before_all = self.spaces.managed_window_ids();
         let managed_before = self
             .spaces
-            .current_space()
-            .map(|space| self.spaces.window_ids_for_space(space))
-            .unwrap_or_default()
+            .window_ids_for_space(current_space)
             .into_iter()
             .collect::<BTreeSet<_>>();
 
@@ -294,8 +292,13 @@ where
                 .mark_dirty(spool_domain::DirtyReason::WindowVanished);
         }
         for (window_id, target_space, was_floating) in moves {
-            // The window changed Space (ADR-0024).
-            self.standins.retire(window_id);
+            // The window changed Space (ADR-0024). Only a move to a
+            // different Space retires the stand-in: retiring the previous
+            // Owned Space's cover from a fullscreen Space was the silent
+            // disappearance Item 211 diagnosed.
+            if target_space != current_space {
+                self.retire_standin_for_space_move(window_id, current_space, target_space);
+            }
             if was_floating {
                 self.spaces
                     .insert_floating_into_space(target_space, window_id);

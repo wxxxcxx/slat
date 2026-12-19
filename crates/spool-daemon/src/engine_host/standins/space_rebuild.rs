@@ -301,7 +301,7 @@ where
         ])
     }
 
-    pub(super) fn report_standin_space(
+    pub(in crate::engine_host) fn report_standin_space(
         &self,
         level: DiagnosticLevel,
         message: &str,
