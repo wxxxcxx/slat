@@ -1,0 +1,78 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/standin-capture-and-recovery-polish/issues/01-keep-last-snapshot-and-trace-silent-retire.md",
+  "outcome": "PASS",
+  "runtime_commit": "66bba2e98056a47bfa149a5330f1e78a3b5c1b68",
+  "note": "Deterministic implementation and tests for Item 210 Ticket 01. No real-machine test was run and no daemon was started or restarted; RM-STANDIN-REAPPEAR-001 is registered bidirectionally in the runner and the runbook as pending human acceptance and stays unchecked.",
+  "profiles": {
+    "standin-capture-and-recovery-polish": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "23 suites, 2128 tests passed, 0 failed"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS",
+      "detail": "15 Swift tests in 3 suites passed"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "file policy, fmt, clippy -D warnings, workspace, ledger, IPC schema, document contracts, real-machine metadata (53 cases, 27 core, 21 human), hook tests passed"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "detail": "check-ledger --worktree, cargo test --workspace (2128 passed) and swift test (15 passed) passed"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "detail": "Swift IPC contract checks and Rust IPC contract checks passed"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "Rust-only lifecycle E2E checks passed"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "detail": "staged Swift App and Rust daemon at .build/product"
+    }
+  ],
+  "deterministic_assertions": [
+    "A presented stand-in with a cached snapshot keeps its last valid snapshot when capture fails: capture_failed reports a bounded Notice instead of presenting StandInContent::Blank (crates/spool-daemon/src/standin_host/engine.rs::capture_failed; crates/spool-daemon/src/standin_host/tests/lifecycle.rs::a_capture_failure_keeps_the_last_snapshot_of_a_presented_standin).",
+    "The keep-last-snapshot Notice is bounded to one per failure episode and re-armed by a fresh Ready frame (crates/spool-daemon/src/standin_host/managed.rs capture_failure_reported; crates/spool-daemon/src/standin_host/tests/lifecycle.rs::repeated_capture_failures_report_one_bounded_notice_per_episode).",
+    "The two updated presentation tests now assert the kept screenshot and the new Notice message (crates/spool-daemon/src/standin_host/tests/presentation.rs::a_denied_refresh_keeps_the_existing_standin_and_reports_no_new_frame, ::capture_failure_records_a_visible_diagnostic_and_clears_the_picture_cache — name retained to avoid a test-identity ledger rename).",
+    "retain_presented emits a Notice carrying window and reason for each presented stand-in it retires and stays silent for retained windows (crates/spool-daemon/src/standin_host/engine.rs::retain_presented; crates/spool-daemon/src/standin_host/tests/lifecycle.rs::retaining_presented_reports_each_retired_window_with_reason, ::retaining_presented_keeps_still_managed_windows_silent).",
+    "forget_windows_from_other_spaces_and_dismiss emits a Notice carrying window, reason and space when it retires a presented cover for a window moved to another Space (crates/spool-daemon/src/engine_host/standins/floating.rs; crates/spool-daemon/src/engine_host/tests/standin/space_recovery.rs::forgetting_a_window_from_another_space_reports_its_retired_standin).",
+    "reconcile/mod.rs and transition/host.rs dismiss/retire paths were audited and already report bounded Notice diagnostics (report_appeared_window_deferred and layout-transition restore reason), so no additional emission was added.",
+    "Switching away from Space 7 does not retire or dismiss Space 7's resident stand-in: retain_managed_standins keeps tiling_window_ids across every Known Space (crates/spool-daemon/src/engine_host/tests/standin/space_recovery.rs::switching_away_keeps_another_known_spaces_resident_standin).",
+    "Returning to a visible Space recovers a missing snapshot-proxy cover on the first SpaceChanged reconcile, queuing and rebuilding in the same pass (crates/spool-daemon/src/engine_host/tests/standin/space_recovery.rs::returning_to_a_visible_space_recovers_its_missing_standin_immediately).",
+    "can_join_all_spaces remains false (single-Space binding unchanged); RM-STANDIN-REAPPEAR-001 is registered bidirectionally in scripts/real-machine-regression and docs/agents/real-machine-regression.md as human-required, marked 待人工验收 and unchecked."
+  ],
+  "review_reports": {
+    "normative": "/tmp/w-code-review-normative-01.md",
+    "specification": "/tmp/w-code-review-spec-01.md"
+  },
+  "review_mode": "Two parallel reviewer subagents (normative axis and specification axis) ran against fixed point 1447cac7 on the working-tree diff; their full outputs were copied to the report paths above.",
+  "review_fixes": [
+    "Specification P1 (bounded Notice): capture_failed previously reported every 500 ms refresh Unavailable. Added ManagedStandIns::capture_failure_reported so a keep-last-snapshot episode emits one Notice; Ready ends the episode, and stop/retire_all/forget_presentation clear it. Covered by repeated_capture_failures_report_one_bounded_notice_per_episode.",
+    "Normative 1 (overclaimed docs/evidence + untested forget diagnostic): narrowed the RM-STANDIN-REAPPEAR-001 Pass/Evidence wording to the spec-named paths (retain_presented, forget_windows_from_other_spaces_and_dismiss; reconcile/mod.rs and transition/host.rs already diagnosed) and added forgetting_a_window_from_another_space_reports_its_retired_standin asserting the window/reason Notice.",
+    "Normative 2 (stale test name): renamed capture_failure_records_a_visible_diagnostic_and_clears_the_picture_cache to *_keeps_the_picture_cache, but ./scripts/test-fast's check-ledger --worktree rejected the Rust test rename without a test-ledger edit. Reverted the rename to avoid test-identity churn and added a dedicated accurately named regression test a_capture_failure_keeps_the_last_snapshot_of_a_presented_standin.",
+    "Normative 3 (inconsistent guard): forget_windows_from_other_spaces_and_dismiss now reports only when stand_in_rect confirms a presented cover was retired, matching retain_presented's was_presented guard.",
+    "Normative 4 (window/reason data clump): left as two explicit BTreeMap entries per existing diagnostics convention; the cross-module helper was not introduced to keep the change scoped.",
+    "Normative 5/6 (duplicate retain test boilerplate and 'each' naming): kept the two compact tests because one asserts emitted diagnostics and the other asserts silence for retained windows; noted as minor judgment items without further churn.",
+    "Specification P2 (no-snapshot capture path): kept the existing Blank placeholder behavior, which is the ticket's explicit '此前从未有过截图则保持现有占位行为' branch.",
+    "Specification P2 (other call-site retire paths outside spec §2.2): left membership/moves/rules/handover retire call sites untouched because spec §2.2 names only retain_presented, forget_windows_from_other_spaces_and_dismiss, reconcile/mod.rs and transition/host.rs; those four are now audited and diagnosed."
+  ],
+  "remaining_boundaries": [
+    "No real-machine test was run and no daemon was started or restarted; RM-STANDIN-REAPPEAR-001 remains 待人工验收 and unchecked.",
+    "Real ScreenCaptureKit failure during a native Space switch, retained picture appearance, diagnostic observability on a live desktop, and first-return visual recovery still require human verification.",
+    "Ticket body and spec were not modified per task scope."
+  ]
+}
