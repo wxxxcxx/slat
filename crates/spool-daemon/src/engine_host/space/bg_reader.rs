@@ -55,11 +55,11 @@ impl<R: WindowReading> WindowReading for BackgroundReader<R> {
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
         if let Some(facts) = self.facts.get(&LogicalWindowId(u64::from(window_id.0))) {
-            if !self.allow_inner_size_limits && facts.min_size.is_some() && facts.max_size.is_some()
-            {
-                // Async background layout plans on the engine thread; when
-                // the hydrated facts already carry every constraint, skip
-                // the inner fallback read entirely.
+            if !self.allow_inner_size_limits {
+                // Hydrated facts already merged AX min/max with the
+                // WindowServer constraints on the background worker; a missing
+                // max_size is a legitimate unbounded fact, so never fall back
+                // to the inner read on the engine thread.
                 return Ok(WindowLimits::from_sizes(facts.min_size, facts.max_size));
             }
             let fallback = self.inner.size_limits(window_id);

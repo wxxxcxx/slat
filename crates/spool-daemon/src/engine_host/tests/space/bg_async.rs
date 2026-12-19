@@ -163,7 +163,13 @@ fn async_hydration_and_layout_never_call_main_thread_ax_and_apply_results() {
             .contains(&SpaceId(8))
     );
 
+    world.borrow_mut().limits_reads = 0;
     host.drain_background_space_layout_at(now);
+    assert_eq!(
+        world.borrow().limits_reads,
+        0,
+        "async layout uses hydrated facts even when max_size is None"
+    );
     assert!(
         world.borrow().off_space_writes.is_empty(),
         "async layout queues writes instead of calling the main writer"
