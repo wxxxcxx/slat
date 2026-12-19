@@ -196,6 +196,7 @@ impl SystemCapture {
 impl Capture for SystemCapture {
     fn capture(&self, window_id: WindowId) -> Result<WindowScreenshot, CaptureFailure> {
         let image = self.capture_cg_image(window_id)?;
+        reject_blank_image(&image, window_id)?;
         encode_png(&image)
     }
 
@@ -204,8 +205,42 @@ impl Capture for SystemCapture {
     /// `CGImage`; the picture is never blurred.
     fn capture_decoded(&self, window_id: WindowId) -> Result<WindowScreenshot, CaptureFailure> {
         let image = self.capture_cg_image(window_id)?;
-        screenshot_from_image(&image)
+        let screenshot = screenshot_from_image(&image)?;
+        reject_blank_screenshot(screenshot, window_id)
     }
+}
+
+/// A fully transparent capture is not a usable frame: ScreenCaptureKit returns
+/// one for a window whose Space is not current (or otherwise off screen). Treat
+/// it as a failed capture so the worker keeps retrying instead of caching a
+/// transparent picture.
+fn reject_blank_screenshot(
+    screenshot: WindowScreenshot,
+    window_id: WindowId,
+) -> Result<WindowScreenshot, CaptureFailure> {
+    if !screenshot.has_visible_content() {
+        return Err(blank_frame_failure(window_id));
+    }
+    Ok(screenshot)
+}
+
+fn reject_blank_image(image: &CGImage, window_id: WindowId) -> Result<(), CaptureFailure> {
+    let Some(sharp) = super::snapshot_image::rgba_pixels(image) else {
+        return Ok(());
+    };
+    let width = CGImage::width(Some(image)) as u32;
+    let height = CGImage::height(Some(image)) as u32;
+    if !RgbaPixels::new(sharp, width, height).has_visible_pixels() {
+        return Err(blank_frame_failure(window_id));
+    }
+    Ok(())
+}
+
+fn blank_frame_failure(window_id: WindowId) -> CaptureFailure {
+    CaptureFailure::Unavailable(format!(
+        "blank frame (fully transparent) for window #{}",
+        window_id.0
+    ))
 }
 
 /// Live size of one window in points, read from the CoreGraphics window server.
@@ -308,9 +343,11 @@ fn error_message(error: *mut NSError) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        capture_content_size, capture_pixel_size, screenshot_from_image, usable_content_size,
+        capture_content_size, capture_pixel_size, reject_blank_image, reject_blank_screenshot,
+        screenshot_from_image, usable_content_size,
     };
     use crate::snapshot_image::fixtures::{bitmap, edge_sharpness, step_edge};
+    use spool_domain::{CaptureFailure, WindowId, WindowScreenshot};
 
     #[test]
     fn capture_buffer_follows_the_live_window_after_a_shrink() {
@@ -416,5 +453,39 @@ mod tests {
             edge_sharpness(&rgba, width, height),
             "the production capture stays the sharp source pixels"
         );
+    }
+
+    #[test]
+    fn a_fully_transparent_screenshot_is_rejected_as_unavailable() {
+        let transparent = WindowScreenshot {
+            data: Vec::new(),
+            pixel_width: 2,
+            pixel_height: 1,
+            decoded_rgba: Some(spool_domain::RgbaPixels::new(vec![0u8; 8], 2, 1)),
+        };
+        let error = reject_blank_screenshot(transparent, WindowId(42)).unwrap_err();
+        assert!(matches!(
+            error,
+            CaptureFailure::Unavailable(ref reason)
+                if reason == "blank frame (fully transparent) for window #42"
+        ));
+
+        let visible = WindowScreenshot {
+            data: Vec::new(),
+            pixel_width: 1,
+            pixel_height: 1,
+            decoded_rgba: Some(spool_domain::RgbaPixels::new(vec![0, 0, 0, 255], 1, 1)),
+        };
+        assert!(reject_blank_screenshot(visible, WindowId(42)).is_ok());
+
+        let blank_image = bitmap(2, 1, &[0u8; 8]);
+        let error = reject_blank_image(&blank_image, WindowId(42)).unwrap_err();
+        assert!(matches!(
+            error,
+            CaptureFailure::Unavailable(ref reason)
+                if reason == "blank frame (fully transparent) for window #42"
+        ));
+        let visible_image = bitmap(1, 1, &[0, 0, 0, 255]);
+        assert!(reject_blank_image(&visible_image, WindowId(42)).is_ok());
     }
 }

@@ -154,6 +154,15 @@ fn background_narrow_window_presents_on_space_before_parking() {
         world.borrow().spaces.get(&WindowId(3)),
         Some(&vec![SpaceId(8)])
     );
+    assert_eq!(
+        standins.deferred_registered.borrow().len(),
+        1,
+        "background pre-layout defers the snapshot target instead of starting SCK"
+    );
+    assert!(
+        standins.registered.borrow().is_empty(),
+        "background pre-layout must not start a capture worker"
+    );
 }
 
 #[test]

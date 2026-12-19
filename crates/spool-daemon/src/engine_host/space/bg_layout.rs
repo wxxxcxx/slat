@@ -393,7 +393,7 @@ impl StandInPresenter for BackgroundStandIns<'_> {
 
     fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
         if self.presented.borrow().get(&legacy_key(stand_in)) == Some(&true) {
-            self.inner.register_snapshot(stand_in, target);
+            self.inner.register_deferred_snapshot(stand_in, target);
         }
     }
 

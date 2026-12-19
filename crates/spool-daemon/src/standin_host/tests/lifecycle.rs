@@ -735,3 +735,114 @@ fn retaining_presented_keeps_still_managed_windows_silent() {
     assert!(diagnostics.borrow().is_empty());
     assert!(managed.presented_windows().contains(&logical));
 }
+
+/// A first capture that is fully transparent must not enter `last_screenshots`
+/// or reach the presenter; a later visible frame replaces the blank state.
+#[test]
+fn a_first_blank_frame_is_skipped_and_a_later_visible_frame_is_presented() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let mut managed = managed_with_diagnostics(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+        Box::new(RecordingDiagnostics(diagnostics.clone())),
+    );
+    let window_id = WindowId(80);
+    let logical = legacy_surface_to_logical(window_id);
+    managed.register_snapshot(
+        logical,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let generation = managed.generation_for(logical).unwrap();
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation,
+            screenshot: spool_domain::WindowScreenshot {
+                data: Vec::new(),
+                pixel_width: 2,
+                pixel_height: 1,
+                decoded_rgba: Some(RgbaPixels::new(vec![0u8; 8], 2, 1)),
+            },
+        });
+    managed.drain_events();
+    assert!(
+        !managed.last_screenshots.contains_key(&logical),
+        "a blank first frame must not enter the screenshot cache"
+    );
+    assert!(
+        presented.borrow().is_empty(),
+        "no present for a blank frame"
+    );
+    {
+        let diagnostics = diagnostics.borrow();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(
+            diagnostics[0].message,
+            "stand-in capture returned blank frame; skipping initial write"
+        );
+    }
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation,
+            screenshot: screenshot(11),
+        });
+    managed.drain_events();
+    assert_eq!(
+        managed.last_screenshots.get(&logical),
+        Some(&screenshot(11))
+    );
+}
+
+/// A deferred snapshot target from background pre-layout does not start the
+/// capture worker; becoming visible immediately registers it.
+#[test]
+fn deferred_snapshot_registration_waits_for_visibility_before_capturing() {
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let mut managed = managed(
+        Box::new(Presenter::default()),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+    );
+    let window_id = WindowId(81);
+    let logical = legacy_surface_to_logical(window_id);
+    let target = SnapshotTarget {
+        target_aspect_ratio: 2.0,
+        best_capture_size: Size::new(800.0, 400.0),
+    };
+    managed.register_deferred_snapshot(logical, target);
+    assert!(
+        runtime.borrow().registrations.borrow().is_empty(),
+        "deferred registration must not start capture"
+    );
+    let first_generation = managed.generation_for(logical);
+    assert!(first_generation.is_some());
+    managed.register_deferred_snapshot(logical, target);
+    assert_eq!(
+        managed.generation_for(logical),
+        first_generation,
+        "an identical deferred target keeps its generation"
+    );
+
+    managed.set_visible_windows(&std::collections::BTreeSet::from([logical]));
+    let registrations = runtime.borrow().registrations.borrow().clone();
+    assert_eq!(registrations.len(), 1, "{registrations:?}");
+    assert_eq!(registrations[0].0, window_id);
+    assert!(runtime.borrow().unregistered.borrow().is_empty());
+}

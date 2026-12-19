@@ -9,6 +9,7 @@ use spool_domain::{
     Capture, CaptureFailure, DiagnosticLevel, Rect, Size, WindowId, WindowScreenshot,
 };
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 #[test]
@@ -638,4 +639,141 @@ fn capture_target_uses_the_decoded_capture_path() {
 
     assert!(matches!(event, Some(SnapshotWorkerEvent::Ready { .. })));
     assert_eq!(*capture.decoded_calls.borrow(), 1);
+}
+
+/// Capture stub returning a scripted sequence of frames.
+struct ScriptedCapture {
+    outcomes: RefCell<VecDeque<Result<WindowScreenshot, CaptureFailure>>>,
+    captures: RefCell<usize>,
+}
+
+impl Capture for ScriptedCapture {
+    fn capture(&self, _window_id: WindowId) -> Result<WindowScreenshot, CaptureFailure> {
+        *self.captures.borrow_mut() += 1;
+        self.outcomes
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or_else(screenshot_ok)
+    }
+}
+
+fn screenshot_ok() -> Result<WindowScreenshot, CaptureFailure> {
+    Ok(screenshot())
+}
+
+fn transparent_screenshot() -> WindowScreenshot {
+    WindowScreenshot {
+        data: Vec::new(),
+        pixel_width: 2,
+        pixel_height: 1,
+        decoded_rgba: Some(spool_domain::RgbaPixels::new(vec![0u8; 8], 2, 1)),
+    }
+}
+
+/// The worker rejects a transparent frame itself: it emits `Unavailable`, does
+/// not mark the target captured, and the next refresh retries and succeeds.
+#[test]
+fn a_blank_frame_is_unavailable_and_does_not_mark_the_target_captured() {
+    let desktop = Desktop {
+        live: live(Rect::new(1919.0, 1079.0, 800.0, 400.0)),
+    };
+    let capture = ScriptedCapture {
+        outcomes: RefCell::new(VecDeque::from([
+            Ok(transparent_screenshot()),
+            Ok(screenshot()),
+        ])),
+        captures: RefCell::new(0),
+    };
+    let diagnostics = Diagnostics::default();
+    let mut target = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(100.0, 100.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+    target.resized_ratio = Some(2.0);
+
+    let first = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+    assert!(matches!(
+        first,
+        Some(SnapshotWorkerEvent::Unavailable { generation: 1, .. })
+    ));
+    assert_eq!(target.last_captured_ratio, None);
+    assert!(
+        diagnostics.events.borrow().iter().any(|event| {
+            event.level == DiagnosticLevel::Notice
+                && event.fields.get("reason").map(String::as_str)
+                    == Some("blank frame (fully transparent)")
+        }),
+        "blank frame is diagnosed at Notice: {:?}",
+        diagnostics.events.borrow()
+    );
+
+    let second = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+    assert!(matches!(second, Some(SnapshotWorkerEvent::Ready { .. })));
+    assert_eq!(target.last_captured_ratio, Some(2.0));
+}
+
+/// A deferred resize after only transparent frames keeps retrying instead of
+/// starving with `deferredResize`.
+#[test]
+fn deferred_resize_after_only_blank_frames_retries_instead_of_starving() {
+    let desktop = Desktop {
+        live: live(Rect::new(1919.0, 1079.0, 800.0, 400.0)),
+    };
+    let capture = ScriptedCapture {
+        outcomes: RefCell::new(VecDeque::from([
+            Ok(transparent_screenshot()),
+            Ok(screenshot()),
+        ])),
+        captures: RefCell::new(0),
+    };
+    let diagnostics = Diagnostics::default();
+    let mut target = RefreshTarget::new(
+        WindowId(7),
+        Rect::new(100.0, 100.0, 400.0, 200.0),
+        1,
+        Size::new(800.0, 400.0),
+    );
+    target.resized_ratio = Some(2.0);
+    target.target.target_aspect_ratio = 4.0;
+
+    assert!(matches!(
+        refresh_target(&mut target, &desktop, &capture, &diagnostics),
+        Some(SnapshotWorkerEvent::ResizeRequest { .. })
+    ));
+    let deferred = finish_resize(
+        &mut target,
+        ResizeCompletion::Deferred,
+        &capture,
+        &diagnostics,
+    );
+    assert!(matches!(
+        deferred,
+        Some(SnapshotWorkerEvent::Unavailable { generation: 1, .. })
+    ));
+    assert_eq!(target.last_captured_ratio, None);
+    assert!(
+        diagnostics.events.borrow().iter().all(|event| {
+            event.fields.get("reason").map(String::as_str) != Some("deferredResize")
+        }),
+        "blank frames must not starve the deferred branch"
+    );
+
+    assert!(matches!(
+        refresh_target(&mut target, &desktop, &capture, &diagnostics),
+        Some(SnapshotWorkerEvent::ResizeRequest { .. })
+    ));
+    let retried = finish_resize(
+        &mut target,
+        ResizeCompletion::Deferred,
+        &capture,
+        &diagnostics,
+    );
+    assert!(matches!(
+        retried,
+        Some(SnapshotWorkerEvent::Ready { generation: 1, .. })
+    ));
+    assert_eq!(target.last_captured_ratio, Some(4.0));
+    assert_eq!(*capture.captures.borrow(), 2);
 }

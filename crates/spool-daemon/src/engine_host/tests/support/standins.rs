@@ -64,6 +64,8 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) content: Rc<RefCell<BTreeMap<LogicalWindowId, StandInContent>>>,
     pub(crate) targets: Rc<RefCell<BTreeMap<LogicalWindowId, SnapshotTarget>>>,
     pub(crate) registered: Rc<RefCell<Vec<(LogicalWindowId, SnapshotTarget)>>>,
+    /// Targets remembered by background pre-layout without starting capture.
+    pub(crate) deferred_registered: Rc<RefCell<Vec<(LogicalWindowId, SnapshotTarget)>>>,
     pub(crate) frame_reads: Rc<RefCell<Vec<LogicalWindowId>>>,
     /// Injected Spool-owned platform window frames. A window absent here has
     /// no frame fact, so rect convergence skips it rather than guessing.
@@ -296,6 +298,11 @@ impl EngineStandIns for RecordingEngineStandIns {
     }
     fn set_visible_windows(&mut self, visible: &BTreeSet<LogicalWindowId>) {
         self.visible_windows.borrow_mut().push(visible.clone());
+    }
+    fn register_deferred_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
+        self.deferred_registered
+            .borrow_mut()
+            .push((stand_in, target));
     }
     fn bind_identity(&mut self, logical: LogicalWindowId, surface: WindowId) {
         self.surface_bindings.borrow_mut().insert(logical, surface);

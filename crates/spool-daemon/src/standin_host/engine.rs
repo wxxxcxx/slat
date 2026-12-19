@@ -133,17 +133,20 @@ impl EngineStandIns for ManagedStandIns {
             match event {
                 SnapshotWorkerEvent::ResizeRequest { .. } => unreachable!(),
                 SnapshotWorkerEvent::Ready { screenshot, .. } => {
-                    if !screenshot.has_visible_content()
-                        && self.last_screenshots.contains_key(&logical)
-                    {
+                    if !screenshot.has_visible_content() {
                         if self.blank_frame_reported.insert(logical) {
+                            let message = if self.last_screenshots.contains_key(&logical) {
+                                "stand-in capture returned blank frame; keeping last snapshot"
+                            } else {
+                                "stand-in capture returned blank frame; skipping initial write"
+                            };
                             let mut fields = BTreeMap::new();
                             fields.insert("window".into(), surface.0.to_string());
                             fields
                                 .insert("reason".into(), "blank or fully transparent frame".into());
                             self.diagnostics.report(DiagnosticEvent::new(
                                 DiagnosticLevel::Notice,
-                                "stand-in capture returned blank frame; keeping last snapshot",
+                                message,
                                 fields,
                                 BTreeMap::new(),
                             ));
@@ -269,6 +272,26 @@ impl EngineStandIns for ManagedStandIns {
                 }
             }
         }
+    }
+
+    fn register_deferred_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
+        if self.surface_for(stand_in).is_none() {
+            return;
+        }
+        if self.active_worker_targets.contains(&stand_in) {
+            // An active worker still holds the previous generation for this
+            // target; rewriting it here would make its events stale forever.
+            return;
+        }
+        if self
+            .snapshot_targets
+            .get(&stand_in)
+            .is_some_and(|(_, existing)| *existing == target)
+        {
+            return;
+        }
+        let generation = self.next_generation();
+        self.snapshot_targets.insert(stand_in, (generation, target));
     }
 
     fn set_visible_windows(&mut self, visible: &BTreeSet<LogicalWindowId>) {

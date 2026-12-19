@@ -64,6 +64,11 @@ pub(crate) trait EngineStandIns: StandInPresenter {
         }
     }
     fn set_visible_windows(&mut self, _visible: &BTreeSet<LogicalWindowId>) {}
+    /// Remember the snapshot target for a stand-in without starting capture.
+    /// Background-Space pre-layout uses this so SCK is not asked for a window
+    /// whose Space is not current (it would return a fully transparent frame).
+    /// When the Space becomes visible, `set_visible_windows` registers capture.
+    fn register_deferred_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
     fn stand_in_at(&self, _point: spool_domain::Point) -> Option<LogicalWindowId> {
         None
     }
