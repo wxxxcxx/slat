@@ -8,8 +8,8 @@ use spool_domain::{
     OffSpaceWindowFacts, ProcessId, ReadError, Rect, SpaceId, WindowId, WindowReading,
     WindowWriteError, WindowWriting, WriteIntent,
 };
-use std::collections::BTreeMap;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
 /// One background window waiting for its off-Space AX facts.
@@ -138,40 +138,85 @@ fn run_worker<D, W>(
     D: WindowReading,
     W: WindowWriting,
 {
-    while let Ok(command) = commands.recv() {
-        match command {
-            BgSpaceCommand::Hydrate(request) => {
-                let result = desktop.off_space_window_facts(request.pid, request.window);
-                if events
-                    .send(BgSpaceEvent::Hydrated { request, result })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-            BgSpaceCommand::LayoutWrites(request) => {
-                let write_results = request
-                    .writes
-                    .iter()
-                    .map(|write| (write.window, writer.write(write.window, write.intent)))
-                    .collect();
-                let server_frames = request
-                    .place_targets
-                    .keys()
-                    .map(|window| (*window, desktop.window_server_frame(*window)))
-                    .collect();
-                if events
-                    .send(BgSpaceEvent::LayoutApplied {
-                        space: request.space,
-                        place_targets: request.place_targets,
-                        write_results,
-                        server_frames,
-                    })
-                    .is_err()
-                {
+    let mut pending_layouts: VecDeque<BgLayoutWriteRequest> = VecDeque::new();
+    let mut pending_hydrates: VecDeque<BgHydrateRequest> = VecDeque::new();
+    loop {
+        let mut disconnected = false;
+        // Fold every command already waiting in the channel into the two
+        // priority queues. `LayoutWrites` always outranks hydration so slow
+        // off-Space AX scans cannot starve pre-layout writes.
+        loop {
+            match commands.try_recv() {
+                Ok(BgSpaceCommand::LayoutWrites(request)) => pending_layouts.push_back(request),
+                Ok(BgSpaceCommand::Hydrate(request)) => pending_hydrates.push_back(request),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    disconnected = true;
                     break;
                 }
             }
         }
+        if let Some(request) = pending_layouts.pop_front() {
+            if !execute_layout(&desktop, &writer, &events, request) {
+                break;
+            }
+        } else if let Some(request) = pending_hydrates.pop_front() {
+            if !execute_hydrate(&desktop, &events, request) {
+                break;
+            }
+        } else if disconnected {
+            break;
+        } else {
+            match commands.recv() {
+                Ok(BgSpaceCommand::LayoutWrites(request)) => {
+                    if !execute_layout(&desktop, &writer, &events, request) {
+                        break;
+                    }
+                }
+                Ok(BgSpaceCommand::Hydrate(request)) => {
+                    if !execute_hydrate(&desktop, &events, request) {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
     }
+}
+
+fn execute_hydrate<D: WindowReading>(
+    desktop: &D,
+    events: &Sender<BgSpaceEvent>,
+    request: BgHydrateRequest,
+) -> bool {
+    let result = desktop.off_space_window_facts(request.pid, request.window);
+    events
+        .send(BgSpaceEvent::Hydrated { request, result })
+        .is_ok()
+}
+
+fn execute_layout<D: WindowReading, W: WindowWriting>(
+    desktop: &D,
+    writer: &W,
+    events: &Sender<BgSpaceEvent>,
+    request: BgLayoutWriteRequest,
+) -> bool {
+    let write_results = request
+        .writes
+        .iter()
+        .map(|write| (write.window, writer.write(write.window, write.intent)))
+        .collect();
+    let server_frames = request
+        .place_targets
+        .keys()
+        .map(|window| (*window, desktop.window_server_frame(*window)))
+        .collect();
+    events
+        .send(BgSpaceEvent::LayoutApplied {
+            space: request.space,
+            place_targets: request.place_targets,
+            write_results,
+            server_frames,
+        })
+        .is_ok()
 }

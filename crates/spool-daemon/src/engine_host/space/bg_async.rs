@@ -56,6 +56,14 @@ where
                         classify_background_user_desktop_space(&displays, space),
                         BackgroundSpaceLookup::Target(_)
                     ) {
+                        let mut fields = BTreeMap::new();
+                        fields.insert("space".into(), space.0.to_string());
+                        self.desktop_diagnostics.report(DiagnosticEvent::new(
+                            spool_domain::DiagnosticLevel::Debug,
+                            "background Space pre-layout result arrived after Space left background",
+                            fields,
+                            BTreeMap::new(),
+                        ));
                         continue;
                     }
                     self.finalize_background_layout_result(
@@ -218,6 +226,8 @@ where
         let mut retry = item;
         retry.attempts = retry.attempts.saturating_add(1);
         if retry.attempts >= BG_DISCOVERY_MAX_ATTEMPTS {
+            self.background_space_discovery
+                .note_exhausted(retry.space, retry.window, now);
             return;
         }
         retry.not_before = Some(now + BackgroundSpaceDiscovery::cooldown(retry.attempts));
@@ -303,12 +313,28 @@ where
         candidate: Option<usize>,
         now: Instant,
     ) {
-        let write_ok = write_results
-            .iter()
-            .map(|(window, result)| (*window, result.is_ok()))
-            .collect::<BTreeMap<_, _>>();
+        let mut write_ok = BTreeMap::new();
+        let mut has_write_failure = false;
+        for (window, result) in &write_results {
+            if let Err(error) = result {
+                has_write_failure = true;
+                write_ok.insert(*window, false);
+                let mut fields = BTreeMap::new();
+                fields.insert("space".into(), space.0.to_string());
+                fields.insert("window".into(), window.0.to_string());
+                fields.insert("error".into(), error.to_string());
+                self.desktop_diagnostics.report(DiagnosticEvent::new(
+                    spool_domain::DiagnosticLevel::Notice,
+                    "background Space pre-layout write failed",
+                    fields,
+                    BTreeMap::new(),
+                ));
+            } else {
+                write_ok.insert(*window, true);
+            }
+        }
         let mut settle_deviations = Vec::new();
-        let mut unverified = false;
+        let mut frame_missing = false;
         for (surface, target) in &place_targets {
             if write_ok.get(surface) != Some(&true) {
                 continue;
@@ -316,7 +342,7 @@ where
             let observed = match server_frames.get(surface) {
                 Some(Some(observed)) => *observed,
                 _ => {
-                    unverified = true;
+                    frame_missing = true;
                     continue;
                 }
             };
@@ -324,8 +350,19 @@ where
                 settle_deviations.push((LogicalWindowId(u64::from(surface.0)), *target, observed));
             }
         }
-        let needs_settle_retry = !settle_deviations.is_empty();
+        let origin_not_settled = !settle_deviations.is_empty();
+        let needs_settle_retry = has_write_failure || frame_missing || origin_not_settled;
         if needs_settle_retry {
+            let mut reasons = Vec::new();
+            if has_write_failure {
+                reasons.push("writeFailed");
+            }
+            if frame_missing {
+                reasons.push("frameMissing");
+            }
+            if origin_not_settled {
+                reasons.push("originDidNotSettle");
+            }
             let scheduled = self
                 .background_space_discovery
                 .bg_layout_settle
@@ -337,16 +374,24 @@ where
             } else {
                 self.report_unsettled_background_layout(space, &settle_deviations);
             }
+            let mut fields = BTreeMap::new();
+            fields.insert("space".into(), space.0.to_string());
+            fields.insert("reason".into(), reasons.join(","));
+            fields.insert("scheduled".into(), scheduled.to_string());
+            self.desktop_diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Notice,
+                "background Space pre-layout settle retry",
+                fields,
+                BTreeMap::new(),
+            ));
         } else {
             self.background_space_discovery
                 .bg_layout_settle
                 .clear(space);
         }
-        let all_writes_ok = write_results.iter().all(|(_, result)| result.is_ok());
         if let Some(windows) = candidate.filter(|windows| *windows > 0)
-            && all_writes_ok
+            && !has_write_failure
             && !needs_settle_retry
-            && !unverified
         {
             self.report_background_layout_applied(space, windows);
         }

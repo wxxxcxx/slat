@@ -401,3 +401,31 @@ fn failed_off_space_read_is_diagnosed_and_cools_down_without_spinning() {
         "the item stays queued for a cooled-down retry"
     );
 }
+
+#[test]
+fn exhausted_hydration_item_skips_enqueue_during_cooldown() {
+    let (mut host, world, _) = background_host(
+        &[background_window(3)],
+        vec![(WindowId(3), standard_facts())],
+    );
+    world.borrow_mut().fail_off_space_for.insert(WindowId(3));
+    host.start();
+    let now = Instant::now();
+
+    host.drain_background_space_discovery(now);
+    assert_eq!(world.borrow().off_space_reads.len(), 1);
+    host.drain_background_space_discovery(now + Duration::from_secs(1));
+    assert_eq!(world.borrow().off_space_reads.len(), 2);
+    host.drain_background_space_discovery(now + Duration::from_secs(3));
+    assert_eq!(world.borrow().off_space_reads.len(), 3);
+    assert!(host.background_space_discovery.queue.is_empty());
+
+    let displays = world.borrow().displays.clone();
+    host.enqueue_background_space_windows(&displays, &BTreeSet::new());
+    assert!(
+        host.background_space_discovery.queue.is_empty(),
+        "an exhausted item must not re-enter the queue during the 60s cooldown"
+    );
+    host.drain_background_space_discovery(now + Duration::from_secs(4));
+    assert_eq!(world.borrow().off_space_reads.len(), 3);
+}

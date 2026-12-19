@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::engine_host::space::bg_worker::{
-    BackgroundSpaceWorker, BgHydrateRequest, BgLayoutWriteRequest, BgSpaceEvent,
+    BackgroundSpaceWorker, BgHydrateRequest, BgLayoutWriteRequest, BgPlannedWrite, BgSpaceEvent,
     ThreadedBgSpaceWorker,
 };
 use spool_domain::{LogicalWindowId, OffSpaceWindowFacts};
@@ -441,6 +441,7 @@ fn async_layout_applied_is_ignored_after_space_becomes_foreground() {
 struct SlowDesktop {
     frames: Arc<Mutex<BTreeMap<WindowId, Rect>>>,
     read_delay: Duration,
+    read_started: Arc<Mutex<Option<WindowId>>>,
 }
 
 impl WindowReading for SlowDesktop {
@@ -467,8 +468,11 @@ impl WindowReading for SlowDesktop {
     fn off_space_window_facts(
         &self,
         _pid: ProcessId,
-        _window_id: WindowId,
+        window_id: WindowId,
     ) -> Result<Option<OffSpaceWindowFacts>, ReadError> {
+        if let Ok(mut started) = self.read_started.lock() {
+            started.get_or_insert(window_id);
+        }
         std::thread::sleep(self.read_delay);
         Ok(Some(standard_facts()))
     }
@@ -541,6 +545,7 @@ fn threaded_bg_worker_keeps_main_drains_fast_under_slow_ax() {
     let desktop = SlowDesktop {
         frames: Arc::clone(&frames),
         read_delay: Duration::from_millis(150),
+        read_started: Arc::new(Mutex::new(None)),
     };
     let writer = SlowWriter {
         frames: Arc::clone(&frames),
@@ -608,5 +613,168 @@ fn threaded_bg_worker_keeps_main_drains_fast_under_slow_ax() {
             .ok()
             .is_some_and(|writes| writes.contains(&WindowId(3))),
         "the worker executed the planned off-Space write"
+    );
+}
+
+#[test]
+fn threaded_bg_worker_prioritizes_layout_writes_over_queued_hydrates() {
+    let frames = Arc::new(Mutex::new(BTreeMap::new()));
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let read_started = Arc::new(Mutex::new(None));
+    let desktop = SlowDesktop {
+        frames: Arc::clone(&frames),
+        read_delay: Duration::from_millis(120),
+        read_started: Arc::clone(&read_started),
+    };
+    let writer = SlowWriter {
+        frames: Arc::clone(&frames),
+        writes: Arc::clone(&writes),
+        write_delay: Duration::from_millis(1),
+    };
+    let mut worker = ThreadedBgSpaceWorker::new(desktop, writer);
+    let hydrate = |window: u32| BgHydrateRequest {
+        space: SpaceId(8),
+        window: WindowId(window),
+        pid: ProcessId(9),
+        screen_bounds: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        attempts: 0,
+    };
+    assert!(worker.submit_hydrate(hydrate(1)));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !read_started
+        .lock()
+        .is_ok_and(|started| *started == Some(WindowId(1)))
+    {
+        assert!(Instant::now() < deadline, "first hydration never started");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(worker.submit_hydrate(hydrate(2)));
+    assert!(worker.submit_hydrate(hydrate(3)));
+    let target = Rect::new(10.0, 10.0, 300.0, 200.0);
+    assert!(worker.submit_layout_writes(BgLayoutWriteRequest {
+        space: SpaceId(8),
+        writes: vec![BgPlannedWrite {
+            window: WindowId(1),
+            intent: WriteIntent::place(target, false),
+        }],
+        place_targets: BTreeMap::from([(WindowId(1), target)]),
+    }));
+    let mut order = Vec::new();
+    while order.len() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "worker events not drained: {order:?}"
+        );
+        for event in worker.drain_events() {
+            order.push(match event {
+                BgSpaceEvent::Hydrated { .. } => "hydrate",
+                BgSpaceEvent::LayoutApplied { .. } => "layout",
+            });
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        order,
+        vec!["hydrate", "layout"],
+        "the queued layout write must overtake the remaining hydrates"
+    );
+}
+
+#[test]
+fn async_write_failure_and_missing_frame_report_and_reschedule_settle() {
+    let (mut host, _world, diagnostics, fake) = async_background_host(&[background_window(3)]);
+    host.start();
+    let now = Instant::now();
+    admit_via_events(&mut host, &fake, now);
+
+    host.drain_background_space_layout_at(now);
+    let request = fake
+        .state
+        .borrow()
+        .layout_requests
+        .first()
+        .cloned()
+        .expect("layout request");
+    let target = request.place_targets[&WindowId(3)];
+    fake.state
+        .borrow_mut()
+        .events
+        .push_back(BgSpaceEvent::LayoutApplied {
+            space: SpaceId(8),
+            place_targets: request.place_targets.clone(),
+            write_results: vec![(
+                WindowId(3),
+                Err(WindowWriteError::Platform("AX write rejected".into())),
+            )],
+            server_frames: BTreeMap::from([(WindowId(3), Some(target))]),
+        });
+    host.drain_background_space_events(now);
+
+    assert!(diagnostics.0.borrow().iter().any(|event| {
+        event.message == "background Space pre-layout write failed"
+            && event.fields.get("window").map(String::as_str) == Some("3")
+            && event.fields.get("error").map(String::as_str) == Some("AX write rejected")
+    }));
+    assert!(diagnostics.0.borrow().iter().any(|event| {
+        event
+            .fields
+            .get("reason")
+            .is_some_and(|reason| reason.contains("writeFailed"))
+    }));
+    assert!(
+        host.background_space_discovery
+            .bg_layout_dirty
+            .contains(&SpaceId(8))
+    );
+    assert_eq!(
+        host.background_space_discovery
+            .bg_layout_settle
+            .retries_used(SpaceId(8)),
+        1
+    );
+    assert!(
+        !diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "background Space pre-layout applied")
+    );
+
+    // Next attempt: write succeeded but the compositor frame is missing.
+    host.drain_background_space_layout_at(now + Duration::from_millis(200));
+    let second = fake
+        .state
+        .borrow()
+        .layout_requests
+        .last()
+        .cloned()
+        .expect("second layout request");
+    fake.state
+        .borrow_mut()
+        .events
+        .push_back(BgSpaceEvent::LayoutApplied {
+            space: SpaceId(8),
+            place_targets: second.place_targets.clone(),
+            write_results: vec![(WindowId(3), Ok(()))],
+            server_frames: BTreeMap::from([(WindowId(3), None)]),
+        });
+    host.drain_background_space_events(now + Duration::from_millis(200));
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| event
+            .fields
+            .get("reason")
+            .is_some_and(|reason| reason.contains("frameMissing"))),
+        "a missing readback frame reports a visible diagnostic"
+    );
+    assert_eq!(
+        host.background_space_discovery
+            .bg_layout_settle
+            .retries_used(SpaceId(8)),
+        2
+    );
+    assert!(
+        host.background_space_discovery
+            .bg_layout_dirty
+            .contains(&SpaceId(8))
     );
 }

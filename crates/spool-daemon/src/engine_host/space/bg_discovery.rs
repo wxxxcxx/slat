@@ -25,6 +25,9 @@ pub(in crate::engine_host) const BG_DISCOVERY_BUDGET_PER_TICK: usize = 2;
 pub(in crate::engine_host) const BG_DISCOVERY_QUEUE_LIMIT: usize = 64;
 const BG_DISCOVERY_BASE_COOLDOWN: Duration = Duration::from_secs(1);
 const BG_DISCOVERY_MAX_COOLDOWN: Duration = Duration::from_secs(30);
+/// Exhausted hydration items stay out of the enqueue path for this long so
+/// one unreadable off-Space window cannot refill the worker forever.
+const BG_DISCOVERY_EXHAUSTED_COOLDOWN: Duration = Duration::from_secs(60);
 pub(super) const BG_DISCOVERY_MAX_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone)]
@@ -49,6 +52,8 @@ pub(in crate::engine_host) struct BackgroundSpaceDiscovery {
     /// Rejected non-standard `(space, window)` pairs, so a visible-space sync
     /// does not re-enqueue and re-read them every pass.
     rejected: BTreeSet<(SpaceId, WindowId)>,
+    /// Exhausted `(space, window)` pairs cooling down until the stored instant.
+    exhausted_until: BTreeMap<(SpaceId, WindowId), Instant>,
     /// Hydrated facts retained for ticket 03's instant pre-layout pass.
     pub(in crate::engine_host) hydrated_facts: BTreeMap<(SpaceId, WindowId), OffSpaceWindowFacts>,
     /// Hydration requests currently owned by the background worker.
@@ -92,14 +97,38 @@ impl BackgroundSpaceDiscovery {
         });
         EnqueueOutcome::Enqueued
     }
-
+    pub(super) fn note_exhausted(&mut self, space: SpaceId, window: WindowId, now: Instant) {
+        if self.exhausted_until.len() >= BG_DISCOVERY_QUEUE_LIMIT {
+            self.exhausted_until.clear();
+        }
+        self.exhausted_until
+            .insert((space, window), now + BG_DISCOVERY_EXHAUSTED_COOLDOWN);
+    }
+    pub(super) fn clear_exhausted(&mut self, space: SpaceId, window: WindowId) {
+        self.exhausted_until.remove(&(space, window));
+    }
+    /// True while an exhausted pair cools down; expired entries are pruned.
+    pub(super) fn exhausted_cooling(
+        &mut self,
+        space: SpaceId,
+        window: WindowId,
+        now: Instant,
+    ) -> bool {
+        if let Some(&until) = self.exhausted_until.get(&(space, window)) {
+            if now < until {
+                return true;
+            }
+            self.exhausted_until.remove(&(space, window));
+        }
+        false
+    }
     pub(super) fn reject(&mut self, space: SpaceId, window: WindowId) {
+        self.clear_exhausted(space, window);
         if self.rejected.len() >= BG_DISCOVERY_QUEUE_LIMIT {
             self.rejected.clear();
         }
         self.rejected.insert((space, window));
     }
-
     pub(super) fn next_ready_index(&self, now: Instant) -> Option<usize> {
         self.queue.iter().position(|item| {
             !self
@@ -243,6 +272,13 @@ where
                 if admitted || ignored {
                     continue;
                 }
+                if self.background_space_discovery.exhausted_cooling(
+                    space,
+                    window.id,
+                    Instant::now(),
+                ) {
+                    continue;
+                }
                 match self.background_space_discovery.enqueue(
                     space,
                     window.id,
@@ -333,6 +369,8 @@ where
             if !self.spaces.insert_floating_into_space(item.space, logical) {
                 return BackgroundHydration::Failed("background Known Space unavailable".into());
             }
+            self.background_space_discovery
+                .clear_exhausted(item.space, item.window);
             self.background_space_discovery.mark_dirty(item.space);
             return BackgroundHydration::Admitted;
         }
@@ -342,6 +380,8 @@ where
         {
             return BackgroundHydration::Failed("background Known Space unavailable".into());
         }
+        self.background_space_discovery
+            .clear_exhausted(item.space, item.window);
         self.background_space_discovery
             .seed_hydrated_facts(item.space, item.window, facts);
         self.background_space_discovery.mark_dirty(item.space);
@@ -393,6 +433,21 @@ mod tests {
                 .next_ready_index(now + BackgroundSpaceDiscovery::cooldown(1))
                 .is_some()
         );
+    }
+
+    #[test]
+    fn exhausted_item_is_cooled_down_then_allowed_after_60s() {
+        let mut queue = BackgroundSpaceDiscovery::default();
+        let now = Instant::now();
+        queue.note_exhausted(SpaceId(8), WindowId(1), now);
+        assert!(queue.exhausted_cooling(SpaceId(8), WindowId(1), now + Duration::from_secs(59)));
+        assert!(!queue.exhausted_cooling(
+            SpaceId(8),
+            WindowId(1),
+            now + BG_DISCOVERY_EXHAUSTED_COOLDOWN
+        ));
+        queue.clear_exhausted(SpaceId(8), WindowId(1));
+        assert!(!queue.exhausted_cooling(SpaceId(8), WindowId(1), now));
     }
 
     #[test]
