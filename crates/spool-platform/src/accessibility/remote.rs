@@ -100,26 +100,104 @@ pub(crate) fn locate_window_remotely(
     let Some(create) = create_with_remote_token() else {
         return Ok(None);
     };
-    if let Some(element_id) = cached_remote_element_id(pid, window_id)
-        && let Some(element) = remote_element(create, pid, element_id, window_id)?
-    {
-        return Ok(Some(element));
-    }
-    // The cached id stopped naming this window (it was reused or closed).
-    forget_remote_element_id(pid, window_id);
+    probe_cached_remote(
+        cached_remote_element_id(pid, window_id),
+        |element_id| remote_element(create, pid, element_id, window_id),
+        || forget_remote_element_id(pid, window_id),
+        || {
+            let Some(token) = remote_token(pid, 0) else {
+                return Err(ReadError::Platform(
+                    "the off-Space AX token could not be allocated".into(),
+                ));
+            };
+            let bytes = CFMutableData::mutable_byte_ptr(Some(&*token));
+            if bytes.is_null() {
+                return Err(ReadError::Platform(
+                    "the off-Space AX token has no mutable bytes".into(),
+                ));
+            }
+            scan_remote_candidates(
+                Instant::now() + REMOTE_SCAN_BUDGET,
+                window_id,
+                |element_id| {
+                    // SAFETY: `bytes` points at the token's 0x14 mutable bytes and
+                    // the element-id field is in range. The token is not read from
+                    // Rust while the C function runs.
+                    unsafe {
+                        ptr::copy_nonoverlapping(
+                            element_id.to_ne_bytes().as_ptr(),
+                            bytes.add(REMOTE_TOKEN_ELEMENT_ID_OFFSET),
+                            8,
+                        );
+                    }
+                    let Some(element) = created_remote_element(create, &token) else {
+                        return Ok(None);
+                    };
+                    // Identity is the local `_AXUIElementGetWindow`; only a
+                    // candidate that resolves to the requested window pays for the
+                    // role read below, and a single unreadable candidate (for
+                    // example `AXErrorIllegalArgument` from an illegal element id)
+                    // is skipped instead of ending the whole scan.
+                    let matched = classify_candidate_probe(|| {
+                        if window_id_of(&element)? != Some(window_id) {
+                            return Ok(false);
+                        }
+                        bound_window_messaging_timeout(&element);
+                        is_window_role(&element)
+                    })?;
+                    if matched {
+                        remember_remote_element_id(pid, window_id, element_id);
+                        Ok(Some(element))
+                    } else {
+                        Ok(None)
+                    }
+                },
+            )
+        },
+    )
+}
 
-    let Some(token) = remote_token(pid, 0) else {
-        return Err(ReadError::Platform(
-            "the off-Space AX token could not be allocated".into(),
-        ));
-    };
-    let bytes = CFMutableData::mutable_byte_ptr(Some(&*token));
-    if bytes.is_null() {
-        return Err(ReadError::Platform(
-            "the off-Space AX token has no mutable bytes".into(),
-        ));
+/// Probe one cached element id, falling back to a full scan when the cache is
+/// missing or stale. Only an accessibility denial is fatal; any other probe
+/// error forgets the stale id and lets the scan find the window again.
+pub(super) fn probe_cached_remote<T>(
+    cached: Option<u64>,
+    mut probe_cached: impl FnMut(u64) -> Result<Option<T>, ReadError>,
+    mut forget: impl FnMut(),
+    scan: impl FnOnce() -> Result<Option<T>, ReadError>,
+) -> Result<Option<T>, ReadError> {
+    let mut cached_error = None;
+    if let Some(element_id) = cached {
+        match probe_cached(element_id) {
+            Ok(Some(hit)) => return Ok(Some(hit)),
+            Ok(None) => forget(),
+            Err(ReadError::AccessibilityDenied) => return Err(ReadError::AccessibilityDenied),
+            Err(error) => {
+                forget();
+                cached_error = Some(error);
+            }
+        }
     }
-    let deadline = Instant::now() + REMOTE_SCAN_BUDGET;
+    match scan()? {
+        Some(hit) => Ok(Some(hit)),
+        None => match cached_error {
+            Some(error) => Err(error),
+            None => Ok(None),
+        },
+    }
+}
+
+/// Walk candidate element ids within `deadline`, skipping candidates whose
+/// probe reports an ordinary read failure so a later candidate can still hit.
+/// Accessibility denial aborts immediately because every later candidate
+/// would fail the same way; when nothing matches, the first read failure is
+/// returned rather than reported as an absent window.
+pub(super) fn scan_remote_candidates<T>(
+    deadline: Instant,
+    window_id: WindowId,
+    mut probe: impl FnMut(u64) -> Result<Option<T>, ReadError>,
+) -> Result<Option<T>, ReadError> {
+    let mut first_error = None;
     for element_id in 0..=REMOTE_ELEMENT_ID_LIMIT {
         if Instant::now() >= deadline {
             return Err(ReadError::Timeout(format!(
@@ -127,32 +205,33 @@ pub(crate) fn locate_window_remotely(
                 window_id.0
             )));
         }
-        // SAFETY: `bytes` points at the token's 0x14 mutable bytes and the
-        // element-id field is in range. The token is not read from Rust while
-        // the C function runs.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                element_id.to_ne_bytes().as_ptr(),
-                bytes.add(REMOTE_TOKEN_ELEMENT_ID_OFFSET),
-                8,
-            );
-        }
-        let Some(element) = created_remote_element(create, &token) else {
-            continue;
-        };
-        // Identity is the local `_AXUIElementGetWindow`; only a candidate that
-        // resolves to the requested window pays for the role read below, and
-        // it carries the ordinary read ceiling so an unresponsive application
-        // cannot hold the scan past its budget.
-        if window_id_of(&element)? == Some(window_id) {
-            bound_window_messaging_timeout(&element);
-            if is_window_role(&element)? {
-                remember_remote_element_id(pid, window_id, element_id);
-                return Ok(Some(element));
+        match probe(element_id) {
+            Ok(Some(hit)) => return Ok(Some(hit)),
+            Ok(None) => {}
+            Err(ReadError::AccessibilityDenied) => return Err(ReadError::AccessibilityDenied),
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
             }
         }
     }
-    Ok(None)
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(None),
+    }
+}
+
+/// A single candidate that cannot be read is not the requested window; only
+/// accessibility denial is fatal.
+pub(super) fn classify_candidate_probe(
+    probe: impl FnOnce() -> Result<bool, ReadError>,
+) -> Result<bool, ReadError> {
+    match probe() {
+        Err(ReadError::AccessibilityDenied) => Err(ReadError::AccessibilityDenied),
+        Err(_) => Ok(false),
+        Ok(matched) => Ok(matched),
+    }
 }
 
 /// Build a 20-byte remote token for one `(pid, element id)` pair.

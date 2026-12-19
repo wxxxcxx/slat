@@ -438,3 +438,52 @@ fn dump_snapshot_identifies_standin_proxies_and_their_real_window() {
     assert!(proxied.parked, "{proxied:?}");
     assert!(proxied.layout.is_some(), "{proxied:?}");
 }
+
+/// A window on a background Space is absent from the on-screen CG enumeration,
+/// so the dump must ask WindowServer by id for its live frame instead of
+/// falling back to the stale AX snapshot frame.
+#[test]
+fn dump_reports_background_window_real_bounds_from_window_server() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|live| live.id() == WindowId(1))
+        .expect("window 1 exists")
+        .window
+        .is_on_screen = false;
+    host.note_focus_event(Some(WindowId(3)));
+
+    let stale = Rect::new(10.0, 20.0, 300.0, 200.0);
+    let live = Rect::new(400.0, 500.0, 640.0, 480.0);
+    {
+        let mut state = world.borrow_mut();
+        state.frames.insert(WindowId(1), stale);
+        state.window_server_frames.insert(WindowId(1), live);
+        state.cg_inventory_readable = true;
+    }
+
+    let snapshot = host.dump_snapshot();
+    let space = snapshot
+        .displays
+        .iter()
+        .flat_map(|display| display.spaces.iter())
+        .chain(snapshot.unowned_spaces.iter())
+        .find(|space| space.id == 7)
+        .expect("Space 7 is dumped");
+    let window = space
+        .windows
+        .iter()
+        .find(|window| window.window_id == 1)
+        .expect("window 1 is managed in Space 7");
+    let real = window.real.expect("the dump reports the real frame");
+    assert!(
+        (real.x - live.origin.x).abs() <= 0.5
+            && (real.y - live.origin.y).abs() <= 0.5
+            && (real.width - live.size.width).abs() <= 0.5
+            && (real.height - live.size.height).abs() <= 0.5,
+        "the real frame is the live WindowServer frame, not the stale snapshot: {real:?}"
+    );
+}

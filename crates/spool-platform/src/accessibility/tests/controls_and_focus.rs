@@ -7,7 +7,8 @@ use crate::accessibility::element::{
     CONTROL_BUTTON_MESSAGING_TIMEOUT_SECONDS, MESSAGING_TIMEOUT_SECONDS,
 };
 use crate::accessibility::remote::{
-    REMOTE_ELEMENT_ID_CACHE_LIMIT, REMOTE_ELEMENT_ID_LIMIT, REMOTE_SCAN_BUDGET, remote_token,
+    REMOTE_ELEMENT_ID_CACHE_LIMIT, REMOTE_ELEMENT_ID_LIMIT, REMOTE_SCAN_BUDGET,
+    probe_cached_remote, remote_token, scan_remote_candidates,
 };
 use crate::accessibility::window::{FocusSource, first_matching_candidate, focus_sources};
 use objc2_application_services::AXError;
@@ -16,7 +17,7 @@ use spool_domain::{
     WindowWriteError,
 };
 use std::cell::Cell;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The private entry point reads a fixed 20-byte token: pid at 0, an unused
 /// word at 4, the `coco` marker at 8, and the element id at 0x0c. yabai and
@@ -318,5 +319,125 @@ fn the_single_window_fallback_surfaces_a_read_failure_when_nothing_matches() {
             WindowId(1),
         ),
         Ok(None)
+    );
+}
+
+/// One illegal element id (`AXErrorIllegalArgument`, `-25201`) must not end
+/// the whole off-Space scan before a later candidate names the target window.
+#[test]
+fn off_space_scan_skips_a_candidate_that_returns_illegal_argument() {
+    let scanned = Cell::new(0usize);
+    let hit = scan_remote_candidates(
+        Instant::now() + Duration::from_secs(1),
+        WindowId(42),
+        |element_id| {
+            scanned.set(scanned.get() + 1);
+            if element_id == 0 {
+                Err(ReadError::Platform(
+                    "AX window identifier failed with AXError(-25201)".into(),
+                ))
+            } else if element_id == 3 {
+                Ok(Some(element_id))
+            } else {
+                Ok(None)
+            }
+        },
+    );
+    assert_eq!(hit, Ok(Some(3)));
+    assert_eq!(
+        scanned.get(),
+        4,
+        "candidates after the failing id are tried"
+    );
+}
+
+/// A cached id that answers `-25201` is forgotten and the full scan still
+/// runs instead of surfacing the error or giving up.
+#[test]
+fn stale_cached_remote_id_is_forgotten_and_falls_back_to_scan() {
+    let forgotten = Cell::new(0usize);
+    let hit = probe_cached_remote(
+        Some(12),
+        |element_id| {
+            assert_eq!(element_id, 12);
+            Err(ReadError::Platform(
+                "AX window identifier failed with AXError(-25201)".into(),
+            ))
+        },
+        || forgotten.set(forgotten.get() + 1),
+        || {
+            scan_remote_candidates(
+                Instant::now() + Duration::from_secs(1),
+                WindowId(42),
+                |element_id| {
+                    if element_id == 7 {
+                        Ok(Some(7u64))
+                    } else if element_id < 7 {
+                        Err(ReadError::Platform(
+                            "AX window identifier failed with AXError(-25201)".into(),
+                        ))
+                    } else {
+                        Ok(None)
+                    }
+                },
+            )
+        },
+    );
+    assert_eq!(hit, Ok(Some(7)));
+    assert_eq!(forgotten.get(), 1, "the stale cached id is dropped");
+}
+
+/// Accessibility denial is still fatal on both the cached probe and a scan
+/// candidate; it must bubble up immediately rather than being skipped.
+#[test]
+fn off_space_remote_denial_propagates_from_cache_and_scan() {
+    let scanned = Cell::new(0usize);
+    assert_eq!(
+        probe_cached_remote::<u64>(
+            Some(4),
+            |_| Err(ReadError::AccessibilityDenied),
+            || panic!("denial must not forget then rescan"),
+            || Ok(None),
+        ),
+        Err(ReadError::AccessibilityDenied)
+    );
+    let result = scan_remote_candidates(
+        Instant::now() + Duration::from_secs(1),
+        WindowId(42),
+        |element_id| -> Result<Option<u64>, ReadError> {
+            scanned.set(scanned.get() + 1);
+            if element_id == 0 {
+                Ok(None)
+            } else {
+                Err(ReadError::AccessibilityDenied)
+            }
+        },
+    );
+    assert_eq!(result, Err(ReadError::AccessibilityDenied));
+    assert_eq!(scanned.get(), 2, "the scan stops at the first denial");
+}
+
+/// Skipping unreadable candidates must not turn a scan that found nothing into
+/// "no such window": the first read failure is still the answer.
+#[test]
+fn off_space_scan_reports_first_error_when_nothing_matches() {
+    let hit = scan_remote_candidates(
+        Instant::now() + Duration::from_secs(1),
+        WindowId(42),
+        |element_id| -> Result<Option<u64>, ReadError> {
+            if element_id == 1 {
+                Err(ReadError::Platform(
+                    "AX window identifier failed with AXError(-25201)".into(),
+                ))
+            } else {
+                Ok(None)
+            }
+        },
+    );
+    assert_eq!(
+        hit,
+        Err(ReadError::Platform(
+            "AX window identifier failed with AXError(-25201)".into()
+        ))
     );
 }

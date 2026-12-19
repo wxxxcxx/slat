@@ -219,3 +219,41 @@ fn follow_move_switches_with_command_origin_animation() {
         diagnostics.0.borrow()
     );
 }
+
+/// Item 214: a Space move invalidates the AX snapshot before post-move reads
+/// can succeed. The command path must capture the window's AX facts before the
+/// move and seed them regardless of the invalidated live read.
+#[test]
+fn background_move_seeds_pre_captured_facts_when_live_read_is_invalidated() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) = animated_command_host(standins);
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    let _ = host.scheduler.take_for_tick();
+    diagnostics.0.borrow_mut().clear();
+    // Every live read after `move_windows_to_space` answers the same
+    // `Unavailable("AX window snapshot was invalidated")` production returns.
+    world.borrow_mut().fail_live_after_space_move = true;
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    let seeded = host
+        .background_space_discovery
+        .hydrated_facts
+        .get(&(SpaceId(8), WindowId(1)))
+        .expect("pre-captured AX facts are seeded into the target Space");
+    assert_eq!(seeded.title.as_deref(), Some("Synthetic"));
+    assert!(
+        diagnostics.0.borrow().iter().all(|event| !event
+            .fields
+            .values()
+            .any(|value| value.contains("AX window snapshot was invalidated"))),
+        "the move does not report the invalidated snapshot: {:?}",
+        diagnostics.0.borrow()
+    );
+}

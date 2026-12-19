@@ -92,6 +92,7 @@ where
         windows: &[LogicalWindowId],
         source_space: spool_domain::SpaceId,
         target_space: spool_domain::SpaceId,
+        captured_facts: &BTreeMap<WindowId, OffSpaceWindowFacts>,
     ) -> bool {
         let displays = match self.desktop.displays() {
             Ok(displays) => displays,
@@ -111,7 +112,11 @@ where
             let Some(surface) = self.active_surface(*logical) else {
                 continue;
             };
-            if let Some(facts) = self.moved_window_ax_facts(source_space, surface) {
+            let facts = captured_facts
+                .get(&surface)
+                .cloned()
+                .or_else(|| self.moved_window_ax_facts(source_space, surface));
+            if let Some(facts) = facts {
                 self.background_space_discovery
                     .seed_hydrated_facts(target_space, surface, facts);
             }
@@ -120,7 +125,7 @@ where
         false
     }
 
-    fn moved_window_ax_facts(
+    pub(in crate::engine_host) fn moved_window_ax_facts(
         &self,
         source_space: spool_domain::SpaceId,
         surface: WindowId,
@@ -269,6 +274,21 @@ where
             .iter()
             .filter_map(|logical| self.active_surface(*logical))
             .collect::<Vec<_>>();
+        // Capture AX facts while the snapshot generation is still readable:
+        // the move itself invalidates it before any post-move read could run.
+        // Only a background target consumes an instant pre-layout seed, so a
+        // move onto a visible Space pays no extra AX scan.
+        let captured_facts = if self.space_is_visible(target.space) != Some(false) {
+            BTreeMap::new()
+        } else {
+            surfaces
+                .iter()
+                .filter_map(|surface| {
+                    self.moved_window_ax_facts(source_space, *surface)
+                        .map(|facts| (*surface, facts))
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
         let readback =
             self.dispatch_space_move_and_readback(&surfaces, Some(source_space), target.space);
         match readback.dispatch {
@@ -303,8 +323,12 @@ where
         // A confirmed move into a background UserDesktop Space bypasses
         // membership reconcile, so seed AX facts and mark it for instant
         // pre-layout here before any follow switch changes visibility.
-        let target_visible =
-            self.mark_moved_windows_background_prelayout(&window_ids, source_space, target.space);
+        let target_visible = self.mark_moved_windows_background_prelayout(
+            &window_ids,
+            source_space,
+            target.space,
+            &captured_facts,
+        );
         for window_id in &window_ids {
             if self.try_move_standin_to_space(
                 *window_id,

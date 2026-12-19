@@ -55,7 +55,12 @@ impl WindowReading for TestDesktop {
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
         let mut world = self.0.borrow_mut();
         world.live_read_ids.push(window_id);
-        if world.fail_live_window_for == Some(window_id) || world.fail_live_until_snapshot_ensured {
+        if world.fail_live_until_snapshot_ensured {
+            return Err(ReadError::Unavailable(
+                "AX window snapshot was invalidated".into(),
+            ));
+        }
+        if world.fail_live_window_for == Some(window_id) {
             return Err(ReadError::Unavailable(
                 "synthetic live-window refusal".into(),
             ));
@@ -436,6 +441,13 @@ impl WindowSpaceMoving for TestDesktop {
             .window_move_requests
             .push((window_ids.to_vec(), space));
         let outcome = world.window_move_outcome;
+        if matches!(
+            outcome,
+            WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate
+        ) && world.fail_live_after_space_move
+        {
+            world.fail_live_until_snapshot_ensured = true;
+        }
         if !matches!(
             outcome,
             WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate

@@ -113,6 +113,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         fail_spaces_for: None,
         fail_live_window_for: None,
         fail_live_until_snapshot_ensured: false,
+        fail_live_after_space_move: false,
         fail_live_after_write_for: None,
         fail_displays: false,
         fail_displays_for_reads: Cell::new(0),

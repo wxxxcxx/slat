@@ -190,7 +190,7 @@ where
         // The AX facts trail Spool's own window writes until the next snapshot
         // generation publishes. A dump is a diagnostic, so prefer the immediate
         // WindowServer bounds for the real frame and keep AX facts for titles.
-        let window_bounds = self
+        let mut window_bounds = self
             .desktop
             .window_rects(None)
             .map(|windows| {
@@ -200,6 +200,32 @@ where
                     .collect::<HashMap<WindowId, Rect>>()
             })
             .unwrap_or_default();
+        // `window_rects` enumerates on-screen windows only, so a window in a
+        // background Space is absent even though WindowServer still knows its
+        // live frame. Ask WindowServer by id for the managed windows that were
+        // missing, instead of letting the dump fall back to an old AX snapshot.
+        let missing_surfaces = self
+            .spaces
+            .managed_window_ids()
+            .into_iter()
+            .filter_map(|logical| self.active_surface(logical))
+            .filter(|surface| !window_bounds.contains_key(surface))
+            .collect::<Vec<_>>();
+        if !missing_surfaces.is_empty() {
+            match self.desktop.window_server_windows(&missing_surfaces) {
+                Ok(windows) => {
+                    for window in windows {
+                        if let Some(bounds) = window.cg_bounds {
+                            window_bounds.insert(window.id, bounds);
+                        }
+                    }
+                }
+                Err(error) => self.report_error(
+                    "dump background window bounds unreadable",
+                    error.to_string(),
+                ),
+            }
+        }
         // `kCGWindowIsOnscreen` is not Space-scoped, so the dump's `visible`
         // column cannot come from it alone. Membership in a Visible Space is
         // the Space-scoped fact; when either read is unavailable the answer is

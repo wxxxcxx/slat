@@ -35,6 +35,9 @@ pub(crate) struct TestWorld {
     /// live read fails until a caller waits for a fresh generation.
     pub(crate) fail_live_until_snapshot_ensured: bool,
     pub(crate) fail_live_after_write_for: Option<WindowId>,
+    /// Models the snapshot invalidation every Space move performs: live reads
+    /// start failing with `AX window snapshot was invalidated` after the move.
+    pub(crate) fail_live_after_space_move: bool,
     pub(crate) fail_displays: bool,
     /// Models one display's membership read failing while a sibling display's
     /// read succeeds, which leaves the pass unfinished without dropping the
@@ -206,6 +209,7 @@ impl Default for TestWorld {
             fail_spaces_for: None,
             fail_live_window_for: None,
             fail_live_until_snapshot_ensured: false,
+            fail_live_after_space_move: false,
             fail_live_after_write_for: None,
             fail_displays: false,
             fail_displays_for_reads: Cell::new(0),

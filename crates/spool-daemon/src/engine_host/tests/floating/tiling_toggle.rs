@@ -248,6 +248,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             fail_spaces_for: None,
             fail_live_window_for: None,
             fail_live_until_snapshot_ensured: false,
+            fail_live_after_space_move: false,
             fail_live_after_write_for: None,
             fail_displays: false,
             fail_displays_for_reads: Cell::new(0),

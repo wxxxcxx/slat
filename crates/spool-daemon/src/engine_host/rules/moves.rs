@@ -300,6 +300,13 @@ where
         }
 
         if !attempt.dispatched {
+            // Capture AX facts before the write invalidates the snapshot, and
+            // keep them on the source Space so the later commit can seed the
+            // target without a post-move live read.
+            if let Some(facts) = self.moved_window_ax_facts(source_space, window_id) {
+                self.background_space_discovery
+                    .seed_hydrated_facts(source_space, window_id, facts);
+            }
             match self
                 .desktop
                 .move_windows_to_space(&[window_id], target_space)
@@ -388,10 +395,19 @@ where
             return;
         }
         let logical = self.resolve_surface_unowned(window_id);
+        let captured_facts = self
+            .background_space_discovery
+            .hydrated_facts
+            .get(&(commit.source_space, window_id))
+            .cloned()
+            .map(|facts| (window_id, facts))
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
         let _ = self.mark_moved_windows_background_prelayout(
             &[logical],
             commit.source_space,
             commit.target_space,
+            &captured_facts,
         );
         if let Some(slot) = rule.action.slot()
             && self
