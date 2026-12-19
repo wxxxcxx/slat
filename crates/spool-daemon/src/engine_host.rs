@@ -326,6 +326,10 @@ where
     /// The Space-switch Toast's landing edge (`.scratch/toast/spec.md`): the
     /// last Space the engine presented, so only a real adoption is announced.
     space_toast: toast::SpaceToastEdge,
+    /// Background `UserDesktop` Space discovery and AX fact hydration
+    /// (Item 213 ticket 02). Bounded, foreground-yielding, and marks
+    /// `bg_layout_dirty` for ticket 03.
+    background_space_discovery: space::bg_discovery::BackgroundSpaceDiscovery,
     /// Session-level rule state: decisions, the startup adoption baseline,
     /// the pid first-window map, and bounded move-retry bookkeeping.
     /// [`rules::ledgers::RuleLedgers`] owns every entry; adding a rule-state

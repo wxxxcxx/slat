@@ -74,6 +74,9 @@ where
         // cluster in this engine-loop iteration.
         self.refresh_hovered_standin_control_capabilities();
         self.report_overdue_native_press(now);
+        // Background Space AX hydration is bounded and yields to any live
+        // foreground transition or drag; it never mutates current_space().
+        self.drain_background_space_discovery(now);
         if let Some(mark) = self.scheduler.take_for_tick() {
             self.finish_maximize_lifecycle_exits();
             // A display change's parked rescue runs after those exits: the

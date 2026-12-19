@@ -5,9 +5,9 @@ use crate::appkit;
 use crate::cg;
 use crate::skylight;
 use spool_domain::{
-    DisplayAndSpaceReading, DisplayId, FrontmostApplication, LiveWindow, ProcessId, ReadError,
-    Window, WindowFact, WindowFilterOptions, WindowId, WindowLimits, WindowLimitsAvailability,
-    WindowReading,
+    DisplayAndSpaceReading, DisplayId, FrontmostApplication, LiveWindow, OffSpaceWindowFacts,
+    ProcessId, ReadError, Window, WindowFact, WindowFilterOptions, WindowId, WindowLimits,
+    WindowLimitsAvailability, WindowReading,
 };
 
 impl WindowReading for SystemDesktop {
@@ -297,6 +297,14 @@ impl WindowReading for SystemDesktop {
     /// per-process probe has seen `kAXErrorAttributeUnsupported`.
     fn window_limits_availability(&self) -> WindowLimitsAvailability {
         accessibility::window_limits_availability()
+    }
+
+    fn off_space_window_facts(
+        &self,
+        pid: ProcessId,
+        window_id: WindowId,
+    ) -> Result<Option<OffSpaceWindowFacts>, ReadError> {
+        accessibility::read_off_space_window_facts(pid, window_id)
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {

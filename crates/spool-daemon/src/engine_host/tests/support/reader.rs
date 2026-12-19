@@ -36,6 +36,22 @@ impl WindowReading for TestDesktop {
         Ok(windows)
     }
 
+    fn off_space_window_facts(
+        &self,
+        pid: ProcessId,
+        window_id: WindowId,
+    ) -> Result<Option<spool_domain::OffSpaceWindowFacts>, ReadError> {
+        let mut world = self.0.borrow_mut();
+        world.off_space_reads.push(window_id);
+        if world.fail_off_space_for.contains(&window_id) {
+            return Err(ReadError::Timeout(format!(
+                "synthetic off-Space read for window #{}",
+                window_id.0
+            )));
+        }
+        Ok(world.off_space_facts.get(&(pid, window_id)).cloned())
+    }
+
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
         let mut world = self.0.borrow_mut();
         world.live_read_ids.push(window_id);

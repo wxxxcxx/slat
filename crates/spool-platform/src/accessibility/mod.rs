@@ -26,7 +26,7 @@ pub(crate) use element::{
 pub(crate) use enhanced_ui_guard::with_write_suppression as with_enhanced_ui_suppressed;
 pub(crate) use enhanced_ui_report::install as install_enhanced_ui_diagnostics;
 pub(crate) use limits::{apply_attribute_limits, window_limits_availability};
-pub(crate) use remote::locate_window_remotely;
+pub(crate) use remote::{locate_window_remotely, read_off_space_window_facts};
 pub(crate) use window::{
     focused_live_window, focused_window_within, is_standard_window, live_window, locate_window,
     read_facts, read_facts_within,

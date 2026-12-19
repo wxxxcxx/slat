@@ -126,11 +126,11 @@ pub use overlay::{
 pub use pointer::{PointerEvent, PointerOrigin};
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
-    DisplayAndSpaceReading, FrontmostApplication, LiveWindowRead, PermissionReading,
-    PermissionStatus, PointerReading, PointerWriting, Reach, ReadError, RecentWindowSnapshot,
-    SpaceSwitching, WindowControlState, WindowFact, WindowFactAge, WindowReading,
-    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting, WriteAxes,
-    WriteIntent, WriteKind,
+    DisplayAndSpaceReading, FrontmostApplication, LiveWindowRead, OffSpaceWindowFacts,
+    PermissionReading, PermissionStatus, PointerReading, PointerWriting, Reach, ReadError,
+    RecentWindowSnapshot, SpaceSwitching, WindowControlState, WindowFact, WindowFactAge,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    WriteAxes, WriteIntent, WriteKind,
 };
 pub use presentation::{
     BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BACKDROP_FOCUSED_BACKGROUND_ALPHA,

@@ -1,8 +1,11 @@
-use super::attributes::{string_attribute, window_id_of};
+use super::attributes::{
+    boolean_attribute, copy_attribute, frame, is_attribute_settable, size_attribute_outcome,
+    string_attribute, window_id_of,
+};
 use super::element::{MESSAGING_TIMEOUT_SECONDS, accessibility_granted};
 use objc2_application_services::AXUIElement;
 use objc2_core_foundation::{CFMutableData, CFRetained};
-use spool_domain::{ProcessId, ReadError, WindowId};
+use spool_domain::{OffSpaceWindowFacts, ProcessId, ReadError, WindowId};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
@@ -246,4 +249,31 @@ fn forget_remote_element_id(pid: ProcessId, window_id: WindowId) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(&(pid.0, window_id.0));
+}
+
+/// Read the core AX facts of one off-Space window through the bounded remote
+/// locator, reusing its `(pid, CGWindowID)` element-id cache and scan budget.
+pub(crate) fn read_off_space_window_facts(
+    pid: ProcessId,
+    window_id: WindowId,
+) -> Result<Option<OffSpaceWindowFacts>, ReadError> {
+    let Some(element) = locate_window_remotely(pid, window_id)? else {
+        return Ok(None);
+    };
+    let min_size =
+        super::limits::apply_attribute_read(size_attribute_outcome(&element, "AXMinSize"))?;
+    let max_size =
+        super::limits::apply_attribute_read(size_attribute_outcome(&element, "AXMaxSize"))?;
+    Ok(Some(OffSpaceWindowFacts {
+        role: string_attribute(&element, "AXRole")?,
+        subrole: string_attribute(&element, "AXSubrole")?,
+        min_size,
+        max_size,
+        title: string_attribute(&element, "AXTitle")?.filter(|title| !title.is_empty()),
+        frame: frame(&element),
+        has_titlebar: copy_attribute(&element, "AXCloseButton")?.is_some(),
+        is_resizable: is_attribute_settable(&element, "AXSize")?,
+        is_minimized: boolean_attribute(&element, "AXMinimized")?.unwrap_or(false),
+        is_full_screen: boolean_attribute(&element, "AXFullScreen")?.unwrap_or(false),
+    }))
 }

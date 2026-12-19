@@ -1,4 +1,4 @@
-use crate::{LiveWindow, ProcessId, Rect, WindowId, WindowLimits};
+use crate::{LiveWindow, ProcessId, Rect, Size, WindowId, WindowLimits};
 
 /// The application the user is looking at, as AppKit reports it.
 ///
@@ -41,10 +41,47 @@ pub struct WindowControlState {
 
 /// One named window's facts and size limits, read directly rather than from a
 /// snapshot generation. See [`super::WindowReading::live_window_read_now`].
+/// One named window's facts and size limits, read directly rather than from a
+/// snapshot generation. See [`super::WindowReading::live_window_read_now`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveWindowRead {
     pub live: LiveWindow,
     pub limits: WindowLimits,
+}
+
+/// Core Accessibility facts for one window on a non-active Space, read
+/// through the bounded off-Space remote-token locator.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OffSpaceWindowFacts {
+    pub role: Option<String>,
+    pub subrole: Option<String>,
+    pub min_size: Option<Size>,
+    pub max_size: Option<Size>,
+    pub title: Option<String>,
+    pub frame: Option<Rect>,
+    pub has_titlebar: bool,
+    pub is_resizable: bool,
+    pub is_minimized: bool,
+    pub is_full_screen: bool,
+}
+
+impl OffSpaceWindowFacts {
+    /// The Window Chain's standard-window whitelist, matching
+    /// [`crate::LiveWindow::is_standard_window`].
+    pub fn is_standard_window(&self) -> bool {
+        self.role.as_deref() == Some("AXWindow")
+            && self.subrole.as_deref() == Some(["AX", "StandardWindow"].concat().as_str())
+    }
+
+    /// The same tiling admission predicate foreground windows use, over the
+    /// facts an off-Space read can establish.
+    pub fn is_tiling_eligible(&self) -> bool {
+        self.is_standard_window()
+            && self.has_titlebar
+            && self.is_resizable
+            && !self.is_minimized
+            && !self.is_full_screen
+    }
 }
 
 /// Which snapshot generation read one window's Accessibility facts.

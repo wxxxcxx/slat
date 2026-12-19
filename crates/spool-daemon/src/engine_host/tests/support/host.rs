@@ -250,6 +250,9 @@ pub(crate) fn host_with_state_and_config_and_observer(
         create_space_outcome: None,
         destroy_space_outcome: None,
         move_space_outcome: None,
+        off_space_facts: HashMap::new(),
+        fail_off_space_for: BTreeSet::new(),
+        off_space_reads: Vec::new(),
     };
     let state = Rc::new(RefCell::new(world));
     let diagnostics = TestDiagnostics::default();

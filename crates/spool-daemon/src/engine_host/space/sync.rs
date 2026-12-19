@@ -193,6 +193,9 @@ where
             .iter()
             .map(|(space, _)| *space)
             .collect::<BTreeSet<_>>();
+        // Discover windows on non-visible UserDesktop Spaces and queue them
+        // for the budgeted background AX hydration pass.
+        self.enqueue_background_space_windows(&displays, &visible_space_ids);
         // A native fullscreen Space is the system's own (spec §6.1/§6.2). The
         // pass still reconciles it so a window entering or leaving full screen
         // is unbound and rebound, but it never adopts or lays it out. Every

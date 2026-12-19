@@ -1,6 +1,6 @@
 use super::types::{
-    FrontmostApplication, LiveWindowRead, PermissionStatus, ReadError, RecentWindowSnapshot,
-    WindowControlState, WindowFact,
+    FrontmostApplication, LiveWindowRead, OffSpaceWindowFacts, PermissionStatus, ReadError,
+    RecentWindowSnapshot, WindowControlState, WindowFact,
 };
 use crate::{
     DisplayId, DisplayInfo, LiveWindow, Point, ProcessId, Rect, SpaceId, Window,
@@ -61,6 +61,20 @@ pub trait WindowReading {
     /// enumerate degrades to the missing-fact shape instead of reusing older
     /// values. Retained facts belong to [`Self::recent_window_snapshot`].
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError>;
+
+    /// Core AX facts for one window on a non-active Space, located through the
+    /// bounded off-Space remote-token reader.
+    ///
+    /// `Ok(None)` means the adapter has no off-Space source or could not
+    /// locate the window; `Err` is a visible read failure. The default keeps
+    /// every existing fake compatible.
+    fn off_space_window_facts(
+        &self,
+        _pid: ProcessId,
+        _window_id: WindowId,
+    ) -> Result<Option<OffSpaceWindowFacts>, ReadError> {
+        Ok(None)
+    }
 
     /// One window's facts and size limits, read directly by identity.
     ///

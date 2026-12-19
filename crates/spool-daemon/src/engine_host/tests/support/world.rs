@@ -179,6 +179,12 @@ pub(crate) struct TestWorld {
     pub(crate) create_space_outcome: Option<CreateSpaceOutcome>,
     pub(crate) destroy_space_outcome: Option<DestroySpaceOutcome>,
     pub(crate) move_space_outcome: Option<MoveSpaceOutcome>,
+    /// Off-Space AX facts the fake remote reader answers per `(pid, window)`.
+    pub(crate) off_space_facts: HashMap<(ProcessId, WindowId), spool_domain::OffSpaceWindowFacts>,
+    /// Windows whose off-Space read fails (cooldown/failure diagnostics tests).
+    pub(crate) fail_off_space_for: BTreeSet<WindowId>,
+    /// Every off-Space AX fact lookup the engine issued, in order.
+    pub(crate) off_space_reads: Vec<WindowId>,
 }
 
 impl Default for TestWorld {
@@ -275,6 +281,9 @@ impl Default for TestWorld {
             create_space_outcome: None,
             destroy_space_outcome: None,
             move_space_outcome: None,
+            off_space_facts: HashMap::new(),
+            fail_off_space_for: BTreeSet::new(),
+            off_space_reads: Vec::new(),
         }
     }
 }

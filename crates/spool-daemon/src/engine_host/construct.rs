@@ -120,6 +120,7 @@ where
             parked_rescue: ParkedRescue::default(),
             standin_space: StandInSpaceReconciler::default(),
             controls: StandInControlsState::new(controls_presentation),
+            background_space_discovery: space::bg_discovery::BackgroundSpaceDiscovery::default(),
             rule_set: RuleSet::default(),
             space_switch: SpaceSwitchSequencer::new(
                 space_switch_animation,
