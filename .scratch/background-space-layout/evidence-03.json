@@ -1,0 +1,71 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/background-space-layout/issues/03-bg-space-instant-prelayout.md",
+  "outcome": "PASS",
+  "runtime_commit": "96939c6a6c28ea6531e55e7b23655b1a2703b4c6",
+  "note": "Deterministic implementation, dual-axis review fixes and all 7 deterministic gates passed. No real-machine GUI test was run; RM-BG-SPACE-LAYOUT-001 remains pending human acceptance.",
+  "profiles": {
+    "background-space-layout": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "workspace tests passed, 0 failed (spool-daemon 942 passed incl. 6 new background pre-layout tests; spool-domain 546 passed; spool-platform 363 passed)"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS",
+      "detail": "15 Swift tests in 3 suites passed"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "structural guards, fmt, clippy, workspace, ledger, IPC schema, doc contracts, real-machine regression metadata (55 cases, 27 core, 23 human) passed"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "detail": "deterministic fast suites passed"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "detail": "Swift and Rust IPC contract checks passed"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "Rust-only lifecycle E2E checks passed"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "detail": "staged Swift App and Rust daemon at .build/product"
+    }
+  ],
+  "deterministic_assertions": [
+    "New space/bg_layout.rs runs one dirty background UserDesktop Space per tick after drain_background_space_discovery in reconcile/tick.rs, yields to foreground presentation/frame animations/drags without consuming the dirty mark, and strips bg_layout_dirty only for classified target/skip Spaces while reporting a Notice when the Space inventory is unreadable.",
+    "Background layout uses layout_pass_state(Some(space), FocusOwner::None), InstantPresentation and BackgroundWindowWriter coercing Place/Unpark into WriteKind::Place { transition: Instant, reach: Reach::OffSpace, interactive: false }; raise/activate are refused; current_space(), focus, Underlay border and split handles are untouched (tests/space/bg_layout.rs).",
+    "BackgroundReader overlays Ticket 02 hydrated_facts (frame and min_size/max_size) onto WindowReading so background real windows and narrow SnapshotProxy decisions read real limits.",
+    "Narrow SnapshotProxy presentation redirects StandInPresenter::present through EngineStandIns::present_on_space(window, target_space, proxy_rect, Resident, cached content or Snapshot(None)); Park is allowed only after success; failure refuses Park, preserves the real frame and queues PendingRebuild via queue_background_standin_rebuild.",
+    "Global membership reconcile marks background UserDesktop Spaces dirty on window removal, Space moves, floating moves and global additions; FullscreenApp/Other/visible Spaces are strictly skipped; floating-layer background admission also marks the Space dirty.",
+    "Removed Ticket 01/02 #[allow(dead_code)] from present_on_space, bg_layout_dirty and hydrated_facts",
+    "RM-BG-SPACE-LAYOUT-001 registered bidirectionally in docs/agents/real-machine-regression.md and scripts/real-machine-regression as human-required pending human acceptance (unchecked)."
+  ],
+  "review_reports": {
+    "normative": "/tmp/w-review-213-t3-norm.md",
+    "specification": "/tmp/w-review-213-t3-spec.md"
+  },
+  "review_mode": "Two reviewer subagents ran in parallel; the implementing agent applied the fixes.",
+  "review_fixes": [
+    "P1 updated stale membership.rs comment that claimed invisible Space layouts are always deferred, scoping it to FullscreenApp/Other/visible versus background UserDesktop instant pre-layout.",
+    "P2 dirty marks are no longer silently dropped for inventory-absent Spaces: a Notice is reported while keeping the mark, and Space classification is a single shared helper used by bg_discovery and bg_layout.",
+    "P2 floating-layer background admission now marks the Space dirty; background writer raise/activate refuse instead of forwarding.",
+    "P2 scoped invisible-Space test/manual-reconcile comments to the visible-Scan/reconcile boundary, added Gate type alias, removed unused budget generality, and added a deterministic assertion that background pre-layout reports zero layout-animation beginnings."
+  ],
+  "deviations": [
+    "No real-machine GUI test or daemon restart was run; RM-BG-SPACE-LAYOUT-001 is registered as pending human acceptance.",
+    "Ticket text named layout.rs & space/sync.rs, but the implementation lives in the new dedicated space/bg_layout.rs module with hooks in tick.rs, sync/membership flow and bg_discovery.rs, keeping every production file within the 500-line hard limit."
+  ]
+}
