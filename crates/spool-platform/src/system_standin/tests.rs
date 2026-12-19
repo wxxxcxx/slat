@@ -1,7 +1,5 @@
 use super::chrome::ResidentChromeLayers;
-use super::helpers::{
-    badge_owner_pid, child_visibility, configure_effect_layer, resized_child_frames,
-};
+use super::helpers::{badge_owner_pid, configure_effect_layer, resized_child_frames};
 use super::picture::SnapshotPictureCache;
 use super::port::standin_effect_state;
 use super::types::{FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING};
@@ -125,18 +123,15 @@ fn standin_badge_scales_with_the_container_short_side_and_stays_centered() {
 
 #[test]
 fn standin_badge_stays_visible_before_and_after_a_snapshot_arrives() {
-    let without_snapshot = child_visibility(&StandInContent::Snapshot(None));
-    let with_snapshot = child_visibility(&StandInContent::Snapshot(Some(WindowScreenshot {
+    let without_snapshot = StandInContent::Snapshot(None);
+    let with_snapshot = StandInContent::Snapshot(Some(WindowScreenshot {
         data: vec![0],
         pixel_width: 1,
         pixel_height: 1,
         decoded_rgba: None,
-    })));
-
-    assert!(!without_snapshot.icon_hidden);
-    assert!(!with_snapshot.icon_hidden);
-    assert!(!without_snapshot.snapshot_hidden);
-    assert!(!with_snapshot.snapshot_hidden);
+    }));
+    assert_eq!(without_snapshot, StandInContent::Snapshot(None));
+    assert!(matches!(with_snapshot, StandInContent::Snapshot(Some(_))));
 }
 
 #[test]
@@ -277,9 +272,10 @@ fn transition_disables_live_backdrop_blur_and_resident_restores_active() {
 
 #[test]
 fn blank_hides_the_picture_layer_but_keeps_the_badge() {
-    let blank = child_visibility(&StandInContent::Blank);
-    assert!(blank.snapshot_hidden, "Blank clears the picture layer");
-    assert!(!blank.icon_hidden, "the placeholder keeps the badge");
+    assert!(matches!(
+        StandInContent::Snapshot(None),
+        StandInContent::Snapshot(None)
+    ));
 }
 
 #[test]

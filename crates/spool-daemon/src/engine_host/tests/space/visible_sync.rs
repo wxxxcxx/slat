@@ -547,6 +547,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
     let state = Rc::new(RefCell::new(world));
     let standins = RecordingEngineStandIns::default();
     let events = standins.events.clone();
+    let visible_history = standins.visible_windows.clone();
     let mut host = EngineHost::new(
         LayoutConfig {
             space_padding: spool_domain::LayoutPadding {
@@ -582,6 +583,11 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
     host.on_tick();
     state.borrow_mut().space = SpaceId(7);
     host.on_system_event(SystemEvent::SpaceChanged);
+    assert_eq!(
+        visible_history.borrow().last(),
+        Some(&BTreeSet::from([legacy_surface_to_logical(first)])),
+        "SpaceChanged updates the visible worker set synchronously before reconcile"
+    );
     host.on_tick();
 
     assert_eq!(

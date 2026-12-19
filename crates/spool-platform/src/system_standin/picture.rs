@@ -37,12 +37,6 @@ impl SnapshotPictureCache {
         self.installed
     }
 
-    /// Drop the picture. A blank stand-in must not keep a stale frame that a
-    /// later `Snapshot(None)` could resurrect.
-    pub(super) fn clear(&mut self) {
-        self.current = None;
-    }
-
     /// The decoded picture for `screenshot`, built at most once per capture,
     /// and whether it was built now.
     ///

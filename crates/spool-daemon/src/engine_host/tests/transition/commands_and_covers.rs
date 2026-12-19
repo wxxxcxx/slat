@@ -711,7 +711,7 @@ fn ticket_03_swap_parks_flys_transition_standins_and_unparks_once() {
     );
 }
 
-/// Ticket 03 acceptance: a capture failure (Blank) does not fall back to a
+/// Ticket 03 acceptance: a content-less snapshot does not fall back to a
 /// real-window write; the stand-in finishes its animation and the real window
 /// still lands through Unpark.
 #[test]
@@ -745,11 +745,12 @@ fn ticket_03_capture_failure_blank_still_animates_and_unparks() {
         .borrow()
         .get(&logical)
         .expect("the cover was presented");
-    // Capture failure clears the picture layer to Blank; the flight keeps going.
-    standins.present(logical, rect, StandInContent::Blank);
+    // A snapshot-less content update leaves the picture in place; the flight
+    // keeps going.
+    standins.present(logical, rect, StandInContent::Snapshot(None));
     assert_eq!(
         standins.standin_content(logical),
-        Some(StandInContent::Blank)
+        Some(StandInContent::Snapshot(None))
     );
     assert!(host.stand_in_frame_animation(logical).is_some());
 

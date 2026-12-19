@@ -33,6 +33,12 @@ impl RgbaPixels {
             .and_then(|pixels| pixels.checked_mul(4));
         expected == Some(self.bytes.len())
     }
+
+    /// Whether the pixels are well-formed and at least one pixel is not fully
+    /// transparent.
+    pub fn has_visible_pixels(&self) -> bool {
+        self.is_well_formed() && self.bytes.chunks_exact(4).any(|pixel| pixel[3] != 0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +53,18 @@ pub struct WindowScreenshot {
     /// The sharp capture decoded on the capture thread. The presenter wraps
     /// these bytes in a `CGImage` without decoding PNG.
     pub decoded_rgba: Option<RgbaPixels>,
+}
+
+impl WindowScreenshot {
+    /// Whether this capture can paint visible content: pre-decoded pixels need
+    /// at least one non-transparent pixel, and an encoded-only capture needs a
+    /// non-empty payload.
+    pub fn has_visible_content(&self) -> bool {
+        match self.decoded_rgba {
+            Some(ref rgba) => rgba.has_visible_pixels(),
+            None => !self.data.is_empty(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +133,41 @@ mod tests {
         let pixels = RgbaPixels::new(vec![0u8; 4 * 3 * 4], 4, 3);
         assert!(pixels.is_well_formed());
         assert!(!RgbaPixels::new(vec![0u8; 7], 4, 3).is_well_formed());
+    }
+
+    #[test]
+    fn visible_pixels_require_well_formed_nonzero_alpha() {
+        assert!(!RgbaPixels::new(vec![0u8; 8], 2, 1).has_visible_pixels());
+        let mut visible = vec![0u8; 8];
+        visible[7] = 1;
+        assert!(RgbaPixels::new(visible, 2, 1).has_visible_pixels());
+        assert!(!RgbaPixels::new(vec![0u8; 7], 2, 1).has_visible_pixels());
+    }
+
+    #[test]
+    fn screenshot_visibility_uses_rgba_when_present_and_data_otherwise() {
+        let encoded = WindowScreenshot {
+            data: vec![1],
+            pixel_width: 1,
+            pixel_height: 1,
+            decoded_rgba: None,
+        };
+        assert!(encoded.has_visible_content());
+        let visible = WindowScreenshot {
+            decoded_rgba: Some(RgbaPixels::new(vec![0, 0, 0, 1, 0, 0, 0, 0], 2, 1)),
+            ..encoded.clone()
+        };
+        assert!(visible.has_visible_content());
+        let transparent = WindowScreenshot {
+            decoded_rgba: Some(RgbaPixels::new(vec![0u8; 8], 2, 1)),
+            ..encoded
+        };
+        assert!(!transparent.has_visible_content());
+        let empty = WindowScreenshot {
+            data: Vec::new(),
+            ..encoded
+        };
+        assert!(!empty.has_visible_content());
     }
 
     #[test]

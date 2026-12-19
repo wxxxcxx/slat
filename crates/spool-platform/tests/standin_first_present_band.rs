@@ -33,7 +33,7 @@ use objc2_core_graphics::{
 };
 use objc2_image_io::CGImageDestination;
 use spool_domain::{
-    LogicalWindowId, Rect, StandInContent, StandInControl, StandInControlState,
+    LogicalWindowId, Rect, RgbaPixels, StandInContent, StandInControl, StandInControlState,
     StandInControlsPresentation, StandInControlsPresentationSpec, StandInMode,
     StandInPresentationSpec, StandInPresenter, WindowId, WindowScreenshot,
 };
@@ -392,22 +392,50 @@ fn main() {
     assert_eq!(presenter.presented_count(), 1);
     assert_eq!(presenter.resident_count(), 1);
 
-    // Ticket 02: Blank clears the picture layer and the retained capture, so
-    // a later Snapshot(None) shows the no-image placeholder rather than the
-    // stale screenshot.
+    // A malformed or undecodable capture keeps the last installed picture:
+    // the presenter has no clear path, so the old band and view stay intact.
+    let installed_before_malformed = presenter
+        .snapshot_picture_installed(surface)
+        .expect("a presented stand-in");
     presenter.present(
         stand_in,
         rect,
-        StandInContent::Snapshot(Some(screenshot(800, 600))),
+        StandInContent::Snapshot(Some(WindowScreenshot {
+            data: Vec::new(),
+            pixel_width: 800,
+            pixel_height: 600,
+            decoded_rgba: Some(RgbaPixels::new(vec![0u8; 7], 2, 1)),
+        })),
     );
-    presenter.present(stand_in, rect, StandInContent::Blank);
-    let blank = attributes(&presenter, surface, "blank placeholder");
-    assert!(!blank.band.has_contents, "Blank clears the band contents");
-    presenter.present(stand_in, rect, StandInContent::Snapshot(None));
-    let still_blank = attributes(&presenter, surface, "snapshot none after blank");
+    let kept = attributes(&presenter, surface, "malformed capture");
     assert!(
-        !still_blank.band.has_contents,
-        "a successful Blank must not leave an old band picture behind: {still_blank:?}"
+        kept.band.has_contents,
+        "a failed decode must keep the previous picture: {kept:?}"
+    );
+    assert_eq!(
+        presenter.snapshot_picture_installed(surface),
+        Some(installed_before_malformed),
+        "the retained picture is untouched"
+    );
+    presenter.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(WindowScreenshot {
+            data: vec![0xFF],
+            pixel_width: 800,
+            pixel_height: 600,
+            decoded_rgba: None,
+        })),
+    );
+    assert!(
+        attributes(&presenter, surface, "undecodable PNG")
+            .band
+            .has_contents,
+        "an undecodable encoded capture also keeps the previous picture"
+    );
+    assert_eq!(
+        presenter.snapshot_picture_installed(surface),
+        Some(installed_before_malformed)
     );
 
     // Item #168: restoring a real window fades a shown stand-in out. The

@@ -22,6 +22,7 @@ impl EngineStandIns for ManagedStandIns {
         self.visible_windows.clear();
         self.last_screenshots.clear();
         self.capture_failure_reported.clear();
+        self.blank_frame_reported.clear();
         self.modes.clear();
         self.transition_resize_parking_suppressed.clear();
         self.split_handle_follow_suppressed.clear();
@@ -132,7 +133,25 @@ impl EngineStandIns for ManagedStandIns {
             match event {
                 SnapshotWorkerEvent::ResizeRequest { .. } => unreachable!(),
                 SnapshotWorkerEvent::Ready { screenshot, .. } => {
+                    if !screenshot.has_visible_content()
+                        && self.last_screenshots.contains_key(&logical)
+                    {
+                        if self.blank_frame_reported.insert(logical) {
+                            let mut fields = BTreeMap::new();
+                            fields.insert("window".into(), surface.0.to_string());
+                            fields
+                                .insert("reason".into(), "blank or fully transparent frame".into());
+                            self.diagnostics.report(DiagnosticEvent::new(
+                                DiagnosticLevel::Notice,
+                                "stand-in capture returned blank frame; keeping last snapshot",
+                                fields,
+                                BTreeMap::new(),
+                            ));
+                        }
+                        continue;
+                    }
                     self.capture_failure_reported.remove(&logical);
+                    self.blank_frame_reported.remove(&logical);
                     self.last_screenshots.insert(logical, screenshot.clone());
                     if let Some(rect) = presented {
                         self.presenter.present(
@@ -214,6 +233,7 @@ impl EngineStandIns for ManagedStandIns {
         self.dismiss_all();
         self.last_screenshots.clear();
         self.capture_failure_reported.clear();
+        self.blank_frame_reported.clear();
         self.modes.clear();
         self.presenter.retire_all();
     }
@@ -384,11 +404,10 @@ impl EngineStandIns for ManagedStandIns {
 }
 
 impl ManagedStandIns {
-    /// A failed capture keeps the last valid snapshot when one is already on
-    /// screen, so a transient ScreenCaptureKit failure during a Space switch
-    /// never blanks the stand-in. Only a cover with no picture yet falls back
-    /// to the explicit blank placeholder. The failure is recorded visibly
-    /// even when the stand-in is not on screen.
+    /// A failed capture never deletes the last valid snapshot and never sends
+    /// a clear instruction: the stand-in keeps whatever picture it last
+    /// installed, whether or not a cover is currently presented. The failure
+    /// is recorded visibly once per episode even when the cover is off screen.
     fn capture_failed(
         &mut self,
         logical: LogicalWindowId,
@@ -399,22 +418,15 @@ impl ManagedStandIns {
         let mut fields = BTreeMap::new();
         fields.insert("window".into(), surface.0.to_string());
         fields.insert("reason".into(), reason.into());
-        if presented.is_some() && self.last_screenshots.contains_key(&logical) {
-            if self.capture_failure_reported.insert(logical) {
-                self.diagnostics.report(DiagnosticEvent::new(
-                    DiagnosticLevel::Notice,
-                    "stand-in capture failed; keeping last snapshot",
-                    fields,
-                    BTreeMap::new(),
-                ));
-            }
+        if !self.capture_failure_reported.insert(logical) {
             return;
         }
-        self.last_screenshots.remove(&logical);
-        let message = if presented.is_some() {
-            "stand-in capture failed; clearing snapshot and showing blank placeholder"
+        let message = if self.last_screenshots.contains_key(&logical) {
+            "stand-in capture failed; keeping last snapshot"
+        } else if presented.is_some() {
+            "stand-in capture failed with no cached snapshot"
         } else {
-            "stand-in capture failed; clearing snapshot with no presented stand-in"
+            "stand-in capture failed with no presented stand-in"
         };
         self.diagnostics.report(DiagnosticEvent::new(
             DiagnosticLevel::Notice,
@@ -422,8 +434,5 @@ impl ManagedStandIns {
             fields,
             BTreeMap::new(),
         ));
-        if let Some(rect) = presented {
-            self.present(logical, rect, StandInContent::Blank);
-        }
     }
 }

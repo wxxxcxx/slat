@@ -159,10 +159,9 @@ fn permission_denial_degrades_in_place_and_a_later_frame_restores_snapshot_conte
             .collect::<Vec<_>>(),
         vec![
             StandInContent::Snapshot(None),
-            StandInContent::Blank,
             StandInContent::Snapshot(Some(screenshot(7))),
         ],
-        "a denied capture clears the picture with a blank placeholder and a later frame restores content"
+        "a denied capture never sends a clear and a later frame supplies content"
     );
 }
 

@@ -16,12 +16,11 @@ pub enum StandInMode {
 ///
 /// `Snapshot(Some(shot))` renders the capture; `Snapshot(None)` keeps the
 /// current frame (for example a geometry refresh while a capture is in
-/// flight); `Blank` explicitly clears the picture layer for a capture failure,
-/// so a stale frame is never reused.
+/// flight). There is no clear variant: a stand-in can only install pictures,
+/// never delete the last valid one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StandInContent {
     Snapshot(Option<WindowScreenshot>),
-    Blank,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

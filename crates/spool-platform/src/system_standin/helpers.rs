@@ -2,7 +2,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSImageView, NSView, NSVisualEffectView};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
-use spool_domain::{ProcessId, ReadError, StandInContent, StandInPresentationSpec, WindowId};
+use spool_domain::{ProcessId, ReadError, StandInPresentationSpec, WindowId};
 use std::ffi::c_void;
 
 pub(super) fn snapshot_frame(bounds: NSRect) -> NSRect {
@@ -85,22 +85,6 @@ pub(super) fn band_is_above_snapshot(
             ),
             (Some(snapshot), Some(band)) if band > snapshot
         )
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ChildVisibility {
-    pub(super) snapshot_hidden: bool,
-    pub(super) icon_hidden: bool,
-}
-
-/// The badge is part of every stand-in: it marks the window as a Spool proxy
-/// regardless of whether a snapshot has arrived yet.
-pub(super) fn child_visibility(content: &StandInContent) -> ChildVisibility {
-    let blank = matches!(content, StandInContent::Blank);
-    ChildVisibility {
-        snapshot_hidden: blank,
-        icon_hidden: false,
-    }
 }
 
 pub(super) fn configure_effect_layer(layer: &CALayer, corner_radius: f64) {

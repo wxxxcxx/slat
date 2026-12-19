@@ -5,7 +5,9 @@ use super::support::{
 };
 use crate::snapshot_worker::SnapshotWorkerEvent;
 use crate::test_support_ids::legacy_surface_to_logical;
-use spool_domain::{Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId};
+use spool_domain::{
+    Rect, RgbaPixels, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -354,7 +356,7 @@ fn a_capture_failure_without_a_presented_standin_only_reports_the_cleared_snapsh
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     assert_eq!(
         diagnostics[0].message,
-        "stand-in capture failed; clearing snapshot with no presented stand-in"
+        "stand-in capture failed with no presented stand-in"
     );
     assert!(
         !diagnostics[0].message.contains("showing blank placeholder"),
@@ -408,7 +410,7 @@ fn a_capture_failure_keeps_the_last_snapshot_of_a_presented_standin() {
     assert_eq!(
         events.len(),
         1,
-        "no Blank present replaces the last snapshot"
+        "no clear present replaces the last snapshot"
     );
     assert_eq!(
         events[0].1,
@@ -501,6 +503,156 @@ fn repeated_capture_failures_report_one_bounded_notice_per_episode() {
         diagnostics.borrow().len(),
         2,
         "a fresh frame ends the episode so the next failure is reported once"
+    );
+}
+
+/// A capture failure with no presented cover still must not delete the cached
+/// snapshot for the window: the next present reuses it instead of blank glass.
+#[test]
+fn a_capture_failure_without_a_presented_standin_keeps_the_cached_snapshot() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let mut managed = managed_with_diagnostics(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+        Box::new(RecordingDiagnostics(diagnostics.clone())),
+    );
+    let window_id = WindowId(78);
+    let logical = legacy_surface_to_logical(window_id);
+    managed.register_snapshot(
+        logical,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let generation = managed.generation_for(logical).unwrap();
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation,
+            screenshot: screenshot(11),
+        });
+    managed.drain_events();
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Unavailable {
+            window_id,
+            generation,
+        });
+    managed.drain_events();
+    managed.present(
+        logical,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(None),
+    );
+    assert_eq!(
+        presented.borrow().last().map(|event| event.1.clone()),
+        Some(StandInContent::Snapshot(Some(screenshot(11))))
+    );
+    let diagnostics = diagnostics.borrow();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(
+        diagnostics[0].message,
+        "stand-in capture failed; keeping last snapshot"
+    );
+}
+
+/// A fully transparent frame must not overwrite the last visible snapshot. One
+/// bounded Notice is reported per blank episode and a visible frame resets it.
+#[test]
+fn a_blank_or_transparent_ready_keeps_the_last_snapshot_and_reports_once() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    let mut managed = managed_with_diagnostics(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+        Box::new(RecordingDiagnostics(diagnostics.clone())),
+    );
+    let window_id = WindowId(79);
+    let logical = legacy_surface_to_logical(window_id);
+    managed.present(
+        logical,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(Some(screenshot(7))),
+    );
+    managed.register_snapshot(
+        logical,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let generation = managed.generation_for(logical).unwrap();
+    let transparent = || SnapshotWorkerEvent::Ready {
+        window_id,
+        generation,
+        screenshot: spool_domain::WindowScreenshot {
+            data: Vec::new(),
+            pixel_width: 2,
+            pixel_height: 1,
+            decoded_rgba: Some(RgbaPixels::new(vec![0u8; 8], 2, 1)),
+        },
+    };
+    for _ in 0..3 {
+        runtime.borrow().events.borrow_mut().push(transparent());
+        managed.drain_events();
+    }
+    assert_eq!(presented.borrow().len(), 1, "no present for blank frames");
+    assert_eq!(
+        managed.standin_content(logical),
+        Some(StandInContent::Snapshot(Some(screenshot(7))))
+    );
+    {
+        let diagnostics = diagnostics.borrow();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(
+            diagnostics[0].fields.get("window").map(String::as_str),
+            Some("79")
+        );
+        assert_eq!(
+            diagnostics[0].fields.get("reason").map(String::as_str),
+            Some("blank or fully transparent frame")
+        );
+        assert_eq!(diagnostics[0].level, spool_domain::DiagnosticLevel::Notice);
+    }
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation,
+            screenshot: screenshot(9),
+        });
+    managed.drain_events();
+    assert_eq!(
+        managed.standin_content(logical),
+        Some(StandInContent::Snapshot(Some(screenshot(9))))
+    );
+    runtime.borrow().events.borrow_mut().push(transparent());
+    managed.drain_events();
+    assert_eq!(
+        diagnostics.borrow().len(),
+        2,
+        "a visible frame re-arms the next blank episode"
     );
 }
 

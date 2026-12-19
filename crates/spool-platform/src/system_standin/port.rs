@@ -1,4 +1,4 @@
-use super::helpers::{child_visibility, configure_effect_layer, resized_child_frames};
+use super::helpers::{configure_effect_layer, resized_child_frames};
 use super::presenter::SystemStandInPresenter;
 use super::types::StandInWindow;
 use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
@@ -336,15 +336,12 @@ impl StandInPresenter for SystemStandInPresenter {
 /// child geometry) and the flight-aware branch (whose frame AppKit owns for
 /// the length of the animation).
 fn apply_content(window: &mut StandInWindow, content: StandInContent) {
-    let visibility = child_visibility(&content);
-    window.snapshot_view.setHidden(visibility.snapshot_hidden);
-    window.icon_view.setHidden(visibility.icon_hidden);
     match content {
         StandInContent::Snapshot(Some(screenshot)) => {
             let Some((decoded_now, picture)) = window.snapshot_picture.picture(&screenshot) else {
-                // The capture could not be decoded: clear the stale picture
-                // instead of leaving an old frame up as if it were current.
-                clear_picture(window);
+                // The capture could not be decoded: keep the last installed
+                // picture untouched. A never-imaged window stays in its
+                // initial no-image state; there is no clear path.
                 return;
             };
             let view_image = picture.view_image.clone();
@@ -355,11 +352,6 @@ fn apply_content(window: &mut StandInWindow, content: StandInContent) {
             // Keep the last frame while the worker refreshes the proxy. The
             // image is stretched to the new bounds by AppKit. With no frame
             // yet this leaves the backdrop and badge visible.
-        }
-        StandInContent::Blank => {
-            // Explicit failure placeholder: clear the picture layer and the
-            // retained capture so no stale frame can be reused.
-            clear_picture(window);
         }
     }
 }
@@ -422,13 +414,5 @@ fn install_picture(
             // The band crops the same source the picture shows.
             controls.set_snapshot_image(Some(band_image));
         }
-    }
-}
-
-fn clear_picture(window: &mut StandInWindow) {
-    window.snapshot_view.setImage(None);
-    window.snapshot_picture.clear();
-    if let Some(controls) = window.controls.as_mut() {
-        controls.set_snapshot_image(None);
     }
 }

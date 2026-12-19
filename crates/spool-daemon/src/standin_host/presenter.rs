@@ -13,10 +13,6 @@ impl StandInPresenter for ManagedStandIns {
                 self.last_screenshots.insert(stand_in, screenshot.clone());
                 StandInContent::Snapshot(Some(screenshot))
             }
-            StandInContent::Blank => {
-                self.last_screenshots.remove(&stand_in);
-                StandInContent::Blank
-            }
             StandInContent::Snapshot(None) if !already_presented => {
                 StandInContent::Snapshot(self.last_screenshots.get(&stand_in).cloned())
             }

@@ -227,6 +227,7 @@ where
             }
         };
         let visible_windows = self.visible_window_ids(&visible);
+        self.standins.set_visible_windows(&visible_windows);
         self.standins.order_in_visible_standins(&visible_windows);
     }
 
