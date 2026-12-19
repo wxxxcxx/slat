@@ -855,6 +855,36 @@ CASES: Tuple[RegressionCase, ...] = (
         areas=("presentation", "capture", "config"),
     ),
     RegressionCase(
+        "RM-BG-SPACE-LAYOUT-001",
+        "Background UserDesktop Space instant pre-layout and zero-flash narrow stand-ins",
+        "human",
+        "human-required",
+        "human",
+        (
+            "macos-27",
+            "accessibility",
+            "multi-space",
+            "visual-observation",
+        ),
+        "Verify on a real desktop that a non-active UserDesktop Space is pre-laid out instantly at startup and after membership changes, so switching to it shows every window already in place, and that narrow background windows present their resident stand-in on the target Space before parking the real window.",
+        (
+            "Run prepare and let the Agent start a temporary daemon on a display with at least two ordinary desktop Spaces: Space 1 visible with two tiled windows and Space 2 holding a fitting tiled window plus a narrow window whose minimum size exceeds its Space 2 slot.",
+            "Without visiting Space 2, the Agent records current_space, focus, and Space 2 window geometry after startup pre-layout, then triggers a Space 2 membership change (close or move one Space 2 window) and records the updated geometry.",
+            "A human switches to Space 2 with the system Space shortcut and confirms every window is already at its slot with no post-switch jump, both the fitting real window and the narrow window's resident stand-in are in place, and during the whole background pre-layout Space 1's focus, active transition, split handles and Underlay border were never disturbed; capture screenshots or a short recording and run verify.",
+        ),
+        (
+            "Background UserDesktop Spaces are pre-laid out without animation (Instant, off-Space reach) on startup and after background membership changes, so switching to Space 2 shows windows already at their target slots with zero post-switch jumping.",
+            "Foreground current_space(), active focus, Underlay focus border, split handles and any live foreground transition or drag are never touched or disturbed by background pre-layout.",
+            "A narrow background window presents its Resident stand-in on Space 2 without flashing Space 1 before the real window is parked; when that zero-flash presentation fails, the real window is left in place and a PendingRebuild is queued instead of parking it.",
+            "FullscreenApp and non-UserDesktop Spaces are never pre-laid out; missing accessibility, multi-space, or visual-observation records BLOCKED rather than PASS; the item remains pending human acceptance and is not checked off.",
+        ),
+        (
+            "Quit the temporary daemon through Local IPC, restore any moved windows and Spaces, and run cleanup check.",
+        ),
+        300,
+        areas=("space", "presentation"),
+    ),
+    RegressionCase(
         "RM-STANDIN-SPACE-RECOVERY-001",
         "Resident stand-in survives system Space switch round trip",
         "human",

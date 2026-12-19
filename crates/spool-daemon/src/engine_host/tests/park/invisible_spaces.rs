@@ -1,11 +1,17 @@
 //! Windows on invisible Spaces: adoption, parking, hiding and minimization.
+//!
+//! These tests pin the visible-Space/manual-reconcile boundary: a manual
+//! reconcile never writes another Space's window. Background `UserDesktop`
+//! Spaces are pre-laid out separately and instantly after background AX
+//! hydration (Item 213 ticket 03, `tests/space/bg_layout.rs`); `FullscreenApp`
+//! and non-`UserDesktop` Spaces are never pre-laid out.
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
 
-/// A window on a Space no display shows is left to macOS: no chain, no
-/// geometry, and a diagnostic that says why.
+/// A window on an invisible non-`UserDesktop` Space is left to macOS: no
+/// chain, no geometry, and a diagnostic that says why.
 #[test]
 fn a_window_on_an_invisible_space_is_not_adopted_and_is_diagnosed() {
     let hidden = WindowId(44);
@@ -105,7 +111,7 @@ fn an_appeared_window_on_an_invisible_space_is_not_written() {
     assert_eq!(
         world.borrow().writes,
         writes_before,
-        "a window whose Space no display shows is left alone"
+        "a window whose Space no display shows is left alone by the visible reconcile"
     );
     assert!(
         diagnostics.0.borrow().iter().any(|event| event

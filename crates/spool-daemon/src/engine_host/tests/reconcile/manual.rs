@@ -38,8 +38,10 @@ fn a_converged_manual_reconcile_presents_nothing() {
     );
 }
 
-/// Reconcile only lays out the visible Spaces: a window on an invisible Space
-/// is never covered, parked or written, even when its live frame is drifted.
+/// Manual Reconcile only lays out the visible Spaces: a window on an
+/// invisible Space is never covered, parked or written by that pass, even
+/// when its live frame is drifted. (Background `UserDesktop` Spaces have their
+/// own instant pre-layout path, covered by `tests/space/bg_layout.rs`.)
 ///
 /// The scripted desktop's own display-Space filter would hide that window
 /// before the engine ever decides, so this test disables it: the window really

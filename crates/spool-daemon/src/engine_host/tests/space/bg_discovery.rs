@@ -62,7 +62,9 @@ fn background_user_desktop_standard_window_is_admitted_without_mutating_current_
     let current_before = host.spaces.current_space();
     let focus_before = host.focus_owner();
 
-    host.on_tick();
+    // Discovery alone, without the tick's ticket-03 pre-layout drain, so the
+    // admission dirty mark is observable before it is consumed.
+    host.drain_background_space_discovery(Instant::now());
 
     let logical = LogicalWindowId(3);
     assert_eq!(current_before, Some(SpaceId(7)));

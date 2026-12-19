@@ -185,6 +185,8 @@ pub(crate) struct TestWorld {
     pub(crate) fail_off_space_for: BTreeSet<WindowId>,
     /// Every off-Space AX fact lookup the engine issued, in order.
     pub(crate) off_space_reads: Vec<WindowId>,
+    /// Every layout write intent the engine issued, in order (for ticket 03 assertions).
+    pub(crate) write_intents: Vec<(WindowId, WriteIntent)>,
 }
 
 impl Default for TestWorld {
@@ -284,6 +286,7 @@ impl Default for TestWorld {
             off_space_facts: HashMap::new(),
             fail_off_space_for: BTreeSet::new(),
             off_space_reads: Vec::new(),
+            write_intents: Vec::new(),
         }
     }
 }

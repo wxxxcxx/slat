@@ -134,6 +134,43 @@ where
         Some((rect, memory.projected_snapshot_target(window_id)))
     }
 
+    #[cfg(test)]
+    pub(in crate::engine_host) fn pending_rebuild_target(
+        &self,
+        window_id: LogicalWindowId,
+    ) -> Option<SpaceId> {
+        self.standin_space
+            .pending
+            .get(&window_id)
+            .map(|entry| entry.target_space)
+    }
+
+    /// Queue a pending rebuild for a background snapshot proxy whose
+    /// zero-flash `present_on_space` failed; the real window stays untouched
+    /// until the Space becomes visible and the normal rebuild handles it.
+    pub(in crate::engine_host) fn queue_background_standin_rebuild(
+        &mut self,
+        window_id: LogicalWindowId,
+        target_space: SpaceId,
+        content: StandInContent,
+    ) {
+        self.standin_space
+            .pending
+            .entry(window_id)
+            .or_insert(PendingRebuild {
+                target_space,
+                actual_spaces: Vec::new(),
+                standin_window: WindowId(0),
+                content,
+                awaiting_verification: false,
+                presented: false,
+                rebuilds: 0,
+                failures: 0,
+                abandoned: false,
+                target_visible: false,
+            });
+    }
+
     /// The content a frame rewrite or rebuild keeps: the last screenshot if
     /// one arrived, otherwise the snapshot-less placeholder (ADR-0025).
     pub(super) fn standin_content_to_keep(&self, window_id: LogicalWindowId) -> StandInContent {

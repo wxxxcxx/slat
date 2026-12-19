@@ -43,16 +43,11 @@ pub(in crate::engine_host) struct BackgroundSpaceDiscovery {
     pub(in crate::engine_host) queue: VecDeque<BgDiscoveryItem>,
     /// Spaces whose background windows were admitted and await ticket 03's
     /// instant pre-layout pass.
-    #[allow(dead_code)]
-    // Consumed by ticket 03 (background real-window pre-layout); ticket 02
-    // only records the mark.
     pub(in crate::engine_host) bg_layout_dirty: BTreeSet<SpaceId>,
     /// Rejected non-standard `(space, window)` pairs, so a visible-space sync
     /// does not re-enqueue and re-read them every pass.
     rejected: BTreeSet<(SpaceId, WindowId)>,
     /// Hydrated facts retained for ticket 03's instant pre-layout pass.
-    #[allow(dead_code)]
-    // Consumed by ticket 03; bounded alongside the queue.
     pub(in crate::engine_host) hydrated_facts: BTreeMap<(SpaceId, WindowId), OffSpaceWindowFacts>,
 }
 
@@ -109,6 +104,49 @@ impl BackgroundSpaceDiscovery {
         BG_DISCOVERY_BASE_COOLDOWN
             .saturating_mul(1_u32 << shift)
             .min(BG_DISCOVERY_MAX_COOLDOWN)
+    }
+}
+
+/// Classification of a Space for background pre-layout.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::engine_host) enum BackgroundSpaceLookup {
+    /// A non-visible `UserDesktop` Space; carries its owner display bounds.
+    Target(Rect),
+    /// Visible, fullscreen, other, or otherwise not a background desktop.
+    Skip,
+    /// Not listed in any display's readable Space strip yet.
+    Unknown,
+}
+
+pub(in crate::engine_host) fn classify_background_user_desktop_space(
+    displays: &[DisplayInfo],
+    space: SpaceId,
+) -> BackgroundSpaceLookup {
+    if displays
+        .iter()
+        .any(|display| display.current_space == Some(space))
+    {
+        return BackgroundSpaceLookup::Skip;
+    }
+    let mut bounds = None;
+    for display in displays {
+        let Some(spaces) = display.spaces.as_ref() else {
+            continue;
+        };
+        for info in spaces {
+            if info.id != space {
+                continue;
+            }
+            if info.kind == SpaceType::UserDesktop {
+                bounds = Some(display.visible_frame);
+            } else {
+                return BackgroundSpaceLookup::Skip;
+            }
+        }
+    }
+    match bounds {
+        Some(bounds) => BackgroundSpaceLookup::Target(bounds),
+        None => BackgroundSpaceLookup::Unknown,
     }
 }
 
@@ -215,6 +253,39 @@ where
         }
     }
 
+    /// Mark every non-visible `UserDesktop` Space a batch of windows just left
+    /// (global membership reconcile moved or forgot them).
+    pub(in crate::engine_host) fn mark_displaced_background_spaces(
+        &mut self,
+        windows: &[spool_domain::LogicalWindowId],
+        keep: SpaceId,
+        displays: &[DisplayInfo],
+    ) {
+        let spaces = windows
+            .iter()
+            .filter_map(|window_id| self.spaces.window_space(*window_id))
+            .filter(|space| *space != keep)
+            .collect::<Vec<_>>();
+        for space in spaces {
+            self.mark_background_space_dirty(space, displays);
+        }
+    }
+
+    /// Mark `space` dirty for background pre-layout only when it is a
+    /// non-visible `UserDesktop` Space in the current display inventory.
+    pub(in crate::engine_host) fn mark_background_space_dirty(
+        &mut self,
+        space: SpaceId,
+        displays: &[DisplayInfo],
+    ) {
+        if matches!(
+            classify_background_user_desktop_space(displays, space),
+            BackgroundSpaceLookup::Target(_)
+        ) {
+            self.background_space_discovery.mark_dirty(space);
+        }
+    }
+
     /// Advance the background queue for one engine tick.
     pub(in crate::engine_host) fn drain_background_space_discovery(&mut self, now: Instant) {
         if self.background_space_discovery.queue.is_empty()
@@ -280,7 +351,7 @@ where
 
     /// The foreground always wins: a live transition or either Spool-owned
     /// drag yields the entire background tick.
-    fn foreground_owns_tick(&self) -> bool {
+    pub(super) fn foreground_owns_tick(&self) -> bool {
         !self.presentation.is_idle()
             || !self.frame_animator.is_empty()
             || self.split_handle_drag.is_active()
@@ -309,6 +380,7 @@ where
             if !self.spaces.insert_floating_into_space(item.space, logical) {
                 return BackgroundHydration::Failed("background Known Space unavailable".into());
             }
+            self.background_space_discovery.mark_dirty(item.space);
             return BackgroundHydration::Admitted;
         }
         if !self

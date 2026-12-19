@@ -1,5 +1,4 @@
 use super::*;
-
 impl<D, W, G> EngineHost<D, W, G>
 where
     D: super::EngineDesktop,
@@ -114,17 +113,16 @@ where
                     .map(|logical| (logical, read))
             })
             .collect::<HashMap<_, _>>();
-
         let managed_before_all = self.spaces.managed_window_ids();
         let managed_before = self
             .spaces
             .window_ids_for_space(current_space)
             .into_iter()
             .collect::<BTreeSet<_>>();
-
         // A window that is now current cannot linger in another Known Space,
         // in that Space's Window Chain or in its Floating Layer. Forget the
         // whole batch after snapshotting each Space's original slots.
+        self.mark_displaced_background_spaces(&current_logical, current_space, inventory);
         self.forget_windows_from_other_spaces_and_dismiss(&current_logical, current_space);
         let focus = self
             .spaces
@@ -140,7 +138,6 @@ where
             focus,
         );
         self.activate_restored_windows(reconciled);
-
         let missing = managed_before
             .difference(&current_ids)
             .copied()
@@ -292,6 +289,7 @@ where
                 .mark_dirty(spool_domain::DirtyReason::WindowVanished);
         }
         for (window_id, target_space, was_floating) in moves {
+            self.mark_background_space_dirty(target_space, inventory);
             // The window changed Space (ADR-0024): move the stand-in directly
             // first; fallback retires it (Item 211 silent disappearance).
             if target_space != current_space
@@ -320,7 +318,6 @@ where
                     .insert_into_space(target_space, window_id, bounds, target_focus);
             }
         }
-
         // Closed windows leave every parked Space tree; a window whose Space
         // read fails is retained and diagnosed rather than treated as empty.
         let initialized_spaces_now = self.spaces.known_spaces();
@@ -410,17 +407,19 @@ where
             }
             if !removals.is_empty() {
                 self.spaces.remove_windows_from_space(space, &removals);
+                self.mark_background_space_dirty(space, inventory);
             }
             for (window_id, target_space) in floating_moves {
                 self.spaces
                     .insert_floating_into_space(target_space, window_id);
+                self.mark_background_space_dirty(target_space, inventory);
             }
         }
-
         // Global membership reconcile also catches windows that appeared or
         // moved into an already-initialized but currently invisible Space.
-        // It only mutates the retained tree; layouts for invisible Spaces are
-        // intentionally deferred until that Space becomes visible.
+        // It mutates the retained tree and marks background UserDesktop
+        // Spaces dirty for instant pre-layout; FullscreenApp, Other and
+        // visible Spaces are never background-pre-laid out.
         let initialized = self.spaces.known_spaces();
         if !initialized.is_empty() {
             for window in &all_open {
@@ -462,6 +461,7 @@ where
                     if self.spaces.is_floating_container(logical) {
                         self.spaces
                             .insert_floating_into_space(target_space, logical);
+                        self.mark_background_space_dirty(target_space, inventory);
                         continue;
                     }
                     let bounds = spool_domain::owner_display(inventory, target_space)
@@ -472,17 +472,16 @@ where
                         .focus_owner_for_space(target_space, self.focus_event());
                     self.spaces
                         .insert_into_space(target_space, logical, bounds, target_focus);
+                    self.mark_background_space_dirty(target_space, inventory);
                 }
             }
         }
-
         let managed_now = self.spaces.managed_window_ids();
         for logical in managed_before_all {
             if !managed_now.contains(&logical) && !all_open_ids.contains(&logical) {
                 self.forget_closed_identity(logical);
             }
         }
-
         // Decisions and class overrides live exactly as long as the engine
         // still manages the window. The platform inventory is Space-scoped
         // and can miss a window the rule just moved to a background Space

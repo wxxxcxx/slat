@@ -1,6 +1,7 @@
 use super::*;
 
 pub(in crate::engine_host) mod bg_discovery;
+pub(in crate::engine_host) mod bg_layout;
 mod lifecycle;
 mod membership;
 mod moves;

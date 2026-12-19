@@ -41,8 +41,6 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     }
     /// Present a stand-in directly on `target_space` without flashing the
     /// active Space (ADR-0024 zero-flash sequence).
-    // Exposed for the background-Space presentation path (ticket 03 wires it).
-    #[allow(dead_code)]
     fn present_on_space(
         &mut self,
         stand_in: StandIn,

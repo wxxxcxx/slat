@@ -77,6 +77,9 @@ where
         // Background Space AX hydration is bounded and yields to any live
         // foreground transition or drag; it never mutates current_space().
         self.drain_background_space_discovery(now);
+        // Background UserDesktop Spaces are pre-laid out instantly after
+        // hydration, one Space per tick, still yielding to the foreground.
+        self.drain_background_space_layout();
         if let Some(mark) = self.scheduler.take_for_tick() {
             self.finish_maximize_lifecycle_exits();
             // A display change's parked rescue runs after those exits: the

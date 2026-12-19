@@ -793,6 +793,19 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：跨 Space 复用与回退、错位对账先搬后回退、零闪现步骤顺序与失败自清理由确定性测试覆盖；真实 macOS Space 切换下的可见性、无闪现观感与 `SLSMoveWindowsToManagedSpace` 跨全屏/Mission Control 行为只能由真机确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
 
+### RM-BG-SPACE-LAYOUT-001 — Background UserDesktop Space instant pre-layout and zero-flash narrow stand-ins
+
+- Class：human-required
+- Profile：macos-27、accessibility、multi-space、visual-observation
+- Capability：Background UserDesktop Space instant pre-layout and zero-flash narrow stand-ins
+- Spec basis：`.scratch/background-space-layout/issues/03-bg-space-instant-prelayout.md`。
+- Status：待人工验收（未勾选，未运行）。
+
+- Method：Agent `prepare` 一个临时 daemon，显示器至少有两个普通桌面 Space：当前可见的 Space 1 放两个平铺窗口，后台 Space 2 放一个可落位的平铺窗口与一个最小尺寸超过 Space 2 槽位的窄窗口；不切到 Space 2，先在启动预排版后记录 `current_space`、焦点与 Space 2 窗口几何，再触发一次 Space 2 成员变化（关闭或搬走一个 Space 2 窗口）并记录更新后的几何；然后人类用系统快捷键切到 Space 2，确认所有窗口已在目标槽位无切换后跳动（真实窗口与窄窗口的常驻替身均就位），并回顾整个后台预排版期间 Space 1 的焦点、活动过渡、Split Handle 与 Underlay 边框未被扰动；保存截图或短录像后由 Agent `verify`。
+- Pass：后台 `UserDesktop` Space 在启动与后台成员变化后以无动画（`Instant`、off-Space 定位）完成预排版，切入 Space 2 时窗口已在目标槽位且零跳动；前台 `current_space()`、焦点、Underlay 焦点边框、Split Handle 与任何前台过渡/拖动均未被触碰或扰动；窄窗口先零闪现 `present_on_space` 建好/搬好替身再 `Park` 真实窗口，`present_on_space` 失败时不 `Park` 真实窗口并登记 `PendingRebuild`；`FullscreenApp` 与非 `UserDesktop` Space 永不预排版；缺少 `accessibility`、`multi-space` 或 `visual-observation` 时记录 `BLOCKED` 而不是 `PASS`；该项登记为 `待人工验收` 且保持未勾选。
+- Evidence boundary：无动画 `Instant` + `Reach::OffSpace` 写入、前台 `current_space()`/焦点不变、窄窗 `present_on_space` 先于 `Park` 与失败回退 `PendingRebuild`、`FullscreenApp` 跳过、前台拖动让路及后台成员移除后重新预排由确定性测试覆盖；真实 macOS Space 切换下的零跳动观感、零闪现与前台交互无感知只能由真机确认。
+- Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
+
 ### RM-WINDOW-MAXIMIZE-001 — Per-window maximize Underlay border and lifecycle
 
 - Class：human-required

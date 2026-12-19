@@ -97,6 +97,20 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) space_move_calls: Rc<RefCell<Vec<(LogicalWindowId, spool_domain::SpaceId)>>>,
     /// Whether the fake platform move/readback succeeds (default false).
     pub(crate) space_move_succeeds: Rc<RefCell<bool>>,
+    /// Every zero-flash background Space presentation: (logical, target Space, rect, mode, content).
+    pub(crate) present_on_space_calls: Rc<
+        RefCell<
+            Vec<(
+                LogicalWindowId,
+                spool_domain::SpaceId,
+                DomainRect,
+                StandInMode,
+                StandInContent,
+            )>,
+        >,
+    >,
+    /// Whether `present_on_space` answers true (default false: callers must not park).
+    pub(crate) present_on_space_succeeds: Rc<RefCell<bool>>,
 }
 
 /// Stand-in platform window numbers are derived from the engine window so a
@@ -130,6 +144,25 @@ impl StandInPresenter for RecordingEngineStandIns {
                 .borrow_mut()
                 .push(format!("present:{}", stand_in.0));
         }
+    }
+
+    fn present_on_space(
+        &mut self,
+        stand_in: StandIn,
+        target_space: spool_domain::SpaceId,
+        rect: DomainRect,
+        mode: StandInMode,
+        content: StandInContent,
+    ) -> bool {
+        self.record_timeline(format!("standin-present-on-space:{}", stand_in.0));
+        self.present_on_space_calls.borrow_mut().push((
+            stand_in,
+            target_space,
+            rect,
+            mode,
+            content,
+        ));
+        *self.present_on_space_succeeds.borrow()
     }
 
     fn order_in_standin(&mut self, stand_in: StandIn) {
