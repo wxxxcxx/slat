@@ -1,0 +1,73 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/clamped-standin-retention/issues/01-retain-standin-on-clamped-write.md",
+  "outcome": "PASS",
+  "runtime_commit": "0e0c6bc84f01e804a29325bab33dab7a85bdca3a",
+  "note": "Deterministic implementation and tests for Item 209 Ticket 01. No real-machine test was run, no daemon was started or restarted, and RM-STANDIN-CLAMP-RETAIN-001 is registered bidirectionally as pending human acceptance and stays unchecked.",
+  "profiles": {
+    "clamped-standin-retention": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "2121 passed (23 suites, 0 failed)"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS",
+      "detail": "15 Swift tests in 3 suites passed"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "file policy, fmt, clippy -D warnings, workspace, ledger, IPC schema, document contracts, real-machine metadata (52 cases, 27 core, 20 human), hook tests passed"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "detail": "deterministic fast suites passed"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "detail": "Swift and Rust IPC contract checks passed"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "Rust-only lifecycle E2E checks passed"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "detail": "staged Swift App and Rust daemon at .build/product"
+    }
+  ],
+  "deterministic_assertions": [
+    "A clamped PlaceRealWindow after a resident SnapshotProxy keeps the stand-in presented: LayoutMemory.last_applied stays SnapshotProxy, pending_landings records the attempted placement, and finish_effect/dismiss_with_fade is never called until a readback confirms the real frame (crates/spool-domain/src/layout/tests/clamp_and_proxy.rs::a_clamped_proxy_restore_retains_the_resident_standin).",
+    "A normally landed proxy restore still fades the stand-in with dismiss_with_fade(500) and records PlaceRealWindow (crates/spool-domain/src/layout/tests/clamp_and_proxy.rs::a_landed_proxy_restore_still_fades_the_resident_standin).",
+    "Settled, interactive and transition-landing proxy paths confirm placement via WindowServer frame with AX snapshot fallback; a missing confirmation retains the proxy memory and emits a bounded Notice (crates/spool-domain/src/layout/transitions/resident.rs::apply_proxy_placement, ::effect_landed, ::report_retained_standin).",
+    "Repeated clamp readbacks enter the bounded mismatch retry and report ApplicationClamped with a bounded Notice while the proxy stand-in is retained (crates/spool-domain/src/layout/settled/preview.rs awaiting_proxy_landing, crates/spool-domain/src/layout/apply.rs SkipKind::ApplicationClamped).",
+    "A fall-back from PlaceRealWindow to SnapshotProxy emits a bounded Notice (crates/spool-domain/src/layout/apply.rs Landing::Write).",
+    "RM-STANDIN-CLAMP-RETAIN-001 is registered bidirectionally in scripts/real-machine-regression and docs/agents/real-machine-regression.md as human-required with area engine/presentation/capture, marked 待人工验收 and unchecked."
+  ],
+  "review_reports": {
+    "normative": "/tmp/w-code-review-normative-01.md",
+    "specification": "/tmp/w-code-review-spec-01.md"
+  },
+  "review_mode": "Both review axes were executed by two parallel reviewer subagents; their replies were copied verbatim to the report paths above because the reviewer agent has no write tool.",
+  "review_fixes": [
+    "Normative P1: RM-STANDIN-CLAMP-RETAIN-001 areas omitted engine even though crates/spool-domain/src/layout maps to engine; added engine so run --changed selects the case.",
+    "Specification P1: interactive/command path passed reader None and trusted AX acceptance; threaded RegistryReader through engine_host::layout into apply_interactive_layout_with_presentation so production interactive passes also confirm proxy placement before withdrawing the stand-in.",
+    "Specification P2: added bounded Notice when Landing::Write falls back from PlaceRealWindow to SnapshotProxy.",
+    "Transition landing and interactive paths were given reader-aware confirmation so normal landings still dismiss/fade immediately while clamped landings retain the stand-in; existing daemon resident-proxy and Space-switch tests pass unchanged.",
+    "Specification P1 evidence deliverable: wrote .scratch/clamped-standin-retention/evidence-01.json with all seven deterministic gate results; ticket body and spec were intentionally not modified per task scope."
+  ],
+  "remaining_boundaries": [
+    "No real-machine test was run and no daemon was started or restarted; RM-STANDIN-CLAMP-RETAIN-001 remains 待人工验收 and unchecked.",
+    "Real application clamp behavior and the system Space switch native AppKit hide/show still require human verification.",
+    "Normative P2 judgment calls (helper naming/duplication, WritePorts clump, tuple return clarity) were reviewed and left as non-blocking follow-ups; reviewer verdict was OK with notes.",
+    "Ticket body was not modified per task instruction."
+  ]
+}
