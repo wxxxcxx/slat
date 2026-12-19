@@ -184,6 +184,317 @@ fn failed_present_on_space_skips_park_and_queues_pending_rebuild() {
         host.pending_rebuild_target(LogicalWindowId(3)),
         Some(SpaceId(8))
     );
+    assert!(
+        !_diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "background Space pre-layout applied"),
+        "a refused park must not report an applied background layout"
+    );
+}
+
+#[test]
+fn presented_standin_lets_the_unpark_arm_park_without_present_on_space() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) = background_host(
+        &[background_window(3)],
+        vec![(WindowId(3), standard_facts(None))],
+        standins.clone(),
+    );
+    host.start();
+    let display = host.target_display().expect("display");
+    let space = SpaceId(8);
+    let logical = LogicalWindowId(3);
+    host.spaces.ensure_space(space);
+    assert!(
+        host.spaces
+            .insert_into_space(space, logical, display.visible_frame, FocusOwner::None)
+    );
+    let proxy_rect = Rect::new(100.0, 100.0, 400.0, 300.0);
+    let offscreen = spool_domain::calculate_offscreen_rect(
+        proxy_rect.size,
+        display.visible_frame,
+        host.spaces.config().offscreen_corner,
+    );
+    {
+        let memory = host
+            .spaces
+            .layout_memory_mut_for_space(Some(space))
+            .expect("background Space layout memory");
+        memory.record_resident_proxy(logical, proxy_rect, offscreen, 4.0 / 3.0, proxy_rect.size);
+    }
+    host.background_space_discovery
+        .seed_hydrated_facts(space, WindowId(3), standard_facts(None));
+    standins
+        .presented
+        .borrow_mut()
+        .insert(logical, standin_window_number(logical));
+    host.background_space_discovery
+        .bg_layout_dirty
+        .insert(space);
+
+    host.drain_background_space_layout_at(Instant::now());
+
+    assert!(
+        standins.present_on_space_calls.borrow().is_empty(),
+        "the unpark arm never calls present_on_space"
+    );
+    let state = world.borrow();
+    assert!(
+        state.events.borrow().iter().any(|event| event == "park:3"),
+        "the prefilled gate lets the existing stand-in cover the park: {:?}",
+        state.events.borrow()
+    );
+    assert!(
+        !state.off_space_writes.is_empty(),
+        "the unpark arm still writes the real window off-Space"
+    );
+    drop(state);
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| event.message
+            == "background Space pre-layout applied"
+            && event.fields.get("space").map(String::as_str) == Some("8")),
+        "the unparked proxy settles and reports applied: {:?}",
+        diagnostics.0.borrow()
+    );
+}
+
+#[test]
+fn prefilled_gate_is_overwritten_when_present_on_space_refuses() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) = background_host(
+        &[background_window(3)],
+        vec![(
+            WindowId(3),
+            standard_facts(Some(spool_domain::Size::new(1200.0, 900.0))),
+        )],
+        standins.clone(),
+    );
+    host.start();
+    let display = host.target_display().expect("display");
+    let space = SpaceId(8);
+    let logical = LogicalWindowId(3);
+    host.spaces.ensure_space(space);
+    assert!(
+        host.spaces
+            .insert_into_space(space, logical, display.visible_frame, FocusOwner::None)
+    );
+    let proxy_rect = Rect::new(100.0, 100.0, 400.0, 300.0);
+    let offscreen = spool_domain::calculate_offscreen_rect(
+        proxy_rect.size,
+        display.visible_frame,
+        host.spaces.config().offscreen_corner,
+    );
+    host.spaces
+        .layout_memory_mut_for_space(Some(space))
+        .expect("background Space layout memory")
+        .record_resident_proxy(logical, proxy_rect, offscreen, 4.0 / 3.0, proxy_rect.size);
+    host.background_space_discovery.seed_hydrated_facts(
+        space,
+        WindowId(3),
+        standard_facts(Some(spool_domain::Size::new(1200.0, 900.0))),
+    );
+    standins
+        .presented
+        .borrow_mut()
+        .insert(logical, standin_window_number(logical));
+    host.background_space_discovery
+        .bg_layout_dirty
+        .insert(space);
+    *standins.present_on_space_succeeds.borrow_mut() = false;
+
+    host.drain_background_space_layout_at(Instant::now());
+
+    assert_eq!(standins.present_on_space_calls.borrow().len(), 1);
+    assert!(
+        !world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "park:3"),
+        "present_on_space false overwrites the prefill and refuses the park"
+    );
+    assert!(
+        !diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "background Space pre-layout applied")
+    );
+}
+
+#[test]
+fn background_layout_retries_a_deviated_origin_after_cooldown_then_applies() {
+    use crate::engine_host::space::bg_settle::BG_LAYOUT_SETTLE_RETRY_DELAY;
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) = background_host(
+        &[background_window(3)],
+        vec![(WindowId(3), standard_facts(None))],
+        standins,
+    );
+    host.start();
+    let now = Instant::now();
+    host.drain_background_space_discovery(now);
+    let stale = Rect::new(12.0, 31.0, 988.0, 738.0);
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(3), stale);
+
+    host.drain_background_space_layout_at(now);
+    let target = world.borrow().frames[&WindowId(3)];
+    assert!((target.origin.x - stale.origin.x).abs() > 2.0);
+    let first_writes = world.borrow().writes;
+    assert!(first_writes > 0);
+    assert!(
+        host.background_space_discovery
+            .bg_layout_dirty
+            .contains(&SpaceId(8)),
+        "the deviated Space is re-queued for a bounded retry"
+    );
+    assert_eq!(
+        host.background_space_discovery
+            .bg_layout_settle
+            .retries_used(SpaceId(8)),
+        1
+    );
+    assert!(
+        !diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "background Space pre-layout applied"),
+        "a deviated origin is not reported as applied"
+    );
+
+    let mid = now + Duration::from_millis(50);
+    host.drain_background_space_layout_at(mid);
+    assert_eq!(
+        world.borrow().writes,
+        first_writes,
+        "a cooling Space issues no write before the delay expires"
+    );
+    assert!(
+        host.background_space_discovery
+            .bg_layout_dirty
+            .contains(&SpaceId(8))
+    );
+
+    let due = now + BG_LAYOUT_SETTLE_RETRY_DELAY;
+    host.drain_background_space_layout_at(due);
+    assert!(
+        world.borrow().writes > first_writes,
+        "the due retry writes the target origin again"
+    );
+    assert!(
+        world
+            .borrow()
+            .write_axes
+            .contains(&(WindowId(3), spool_domain::WriteAxes::PositionOnly)),
+        "the retry sees the compositor mismatch and narrows to position: target={target:?} axes={:?}",
+        world.borrow().write_axes
+    );
+    assert_eq!(
+        host.background_space_discovery
+            .bg_layout_settle
+            .retries_used(SpaceId(8)),
+        2
+    );
+
+    // The async relayout settles once the re-issued position lands.
+    world.borrow_mut().window_server_frames.remove(&WindowId(3));
+    let settled = due + BG_LAYOUT_SETTLE_RETRY_DELAY;
+    host.drain_background_space_layout_at(settled);
+    assert!(
+        host.background_space_discovery.bg_layout_dirty.is_empty(),
+        "the aligned retry completes the background Space"
+    );
+    assert_eq!(
+        host.background_space_discovery
+            .bg_layout_settle
+            .retries_used(SpaceId(8)),
+        0,
+        "a settled Space clears its retry state"
+    );
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| event.message
+            == "background Space pre-layout applied"
+            && event.fields.get("space").map(String::as_str) == Some("8")),
+        "the settled retry reports applied: {:?}",
+        diagnostics.0.borrow()
+    );
+}
+
+#[test]
+fn background_layout_stops_after_bounded_deviations_and_reports_a_notice() {
+    use crate::engine_host::space::bg_settle::BG_LAYOUT_SETTLE_RETRY_DELAY;
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) = background_host(
+        &[background_window(3)],
+        vec![(WindowId(3), standard_facts(None))],
+        standins,
+    );
+    host.start();
+    let now = Instant::now();
+    host.drain_background_space_discovery(now);
+    let stale = Rect::new(12.0, 31.0, 988.0, 738.0);
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(3), stale);
+
+    host.drain_background_space_layout_at(now);
+    host.drain_background_space_layout_at(now + BG_LAYOUT_SETTLE_RETRY_DELAY);
+    host.drain_background_space_layout_at(now + BG_LAYOUT_SETTLE_RETRY_DELAY * 2);
+
+    assert!(
+        host.background_space_discovery.bg_layout_dirty.is_empty(),
+        "an exhausted retry bound drops the Space instead of spinning"
+    );
+    assert_eq!(
+        host.background_space_discovery
+            .bg_layout_settle
+            .retries_used(SpaceId(8)),
+        crate::engine_host::space::bg_settle::BG_LAYOUT_MAX_SETTLE_RETRIES
+    );
+    let notices = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| {
+            event.message
+                == "background Space pre-layout origin did not settle after bounded retries"
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(notices.len(), 1, "one bounded Notice at the retry limit");
+    assert_eq!(
+        notices[0].fields.get("space").map(String::as_str),
+        Some("8")
+    );
+    assert_eq!(
+        notices[0].fields.get("window").map(String::as_str),
+        Some("3")
+    );
+    assert!(notices[0].fields.contains_key("requested"));
+    assert!(notices[0].fields.contains_key("observed"));
+    assert!(
+        !diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "background Space pre-layout applied")
+    );
+
+    let writes_at_limit = world.borrow().writes;
+    host.drain_background_space_layout_at(now + BG_LAYOUT_SETTLE_RETRY_DELAY * 3);
+    assert_eq!(
+        world.borrow().writes,
+        writes_at_limit,
+        "no writes after the retry bound is exhausted"
+    );
 }
 
 #[test]

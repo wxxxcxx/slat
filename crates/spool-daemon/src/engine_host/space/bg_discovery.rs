@@ -44,6 +44,8 @@ pub(in crate::engine_host) struct BackgroundSpaceDiscovery {
     /// Spaces whose background windows were admitted and await ticket 03's
     /// instant pre-layout pass.
     pub(in crate::engine_host) bg_layout_dirty: BTreeSet<SpaceId>,
+    /// Bounded settle retries for background pre-layout (see `bg_settle`).
+    pub(in crate::engine_host) bg_layout_settle: super::bg_settle::BgLayoutSettleRetries,
     /// Rejected non-standard `(space, window)` pairs, so a visible-space sync
     /// does not re-enqueue and re-read them every pass.
     rejected: BTreeSet<(SpaceId, WindowId)>,
@@ -96,6 +98,7 @@ impl BackgroundSpaceDiscovery {
     }
 
     fn mark_dirty(&mut self, space: SpaceId) {
+        self.bg_layout_settle.clear(space);
         self.bg_layout_dirty.insert(space);
     }
 

@@ -8,6 +8,7 @@
 //! activates a window.
 
 use super::bg_discovery::{BackgroundSpaceDiscovery, BackgroundSpaceLookup};
+use super::bg_settle::{format_rect, origin_off};
 use super::*;
 use crate::engine_host::registry_ports::RegistryReader;
 use crate::standin_host::EngineStandIns;
@@ -54,6 +55,10 @@ where
     /// foreground transition, frame animation or drag yields the whole tick
     /// without consuming the dirty mark.
     pub(in crate::engine_host) fn drain_background_space_layout(&mut self) {
+        self.drain_background_space_layout_at(Instant::now());
+    }
+
+    pub(in crate::engine_host) fn drain_background_space_layout_at(&mut self, now: Instant) {
         if self.background_space_discovery.bg_layout_dirty.is_empty()
             || !self.desktop_io_enabled
             || !self.facts.effective_tiling_enabled()
@@ -65,32 +70,23 @@ where
             Ok(displays) => displays,
             Err(_) => return,
         };
-        let dirty = self
-            .background_space_discovery
-            .bg_layout_dirty
-            .iter()
-            .copied()
-            .collect::<Vec<_>>();
-        for space in dirty {
+        let mut deferred = Vec::new();
+        let mut target = None;
+        while let Some(space) = self.background_space_discovery.take_next_dirty_space(now) {
             match crate::engine_host::space::bg_discovery::classify_background_user_desktop_space(
                 &displays, space,
             ) {
                 BackgroundSpaceLookup::Target(screen_bounds) => {
-                    self.background_space_discovery
-                        .bg_layout_dirty
-                        .remove(&space);
-                    self.run_background_space_layout(space, screen_bounds);
-                    return;
+                    target = Some((space, screen_bounds));
+                    break;
                 }
                 BackgroundSpaceLookup::Skip => {
                     // Strictly skip fullscreen, other and visible Spaces.
-                    self.background_space_discovery
-                        .bg_layout_dirty
-                        .remove(&space);
                 }
                 BackgroundSpaceLookup::Unknown => {
                     // The Space strip is not readable yet: keep the mark and
                     // surface the deferral instead of silently dropping work.
+                    deferred.push(space);
                     let mut fields = BTreeMap::new();
                     fields.insert("space".into(), space.0.to_string());
                     self.desktop_diagnostics.report(DiagnosticEvent::new(
@@ -102,9 +98,17 @@ where
                 }
             }
         }
+        for space in deferred {
+            self.background_space_discovery
+                .bg_layout_dirty
+                .insert(space);
+        }
+        if let Some((space, screen_bounds)) = target {
+            self.run_background_space_layout(space, screen_bounds, now);
+        }
     }
 
-    fn run_background_space_layout(&mut self, space: SpaceId, screen_bounds: Rect) {
+    fn run_background_space_layout(&mut self, space: SpaceId, screen_bounds: Rect, now: Instant) {
         let config = self.spaces.config().clone();
         let facts = self.collect_background_facts(space);
         let grace = self.control_grace();
@@ -115,9 +119,12 @@ where
         };
         let inner_writer = control_grace_writer(&self.writer, &self.identity, grace);
         let gate: BackgroundPresentationGate = Rc::new(RefCell::new(BTreeMap::new()));
+        let place_targets: Rc<RefCell<BTreeMap<WindowId, Rect>>> =
+            Rc::new(RefCell::new(BTreeMap::new()));
         let writer = BackgroundWindowWriter {
             inner: inner_writer,
             gate: gate.clone(),
+            place_targets: place_targets.clone(),
         };
         let pass_facts = PassFacts {
             origin: PassOrigin::Background,
@@ -130,17 +137,21 @@ where
             else {
                 return;
             };
-            let contents = tree
-                .all_leaves()
-                .into_iter()
-                .map(|(_, window_id)| {
-                    let content = self
-                        .standins
-                        .standin_content(window_id)
-                        .unwrap_or(StandInContent::Snapshot(None));
-                    (window_id, content)
-                })
-                .collect::<BTreeMap<_, _>>();
+            let already_presented = self.standins.presented_windows();
+            let mut contents = BTreeMap::new();
+            for (_, window_id) in tree.all_leaves() {
+                let content = self
+                    .standins
+                    .standin_content(window_id)
+                    .unwrap_or(StandInContent::Snapshot(None));
+                // The stand-in query has no Space identity; the target
+                // Space's SnapshotProxy memory confirms this cover belongs
+                // to the window the unpark arm is about to park.
+                if already_presented.contains(&window_id) && memory.has_standin_proxy(window_id) {
+                    gate.borrow_mut().insert(legacy_key(window_id), true);
+                }
+                contents.insert(window_id, content);
+            }
             let mut standins = BackgroundStandIns {
                 inner: &mut *self.standins,
                 target_space: space,
@@ -157,7 +168,7 @@ where
                 &mut standins,
                 memory,
                 &mut presentation,
-                Instant::now(),
+                now,
             );
             let contents = standins.contents;
             (report, begins, contents)
@@ -168,6 +179,57 @@ where
                 format!("Space {} began {} transitions", space.0, begins.len()),
             );
         }
+        let mut settle_deviations = Vec::new();
+        let mut unverified = false;
+        {
+            let targets = place_targets.borrow();
+            for result in &report.window_results {
+                if !matches!(result.status, LayoutWindowStatus::Written(_)) {
+                    continue;
+                }
+                let surface = legacy_key(result.window_id);
+                let Some(target) = targets.get(&surface).copied() else {
+                    continue;
+                };
+                let Some(observed) = self.desktop.window_server_frame(surface) else {
+                    unverified = true;
+                    continue;
+                };
+                if origin_off(target, observed) {
+                    settle_deviations.push((result.window_id, target, observed));
+                }
+            }
+        }
+        let needs_settle_retry = !settle_deviations.is_empty();
+        if needs_settle_retry {
+            let scheduled = self
+                .background_space_discovery
+                .bg_layout_settle
+                .schedule(space, now);
+            if scheduled {
+                self.background_space_discovery
+                    .bg_layout_dirty
+                    .insert(space);
+            } else {
+                for (logical, target, observed) in &settle_deviations {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("space".into(), space.0.to_string());
+                    fields.insert("window".into(), logical.0.to_string());
+                    fields.insert("requested".into(), format_rect(*target));
+                    fields.insert("observed".into(), format_rect(*observed));
+                    self.desktop_diagnostics.report(DiagnosticEvent::new(
+                        spool_domain::DiagnosticLevel::Notice,
+                        "background Space pre-layout origin did not settle after bounded retries",
+                        fields,
+                        BTreeMap::new(),
+                    ));
+                }
+            }
+        } else {
+            self.background_space_discovery
+                .bg_layout_settle
+                .clear(space);
+        }
         let applied = begins.is_empty()
             && report.unreadable_windows.is_empty()
             && report.errors == 0
@@ -176,7 +238,9 @@ where
             && report
                 .window_results
                 .iter()
-                .all(|result| !matches!(result.status, LayoutWindowStatus::Rejected { .. }));
+                .all(|result| !matches!(result.status, LayoutWindowStatus::Rejected { .. }))
+            && !needs_settle_retry
+            && !unverified;
         if applied {
             let mut fields = BTreeMap::new();
             fields.insert("space".into(), space.0.to_string());
@@ -311,32 +375,40 @@ fn synthetic_live_window(window_id: WindowId, facts: &OffSpaceWindowFacts) -> Li
 struct BackgroundWindowWriter<W> {
     inner: W,
     gate: BackgroundPresentationGate,
+    place_targets: Rc<RefCell<BTreeMap<WindowId, Rect>>>,
 }
 
 impl<W: WindowWriting> WindowWriting for BackgroundWindowWriter<W> {
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        let frame = intent.frame;
         let kind = match intent.kind {
             WriteKind::Place {
                 clamping,
                 pid,
                 axes,
                 ..
-            } => WriteKind::Place {
-                transition: TransitionKind::Instant,
-                reach: Reach::OffSpace,
-                clamping,
-                pid,
-                interactive: false,
-                axes,
-            },
-            WriteKind::Unpark { .. } => WriteKind::Place {
-                transition: TransitionKind::Instant,
-                reach: Reach::OffSpace,
-                clamping: false,
-                pid: None,
-                interactive: false,
-                axes: WriteAxes::Full,
-            },
+            } => {
+                self.place_targets.borrow_mut().insert(window_id, frame);
+                WriteKind::Place {
+                    transition: TransitionKind::Instant,
+                    reach: Reach::OffSpace,
+                    clamping,
+                    pid,
+                    interactive: false,
+                    axes,
+                }
+            }
+            WriteKind::Unpark { .. } => {
+                self.place_targets.borrow_mut().insert(window_id, frame);
+                WriteKind::Place {
+                    transition: TransitionKind::Instant,
+                    reach: Reach::OffSpace,
+                    clamping: false,
+                    pid: None,
+                    interactive: false,
+                    axes: WriteAxes::Full,
+                }
+            }
             WriteKind::Park { .. } => match self.gate.borrow().get(&window_id).copied() {
                 Some(true) => WriteKind::Park { interactive: false },
                 Some(false) | None => {
@@ -347,13 +419,7 @@ impl<W: WindowWriting> WindowWriting for BackgroundWindowWriter<W> {
                 }
             },
         };
-        self.inner.write(
-            window_id,
-            WriteIntent {
-                frame: intent.frame,
-                kind,
-            },
-        )
+        self.inner.write(window_id, WriteIntent { frame, kind })
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
