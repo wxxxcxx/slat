@@ -7,18 +7,35 @@
 //! focus, writes through the off-Space instant path and never raises or
 //! activates a window.
 
-use super::bg_discovery::BackgroundSpaceLookup;
+use super::bg_discovery::{BackgroundSpaceDiscovery, BackgroundSpaceLookup};
 use super::*;
 use crate::engine_host::registry_ports::RegistryReader;
 use crate::standin_host::EngineStandIns;
 use spool_domain::{
-    InstantPresentation, LiveWindow, LogicalWindowId, OffSpaceWindowFacts, PassFacts, PassOrigin,
-    Point, Reach, ReadError, SnapshotTarget, SpaceId, StandIn, StandInContent, StandInMode,
-    StandInPresenter, TransitionKind, WindowId, WindowLayer, WindowLimits, WindowReading,
-    WindowWriting, WriteAxes, WriteIntent, WriteKind, apply_settled_layout_with_transitions,
+    InstantPresentation, LayoutWindowStatus, LiveWindow, LogicalWindowId, OffSpaceWindowFacts,
+    PassFacts, PassOrigin, Point, Reach, ReadError, SnapshotTarget, SpaceId, StandIn,
+    StandInContent, StandInMode, StandInPresenter, TransitionKind, WindowId, WindowLayer,
+    WindowLimits, WindowReading, WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    apply_settled_layout_with_transitions,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
+
+impl BackgroundSpaceDiscovery {
+    /// Seed AX facts for a window already admitted into a background Space so
+    /// the instant pass does not depend on a later discovery read.
+    pub(in crate::engine_host) fn seed_hydrated_facts(
+        &mut self,
+        space: SpaceId,
+        window: WindowId,
+        facts: OffSpaceWindowFacts,
+    ) {
+        if self.hydrated_facts.len() >= super::bg_discovery::BG_DISCOVERY_QUEUE_LIMIT {
+            self.hydrated_facts.clear();
+        }
+        self.hydrated_facts.insert((space, window), facts);
+    }
+}
 
 /// Shared success/failure gate between the stand-in layer and the park writer.
 type BackgroundPresentationGate = Rc<RefCell<BTreeMap<WindowId, bool>>>;
@@ -150,6 +167,26 @@ where
                 "background Space layout began an animation",
                 format!("Space {} began {} transitions", space.0, begins.len()),
             );
+        }
+        let applied = begins.is_empty()
+            && report.unreadable_windows.is_empty()
+            && report.errors == 0
+            && !contents.is_empty()
+            && gate.borrow().values().all(|presented| *presented)
+            && report
+                .window_results
+                .iter()
+                .all(|result| !matches!(result.status, LayoutWindowStatus::Rejected { .. }));
+        if applied {
+            let mut fields = BTreeMap::new();
+            fields.insert("space".into(), space.0.to_string());
+            fields.insert("windows".into(), contents.len().to_string());
+            self.desktop_diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Notice,
+                "background Space pre-layout applied",
+                fields,
+                BTreeMap::new(),
+            ));
         }
         if report.unreadable_windows.is_empty() && report.window_results.is_empty() {
             return;

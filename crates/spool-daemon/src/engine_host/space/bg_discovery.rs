@@ -389,12 +389,8 @@ where
         {
             return BackgroundHydration::Failed("background Known Space unavailable".into());
         }
-        if self.background_space_discovery.hydrated_facts.len() >= BG_DISCOVERY_QUEUE_LIMIT {
-            self.background_space_discovery.hydrated_facts.clear();
-        }
         self.background_space_discovery
-            .hydrated_facts
-            .insert((item.space, item.window), facts);
+            .seed_hydrated_facts(item.space, item.window, facts);
         self.background_space_discovery.mark_dirty(item.space);
         BackgroundHydration::Admitted
     }

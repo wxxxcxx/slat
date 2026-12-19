@@ -252,6 +252,21 @@ where
         );
     }
 
+    /// Move a currently presented stand-in directly to `target_space`.
+    /// Returns false when the window has no shown stand-in or the platform
+    /// move/readback failed, so callers can take their retire fallback.
+    pub(in crate::engine_host) fn try_move_standin_to_space(
+        &mut self,
+        window_id: LogicalWindowId,
+        target_space: spool_domain::SpaceId,
+        reason: &str,
+    ) -> bool {
+        if !self.standins.presented_windows().contains(&window_id) {
+            return false;
+        }
+        self.move_standin_for_space_change(window_id, None, target_space, reason)
+    }
+
     /// Try the direct Space move first (ADR-0024 amendment). Success emits one
     /// bounded `Notice` and keeps the stand-in alive; false lets the caller
     /// take its retire + PendingRebuild fallback.

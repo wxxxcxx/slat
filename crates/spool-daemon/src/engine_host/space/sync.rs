@@ -78,11 +78,16 @@ where
     }
 
     pub(in crate::engine_host) fn sync_visible_spaces(&mut self, apply_layout: bool) {
+        self.sync_visible_spaces_with_origin(apply_layout, spool_domain::PassOrigin::Background);
+    }
+
+    pub(in crate::engine_host) fn sync_visible_spaces_with_origin(
+        &mut self,
+        apply_layout: bool,
+        origin: spool_domain::PassOrigin,
+    ) {
         let outcome = self
-            .sync_visible_spaces_with_snapshot_pipeline(
-                apply_layout,
-                spool_domain::PassOrigin::Background,
-            )
+            .sync_visible_spaces_with_snapshot_pipeline(apply_layout, origin)
             .map_or(ReconcileSyncOutcome::Complete, |sync| sync.outcome);
         self.schedule_membership_retry(outcome);
     }

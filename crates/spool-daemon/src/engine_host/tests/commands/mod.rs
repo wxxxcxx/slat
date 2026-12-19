@@ -1,6 +1,7 @@
 mod directional_focus_and_swap;
 mod display_moves;
 mod move_and_follow;
+mod move_space_prelayout;
 mod pending_and_deferred;
 mod profiles_and_restore;
 mod ratio_shortcuts;

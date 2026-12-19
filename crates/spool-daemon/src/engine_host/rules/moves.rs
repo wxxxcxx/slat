@@ -388,6 +388,11 @@ where
             return;
         }
         let logical = self.resolve_surface_unowned(window_id);
+        let _ = self.mark_moved_windows_background_prelayout(
+            &[logical],
+            commit.source_space,
+            commit.target_space,
+        );
         if let Some(slot) = rule.action.slot()
             && self
                 .spaces

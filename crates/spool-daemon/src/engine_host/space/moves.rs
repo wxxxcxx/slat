@@ -1,4 +1,5 @@
 use super::*;
+use spool_domain::{OffSpaceWindowFacts, PassOrigin, StandInContent, WindowLimits};
 
 /// Result of dispatching a Space move and waiting for live membership.
 ///
@@ -80,6 +81,109 @@ where
             focus_display,
             follow,
         )
+    }
+
+    /// Mark a non-visible `UserDesktop` target Space dirty and seed the moved
+    /// windows' latest known AX facts for its instant pre-layout pass. Returns
+    /// whether the target is visible (including unreadable inventory, which
+    /// must never be treated as hidden).
+    pub(in crate::engine_host) fn mark_moved_windows_background_prelayout(
+        &mut self,
+        windows: &[LogicalWindowId],
+        source_space: spool_domain::SpaceId,
+        target_space: spool_domain::SpaceId,
+    ) -> bool {
+        let displays = match self.desktop.displays() {
+            Ok(displays) => displays,
+            Err(error) => {
+                self.report_error("display inventory unreadable", error.to_string());
+                return true;
+            }
+        };
+        let visible = displays
+            .iter()
+            .filter_map(|display| display.current_space)
+            .collect::<BTreeSet<_>>();
+        if visible.is_empty() || visible.contains(&target_space) {
+            return true;
+        }
+        for logical in windows {
+            let Some(surface) = self.active_surface(*logical) else {
+                continue;
+            };
+            if let Some(facts) = self.moved_window_ax_facts(source_space, surface) {
+                self.background_space_discovery
+                    .seed_hydrated_facts(target_space, surface, facts);
+            }
+        }
+        self.mark_background_space_dirty(target_space, &displays);
+        false
+    }
+
+    fn moved_window_ax_facts(
+        &self,
+        source_space: spool_domain::SpaceId,
+        surface: WindowId,
+    ) -> Option<OffSpaceWindowFacts> {
+        let live = match self.desktop.live_window(surface) {
+            Ok(Some(live)) => Some(live),
+            Ok(None) => None,
+            Err(error) => {
+                self.report_window_error(
+                    "moved window AX facts unreadable for background pre-layout",
+                    surface,
+                    error.to_string(),
+                );
+                None
+            }
+        };
+        if let Some(live) = &live {
+            match self
+                .desktop
+                .off_space_window_facts(live.window.pid, surface)
+            {
+                Ok(Some(facts)) => return Some(facts),
+                Ok(None) => {}
+                Err(error) => {
+                    self.report_window_error(
+                        "moved window off-Space AX facts unreadable for background pre-layout",
+                        surface,
+                        error.to_string(),
+                    );
+                }
+            }
+        }
+        if let Some(live) = live {
+            let limits = match self.desktop.size_limits(surface) {
+                Ok(limits) => limits,
+                Err(error) => {
+                    self.report_window_error(
+                        "moved window size limits unreadable for background pre-layout",
+                        surface,
+                        error.to_string(),
+                    );
+                    WindowLimits::unknown()
+                }
+            };
+            return Some(OffSpaceWindowFacts {
+                role: Some("AXWindow".into()),
+                subrole: live.subrole,
+                min_size: limits.min_size(),
+                max_size: limits.max_size(),
+                title: live.title,
+                frame: live
+                    .frame
+                    .or_else(|| self.desktop.window_server_frame(surface)),
+                has_titlebar: live.has_titlebar,
+                is_resizable: live.is_resizable,
+                is_minimized: live.is_minimized,
+                is_full_screen: live.is_full_screen,
+            });
+        }
+        self.background_space_discovery
+            .hydrated_facts
+            .get(&(source_space, surface))
+            .cloned()
     }
 
     pub(crate) fn move_focused_container_to_display(
@@ -196,9 +300,30 @@ where
             );
             return ContainerMoveOutcome::Failed;
         }
+        // A confirmed move into a background UserDesktop Space bypasses
+        // membership reconcile, so seed AX facts and mark it for instant
+        // pre-layout here before any follow switch changes visibility.
+        let target_visible =
+            self.mark_moved_windows_background_prelayout(&window_ids, source_space, target.space);
         for window_id in &window_ids {
-            // The container lands in another Space (ADR-0024).
+            if self.try_move_standin_to_space(
+                *window_id,
+                target.space,
+                "window moved to target Space",
+            ) {
+                continue;
+            }
+            if !self.standins.presented_windows().contains(window_id) {
+                continue;
+            }
+            let content = self
+                .standins
+                .standin_content(*window_id)
+                .unwrap_or(StandInContent::Snapshot(None));
             self.standins.retire(*window_id);
+            if !target_visible {
+                self.queue_background_standin_rebuild(*window_id, target.space, content);
+            }
         }
         if follow {
             if self
@@ -231,7 +356,7 @@ where
                 return ContainerMoveOutcome::MovedFollowFailed;
             }
         }
-        self.sync_visible_spaces(true);
+        self.sync_visible_spaces_with_origin(true, PassOrigin::Command);
         // A cross-display move names the display it landed on (spec scene 6).
         // A same-display Space move answers a question the user did not ask,
         // so it stays silent.

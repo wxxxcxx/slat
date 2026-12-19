@@ -1,0 +1,221 @@
+//! Item 214: cross-Space command moves seed background pre-layout and run
+//! visible reflows through the Command stand-in animation origin.
+
+use super::super::frame_animator::frame_config;
+use super::super::*;
+use spool_domain::{LogicalWindowId, Reach, SpaceId, TransitionKind, WriteKind};
+
+fn animated_command_host(
+    standins: RecordingEngineStandIns,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    let (host, world, diagnostics) = host_with_state_and_config(
+        frame_config(),
+        Box::new(standins),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    (host, world, diagnostics)
+}
+
+#[test]
+fn moving_to_a_background_space_animates_source_and_prelayouts_target_next_tick() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) = animated_command_host(standins);
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    let _ = host.scheduler.take_for_tick();
+    diagnostics.0.borrow_mut().clear();
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "layout transitions begun"),
+        "source Space reflow uses the Command animation origin: {:?}",
+        diagnostics.0.borrow()
+    );
+    assert!(
+        host.background_space_discovery
+            .bg_layout_dirty
+            .contains(&SpaceId(8)),
+        "the target background Space is marked dirty"
+    );
+    let seeded = host
+        .background_space_discovery
+        .hydrated_facts
+        .get(&(SpaceId(8), WindowId(1)))
+        .expect("moved window AX facts are seeded into background discovery");
+    assert_eq!(seeded.title.as_deref(), Some("Synthetic"));
+    host.drain_background_space_layout();
+    assert!(
+        !world.borrow().off_space_writes.contains(&WindowId(1)),
+        "background pre-layout yields while the foreground transition runs"
+    );
+
+    settle_frame_animations(&mut host);
+    world.borrow_mut().write_intents.clear();
+    world.borrow_mut().off_space_writes.clear();
+    host.on_tick();
+
+    assert!(
+        host.background_space_discovery.bg_layout_dirty.is_empty(),
+        "the target Space was pre-laid out"
+    );
+    let state = world.borrow();
+    assert!(
+        state.off_space_writes.contains(&WindowId(1)),
+        "target background Space is pre-laid out next tick: {:?}",
+        state.off_space_writes
+    );
+    assert!(state.write_intents.iter().any(|(id, intent)| {
+        *id == WindowId(1)
+            && matches!(
+                intent.kind,
+                WriteKind::Place {
+                    transition: TransitionKind::Instant,
+                    reach: Reach::OffSpace,
+                    ..
+                }
+            )
+    }));
+    drop(state);
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| event.message
+            == "background Space pre-layout applied"
+            && event.fields.get("space").map(String::as_str) == Some("8")),
+        "pre-layout success records a bounded Notice: {:?}",
+        diagnostics.0.borrow()
+    );
+}
+
+fn presented_window_one_world(
+    standins: RecordingEngineStandIns,
+    move_succeeds: bool,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    let (mut host, world, diagnostics) = animated_command_host(standins.clone());
+    {
+        let mut state = world.borrow_mut();
+        state.displays = vec![single_display_with_spaces(7, 8)];
+        state.limits.insert(
+            WindowId(1),
+            WindowLimits {
+                min_width: Some(1_500.0),
+                min_height: Some(1_200.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+    }
+    host.start();
+    host.sync_visible_spaces(true);
+    assert!(
+        standins.presented_windows().contains(&LogicalWindowId(1)),
+        "window 1 starts as a snapshot proxy with a presented stand-in"
+    );
+    *standins.space_move_succeeds.borrow_mut() = move_succeeds;
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    (host, world, diagnostics)
+}
+
+#[test]
+fn moving_a_proxied_window_reuses_its_standin_without_retire() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, _world, _diagnostics) = presented_window_one_world(standins.clone(), true);
+    standins.space_move_calls.borrow_mut().clear();
+    standins.events.borrow_mut().clear();
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        standins.space_move_calls.borrow().as_slice(),
+        &[(LogicalWindowId(1), SpaceId(8))],
+        "a command move tries the direct stand-in move first"
+    );
+    assert!(
+        standins
+            .events
+            .borrow()
+            .iter()
+            .all(|event| event != "retire:1"),
+        "a successful direct move never retires the stand-in: {:?}",
+        standins.events.borrow()
+    );
+}
+
+#[test]
+fn failed_direct_standin_move_falls_back_to_retire_and_pending_rebuild() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, _world, _diagnostics) = presented_window_one_world(standins.clone(), false);
+    standins.space_move_calls.borrow_mut().clear();
+    standins.events.borrow_mut().clear();
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        standins.space_move_calls.borrow().as_slice(),
+        &[(LogicalWindowId(1), SpaceId(8))]
+    );
+    assert!(
+        standins
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "retire:1"),
+        "the failed direct move retires the stand-in: {:?}",
+        standins.events.borrow()
+    );
+    assert_eq!(
+        host.pending_rebuild_target(LogicalWindowId(1)),
+        Some(SpaceId(8)),
+        "the background target queues a PendingRebuild"
+    );
+}
+
+#[test]
+fn follow_move_switches_with_command_origin_animation() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) = animated_command_host(standins);
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    let _ = host.scheduler.take_for_tick();
+    diagnostics.0.borrow_mut().clear();
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), true);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "layout transitions begun"),
+        "follow switch lays out the target Space with the Command origin: {:?}",
+        diagnostics.0.borrow()
+    );
+}

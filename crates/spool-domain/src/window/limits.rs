@@ -96,6 +96,22 @@ impl WindowLimits {
         }
     }
 
+    /// Minimum size only when both dimensions are known.
+    pub fn min_size(self) -> Option<Size> {
+        if !self.min_width_known || !self.min_height_known {
+            return None;
+        }
+        Some(Size::new(self.min_width?, self.min_height?))
+    }
+
+    /// Maximum size only when both dimensions are known.
+    pub fn max_size(self) -> Option<Size> {
+        if !self.max_width_known || !self.max_height_known {
+            return None;
+        }
+        Some(Size::new(self.max_width?, self.max_height?))
+    }
+
     pub const fn all_known(self) -> bool {
         self.min_width_known
             && self.min_height_known
