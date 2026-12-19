@@ -25,16 +25,16 @@ pub(in crate::engine_host) const BG_DISCOVERY_BUDGET_PER_TICK: usize = 2;
 pub(in crate::engine_host) const BG_DISCOVERY_QUEUE_LIMIT: usize = 64;
 const BG_DISCOVERY_BASE_COOLDOWN: Duration = Duration::from_secs(1);
 const BG_DISCOVERY_MAX_COOLDOWN: Duration = Duration::from_secs(30);
-const BG_DISCOVERY_MAX_ATTEMPTS: u32 = 3;
+pub(super) const BG_DISCOVERY_MAX_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone)]
 pub(in crate::engine_host) struct BgDiscoveryItem {
-    space: SpaceId,
-    window: WindowId,
-    pid: ProcessId,
-    screen_bounds: Rect,
-    attempts: u32,
-    not_before: Option<Instant>,
+    pub(super) space: SpaceId,
+    pub(super) window: WindowId,
+    pub(super) pid: ProcessId,
+    pub(super) screen_bounds: Rect,
+    pub(super) attempts: u32,
+    pub(super) not_before: Option<Instant>,
 }
 
 /// Bounded queue plus the dirty-Space set Ticket 03 consumes.
@@ -51,6 +51,12 @@ pub(in crate::engine_host) struct BackgroundSpaceDiscovery {
     rejected: BTreeSet<(SpaceId, WindowId)>,
     /// Hydrated facts retained for ticket 03's instant pre-layout pass.
     pub(in crate::engine_host) hydrated_facts: BTreeMap<(SpaceId, WindowId), OffSpaceWindowFacts>,
+    /// Hydration requests currently owned by the background worker.
+    pub(in crate::engine_host) in_flight_hydrations: BTreeSet<(SpaceId, WindowId)>,
+    /// Spaces whose pre-layout writes are currently owned by the worker.
+    pub(in crate::engine_host) in_flight_layouts: BTreeSet<SpaceId>,
+    /// Applied-diagnostic candidate (content count) for an in-flight layout.
+    pub(in crate::engine_host) pending_bg_layouts: BTreeMap<SpaceId, usize>,
 }
 
 impl BackgroundSpaceDiscovery {
@@ -67,7 +73,10 @@ impl BackgroundSpaceDiscovery {
         pid: ProcessId,
         screen_bounds: Rect,
     ) -> EnqueueOutcome {
-        if self.contains(space, window) || self.rejected.contains(&(space, window)) {
+        if self.contains(space, window)
+            || self.in_flight_hydrations.contains(&(space, window))
+            || self.rejected.contains(&(space, window))
+        {
             return EnqueueOutcome::Duplicate;
         }
         if self.queue.len() >= BG_DISCOVERY_QUEUE_LIMIT {
@@ -84,25 +93,28 @@ impl BackgroundSpaceDiscovery {
         EnqueueOutcome::Enqueued
     }
 
-    fn reject(&mut self, space: SpaceId, window: WindowId) {
+    pub(super) fn reject(&mut self, space: SpaceId, window: WindowId) {
         if self.rejected.len() >= BG_DISCOVERY_QUEUE_LIMIT {
             self.rejected.clear();
         }
         self.rejected.insert((space, window));
     }
 
-    fn next_ready_index(&self, now: Instant) -> Option<usize> {
-        self.queue
-            .iter()
-            .position(|item| item.not_before.is_none_or(|deadline| now >= deadline))
+    pub(super) fn next_ready_index(&self, now: Instant) -> Option<usize> {
+        self.queue.iter().position(|item| {
+            !self
+                .in_flight_hydrations
+                .contains(&(item.space, item.window))
+                && item.not_before.is_none_or(|deadline| now >= deadline)
+        })
     }
 
-    fn mark_dirty(&mut self, space: SpaceId) {
+    pub(super) fn mark_dirty(&mut self, space: SpaceId) {
         self.bg_layout_settle.clear(space);
         self.bg_layout_dirty.insert(space);
     }
 
-    fn cooldown(attempts: u32) -> Duration {
+    pub(super) fn cooldown(attempts: u32) -> Duration {
         let shift = attempts.saturating_sub(1).min(4);
         BG_DISCOVERY_BASE_COOLDOWN
             .saturating_mul(1_u32 << shift)
@@ -289,69 +301,6 @@ where
         }
     }
 
-    /// Advance the background queue for one engine tick.
-    pub(in crate::engine_host) fn drain_background_space_discovery(&mut self, now: Instant) {
-        if self.background_space_discovery.queue.is_empty()
-            || !self.desktop_io_enabled
-            || !self.facts.effective_tiling_enabled()
-            || self.foreground_owns_tick()
-        {
-            return;
-        }
-        let mut budget = BG_DISCOVERY_BUDGET_PER_TICK;
-        while budget > 0 {
-            let Some(index) = self.background_space_discovery.next_ready_index(now) else {
-                break;
-            };
-            let Some(item) = self.background_space_discovery.queue.remove(index) else {
-                break;
-            };
-            budget -= 1;
-            match self.hydrate_background_window(&item) {
-                BackgroundHydration::Admitted => {}
-                BackgroundHydration::Rejected => {
-                    self.background_space_discovery
-                        .reject(item.space, item.window);
-                }
-                BackgroundHydration::Failed(message) => {
-                    self.report_window_error(
-                        "background window AX facts unreadable",
-                        item.window,
-                        message,
-                    );
-                    self.requeue_failed_background_item(item, now);
-                }
-                BackgroundHydration::NotFound(message) => {
-                    let mut fields = BTreeMap::new();
-                    fields.insert("window".into(), item.window.0.to_string());
-                    fields.insert("space".into(), item.space.0.to_string());
-                    fields.insert("reason".into(), message);
-                    fields.insert("attempt".into(), (item.attempts + 1).to_string());
-                    self.desktop_diagnostics.report(DiagnosticEvent::new(
-                        spool_domain::DiagnosticLevel::Notice,
-                        "background window off-Space AX element not found",
-                        fields,
-                        BTreeMap::new(),
-                    ));
-                    self.requeue_failed_background_item(item, now);
-                }
-            }
-        }
-    }
-
-    /// Back off a failed item with exponential cooldown, dropping it after a
-    /// bounded number of attempts so one unreadable window cannot stall the
-    /// whole background queue or spin forever.
-    fn requeue_failed_background_item(&mut self, item: BgDiscoveryItem, now: Instant) {
-        let mut retry = item;
-        retry.attempts = retry.attempts.saturating_add(1);
-        if retry.attempts >= BG_DISCOVERY_MAX_ATTEMPTS {
-            return;
-        }
-        retry.not_before = Some(now + BackgroundSpaceDiscovery::cooldown(retry.attempts));
-        self.background_space_discovery.queue.push_back(retry);
-    }
-
     /// The foreground always wins: a live transition or either Spool-owned
     /// drag yields the entire background tick.
     pub(super) fn foreground_owns_tick(&self) -> bool {
@@ -361,12 +310,13 @@ where
             || self.slot_drag.is_some()
     }
 
-    fn hydrate_background_window(&mut self, item: &BgDiscoveryItem) -> BackgroundHydration {
-        let facts = match self.desktop.off_space_window_facts(item.pid, item.window) {
-            Ok(Some(facts)) => facts,
-            Ok(None) => return BackgroundHydration::NotFound("off-Space element missing".into()),
-            Err(error) => return BackgroundHydration::Failed(error.to_string()),
-        };
+    /// Apply an off-Space AX hydration result to the background Space tree.
+    /// Pure in-memory work: callers obtain `facts` on the worker thread.
+    pub(in crate::engine_host) fn apply_background_hydration(
+        &mut self,
+        item: &BgDiscoveryItem,
+        facts: OffSpaceWindowFacts,
+    ) -> BackgroundHydration {
         if !facts.is_standard_window() {
             return BackgroundHydration::Rejected;
         }
@@ -399,10 +349,9 @@ where
     }
 }
 
-enum BackgroundHydration {
+pub(in crate::engine_host) enum BackgroundHydration {
     Admitted,
     Rejected,
-    NotFound(String),
     Failed(String),
 }
 

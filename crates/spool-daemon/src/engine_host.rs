@@ -60,6 +60,7 @@ pub(crate) use execute::DirectionalHotkeyOutcome;
 use maximize::{MaximizeExitAttempt, MaximizeExitTriggers};
 use rules::RuleLedgers;
 use space::RuleMoveCommit;
+pub(crate) use space::bg_worker::{BackgroundSpaceWorker, ThreadedBgSpaceWorker};
 pub(crate) use standins::ControlGrace;
 use standins::StandInControlsState;
 use standins::StandInSpaceReconciler;
@@ -330,6 +331,9 @@ where
     /// (Item 213 ticket 02). Bounded, foreground-yielding, and marks
     /// `bg_layout_dirty` for ticket 03.
     background_space_discovery: space::bg_discovery::BackgroundSpaceDiscovery,
+    /// Optional background thread for off-Space AX hydration and pre-layout
+    /// writes; `None` keeps the synchronous test path.
+    bg_worker: Option<Box<dyn BackgroundSpaceWorker>>,
     /// Session-level rule state: decisions, the startup adoption baseline,
     /// the pid first-window map, and bounded move-retry bookkeeping.
     /// [`rules::ledgers::RuleLedgers`] owns every entry; adding a rule-state

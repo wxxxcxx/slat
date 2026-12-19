@@ -74,12 +74,16 @@ where
         // cluster in this engine-loop iteration.
         self.refresh_hovered_standin_control_capabilities();
         self.report_overdue_native_press(now);
+        // Background worker results land before dispatch: hydration only
+        // mutates in-memory state and pre-layout settle checks use reported
+        // compositor frames, never the main thread's blocking AX paths.
+        self.drain_background_space_events(now);
         // Background Space AX hydration is bounded and yields to any live
         // foreground transition or drag; it never mutates current_space().
         self.drain_background_space_discovery(now);
         // Background UserDesktop Spaces are pre-laid out instantly after
         // hydration, one Space per tick, still yielding to the foreground.
-        self.drain_background_space_layout();
+        self.drain_background_space_layout_at(now);
         if let Some(mark) = self.scheduler.take_for_tick() {
             self.finish_maximize_lifecycle_exits();
             // A display change's parked rescue runs after those exits: the

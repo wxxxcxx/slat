@@ -1,5 +1,6 @@
 //! Space switching, visible-Space sync and multi-display tests.
 
+mod bg_async;
 mod bg_discovery;
 mod bg_layout;
 mod duplicate_space_owner;

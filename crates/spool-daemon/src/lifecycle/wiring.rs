@@ -7,7 +7,9 @@ use super::logging::log_event;
 use crate::LifecycleConfig;
 #[cfg(debug_assertions)]
 use crate::debug_seam::e2e_empty_desktop;
-use crate::engine_host::{EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics};
+use crate::engine_host::{
+    EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics, ThreadedBgSpaceWorker,
+};
 use crate::engine_loop::MainThreadInput;
 use crate::level_dispatch::{LevelDispatchBackdrop, SharedInteraction};
 use crate::profile_store::SlotProfileStore;
@@ -246,6 +248,10 @@ pub(crate) fn wire_daemon(
     );
     engine.set_rule_set(rule_set);
     engine.set_pending_switch_slot(Rc::clone(&switch_override));
+    engine = engine.with_bg_worker(Box::new(ThreadedBgSpaceWorker::new(
+        SystemDesktop::new(),
+        SystemWindowWriter::new(),
+    )));
     // Shutdown restore moves different applications concurrently: each
     // Accessibility request is answered on its owner's main thread, so a
     // pid is the unit that can overlap. Unit tests and probes keep the

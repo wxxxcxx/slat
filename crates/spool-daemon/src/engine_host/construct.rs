@@ -121,6 +121,7 @@ where
             standin_space: StandInSpaceReconciler::default(),
             controls: StandInControlsState::new(controls_presentation),
             background_space_discovery: space::bg_discovery::BackgroundSpaceDiscovery::default(),
+            bg_worker: None,
             rule_set: RuleSet::default(),
             space_switch: SpaceSwitchSequencer::new(
                 space_switch_animation,
@@ -134,6 +135,13 @@ where
         let control_grace = host.controls.control_grace();
         host.standins.bind_control_grace(control_grace);
         host
+    }
+
+    /// Install the production background worker for off-Space AX reads and
+    /// pre-layout writes. Without one the host keeps its synchronous path.
+    pub(crate) fn with_bg_worker(mut self, worker: Box<dyn BackgroundSpaceWorker>) -> Self {
+        self.bg_worker = Some(worker);
+        self
     }
 
     /// Shares the daemon's Space-switch override slot with this host so a
