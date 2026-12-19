@@ -161,17 +161,18 @@ impl Default for BackdropConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            // Scheme A (`window-drag-redesign` §2.3), kept in step with
+            // `BackdropPresentationSpec::default()`: the source is a pale
+            // empty-slot placeholder, an unhovered candidate paints nothing,
+            // and the hovered target a soft dark veil under an accent hairline.
             drag_source: BackdropStateConfig::new(
                 BackdropColor::None,
                 BackdropColor::Semantic(PresentationColor::White),
             ),
-            drag_target: BackdropStateConfig::new(
-                BackdropColor::None,
-                BackdropColor::Semantic(PresentationColor::Accent),
-            ),
+            drag_target: BackdropStateConfig::new(BackdropColor::None, BackdropColor::None),
             drag_target_active: BackdropStateConfig::new(
-                BackdropColor::None,
-                BackdropColor::Semantic(PresentationColor::White),
+                BackdropColor::Rgba(18, 20, 24, 72),
+                BackdropColor::Semantic(PresentationColor::Accent),
             ),
             split_resize: BackdropStateConfig::new(BackdropColor::None, BackdropColor::None),
             maximized: BackdropStateConfig::new(

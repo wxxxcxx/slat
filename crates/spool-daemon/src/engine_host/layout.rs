@@ -73,10 +73,19 @@ where
         // reflow) defers, and the MouseUp release pass lands the newest tree.
         // The release pass itself is outside this gate: `end_pointer_interaction`
         // ends the drag before it lands.
-        if self.split_handle_drag.is_active() {
+        if self.split_handle_drag.is_active() || self.slot_drag_lift.is_some() {
+            // The Split Handle (ADR-0044 §6) and the Slot Drag lift
+            // (`window-drag-redesign` §2.2) share the zero-write rule: every
+            // pass issued mid-drag defers, so nothing writes the window the
+            // gesture parked or pulls its cover off the followed frame.
+            let reason = if self.split_handle_drag.is_active() {
+                "layout pass deferred while the split handle drag is live"
+            } else {
+                "layout pass deferred while the slot drag lift is live"
+            };
             self.diagnostics.report(DiagnosticEvent::new(
                 spool_domain::DiagnosticLevel::Notice,
-                "layout pass deferred while the split handle drag is live",
+                reason,
                 BTreeMap::new(),
                 BTreeMap::new(),
             ));
@@ -172,10 +181,15 @@ where
         // ADR-0044 §6: same zero-write deferral as the interactive pass —
         // a command or window-gone pass issued mid-drag must not write the
         // cascade the gesture will land on MouseUp.
-        if self.split_handle_drag.is_active() {
+        if self.split_handle_drag.is_active() || self.slot_drag_lift.is_some() {
+            let reason = if self.split_handle_drag.is_active() {
+                "layout pass deferred while the split handle drag is live"
+            } else {
+                "layout pass deferred while the slot drag lift is live"
+            };
             self.diagnostics.report(DiagnosticEvent::new(
                 spool_domain::DiagnosticLevel::Notice,
-                "layout pass deferred while the split handle drag is live",
+                reason,
                 BTreeMap::new(),
                 BTreeMap::new(),
             ));

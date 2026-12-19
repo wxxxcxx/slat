@@ -285,8 +285,9 @@ _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一�
 取最高者，因此一个窗口在任意时刻**至多一块底板面**。直接操纵压过模式；
 焦点不参与这条链，四个状态都不成立时该窗口没有底板面。某个状态的两个颜色都被关掉时，
 优先级**下沉**到下一个适用状态。
-拖动三态（`dragSource` / `dragTarget` / `dragTargetActive`）的**轮廓**由 Floating overlay
-（窗口之上的 T 层）绘制，底板只画 padding 带里的背景色；`border` 字段留给 overlay。
+拖动三态（`dragSource` / `dragTarget` / `dragTargetActive`）的全部视觉——占位底板、暗色遮罩、
+描边与居中 `⇄` 交换胶囊——都由 Floating overlay（窗口之上的 T 层）绘制，padding 带不画任何
+拖动状态；`dragTarget` 默认不绘制任何内容。
 
 **Backdrop Surface（底板面）**：
 一块由引擎算出的 `(rect, state, corner_radius)`，平台侧映射成一个透明、不接收鼠标事件、
@@ -387,14 +388,14 @@ _避免_：floating resize、display move（前者改变尺寸，后者改变显
 ADR-0015 的历史 UI 契约，已由 ADR-0020 废止。当前交互以 Slot 为目标，不显示以窗口矩形为中心的 Drop Zone。
 
 **Slot Drag（拖到槽位）**：
-由 Spool 自有的 **Slot Drag Handle** 发起、以另一个平铺 Slot 为目标的指针交互。松手时只交换源与目标 Slot 中的内容，Slot Profile 与槽位几何不变。拖动期间源槽位显示 `dragSource` **Backdrop State**，每个候选目标显示 `dragTarget`，指针悬停的那个显示 `dragTargetActive`。
+由 Spool 自有的 **Slot Drag Handle** 发起、以另一个平铺 Slot 为目标的指针交互。松手时只交换源与目标 Slot 中的内容，Slot Profile 与槽位几何不变。按下即把源窗口**浮起**（Slot Drag Lift）：源窗切为 Transition 替身、以 0.95 比例与 `alpha = 0.92` 跟手移动，真实窗停车屏外；原槽位留 `dragSource` **Backdrop State** 淡色空槽占位。目标反馈走 Floating Overlay（方案 A）：`dragTarget`（未被悬停的候选）**不绘制**，指针悬停的那个显示 `dragTargetActive`——柔和暗色遮罩 + 2pt Accent 描边 + 居中 `⇄` 交换胶囊；划过目标**不**把目标窗切为替身（零延迟）。松手后源替身从跟手位置飞向落点并随真窗还原淡出；未命中或取消则飞回原槽位（`.scratch/window-drag-redesign/spec.md`）。
 _避免_：原生 drag-to-swap、拖拽移动、Drop Zone、drag-to-insert
 
 **Slot Drag Handle（槽位拖动把手）**：
-挂在指针悬停平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个常驻 layer，placement 随指针悬停的平铺 Slot 变化（不再绑定聚焦 Slot）——一根 36×10 的横向三点两行细条，水平居中、底边贴着该 Slot 的顶边、整个落在**其上方的 Top Gap 里**，因此压入 Slot 内容的高度恒为 0；间隙不足 10pt 时高度压缩到间隙本身（见 **Top Gap**、`.scratch/slot-drag-handle-top-center/spec.md`）。可见性由 **Overlay Reveal** 裁决——指针进入把手的 **Visible Difference** 即刻显现（enter delay 0ms），离开过 150ms exit delay 后隐藏；完全被盖住时差集为空，把手保持隐藏（ADR-0043）。
+挂在指针悬停平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个常驻 layer，placement 随指针悬停的平铺 Slot 变化（不再绑定聚焦 Slot）——一枚悬浮**药丸**：48×14、深色半透明底板（`rgba(24, 26, 30, 0.72)`）+ 0.5pt 细亮边（白 @ 0.25）+ 内部居中的 3×2 极细圆点（Hover 提亮、Pressed 转 Accent），水平居中、底边贴着该 Slot 的顶边、整个落在**其上方的 Top Gap 里**，因此压入 Slot 内容的高度恒为 0；间隙不足 14pt 时高度压缩到间隙本身（默认 12pt 间隙下为 48×12，见 **Top Gap**、`.scratch/window-drag-redesign/spec.md` §2.1）。**Slot Drag 进行中原槽位把手隐藏**，不会僵在浮起替身旁边。可见性由 **Overlay Reveal** 裁决——指针进入把手的 **Visible Difference** 即刻显现（enter delay 0ms），离开过 150ms exit delay 后隐藏；完全被盖住时差集为空，把手保持隐藏（ADR-0043）。
 
 **Top Gap（顶部间隙）**：
-Slot 顶边到它所在 Space 顶边之间的空隙，默认 `space_padding.top + container_padding = 6 + 6 = 12pt`。**Slot Drag Handle** 就落在这条空隙里：底边贴 Slot 顶边、水平居中，因此既不压住窗口内容，也不跨到邻居的间隙里。空隙不足把手高度时把手被压缩到空隙本身，上限由调用方传入的 `ceiling_y`（Space 顶边）决定。
+Slot 顶边到它所在 Space 顶边之间的空隙，默认 `space_padding.top + container_padding = 6 + 6 = 12pt`。**Slot Drag Handle** 就落在这条空隙里：底边贴 Slot 顶边、水平居中，因此既不压住窗口内容，也不跨到邻居的间隙里。空隙不足把手高度（药丸 14pt）时把手被压缩到空隙本身，上限由调用方传入的 `ceiling_y`（Space 顶边）决定。
 _避免_：padding 带（会把 Split Divider 的接缝带混进来）、margin（不是外边距概念）
 
 **Visible Difference（可见差集）**：

@@ -205,6 +205,10 @@ where
     /// ticket 04): the dragged cascade's covered windows and the pre-drag
     /// Slot Profile cancel restores.
     split_handle_follow: Option<interaction::SplitHandleFollow>,
+    /// The lifted source cover of the active Slot Drag
+    /// (`window-drag-redesign` §2.2): the source Slot's rest rect, the grab
+    /// offset and the lift tokens. Taken on release or cancel.
+    slot_drag_lift: Option<interaction::SlotDragLift>,
     /// The layout presentation strategy (ADR-0042), chosen once from
     /// configuration at construction time: `InstantPresentation` writes every
     /// changed window, the daemon's `CompositePresentation` animates them

@@ -252,6 +252,21 @@ impl StandInPresenter for SystemStandInPresenter {
         }
     }
 
+    /// Write the proxy window's alpha directly. A fade in flight owns the
+    /// alpha animator, so it is cancelled first: the lift restores full
+    /// opacity before the landing fade starts and must win over an older one.
+    fn set_stand_in_opacity(&mut self, stand_in: StandIn, alpha: f64) {
+        let stand_in = legacy_logical_to_surface(stand_in);
+        self.cancel_fade(stand_in);
+        if let Some(window) = self
+            .proxies
+            .get(stand_in)
+            .map(|proxy| proxy.retained_window())
+        {
+            window.setAlphaValue(alpha.clamp(0.0, 1.0));
+        }
+    }
+
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
         let stand_in = legacy_logical_to_surface(stand_in);
         if self.mode_of(stand_in) == StandInMode::Transition {

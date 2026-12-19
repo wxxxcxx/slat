@@ -52,6 +52,12 @@ impl StandInPresenter for RecordingPlatformPresenter {
 pub(crate) struct FrameLedgerPresenter {
     pub(crate) frames: Rc<RefCell<Vec<(WindowId, StandInWriteKind, DomainRect)>>>,
     pub(crate) live_frames: Rc<RefCell<BTreeMap<WindowId, DomainRect>>>,
+    /// Every opacity write, in order: `(window, alpha)`.
+    pub(crate) opacities: Rc<RefCell<Vec<(WindowId, f64)>>>,
+    /// The windows whose frame timeline the engine currently owns, and every
+    /// flight it handed over: `(window, target, duration_ms)`.
+    pub(crate) timelines: Rc<RefCell<BTreeSet<WindowId>>>,
+    pub(crate) flights: Rc<RefCell<Vec<(WindowId, DomainRect, u64)>>>,
 }
 
 /// Which platform call moved a cover: a `present` or a frame write.
@@ -92,6 +98,36 @@ impl StandInPresenter for FrameLedgerPresenter {
             .borrow_mut()
             .push((surface, StandInWriteKind::Frame, rect));
         self.live_frames.borrow_mut().insert(surface, rect);
+        true
+    }
+
+    fn set_stand_in_opacity(&mut self, stand_in: StandIn, alpha: f64) {
+        self.opacities
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), alpha));
+    }
+
+    fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, _target: DomainRect) {
+        self.timelines
+            .borrow_mut()
+            .insert(legacy_logical_to_surface(stand_in));
+    }
+
+    fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
+        self.timelines
+            .borrow_mut()
+            .remove(&legacy_logical_to_surface(stand_in));
+    }
+
+    fn animate_stand_in_frame(
+        &mut self,
+        stand_in: StandIn,
+        target: DomainRect,
+        duration_ms: u64,
+    ) -> bool {
+        self.flights
+            .borrow_mut()
+            .push((legacy_logical_to_surface(stand_in), target, duration_ms));
         true
     }
 }

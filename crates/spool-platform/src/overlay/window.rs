@@ -4,6 +4,7 @@ use super::focus_ring::FocusRingRegistry;
 use super::panel::{interaction_panel, place_layer};
 use super::split::SplitMembers;
 use super::surface::{DecorationLayer, estimated_surface_bytes, overlay_decorations};
+use super::swap_badge::SwapBadge;
 use crate::interaction_input::{InteractionContentView, ShapeState};
 use crate::presentation;
 use crate::slot_grip;
@@ -26,8 +27,10 @@ pub(crate) struct OverlayWindow {
     content: Retained<InteractionContentView>,
     pub(super) root: Retained<CALayer>,
     pub(super) display_frame: Rect,
-    presentation: InteractionPresentationSpec,
+    pub(super) presentation: InteractionPresentationSpec,
     pub(super) decorations: BTreeMap<BackdropSurfaceKey, DecorationLayer>,
+    /// The active drop target's swap badge, riding that surface's decoration.
+    swap_badge: Option<Rc<SwapBadge>>,
     /// The resident Slot Drag Handle: the grip layer is created once and
     /// recolored between rest, hover and pressed; the shape rides the shared
     /// `ShapeState` the content view freezes between mouse down and mouse up
@@ -114,6 +117,7 @@ impl OverlayWindow {
             display_frame,
             presentation,
             decorations: BTreeMap::new(),
+            swap_badge: None,
             slot_layer: None,
             slot: None,
             splits: SplitMembers::default(),
@@ -227,11 +231,15 @@ impl OverlayWindow {
             let frame = self.layer_frame(spec.rect);
             place_layer(&layer, frame);
             layer.setCornerRadius(spec.corner_radius);
+            // Scheme A (`window-drag-redesign` §2.3): veil, outline, badge.
+            let veil = presentation::backdrop_fill(spec.paint.background);
+            layer.setBackgroundColor(Some(&veil.CGColor()));
             layer.setBorderWidth(spec.paint.border_width);
             layer.setBorderColor(Some(
                 &presentation::backdrop_color(spec.paint.border).CGColor(),
             ));
             layer.setHidden(false);
+            SwapBadge::resolve(&mut self.swap_badge, *key, spec.paint, &layer, frame.size);
             next.insert(
                 *key,
                 DecorationLayer {

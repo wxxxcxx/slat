@@ -118,4 +118,10 @@ pub trait StandInPresenter {
     /// interrupted). The cover stays where the last platform write or
     /// in-flight animation left it.
     fn end_stand_in_frame_timeline(&mut self, _stand_in: StandIn) {}
+
+    /// Set a stand-in window's opacity (`0.0..=1.0`). The Slot Drag lift uses
+    /// it to make the followed cover slightly translucent
+    /// (`.scratch/window-drag-redesign/spec.md` §2.2) and to restore it before
+    /// the landing. Presenters without a window of their own ignore it.
+    fn set_stand_in_opacity(&mut self, _stand_in: StandIn, _alpha: f64) {}
 }

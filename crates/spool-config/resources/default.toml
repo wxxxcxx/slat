@@ -20,9 +20,10 @@ windowCornerRadius = 10
 # is not a permanent border around every window. Each colour is
 # "none", "white", "label", "accent", "#RRGGBB" or "#RRGGBBAA".
 # A semantic background colour is drawn at 12% alpha; hex keeps its own alpha.
-# The drag states only use `background` here: their `border` entries are
-# reserved for the later Floating overlay stage that draws the drag outlines.
-backdrop = { enabled = true, dragSource = { background = "none", border = "white" }, dragTarget = { background = "none", border = "accent" }, dragTargetActive = { background = "none", border = "white" }, splitResize = { background = "none", border = "none" }, maximized = { background = "none", border = "accent" } }
+# A Slot Drag paints the source Slot as a pale empty-slot placeholder and the
+# hovered target as a soft dark veil under an accent hairline, with a centred
+# swap capsule; the other candidate Slots stay unpainted.
+backdrop = { enabled = true, dragSource = { background = "none", border = "white" }, dragTarget = { background = "none", border = "none" }, dragTargetActive = { background = "#12141848", border = "accent" }, splitResize = { background = "none", border = "none" }, maximized = { background = "none", border = "accent" } }
 
 # Snapshot Proxy traffic lights and the hover band that covers the lights
 # baked into the snapshot. `enabled = false` restores the plain stand-in.

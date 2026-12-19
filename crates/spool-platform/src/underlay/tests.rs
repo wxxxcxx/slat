@@ -91,8 +91,10 @@ fn distinct_keys_become_distinct_layers() {
 fn a_surface_with_no_band_paint_produces_no_layer() {
     let presentation = BackdropPresentationSpec::default();
     let mut plan = UnderlayPlan::default();
-    // The default drag band keeps no border and has no background; its
-    // outline belongs to the Floating overlay.
+    // A drag state is the Floating overlay's paint as a whole (scheme A,
+    // `window-drag-redesign` §2.3): the band draws none of it, and a
+    // configured drag veil does not change that — it has to sit above the
+    // real windows, which a BelowNormal band cannot.
     assert!(!plan.replace(
         &presentation,
         &[surface(
@@ -102,15 +104,29 @@ fn a_surface_with_no_band_paint_produces_no_layer() {
         )],
     ));
     assert!(plan.is_empty());
-
-    // A configured tint gives the drag band something to draw.
-    let mut tinted = BackdropPresentationSpec::default();
-    tinted.drag_source.background = BackdropColor::Rgba(255, 255, 255, 32);
-    assert!(plan.replace(
-        &tinted,
+    let mut veiled = BackdropPresentationSpec::default();
+    veiled.drag_source.background = BackdropColor::Rgba(255, 255, 255, 32);
+    assert!(!plan.replace(
+        &veiled,
         &[surface(
             BackdropSurfaceKey::Window(LogicalWindowId(4)),
             BackdropState::DragSource,
+            Rect::new(0.0, 0.0, 100.0, 100.0),
+        )],
+    ));
+    assert!(
+        plan.is_empty(),
+        "a configured drag veil never reaches the band"
+    );
+
+    // A configured tint on a band state gives the band something to draw.
+    let mut tinted = BackdropPresentationSpec::default();
+    tinted.split_resize.background = BackdropColor::Rgba(255, 255, 255, 32);
+    assert!(plan.replace(
+        &tinted,
+        &[surface(
+            BackdropSurfaceKey::SplitResize,
+            BackdropState::SplitResize,
             Rect::new(0.0, 0.0, 100.0, 100.0),
         )],
     ));

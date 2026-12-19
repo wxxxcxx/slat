@@ -24,6 +24,7 @@ impl EngineStandIns for ManagedStandIns {
         self.modes.clear();
         self.transition_resize_parking_suppressed.clear();
         self.split_handle_follow_suppressed.clear();
+        self.slot_drag_follow_suppressed.clear();
     }
 
     fn bind_identity(&mut self, logical: LogicalWindowId, surface: WindowId) {
@@ -74,6 +75,7 @@ impl EngineStandIns for ManagedStandIns {
                 }
                 if self.transition_resize_parking_suppressed.contains(&logical)
                     || self.split_handle_follow_suppressed.contains(&logical)
+                    || self.slot_drag_follow_suppressed.contains(&logical)
                 {
                     // An active presentation owns this window's frame: parking
                     // the real window now would write behind a drag the user
@@ -200,6 +202,7 @@ impl EngineStandIns for ManagedStandIns {
         // its last picture instead of showing blank glass (Item #170).
         self.transition_resize_parking_suppressed.clear();
         self.split_handle_follow_suppressed.clear();
+        self.slot_drag_follow_suppressed.clear();
     }
 
     fn retire_all(&mut self) {
@@ -304,6 +307,15 @@ impl EngineStandIns for ManagedStandIns {
     #[cfg(test)]
     fn split_handle_follow_suppressed(&self) -> BTreeSet<LogicalWindowId> {
         self.split_handle_follow_suppressed.clone()
+    }
+
+    fn set_slot_drag_follow_suppressed(&mut self, windows: &BTreeSet<LogicalWindowId>) {
+        self.slot_drag_follow_suppressed = windows.clone();
+    }
+
+    #[cfg(test)]
+    fn slot_drag_follow_suppressed(&self) -> BTreeSet<LogicalWindowId> {
+        self.slot_drag_follow_suppressed.clone()
     }
 
     fn follow_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {

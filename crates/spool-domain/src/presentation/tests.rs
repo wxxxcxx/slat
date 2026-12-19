@@ -105,11 +105,13 @@ fn backdrop_layers_split_band_and_floating_overlay_paints() {
     );
     assert!(maximized.background.is_none());
 
-    // Drag outlines belong to the overlay, never to the band.
+    // Drag feedback belongs to the overlay, never to the band. Scheme A
+    // (`window-drag-redesign` §2.3): the source is a 1pt hairline placeholder,
+    // the hovered target a 2pt accent hairline over a veil, and a candidate
+    // nobody hovers paints nothing at all.
     for (drag, width) in [
-        (BackdropState::DragSource, 3.0),
-        (BackdropState::DragTarget, 2.0),
-        (BackdropState::DragTargetActive, 4.0),
+        (BackdropState::DragSource, 1.0),
+        (BackdropState::DragTargetActive, 2.0),
     ] {
         assert!(backdrop.band_style(drag).is_none(), "{drag:?}");
         let overlay = backdrop
@@ -117,24 +119,30 @@ fn backdrop_layers_split_band_and_floating_overlay_paints() {
             .unwrap_or_else(|| panic!("{drag:?} belongs to the overlay"));
         assert_eq!(overlay.border_width, width, "{drag:?}");
     }
-
-    // A configured drag background keeps the band tint while the overlay
-    // alone draws the border.
-    let mut configured = backdrop;
-    configured.drag_target.background = BackdropColor::Rgba(1, 2, 3, 255);
-    let band = configured
-        .band_style(BackdropState::DragTarget)
-        .expect("the configured drag tint is a band state");
-    assert!(band.background.is_some());
-    assert!(band.border.is_none());
-    assert_eq!(band.border_width, 0.0);
     assert!(
-        configured
-            .overlay_paint(BackdropState::DragTarget)
-            .is_some()
+        backdrop.overlay_paint(BackdropState::DragTarget).is_none(),
+        "an unhovered candidate draws no outline"
     );
 
-    // No configured colours at all: neither presenter paints the state.
+    // A configured drag background is the overlay's veil: it must sit above
+    // the real windows, so the band never draws a drag state at all and the
+    // same container rectangle is never painted by both presenters.
+    let mut configured = backdrop;
+    configured.drag_target.background = BackdropColor::Rgba(1, 2, 3, 255);
+    assert!(
+        configured.band_style(BackdropState::DragTarget).is_none(),
+        "drag feedback belongs to the overlay as a whole"
+    );
+    let veil = configured
+        .overlay_paint(BackdropState::DragTarget)
+        .expect("a configured drag veil is an overlay paint");
+    assert!(veil.background.is_some());
+    assert_eq!(veil.border_width, 0.0, "no border, so no outline");
+    assert!(veil.swap_badge.is_none(), "only the active target swaps");
+
+    // No configured colours at all: neither presenter paints the state. Both
+    // colours must go — the source and the active target carry a veil, which
+    // would otherwise keep painting after the border is cleared.
     let mut unpainted = backdrop;
     for drag in [
         BackdropState::DragSource,
@@ -146,6 +154,7 @@ fn backdrop_layers_split_band_and_floating_overlay_paints() {
             BackdropState::DragTarget => &mut unpainted.drag_target,
             _ => &mut unpainted.drag_target_active,
         };
+        style.background = BackdropColor::None;
         style.border = BackdropColor::None;
         style.border_width = 0.0;
     }
@@ -192,24 +201,21 @@ fn product_presentation_choices_are_explicit_engine_values() {
         backdrop.style(BackdropState::Maximized).window_level,
         PresentationWindowLevel::BelowNormal(1)
     );
+    // Scheme A (`window-drag-redesign` §2.3): the source placeholder is a
+    // faint white hairline, the hovered target an accent hairline over a dark
+    // veil, and an unhovered candidate has no border at all.
     for (drag, color, width, alpha) in [
         (
             BackdropState::DragSource,
             PresentationColor::White,
-            3.0,
-            0.92,
-        ),
-        (
-            BackdropState::DragTarget,
-            PresentationColor::Accent,
-            2.0,
-            0.58,
+            1.0,
+            0.20,
         ),
         (
             BackdropState::DragTargetActive,
-            PresentationColor::White,
-            4.0,
-            1.0,
+            PresentationColor::Accent,
+            2.0,
+            0.85,
         ),
     ] {
         let style = backdrop.style(drag);
@@ -218,7 +224,7 @@ fn product_presentation_choices_are_explicit_engine_values() {
         assert_eq!(style.border_alpha, alpha, "{drag:?}");
         assert!(
             backdrop.band_style(drag).is_none(),
-            "the Floating overlay owns drag outlines: {drag:?}"
+            "the Floating overlay owns drag feedback: {drag:?}"
         );
     }
     assert_eq!(
@@ -236,19 +242,26 @@ fn product_presentation_choices_are_explicit_engine_values() {
     assert_eq!(interaction.decoration_layer_z, 0.0);
 }
 
-/// `.scratch/slot-drag-handle-top-center/spec.md`: the bar rides the gap above
-/// the Slot's top edge, so its hit rect is wide and flat (36×10) and its dot
-/// grid is 3 columns × 2 rows. The old 20×20 / 2×3 grip was a square pill; the
-/// new one reads as a horizontal handle on a window's top edge.
+/// `.scratch/window-drag-redesign/spec.md` §2.1: the handle is a floating
+/// pill centred on the Slot's top edge — a 48×14 dark translucent plate with
+/// a hairline light border holding a 3-column × 2-row grid of fine dots. The
+/// retired 36×10 invisible hit bar painted dots and nothing else.
 #[test]
-fn slot_drag_handle_grip_constants_match_the_top_center_table() {
+fn slot_drag_handle_grip_constants_match_the_pill_table() {
     let spec = SlotDragHandlePresentationSpec::default();
     assert_eq!(spec.dot_count, (3, 2));
-    assert_eq!(spec.dot_diameter, 3.0);
-    assert_eq!(spec.dot_spacing, 4.0);
+    assert_eq!(spec.dot_diameter, 2.0);
+    assert_eq!(spec.dot_spacing, 3.0);
     assert_eq!(spec.grip_padding, 3.0);
-    assert_eq!(spec.hit_size, (36.0, 10.0));
-    assert_eq!(spec.corner_radius, 4.0);
+    assert_eq!(spec.hit_size, (48.0, 14.0));
+    assert_eq!(spec.corner_radius, 7.0);
+    // The plate: `rgba(24, 26, 30, 0.72)` under a `rgba(255, 255, 255, 0.25)`
+    // hairline.
+    assert_eq!(spec.plate_fill, PresentationColor::Rgba(24, 26, 30, 184));
+    assert_eq!(spec.plate_border, PresentationColor::White.with_alpha(0.25));
+    assert_eq!(spec.plate_border_width, 0.5);
+    // A full capsule: the radius is half the plate's height.
+    assert_eq!(spec.corner_radius * 2.0, spec.hit_size.1);
     assert_eq!(spec.rest_color, PresentationColor::White);
     assert_eq!(spec.rest_alpha, 0.55);
     assert_eq!(spec.hover_color, PresentationColor::White);
@@ -265,16 +278,13 @@ fn slot_drag_handle_grip_constants_match_the_top_center_table() {
         std::time::Duration::from_millis(150)
     );
 
-    // The dot grid must fit inside the hit rect, or the grip would paint
-    // past the hover geometry it lives in. The 10pt height is the tight
-    // axis: two rows of 3pt dots 4pt apart occupy 7pt, so 1.5pt of slack
-    // remains per side — less than `grip_padding`, which is why the
-    // vertical assertion is `extent <= hit` while the horizontal one still
-    // holds the padding.
+    // The dot grid must fit inside the plate with its padding on both axes,
+    // or the capsule mask would clip a dot. Two rows of 2pt dots 3pt apart
+    // occupy 5pt of the 14pt plate, leaving 4.5pt per side.
     let (columns, rows) = spec.dot_count;
     let extent = |count| (count - 1) as f64 * spec.dot_spacing + spec.dot_diameter;
     assert!(extent(columns) + 2.0 * spec.grip_padding <= spec.hit_size.0);
-    assert!(extent(rows) <= spec.hit_size.1);
+    assert!(extent(rows) + 2.0 * spec.grip_padding <= spec.hit_size.1);
 }
 
 // ---- Frame Animation (ADR-0046) -------------------------------------------

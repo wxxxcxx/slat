@@ -75,6 +75,43 @@ pub const BACKDROP_MAXIMIZED_GLOW_RADIUS: f64 = 12.0;
 /// Opacity of the maximized border's soft glow.
 pub const BACKDROP_MAXIMIZED_GLOW_OPACITY: f64 = 0.6;
 
+/// The centred `⇄` swap capsule the active drop target paints over the window
+/// underneath (`.scratch/window-drag-redesign/spec.md` §2.3): a dark
+/// translucent plate with a hairline light border and a light glyph, sized to
+/// read as an exchange affordance rather than a label.
+pub const SWAP_BADGE: SwapBadgePaint = SwapBadgePaint {
+    size: (40.0, 24.0),
+    corner_radius: 12.0,
+    fill: PresentationColor::Rgba(24, 26, 30, 204),
+    border: PresentationColor::White.with_alpha(0.28),
+    border_width: 0.5,
+    glyph: "\u{21c4}",
+    glyph_color: PresentationColor::White.with_alpha(0.92),
+    glyph_size: 13.0,
+};
+
+/// The look of the source window's lifted stand-in while a Slot Drag follows
+/// the pointer (`.scratch/window-drag-redesign/spec.md` §2.2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlotDragLiftSpec {
+    /// The lifted cover's scale relative to the source Slot: `0.95`.
+    pub scale: f64,
+    /// The lifted cover's window alpha while it follows the pointer.
+    pub alpha: f64,
+    /// The flight to the landing Slot when the drag releases, in ms.
+    pub landing_duration_ms: u64,
+}
+
+impl Default for SlotDragLiftSpec {
+    fn default() -> Self {
+        Self {
+            scale: 0.95,
+            alpha: 0.92,
+            landing_duration_ms: 180,
+        }
+    }
+}
+
 /// The window level every Underlay band is drawn on.
 ///
 /// The level belongs to the per-Space panel, not to a state: every band state
@@ -139,11 +176,34 @@ impl BackdropStyle {
     }
 }
 
-/// The only paint the Floating overlay owns for a state: its outline.
+/// The only paint the Floating overlay owns for a state: its veil (an
+/// optional rounded dark fill), its outline, and — for the drop target — the
+/// centred swap badge the drag paints over the window underneath
+/// (`.scratch/window-drag-redesign/spec.md` §2.3, scheme A).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackdropOverlayPaint {
+    pub background: Option<BackdropPaint>,
     pub border: BackdropPaint,
     pub border_width: f64,
+    /// When set, a centred capsule carrying the swap glyph `⇄` is painted on
+    /// top of the veil and outline.
+    pub swap_badge: Option<SwapBadgePaint>,
+}
+
+/// The centred `⇄` swap capsule the active drop target paints (spec §2.3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwapBadgePaint {
+    /// Capsule size (width, height) in points.
+    pub size: (f64, f64),
+    pub corner_radius: f64,
+    pub fill: PresentationColor,
+    pub border: PresentationColor,
+    pub border_width: f64,
+    /// The exchange glyph the capsule carries.
+    pub glyph: &'static str,
+    pub glyph_color: PresentationColor,
+    /// The glyph `⇄` drawn at this point size, centred in the capsule.
+    pub glyph_size: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -175,32 +235,33 @@ impl Default for BackdropPresentationSpec {
             }
         };
         Self {
-            // Drag outlines belong to the Floating overlay; the band only
-            // contributes an optional padding-band tint. Widths and alphas are
-            // the values the retired per-target feedback windows used, now
-            // drawn on the container rectangle.
+            // Drag feedback belongs to the Floating overlay; the band never
+            // draws a drag state (`.scratch/window-drag-redesign/spec.md`
+            // §2.3, scheme A). The source Slot is a pale rounded empty-slot
+            // placeholder, the hovered target a soft dark veil with an accent
+            // hairline, and every other candidate paints nothing.
             drag_source: state(
                 None,
-                BackdropColor::None,
                 BackdropColor::Semantic(PresentationColor::White),
-                3.0,
-                0.92,
+                BackdropColor::Semantic(PresentationColor::White),
+                1.0,
+                0.20,
                 band,
             ),
             drag_target: state(
                 None,
                 BackdropColor::None,
-                BackdropColor::Semantic(PresentationColor::Accent),
-                2.0,
-                0.58,
+                BackdropColor::None,
+                0.0,
+                0.0,
                 band,
             ),
             drag_target_active: state(
                 None,
-                BackdropColor::None,
-                BackdropColor::Semantic(PresentationColor::White),
-                4.0,
-                1.0,
+                BackdropColor::Rgba(18, 20, 24, 72),
+                BackdropColor::Semantic(PresentationColor::Accent),
+                2.0,
+                0.85,
                 band,
             ),
             // `SplitResize` paints nothing by default: a Split Handle press
@@ -319,41 +380,47 @@ impl BackdropPresentationSpec {
     /// The part of a state the BelowNormal band presenter paints.
     ///
     /// A `Floating` state lives above real windows, so the band never draws it.
-    /// Drag outlines belong to the Floating overlay: a drag band keeps only its
-    /// background tint, which prevents two outlines on the same container
-    /// rectangle. `None` means this layer has nothing to paint for the state.
+    /// Drag feedback belongs to the Floating overlay as a whole
+    /// (`window-drag-redesign` §2.3, scheme A): the source placeholder and
+    /// the hovered target's veil must sit *above* the real windows, and a
+    /// BelowNormal band would paint the same container rectangle underneath
+    /// them. `None` means this layer has nothing to paint for the state.
     pub fn band_style(&self, state: BackdropState) -> Option<BackdropStyle> {
         let style = self.surface_style(state);
-        if matches!(style.window_level, PresentationWindowLevel::Floating) {
+        if matches!(style.window_level, PresentationWindowLevel::Floating) || state.is_drag() {
             return None;
         }
-        let style = if state.is_drag() {
-            BackdropStyle {
-                border: None,
-                border_width: 0.0,
-                glow_radius: 0.0,
-                glow_opacity: 0.0,
-                ..style
-            }
-        } else {
-            style
-        };
         (style.material.is_some() || style.background.is_some() || style.border.is_some())
             .then_some(style)
     }
 
-    /// The outline the Floating overlay paints for a state that belongs above
+    /// The paint the Floating overlay owns for a state that belongs above
     /// real windows (the three drag states). The overlay is a pure drawing
-    /// layer; it never contributes to the input shape and never paints the
-    /// band's background.
+    /// layer; it never contributes to the input shape. A state's veil and
+    /// outline both come from its configured colours, so either one makes the
+    /// state an overlay paint; the swap badge rides the active drop target
+    /// only. A state with neither colour configured (the non-hovered
+    /// `DragTarget` by default) resolves to nothing, so no layer is created.
     pub fn overlay_paint(&self, state: BackdropState) -> Option<BackdropOverlayPaint> {
         let style = self.surface_style(state);
         let owned =
             matches!(style.window_level, PresentationWindowLevel::Floating) || state.is_drag();
-        let border = style.border?;
-        owned.then_some(BackdropOverlayPaint {
-            border,
-            border_width: style.border_width,
+        if !owned || (style.background.is_none() && style.border.is_none()) {
+            return None;
+        }
+        let none = BackdropPaint {
+            color: BackdropColor::None,
+            alpha: 0.0,
+        };
+        Some(BackdropOverlayPaint {
+            background: style.background,
+            border: style.border.unwrap_or(none),
+            border_width: if style.border.is_some() {
+                style.border_width
+            } else {
+                0.0
+            },
+            swap_badge: (state == BackdropState::DragTargetActive).then_some(SWAP_BADGE),
         })
     }
 }

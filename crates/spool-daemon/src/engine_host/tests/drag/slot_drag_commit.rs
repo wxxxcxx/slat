@@ -7,9 +7,10 @@ use spool_domain::LogicalWindowId;
 /// The Slot Drag MouseUp commit (interaction.rs's swap + interactive layout)
 /// direct-writes the swapped windows into their new slots with animation
 /// intent: the amended predicate (ADR-0044 §1, item #138) answers 放得下 for
-/// both exchange targets — an exchange never parks — and the drag phase
-/// itself never presents a stand-in follow (ticket 04, ADR-0040 open
-/// question 4's boundary).
+/// both exchange targets — an exchange never parks. The drag phase itself
+/// lifts the source as a stand-in follow (`window-drag-redesign` §2.2): that
+/// follow parks the source's real window at MouseDown and writes it back at
+/// MouseUp, which is the pair of ordinary writes every Slot Drag now costs.
 #[test]
 fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -428,7 +429,15 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     );
     assert!(world.borrow().activated.is_empty());
     assert!(world.borrow().raised.is_empty());
-    assert_eq!(world.borrow().writes, regular_writes_before);
+    // The lift costs exactly one ordinary write — the source's park at
+    // MouseDown — and nothing else outside the landing. The landing itself is
+    // unchanged from the pre-lift drag: one interactive pass writing the two
+    // swapped windows, the lifted source through the drag's write-through.
+    assert_eq!(
+        world.borrow().writes - regular_writes_before,
+        1,
+        "the lifted source costs one ordinary write: its park at MouseDown"
+    );
     assert_eq!(
         world.borrow().interactive_writes - interactive_writes_before,
         2,
@@ -596,9 +605,18 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
     assert_eq!(view.window_chain().window_ids(), chain_before);
     assert_eq!(view.slot_profile(), &profile_before);
     assert_eq!(view.focus_owner(host.focus_event()), focus_before);
-    assert_eq!(world.borrow().frames, frames_before);
+    assert_eq!(
+        world.borrow().frames,
+        frames_before,
+        "a release on no target restores the source to its own Slot"
+    );
     assert_eq!(world.borrow().interactive_writes, writes_before);
-    assert_eq!(world.borrow().writes, regular_writes_before);
+    assert_eq!(
+        world.borrow().writes - regular_writes_before,
+        2,
+        "the lifted source is parked at MouseDown and restored at MouseUp; no \
+         layout write happens in between"
+    );
     assert!(host.scheduler.take_for_tick().is_none());
     assert_eq!(
         interaction.events.borrow().last().map(String::as_str),

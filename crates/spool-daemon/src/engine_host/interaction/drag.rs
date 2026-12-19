@@ -95,7 +95,7 @@ where
         if debug {
             self.debug_pointer_stage("armed", origin, point, Some(space));
         }
-        SlotDragState::begin(
+        let slot_drag = SlotDragState::begin(
             point,
             spool_domain::SlotDragContext {
                 space_id: space,
@@ -108,7 +108,12 @@ where
                 presentation,
                 windows_front_to_back: &windows_front_to_back,
             },
-        )
+        )?;
+        // The source window rises with the pointer as a lifted cover
+        // (`.scratch/window-drag-redesign/spec.md` §2.2): its real window
+        // parks, so nothing below may write it until the release.
+        self.begin_slot_drag_lift(&slot_drag);
+        Some(slot_drag)
     }
 
     fn slot_drag_windows_front_to_back(
@@ -206,6 +211,7 @@ where
             if !valid {
                 self.cancel_slot_drag();
             } else {
+                self.update_slot_drag_lift(point);
                 let hover = self
                     .slot_drag
                     .as_ref()
@@ -272,18 +278,14 @@ where
                 ));
             }
             self.slot_drag_hover = None;
-            self.present_backdrop();
             self.set_drag_producer(DragGateProducer::SlotDrag, false);
-            self.refresh_pointer_cursor_at(point);
-            if let Some(SlotDragTarget { window_id, .. }) = target
-                && self
-                    .spaces
-                    .swap_windows(slot_drag.source_window(), window_id)
-            {
-                // Focus Owner stores the source WindowID, so the swap keeps
-                // focus following the dragged content without activation.
-                let _ = self.apply_interactive_layout();
-            }
+            // The drag retracted the handle (§2.1): re-judge the pointer before
+            // the next presentation so it returns to hover in the frame the
+            // drag ends, not one delivery later.
+            self.overlay_pointer_moved(point, Instant::now());
+            let landing = self.end_slot_drag_lift(Some(point));
+            let swapped = self.swap_slot_drag_windows(&slot_drag, target);
+            self.land_slot_drag(landing, swapped);
             return;
         }
 
@@ -405,6 +407,7 @@ where
         let had_divider_verdict = self.overlay_reveal.dividers_have_state();
         self.slot_drag = None;
         self.slot_drag_hover = None;
+        let landing = self.end_slot_drag_lift(None);
         // A canceled gesture owns no reveal context any more: one reset for
         // both members (Q8), so the Slot cannot keep a frozen verdict the
         // gesture left behind. `present_backdrop` re-judges the pointer below.
@@ -423,6 +426,9 @@ where
         }
         self.present_backdrop();
         self.set_drag_producer(DragGateProducer::SlotDrag, false);
+        // A cancel flies the lifted cover home and restores the real window;
+        // the cursor is restored last so it is the final pointer delivery.
+        self.land_slot_drag(landing, false);
         self.interaction.set_cursor(PointerCursor::Arrow);
     }
 
@@ -482,6 +488,10 @@ where
         self.cancel_split_handle_drag();
         self.slot_drag = None;
         self.slot_drag_hover = None;
+        // The lifted cover goes with its gesture; its parked real window is
+        // written back to its Slot.
+        let landing = self.end_slot_drag_lift(None);
+        self.land_slot_drag(landing, false);
         self.set_drag_producer(DragGateProducer::SlotDrag, false);
         self.present_backdrop();
         self.interaction.set_cursor(PointerCursor::Arrow);

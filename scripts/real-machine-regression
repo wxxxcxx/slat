@@ -923,6 +923,37 @@ CASES: Tuple[RegressionCase, ...] = (
         300,
         areas=("engine", "presentation", "input", "capture"),
     ),
+    RegressionCase(
+        "RM-WINDOW-DRAG-001",
+        "Pill drag handle, lifted stand-in follow and scheme A target overlay",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "accessibility", "physical-input", "visual-observation"),
+        "Verify on a real desktop that hovering a tiled window's top gap reveals a centred dark translucent pill with a hairline light border and a 2x3 grid of fine dots, that dragging it hides that handle and lifts the source as a slightly translucent 95% copy that follows the pointer while its Slot shows a pale empty placeholder, that the hovered target alone shows a soft dark veil with a thin accent outline and a centred swap capsule and no other candidate is outlined, that no white outline appears around any window at any point, and that the release lands the swap and a miss flies the cover home without flicker.",
+        (
+            "Run prepare and let the Agent start a temporary daemon with three tiled windows on one Space.",
+            "A human moves the pointer into the top gap above a tiled window and confirms a small dark rounded pill with a thin light border and fine dots appears centred above that window, and nothing else on screen changes.",
+            "A human presses the pill and drags: the pill at the original Slot disappears, the pressed window rises as a slightly see-through copy that is a little smaller than its Slot and follows the pointer, the Slot it left shows a faint pale rounded empty placeholder, and no thick white outline appears around any window.",
+            "While dragging over a second window, a human confirms that window is dimmed by a soft dark veil with a thin accent outline and a small centred capsule showing a left-right arrow, that the third window shows no outline at all, and that the content under the veil is still the real window, not a blurred or blank cover.",
+            "A human releases over the second window and confirms the two windows exchange Slots, the lifted copy glides from where it was released onto its new Slot and gives way to the real window with no flash, no blank frame and no cover left behind.",
+            "A human repeats the press, drags onto empty desktop or a floating window and releases: nothing swaps, the lifted copy glides back to its own Slot and the real window returns there.",
+            "A human presses, drags a short distance and then holds the mouse button down without moving for at least three seconds: the lifted copy stays under the pointer, the real window does not reappear behind it, the placeholder and the target veil stay steady, and the drag is not canceled by itself.",
+        ),
+        (
+            "Hover shows the centred dark pill with a hairline border and fine dots; an idle Space shows no handle pixel.",
+            "Press and drag hide the original handle and show the lifted 95% copy following the pointer over a pale empty placeholder, with no thick white outline on any window.",
+            "Only the hovered target shows the soft dark veil, the thin accent outline and the swap capsule; the other candidates show no outline and no cover.",
+            "Release over a target exchanges the two windows and the copy glides onto its new Slot without flicker; a miss glides the copy home and restores the real window.",
+            "A held pause keeps the copy under the pointer with no real window written and the drag still armed.",
+            "Missing accessibility, physical-input or visual-observation records BLOCKED rather than PASS; this item remains pending human acceptance and is not checked off.",
+        ),
+        (
+            "Quit the temporary daemon through Local IPC, restore any moved windows and Spaces, and run cleanup check.",
+        ),
+        300,
+        areas=("engine", "presentation", "input"),
+    ),
 )
 
 # Explicit prefix -> area table for `run --changed`.

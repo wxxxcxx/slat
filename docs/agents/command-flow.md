@@ -78,6 +78,7 @@ Important distinctions:
 - Every asynchronous source only enqueues a value. AX callbacks, pointer callbacks, RPC server threads, and the snapshot worker do not mutate Window Chain/Slot Profile, write real windows, or run reconcile.
 - The snapshot worker may read window facts and capture screenshots on its thread. A required resize is a `ResizeRequest` value processed at LoopBoundary; the real `WindowWriter::place` call and its acknowledgement happen on the Engine Loop/AppKit main thread.
 - A `ResizeRequest` for a window a Split Handle drag follows is deferred (answered `Deferred`, no real-window write) from the press until the release or cancel, including while the pointer holds still. The drag's suppression is a separate owner from the layout-transition set, so a loop boundary that clears the transition set does not lift it; a `Ready` landing during the pause re-presents the cover at the dragged frame, never at its pre-drag rect (`.scratch/split-handle-polish/spec.md` §2.3).
+- The same holds for the window a Slot Drag lifts: its `ResizeRequest` is deferred and every layout pass is deferred from the MouseDown that parks it until the release or cancel lands it, so nothing writes the parked real window or pulls the lifted cover off the followed frame (`.scratch/window-drag-redesign/spec.md` §2.2).
 - `loopHz` controls scheduling opportunities, not a guarantee that every Loop performs AX work. A full reconcile can overrun the target interval; the next Loop starts after the work completes and overdue deadlines are not replayed.
 - `maxFrameMilliseconds` is a daemon-lifetime maximum. Scenario evidence must use before/after deltas and must not describe it as a per-scene maximum.
 
@@ -359,9 +360,11 @@ SystemPointerInput
      SplitHandleDrag
        -> Slot Profile ratio
        -> apply_interactive_layout
-     SlotDragState
+     SlotDragState + interaction/lift.rs
        -> frozen current-Space Slot/Window interaction rects
+       -> MouseDown: cover + park source; drag tick: follow cover
        -> valid MouseUp: swap_windows + apply_interactive_layout
+       -> release/cancel: land real window + fly cover home
   -> LayoutMemory cached WindowLimits/live frame/effect
   -> place_interactive / park_interactive on the Engine Loop/AppKit main thread
   -> LoopBoundary checks Dirty Mark once after the whole pointer batch
@@ -373,11 +376,12 @@ Important invariants:
 - Pointer motion coalescing is contiguous only. `MouseDown` and `MouseUp` are control boundaries and are never merged or crossed by non-pointer inputs.
 - Native mouse events remain owned by the application and macOS; Spool observes them without consuming, rewriting, or replaying them.
 - Slot Drag begins only from a local MouseDown on a Spool-owned Slot Drag Handle. The handle follows the pointer: the Slot under the pointer (not the focused one) owns the handle, so a press on a non-focused window's bar arms that window and leaves Focus Owner where it was (ADR-0043 §2/§5, ticket 142). MouseDown freezes the source WindowID/Slot, current Known Space, Slot Profile, Window Chain, candidate Slot/Window interaction rects, and the front-to-back on-screen window rects that can occlude them; motion resolves only those frozen targets with event-time coordinates.
-- A valid MouseUp swaps exactly the source and target Window Chain contents, leaves Focus Owner on the source WindowID, and performs one interactive layout against cached facts. Cancel and the existing Space/display/Stage Manager interruption paths do not write windows or enqueue a drag Dirty Mark.
+- MouseDown lifts the source window: it is covered by a Transition stand-in at 95% of its Slot and `alpha = 0.92`, its real window is parked once, and each drag tick writes only the cover's frame. Every layout pass defers while the lift is live.
+- A valid MouseUp swaps exactly the source and target Window Chain contents, leaves Focus Owner on the source WindowID, and performs one interactive layout against cached facts with the lifted source written through; the cover then flies from where the pointer let go to its landing Slot. A MouseUp on no target, a cancel, and the existing Space/display/Stage Manager interruption paths swap nothing and enqueue no drag Dirty Mark; they write the parked real window back to its own Slot and fly the cover home.
 - Ordinary window drags and content drags remain native application/macOS input. They must not begin Slot Drag, arm swap/insert, show Drop Zone or Slot backdrop surfaces, alter Window Chain order, or create a drag Dirty Mark. Spool never starts an `NSDraggingSession`, consumes, rewrites, or replays native mouse events, or rewrites event coordinates from a live global pointer read.
-- Slot Drag presents one `dragSource` backdrop surface on the source Slot, a `dragTarget` surface for every valid target, and a `dragTargetActive` surface for the hovered target. The surfaces are transparent, mouse-ignoring, drawn in each container's padding band, and derived from `spool-domain::presentation`; they do not activate or raise either window.
+- Slot Drag presents one `dragSource` backdrop surface on the source Slot (a pale rounded empty-slot placeholder) and a `dragTargetActive` surface for the hovered target (a soft dark veil, a 2pt accent hairline and a centred `⇄` swap capsule). An unhovered valid target's `dragTarget` state paints nothing. The surfaces are mouse-ignoring, drawn by the Floating Overlay above real windows, and derived from `spool-domain::presentation`; crossing a target never turns the target window into a stand-in, and the surfaces do not activate or raise either window.
 - Native drags never arm, commit, or cancel Slot Drag. A titlebar, content, or text drag that starts outside the Slot Drag Handle and crosses another Slot produces no Slot Drag state, no backdrop surface, no Split Handle gesture, no interactive layout, and no drag Dirty Mark.
-- Source/candidate disappearance, candidate-slot appearance, Space or display changes, Stage Manager transitions, application hide/termination, and daemon shutdown cancel Slot Drag before the frozen snapshot can commit. Cancellation clears every drag backdrop surface, restores the cursor, and reopens the layout gate without writing windows.
+- Source/candidate disappearance, candidate-slot appearance, Space or display changes, Stage Manager transitions, application hide/termination, and daemon shutdown cancel Slot Drag before the frozen snapshot can commit. Cancellation swaps nothing, lands any lifted source by writing its parked real window back to its own Slot, clears every drag backdrop surface, restores the cursor, and reopens the layout gate.
 - Split Handle interaction never performs live AX reads, readback waits, or settled retries.
 - Interactive layout still re-evaluates Normal / Centered / SnapshotProxy from cached constraints.
 - AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can schedule another settled reconcile, but only when the WindowServer frame matches the frame the write asked for (origin 1pt, size 2pt); a contradicting frame stays a real change and marks dirty with a `Notice`.

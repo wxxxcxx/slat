@@ -56,6 +56,21 @@ impl Rect {
             && other.origin.y + other.size.height <= self.origin.y + self.size.height + EPSILON
     }
 
+    /// The same rect scaled about its centre by `factor`. A factor outside
+    /// `0.0..=1.0` clamps to that range, so a bad token can never flip or
+    /// erase the rect.
+    pub fn scaled_about_center(self, factor: f64) -> Rect {
+        let factor = factor.clamp(0.0, 1.0);
+        let width = self.size.width * factor;
+        let height = self.size.height * factor;
+        Rect::new(
+            self.origin.x + (self.size.width - width) / 2.0,
+            self.origin.y + (self.size.height - height) / 2.0,
+            width,
+            height,
+        )
+    }
+
     /// Whether the two rects share at least one pixel. Touching edges do not
     /// count: half-open containment means an edge at exactly the boundary is
     /// outside both, which is what visible-difference subtraction relies on.

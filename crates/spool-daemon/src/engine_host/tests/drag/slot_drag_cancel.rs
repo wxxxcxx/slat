@@ -323,10 +323,20 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
 
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
     assert!(host.slot_drag.is_none());
+    assert!(host.slot_drag_lift.is_none(), "the cancel drops the lift");
     assert!(!last_backdrop_has_drag_state(&world));
     assert_eq!(
         interaction.events.borrow().last().map(String::as_str),
-        Some("cursor:Arrow")
+        Some("cursor:Arrow"),
+        "the cancel returns the cursor to the arrow"
+    );
+    // The cancel's landing pass re-presents the current interaction after the
+    // cursor; what matters is that it retracts the handle rather than showing
+    // one over a gesture that just ended.
+    let delivered = last_slot_handle_placement(&interaction);
+    assert!(
+        !delivered.revealed,
+        "no handle is revealed the moment a drag cancels"
     );
     let mark = host
         .scheduler

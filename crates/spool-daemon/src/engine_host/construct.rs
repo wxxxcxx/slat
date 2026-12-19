@@ -89,6 +89,7 @@ where
             split_handle_drag: SplitHandleDrag::default(),
             split_handle_profile_changed: false,
             split_handle_follow: None,
+            slot_drag_lift: None,
             presentation,
             frame_animation_spec: frame_animation_spec.unwrap_or(FrameAnimationSpec::DISABLED),
             slot_drag: None,

@@ -44,6 +44,12 @@ pub(crate) fn color(value: PresentationColor) -> objc2::rc::Retained<NSColor> {
     }
 }
 
+/// The fill of an optional backdrop paint: a configured colour, or clear
+/// when the state paints no veil.
+pub(crate) fn backdrop_fill(paint: Option<BackdropPaint>) -> objc2::rc::Retained<NSColor> {
+    paint.map_or_else(NSColor::clearColor, backdrop_color)
+}
+
 /// Resolve one configured backdrop paint. Semantic colours keep the AppKit
 /// dynamic colour (so `accent` follows the system) and take the style's alpha;
 /// hex values are resolved in sRGB with their own alpha.

@@ -233,9 +233,10 @@ fn an_unreadable_hit_test_inventory_clears_the_difference_and_diagnoses_once() {
 /// existing reveal machine and pointer path already drive — no new state
 /// machine. The fake presenter must therefore see exactly this placement
 /// sequence: rest (delivered, not revealed, non-empty difference), hover
-/// (revealed after the enter delay), armed/pressed (revealed while the drag
-/// gate holds), hover again on release, and rest after the pointer leaves and
-/// the exit delay elapses.
+/// (revealed after the enter delay), armed (retracted while the drag holds:
+/// `window-drag-redesign` §2.1 hides the source Slot's handle for the length
+/// of the drag, so it never freezes beside the lifted cover), hover again on
+/// release, and rest after the pointer leaves and the exit delay elapses.
 pub(crate) mod slot_drag_grip_states {
     use super::super::super::*;
     use spool_domain::{SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY};
@@ -291,8 +292,10 @@ pub(crate) mod slot_drag_grip_states {
             "the enter verdict reveals the grip (hover color)",
         );
 
-        // Down: the press arms the drag and re-presents; the machine is
-        // frozen, so the delivery stays revealed (pressed color on the grip).
+        // Down: the press arms the drag and lifts the source; the source
+        // Slot's handle is retracted for the length of the drag
+        // (`window-drag-redesign` §2.1), so the presenter receives no
+        // placement at all — neither revealed nor at rest.
         interaction.slot_placements.borrow_mut().clear();
         host.on_pointer_event(PointerEvent::MouseDown {
             modifiers: spool_domain::KeyModifiers::empty(),
@@ -301,9 +304,10 @@ pub(crate) mod slot_drag_grip_states {
         });
         assert!(host.slot_drag.is_some(), "the press arms the drag");
         host.present_current_interaction();
-        assert_step_revealed(
-            &interaction,
-            "the armed drag keeps the grip revealed (pressed color)",
+        assert!(
+            interaction.slot_placements.borrow().is_empty(),
+            "the armed drag retracts the handle: {:?}",
+            interaction.slot_placements.borrow()
         );
 
         // Up: the drag ends over the handle; the hover verdict still holds.

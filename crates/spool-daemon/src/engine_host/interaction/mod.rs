@@ -12,10 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 mod drag;
+mod lift;
 mod probe;
 mod split;
 mod target;
 
+pub(in crate::engine_host) use lift::SlotDragLift;
 pub(in crate::engine_host) use split::SplitHandleFollow;
 
 impl<D, W, G> EngineHost<D, W, G>

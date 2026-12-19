@@ -1,6 +1,7 @@
 use super::facts::{OverlayLayerFacts, OverlayPanelFacts, OverlayPanelWindowFacts};
 use super::panel::place_layer;
 use super::window::{OverlayWindow, slot_handle_facts};
+use crate::slot_grip;
 use spool_domain::SpaceId;
 
 /// The Overlay's read-only half: where its layers sit, and what it reports.
@@ -79,7 +80,14 @@ impl OverlayWindow {
     /// uses).
     pub(super) fn place_slot_handle(&self) {
         if let (Some(layer), Some(placement)) = (&self.slot_layer, &self.slot) {
-            place_layer(layer, self.layer_frame(placement.handle_rect));
+            let frame = self.layer_frame(placement.handle_rect);
+            place_layer(layer, frame);
+            slot_grip::fit_rendered_size(
+                layer,
+                &self.presentation.slot_drag_handle,
+                frame.size.width,
+                frame.size.height,
+            );
         }
     }
 

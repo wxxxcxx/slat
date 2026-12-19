@@ -767,6 +767,19 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：导轨线与胶囊的 token 与几何、Idle 零图层、按下不产生 `SplitResize` 底板、拖动停顿期间 `Ready`/`ResizeRequest` 不拉回替身且不写真实窗口由确定性测试覆盖；导轨渐隐与微光的实际观感、是否出现蓝框、停顿期间的真实闪烁与松手后的真机还原只能由真机人眼确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
 
+### RM-WINDOW-DRAG-001 — Pill drag handle, lifted stand-in follow and scheme A target overlay
+
+- Class：human-required
+- Profile：macos-27、accessibility、physical-input、visual-observation
+- Capability：Pill drag handle, lifted stand-in follow and scheme A target overlay
+- Spec basis：`.scratch/window-drag-redesign/spec.md` §2.1、§2.2、§2.3。
+- Status：待人工验收（未勾选，未运行）。
+
+- Method：Agent `prepare` 一个临时 daemon 并在同一 Space 准备三个平铺窗口；人类把指针移到某个平铺窗口上方的顶部间隙里，确认出现一枚水平居中的深色半透明圆角药丸（细亮边 + 2×3 极细圆点），屏幕其余部分无变化；按下并向另一个窗口拖动，确认原槽位的药丸消失、被按窗口作为一枚略透明、略小于槽位的替身跟手浮起，原槽位留下淡色圆角空槽占位，全程任何窗口周围都不出现粗白线；指针悬停第二个窗口时，仅该窗口蒙上柔和暗色遮罩 + 细强调色描边 + 居中 `⇄` 交换胶囊，第三个窗口无任何描边，遮罩下仍是真实窗口内容而非模糊或空白替身；在第二个窗口上松手，确认两窗交换槽位，浮起替身从松手位置平滑滑入新槽位并让位给真实窗口，无闪烁、无空白帧、无残留替身；再次按下后拖到空桌面或浮窗上松手，确认不交换、替身滑回原槽位、真实窗口回到原位；最后按下并拖一小段后按住不动至少三秒，确认替身保持在指针下、真实窗口不在其后重新出现、占位与遮罩稳定、拖动不会被自行取消；保存截图与录屏。
+- Pass：Hover 显示居中深色药丸（细亮边 + 极细圆点），Idle 无任何把手像素；按下并拖动隐藏原把手，95% 浮起替身跟手，原槽位显示淡色空槽占位，任何窗口都不出现粗白线；仅悬停目标显示柔和暗色遮罩 + 细强调色描边 + 交换胶囊，其余候选无描边也无替身；在目标上松手完成交换且替身平滑滑入新槽位无闪烁，未命中则替身滑回原位并还原真实窗口；按住停顿期间替身保持在指针下、不写回真实窗口、拖动保持 armed；缺少 `accessibility`、`physical-input` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。该项登记为 `待人工验收` 且保持未勾选。
+- Evidence boundary：药丸的 token 与几何、间隙钳制、拖动中隐藏把手、按下切替身并停车真实窗、拖动期只写替身帧、`ResizeRequest` 被延期、松手交换落地与未命中/取消还原、`DragSource`/`DragTargetActive`/`DragTarget` 的新样式（无粗白线）与交换胶囊由确定性测试覆盖；药丸、浮起透明度、遮罩与描边的实际观感，划过目标的真实零延迟，落地飞行是否无闪烁，以及真实 WindowServer 上停车导致的 off-screen 状态是否会触发 1 秒窗口集合轮询取消拖动，只能由真机人眼确认。
+- Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
+
 ## Current HEAD Evidence
 
 PENDING_FINAL_ORCHESTRATION_RUN_ID

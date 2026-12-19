@@ -52,6 +52,10 @@ pub(crate) struct ManagedStandIns {
     /// keeps its own set or a drag pause would let the snapshot worker's
     /// `ResizeRequest` park the real window behind the held gesture.
     pub(super) split_handle_follow_suppressed: BTreeSet<LogicalWindowId>,
+    /// The same suppression for the source window a Slot Drag lifts
+    /// (`window-drag-redesign` §2.2). A fourth, independent owner with the
+    /// same reason to exist as the Split Handle set above.
+    pub(super) slot_drag_follow_suppressed: BTreeSet<LogicalWindowId>,
     /// The `standin-space` diagnostic sink for suppressed parking and other
     /// presentation decisions this wrapper makes on the engine's behalf.
     pub(super) diagnostics: Box<dyn DiagnosticsReporting>,
@@ -88,6 +92,7 @@ impl ManagedStandIns {
             control_grace: ControlGrace::empty(),
             transition_resize_parking_suppressed: BTreeSet::new(),
             split_handle_follow_suppressed: BTreeSet::new(),
+            slot_drag_follow_suppressed: BTreeSet::new(),
             diagnostics,
             standin_fade_out_duration_ms,
         }

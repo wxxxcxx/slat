@@ -27,7 +27,7 @@ fn surface(key: BackdropSurfaceKey, state: BackdropState) -> BackdropSurface {
 /// The files are stripped **before** concatenation: joining them first and
 /// splitting once would truncate at the first file that has tests, silently
 /// dropping every later file from the guard.
-fn module_sources() -> [(&'static str, &'static str); 12] {
+fn module_sources() -> [(&'static str, &'static str); 13] {
     [
         ("affinity", include_str!("affinity.rs")),
         ("divider", include_str!("divider.rs")),
@@ -40,6 +40,7 @@ fn module_sources() -> [(&'static str, &'static str); 12] {
         ("panel", include_str!("panel.rs")),
         ("split", include_str!("split/mod.rs")),
         ("surface", include_str!("surface.rs")),
+        ("swap_badge", include_str!("swap_badge.rs")),
         ("window", include_str!("window.rs")),
     ]
 }
@@ -209,18 +210,80 @@ fn resident_band_states_never_reach_the_overlay() {
 /// A gesture is the only thing the Overlay draws, and it stops drawing the
 /// moment the gesture's surfaces are gone.
 #[test]
-fn drag_states_draw_an_outline_and_their_removal_leaves_none() {
+fn drag_states_draw_their_paint_and_their_removal_leaves_none() {
     let presentation = BackdropPresentationSpec::default();
     let key = BackdropSurfaceKey::Window(LogicalWindowId(3));
-    let dragging = [surface(key, BackdropState::DragTarget)];
-    let plan = overlay_decorations(&presentation, &dragging);
-    let spec = plan.get(&key).expect("a drag target draws its outline");
-    assert_eq!(spec.state, BackdropState::DragTarget);
+    let source = [surface(key, BackdropState::DragSource)];
+    let plan = overlay_decorations(&presentation, &source);
+    let spec = plan
+        .get(&key)
+        .expect("the drag source draws its placeholder");
     assert_eq!(spec.rect, Rect::new(10.0, 20.0, 100.0, 50.0));
-    assert!(spec.paint.border_width > 0.0);
 
     let after = overlay_decorations(&presentation, &[]);
     assert!(after.is_empty(), "the gesture ended; nothing is left");
+}
+
+/// Scheme A (`.scratch/window-drag-redesign/` §2.3): the source Slot is a
+/// pale rounded placeholder with a hairline border — never the retired 3pt
+/// white outline.
+#[test]
+fn the_drag_source_is_a_pale_placeholder_with_a_hairline_border() {
+    let presentation = BackdropPresentationSpec::default();
+    let key = BackdropSurfaceKey::Window(LogicalWindowId(3));
+    let plan = overlay_decorations(&presentation, &[surface(key, BackdropState::DragSource)]);
+    let spec = plan.get(&key).expect("the source draws a placeholder");
+    let style = presentation.style(BackdropState::DragSource);
+    assert_eq!(spec.paint.border_width, 1.0, "the 3pt white line is gone");
+    assert!(
+        style.border_alpha < 0.5,
+        "the placeholder border stays faint"
+    );
+    assert!(spec.paint.background.is_some(), "the empty slot has a fill");
+    assert!(
+        spec.paint.swap_badge.is_none(),
+        "only the active target swaps"
+    );
+}
+
+/// Scheme A §2.3: a candidate nobody hovers paints nothing, so the screen
+/// keeps only the source placeholder and the hovered target.
+#[test]
+fn an_unhovered_drag_target_draws_nothing() {
+    let presentation = BackdropPresentationSpec::default();
+    let key = BackdropSurfaceKey::Window(LogicalWindowId(3));
+    let plan = overlay_decorations(&presentation, &[surface(key, BackdropState::DragTarget)]);
+    assert!(
+        !plan.contains_key(&key),
+        "a non-hovered candidate must not draw an outline: {plan:?}"
+    );
+}
+
+/// Scheme A §2.3: the hovered target is a soft dark veil with a 2pt accent
+/// hairline and the centred swap badge — never the retired 4pt white outline.
+#[test]
+fn the_active_drag_target_is_a_veil_with_an_accent_hairline_and_a_swap_badge() {
+    let presentation = BackdropPresentationSpec::default();
+    let key = BackdropSurfaceKey::Window(LogicalWindowId(3));
+    let plan = overlay_decorations(
+        &presentation,
+        &[surface(key, BackdropState::DragTargetActive)],
+    );
+    let spec = plan.get(&key).expect("the hovered target draws its veil");
+    assert_eq!(spec.paint.border_width, 2.0, "the 4pt white line is gone");
+    assert!(
+        spec.paint.background.is_some(),
+        "the target is dimmed by a veil"
+    );
+    assert!(
+        spec.paint.swap_badge.is_some(),
+        "the hovered target shows ⇄"
+    );
+    let style = presentation.style(BackdropState::DragTargetActive);
+    assert_eq!(
+        style.border,
+        spool_domain::BackdropColor::Semantic(spool_domain::PresentationColor::Accent)
+    );
 }
 
 #[test]

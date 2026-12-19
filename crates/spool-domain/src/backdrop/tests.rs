@@ -150,14 +150,31 @@ fn a_disabled_state_falls_through_to_the_next_applicable_one() {
         drag_targets: vec![LogicalWindowId(1)],
         ..BackdropCandidates::default()
     };
-    let surfaces = backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates);
+    // The fallback order is `dragTargetActive > dragTarget > dragSource`. An
+    // unhovered `DragTarget` paints nothing by default (scheme A,
+    // `window-drag-redesign` §2.3), so with the source disabled the window has
+    // nothing to show until it is the hovered target.
+    assert!(
+        backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates).is_empty(),
+        "an unhovered candidate with a disabled source has nothing to paint"
+    );
+    let hovered = BackdropCandidates {
+        drag_target_active: Some(LogicalWindowId(1)),
+        ..candidates.clone()
+    };
+    let surfaces = backdrop_surfaces(&tree, screen(), screen(), &presentation, &hovered);
     assert_eq!(surfaces.len(), 1);
-    assert_eq!(surfaces[0].state, BackdropState::DragTarget);
+    assert_eq!(surfaces[0].state, BackdropState::DragTargetActive);
 
     // With every applicable state disabled the window drops out entirely:
     // there is no ambient state left to fall back to.
+    presentation.drag_target_active.border = BackdropColor::None;
+    presentation.drag_target_active.background = BackdropColor::None;
     presentation.drag_target.border = BackdropColor::None;
-    assert!(backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates).is_empty());
+    assert!(
+        backdrop_surfaces(&tree, screen(), screen(), &presentation, &hovered).is_empty(),
+        "a disabled active target with a disabled source leaves no surface"
+    );
 }
 
 #[test]
@@ -379,6 +396,11 @@ fn routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay() {
     );
 }
 
+/// Scheme A (`window-drag-redesign` §2.3) keeps this test's contract — one
+/// drag rectangle is never painted by both presenters — while moving which
+/// presenter owns the paint: a drag state's colour is the overlay's veil and
+/// has to sit above the real windows, so the BelowNormal band paints no drag
+/// state at all.
 #[test]
 fn a_drag_state_splits_its_band_tint_and_overlay_outline() {
     let mut presentation = BackdropPresentationSpec::default();
@@ -390,15 +412,15 @@ fn a_drag_state_splits_its_band_tint_and_overlay_outline() {
         corner_radius: 16.0,
     }];
     let routing = route_backdrop_surfaces(&presentation, &surfaces);
-    assert_eq!(routing.band.len(), 1);
+    assert!(routing.band.is_empty());
     assert_eq!(routing.overlay.len(), 1);
 
-    // Without a configured tint the band has nothing to paint, but the
-    // outline still belongs to the overlay.
+    // Without the tint the state has nothing at all: a candidate nobody
+    // hovers draws neither a band nor an outline.
     presentation.drag_target.background = BackdropColor::None;
     let routing = route_backdrop_surfaces(&presentation, &surfaces);
     assert!(routing.band.is_empty());
-    assert_eq!(routing.overlay.len(), 1);
+    assert!(routing.overlay.is_empty());
 }
 
 #[test]

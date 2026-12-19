@@ -75,6 +75,16 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn split_handle_follow_suppressed(&self) -> BTreeSet<LogicalWindowId> {
         BTreeSet::new()
     }
+    /// The Slot Drag's own parking suppression for its lifted source window
+    /// (`window-drag-redesign` §2.2), independent of the two sets above for
+    /// the same reason: neither of them outlives the layout boundary that
+    /// rewrites it, and the lifted cover must keep its parked real window.
+    fn set_slot_drag_follow_suppressed(&mut self, _windows: &BTreeSet<LogicalWindowId>) {}
+    /// The Slot Drag's current suppression set, for the regression tests.
+    #[cfg(test)]
+    fn slot_drag_follow_suppressed(&self) -> BTreeSet<LogicalWindowId> {
+        BTreeSet::new()
+    }
     /// Move a stand-in the Split Handle drag follows and record the new rect
     /// as its presented one. Unlike `set_stand_in_frame` (a timeline's
     /// per-tick drift, whose endpoint `presented_rects` must keep), a follow

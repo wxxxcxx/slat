@@ -1,17 +1,17 @@
-//! The Slot Drag Handle's six-dot grip (ADR-0043 §3, ticket 03).
+//! The Slot Drag Handle's floating pill grip (ADR-0043 §3 as redesigned by
+//! `.scratch/window-drag-redesign/spec.md` §2.1).
 //!
-//! The grip is the only visible drawing the Slot Drag Handle owns: a 3×2
-//! grid of dots centered inside the invisible hit rectangle (a wide, flat bar
-//! riding the gap above a Slot's top edge —
-//! `.scratch/slot-drag-handle-top-center/spec.md`). The hit rect
-//! itself drives the hover diff, the input shape and the drag hit test and
-//! is never painted. The three interaction states are color targets on this
-//! one layer tree — no state machine lives here: `rest` until the daemon's
-//! reveal verdict flips, `hover` while revealed, `pressed` from the content
-//! view's mouse down to mouse up so the feedback lands in the frame the
-//! click lands. The layer is hidden outright while the verdict is not
-//! revealed (ADR-0043 §2, ticket 142), so `rest` colors nothing on screen —
-//! it only seeds the first interpolated frame.
+//! The pill is the only visible drawing the Slot Drag Handle owns: a dark
+//! translucent rounded plate with a hairline light border, holding a centred
+//! 3×2 grid of fine dots. The pill is also the hit rectangle, so it drives the
+//! hover diff, the input shape and the drag hit test. The three interaction
+//! states are color targets on the dots of this one layer tree — no state
+//! machine lives here: `rest` until the daemon's reveal verdict flips, `hover`
+//! while revealed, `pressed` from the content view's mouse down to mouse up so
+//! the feedback lands in the frame the click lands. The layer is hidden
+//! outright while the verdict is not revealed (ADR-0043 §2, ticket 142), so
+//! `rest` colors nothing on screen — it only seeds the first interpolated
+//! frame.
 
 use objc2::rc::Retained;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -48,37 +48,54 @@ pub(crate) fn grip_state_color(
 /// hit rect, so the actual inset is `grip_padding` plus the centering slack.
 /// Pure, so the grid geometry is asserted without AppKit.
 pub(crate) fn dot_centers(spec: &SlotDragHandlePresentationSpec) -> Vec<(f64, f64)> {
-    let (columns, rows) = spec.dot_count;
     let (hit_width, hit_height) = spec.hit_size;
-    let first_center = |count: usize, hit: f64| -> f64 {
+    dot_centers_in(spec, hit_width, hit_height)
+}
+
+/// The same grid centered in an arbitrary rendered pill size. `handle_rect`
+/// clamps the pill's height to the Top Gap (a 12pt gap renders 48×12), so the
+/// platform re-centers the grid and the capsule radius in the placed size.
+pub(crate) fn dot_centers_in(
+    spec: &SlotDragHandlePresentationSpec,
+    width: f64,
+    height: f64,
+) -> Vec<(f64, f64)> {
+    let (columns, rows) = spec.dot_count;
+    let first_center = |count: usize, extent_size: f64| -> f64 {
         if count == 0 {
-            return hit / 2.0;
+            return extent_size / 2.0;
         }
         let extent = (count - 1) as f64 * spec.dot_spacing + spec.dot_diameter;
-        (hit - extent).max(0.0) / 2.0 + spec.dot_diameter / 2.0
+        (extent_size - extent).max(0.0) / 2.0 + spec.dot_diameter / 2.0
     };
     let mut centers = Vec::with_capacity(columns * rows);
     for row in 0..rows {
         for column in 0..columns {
             centers.push((
-                first_center(columns, hit_width) + column as f64 * spec.dot_spacing,
-                first_center(rows, hit_height) + row as f64 * spec.dot_spacing,
+                first_center(columns, width) + column as f64 * spec.dot_spacing,
+                first_center(rows, height) + row as f64 * spec.dot_spacing,
             ));
         }
     }
     centers
 }
 
-/// Build the grip layer: a transparent container the size of the hit rect
-/// (the container itself is never painted) holding one circle sublayer per
-/// dot, positioned through the shared `place_layer` funnel and colored in
-/// the rest state. The daemon's reveal verdict and the content view's press
-/// hook recolor it through `apply_state`.
+/// Build the grip layer: the pill plate itself — a rounded, dark translucent
+/// container the size of the hit rect with a hairline light border — holding
+/// one circle sublayer per dot, positioned through the shared `place_layer`
+/// funnel and colored in the rest state. The daemon's reveal verdict and the
+/// content view's press hook recolor the dots through `apply_state`; the
+/// plate keeps its fill and border across every state.
 pub(crate) fn slot_grip_layer(spec: &SlotDragHandlePresentationSpec, z: f64) -> Retained<CALayer> {
     let container = CALayer::new();
     container.setCornerRadius(spec.corner_radius);
     container.setMasksToBounds(true);
     container.setZPosition(z);
+    container.setBackgroundColor(Some(&super::presentation::color(spec.plate_fill).CGColor()));
+    container.setBorderWidth(spec.plate_border_width);
+    container.setBorderColor(Some(
+        &super::presentation::color(spec.plate_border).CGColor(),
+    ));
     let (color, alpha) = grip_state_color(spec, GripVisualState::Rest);
     let background = super::presentation::color(color)
         .colorWithAlphaComponent(alpha)
@@ -102,6 +119,37 @@ pub(crate) fn slot_grip_layer(spec: &SlotDragHandlePresentationSpec, z: f64) -> 
         container.addSublayer(&dot);
     }
     container
+}
+
+/// Fit the plate and its dot grid to the pill's placed size. The rendered
+/// height is `min(spec.hit_size.1, Top Gap)`, so the capsule radius clamps to
+/// half the rendered height and the dots re-center vertically instead of
+/// sitting 1pt off-center in a 12pt gap.
+pub(crate) fn fit_rendered_size(
+    container: &CALayer,
+    spec: &SlotDragHandlePresentationSpec,
+    width: f64,
+    height: f64,
+) {
+    let height = height.max(0.0);
+    container.setCornerRadius(spec.corner_radius.min(height / 2.0));
+    // SAFETY: the container is a layer this module created and only ever
+    // touches from the main thread; no Objective-C code mutates its
+    // sublayers concurrently.
+    let Some(sublayers) = (unsafe { container.sublayers() }) else {
+        return;
+    };
+    let centers = dot_centers_in(spec, width.max(0.0), height);
+    for (dot, (center_x, center_y)) in sublayers.to_vec().into_iter().zip(centers) {
+        let frame = NSRect::new(
+            NSPoint::new(
+                center_x - spec.dot_diameter / 2.0,
+                height - center_y - spec.dot_diameter / 2.0,
+            ),
+            NSSize::new(spec.dot_diameter, spec.dot_diameter),
+        );
+        place_layer(&dot, frame);
+    }
 }
 
 /// Recolor every dot for `state`. Color changes may keep their implicit
@@ -129,7 +177,10 @@ pub(crate) fn apply_state(
 
 #[cfg(test)]
 mod tests {
-    use super::{GripVisualState, apply_state, dot_centers, grip_state_color, slot_grip_layer};
+    use super::{
+        GripVisualState, apply_state, dot_centers, fit_rendered_size, grip_state_color,
+        slot_grip_layer,
+    };
     use objc2_core_graphics::CGColor;
     use spool_domain::{InteractionPresentationSpec, PresentationColor};
 
@@ -159,81 +210,65 @@ mod tests {
         assert_eq!(spec.pressed_color, PresentationColor::Accent);
     }
 
-    /// The 3×2 grid is centered in the 36×10 hit rect with the declared
-    /// spacing: three columns one `dot_spacing` apart at x 14/18/22, two rows
-    /// at y 3/7 in top-left visual coordinates (row 0 on top). The columns
-    /// keep far more than the declared `grip_padding` on both sides; the rows
-    /// keep 1.5pt on both sides, less than `grip_padding`, because the flat
-    /// 10pt bar cannot hold 2 × 3pt dots 4pt apart plus 3pt of padding at each
-    /// end. Every dot's circle stays inside the hit rect, so the container's
-    /// rounded mask never clips one.
+    /// The 3×2 grid is centered in the 48×14 pill with the declared spacing:
+    /// three columns one `dot_spacing` apart at x 21/24/27, two rows at y
+    /// 5.5/8.5 in top-left visual coordinates (row 0 on top). Every dot's
+    /// circle stays inside the pill and clear of its hairline border, so the
+    /// container's rounded mask never clips one. The grid keeps well over the
+    /// declared `grip_padding` on every side — the pill is a plate, not the
+    /// flat bar the retired 36×10 hit rect was.
     #[test]
     fn dot_grid_is_centered_and_spaced_by_the_spec() {
         let spec = InteractionPresentationSpec::default().slot_drag_handle;
         let centers = dot_centers(&spec);
         assert_eq!(centers.len(), spec.dot_count.0 * spec.dot_count.1);
 
-        let xs: Vec<f64> = centers.iter().map(|(x, _)| *x).collect::<Vec<_>>();
-        let ys: Vec<f64> = centers.iter().map(|(_, y)| *y).collect::<Vec<_>>();
+        let mut xs: Vec<f64> = centers.iter().map(|(x, _)| *x).collect::<Vec<_>>();
+        let mut ys: Vec<f64> = centers.iter().map(|(_, y)| *y).collect::<Vec<_>>();
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        xs.dedup();
+        ys.dedup();
+
+        // The declared concretes: a change to `dot_count`, `dot_spacing`,
+        // `dot_diameter` or `hit_size` that moves the grid shows up here.
+        assert_eq!(xs, vec![21.0, 24.0, 27.0], "columns");
+        assert_eq!(ys, vec![5.5, 8.5], "rows");
+
         let spacing = spec.dot_spacing;
-        let centered = |mut values: Vec<f64>, hit: f64| {
-            values.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let extent = values[values.len() - 1] - values[0];
-            let left = values[0] - spec.dot_diameter / 2.0;
-            let right = hit - (values[values.len() - 1] + spec.dot_diameter / 2.0);
-            (left - right).abs() < 1e-9 && left >= spec.grip_padding - 1e-9 && extent >= 0.0
-        };
-        assert!(centered(xs.clone(), spec.hit_size.0), "columns {xs:?}");
-        // Rows are centered with the same slack on both sides, but the flat
-        // 10pt hit rect leaves less than `grip_padding` there.
-        let extent_y = spec.dot_diameter + spec.dot_spacing;
-        assert!(
-            (spec.hit_size.1 - extent_y) / 2.0 >= 0.0,
-            "the two rows must fit inside the hit height"
-        );
-        assert!(
-            centered_with_slack(ys.clone(), spec.hit_size.1),
-            "rows {ys:?}"
-        );
-
-        // Adjacent centers sit exactly one `dot_spacing` apart on each axis.
-        let mut unique_xs = xs.clone();
-        unique_xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        unique_xs.dedup();
-        let mut unique_ys = ys.clone();
-        unique_ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        unique_ys.dedup();
-
-        // The declared concretes, asserted rather than described: a change to
-        // `dot_count`, `dot_spacing`, `dot_diameter` or `hit_size` that moves
-        // the grid shows up here with the exact expect
-        assert_eq!(unique_xs, vec![14.0, 18.0, 22.0], "columns");
-        assert_eq!(unique_ys, vec![3.0, 7.0], "rows");
-
-        // No dot clips: each circle's box lies inside the hit rect on both
-        // axes, so the container's `masksToBounds` never cuts a dot.
-        let half = spec.dot_diameter / 2.0;
-        for (x, y) in &centers {
-            assert!(
-                x - half >= 0.0 && x + half <= spec.hit_size.0,
-                "column {x} clips the {}-wide hit rect",
-                spec.hit_size.0
-            );
-            assert!(
-                y - half >= 0.0 && y + half <= spec.hit_size.1,
-                "row {y} clips the {}-tall hit rect",
-                spec.hit_size.1
-            );
-        }
-        for pair in [
-            unique_xs.windows(2).collect::<Vec<_>>(),
-            unique_ys.windows(2).collect::<Vec<_>>(),
-        ]
-        .into_iter()
-        .flatten()
-        {
+        for pair in [xs.windows(2), ys.windows(2)].into_iter().flatten() {
             assert_eq!(pair[1] - pair[0], spacing);
         }
+
+        // The grid is centered on both axes and every dot clears the plate's
+        // border, so the capsule mask never clips one.
+        let half = spec.dot_diameter / 2.0;
+        let (hit_width, hit_height) = spec.hit_size;
+        let left = xs[0] - half;
+        let right = hit_width - (xs[xs.len() - 1] + half);
+        let top = ys[0] - half;
+        let bottom = hit_height - (ys[ys.len() - 1] + half);
+        assert!((left - right).abs() < 1e-9 && left >= spec.grip_padding);
+        assert!((top - bottom).abs() < 1e-9 && top >= spec.grip_padding);
+    }
+
+    /// The pill plate is the spec made visible: a dark translucent fill, the
+    /// hairline light border and the full-capsule radius. The retired grip
+    /// painted only dots; the plate is what makes the handle read as a
+    /// floating pill (`.scratch/window-drag-redesign/` §2.1).
+    #[test]
+    fn the_pill_plate_carries_its_fill_border_and_capsule_radius() {
+        let spec = InteractionPresentationSpec::default().slot_drag_handle;
+        let container = slot_grip_layer(&spec, 1.0);
+        assert_eq!(spec.corner_radius * 2.0, spec.hit_size.1, "a full capsule");
+        assert_eq!(container.cornerRadius(), spec.corner_radius);
+        assert_eq!(container.borderWidth(), spec.plate_border_width);
+        assert_eq!(spec.plate_border_width, 0.5, "a hairline, not an outline");
+        let plate = container.backgroundColor().expect("the pill has a fill");
+        assert_eq!(CGColor::alpha(Some(&plate)), 184.0 / 255.0);
+        assert_eq!(spec.plate_fill, PresentationColor::Rgba(24, 26, 30, 184));
+        let border = container.borderColor().expect("the pill has a border");
+        assert!((CGColor::alpha(Some(&border)) - 0.25).abs() < 1.0 / 255.0);
     }
 
     /// The layer tree is the spec made visible: one circle sublayer per dot,
@@ -270,11 +305,38 @@ mod tests {
         assert_eq!(hit_width, spec.hit_size.0);
     }
 
-    fn centered_with_slack(mut values: Vec<f64>, hit: f64) -> bool {
-        values.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let left = values[0] - 1.5;
-        let right = hit - (values[values.len() - 1] + 1.5);
-        (left - right).abs() < 1e-9 && left >= 0.0
+    /// The default 12pt Top Gap renders a 48×12 pill: the grid re-centers
+    /// vertically and the capsule radius clamps to 6, so the dots stay
+    /// centered in the visible plate instead of 1pt low.
+    #[test]
+    fn a_clamped_pill_recenters_its_grid_and_clamps_the_capsule_radius() {
+        let spec = InteractionPresentationSpec::default().slot_drag_handle;
+        let container = slot_grip_layer(&spec, 1.0);
+        fit_rendered_size(&container, &spec, 48.0, 12.0);
+        assert_eq!(
+            container.cornerRadius(),
+            6.0,
+            "radius = rendered height / 2"
+        );
+        // SAFETY: test-created layer, main thread only.
+        let sublayers = unsafe { container.sublayers() }.expect("dots exist");
+        let ys = sublayers
+            .to_vec()
+            .into_iter()
+            .map(|dot| 12.0 - dot.position().y)
+            .collect::<Vec<_>>();
+        for y in &ys {
+            assert!(
+                (y - 4.5).abs() < 1e-9 || (y - 7.5).abs() < 1e-9,
+                "row y {y}"
+            );
+        }
+        let xs = sublayers
+            .to_vec()
+            .into_iter()
+            .map(|dot| dot.position().x)
+            .collect::<Vec<_>>();
+        assert!(xs.iter().any(|x| (x - 24.0).abs() < 1e-9));
     }
 
     /// `apply_state` is the only recolor path: every dot moves to the

@@ -31,6 +31,7 @@ mod layout;
 mod panel;
 mod split;
 mod surface;
+mod swap_badge;
 #[cfg(test)]
 mod tests;
 mod window;

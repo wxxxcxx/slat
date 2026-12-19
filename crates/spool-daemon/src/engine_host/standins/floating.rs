@@ -52,7 +52,14 @@ where
         // Slot Drag Handle would still point at the target's old Slot inside a
         // layout the screen no longer shows. Retract it for the maximizing
         // Space; the next present after exit derives it from the restored tree.
-        let slot_drag_handle = current_space
+        // A live Slot Drag owns the gesture: the source Slot's handle hides
+        // for the length of the drag so it never freezes in place beside the
+        // lifted cover (`.scratch/window-drag-redesign/` §2.1). The panel
+        // keeps receiving the drag through its frozen mouse-down shape.
+        let slot_drag_live = self.slot_drag.is_some();
+        let slot_drag_handle = (!slot_drag_live)
+            .then_some(current_space)
+            .flatten()
             .filter(|space| !self.space_is_maximizing(*space))
             .and_then(|space| {
                 SlotDragState::handle_placement_for(

@@ -2,16 +2,17 @@ use super::primitives::{
     PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel,
 };
 
-/// The Slot Drag Handle's grip look (ADR-0043 §3, `.scratch/slot-drag-handle-top-center/`):
-/// a resident 3×2 grid of white dots inside an invisible hit rectangle, with
-/// one color per interaction state. The hit rectangle itself is never painted
-/// — it drives the hover diff, the input shape and the drag hit test; the dot
-/// grid is the only visible drawing. The bar is wide and flat because it rides
-/// the horizontal gap above a Slot's top edge: 36pt wide reads as "this
-/// window's handle", 10pt tall fits inside the default 12pt top gap.
+/// The Slot Drag Handle's grip look (ADR-0043 §3 as redesigned by
+/// `.scratch/window-drag-redesign/spec.md` §2.1): a floating pill centred on
+/// the top edge of a Slot — a dark translucent plate with a hairline light
+/// border — holding a 2×3 grid of fine dots. The hit rectangle is the pill
+/// itself, so what the user sees is exactly what takes the hover, the input
+/// shape and the drag hit test. One colour per interaction state lives on the
+/// dots; the plate stays put across states.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SlotDragHandlePresentationSpec {
-    /// Dot grid shape: (columns, rows) of the 3×2 grip.
+    /// Dot grid shape: (columns, rows) of the 2×3 grip — two rows of three
+    /// dots, so the grid is wider than tall like the pill holding it.
     pub dot_count: (usize, usize),
     /// One dot's diameter in points.
     pub dot_diameter: f64,
@@ -21,9 +22,18 @@ pub struct SlotDragHandlePresentationSpec {
     /// edge. The grid is centered in the hit rect, so the actual inset is
     /// this value plus the centering slack.
     pub grip_padding: f64,
-    /// The hit/hover rectangle (width, height): invisible, but it drives the
-    /// visible-rect diff, the input shape and the drag hit test.
+    /// The pill plate (width, height). It is both the visible pill and the
+    /// hit rectangle, so it drives the visible-rect diff, the input shape and
+    /// the drag hit test.
     pub hit_size: (f64, f64),
+    /// The pill plate's fill: a dark translucent material that reads over any
+    /// window content (`rgba(24, 26, 30, 0.72)`).
+    pub plate_fill: PresentationColor,
+    /// The plate's hairline light border colour, border included
+    /// (`rgba(255, 255, 255, 0.25)`).
+    pub plate_border: PresentationColor,
+    /// The plate's border width in points.
+    pub plate_border_width: f64,
     /// Static state before the pointer hovers: a faint, inert resident grip.
     pub rest_color: PresentationColor,
     pub rest_alpha: f64,
@@ -34,8 +44,7 @@ pub struct SlotDragHandlePresentationSpec {
     /// feedback, effective the frame the click lands.
     pub pressed_color: PresentationColor,
     pub pressed_alpha: f64,
-    /// The hit rect's corner radius. The rect is never painted; the radius
-    /// rides the grip container layer for symmetry with the hit geometry.
+    /// The pill's corner radius: half the height makes a full capsule.
     pub corner_radius: f64,
 }
 
@@ -43,17 +52,20 @@ impl Default for SlotDragHandlePresentationSpec {
     fn default() -> Self {
         Self {
             dot_count: (3, 2),
-            dot_diameter: 3.0,
-            dot_spacing: 4.0,
+            dot_diameter: 2.0,
+            dot_spacing: 3.0,
             grip_padding: 3.0,
-            hit_size: (36.0, 10.0),
+            hit_size: (48.0, 14.0),
+            plate_fill: PresentationColor::Rgba(24, 26, 30, 184),
+            plate_border: PresentationColor::White.with_alpha(0.25),
+            plate_border_width: 0.5,
             rest_color: PresentationColor::White,
             rest_alpha: 0.55,
             hover_color: PresentationColor::White,
             hover_alpha: 0.90,
             pressed_color: PresentationColor::Accent,
             pressed_alpha: 1.0,
-            corner_radius: 4.0,
+            corner_radius: 7.0,
         }
     }
 }

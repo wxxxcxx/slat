@@ -45,8 +45,10 @@ fn placement_of(window_id: LogicalWindowId, screen_bounds: Rect) -> crate::SlotD
 
 /// The handle hangs above the focused Slot's top edge, horizontally centered
 /// on it, and covers zero pixels of the Slot it names: 450pt wide Slot 1
-/// starting at x = 6 leaves the default 36pt bar at x = 213, and the 12pt
-/// default top gap holds the whole 10pt bar.
+/// starting at x = 6 leaves the default 48pt pill at x = 130. The pill is
+/// 14pt tall (`window-drag-redesign` §2.1) but the 12pt default top gap is
+/// the ADR-0043 ceiling, so the pill is clamped to 12pt there and still ends
+/// exactly on the Slot's top edge.
 #[test]
 fn handle_sits_above_the_slot_top_edge_horizontally_centered() {
     let handle = placement_of(LogicalWindowId(1), bounds());
@@ -57,8 +59,19 @@ fn handle_sits_above_the_slot_top_edge_horizontally_centered() {
     assert_eq!(handle.source_window, LogicalWindowId(1));
     assert_eq!(handle.slot_rect, Rect::new(12.0, 12.0, 284.0, 576.0));
     assert_eq!(
+        (hit_width, hit_height),
+        (48.0, 14.0),
+        "the pill's design size"
+    );
+    assert_eq!(
         handle.handle_rect,
-        Rect::new(136.0, 2.0, hit_width, hit_height)
+        Rect::new(130.0, 0.0, 48.0, 12.0),
+        "the 12pt top gap clamps the 14pt pill without covering a Slot pixel"
+    );
+    assert_eq!(
+        handle.handle_rect.origin.y + handle.handle_rect.size.height,
+        handle.slot_rect.origin.y,
+        "the pill ends exactly on the Slot's top edge"
     );
     assert_eq!(
         handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
@@ -174,20 +187,30 @@ fn rects_overlap(left: Rect, right: Rect) -> bool {
         && right.origin.y < left.origin.y + left.size.height
 }
 
-/// A narrow top gap shrinks the bar to the room that exists instead of letting
-/// it push into Slot content: with only 4pt of room above the Slot's top edge,
-/// the bar becomes 4pt tall and starts at the ceiling. Zero room collapses it
-/// to nothing rather than covering one pixel of the Slot.
+/// A narrow top gap shrinks the pill to the room that exists instead of
+/// letting it push into Slot content: with only 4pt of room above the Slot's
+/// top edge, the pill becomes 4pt tall and starts at the ceiling. Zero room
+/// collapses it to nothing rather than covering one pixel of the Slot.
 #[test]
 fn a_narrow_top_gap_shrinks_the_bar_instead_of_intruding() {
     let narrow = placement_with_top_gap(4.0);
     assert_eq!(narrow.slot_rect.origin.y, 4.0);
-    assert_eq!(narrow.handle_rect, Rect::new(432.0, 0.0, 36.0, 4.0));
+    assert_eq!(narrow.handle_rect, Rect::new(426.0, 0.0, 48.0, 4.0));
 
-    // Exactly 10pt of room: the bar fills the gap at full height.
-    let exact = placement_with_top_gap(10.0);
-    assert_eq!(exact.slot_rect.origin.y, 10.0);
-    assert_eq!(exact.handle_rect, Rect::new(432.0, 0.0, 36.0, 10.0));
+    // The default 12pt gap is shorter than the 14pt pill: the pill is clamped
+    // to the gap, never allowed to cover Slot content.
+    let default_gap = placement_with_top_gap(12.0);
+    assert_eq!(default_gap.handle_rect, Rect::new(426.0, 0.0, 48.0, 12.0));
+
+    // Exactly 14pt of room: the pill fills the gap at its full design height.
+    let exact = placement_with_top_gap(14.0);
+    assert_eq!(exact.slot_rect.origin.y, 14.0);
+    assert_eq!(exact.handle_rect, Rect::new(426.0, 0.0, 48.0, 14.0));
+
+    // More room than the pill needs: the pill hangs from the Slot's top edge
+    // and leaves the slack at the ceiling.
+    let roomy = placement_with_top_gap(20.0);
+    assert_eq!(roomy.handle_rect, Rect::new(426.0, 6.0, 48.0, 14.0));
 
     // Zero room (the Slot starts at the Space's top edge): the bar collapses
     // to nothing rather than covering one pixel of the Slot.
@@ -204,7 +227,7 @@ fn a_narrow_top_gap_shrinks_the_bar_instead_of_intruding() {
 fn the_shrunk_bar_hangs_from_the_spaces_top_edge() {
     let handle = placement_with_top_gap_at(4.0, 100.0);
     assert_eq!(handle.slot_rect.origin.y, 104.0);
-    assert_eq!(handle.handle_rect, Rect::new(432.0, 100.0, 36.0, 4.0));
+    assert_eq!(handle.handle_rect, Rect::new(426.0, 100.0, 48.0, 4.0));
 }
 
 /// A Slot narrower than the bar clamps the bar to the Slot's width and keeps

@@ -11,6 +11,9 @@ use crate::{
 pub struct SlotDragState {
     space_id: SpaceId,
     source: SlotDragTarget,
+    /// The pointer position the gesture armed at: the lifted cover keeps the
+    /// grab point under the pointer while it follows (spec §2.2).
+    grab_point: Point,
     chain: Vec<LogicalWindowId>,
     profile: SlotProfile,
     targets: Vec<SlotDragTarget>,
@@ -75,6 +78,7 @@ impl SlotDragState {
 
         Some(Self {
             space_id: context.space_id,
+            grab_point: point,
             source: SlotDragTarget {
                 slot: source.source_slot,
                 window_id: source.source_window,
@@ -148,6 +152,16 @@ impl SlotDragState {
 
     pub const fn space_id(&self) -> SpaceId {
         self.space_id
+    }
+
+    /// The pointer position the gesture armed at, in screen coordinates.
+    pub const fn grab_point(&self) -> Point {
+        self.grab_point
+    }
+
+    /// The source Slot's rect, frozen at MouseDown.
+    pub const fn source_slot_rect(&self) -> Rect {
+        self.source.slot_rect
     }
 
     pub fn target_at(&self, point: Point) -> Option<SlotDragTarget> {
