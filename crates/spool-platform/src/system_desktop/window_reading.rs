@@ -7,7 +7,7 @@ use crate::skylight;
 use spool_domain::{
     DisplayAndSpaceReading, DisplayId, FrontmostApplication, LiveWindow, OffSpaceWindowFacts,
     ProcessId, ReadError, Window, WindowFact, WindowFilterOptions, WindowId, WindowLimits,
-    WindowLimitsAvailability, WindowReading,
+    WindowLimitsAvailability, WindowReading, fill_missing_sizes,
 };
 
 impl WindowReading for SystemDesktop {
@@ -304,7 +304,16 @@ impl WindowReading for SystemDesktop {
         pid: ProcessId,
         window_id: WindowId,
     ) -> Result<Option<OffSpaceWindowFacts>, ReadError> {
-        accessibility::read_off_space_window_facts(pid, window_id)
+        let mut facts = match accessibility::read_off_space_window_facts(pid, window_id)? {
+            Some(facts) => facts,
+            None => return Ok(None),
+        };
+        if (facts.min_size.is_none() || facts.max_size.is_none())
+            && let Ok(limits) = skylight::constraints(window_id)
+        {
+            fill_missing_sizes(&mut facts.min_size, &mut facts.max_size, limits);
+        }
+        Ok(Some(facts))
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {

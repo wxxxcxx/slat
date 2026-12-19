@@ -328,9 +328,9 @@ impl<R: WindowReading> WindowReading for BackgroundReader<R> {
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
-        let logical = LogicalWindowId(u64::from(window_id.0));
-        if let Some(facts) = self.facts.get(&logical) {
-            return Ok(WindowLimits::from_sizes(facts.min_size, facts.max_size));
+        if let Some(facts) = self.facts.get(&LogicalWindowId(u64::from(window_id.0))) {
+            let fallback = self.inner.size_limits(window_id);
+            return Ok(WindowLimits::from_off_space_facts(facts, fallback));
         }
         self.inner.size_limits(window_id)
     }

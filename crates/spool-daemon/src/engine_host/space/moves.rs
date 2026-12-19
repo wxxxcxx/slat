@@ -1,5 +1,7 @@
 use super::*;
-use spool_domain::{OffSpaceWindowFacts, PassOrigin, StandInContent, WindowLimits};
+use spool_domain::{
+    OffSpaceWindowFacts, PassOrigin, StandInContent, WindowLimits, fill_missing_sizes,
+};
 
 /// Result of dispatching a Space move and waiting for live membership.
 ///
@@ -147,7 +149,21 @@ where
                 .desktop
                 .off_space_window_facts(live.window.pid, surface)
             {
-                Ok(Some(facts)) => return Some(facts),
+                Ok(Some(mut facts)) => {
+                    if facts.min_size.is_none() || facts.max_size.is_none() {
+                        match self.desktop.size_limits(surface) {
+                            Ok(limits) => {
+                                fill_missing_sizes(&mut facts.min_size, &mut facts.max_size, limits)
+                            }
+                            Err(error) => self.report_window_error(
+                                "moved window size limits unreadable for background pre-layout",
+                                surface,
+                                error.to_string(),
+                            ),
+                        }
+                    }
+                    return Some(facts);
+                }
                 Ok(None) => {}
                 Err(error) => {
                     self.report_window_error(

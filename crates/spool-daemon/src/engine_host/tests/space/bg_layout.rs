@@ -631,3 +631,79 @@ fn background_membership_removal_marks_dirty_and_relayouts_instantly() {
             )
     }));
 }
+
+#[test]
+fn background_narrow_slot_uses_desktop_limits_when_ax_min_is_missing() {
+    let standins = RecordingEngineStandIns::default();
+    *standins.present_on_space_succeeds.borrow_mut() = true;
+    let mut facts = standard_facts(None);
+    facts.frame = Some(Rect::new(0.0, 0.0, 1055.0, 1025.0));
+    let (mut host, world, _diagnostics) = background_host(
+        &[background_window(3)],
+        vec![(WindowId(3), facts)],
+        standins.clone(),
+    );
+    {
+        let mut state = world.borrow_mut();
+        let mut display = single_display_with_spaces(7, 8);
+        display.visible_frame = Rect::new(0.0, 25.0, 921.9, 457.6);
+        state.displays = vec![display];
+        state.limits.insert(
+            WindowId(3),
+            WindowLimits::from_sizes(Some(spool_domain::Size::new(626.0, 469.0)), None),
+        );
+    }
+    host.start();
+    host.on_tick();
+
+    assert_eq!(standins.present_on_space_calls.borrow().len(), 1);
+    let events = world.borrow().events.borrow().clone();
+    assert!(
+        events.iter().any(|event| event == "park:3"),
+        "the real window is parked behind the proxy: {events:?}"
+    );
+    let state = world.borrow();
+    assert!(
+        state.write_intents.iter().all(|(id, intent)| {
+            *id != WindowId(3) || !matches!(intent.kind, WriteKind::Place { .. })
+        }),
+        "the real window is not placed into the narrow slot: {:?}",
+        state.events.borrow()
+    );
+}
+
+#[test]
+fn background_unknown_limits_keep_min_unknown_and_project_the_live_frame() {
+    let standins = RecordingEngineStandIns::default();
+    *standins.present_on_space_succeeds.borrow_mut() = true;
+    let mut facts = standard_facts(None);
+    facts.frame = Some(Rect::new(0.0, 0.0, 500.0, 400.0));
+    let (mut host, world, _diagnostics) = background_host(
+        &[background_window(3)],
+        vec![(WindowId(3), facts)],
+        standins.clone(),
+    );
+    {
+        let mut state = world.borrow_mut();
+        let mut display = single_display_with_spaces(7, 8);
+        display.visible_frame = Rect::new(0.0, 25.0, 450.0, 350.0);
+        state.displays = vec![display];
+        state.limits.insert(WindowId(3), WindowLimits::unknown());
+        state
+            .frames
+            .insert(WindowId(3), Rect::new(0.0, 0.0, 500.0, 400.0));
+    }
+    host.start();
+    host.on_tick();
+
+    assert_eq!(
+        standins.present_on_space_calls.borrow().len(),
+        1,
+        "unknown limits stay unknown instead of becoming a known zero minimum"
+    );
+    let events = world.borrow().events.borrow().clone();
+    assert!(
+        events.iter().any(|event| event == "park:3"),
+        "the projected live frame exceeds the slot and parks the real window: {events:?}"
+    );
+}

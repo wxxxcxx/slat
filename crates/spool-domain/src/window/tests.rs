@@ -197,6 +197,22 @@ fn limits_clamp_each_axis_independently() {
 }
 
 #[test]
+fn limits_from_sizes_with_no_facts_stay_unknown() {
+    let limits = WindowLimits::from_sizes(None, None);
+    assert!(!limits.min_width_known);
+    assert!(!limits.min_height_known);
+    assert!(!limits.max_width_known);
+    assert!(!limits.max_height_known);
+    assert_eq!(limits, WindowLimits::unknown());
+
+    let fallback = WindowLimits::from_sizes(Some(Size::new(626.0, 469.0)), None);
+    let merged = limits.merge_fallback(fallback);
+    assert_eq!(merged.min_size(), Some(Size::new(626.0, 469.0)));
+    assert!(!merged.max_width_known);
+    assert!(!merged.max_height_known);
+}
+
+#[test]
 fn live_window_exposes_facts_without_system_handles() {
     let live = LiveWindow {
         window: window(

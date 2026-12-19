@@ -71,6 +71,8 @@ impl WindowLimits {
         }
     }
 
+    /// Build limits from optional snapshots. A missing snapshot stays unknown
+    /// so containment projects the live frame instead of treating it as zero.
     pub const fn from_sizes(min: Option<Size>, max: Option<Size>) -> Self {
         Self {
             min_width: match min {
@@ -89,10 +91,53 @@ impl WindowLimits {
                 Some(size) => Some(size.height),
                 None => None,
             },
-            min_width_known: true,
-            min_height_known: true,
-            max_width_known: true,
-            max_height_known: true,
+            min_width_known: min.is_some(),
+            min_height_known: min.is_some(),
+            max_width_known: max.is_some(),
+            max_height_known: max.is_some(),
+        }
+    }
+
+    /// Build limits from off-Space facts, falling back to the ordinary reader
+    /// only for dimensions those facts do not know.
+    pub fn from_off_space_facts(
+        facts: &crate::OffSpaceWindowFacts,
+        fallback: Result<Self, crate::ReadError>,
+    ) -> Self {
+        let base = Self::from_sizes(facts.min_size, facts.max_size);
+        match fallback {
+            Ok(limits) => base.merge_fallback(limits),
+            Err(_) => base,
+        }
+    }
+
+    /// Fill every unknown dimension from `fallback`, keeping known facts.
+    pub fn merge_fallback(self, fallback: Self) -> Self {
+        Self {
+            min_width: if self.min_width_known {
+                self.min_width
+            } else {
+                fallback.min_width
+            },
+            min_height: if self.min_height_known {
+                self.min_height
+            } else {
+                fallback.min_height
+            },
+            max_width: if self.max_width_known {
+                self.max_width
+            } else {
+                fallback.max_width
+            },
+            max_height: if self.max_height_known {
+                self.max_height
+            } else {
+                fallback.max_height
+            },
+            min_width_known: self.min_width_known || fallback.min_width_known,
+            min_height_known: self.min_height_known || fallback.min_height_known,
+            max_width_known: self.max_width_known || fallback.max_width_known,
+            max_height_known: self.max_height_known || fallback.max_height_known,
         }
     }
 
@@ -171,6 +216,20 @@ impl WindowLimits {
             max_width_known,
             max_height_known,
         }
+    }
+}
+
+/// Fill missing `min_size` / `max_size` fields from a WindowServer limits read.
+pub fn fill_missing_sizes(
+    min_size: &mut Option<Size>,
+    max_size: &mut Option<Size>,
+    limits: WindowLimits,
+) {
+    if min_size.is_none() {
+        *min_size = limits.min_size();
+    }
+    if max_size.is_none() {
+        *max_size = limits.max_size();
     }
 }
 

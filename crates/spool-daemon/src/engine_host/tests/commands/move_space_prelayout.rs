@@ -257,3 +257,52 @@ fn background_move_seeds_pre_captured_facts_when_live_read_is_invalidated() {
         diagnostics.0.borrow()
     );
 }
+
+#[test]
+fn moved_window_without_ax_min_seeds_desktop_size_limits() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, _diagnostics) = animated_command_host(standins);
+    {
+        let mut state = world.borrow_mut();
+        state.displays = vec![single_display_with_spaces(7, 8)];
+        state.limits.insert(
+            WindowId(1),
+            WindowLimits::from_sizes(Some(spool_domain::Size::new(626.0, 469.0)), None),
+        );
+        state.off_space_facts.insert(
+            (ProcessId(9), WindowId(1)),
+            spool_domain::OffSpaceWindowFacts {
+                role: Some("AXWindow".into()),
+                subrole: Some("AXStandardWindow".into()),
+                min_size: None,
+                max_size: None,
+                title: Some("Synthetic".into()),
+                frame: Some(Rect::new(0.0, 0.0, 1055.0, 1025.0)),
+                has_titlebar: true,
+                is_resizable: true,
+                is_minimized: false,
+                is_full_screen: false,
+            },
+        );
+    }
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    let _ = host.scheduler.take_for_tick();
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    let seeded = host
+        .background_space_discovery
+        .hydrated_facts
+        .get(&(SpaceId(8), WindowId(1)))
+        .expect("moved window facts are seeded into the target Space");
+    assert_eq!(
+        seeded.min_size,
+        Some(spool_domain::Size::new(626.0, 469.0)),
+        "missing AX min is filled from desktop SkyLight limits"
+    );
+}
