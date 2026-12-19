@@ -886,6 +886,31 @@ CASES: Tuple[RegressionCase, ...] = (
         areas=("space", "capture", "presentation"),
     ),
     RegressionCase(
+        "RM-STANDIN-CLAMP-RETAIN-001",
+        "Resident stand-in retained when real window placement is application-clamped",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "accessibility", "visual-observation"),
+        "Verify on a real desktop that a resident SnapshotProxy stand-in is not withdrawn when the application clamps the real window away from its target slot, so returning to the Space shows the stand-in already in place instead of an empty slot followed by a late pop-in.",
+        (
+            "Run prepare and let the Agent start a temporary daemon on Space 1 with a window whose minimum size causes an application-side clamp at the target slot, parked behind a resident stand-in.",
+            "A human observes the slot while spool attempts the real-window placement and confirms the resident stand-in never disappears into an empty slot during the repeated clamp retries.",
+            "A human switches to another Space and back to Space 1, confirms the resident stand-in is already visible in its slot without a delayed pop-in, saves screenshots or a short recording, and runs verify.",
+        ),
+        (
+            "A clamped PlaceRealWindow write keeps the resident stand-in presented and Layout Memory on SnapshotProxy until a readback confirms the real window landed.",
+            "The bounded clamp episode emits a Notice retaining the stand-in rather than silently withdrawing it.",
+            "Returning to Space 1 shows the stand-in already present, with no empty-slot gap and no rebuild pop-in; a normally landed window still fades its stand-in out.",
+            "Missing accessibility or visual-observation records BLOCKED rather than PASS; the item remains pending human acceptance and is not checked off.",
+        ),
+        (
+            "Quit the temporary daemon through Local IPC, restore any moved windows and Spaces, and run cleanup check.",
+        ),
+        300,
+        areas=("presentation", "capture"),
+    ),
+    RegressionCase(
         "RM-WINDOW-MAXIMIZE-001",
         "Per-window maximize Underlay border and lifecycle",
         "human",

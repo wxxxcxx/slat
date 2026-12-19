@@ -1,5 +1,6 @@
 use super::super::effect::{LayoutEffect, finish_effect};
 use super::super::reconcile::{LayoutMemory, emit_window_error};
+use super::resident::report_retained_standin;
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, StandInPresenter,
     WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
@@ -32,8 +33,24 @@ pub fn land_transition_window(
         WriteIntent::unpark(target),
     ) {
         Ok(()) => {
-            finish_effect(window_id, effect, standins, fade_out_ms);
-            memory.record_applied(window_id, effect);
+            if matches!(effect, LayoutEffect::PlaceRealWindow(_))
+                && memory.has_standin_proxy(window_id)
+            {
+                // A resident proxy's real placement is not proven by AX
+                // acceptance alone: keep the proxy and its stand-in until a
+                // settle pass reads the frame back, so an application-clamped
+                // landing never exposes an empty container.
+                if memory.record_landing_attempt(window_id, effect) {
+                    report_retained_standin(
+                        diagnostics,
+                        window_id,
+                        "stand-in retained; real window landing awaits confirmation",
+                    );
+                }
+            } else {
+                finish_effect(window_id, effect, standins, fade_out_ms);
+                memory.record_applied(window_id, effect);
+            }
             true
         }
         Err(error) => {

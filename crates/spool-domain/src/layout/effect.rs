@@ -297,6 +297,20 @@ fn write_effect_with(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_and_write_effect(
+    window_id: LogicalWindowId,
+    intent: WriteNote<'_>,
+    effect: LayoutEffect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    report: &mut LayoutPassReport,
+) -> Result<(), WindowWriteError> {
+    prepare_effect(window_id, effect, standins);
+    write_effect(window_id, effect, intent, writer, diagnostics, report)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_effect(
     window_id: LogicalWindowId,
     intent: WriteNote<'_>,
@@ -307,8 +321,15 @@ pub(super) fn apply_effect(
     report: &mut LayoutPassReport,
     fade_out_ms: u32,
 ) -> Result<(), WindowWriteError> {
-    prepare_effect(window_id, effect, standins);
-    let result = write_effect(window_id, effect, intent, writer, diagnostics, report);
+    let result = prepare_and_write_effect(
+        window_id,
+        intent,
+        effect,
+        writer,
+        diagnostics,
+        standins,
+        report,
+    );
     if result.is_ok() {
         finish_effect(window_id, effect, standins, fade_out_ms);
     }
@@ -368,7 +389,32 @@ pub(super) fn write_effect_from_park(
         })
 }
 
+/// [`prepare_and_write_effect`] with the unpark arm in front of the placement.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_and_write_effect_from_park(
+    window_id: LogicalWindowId,
+    intent: WriteNote<'_>,
+    effect: LayoutEffect,
+    park_at: Rect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    report: &mut LayoutPassReport,
+) -> Result<(), WindowWriteError> {
+    prepare_effect(window_id, effect, standins);
+    write_effect_from_park(
+        window_id,
+        intent,
+        effect,
+        park_at,
+        writer,
+        diagnostics,
+        report,
+    )
+}
+
 /// [`apply_effect`] with the unpark arm in front of the placement.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_effect_from_park(
     window_id: LogicalWindowId,
     intent: WriteNote<'_>,
@@ -380,14 +426,14 @@ pub(super) fn apply_effect_from_park(
     report: &mut LayoutPassReport,
     fade_out_ms: u32,
 ) -> Result<(), WindowWriteError> {
-    prepare_effect(window_id, effect, standins);
-    let result = write_effect_from_park(
+    let result = prepare_and_write_effect_from_park(
         window_id,
         intent,
         effect,
         park_at,
         writer,
         diagnostics,
+        standins,
         report,
     );
     if result.is_ok() {

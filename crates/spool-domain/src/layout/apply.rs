@@ -13,10 +13,13 @@ use super::effect::{
 };
 use super::reconcile::{LayoutMemory, report_clamped, report_error, report_frame_mismatch};
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
-use super::transitions::{FrameTransition, cover_and_park};
+use super::transitions::{
+    FrameTransition, apply_proxy_placement, cover_and_park, report_retained_standin,
+};
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, NodeId, PassFacts,
-    PresentationBegin, Rect, StandInPresenter, WindowLimits, WindowWriting, WriteAxes,
+    PresentationBegin, Rect, StandInPresenter, WindowLimits, WindowReading, WindowWriting,
+    WriteAxes,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -154,6 +157,7 @@ pub(in crate::layout) fn land(
     memory: &mut LayoutMemory,
     facts: PassFacts,
     policy: CommitPolicy,
+    reader: Option<&dyn WindowReading>,
 ) -> (LayoutPassReport, Vec<PresentationBegin>) {
     let mut report = LayoutPassReport {
         layouts,
@@ -292,28 +296,51 @@ pub(in crate::layout) fn land(
                         )
                     })
                     .flatten();
-                let result = match unpark {
-                    Some(park_at) => apply_effect_from_park(
+                // A real placement after a resident proxy withdraws its
+                // stand-in only on a confirmed readback (AX Ok is not proof).
+                let from_proxy = matches!(effect, LayoutEffect::PlaceRealWindow(_))
+                    && memory.has_standin_proxy(window_id);
+                let mut retained_standin = false;
+                let result = if from_proxy {
+                    let (result, retained) = apply_proxy_placement(
                         window_id,
                         note,
                         effect,
-                        park_at,
+                        unpark,
                         writer,
                         diagnostics,
                         standins,
                         &mut report,
+                        memory,
+                        reader,
                         facts.standin_fade_out_duration_ms,
-                    ),
-                    None => apply_effect(
-                        window_id,
-                        note,
-                        effect,
-                        writer,
-                        diagnostics,
-                        standins,
-                        &mut report,
-                        facts.standin_fade_out_duration_ms,
-                    ),
+                    );
+                    retained_standin = retained;
+                    result
+                } else {
+                    match unpark {
+                        Some(park_at) => apply_effect_from_park(
+                            window_id,
+                            note,
+                            effect,
+                            park_at,
+                            writer,
+                            diagnostics,
+                            standins,
+                            &mut report,
+                            facts.standin_fade_out_duration_ms,
+                        ),
+                        None => apply_effect(
+                            window_id,
+                            note,
+                            effect,
+                            writer,
+                            diagnostics,
+                            standins,
+                            &mut report,
+                            facts.standin_fade_out_duration_ms,
+                        ),
+                    }
                 };
                 let accepted = result.is_ok();
                 let status = match result {
@@ -337,7 +364,9 @@ pub(in crate::layout) fn land(
                 // proxy leaves the parked record standing, so the proxy
                 // survives into the next pass.
                 let would_unpark_proxy = unpark.is_some();
-                if accepted || (policy.record_on_refuse && !would_unpark_proxy) {
+                if !retained_standin
+                    && (accepted || (policy.record_on_refuse && !would_unpark_proxy))
+                {
                     memory.record_applied(window_id, effect);
                 }
                 if accepted && policy.record_live_frame {
@@ -400,6 +429,13 @@ pub(in crate::layout) fn land(
                                 retry.streak,
                                 &mut report,
                             );
+                            if memory.has_standin_proxy(window_id) {
+                                report_retained_standin(
+                                    diagnostics,
+                                    window_id,
+                                    "stand-in retained while real window is application-clamped",
+                                );
+                            }
                         }
                         (LayoutWindowReason::ApplicationClamped, false, true)
                     }

@@ -144,6 +144,7 @@ pub fn preview_settled_layout(
             continue;
         };
         let previous = memory.last_applied.get(&window_id).copied();
+        let pending_landing = memory.pending_landing(window_id);
 
         let live = match desktop.live_window(legacy_logical_to_surface(window_id)) {
             Ok(Some(live)) => live,
@@ -273,6 +274,7 @@ pub fn preview_settled_layout(
 
         if in_place_now {
             memory.clear_mismatch(window_id);
+            memory.clear_landing_attempt(window_id);
             memory.reaffirm_applied(window_id, effect);
             if compositor_frame.is_some() {
                 memory.confirm_compositor(window_id, effect);
@@ -290,7 +292,15 @@ pub fn preview_settled_layout(
             continue;
         }
 
-        let (reason, mismatch_retry) = if already_applied {
+        // A resident proxy's unconfirmed placement is judged exactly like a
+        // write this engine already issued: the next readback either proves
+        // the real window landed (the in-place branch above) or enters the
+        // bounded mismatch retry. `last_applied` stays the proxy until then,
+        // so the resident stand-in is never withdrawn for a clamped placement.
+        let awaiting_proxy_landing = matches!(previous, Some(LayoutEffect::SnapshotProxy { .. }))
+            && pending_landing == Some(effect)
+            && matches!(effect, LayoutEffect::PlaceRealWindow(_));
+        let (reason, mismatch_retry) = if already_applied || awaiting_proxy_landing {
             match memory.record_mismatch(window_id, effect, readback) {
                 MismatchProgress::Retry { streak } => (
                     LayoutWindowReason::GeometryMismatch,

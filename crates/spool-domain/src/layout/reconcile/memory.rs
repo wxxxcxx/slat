@@ -80,6 +80,11 @@ pub struct LayoutMemory {
     /// read as a mismatch. The daemon clears the entry when the timeline
     /// ends; the deadline is the backstop for a timeline that was orphaned.
     animation_guards: BTreeMap<LogicalWindowId, Instant>,
+    /// A real-window placement that followed a resident Snapshot Proxy and is
+    /// waiting for a readback to confirm the application let it land. The
+    /// remembered `last_applied` stays the proxy until then, so the stand-in
+    /// is never withdrawn before the real window actually occupies the slot.
+    pending_landings: HashMap<LogicalWindowId, LayoutEffect>,
 }
 
 impl LayoutMemory {
@@ -89,6 +94,7 @@ impl LayoutMemory {
         self.mismatches.clear();
         self.compositor_confirmed.clear();
         self.animation_guards.clear();
+        self.pending_landings.clear();
     }
 
     pub fn forget(&mut self, window_id: LogicalWindowId) {
@@ -97,6 +103,7 @@ impl LayoutMemory {
         self.mismatches.remove(&window_id);
         self.compositor_confirmed.remove(&window_id);
         self.animation_guards.remove(&window_id);
+        self.pending_landings.remove(&window_id);
     }
 
     /// Windows whose last applied effect parked the real window offscreen.
@@ -298,6 +305,30 @@ impl LayoutMemory {
         effect: LayoutEffect,
     ) {
         self.last_applied.insert(window_id, effect);
+        self.pending_landings.remove(&window_id);
+    }
+
+    /// Remember a real-window placement that followed a resident Snapshot
+    /// Proxy while its readback confirmation is still missing. The remembered
+    /// `last_applied` deliberately stays the proxy until the frame matches.
+    /// Returns whether this is a new pending target (for bounded diagnostics).
+    pub(in crate::layout) fn record_landing_attempt(
+        &mut self,
+        window_id: LogicalWindowId,
+        effect: LayoutEffect,
+    ) -> bool {
+        self.pending_landings.insert(window_id, effect) != Some(effect)
+    }
+
+    pub(in crate::layout) fn pending_landing(
+        &self,
+        window_id: LogicalWindowId,
+    ) -> Option<LayoutEffect> {
+        self.pending_landings.get(&window_id).copied()
+    }
+
+    pub(in crate::layout) fn clear_landing_attempt(&mut self, window_id: LogicalWindowId) {
+        self.pending_landings.remove(&window_id);
     }
 
     /// Record that a gesture-owned settlement left `window_id` as a resident
@@ -336,6 +367,7 @@ impl LayoutMemory {
         // intent write after the pass; an instant write leaves none.
         self.compositor_confirmed.remove(&window_id);
         self.animation_guards.remove(&window_id);
+        self.pending_landings.remove(&window_id);
     }
 
     pub(in crate::layout) fn record_window_facts(

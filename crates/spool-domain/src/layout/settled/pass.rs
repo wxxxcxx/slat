@@ -1,4 +1,4 @@
-use super::apply::apply_settled_preview_with_transitions;
+use super::apply::apply_settled_preview_confirming;
 use super::preview::preview_settled_layout;
 use crate::{
     ContainerTree, DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin,
@@ -29,7 +29,7 @@ pub fn apply_settled_layout_with_transitions(
 ) -> (LayoutPassReport, Vec<PresentationBegin>) {
     let preview =
         preview_settled_layout(tree, facts.screen_bounds, desktop, diagnostics, memory, now);
-    apply_settled_preview_with_transitions(
+    apply_settled_preview_confirming(
         preview,
         writer,
         diagnostics,
@@ -37,5 +37,6 @@ pub fn apply_settled_layout_with_transitions(
         memory,
         presentation,
         facts,
+        Some(desktop),
     )
 }

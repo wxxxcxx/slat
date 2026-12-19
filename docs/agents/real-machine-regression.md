@@ -753,6 +753,19 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：`landing: None` 中断保留替身并贴齐目标 rect、`reconcile_standin_spaces` 对可见 Space 缺失代理的补呈现、非可见 Space 不跨 Space 呈现、`capture_failed` 状态一致与 dump 的 `onscreen` 由确定性测试覆盖；真实 macOS 系统快捷键切 Space 时 AppKit 动画中断与单 Space 原生隐藏/显现只能由真机确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
 
+### RM-STANDIN-CLAMP-RETAIN-001 — Resident stand-in retained when real window placement is application-clamped
+
+- Class：human-required
+- Profile：macos-27、accessibility、visual-observation
+- Capability：Resident stand-in retained when real window placement is application-clamped
+- Spec basis：`.scratch/clamped-standin-retention/spec.md` §1–§3。
+- Status：待人工验收（未勾选，未运行）。
+
+- Method：Agent `prepare` 一个临时 daemon，在 Space 1 准备一个因最小尺寸被应用 clamp、无法落到目标槽位的窗口并使其停在常驻替身（`SnapshotProxy`）后；人类观察 spool 重复尝试写入真实窗口期间槽位上的常驻替身始终可见，不应出现空槽；随后切到另一个 Space 再切回 Space 1，确认常驻替身已在槽位中原生显示、没有延迟重建的弹出，保存截图或短录像后由 Agent `verify`。
+- Pass：被 clamp 的 `PlaceRealWindow` 写入不会撤掉常驻替身，`LayoutMemory` 保持 `SnapshotProxy` 直到读回确认真实窗口真正落位；有界 clamp episode 输出保留替身的 `Notice` 诊断；切回 Space 1 时替身已经就位、无空槽与重建弹出，正常落位的窗口仍照常淡出替身；缺少 `accessibility` 或 `visual-observation` 时记录 `BLOCKED` 而不是 `PASS`；该项登记为 `待人工验收` 且保持未勾选。
+- Evidence boundary：clamped 保留替身、正常落位淡出替身、`Notice` 诊断与有界重试由确定性测试覆盖；真实应用 clamp 行为与切 Space 时 AppKit 原生隐藏/显现只能由真机确认。
+- Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
+
 ### RM-WINDOW-MAXIMIZE-001 — Per-window maximize Underlay border and lifecycle
 
 - Class：human-required

@@ -56,6 +56,7 @@ pub fn apply_interactive_preview_with_transitions(
         memory,
         facts,
         CommitPolicy::interactive(),
+        None,
     )
 }
 

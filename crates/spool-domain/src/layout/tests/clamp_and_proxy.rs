@@ -273,3 +273,100 @@ fn proxy_offscreen_anchor_obeys_each_configured_corner() {
         Rect::new(-389.0, 270.0, 400.0, 300.0)
     );
 }
+
+#[test]
+fn a_clamped_proxy_restore_retains_the_resident_standin() {
+    let id = LogicalWindowId(5_300_201);
+    let mut fixture = fixture(
+        id,
+        WindowLimits {
+            min_width: Some(1500.0),
+            min_height: Some(1200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    let mut memory = LayoutMemory::default();
+    run(&mut fixture, &mut memory);
+    assert!(
+        memory.has_standin_proxy(id),
+        "the oversized window rests behind a resident stand-in"
+    );
+    let presentations = fixture.standins.presentations.borrow().len();
+    fixture
+        .state
+        .borrow_mut()
+        .limits
+        .insert(id, WindowLimits::unconstrained());
+    fixture.state.borrow_mut().clamped_width = Some(930.0);
+
+    let first = run(&mut fixture, &mut memory);
+    assert_eq!(first.writes, 1);
+    assert!(
+        fixture.standins.faded.borrow().is_empty(),
+        "an unconfirmed/clamped placement must not fade the stand-in"
+    );
+    assert!(fixture.standins.dismissals.borrow().is_empty());
+    assert!(memory.has_standin_proxy(id));
+    assert_eq!(fixture.standins.presentations.borrow().len(), presentations);
+    assert!(
+        fixture.diagnostics.events.borrow().iter().any(|event| {
+            event.level == crate::DiagnosticLevel::Notice
+                && event.message.contains("stand-in retained")
+        }),
+        "the retained stand-in transition is diagnosed"
+    );
+
+    let mut clamped = false;
+    for _ in 0..crate::layout::CLAMPED_RETRY_LIMIT {
+        let report = run(&mut fixture, &mut memory);
+        if report.clamped_windows.contains(&id) {
+            clamped = true;
+            break;
+        }
+    }
+    assert!(clamped, "the repeated clamp reaches the bounded stop");
+    assert!(
+        fixture.standins.faded.borrow().is_empty()
+            && fixture.standins.dismissals.borrow().is_empty(),
+        "the resident stand-in stays presented through the clamp episode"
+    );
+    assert!(memory.has_standin_proxy(id));
+    assert!(
+        fixture.diagnostics.events.borrow().iter().any(|event| {
+            event.level == crate::DiagnosticLevel::Notice
+                && event.message.contains("application-clamped")
+        }),
+        "the clamp episode carries a bounded retention notice"
+    );
+}
+
+#[test]
+fn a_landed_proxy_restore_still_fades_the_resident_standin() {
+    let id = LogicalWindowId(5_300_202);
+    let mut fixture = fixture(
+        id,
+        WindowLimits {
+            min_width: Some(1500.0),
+            min_height: Some(1200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    let mut memory = LayoutMemory::default();
+    run(&mut fixture, &mut memory);
+    assert!(memory.has_standin_proxy(id));
+
+    fixture
+        .state
+        .borrow_mut()
+        .limits
+        .insert(id, WindowLimits::unconstrained());
+    let report = run(&mut fixture, &mut memory);
+
+    assert_eq!(report.writes, 1);
+    assert_eq!(fixture.standins.faded.borrow().as_slice(), &[(id, 500)]);
+    assert!(fixture.standins.dismissals.borrow().contains(&id));
+    assert!(matches!(
+        memory.last_applied.get(&id),
+        Some(crate::layout::LayoutEffect::PlaceRealWindow(_))
+    ));
+}

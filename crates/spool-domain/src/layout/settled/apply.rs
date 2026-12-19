@@ -31,6 +31,32 @@ pub fn apply_settled_preview_with_transitions(
     presentation: &mut dyn LayoutPresentation,
     facts: PassFacts,
 ) -> (LayoutPassReport, Vec<PresentationBegin>) {
+    apply_settled_preview_confirming(
+        preview,
+        writer,
+        diagnostics,
+        standins,
+        memory,
+        presentation,
+        facts,
+        None,
+    )
+}
+
+/// [`apply_settled_preview_with_transitions`] with a reader to confirm that a
+/// real placement after a resident proxy actually landed before withdrawing
+/// its stand-in.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_settled_preview_confirming(
+    preview: SettledPreview,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    presentation: &mut dyn LayoutPresentation,
+    facts: PassFacts,
+    reader: Option<&dyn crate::WindowReading>,
+) -> (LayoutPassReport, Vec<PresentationBegin>) {
     let SettledPreview {
         entries: preview_entries,
         layouts,
@@ -50,6 +76,7 @@ pub fn apply_settled_preview_with_transitions(
         memory,
         facts,
         CommitPolicy::settled_reflow(),
+        reader,
     )
 }
 
