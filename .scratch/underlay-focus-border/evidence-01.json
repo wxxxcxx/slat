@@ -1,0 +1,70 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/underlay-focus-border/issues/01-replace-focus-ring-with-underlay-focus-border.md",
+  "outcome": "PASS",
+  "runtime_commit": "2463eebca2d7cd2f92d23c7c57ff209f0fa01748",
+  "note": "Deterministic implementation, built-in dual-axis review fixes and all 7 deterministic gates passed. No real-machine test was run and no daemon was started or restarted; RM-UNDERLAY-FOCUS-001 stays pending manual acceptance and unchecked.",
+  "profiles": {
+    "underlay-focus-border": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "workspace Rust tests passed, 0 failed"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS",
+      "detail": "15 Swift tests in 3 suites passed"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "file policy, fmt, clippy, workspace, ledger, IPC schema, doc contracts and real-machine metadata (51 cases, 27 core, 19 human) passed"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "detail": "deterministic fast suites and pre-commit guards passed"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "detail": "Swift and Rust IPC contract checks passed"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "detail": "Rust-only lifecycle E2E checks passed"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "detail": "staged Swift App and Rust daemon at .build/product"
+    }
+  ],
+  "deterministic_assertions": [
+    "BackdropState::Focused is a resident Underlay band with White@0.65 2.0pt border, White@0.06 tint, no glow, BelowNormal(1) level, overlay_paint None, and a 200ms transition token (crates/spool-domain/src/presentation/tests.rs::the_focused_border_is_a_quiet_resident_underlay_hairline).",
+    "BackdropSurfaceKey::Focused is a Space-level singleton key; BackdropCandidates.focused emits it only below Drag*/Maximized/SplitResize and yields to drag states and maximize (crates/spool-domain/src/backdrop/tests.rs::focused_border_uses_the_singleton_key_and_yields_to_drag_and_maximize).",
+    "present_backdrop passes only a live focus event naming a window in the current Space's window_chain, never view.focus_owner fallback; focus changes and Space landings call present_backdrop (crates/spool-daemon/src/engine_host/standins/floating.rs; crates/spool-daemon/src/engine_host/focus/change.rs).",
+    "A live-focused tiled window paints BackdropSurfaceKey::Focused; unmanaged focus and no focus hide it; focus switches reuse the singleton key with a new container rect (crates/spool-daemon/src/engine_host/tests/focus/focused_border.rs).",
+    "Same-Space Focused layer moves and resizes via a CATransaction with 200ms ease-out and setDisableActions(false), using a union transition panel and old-rect placement so position actually moves; a new Focused layer never animates, and hidden Spaces clear layers so cross-Space return lands directly (crates/spool-platform/src/underlay/panel.rs; crates/spool-platform/src/underlay/lifecycle.rs; structural test focused_layer_animates_only_when_reused_and_moved_within_a_space).",
+    "The flashing focus ring pipeline and focusRing config are removed (presentation/focus_ring.rs, overlay/focus_ring.rs, FocusRingRegistry, play_focus_ring, focusRing parsing/defaults); legacy focusRing keys load with an unknown-key warning and siblings intact (crates/spool-config/src/parse/tests/unknown_keys.rs::a_legacy_focus_ring_key_only_warns_and_keeps_its_siblings; crates/spool-config/src/files/tests.rs).",
+    "RM-UNDERLAY-FOCUS-001 is registered bidirectionally in docs/agents/real-machine-regression.md and scripts/real-machine-regression as human-required, marked 待人工验收 and unchecked; ADR-0029, ADR-0038 and GLOSSARY are updated."
+  ],
+  "review_reports": {
+    "normative": "/tmp/w-code-review-208-norm.md",
+    "specification": "/tmp/w-code-review-208-spec.md"
+  },
+  "review_mode": "Both axes ran in parallel reviewer subagents with separate contexts against fixed point 1b77482b and commit 2463eeb; the implementing agent applied the fixes.",
+  "review_fixes": [
+    "Normative: synchronized GLOSSARY Backdrop/Backdrop State/Backdrop Surface with Focused; updated focus guard contract comment; fixed 121-char line and stale presenter doc comment; restored exact Toggle backdrop assertion with fixture-rect provenance comment; removed dead statement/empty test module and renamed focus/ring.rs to focus/change.rs; extracted panel place_rect to remove duplicate placement; simplified Focused priority checks; updated stale overlay test comments and exhaustive state match; renamed focused-border test helper; fixed divider comment and ledger trailing blank lines.",
+    "Spec P1: implemented true same-Space move plus resize by enlarging the panel to the old/new union during the transition, placing the reused Focused layer at its old screen rect, then tweening to the new rect; the next apply shrinks the panel without a visual jump.",
+    "Spec P2: hidden Space panels clear their layers so returning to a previously shown Space creates a new Focused layer and lands directly without tweening.",
+    "Spec P1: wrote .scratch/underlay-focus-border/evidence-01.json."
+  ],
+  "deviations": [
+    "No real-machine test was run and no daemon was started or restarted; RM-UNDERLAY-FOCUS-001 stays 待人工验收 and unchecked."
+  ]
+}
