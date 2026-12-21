@@ -10,8 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum BackdropSurfaceKey {
     Window(LogicalWindowId),
     SplitResize,
-    /// Space-level singleton for the resident focused-tiling border: one
-    /// layer per Space so focus changes reuse the same layer and tween.
+    /// Space-level singleton for the resident focus frame — shared by both
+    /// `BackdropState::Focused` and `BackdropState::Maximized` so focus moves
+    /// and maximize enter/exit reuse the same layer and animate smoothly.
     Focused,
 }
 
@@ -75,7 +76,7 @@ pub fn backdrop_surfaces(
     // other window is parked, so a band elsewhere describes geometry the
     // screen no longer shows. The resize gesture outranks the mode; it cannot
     // co-occur in practice because entering Maximize cancels pointer gestures.
-    if let Some(window) = candidates.maximized {
+    if candidates.maximized.is_some() {
         if let Some(rect) = split_rect {
             return vec![BackdropSurface {
                 key: BackdropSurfaceKey::SplitResize,
@@ -88,7 +89,7 @@ pub fn backdrop_surfaces(
             return Vec::new();
         }
         return vec![BackdropSurface {
-            key: BackdropSurfaceKey::Window(window),
+            key: BackdropSurfaceKey::Focused,
             state: BackdropState::Maximized,
             rect: maximized_border_rect,
             corner_radius: tree.config.window_corner_radius,

@@ -84,10 +84,15 @@ pub(crate) fn panel_frame(plan: &UnderlayPlan) -> Option<Rect> {
 /// The panel must include the glow halo around a band, not only the layer
 /// rect, or the panel window clips the shadow before it can render.
 fn layer_panel_rect(layer: &UnderlayLayer) -> Rect {
-    let Some((glow_radius, _)) = layer.style.glow() else {
-        return layer.surface.rect;
+    padded_panel_rect(layer.surface.rect, layer.style)
+}
+
+/// Expand `rect` by the style's soft-glow radius when present so the panel
+/// backing store never clips the shadow halo.
+pub(super) fn padded_panel_rect(rect: Rect, style: BackdropStyle) -> Rect {
+    let Some((glow_radius, _)) = style.glow() else {
+        return rect;
     };
-    let rect = layer.surface.rect;
     Rect::new(
         rect.origin.x - glow_radius,
         rect.origin.y - glow_radius,
@@ -121,5 +126,17 @@ pub(crate) fn panel_layer_rect(rect: Rect, panel: Rect) -> Rect {
         panel.size.height - local_top - rect.size.height,
         rect.size.width,
         rect.size.height,
+    )
+}
+
+/// Exact inverse of [`panel_layer_rect`]: map a layer frame in `panel`'s
+/// bottom-left coordinate space back to global top-left engine coordinates.
+pub(super) fn layer_rect_to_engine(layer_rect: Rect, panel: Rect) -> Rect {
+    let local_top = panel.size.height - layer_rect.origin.y - layer_rect.size.height;
+    Rect::new(
+        panel.origin.x + layer_rect.origin.x,
+        panel.origin.y + local_top,
+        layer_rect.size.width,
+        layer_rect.size.height,
     )
 }

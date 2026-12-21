@@ -207,10 +207,7 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
         .iter()
         .find(|surface| surface.state == BackdropState::Maximized)
         .expect("maximize presents its state surface");
-    assert_eq!(
-        maximized_surface.key,
-        BackdropSurfaceKey::Window(LogicalWindowId(1))
-    );
+    assert_eq!(maximized_surface.key, BackdropSurfaceKey::Focused);
     assert_eq!(
         maximized_surface.rect, border_rect,
         "the maximized surface hugs the applied target inside the padding ring"

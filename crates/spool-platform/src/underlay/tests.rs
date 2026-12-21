@@ -411,19 +411,81 @@ fn only_the_maximized_band_requests_a_soft_glow() {
 
 #[test]
 fn focused_layer_animates_only_when_reused_and_moved_within_a_space() {
-    let production = include_str!("panel.rs")
+    let panel_src = include_str!("panel.rs")
         .split("#[cfg(test)]")
         .next()
         .expect("split yields production source");
-    assert!(production.contains("CATransaction::setDisableActions(false)"));
-    assert!(production.contains("BACKDROP_FOCUSED_TRANSITION_DURATION_MS"));
-    assert!(production.contains("kCAMediaTimingFunctionEaseOut"));
+    let animate_src = include_str!("animate.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split yields production source");
+    assert!(animate_src.contains("CABasicAnimation::animationWithKeyPath"));
+    assert!(animate_src.contains("BACKDROP_FOCUSED_TRANSITION_DURATION_MS"));
+    assert!(animate_src.contains("kCAMediaTimingFunctionEaseOut"));
     assert!(
-        production.contains("previous_focused.is_some_and"),
+        panel_src.contains("previous_focused.filter"),
         "only an already-existing Focused layer may animate; a new layer lands in place"
     );
     assert!(
-        production.contains("BackdropSurfaceKey::Focused"),
+        panel_src.contains("BackdropSurfaceKey::Focused"),
         "the animation is scoped to the Focused singleton"
+    );
+    assert!(
+        animate_src.contains("presentationLayer"),
+        "mid-flight transitions read presentationLayer to redirect smoothly"
+    );
+}
+
+#[test]
+fn layer_rect_round_trips_between_engine_and_panel_coordinates() {
+    let panel = Rect::new(100.0, 40.0, 1200.0, 800.0);
+    let engine = Rect::new(260.0, 110.0, 420.0, 310.0);
+    let local = super::plan::panel_layer_rect(engine, panel);
+    let round_trip = super::plan::layer_rect_to_engine(local, panel);
+    assert_eq!(round_trip, engine);
+}
+
+#[test]
+fn focus_to_maximize_reuses_the_same_focused_key_and_pads_transition_panel_for_glow() {
+    let presentation = BackdropPresentationSpec::default();
+    let focused_rect = Rect::new(0.0, 25.0, 500.0, 775.0);
+    let max_rect = Rect::new(4.0, 29.0, 992.0, 767.0);
+    let mut plan = UnderlayPlan::default();
+    assert!(plan.replace(
+        &presentation,
+        &[surface(
+            BackdropSurfaceKey::Focused,
+            BackdropState::Focused,
+            focused_rect,
+        )],
+    ));
+    assert_eq!(plan.keys(), vec![BackdropSurfaceKey::Focused]);
+    let focused_style = presentation
+        .band_style(BackdropState::Focused)
+        .expect("focused band style");
+
+    // Entering Maximize keeps the same `Focused` key while changing state/rect.
+    assert!(plan.replace(
+        &presentation,
+        &[surface(
+            BackdropSurfaceKey::Focused,
+            BackdropState::Maximized,
+            max_rect,
+        )],
+    ));
+    assert_eq!(plan.keys(), vec![BackdropSurfaceKey::Focused]);
+    let target_panel = panel_frame(&plan).expect("maximized panel frame");
+    let transition =
+        super::animate::transition_panel_frame(focused_rect, focused_style, target_panel);
+    let glow = spool_domain::BACKDROP_MAXIMIZED_GLOW_RADIUS;
+    assert!(transition.origin.x <= max_rect.origin.x - glow);
+    assert!(transition.origin.y <= max_rect.origin.y - glow);
+    assert!(
+        transition.origin.x + transition.size.width
+            >= max_rect.origin.x + max_rect.size.width + glow
+    );
+    assert!(
+        transition.origin.y + transition.size.height
+            >= max_rect.origin.y + max_rect.size.height + glow
     );
 }

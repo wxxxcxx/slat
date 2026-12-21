@@ -265,10 +265,7 @@ fn maximizing_returns_only_the_applied_frame_and_nothing_when_disabled() {
         &candidates,
     );
     assert_eq!(surfaces.len(), 1);
-    assert_eq!(
-        surfaces[0].key,
-        BackdropSurfaceKey::Window(LogicalWindowId(1))
-    );
+    assert_eq!(surfaces[0].key, BackdropSurfaceKey::Focused);
     assert_eq!(surfaces[0].state, BackdropState::Maximized);
     assert_eq!(surfaces[0].rect, Rect::new(0.0, 25.0, 1000.0, 775.0));
     assert_eq!(surfaces[0].corner_radius, 10.0);
