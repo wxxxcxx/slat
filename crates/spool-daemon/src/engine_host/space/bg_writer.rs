@@ -13,11 +13,11 @@ use std::rc::Rc;
 
 /// Writer layer enforcing the background contract: every placement is instant
 /// and reaches the off-Space locator; a park is allowed only after the proxy
-/// stand-in was presented on the target Space.
+/// stand-in was presented on the target Space. Operates on the domain's
+/// encoded logical window ids (outside [`RegistryWriter`]).
 pub(super) struct BackgroundWindowWriter<W> {
     pub(super) inner: W,
     pub(super) gate: BackgroundPresentationGate,
-    pub(super) place_targets: Rc<RefCell<BTreeMap<WindowId, Rect>>>,
 }
 
 impl<W: WindowWriting> WindowWriting for BackgroundWindowWriter<W> {
@@ -29,28 +29,22 @@ impl<W: WindowWriting> WindowWriting for BackgroundWindowWriter<W> {
                 pid,
                 axes,
                 ..
-            } => {
-                self.place_targets.borrow_mut().insert(window_id, frame);
-                WriteKind::Place {
-                    transition: TransitionKind::Instant,
-                    reach: Reach::OffSpace,
-                    clamping,
-                    pid,
-                    interactive: false,
-                    axes,
-                }
-            }
-            WriteKind::Unpark { .. } => {
-                self.place_targets.borrow_mut().insert(window_id, frame);
-                WriteKind::Place {
-                    transition: TransitionKind::Instant,
-                    reach: Reach::OffSpace,
-                    clamping: false,
-                    pid: None,
-                    interactive: false,
-                    axes: WriteAxes::Full,
-                }
-            }
+            } => WriteKind::Place {
+                transition: TransitionKind::Instant,
+                reach: Reach::OffSpace,
+                clamping,
+                pid,
+                interactive: false,
+                axes,
+            },
+            WriteKind::Unpark { .. } => WriteKind::Place {
+                transition: TransitionKind::Instant,
+                reach: Reach::OffSpace,
+                clamping: false,
+                pid: None,
+                interactive: false,
+                axes: WriteAxes::Full,
+            },
             WriteKind::Park { .. } => match self.gate.borrow().get(&window_id).copied() {
                 Some(true) => WriteKind::Park { interactive: false },
                 Some(false) | None => {
@@ -83,9 +77,10 @@ impl<W: WindowWriting> WindowWriting for BackgroundWindowWriter<W> {
     }
 }
 
-/// Wrapper that captures off-Space placements on the engine thread for the
-/// background worker to execute asynchronously. Non-placement writes still
-/// forward to the wrapped writer.
+/// Wrapper that sits on the platform surface-id side (inside
+/// [`RegistryWriter`]), recording surface `place_targets` for compositor
+/// readback and, when `defer_places` is set, capturing off-Space placements
+/// and parks for the background worker to execute asynchronously.
 pub(super) struct DeferredBgWindowWriter<W> {
     inner: W,
     defer_places: bool,
@@ -147,6 +142,10 @@ impl<W: WindowWriting> WindowWriting for DeferredBgWindowWriter<W> {
                 });
                 return Ok(());
             }
+        } else if matches!(intent.kind, WriteKind::Place { .. }) {
+            self.place_targets
+                .borrow_mut()
+                .insert(window_id, intent.frame);
         }
         self.inner.write(window_id, intent)
     }

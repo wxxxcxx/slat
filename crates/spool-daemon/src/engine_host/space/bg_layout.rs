@@ -139,7 +139,9 @@ where
             if !matches!(result.status, LayoutWindowStatus::Written(_)) {
                 continue;
             }
-            let surface = legacy_key(result.window_id);
+            let Some(surface) = self.active_surface(result.window_id) else {
+                continue;
+            };
             let Some(target) = layout.place_targets.get(&surface).copied() else {
                 continue;
             };
@@ -202,21 +204,25 @@ where
         let grace = self.control_grace();
         let registry_reader = RegistryReader::new(&self.desktop, &self.identity);
         let reader = BackgroundReader::new(registry_reader, facts, !defer_writes);
-        let inner_writer = control_grace_writer(&self.writer, &self.identity, grace);
         let gate: BackgroundPresentationGate = Rc::new(RefCell::new(BTreeMap::new()));
         let place_targets: Rc<RefCell<BTreeMap<WindowId, Rect>>> =
             Rc::new(RefCell::new(BTreeMap::new()));
         let planned_writes = Rc::new(RefCell::new(Vec::new()));
+        // `DeferredBgWindowWriter` sits inside `RegistryWriter` (via
+        // `control_grace_writer`) so every captured write and `place_targets`
+        // entry carries the real platform surface `CGWindowID`, never the
+        // domain's sequential `LogicalWindowId`, and control-grace filtering
+        // still applies before deferral.
         let deferred = DeferredBgWindowWriter::new(
-            inner_writer,
+            &self.writer,
             defer_writes,
             place_targets.clone(),
             planned_writes.clone(),
         );
+        let inner_writer = control_grace_writer(&deferred, &self.identity, grace);
         let writer = BackgroundWindowWriter {
-            inner: deferred,
+            inner: inner_writer,
             gate: gate.clone(),
-            place_targets: place_targets.clone(),
         };
         let pass_facts = PassFacts {
             origin: PassOrigin::Background,

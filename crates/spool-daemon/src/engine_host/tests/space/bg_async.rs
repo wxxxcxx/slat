@@ -778,3 +778,100 @@ fn async_write_failure_and_missing_frame_report_and_reschedule_settle() {
             .contains(&SpaceId(8))
     );
 }
+
+#[test]
+fn async_background_layout_submits_surface_window_ids_when_logical_id_differs() {
+    let surface = WindowId(35_441);
+    let (mut host, _world, diagnostics, fake) =
+        async_background_host(&[background_window(surface.0)]);
+    // Production allocates sequential logical ids (1, 2, ...) distinct from
+    // macOS CGWindowIDs; pre-register through the production path so
+    // `logical != surface`.
+    let logical = host
+        .identity
+        .resolve_or_register(surface, ProcessId(100 + surface.0 as i32));
+    assert_ne!(
+        logical.0,
+        u64::from(surface.0),
+        "test must exercise divergent logical and surface ids"
+    );
+    host.start();
+    let now = Instant::now();
+    admit_via_events(&mut host, &fake, now);
+    assert!(host.spaces.contains_window_in_space(SpaceId(8), logical));
+
+    host.drain_background_space_layout_at(now);
+    let request = fake
+        .state
+        .borrow()
+        .layout_requests
+        .first()
+        .cloned()
+        .expect("layout request submitted");
+    assert_eq!(
+        request.writes.iter().map(|w| w.window).collect::<Vec<_>>(),
+        vec![surface],
+        "planned writes must carry the platform surface CGWindowID, not LogicalWindowId"
+    );
+    assert!(
+        request.place_targets.contains_key(&surface),
+        "place_targets must be keyed by the platform surface CGWindowID"
+    );
+    assert!(
+        !request
+            .place_targets
+            .contains_key(&WindowId(logical.0 as u32)),
+        "place_targets must never carry the untranslated logical id"
+    );
+
+    let target = request.place_targets[&surface];
+    fake.state
+        .borrow_mut()
+        .events
+        .push_back(BgSpaceEvent::LayoutApplied {
+            space: SpaceId(8),
+            place_targets: request.place_targets.clone(),
+            write_results: vec![(surface, Ok(()))],
+            server_frames: BTreeMap::from([(surface, Some(target))]),
+        });
+    host.drain_background_space_events(now);
+    assert!(diagnostics.0.borrow().iter().any(|event| event.message
+        == "background Space pre-layout applied"
+        && event.fields.get("space").map(String::as_str) == Some("8")));
+}
+
+#[test]
+fn sync_background_layout_reads_surface_server_frame_when_logical_id_differs() {
+    let surface = WindowId(35_442);
+    let (mut host, world, diagnostics) = host_with_state();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+        let win = background_window(surface.0);
+        world.windows.push(win.clone());
+        world.spaces.insert(surface, vec![SpaceId(8)]);
+        world
+            .off_space_facts
+            .insert((win.window.pid, surface), standard_facts());
+    }
+    let logical = host
+        .identity
+        .resolve_or_register(surface, ProcessId(100 + surface.0 as i32));
+    assert_ne!(logical.0, u64::from(surface.0));
+    host.start();
+    let now = Instant::now();
+    host.drain_background_space_discovery(now);
+    assert!(host.spaces.contains_window_in_space(SpaceId(8), logical));
+
+    host.drain_background_space_layout_at(now);
+    assert!(
+        world.borrow().off_space_writes.contains(&surface),
+        "sync background write must target the real surface CGWindowID"
+    );
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| event.message
+            == "background Space pre-layout applied"
+            && event.fields.get("space").map(String::as_str) == Some("8")),
+        "sync settle check must read window_server_frame with the surface CGWindowID"
+    );
+}

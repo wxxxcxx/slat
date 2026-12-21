@@ -347,7 +347,11 @@ where
                 }
             };
             if origin_off(*target, observed) {
-                settle_deviations.push((LogicalWindowId(u64::from(surface.0)), *target, observed));
+                let logical = self
+                    .identity
+                    .logical_id_for_surface(*surface)
+                    .unwrap_or_else(|| LogicalWindowId(u64::from(surface.0)));
+                settle_deviations.push((logical, *target, observed));
             }
         }
         let origin_not_settled = !settle_deviations.is_empty();
