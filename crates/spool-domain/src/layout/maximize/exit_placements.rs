@@ -175,6 +175,7 @@ pub fn apply_maximize_exit_placements(
             // proxies still register their snapshot target.
             let capture = effect.snapshot_target();
             cover_transition_parts(window_id, Some(push_out_start), capture, standins);
+            standins.set_stand_in_opacity(window_id, 0.0);
             memory.clear_mismatch(window_id);
             memory.record_applied(window_id, effect);
             memory.record_live_frame(window_id, target_face);

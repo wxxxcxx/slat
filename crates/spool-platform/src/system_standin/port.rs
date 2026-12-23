@@ -47,7 +47,6 @@ impl StandInPresenter for SystemStandInPresenter {
             }
             self.proxies.show(stand_in);
             CATransaction::commit();
-            CATransaction::flush();
             return;
         }
         self.frame_timeline_targets.end(stand_in);
@@ -215,6 +214,14 @@ impl StandInPresenter for SystemStandInPresenter {
         let Ok(app_kit_rect) = self.app_kit_rect(rect) else {
             return false;
         };
+        let current = window.frame();
+        if (current.origin.x - app_kit_rect.origin.x).abs() <= 0.5
+            && (current.origin.y - app_kit_rect.origin.y).abs() <= 0.5
+            && (current.size.width - app_kit_rect.size.width).abs() <= 0.5
+            && (current.size.height - app_kit_rect.size.height).abs() <= 0.5
+        {
+            return true;
+        }
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         window.setFrame_display(app_kit_rect, false);
@@ -261,7 +268,9 @@ impl StandInPresenter for SystemStandInPresenter {
             return false;
         };
         let fixed_frame = window.frame();
-        if let Some(standin) = self.windows.get_mut(&stand_in) {
+        let size_changed = (fixed_frame.size.width - app_kit_rect.size.width).abs() > 0.5
+            || (fixed_frame.size.height - app_kit_rect.size.height).abs() > 0.5;
+        if size_changed && let Some(standin) = self.windows.get_mut(&stand_in) {
             sync_overlay_size(
                 standin,
                 Size::new(fixed_frame.size.width, fixed_frame.size.height),
@@ -273,7 +282,9 @@ impl StandInPresenter for SystemStandInPresenter {
                 let context = unsafe { context.as_ref() };
                 context.setDuration(0.0);
                 context.setAllowsImplicitAnimation(false);
-                cancel_window.animator().setFrame_display(fixed_frame, true);
+                cancel_window
+                    .animator()
+                    .setFrame_display(fixed_frame, false);
             },
         ));
         let points = STANDIN_FLIGHT_EASING_CONTROL_POINTS;
@@ -290,7 +301,7 @@ impl StandInPresenter for SystemStandInPresenter {
                 context.setAllowsImplicitAnimation(true);
                 animation_window
                     .animator()
-                    .setFrame_display(app_kit_rect, true);
+                    .setFrame_display(app_kit_rect, size_changed);
                 if let Some(alpha) = target_alpha {
                     animation_window
                         .animator()

@@ -36,6 +36,15 @@ where
         space: spool_domain::SpaceId,
         display: &DisplayInfo,
     ) {
+        let report = self.apply_maximize_layout_deferred(space, display);
+        self.launch_maximize_cover_flights(&report, std::time::Instant::now());
+    }
+
+    pub(in crate::engine_host) fn apply_maximize_layout_deferred(
+        &mut self,
+        space: spool_domain::SpaceId,
+        display: &DisplayInfo,
+    ) -> LayoutPassReport {
         self.settle_pending_maximize_standins();
         let writer =
             interactive_control_grace_writer(&self.writer, &self.identity, self.control_grace());
@@ -49,8 +58,9 @@ where
             &self.desktop_diagnostics,
             self.standins.as_mut(),
         );
-        self.finish_transient_maximize_pass(space, &report, pass_now);
+        self.finish_transient_maximize_pass_deferred(space, &report, pass_now);
         self.mark_overlay_stack_dirty();
+        report
     }
 
     /// The tail every transient maximize pass shares: record the writes it
@@ -62,7 +72,7 @@ where
     /// compositor-check exemption (ADR-0044 §4). The pass runs outside the
     /// settled pipeline — Maximize never waits for a layout reconcile — so it
     /// arms its own exemption from its own clock.
-    pub(in crate::engine_host) fn finish_transient_maximize_pass(
+    pub(in crate::engine_host) fn finish_transient_maximize_pass_deferred(
         &mut self,
         _space: spool_domain::SpaceId,
         report: &LayoutPassReport,
@@ -78,16 +88,7 @@ where
             })
             .collect::<Vec<_>>();
         self.echo_ledger.arm_pass_writes(pass_now, &writes);
-        // A covered target's visible motion belongs to its cover (Item #167):
-        // the cover flies on the engine timeline, and its endpoint either
-        // writes the real window onto that frame or leaves the cover up as a
-        // resident proxy.
-        self.start_maximize_cover_flights(report, pass_now);
-        // The target's cover is retained for one frame so its real window can
-        // accept the new geometry without exposing the desktop. The engine
-        // loop owns that settlement (see `settle_pending_maximize_standins`);
-        // waiting for the next Maximize layout pass would keep the cover up for
-        // as long as the AX snapshot stays unreadable.
+        self.enqueue_maximize_cover_flights(report);
         for window_id in &report.standin_dismissals {
             let write = report
                 .window_results
@@ -102,16 +103,13 @@ where
         self.defer_layout_if_unreadable(report);
     }
 
-    /// Start the cover timelines a Maximize pass handed over (Item #167).
-    ///
-    /// The visible motion rides the single `NativeAnim` state machine: each
-    /// cover flight is enqueued directly on the presentation with the intent
-    /// its endpoint asks for (`Land` writes the real window, `Resident` keeps
-    /// the cover up), then handed to the engine's frame animator.
-    pub(in crate::engine_host) fn start_maximize_cover_flights(
+    /// Enqueue the cover flights a Maximize pass handed over without starting
+    /// AppKit's animation clock yet, so post-pass housekeeping (`retain`,
+    /// `sync_standin_visibility`, `activate`, `present_backdrop`) finishes
+    /// before `t = 0`.
+    pub(in crate::engine_host) fn enqueue_maximize_cover_flights(
         &mut self,
         report: &LayoutPassReport,
-        pass_now: std::time::Instant,
     ) {
         for flight in &report.standin_cover_flights {
             self.presentation.begin_cover_flight_with_opacity(
@@ -122,16 +120,25 @@ where
                 flight.opacity,
             );
         }
+        let animated = self.presentation.animated_windows();
+        self.standins
+            .set_transition_resize_parking_suppressed(&animated);
+    }
+
+    /// Hand enqueued Maximize cover flights to AppKit right before yielding to
+    /// the run loop, keeping the Maximize target ordered above pushed-out
+    /// siblings.
+    pub(in crate::engine_host) fn launch_maximize_cover_flights(
+        &mut self,
+        report: &LayoutPassReport,
+        pass_now: std::time::Instant,
+    ) {
         self.fly_pending_stand_in_flights(pass_now);
-        // Keep the Maximize target cover ordered above pushed-out siblings.
         for flight in &report.standin_cover_flights {
             if flight.intent != spool_domain::FlightIntent::DismissParked {
                 self.standins.order_in_standin(flight.window_id);
             }
         }
-        let animated = self.presentation.animated_windows();
-        self.standins
-            .set_transition_resize_parking_suppressed(&animated);
     }
 
     /// Settle every Maximize cover the last layout pass deliberately kept for

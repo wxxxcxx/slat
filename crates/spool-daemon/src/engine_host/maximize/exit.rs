@@ -207,7 +207,7 @@ where
             })
             .collect::<Vec<_>>();
         self.echo_ledger.arm_pass_writes(pass_now, &writes);
-        self.start_maximize_cover_flights(&report, pass_now);
+        self.enqueue_maximize_cover_flights(&report);
         self.mark_overlay_stack_dirty();
         // No wait for a new AX generation: the plan already resolved every
         // frame, and WindowServer bounds prove the visible ones landed.
@@ -242,6 +242,9 @@ where
             self.present_split_handles_for_space(space, &display);
         }
         self.present_backdrop();
+        // Launch AppKit stand-in flights last so no CGS/AX/backdrop work eats
+        // into the animation's first frames.
+        self.launch_maximize_cover_flights(&report, std::time::Instant::now());
         MaximizeExitAttempt::Exited
     }
 

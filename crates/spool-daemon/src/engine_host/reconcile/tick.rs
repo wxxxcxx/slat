@@ -91,6 +91,23 @@ where
         // hydration, one Space per tick, still yielding to the foreground.
         self.drain_background_space_layout_at(now);
         if let Some(mark) = self.scheduler.take_for_tick() {
+            // Yield the main thread to active AppKit stand-in animations when
+            // only non-structural echo/focus reasons arrived, so AX snapshot
+            // recapture does not stutter the 250ms flight. Structural events
+            // (Space/display/window open/close) still reconcile immediately.
+            let defer_for_flight = !self.frame_animator.is_empty()
+                && mark.reasons().all(|reason| {
+                    matches!(
+                        reason,
+                        spool_domain::DirtyReason::WindowMoved
+                            | spool_domain::DirtyReason::WindowResized
+                            | spool_domain::DirtyReason::LayoutFactsUnreadable
+                    )
+                });
+            if defer_for_flight {
+                self.scheduler.requeue_for_tick(mark);
+                return;
+            }
             self.finish_maximize_lifecycle_exits();
             // A display change's parked rescue runs after those exits: the
             // exit rebuilds each maximizing Space from its chain, which is how

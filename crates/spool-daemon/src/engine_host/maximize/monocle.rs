@@ -326,7 +326,7 @@ where
         for window_id in &window_ids {
             self.presentation.abandon(*window_id);
         }
-        self.apply_maximize_layout_in_space(space, &display);
+        let report = self.apply_maximize_layout_deferred(space, &display);
         self.sync_standin_visibility_from_current_displays();
         self.retain_managed_standins();
         self.activate_window(target_surface);
@@ -335,6 +335,9 @@ where
         // the tiled Split Handles now instead of waiting for the next reconcile.
         self.present_split_handles_for_space(space, &display);
         self.present_backdrop();
+        // Launch AppKit stand-in flights last so no CGS/AX/backdrop work eats
+        // into the animation's first frames.
+        self.launch_maximize_cover_flights(&report, std::time::Instant::now());
         true
     }
 
