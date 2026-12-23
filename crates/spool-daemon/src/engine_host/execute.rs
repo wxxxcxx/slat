@@ -132,22 +132,31 @@ where
         }
         let toggle_parked_restore =
             if matches!(command, EngineCommand::Toggle) && self.facts.tiling_enabled() {
+                let fallback = self.target_display().map(|display| display.visible_frame);
                 self.spaces
                     .parked_window_ids()
                     .into_iter()
-                    .map(|window_id| {
-                        let rect = self
-                            .spaces
-                            .window_space(window_id)
-                            .and_then(|space| self.spaces.layout_memory_for_space(space))
-                            .and_then(|memory| memory.interaction_rect(window_id));
-                        (window_id, rect)
+                    .filter_map(|window_id| {
+                        let proxy_rect = self
+                            .standins
+                            .stand_in_rect(window_id)
+                            .or_else(|| {
+                                self.spaces
+                                    .window_space(window_id)
+                                    .and_then(|space| self.spaces.layout_memory_for_space(space))
+                                    .and_then(|memory| memory.interaction_rect(window_id))
+                            })
+                            .or(fallback)?;
+                        let target_rect =
+                            self.proxy_release_target_rect(window_id, proxy_rect, fallback);
+                        Some((window_id, proxy_rect, target_rect))
                     })
                     .collect::<Vec<_>>()
             } else {
                 Vec::new()
             };
         let toggle_floating_restore = if matches!(command, EngineCommand::ToggleFloating) {
+            let fallback = self.target_display().map(|display| display.visible_frame);
             self.spaces.current_view().and_then(|view| {
                 if view
                     .focus_owner(self.focus_event())
@@ -161,7 +170,17 @@ where
                     .or_else(|| view.window_chain().window_ids().first().copied())?;
                 view.layout_memory()
                     .parks_real_window(window_id)
-                    .then(|| (window_id, view.layout_memory().interaction_rect(window_id)))
+                    .then(|| {
+                        let proxy_rect = self
+                            .standins
+                            .stand_in_rect(window_id)
+                            .or_else(|| view.layout_memory().interaction_rect(window_id))
+                            .or(fallback)?;
+                        let target_rect =
+                            self.proxy_release_target_rect(window_id, proxy_rect, fallback);
+                        Some((window_id, proxy_rect, target_rect))
+                    })
+                    .flatten()
             })
         } else {
             None
@@ -197,14 +216,9 @@ where
                 tiling_enabled: false,
             } => {
                 if self.desktop_io_enabled {
-                    let fallback = self.target_display().map(|display| display.visible_frame);
-                    for (window_id, restore_rect) in toggle_parked_restore {
-                        let Some(surface) = self.active_surface(window_id) else {
-                            continue;
-                        };
-                        if let Some(rect) = restore_rect.or(fallback) {
-                            let _ = self.writer.write(surface, WriteIntent::unpark(rect));
-                        }
+                    let now = Instant::now();
+                    for (window_id, proxy_rect, target_rect) in toggle_parked_restore {
+                        self.begin_proxy_release_animation(window_id, proxy_rect, target_rect, now);
                     }
                 }
                 self.clear_tiling_presentation();
@@ -214,26 +228,40 @@ where
                 self.announce_tiling_toggle(false);
             }
             EngineCommandResult::ToggledFloating { layer: Some(layer) } => {
-                if layer == spool_domain::WindowClass::Floating
-                    && self.desktop_io_enabled
-                    && let Some((window_id, restore_rect)) = toggle_floating_restore
-                    && let Some(surface) = self.active_surface(window_id)
-                    && let Some(rect) = restore_rect
-                        .or_else(|| self.target_display().map(|display| display.visible_frame))
-                {
-                    let _ = self.writer.write(surface, WriteIntent::unpark(rect));
-                }
-                self.apply_reflow_layout();
-                self.retain_managed_standins();
-                // The command knows the window it toggled: present that one
-                // instead of reading the system again. A rule-ignored adoption
-                // has no resolved source, so it presents no window and lets
-                // the `FocusChanged` the activation produces carry the fact.
                 let toggled = command_focus.and_then(|focus| {
                     focus
                         .tiling_window_id()
                         .or_else(|| focus.floating_window_id())
                 });
+                if layer == spool_domain::WindowClass::Floating
+                    && self.desktop_io_enabled
+                    && let Some((window_id, proxy_rect, target_rect)) = toggle_floating_restore
+                {
+                    self.begin_proxy_release_animation(
+                        window_id,
+                        proxy_rect,
+                        target_rect,
+                        Instant::now(),
+                    );
+                } else if layer == spool_domain::WindowClass::Tiled
+                    && self.desktop_io_enabled
+                    && let Some(window_id) = toggled
+                    && let Some(surface) = self.active_surface(window_id)
+                    && let Some(live_frame) =
+                        self.desktop.window_server_frame(surface).or_else(|| {
+                            self.desktop
+                                .live_window(surface)
+                                .ok()
+                                .flatten()
+                                .and_then(|live| live.frame)
+                        })
+                    && let Some(space) = self.spaces.current_space()
+                    && let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space))
+                {
+                    memory.record_live_frame(window_id, live_frame);
+                }
+                self.apply_reflow_layout();
+                self.retain_managed_standins();
                 let owner = match (layer, toggled) {
                     (WindowClass::Floating, Some(window_id)) => FocusOwner::Floating(window_id),
                     (WindowClass::Tiled, Some(window_id)) => FocusOwner::Tiling(window_id),

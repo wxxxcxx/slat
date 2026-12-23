@@ -12,6 +12,11 @@ pub enum FlightIntent {
     /// land. Completions retire the flight; interruptions leave the real
     /// window parked (the two frames stay separate).
     Resident,
+    /// A parked proxy releasing back to a real floating or un-tiled window
+    /// (ToggleFloating Tiled→Floating, or Toggle tiling off): the stand-in
+    /// animates to the real window's target size/rect, then unparks the real
+    /// window directly beneath the stand-in and fades the stand-in out.
+    ReleaseProxy,
 }
 
 /// One window's native flight.

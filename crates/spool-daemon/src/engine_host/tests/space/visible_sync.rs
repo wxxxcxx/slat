@@ -839,6 +839,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         Some("present:1")
     );
     host.execute(EngineCommand::Toggle);
+    settle_frame_animations(&mut host);
     assert_eq!(
         events.borrow().last().map(String::as_str),
         Some("dismiss:1")

@@ -107,6 +107,13 @@ pub trait LayoutPresentation {
     /// Every animated window, ascending — the ResizeRequest suppression set.
     fn animated_windows(&self) -> BTreeSet<LogicalWindowId>;
 
+    /// Windows whose active flight is releasing a parked proxy back to a real
+    /// floating or un-tiled window (must survive tiling-off and stand-in
+    /// retention until landed).
+    fn release_proxy_windows(&self) -> BTreeSet<LogicalWindowId> {
+        BTreeSet::new()
+    }
+
     /// Whether nothing is animated: the engine loop skips its tick.
     fn is_idle(&self) -> bool;
 

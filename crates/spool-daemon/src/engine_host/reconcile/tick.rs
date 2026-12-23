@@ -40,8 +40,14 @@ where
         self.standins.drain_events();
         if !self.facts.effective_tiling_enabled() {
             self.appeared_write_confirmations.clear();
-            // Tiling is off: no frame timeline owns a window any more.
-            self.cancel_frame_animations("tiling disabled");
+            let release_windows = self.presentation.release_proxy_windows();
+            if release_windows.is_empty() {
+                self.cancel_frame_animations("tiling disabled");
+            } else {
+                self.retain_frame_animations_for_kept_windows(&release_windows);
+                self.advance_frame_animations(now);
+                self.drain_transition_completions();
+            }
             return;
         }
         // The frame timelines of animated writes advance on this boundary:

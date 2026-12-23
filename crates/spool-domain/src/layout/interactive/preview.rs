@@ -89,8 +89,12 @@ pub fn preview_interactive_layout(
                 },
             }
         };
-        let (transition, changed, had_previous) =
-            diff_fields(previous.map(LayoutEffect::frame), effect, previous);
+        let from = previous.map(LayoutEffect::frame).or_else(|| {
+            memory
+                .window_facts(window_id)
+                .and_then(|facts| facts.live_frame)
+        });
+        let (transition, changed, had_previous) = diff_fields(from, effect, previous);
         entries.push(InteractivePreviewEntry {
             window_id,
             effect,

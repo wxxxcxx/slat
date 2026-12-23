@@ -92,6 +92,10 @@ impl LayoutPresentation for CompositePresentation {
         self.native.animated_windows().collect()
     }
 
+    fn release_proxy_windows(&self) -> BTreeSet<LogicalWindowId> {
+        self.native.release_proxy_windows().collect()
+    }
+
     fn is_idle(&self) -> bool {
         self.native.is_idle()
     }

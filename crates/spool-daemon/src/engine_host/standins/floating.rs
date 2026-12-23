@@ -171,11 +171,12 @@ where
     }
 
     pub(in crate::engine_host) fn retain_managed_standins(&mut self) {
-        let keep = self
+        let mut keep = self
             .spaces
             .tiling_window_ids()
             .into_iter()
             .collect::<BTreeSet<_>>();
+        keep.extend(self.presentation.release_proxy_windows());
         self.standins.retain_presented(&keep);
         // A window the reconcile no longer manages (application terminated or
         // hidden without a per-window fact) must not keep a timeline alive to

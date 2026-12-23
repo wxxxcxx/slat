@@ -354,11 +354,7 @@ impl LayoutMemory {
         );
     }
 
-    pub(in crate::layout) fn record_applied(
-        &mut self,
-        window_id: LogicalWindowId,
-        effect: LayoutEffect,
-    ) {
+    pub fn record_applied(&mut self, window_id: LogicalWindowId, effect: LayoutEffect) {
         self.last_applied.insert(window_id, effect);
         // A landed write invalidates the confirmation the compositor gave the
         // previous one: the next settled pass asks it once whether the new
@@ -387,6 +383,12 @@ impl LayoutMemory {
         self.window_facts.get(&window_id).copied()
     }
 
+    pub fn remembered_live_frame(&self, window_id: LogicalWindowId) -> Option<Rect> {
+        self.window_facts
+            .get(&window_id)
+            .and_then(|facts| facts.live_frame)
+    }
+
     /// The size constraints last read for a window. Maximize exit uses them to
     /// decide whether a restored frame fits before writing it, instead of
     /// placing the window and then discovering it has to be parked again.
@@ -394,7 +396,7 @@ impl LayoutMemory {
         self.window_facts.get(&window_id).map(|facts| facts.limits)
     }
 
-    pub(in crate::layout) fn record_live_frame(&mut self, window_id: LogicalWindowId, frame: Rect) {
+    pub fn record_live_frame(&mut self, window_id: LogicalWindowId, frame: Rect) {
         if let Some(facts) = self.window_facts.get_mut(&window_id) {
             facts.live_frame = Some(frame);
         }

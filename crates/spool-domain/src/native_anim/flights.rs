@@ -224,7 +224,7 @@ impl NativeAnim {
         }
         flight.phase = FlightPhase::Completed;
         match flight.intent {
-            FlightIntent::Land => {
+            FlightIntent::Land | FlightIntent::ReleaseProxy => {
                 self.landing_queue.push_back(window_id);
                 CompletionDisposition::Land
             }
@@ -265,6 +265,13 @@ impl NativeAnim {
 
     pub fn animated_windows(&self) -> impl Iterator<Item = LogicalWindowId> + '_ {
         self.flights.keys().copied()
+    }
+
+    pub fn release_proxy_windows(&self) -> impl Iterator<Item = LogicalWindowId> + '_ {
+        self.flights
+            .iter()
+            .filter(|(_, flight)| flight.intent == FlightIntent::ReleaseProxy)
+            .map(|(window_id, _)| *window_id)
     }
 
     pub fn is_idle(&self) -> bool {

@@ -138,7 +138,12 @@ where
         self.reset_standin_controls();
         self.reset_overlay_reveal_context();
         self.interaction.clear_interaction_presentation();
-        self.standins.dismiss_all();
+        let release_windows = self.presentation.release_proxy_windows();
+        if release_windows.is_empty() {
+            self.standins.dismiss_all();
+        } else {
+            self.standins.retain_presented(&release_windows);
+        }
         self.clear_standin_space_rebuilds();
         self.backdrop.present(None, &[]);
     }

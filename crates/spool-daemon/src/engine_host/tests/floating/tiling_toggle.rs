@@ -364,6 +364,9 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
         }
     );
     assert!(!host.spaces.parks_real_window(LogicalWindowId(1)));
+    // Proxy release animates the stand-in to the real window's size, then
+    // unparks directly beneath the stand-in and fades it out on landing.
+    settle_frame_animations(&mut host);
     assert!(
         world
             .borrow()
