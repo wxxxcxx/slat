@@ -41,7 +41,7 @@ toml_edit = { version = "=0.25.21", default-features = false, features = ["parse
 objc2 = { version = "0.6.5", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std", "libc", "block2", "NSAnimation", "NSAnimationContext", "NSApplication", "NSCell", "NSColor", "NSControl", "NSCursor", "NSEvent", "NSGraphics",
-  "NSFont", "NSImage", "NSImageCell", "NSImageView", "NSPanel", "NSResponder", "NSRunningApplication",
+  "NSFont", "NSImage", "NSImageCell", "NSImageView", "NSLayoutAnchor", "NSLayoutConstraint", "NSPanel", "NSResponder", "NSRunningApplication",
   "NSScreen", "NSTextField", "NSTrackingArea",
   "NSView",
   "NSVisualEffectView", "NSWindow", "NSWorkspace",

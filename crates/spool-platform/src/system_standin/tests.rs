@@ -348,4 +348,20 @@ fn standin_present_flushes_rendered_frame_atomically_and_hides_icon_in_transitio
             && helpers_src.contains("icon_view.setHidden(hide_in_transition)"),
         "transition stand-in with a snapshot must hide the center app icon badge"
     );
+    let presenter_src = include_str!("presenter.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split yields production source");
+    assert!(
+        presenter_src.contains("pin_edges_to_superview(&snapshot_view, &effect_view)"),
+        "stand-in subviews must use Auto Layout edge constraints rather than manual setFrame"
+    );
+    assert!(
+        !port_src.contains("snapshot_view.setFrame"),
+        "present must rely on Auto Layout instead of manually computing snapshot_view frames"
+    );
+    assert!(
+        port_src.contains("layoutSubtreeIfNeeded()"),
+        "Auto Layout constraints must resolve before displayIfNeeded so the first frame never jumps"
+    );
 }

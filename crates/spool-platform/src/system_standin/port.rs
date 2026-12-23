@@ -1,6 +1,6 @@
 use super::helpers::{
-    apply_content, apply_standin_mode, configure_effect_layer, resized_child_frames,
-    sync_icon_visibility, sync_overlay_size, sync_overlay_size_from_bounds,
+    apply_content, apply_standin_mode, configure_effect_layer, sync_icon_visibility,
+    sync_overlay_size, sync_overlay_size_from_bounds,
 };
 use super::presenter::SystemStandInPresenter;
 use super::space_move::{ZeroFlashOps, present_zero_flash};
@@ -30,11 +30,20 @@ impl StandInPresenter for SystemStandInPresenter {
         // the timeline's own endpoint bookkeeping; apply content, never frame.
         if self.frame_timeline_targets.targets(stand_in, rect) {
             self.ensure_standin(stand_in);
+            CATransaction::begin();
+            CATransaction::setDisableActions(true);
             if let Some(window) = self.windows.get_mut(&stand_in) {
                 apply_content(window, content);
+                sync_icon_visibility(window);
+                window.effect_view.layoutSubtreeIfNeeded();
                 sync_overlay_size_from_bounds(window);
             }
+            if let Some(proxy) = self.proxies.get(stand_in) {
+                proxy.window().displayIfNeeded();
+            }
             self.proxies.show(stand_in);
+            CATransaction::commit();
+            CATransaction::flush();
             return;
         }
         self.frame_timeline_targets.end(stand_in);
@@ -42,29 +51,19 @@ impl StandInPresenter for SystemStandInPresenter {
         if self.proxies.get(stand_in).is_none() || !self.windows.contains_key(&stand_in) {
             return;
         }
-        let bounds = NSRect::new(
-            NSPoint::new(0.0, 0.0),
-            NSSize::new(app_kit_rect.size.width, app_kit_rect.size.height),
-        );
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if let Some(proxy) = self.proxies.get(stand_in) {
             proxy.window().setFrame_display(app_kit_rect, false);
         }
         if let Some(window) = self.windows.get_mut(&stand_in) {
-            window.effect_view.setFrame(bounds);
             if let Some(layer) = window.effect_view.layer() {
                 configure_effect_layer(&layer, presentation.corner_radius);
             }
-            let (snapshot_frame, icon_frame) = resized_child_frames(bounds, presentation);
-            window.snapshot_view.setFrame(snapshot_frame);
-            window.icon_view.setFrame(icon_frame);
-            window.band_view.setFrame(bounds);
-            window.controls_view.setFrame(bounds);
-            window.resident_chrome_view.setFrame(bounds);
-            sync_overlay_size(window, Size::new(bounds.size.width, bounds.size.height));
             apply_content(window, content);
             sync_icon_visibility(window);
+            window.effect_view.layoutSubtreeIfNeeded();
+            sync_overlay_size_from_bounds(window);
         }
         if let Some(proxy) = self.proxies.get(stand_in) {
             proxy.window().displayIfNeeded();
@@ -199,13 +198,15 @@ impl StandInPresenter for SystemStandInPresenter {
         let Ok(app_kit_rect) = self.app_kit_rect(rect) else {
             return false;
         };
-        window.setFrame_display(app_kit_rect, true);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        window.setFrame_display(app_kit_rect, false);
         if let Some(standin) = self.windows.get_mut(&stand_in) {
-            sync_overlay_size(
-                standin,
-                Size::new(app_kit_rect.size.width, app_kit_rect.size.height),
-            );
+            standin.effect_view.layoutSubtreeIfNeeded();
+            sync_overlay_size_from_bounds(standin);
         }
+        window.displayIfNeeded();
+        CATransaction::commit();
         true
     }
 

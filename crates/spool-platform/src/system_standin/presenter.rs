@@ -1,6 +1,7 @@
 use super::chrome::ResidentChromeLayers;
 use super::helpers::{
-    badge_owner_pid, band_is_above_snapshot, configure_effect_layer, icon_is_above_snapshot,
+    badge_owner_pid, band_is_above_snapshot, configure_effect_layer, constrain_centered_badge,
+    icon_is_above_snapshot, pin_edges_to_superview, relax_image_view_priorities,
     standin_effect_state,
 };
 use super::picture::SnapshotPictureCache;
@@ -15,8 +16,7 @@ use crate::standin_controls::StandInControlLayers;
 use crate::system_desktop::SystemDesktop;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSImageView, NSRunningApplication, NSView, NSVisualEffectView,
-    NSWindowCollectionBehavior,
+    NSImageView, NSRunningApplication, NSView, NSVisualEffectView, NSWindowCollectionBehavior,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
@@ -397,27 +397,6 @@ impl SystemStandInPresenter {
         let band_view = NSView::initWithFrame(NSView::alloc(marker), frame);
         let controls_view = NSView::initWithFrame(NSView::alloc(marker), frame);
         let resident_chrome_view = NSView::initWithFrame(NSView::alloc(marker), frame);
-        band_view.setAutoresizesSubviews(false);
-        controls_view.setAutoresizesSubviews(false);
-        resident_chrome_view.setAutoresizesSubviews(false);
-        // During an AppKit-native flight (ADR-0044 §3) only the window frame
-        // animates; the content view resizes with it and the children must
-        // track it by autoresizing, or the flight shows yesterday's layout
-        // stretched over the wrong rect. The snapshot, band and controls fill
-        // the bounds; the badge is centered and scales with the window.
-        effect_view.setAutoresizesSubviews(true);
-        let fill = NSAutoresizingMaskOptions::ViewWidthSizable
-            | NSAutoresizingMaskOptions::ViewHeightSizable;
-        let centered = fill
-            | NSAutoresizingMaskOptions::ViewMinXMargin
-            | NSAutoresizingMaskOptions::ViewMaxXMargin
-            | NSAutoresizingMaskOptions::ViewMinYMargin
-            | NSAutoresizingMaskOptions::ViewMaxYMargin;
-        snapshot_view.setAutoresizingMask(fill);
-        icon_view.setAutoresizingMask(centered);
-        band_view.setAutoresizingMask(fill);
-        controls_view.setAutoresizingMask(fill);
-        resident_chrome_view.setAutoresizingMask(fill);
         // No picture yet; `install_picture` unhides the view.
         snapshot_view.setHidden(true);
         let transition = mode == StandInMode::Transition;
@@ -429,6 +408,15 @@ impl SystemStandInPresenter {
         effect_view.addSubview(&band_view);
         effect_view.addSubview(&icon_view);
         effect_view.addSubview(&controls_view);
+        // AppKit Auto Layout pins every full-bleed subview to `effect_view`'s
+        // four edges and keeps `icon_view` centered and scaled automatically on
+        // every window resize or flight animation — no manual per-frame math.
+        relax_image_view_priorities(&snapshot_view);
+        pin_edges_to_superview(&snapshot_view, &effect_view);
+        pin_edges_to_superview(&resident_chrome_view, &effect_view);
+        pin_edges_to_superview(&band_view, &effect_view);
+        pin_edges_to_superview(&controls_view, &effect_view);
+        constrain_centered_badge(&icon_view, &effect_view, presentation);
         if let Some(proxy) = self.proxies.get(stand_in) {
             proxy.window().setContentView(Some(&effect_view));
         }

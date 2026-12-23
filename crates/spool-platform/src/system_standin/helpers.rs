@@ -1,6 +1,11 @@
 use super::types::StandInWindow;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSImageView, NSView, NSVisualEffectState, NSVisualEffectView};
+use objc2_app_kit::{
+    NSImageView, NSLayoutConstraint, NSLayoutConstraintOrientation, NSLayoutPriorityDefaultLow,
+    NSView, NSVisualEffectState, NSVisualEffectView,
+};
+use objc2_foundation::NSArray;
+#[cfg(test)]
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
@@ -9,31 +14,78 @@ use spool_domain::{
 };
 use std::ffi::c_void;
 
-pub(super) fn snapshot_frame(bounds: NSRect) -> NSRect {
-    bounds
+/// Pin all four edges of `child` to `parent` with AppKit Auto Layout so the
+/// child fills `parent` automatically on every resize and animation frame.
+pub(super) fn pin_edges_to_superview(child: &NSView, parent: &NSView) {
+    child.setTranslatesAutoresizingMaskIntoConstraints(false);
+    let constraints = NSArray::from_retained_slice(&[
+        child
+            .leadingAnchor()
+            .constraintEqualToAnchor(&parent.leadingAnchor()),
+        child
+            .trailingAnchor()
+            .constraintEqualToAnchor(&parent.trailingAnchor()),
+        child
+            .topAnchor()
+            .constraintEqualToAnchor(&parent.topAnchor()),
+        child
+            .bottomAnchor()
+            .constraintEqualToAnchor(&parent.bottomAnchor()),
+    ]);
+    NSLayoutConstraint::activateConstraints(&constraints);
 }
 
-pub(super) fn icon_frame(bounds: NSRect, presentation: StandInPresentationSpec) -> NSRect {
-    let icon_side = bounds
-        .size
-        .width
-        .min(bounds.size.height)
-        .mul_add(presentation.icon_side_fraction, 0.0)
-        .min(presentation.icon_max_side);
-    NSRect::new(
-        NSPoint::new(
-            (bounds.size.width - icon_side) / 2.0,
-            (bounds.size.height - icon_side) / 2.0,
-        ),
-        NSSize::new(icon_side, icon_side),
-    )
+/// Prevent an `NSImageView`'s intrinsic image size from resisting or inflating
+/// its Auto Layout constraints when a high-DPI snapshot is installed.
+pub(super) fn relax_image_view_priorities(view: &NSImageView) {
+    let low = 1.0_f32;
+    view.setContentHuggingPriority_forOrientation(low, NSLayoutConstraintOrientation::Horizontal);
+    view.setContentHuggingPriority_forOrientation(low, NSLayoutConstraintOrientation::Vertical);
+    view.setContentCompressionResistancePriority_forOrientation(
+        low,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+    view.setContentCompressionResistancePriority_forOrientation(
+        low,
+        NSLayoutConstraintOrientation::Vertical,
+    );
 }
 
-pub(super) fn resized_child_frames(
-    bounds: NSRect,
+/// Center `icon` inside `parent` as a square whose side tracks
+/// `min(width * fraction, height * fraction, max_side)` purely via Auto Layout.
+pub(super) fn constrain_centered_badge(
+    icon: &NSImageView,
+    parent: &NSView,
     presentation: StandInPresentationSpec,
-) -> (NSRect, NSRect) {
-    (snapshot_frame(bounds), icon_frame(bounds, presentation))
+) {
+    icon.setTranslatesAutoresizingMaskIntoConstraints(false);
+    relax_image_view_priorities(icon);
+    let preferred_width = icon
+        .widthAnchor()
+        .constraintEqualToConstant(presentation.icon_max_side);
+    preferred_width.setPriority(NSLayoutPriorityDefaultLow);
+    let constraints = NSArray::from_retained_slice(&[
+        icon.centerXAnchor()
+            .constraintEqualToAnchor(&parent.centerXAnchor()),
+        icon.centerYAnchor()
+            .constraintEqualToAnchor(&parent.centerYAnchor()),
+        icon.widthAnchor()
+            .constraintEqualToAnchor(&icon.heightAnchor()),
+        icon.widthAnchor()
+            .constraintLessThanOrEqualToAnchor_multiplier(
+                &parent.widthAnchor(),
+                presentation.icon_side_fraction,
+            ),
+        icon.heightAnchor()
+            .constraintLessThanOrEqualToAnchor_multiplier(
+                &parent.heightAnchor(),
+                presentation.icon_side_fraction,
+            ),
+        icon.widthAnchor()
+            .constraintLessThanOrEqualToConstant(presentation.icon_max_side),
+        preferred_width,
+    ]);
+    NSLayoutConstraint::activateConstraints(&constraints);
 }
 
 fn subview_index(effect_view: &Retained<NSVisualEffectView>, view: &NSView) -> Option<usize> {
@@ -196,4 +248,34 @@ fn install_picture(
     }
     window.snapshot_view.setHidden(false);
     sync_icon_visibility(window);
+}
+
+#[cfg(test)]
+pub(super) fn snapshot_frame(bounds: NSRect) -> NSRect {
+    bounds
+}
+
+#[cfg(test)]
+pub(super) fn icon_frame(bounds: NSRect, presentation: StandInPresentationSpec) -> NSRect {
+    let icon_side = bounds
+        .size
+        .width
+        .min(bounds.size.height)
+        .mul_add(presentation.icon_side_fraction, 0.0)
+        .min(presentation.icon_max_side);
+    NSRect::new(
+        NSPoint::new(
+            (bounds.size.width - icon_side) / 2.0,
+            (bounds.size.height - icon_side) / 2.0,
+        ),
+        NSSize::new(icon_side, icon_side),
+    )
+}
+
+#[cfg(test)]
+pub(super) fn resized_child_frames(
+    bounds: NSRect,
+    presentation: StandInPresentationSpec,
+) -> (NSRect, NSRect) {
+    (snapshot_frame(bounds), icon_frame(bounds, presentation))
 }
