@@ -367,8 +367,14 @@ fn standin_present_flushes_rendered_frame_atomically_and_hides_icon_in_transitio
         .expect("split yields production source");
     assert!(
         buffer_src.contains("slots: [Retained<NSImageView>; 2]")
-            && buffer_src.contains("runAnimationGroup_completionHandler"),
-        "snapshot replacement and removal must use double-buffered NSImageViews with fade transitions"
+            && buffer_src.contains("runAnimationGroup_completionHandler")
+            && buffer_src.contains("duration_ms: u32"),
+        "snapshot replacement and removal must use double-buffered NSImageViews driven by the shared fade duration"
+    );
+    assert_eq!(
+        StandInPresentationSpec::default().fade_duration_ms,
+        spool_domain::STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
+        "snapshot cross-fade defaults to the same duration as stand-in restore fade-out"
     );
     assert!(
         !port_src.contains("snapshot_view.setFrame"),

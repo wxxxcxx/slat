@@ -173,6 +173,7 @@ pub(super) fn apply_content(
     window: &mut StandInWindow,
     content: StandInContent,
     effect_state: PresentationState,
+    fade_duration_ms: u32,
 ) {
     match content {
         StandInContent::Snapshot(Some(screenshot)) => {
@@ -181,7 +182,14 @@ pub(super) fn apply_content(
             };
             let view_image = picture.view_image.clone();
             let band_image = picture.image.clone();
-            install_picture(window, decoded_now, view_image, band_image, effect_state);
+            install_picture(
+                window,
+                decoded_now,
+                view_image,
+                band_image,
+                effect_state,
+                fade_duration_ms,
+            );
         }
         StandInContent::Snapshot(None) => {
             sync_effect_state(window, effect_state);
@@ -253,6 +261,7 @@ fn install_picture(
     view_image: Retained<objc2_app_kit::NSImage>,
     band_image: objc2_core_foundation::CFRetained<objc2_core_graphics::CGImage>,
     effect_state: PresentationState,
+    fade_duration_ms: u32,
 ) {
     if decoded_now {
         if let Some(controls) = window.controls.as_mut() {
@@ -261,10 +270,12 @@ fn install_picture(
         let mode = window.mode;
         let effect_view = window.effect_view.clone();
         let icon_view = window.icon_view.clone();
-        window.snapshot_buffer.install_image(&view_image, move || {
-            effect_view.setState(standin_effect_state(mode, true, effect_state));
-            icon_view.setHidden(mode == StandInMode::Transition);
-        });
+        window
+            .snapshot_buffer
+            .install_image(&view_image, fade_duration_ms, move || {
+                effect_view.setState(standin_effect_state(mode, true, effect_state));
+                icon_view.setHidden(mode == StandInMode::Transition);
+            });
     } else {
         sync_effect_state(window, effect_state);
         sync_icon_visibility(window);

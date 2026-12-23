@@ -160,6 +160,7 @@ pub(crate) fn wire_daemon(
 
     let standin_presentation = StandInPresentationSpec {
         corner_radius: engine_config.window_corner_radius,
+        fade_duration_ms: engine_config.standin_fade_out_duration_ms,
         ..StandInPresentationSpec::default()
     };
     let standin_controls =

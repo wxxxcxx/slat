@@ -20,6 +20,9 @@ pub struct StandInPresentationSpec {
     pub corner_radius: f64,
     pub icon_side_fraction: f64,
     pub icon_max_side: f64,
+    /// Shared opacity fade duration for stand-in restore fade-out and
+    /// double-buffered snapshot cross-fades (`0` applies immediately).
+    pub fade_duration_ms: u32,
 }
 
 impl Default for StandInPresentationSpec {
@@ -39,6 +42,7 @@ impl Default for StandInPresentationSpec {
             corner_radius: 10.0,
             icon_side_fraction: 0.4,
             icon_max_side: 48.0,
+            fade_duration_ms: crate::STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
         }
     }
 }
