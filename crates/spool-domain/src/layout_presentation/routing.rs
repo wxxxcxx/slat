@@ -23,40 +23,17 @@ pub enum PassOrigin {
     /// A tile left the layout — the window was closed, minimized or hidden
     /// (per-window `WindowVanished`/`WindowMinimized`, or the App-level
     /// `ApplicationHidden`/`ApplicationTerminated`) and the pass reflows the
-    /// survivors into the freed space. Only the survivors animate: the
-    /// leaving window's own convergence (cover dismissal, unbind) is exactly
-    /// the pre-animation path.
+    /// survivors into the freed space.
     WindowGone,
-    /// The Split Handle MouseUp commit (ADR-0044 §6): the gesture updated
-    /// only ratios and the handle overlay while live, so
-    /// the release pass is the first layout write of the whole episode and
-    /// takes the ADR-0044 §1 dual path — yielding windows park-fly, fitting
-    /// windows direct-write with the system tween.
-    SplitHandleRelease,
-    /// Every other caller: startup adoption, event-driven reconcile (moves,
-    /// resizes, activations — the event-storm noise the spec's instant
-    /// semantics guard), rule moves, space-switch tails, layer toggles.
+    /// Every other caller.
     Background,
 }
 
 impl PassOrigin {
-    /// Whether a settled pass from this origin may begin a new layout
-    /// animation. A running animation is still held or redirected whatever
-    /// the origin; this only decides whether a window with no animation yet
-    /// starts one. Event-driven move/resize reconcile writes instantly
-    /// (spec entry matrix: an event storm must never produce animation
-    /// noise); the command entries, Manual Reconcile, display reflow, the
-    /// removal reflows (window closed/minimized/hidden, item #131) and the
-    /// Split Handle release commit (ADR-0044 §6) join.
     pub const fn begins_layout_animation(self) -> bool {
         matches!(
             self,
-            Self::Command
-                | Self::Swap
-                | Self::Reconcile
-                | Self::DisplayReflow
-                | Self::WindowGone
-                | Self::SplitHandleRelease
+            Self::Command | Self::Swap | Self::Reconcile | Self::DisplayReflow | Self::WindowGone
         )
     }
 }

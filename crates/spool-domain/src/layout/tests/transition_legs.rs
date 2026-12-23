@@ -242,7 +242,6 @@ fn the_off_screen_rule_does_not_consult_the_pass_origin() {
         PassOrigin::Swap,
         PassOrigin::DisplayReflow,
         PassOrigin::WindowGone,
-        PassOrigin::SplitHandleRelease,
     ] {
         let facts = crate::PassFacts {
             origin,

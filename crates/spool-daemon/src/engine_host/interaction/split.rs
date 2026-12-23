@@ -202,10 +202,11 @@ where
         }
     }
 
-    /// Settle every followed window on the final Slot geometry: a fitting
-    /// target writes one `Unpark` and hides the stand-in (no retire), an
-    /// unfitting target switches/keeps the `Resident` proxy. When
-    /// `restore_profile` is true the pre-drag Slot Profile returns first.
+    /// Settle every followed window on the final Slot geometry through the
+    /// unified layout entry (`Cached` mode with `write_through`): fitting
+    /// targets unpark and withdraw their cover, unfitting targets stay behind
+    /// a `Resident` proxy. When `restore_profile` is true the pre-drag Slot
+    /// Profile returns first.
     fn settle_split_handle_follow(&mut self, restore_profile: bool) {
         let Some(follow) = self.split_handle_follow.take() else {
             return;
@@ -225,63 +226,25 @@ where
             );
             return;
         };
-        let targets = self.split_handle_follow_targets(display.visible_frame);
-        let offscreen_corner = self.spaces.config().offscreen_corner;
-        for entry in follow.windows {
-            let window_id = entry.window_id;
-            let target = targets
-                .get(&window_id)
-                .copied()
-                .unwrap_or(entry.original_rect);
-            let limits = self.split_handle_follow_limits(window_id);
-            if accommodates(limits, target) {
-                let registry =
-                    crate::engine_host::writers::registry_writer(&self.writer, &self.identity);
-                let landed = self.spaces.land_transition_window(
-                    follow.space,
-                    window_id,
-                    target,
-                    &registry,
-                    &self.desktop_diagnostics,
-                    self.standins.as_mut(),
-                    None,
-                );
-                if landed && let Some(surface) = self.active_surface(window_id) {
-                    self.echo_ledger.arm_pass_writes(
-                        Instant::now(),
-                        &[(
-                            surface,
-                            FrameTransition {
-                                from: None,
-                                to: target,
-                                kind: TransitionKind::Instant,
-                            },
-                        )],
-                    );
-                }
-            } else {
-                self.standins.set_mode(window_id, StandInMode::Resident);
-                self.standins
-                    .present(window_id, target, StandInContent::Snapshot(None));
-                let offscreen =
-                    calculate_offscreen_rect(target.size, display.visible_frame, offscreen_corner);
-                let aspect = if target.size.height > 0.0 {
-                    target.size.width / target.size.height
-                } else {
-                    1.0
-                };
-                let _ = self.spaces.record_standin_proxy(
-                    follow.space,
-                    window_id,
-                    target,
-                    offscreen,
-                    aspect,
-                    target.size,
-                );
+        let followed: BTreeSet<LogicalWindowId> =
+            follow.windows.iter().map(|entry| entry.window_id).collect();
+        let _ = self.apply_tiling_layout_for_space(
+            Some(follow.space),
+            &display,
+            super::super::layout::LayoutFactSource::Cached { interactive: false },
+            spool_domain::PassOrigin::Command,
+            spool_domain::SpaceVisibility::Visible,
+            &followed,
+        );
+        for window_id in &followed {
+            if self
+                .spaces
+                .layout_memory_for_space(follow.space)
+                .is_some_and(|memory| memory.has_standin_proxy(*window_id))
+            {
+                self.standins.set_mode(*window_id, StandInMode::Resident);
             }
         }
-        self.standins
-            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
     }
 
     fn split_handle_follow_targets(&self, visible_frame: Rect) -> BTreeMap<LogicalWindowId, Rect> {

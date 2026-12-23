@@ -268,38 +268,27 @@ where
         let space = landing.space();
         let source = landing.window_id;
         if !landing.resident {
-            if swapped {
-                // The lift is taken, so the pass's deferral no longer holds.
-                match self.target_display() {
-                    Some(display) => {
-                        let _ = self.apply_interactive_layout_for(
-                            &display,
-                            spool_domain::PassOrigin::Command,
-                            &BTreeSet::from([source]),
-                        );
-                    }
-                    None => self.report_error(
+            match self.target_display() {
+                Some(display) => {
+                    let _ = self.apply_tiling_layout_for_space(
+                        Some(space),
+                        &display,
+                        super::super::layout::LayoutFactSource::Cached {
+                            interactive: swapped,
+                        },
+                        spool_domain::PassOrigin::Command,
+                        spool_domain::SpaceVisibility::Visible,
+                        &BTreeSet::from([source]),
+                    );
+                }
+                None => {
+                    self.report_error(
                         "slot drag landing deferred: no readable display",
                         source.0.to_string(),
-                    ),
-                }
-            } else {
-                let home = self.slot_rect_of(space, source).unwrap_or(landing.home);
-                let registry =
-                    crate::engine_host::writers::registry_writer(&self.writer, &self.identity);
-                if self.spaces.land_transition_window(
-                    space,
-                    source,
-                    home,
-                    &registry,
-                    &self.desktop_diagnostics,
-                    self.standins.as_mut(),
-                    None,
-                ) {
-                    self.arm_landing_echo(source, home);
-                } else {
-                    self.report_error("slot drag landing write refused", source.0.to_string());
-                    return;
+                    );
+                    if !swapped {
+                        return;
+                    }
                 }
             }
         }

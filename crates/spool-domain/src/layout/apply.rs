@@ -72,6 +72,11 @@ pub(in crate::layout) struct Commit {
     /// The axes an `Instant` write sends. Only the tween settle check narrows
     /// it (ADR-0044 Amendment 6); every other commit is whole-frame.
     pub(in crate::layout) axes: WriteAxes,
+    /// `true` when a pointer gesture already parked the real window behind a
+    /// followed stand-in (`write_through`): a fitting target emits one direct
+    /// `Unpark` and withdraws the cover; a `SnapshotProxy` keeps the existing
+    /// park without issuing a redundant park write.
+    pub(in crate::layout) already_parked: bool,
 }
 
 /// No-write outcomes the landing reports without a presentation decision.
@@ -301,7 +306,39 @@ pub(in crate::layout) fn land(
                 let from_proxy = matches!(effect, LayoutEffect::PlaceRealWindow(_))
                     && memory.has_standin_proxy(window_id);
                 let mut retained_standin = false;
-                let result = if from_proxy {
+                let result = if commit.already_parked {
+                    match effect {
+                        LayoutEffect::PlaceRealWindow(target) => {
+                            let res = writer.write(
+                                crate::ids::legacy_logical_to_surface(window_id),
+                                crate::WriteIntent::unpark(target),
+                            );
+                            if res.is_ok() {
+                                finish_effect(
+                                    window_id,
+                                    effect,
+                                    standins,
+                                    facts.standin_fade_out_duration_ms,
+                                );
+                            } else if let Err(ref error) = res {
+                                report_error(
+                                    diagnostics,
+                                    "window write refused",
+                                    window_id,
+                                    error.to_string(),
+                                    title,
+                                    &mut report,
+                                );
+                            }
+                            res
+                        }
+                        LayoutEffect::SnapshotProxy { .. } => {
+                            prepare_effect(window_id, effect, standins);
+                            Ok(())
+                        }
+                        LayoutEffect::ParkedRealWindow { .. } => Ok(()),
+                    }
+                } else if from_proxy {
                     let (result, retained) = apply_proxy_placement(
                         window_id,
                         note,

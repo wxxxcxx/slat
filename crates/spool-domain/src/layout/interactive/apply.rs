@@ -79,14 +79,15 @@ fn interactive_landing_entry(
         changed,
         had_previous,
     } = entry;
-    let landing = if !changed {
-        Landing::Skip(SkipKind::AlreadyAtTarget)
-    } else if write_through.contains(&window_id) {
+    let landing = if write_through.contains(&window_id) {
         Landing::Write(Commit {
             reason: commit_reason(had_previous),
             mismatch: None,
             axes: WriteAxes::Full,
+            already_parked: true,
         })
+    } else if !changed {
+        Landing::Skip(SkipKind::AlreadyAtTarget)
     } else {
         // The accommodation predicate (ADR-0044 §1, 2026-12-03 Amendment)
         // consults the window's own size limits; the interactive pass's
@@ -109,6 +110,7 @@ fn interactive_landing_entry(
                 reason: commit_reason(had_previous),
                 mismatch: None,
                 axes: WriteAxes::Full,
+                already_parked: false,
             }),
             PresentationDecision::Hold => Landing::Hold,
             PresentationDecision::Begin { from, running } => Landing::Begin {
