@@ -286,6 +286,15 @@ where
         let window_ids = self.spaces.window_ids_for_space(space);
         let mut parked_return_frames = std::collections::BTreeMap::new();
         for window_id in window_ids.iter().filter(|window_id| **window_id != target) {
+            // Tiled windows already have cached interaction rects and are
+            // never LeaveVisible sheets/dialogs; only floating windows need a
+            // live disposition check here.
+            if !self.spaces.is_floating_container(*window_id)
+                && let Some(frame) = memory.and_then(|memory| memory.interaction_rect(*window_id))
+            {
+                parked_return_frames.insert(*window_id, frame);
+                continue;
+            }
             let live = self
                 .active_surface(*window_id)
                 .and_then(|surface| self.desktop.live_window(surface).ok().flatten());

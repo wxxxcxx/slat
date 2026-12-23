@@ -176,6 +176,16 @@ where
             .tiling_window_ids()
             .into_iter()
             .collect::<BTreeSet<_>>();
+        // Preserve stand-ins for any still-managed window currently in flight
+        // (including floating siblings pushing out/pulling back during
+        // Maximize) and parked proxies releasing to floating.
+        let managed: BTreeSet<_> = self.spaces.managed_window_ids().into_iter().collect();
+        keep.extend(
+            self.presentation
+                .animated_windows()
+                .into_iter()
+                .filter(|window_id| managed.contains(window_id)),
+        );
         keep.extend(self.presentation.release_proxy_windows());
         self.standins.retain_presented(&keep);
         // A window the reconcile no longer manages (application terminated or

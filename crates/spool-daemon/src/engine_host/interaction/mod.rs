@@ -218,16 +218,44 @@ where
         // hit-testable here) do not receive it. A window in front of a
         // managed one that contains the point owns the press, so the managed
         // window below it must not gate anything.
-        let Some(hit) = windows
+        // Ignore non-Normal window layers (transparent overlays, status/helper
+        // layers) so they cannot shadow a managed window press. First match
+        // exact bounds; if missed (e.g. macOS outer resize border), allow an
+        // 8pt margin around managed normal windows.
+        let hit = windows
             .iter()
-            .filter(|window| window.is_on_screen)
-            .find(|window| {
-                window.pid != own_pid
-                    && window
-                        .cg_bounds
-                        .is_some_and(|bounds| bounds.contains(point))
+            .filter(|window| {
+                window.is_on_screen
+                    && window.pid != own_pid
+                    && window.layer == spool_domain::WindowLayer::Normal
             })
-        else {
+            .find(|window| {
+                window
+                    .cg_bounds
+                    .is_some_and(|bounds| bounds.contains(point))
+            })
+            .or_else(|| {
+                const RESIZE_BORDER_MARGIN: f64 = 8.0;
+                windows
+                    .iter()
+                    .filter(|window| {
+                        window.is_on_screen
+                            && window.pid != own_pid
+                            && window.layer == spool_domain::WindowLayer::Normal
+                    })
+                    .find(|window| {
+                        window.cg_bounds.is_some_and(|bounds| {
+                            let expanded = spool_domain::Rect::new(
+                                bounds.origin.x - RESIZE_BORDER_MARGIN,
+                                bounds.origin.y - RESIZE_BORDER_MARGIN,
+                                bounds.size.width + RESIZE_BORDER_MARGIN * 2.0,
+                                bounds.size.height + RESIZE_BORDER_MARGIN * 2.0,
+                            );
+                            expanded.contains(point)
+                        })
+                    })
+            });
+        let Some(hit) = hit else {
             return;
         };
         // A stand-in covering the real window receives the press itself; its

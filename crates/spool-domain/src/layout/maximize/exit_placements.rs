@@ -168,7 +168,11 @@ pub fn apply_maximize_exit_placements(
                 screen_bounds,
                 target_face,
             );
-            let capture = exit_snapshot_target(effect, Some(target_face));
+            // Reuse the sibling's cached screenshot for a fitting pull-back
+            // instead of registering a fresh offscreen capture per sibling
+            // (avoids capture storms on Maximize exit); unfitting Resident
+            // proxies still register their snapshot target.
+            let capture = effect.snapshot_target();
             cover_transition_parts(window_id, Some(push_out_start), capture, standins);
             memory.clear_mismatch(window_id);
             memory.record_applied(window_id, effect);

@@ -122,6 +122,12 @@ where
             );
         }
         self.fly_pending_stand_in_flights(pass_now);
+        // Keep the Maximize target cover ordered above pushed-out siblings.
+        for flight in &report.standin_cover_flights {
+            if flight.intent != spool_domain::FlightIntent::DismissParked {
+                self.standins.order_in_standin(flight.window_id);
+            }
+        }
         let animated = self.presentation.animated_windows();
         self.standins
             .set_transition_resize_parking_suppressed(&animated);

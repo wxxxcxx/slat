@@ -43,6 +43,13 @@ pub(super) fn target_origin_for_push(
         .unwrap_or(target_rect)
 }
 
+fn rects_intersect(lhs: Rect, rhs: Rect) -> bool {
+    lhs.origin.x < rhs.origin.x + rhs.size.width
+        && lhs.origin.x + lhs.size.width > rhs.origin.x
+        && lhs.origin.y < rhs.origin.y + rhs.size.height
+        && lhs.origin.y + lhs.size.height > rhs.origin.y
+}
+
 /// Attempt to start an off-screen push-out cover flight for a visible sibling
 /// window entering Maximize. Returns `true` when the sibling was handled (its
 /// cover presented, real window parked, and flight/rejection recorded).
@@ -62,7 +69,7 @@ pub(super) fn try_push_out_sibling(
     report: &mut LayoutPassReport,
 ) -> bool {
     let sibling_face = cover_visible_frame(last_applied, window_id, standins)
-        .or_else(|| live_frame.filter(|frame| crate::frame_is_visible(*frame, &[screen_bounds])));
+        .or_else(|| live_frame.filter(|frame| rects_intersect(*frame, screen_bounds)));
     let Some(face) = sibling_face else {
         return false;
     };

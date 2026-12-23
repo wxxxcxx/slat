@@ -175,6 +175,12 @@ where
                 "layout transitions landed",
                 landed.iter().map(|(window_id, _)| *window_id).collect(),
             );
+            // Keep floating windows and any still-flying floating release
+            // covers raised above newly landed tiled windows.
+            self.raise_floating_windows();
+            for window_id in self.presentation.release_proxy_windows() {
+                self.standins.order_in_standin(window_id);
+            }
         }
         if !retained.is_empty() {
             self.report_transition_diagnostic(

@@ -233,17 +233,7 @@ where
                         .tiling_window_id()
                         .or_else(|| focus.floating_window_id())
                 });
-                if layer == spool_domain::WindowClass::Floating
-                    && self.desktop_io_enabled
-                    && let Some((window_id, proxy_rect, target_rect)) = toggle_floating_restore
-                {
-                    self.begin_proxy_release_animation(
-                        window_id,
-                        proxy_rect,
-                        target_rect,
-                        Instant::now(),
-                    );
-                } else if layer == spool_domain::WindowClass::Tiled
+                if layer == spool_domain::WindowClass::Tiled
                     && self.desktop_io_enabled
                     && let Some(window_id) = toggled
                     && let Some(surface) = self.active_surface(window_id)
@@ -261,6 +251,22 @@ where
                     memory.record_live_frame(window_id, live_frame);
                 }
                 self.apply_reflow_layout();
+                if layer == spool_domain::WindowClass::Floating
+                    && self.desktop_io_enabled
+                    && let Some((window_id, proxy_rect, target_rect)) = toggle_floating_restore
+                {
+                    self.begin_proxy_release_animation(
+                        window_id,
+                        proxy_rect,
+                        target_rect,
+                        Instant::now(),
+                    );
+                    self.standins.order_in_standin(window_id);
+                } else if layer == spool_domain::WindowClass::Tiled
+                    && let Some(window_id) = toggled
+                {
+                    self.standins.order_in_standin(window_id);
+                }
                 self.retain_managed_standins();
                 let owner = match (layer, toggled) {
                     (WindowClass::Floating, Some(window_id)) => FocusOwner::Floating(window_id),
@@ -271,6 +277,9 @@ where
                     toggled.and_then(|window_id| self.active_surface(window_id)),
                     owner,
                 );
+                if layer == spool_domain::WindowClass::Floating {
+                    self.raise_floating_windows();
+                }
                 // The e2e fake desktop reports the window this command just
                 // activated; desktop IO being off is exactly why nothing else
                 // would.

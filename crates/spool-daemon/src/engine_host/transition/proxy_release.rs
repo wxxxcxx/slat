@@ -101,6 +101,7 @@ where
         let fade_out_ms = u64::from(self.spaces.config().standin_fade_out_duration_ms);
         match self.writer.write(surface, WriteIntent::unpark(target)) {
             Ok(()) => {
+                let _ = self.writer.raise(surface);
                 self.standins.dismiss_with_fade(window_id, fade_out_ms);
                 self.standins.unregister_snapshot(window_id);
                 if let Some(space) = self.spaces.window_space(window_id)
