@@ -193,7 +193,7 @@ where
     /// Resolve multiple accumulated relative `alt+[` / `alt+]` steps against
     /// the focus display's Space strip, starting from any in-flight switch
     /// target before falling back to the live current Space.
-    pub(crate) fn resolve_multi_step_space(&self, steps: isize) -> Option<SpaceId> {
+    pub(crate) fn resolve_multi_step_space(&self, steps: isize, wrap: bool) -> Option<SpaceId> {
         if steps == 0 {
             return None;
         }
@@ -215,7 +215,8 @@ where
             })
             .or(focus_display.current_space)?;
         for _ in 0..steps.unsigned_abs() {
-            cursor = spool_domain::adjacent_space(&focus_display, cursor, step).unwrap_or(cursor);
+            cursor = spool_domain::adjacent_space_with_wrap(&focus_display, cursor, step, wrap)
+                .unwrap_or(cursor);
         }
         Some(cursor)
     }

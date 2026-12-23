@@ -99,6 +99,10 @@ fn ratio_operation(action: LayoutRatioAction) -> &'static str {
 fn space_target_params(target: SpaceTarget) -> HashMap<String, String> {
     match target {
         SpaceTarget::Step(step) => HashMap::from([("direction".into(), step.as_str().into())]),
+        SpaceTarget::StepWrap(step) => HashMap::from([
+            ("direction".into(), step.as_str().into()),
+            ("wrap".into(), "true".into()),
+        ]),
         SpaceTarget::Id(space) => HashMap::from([("spaceId".into(), space.0.to_string())]),
         SpaceTarget::Index(index) => HashMap::from([("index".into(), index.to_string())]),
     }

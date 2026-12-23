@@ -248,6 +248,12 @@ fn switch_space_to_empty_secondary_space_keeps_focus_display_for_relative_target
         host.switch_space_target(spool_domain::SpaceTarget::Step(
             spool_domain::SpaceStep::Next
         )),
+        SpaceSwitchCommandOutcome::Noop
+    );
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::StepWrap(
+            spool_domain::SpaceStep::Next
+        )),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));

@@ -135,6 +135,7 @@ impl HotkeyCommand {
 fn target_summary(target: &SpaceTarget) -> String {
     match target {
         SpaceTarget::Step(step) => format!("direction={}", step.as_str()),
+        SpaceTarget::StepWrap(step) => format!("direction={} wrap=true", step.as_str()),
         SpaceTarget::Id(space) => format!("spaceId={}", space.0),
         SpaceTarget::Index(index) => format!("index={index}"),
     }

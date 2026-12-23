@@ -111,29 +111,37 @@ pub(crate) fn parse_space_target(
 ) -> Option<spool_domain::SpaceTarget> {
     let params = params?;
     if params.keys().any(|key| {
-        !(matches!(key.as_str(), "direction" | "spaceId" | "index")
+        !(matches!(key.as_str(), "direction" | "spaceId" | "index" | "wrap")
             || allow_follow && key == "follow")
     }) {
         return None;
     }
+    let wrap = match params.get("wrap").map(String::as_str) {
+        None => None,
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        Some(_) => return None,
+    };
     let direction = params.get("direction");
     let space_id = params.get("spaceId");
     let index = params.get("index");
     match (direction, space_id, index) {
         (Some(direction), None, None) => match direction.as_str() {
-            "next" => Some(spool_domain::SpaceTarget::Step(
+            "next" => Some(spool_domain::SpaceTarget::step(
                 spool_domain::SpaceStep::Next,
+                wrap.unwrap_or(false),
             )),
-            "prev" => Some(spool_domain::SpaceTarget::Step(
+            "prev" => Some(spool_domain::SpaceTarget::step(
                 spool_domain::SpaceStep::Prev,
+                wrap.unwrap_or(false),
             )),
             _ => None,
         },
-        (None, Some(space_id), None) => space_id
+        (None, Some(space_id), None) if wrap.is_none() => space_id
             .parse::<u64>()
             .ok()
             .map(|id| spool_domain::SpaceTarget::Id(spool_domain::SpaceId(id))),
-        (None, None, Some(index)) => index
+        (None, None, Some(index)) if wrap.is_none() => index
             .parse::<usize>()
             .ok()
             .filter(|index| *index > 0)

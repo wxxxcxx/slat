@@ -4,7 +4,7 @@ use crate::value::{ObjectEntry, field_path, index_path};
 use spool_domain::{HotkeyAction, HotkeyCommand, KeyBinding, KeyChord};
 use std::collections::HashMap;
 
-const KEY_FIELDS: [&str; 7] = [
+const KEY_FIELDS: [&str; 8] = [
     "chord",
     "action",
     "direction",
@@ -12,6 +12,7 @@ const KEY_FIELDS: [&str; 7] = [
     "index",
     "displayId",
     "follow",
+    "wrap",
 ];
 
 impl Validator<'_> {
@@ -56,13 +57,15 @@ impl Validator<'_> {
             let space_index = self.optional_index(fields, "index", &path)?;
             let display_id = self.optional_string(fields, "displayId", &path)?;
             let follow = self.optional_bool(fields, "follow", &path)?;
-            let command = HotkeyCommand::from_parts(
+            let wrap = self.optional_bool(fields, "wrap", &path)?;
+            let command = HotkeyCommand::from_parts_with_wrap(
                 action,
                 direction.as_deref(),
                 space_id.as_deref(),
                 space_index,
                 display_id.as_deref(),
                 follow,
+                wrap,
             )
             .map_err(|error| self.error(item.span, &path, error.to_string()))?;
             if let Some(earlier) = positions_by_chord.insert(chord, index) {

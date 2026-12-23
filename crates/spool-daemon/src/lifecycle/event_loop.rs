@@ -57,7 +57,8 @@ pub(crate) fn install_hotkeys(
                     // targets replace any pending relative count.
                     match &action.command {
                         spool_domain::HotkeyCommand::SwitchSpace(
-                            spool_domain::SpaceTarget::Step(step),
+                            spool_domain::SpaceTarget::Step(step)
+                            | spool_domain::SpaceTarget::StepWrap(step),
                         ) => {
                             let delta = match step {
                                 spool_domain::SpaceStep::Next => 1,
@@ -201,19 +202,22 @@ pub(crate) fn start_engine_loop(
                 let step_delta = std::mem::take(&mut *switch_step_delta.borrow_mut());
                 switch_pending.store(false, Ordering::Relaxed);
                 if let Some(mut binding) = superseding_switch {
-                    let is_relative = matches!(
-                        binding.command,
-                        spool_domain::HotkeyCommand::SwitchSpace(spool_domain::SpaceTarget::Step(
-                            _
-                        ))
-                    );
+                    let (is_relative, wrap) = match binding.command {
+                        spool_domain::HotkeyCommand::SwitchSpace(
+                            spool_domain::SpaceTarget::Step(_),
+                        ) => (true, false),
+                        spool_domain::HotkeyCommand::SwitchSpace(
+                            spool_domain::SpaceTarget::StepWrap(_),
+                        ) => (true, true),
+                        _ => (false, false),
+                    };
                     let skip_cancelled = is_relative && step_delta == 0;
                     if !skip_cancelled {
                         if is_relative
                             && step_delta.abs() > 1
                             && let Some(target_space) = engine_for_pump
                                 .borrow()
-                                .resolve_multi_step_space(step_delta)
+                                .resolve_multi_step_space(step_delta, wrap)
                         {
                             binding.command = spool_domain::HotkeyCommand::SwitchSpace(
                                 spool_domain::SpaceTarget::Id(target_space),

@@ -6,8 +6,9 @@ mod tests;
 mod types;
 
 pub use resolve::{
-    active_display, adjacent_display, adjacent_space, focus_display, resolve_display_target,
-    resolve_space_target, resolve_space_target_from, space_at_index, space_strip_ordinal,
+    active_display, adjacent_display, adjacent_space, adjacent_space_with_wrap, focus_display,
+    resolve_display_target, resolve_space_target, resolve_space_target_from, space_at_index,
+    space_strip_ordinal,
 };
 pub use types::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,

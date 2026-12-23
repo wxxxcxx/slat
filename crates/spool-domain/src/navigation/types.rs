@@ -25,11 +25,26 @@ impl SpaceStep {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SpaceTarget {
+    /// Relative step (`next`/`prev`) without wrapping past the strip ends
+    /// (default for `alt+[` / `alt+]`).
     Step(SpaceStep),
+    /// Relative step (`next`/`prev`) with wrap-around across the strip ends
+    /// (`wrap = true`).
+    StepWrap(SpaceStep),
     Id(SpaceId),
     /// The display's own Nth Space, 1-based. Unlike `Id`, this is an ordinal in
     /// the display's Space order, not a macOS Space identifier.
     Index(usize),
+}
+
+impl SpaceTarget {
+    pub const fn step(step: SpaceStep, wrap: bool) -> Self {
+        if wrap {
+            Self::StepWrap(step)
+        } else {
+            Self::Step(step)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

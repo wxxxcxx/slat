@@ -92,13 +92,36 @@ fn relative_space_steps_through_every_entry_in_the_display_order() {
             resolve_space_target(
                 &[display.clone()],
                 &DisplayId("main".into()),
-                &SpaceTarget::Step(SpaceStep::Next)
+                &SpaceTarget::StepWrap(SpaceStep::Next)
             )
             .map(|resolved| resolved.space),
             Some(expected_next),
-            "resolved next from {current:?}"
+            "wrapped next from {current:?}"
         );
     }
+    // Default `Step` does not wrap past the ends of the strip.
+    display.current_space = Some(SpaceId(3794));
+    assert_eq!(
+        resolve_space_target(
+            &[display.clone()],
+            &DisplayId("main".into()),
+            &SpaceTarget::Step(SpaceStep::Next)
+        )
+        .map(|resolved| resolved.space),
+        Some(SpaceId(3794)),
+        "default next stops at the last Space"
+    );
+    display.current_space = Some(SpaceId(1));
+    assert_eq!(
+        resolve_space_target(
+            &[display],
+            &DisplayId("main".into()),
+            &SpaceTarget::Step(SpaceStep::Prev)
+        )
+        .map(|resolved| resolved.space),
+        Some(SpaceId(1)),
+        "default prev stops at the first Space"
+    );
 }
 
 #[test]

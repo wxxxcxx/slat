@@ -64,7 +64,8 @@ pub fn resolve_space_target_from(
     in_flight_origin: Option<SpaceId>,
 ) -> Option<ResolvedSpaceTarget> {
     match target {
-        SpaceTarget::Step(step) => {
+        SpaceTarget::Step(step) | SpaceTarget::StepWrap(step) => {
+            let wrap = matches!(target, SpaceTarget::StepWrap(_));
             let display = displays
                 .iter()
                 .find(|display| &display.id == focus_display_id)
@@ -77,7 +78,7 @@ pub fn resolve_space_target_from(
                         .is_some_and(|spaces| spaces.iter().any(|s| s.id == *space))
                 })
                 .or(display.current_space)?;
-            let space = adjacent_space(display, origin, *step).unwrap_or(origin);
+            let space = adjacent_space_with_wrap(display, origin, *step, wrap).unwrap_or(origin);
             Some(ResolvedSpaceTarget {
                 display: display.clone(),
                 space,
@@ -128,8 +129,28 @@ pub fn resolve_display_target(
 /// order, including wrapping across the strip boundary. A display that lists
 /// only the current Space has no neighbour.
 pub fn adjacent_space(display: &DisplayInfo, current: SpaceId, step: SpaceStep) -> Option<SpaceId> {
+    adjacent_space_with_wrap(display, current, step, true)
+}
+
+/// The Space one step away from `current` in this display's own Space order.
+/// When `wrap` is `false`, stepping past the first or last Space returns `None`
+/// instead of wrapping around.
+pub fn adjacent_space_with_wrap(
+    display: &DisplayInfo,
+    current: SpaceId,
+    step: SpaceStep,
+    wrap: bool,
+) -> Option<SpaceId> {
     let spaces = display.spaces.as_ref()?;
     let current_index = spaces.iter().position(|space| space.id == current)?;
+    if !wrap {
+        let next_index = match step {
+            SpaceStep::Next => current_index.checked_add(1)?,
+            SpaceStep::Prev => current_index.checked_sub(1)?,
+        };
+        let candidate = spaces.get(next_index)?;
+        return (candidate.id != current).then_some(candidate.id);
+    }
     for offset in 1..=spaces.len() {
         let index = match step {
             SpaceStep::Next => (current_index + offset) % spaces.len(),

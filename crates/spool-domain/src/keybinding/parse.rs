@@ -14,11 +14,41 @@ impl HotkeyCommand {
         display_id: Option<&str>,
         follow: Option<bool>,
     ) -> Result<Self, HotkeyCommandError> {
+        Self::from_parts_with_wrap(action, direction, space_id, index, display_id, follow, None)
+    }
+
+    pub fn from_parts_with_wrap(
+        action: HotkeyAction,
+        direction: Option<&str>,
+        space_id: Option<&str>,
+        index: Option<usize>,
+        display_id: Option<&str>,
+        follow: Option<bool>,
+        wrap: Option<bool>,
+    ) -> Result<Self, HotkeyCommandError> {
+        if wrap.is_some()
+            && !matches!(
+                action,
+                HotkeyAction::SwitchSpace | HotkeyAction::MoveContainerToSpace
+            )
+        {
+            return Err(command_error(action, "does not accept wrap"));
+        }
         let has_direction = direction.is_some();
         let has_space_id = space_id.is_some();
         let has_index = index.is_some();
         let has_display_id = display_id.is_some();
         let has_follow = follow.is_some();
+        let no_args = || {
+            reject_extra(
+                action,
+                has_direction,
+                has_space_id,
+                has_index,
+                has_display_id,
+                has_follow,
+            )
+        };
         let command = match action {
             HotkeyAction::Reconcile => {
                 reject_extra(
@@ -164,36 +194,15 @@ impl HotkeyCommand {
                 Self::Focus(FocusCommand::Floating)
             }
             HotkeyAction::FocusTiling => {
-                reject_extra(
-                    action,
-                    has_direction,
-                    has_space_id,
-                    has_index,
-                    has_display_id,
-                    has_follow,
-                )?;
+                no_args()?;
                 Self::Focus(FocusCommand::Tiling)
             }
             HotkeyAction::FocusOtherLayer => {
-                reject_extra(
-                    action,
-                    has_direction,
-                    has_space_id,
-                    has_index,
-                    has_display_id,
-                    has_follow,
-                )?;
+                no_args()?;
                 Self::Focus(FocusCommand::ToggleLayer)
             }
             HotkeyAction::ToggleWindowLayer => {
-                reject_extra(
-                    action,
-                    has_direction,
-                    has_space_id,
-                    has_index,
-                    has_display_id,
-                    has_follow,
-                )?;
+                no_args()?;
                 Self::ToggleWindowLayer
             }
             HotkeyAction::Quit => {
@@ -225,17 +234,17 @@ impl HotkeyCommand {
                 if has_display_id || has_follow {
                     return Err(command_error(
                         action,
-                        "accepts only direction, spaceId, or index",
+                        "accepts only direction, spaceId, index, or wrap",
                     ));
                 }
-                let target = space_target(action, direction, space_id, index)?;
+                let target = space_target(action, direction, space_id, index, wrap)?;
                 Self::SwitchSpace(target)
             }
             HotkeyAction::MoveContainerToSpace => {
                 if has_display_id {
                     return Err(command_error(action, "does not accept displayId"));
                 }
-                let target = space_target(action, direction, space_id, index)?;
+                let target = space_target(action, direction, space_id, index, wrap)?;
                 Self::MoveContainerToSpace {
                     target,
                     follow: follow.unwrap_or(false),
@@ -399,16 +408,21 @@ fn space_target(
     direction: Option<&str>,
     space_id: Option<&str>,
     index: Option<usize>,
+    wrap: Option<bool>,
 ) -> Result<SpaceTarget, HotkeyCommandError> {
     match (direction, space_id, index) {
         (Some(direction), None, None) => SpaceStep::parse(direction)
-            .map(SpaceTarget::Step)
+            .map(|step| SpaceTarget::step(step, wrap.unwrap_or(false)))
             .ok_or_else(|| command_error(action, "direction must be next or prev")),
-        (None, Some(space_id), None) => space_id
+        (None, Some(space_id), None) if wrap.is_none() => space_id
             .parse::<u64>()
             .map(|id| SpaceTarget::Id(SpaceId(id)))
             .map_err(|_| command_error(action, "spaceId must be an unsigned integer")),
-        (None, None, Some(index)) if index > 0 => Ok(SpaceTarget::Index(index)),
+        (None, None, Some(index)) if index > 0 && wrap.is_none() => Ok(SpaceTarget::Index(index)),
+        (None, Some(_), None) | (None, None, Some(_)) if wrap.is_some() => Err(command_error(
+            action,
+            "wrap requires direction next or prev",
+        )),
         (None, None, Some(_)) => Err(command_error(action, "index must be 1 or greater")),
         _ => Err(command_error(
             action,

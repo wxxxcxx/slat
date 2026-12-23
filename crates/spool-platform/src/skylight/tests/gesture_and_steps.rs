@@ -66,7 +66,7 @@ fn relative_space_target_and_gesture_delta_agree_on_the_reported_layout() {
         let resolved = resolve_space_target(
             &[display],
             &DisplayId("main".into()),
-            &SpaceTarget::Step(step),
+            &SpaceTarget::StepWrap(step),
         )
         .unwrap();
         assert_eq!(resolved.space, expected, "{step:?} from {current:?}");
