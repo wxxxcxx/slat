@@ -31,14 +31,6 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    /// One transient maximize pass over the current Known Space.
-    pub(in crate::engine_host) fn apply_maximize_layout_for(&mut self, display: &DisplayInfo) {
-        let Some(space) = self.spaces.current_space() else {
-            return;
-        };
-        self.apply_maximize_layout_in_space(space, display);
-    }
-
     pub(in crate::engine_host) fn apply_maximize_layout_in_space(
         &mut self,
         space: spool_domain::SpaceId,

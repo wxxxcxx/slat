@@ -80,7 +80,6 @@ fn switching_existing_tab_rebinds_without_reflow() {
     let slot_frame = world.borrow().frames[&WindowId(1)];
     let _ = host.scheduler.take_for_tick();
 
-    let slot_frame = world.borrow().frames[&WindowId(1)];
     set_old_offscreen_and_add(&world, WindowId(1), 3, Some(TAB_HASH));
     world.borrow_mut().frames.insert(WindowId(3), slot_frame);
     if let Some(live) = world

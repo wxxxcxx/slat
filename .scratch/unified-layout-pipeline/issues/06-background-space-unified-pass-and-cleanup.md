@@ -1,6 +1,6 @@
 # 06: 后台不可见 Space 收敛至统一入口、废弃代码清理与全量验证
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: 01, 02, 03, 04, 05
 Requires: macos-27, gui-session, accessibility, screen-recording, skylight, multi-space
 
@@ -26,8 +26,8 @@ Requires: macos-27, gui-session, accessibility, screen-recording, skylight, mult
 
 ## 验收标准
 
-- [ ] 后台不可见 Space 预排版通过唯一布局入口的 `SpaceVisibility::Hidden` 路径运行，确定性测试确认其零动画、不干扰前台 Space 与焦点、off-Space 写窗与 `present_on_space` 行为保持正常。
-- [ ] 全仓审查确认无残留的 `PassOrigin` 动画白名单逻辑，无多余并行布局入口。
-- [ ] 相关架构文档与 ADR 已同步更新，反映唯一布局入口、EUI 纠偏 / 替身动画 / 不可见瞬切模型及 Maximize 挤出/缩回机制。
-- [ ] 完整确定性套件与护栏全绿：`cargo test --workspace`、`swift test --package-path .`、`./scripts/check`、`./scripts/test-fast`、`./scripts/test-contract`、`./scripts/test-e2e`、`./scripts/build`。
+- [x] 后台不可见 Space 预排版通过唯一布局入口的 `SpaceVisibility::Hidden` 路径运行，确定性测试确认其零动画、不干扰前台 Space 与焦点、off-Space 写窗与 `present_on_space` 行为保持正常。
+- [x] 全仓审查确认无残留的 `PassOrigin` 动画白名单逻辑，无多余并行布局入口。
+- [x] 相关架构文档与 ADR 已同步更新，反映唯一布局入口、EUI 纠偏 / 替身动画 / 不可见瞬切模型及 Maximize 挤出/缩回机制。
+- [x] 完整确定性套件与护栏全绿：`cargo test --workspace`、`swift test --package-path .`、`./scripts/check`、`./scripts/test-fast`、`./scripts/test-contract`、`./scripts/test-e2e`、`./scripts/build`。
 - [ ] 真机回归受影响项登记完整（覆盖布局写入、切换浮动、新窗口出现、拖拽释放、Maximize 进出与多 Space 后台预排，`待人工验收`）。

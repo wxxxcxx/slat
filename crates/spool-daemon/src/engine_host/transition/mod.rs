@@ -22,6 +22,7 @@ use spool_domain::{
 };
 
 mod host;
+mod proxy_release;
 
 pub(super) use super::{EngineDesktop, EngineHost};
 

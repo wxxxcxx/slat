@@ -1,6 +1,6 @@
 # 03: 新窗口出现与原生 Tab 接管收敛至统一入口 Cached 模式
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: 01
 Requires: macos-27, gui-session, accessibility, screen-recording, skylight
 
@@ -26,12 +26,12 @@ Requires: macos-27, gui-session, accessibility, screen-recording, skylight
 
 ## 验收标准
 
-- [ ] `place_appeared_window` 与 `try_rebind_appeared_tab_surface` 中的裸 `writer.write` 与手写 `standins.present` 已移除，全部改走唯一布局入口的 `Cached` 模式。
-- [ ] 确定性测试覆盖：
+- [x] `place_appeared_window` 与 `try_rebind_appeared_tab_surface` 中的裸 `writer.write` 与手写 `standins.present` 已移除，全部改走唯一布局入口的 `Cached` 模式。
+- [x] 确定性测试覆盖：
   - 新窗口出现且有可见初始 frame 时，新窗口与被挤开的旧窗口在同一次 `Cached` 布局中同步触发替身动画，无需等待全量快照；
   - 新窗口无可见起点时，旧窗口动画滑开、新窗口直接落位；
   - 规则判定为 Floating/Ignored 的新窗口不触发平铺重排；
   - 原生 Tab 切换接管后新 surface 通过统一入口对齐槽位；
   - 后续全量快照就绪走 `Live` 对账时，不产生重复动画或抖动。
-- [ ] `cargo test -p spool-domain` 与 `cargo test -p spool-daemon` 全绿，`cargo fmt --all --check` 通过。
+- [x] `cargo test -p spool-domain` 与 `cargo test -p spool-daemon` 全绿，`cargo fmt --all --check` 通过。
 - [ ] 真机验证：打开新应用窗口及切换原生 Tab 时响应迅速，旧窗口平滑滑开、新窗口平滑归位，无闪烁或被应用开窗动画打回（`待人工验收`）。

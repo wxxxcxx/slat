@@ -67,21 +67,6 @@ where
         )
     }
 
-    pub(super) fn apply_interactive_layout_for(
-        &mut self,
-        display: &DisplayInfo,
-        origin: spool_domain::PassOrigin,
-        write_through: &BTreeSet<LogicalWindowId>,
-    ) -> Option<LayoutPassReport> {
-        self.apply_tiling_layout_for(
-            display,
-            LayoutFactSource::Cached { interactive: true },
-            origin,
-            SpaceVisibility::Visible,
-            write_through,
-        )
-    }
-
     pub(super) fn apply_layout_for(
         &mut self,
         display: &DisplayInfo,

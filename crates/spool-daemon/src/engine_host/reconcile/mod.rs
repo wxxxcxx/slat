@@ -4,9 +4,8 @@ use super::{APPEARED_WRITE_CONFIRM_DELAY, ParkedRescue, describe_rect, frames_cl
 use super::{EngineHost, MaximizeExitAttempt};
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, LogicalWindowId,
-    ManualReconcileOutcome, PauseReason, PlannedWindowWrite, Reach, SpaceId, SystemEvent,
-    TransitionKind, WindowClass, WindowFactChange, WindowId, WindowWriteError, WindowWriting,
-    WriteAxes, WriteIntent, WriteKind,
+    ManualReconcileOutcome, PauseReason, Reach, SpaceId, SystemEvent, TransitionKind, WindowClass,
+    WindowFactChange, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -372,34 +371,6 @@ where
             BTreeMap::new(),
         ));
         Some(found)
-    }
-
-    fn report_appeared_window_placed(
-        &self,
-        window_id: WindowId,
-        space: SpaceId,
-        display: &DisplayInfo,
-        planned: PlannedWindowWrite,
-    ) {
-        let mut fields = BTreeMap::new();
-        fields.insert("window".into(), window_id.0.to_string());
-        fields.insert("space".into(), space.0.to_string());
-        fields.insert("display".into(), display.id.0.clone());
-        fields.insert(
-            "action".into(),
-            match planned {
-                PlannedWindowWrite::Place(_) => "place",
-                PlannedWindowWrite::Cover { .. } => "park",
-            }
-            .into(),
-        );
-        fields.insert("frame".into(), super::describe_rect(planned.frame()));
-        self.desktop_diagnostics.report(DiagnosticEvent::new(
-            DiagnosticLevel::Debug,
-            "appeared window placed before the settled pass",
-            fields,
-            BTreeMap::new(),
-        ));
     }
 
     fn report_appeared_window_deferred(&self, window_id: WindowId, reason: &str, detail: String) {

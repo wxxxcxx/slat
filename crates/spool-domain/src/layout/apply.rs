@@ -1,12 +1,4 @@
 //! The layout landing: the one write sink for preview decisions.
-//!
-//! Both passes' `apply_*_preview_with_transitions` entry points resolve their
-//! entries into [`LandingEntry`]s — the settled diff action or the
-//! presentation strategy's decision, whichever produced them — and hand them
-//! to [`land`]. The landing owns every behavior the two passes used to carry
-//! twice: the report bookkeeping, the presentation begin leg, the instant
-//! write sink, and the memory policy. The passes differ only in the
-//! [`CommitPolicy`] they pass and in how they resolve decisions.
 
 use super::effect::{
     LayoutEffect, WriteNote, apply_effect, apply_effect_from_park, finish_effect, prepare_effect,
@@ -69,13 +61,8 @@ pub(in crate::layout) enum Landing {
 pub(in crate::layout) struct Commit {
     pub(in crate::layout) reason: LayoutWindowReason,
     pub(in crate::layout) mismatch: Option<MismatchRetry>,
-    /// The axes an `Instant` write sends. Only the tween settle check narrows
-    /// it (ADR-0044 Amendment 6); every other commit is whole-frame.
     pub(in crate::layout) axes: WriteAxes,
-    /// `true` when a pointer gesture already parked the real window behind a
-    /// followed stand-in (`write_through`): a fitting target emits one direct
-    /// `Unpark` and withdraws the cover; a `SnapshotProxy` keeps the existing
-    /// park without issuing a redundant park write.
+    /// `true` when a pointer gesture already parked the real window (`write_through`).
     pub(in crate::layout) already_parked: bool,
 }
 
@@ -307,37 +294,16 @@ pub(in crate::layout) fn land(
                     && memory.has_standin_proxy(window_id);
                 let mut retained_standin = false;
                 let result = if commit.already_parked {
-                    match effect {
-                        LayoutEffect::PlaceRealWindow(target) => {
-                            let res = writer.write(
-                                crate::ids::legacy_logical_to_surface(window_id),
-                                crate::WriteIntent::unpark(target),
-                            );
-                            if res.is_ok() {
-                                finish_effect(
-                                    window_id,
-                                    effect,
-                                    standins,
-                                    facts.standin_fade_out_duration_ms,
-                                );
-                            } else if let Err(ref error) = res {
-                                report_error(
-                                    diagnostics,
-                                    "window write refused",
-                                    window_id,
-                                    error.to_string(),
-                                    title,
-                                    &mut report,
-                                );
-                            }
-                            res
-                        }
-                        LayoutEffect::SnapshotProxy { .. } => {
-                            prepare_effect(window_id, effect, standins);
-                            Ok(())
-                        }
-                        LayoutEffect::ParkedRealWindow { .. } => Ok(()),
-                    }
+                    super::transitions::apply_already_parked_effect(
+                        window_id,
+                        effect,
+                        title,
+                        writer,
+                        diagnostics,
+                        standins,
+                        &mut report,
+                        facts.standin_fade_out_duration_ms,
+                    )
                 } else if from_proxy {
                     let (result, retained) = apply_proxy_placement(
                         window_id,

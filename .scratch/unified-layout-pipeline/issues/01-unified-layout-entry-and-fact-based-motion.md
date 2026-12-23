@@ -1,6 +1,6 @@
 # 01: 建立唯一布局驱动入口与基于事实的动画决策
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: none
 Requires: macos-27, gui-session, accessibility, screen-recording, skylight
 
@@ -26,12 +26,12 @@ Requires: macos-27, gui-session, accessibility, screen-recording, skylight
 
 ## 验收标准
 
-- [ ] 域层与 daemon 层收敛出唯一平铺布局入口，支持 `FactSource` 与 `SpaceVisibility`，原 Settled/Interactive 差异化的收尾（`mark_overlay_stack_dirty`、`defer_layout_if_unreadable`）全部统一。
-- [ ] `NativeAnim` 不再依赖 `PassOrigin::begins_layout_animation()` 白名单；新增确定性单元测试覆盖：
+- [x] 域层与 daemon 层收敛出唯一平铺布局入口，支持 `FactSource` 与 `SpaceVisibility`，原 Settled/Interactive 差异化的收尾（`mark_overlay_stack_dirty`、`defer_layout_if_unreadable`）全部统一。
+- [x] `NativeAnim` 不再依赖 `PassOrigin::begins_layout_animation()` 白名单；新增确定性单元测试覆盖：
   - 目标槽位变化 + 可见 Space + 有屏幕内起点 → 返回 `Begin`（替身动画）；
   - 目标槽位未变（漂移纠偏 / `TweenSettleCheck`）→ 返回 `Write`（保留系统 EUI，不建替身）；
   - 目标槽位变化 + 不可见 Space 或无屏幕内起点 → 返回 `Write`（瞬切终态）。
-- [ ] 新增/更新 daemon 确定性测试覆盖：启动接管、重新开启平铺、规则移动/撤销、`WindowRestored`/`ApplicationUnhidden` 均在可见 Space 上触发替身动画，且 `WindowMoved` 漂移纠偏走 EUI 直接写。
-- [ ] 成员对账中因白名单引入的 `layout_deferred` 补丁（Item #131 Fix C）已移除，窗口消失与窗口进入对称工作。
-- [ ] `cargo test -p spool-domain` 与 `cargo test -p spool-daemon` 全绿，`cargo fmt --all --check` 通过。
+- [x] 新增/更新 daemon 确定性测试覆盖：启动接管、重新开启平铺、规则移动/撤销、`WindowRestored`/`ApplicationUnhidden` 均在可见 Space 上触发替身动画，且 `WindowMoved` 漂移纠偏走 EUI 直接写。
+- [x] 成员对账中因白名单引入的 `layout_deferred` 补丁（Item #131 Fix C）已移除，窗口消失与窗口进入对称工作。
+- [x] `cargo test -p spool-domain` 与 `cargo test -p spool-daemon` 全绿，`cargo fmt --all --check` 通过。
 - [ ] 真机验证：启动接管、重开平铺、规则撤销与漂移纠偏在真实 macOS 桌面上的替身动画 / EUI 过渡表现正常（`待人工验收`）。

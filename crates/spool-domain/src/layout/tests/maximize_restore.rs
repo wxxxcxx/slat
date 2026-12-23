@@ -496,51 +496,41 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         !events
             .iter()
             .any(|event| event == &format!("animated-write:{}", neighbour.0)),
-        "the neighbour never animates: {events:?}"
     );
     assert!(
         !events
             .iter()
             .any(|event| event == &format!("animated-write:{}", target.0)),
-        "the real target never animates: its cover carries the enlarge: {events:?}"
     );
+    let max_rect = maximize_rect(screen, &fixture.tree.config);
+    let target_flight = report
+        .standin_cover_flights
+        .iter()
+        .find(|f| f.window_id == target);
     assert_eq!(
-        report
-            .standin_cover_flights
-            .iter()
-            .find(|flight| flight.window_id == target)
-            .copied(),
+        target_flight.copied(),
         Some(crate::StandInCoverFlight {
             window_id: target,
             from: proxy_rect,
-            to: maximize_target_rect(
-                screen,
-                fixture.tree.config.space_padding,
-                fixture.tree.config.container_padding
-            ),
-            intent: crate::FlightIntent::Land,
+            to: max_rect,
+            intent: crate::FlightIntent::Land
         }),
-        "the target's cover flies to the Maximize frame"
     );
-    let sibling_flight = report
+    let sib = report
         .standin_cover_flights
         .iter()
-        .find(|flight| flight.window_id == neighbour)
-        .expect("the visible neighbour pushes out offscreen in the same pass");
-    assert_eq!(sibling_flight.intent, crate::FlightIntent::DismissParked);
-    assert!(!crate::frame_is_visible(sibling_flight.to, &[screen]));
+        .find(|f| f.window_id == neighbour)
+        .expect("sib");
+    assert_eq!(sib.intent, crate::FlightIntent::DismissParked);
+    assert!(!crate::frame_is_visible(sib.to, &[screen]));
     let target_result = report
         .window_results
         .iter()
-        .find(|result| result.window_id == target)
-        .expect("the target reported");
+        .find(|r| r.window_id == target)
+        .unwrap();
     assert_eq!(target_result.transition.kind, TransitionKind::Instant);
 }
 
-/// Item #167 (exit): the target currently presented by a cover keeps its
-/// visible motion on the cover. The cover flies from the Maximize frame to the
-/// restored container frame and the endpoint writes the real window there, so
-/// the exit never teleports the cover.
 #[test]
 fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
     let id = LogicalWindowId(5_400_740);

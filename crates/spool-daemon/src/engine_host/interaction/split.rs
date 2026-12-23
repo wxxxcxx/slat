@@ -25,8 +25,8 @@
 
 use super::*;
 use spool_domain::{
-    FrameTransition, Rect, SlotProfile, StandInContent, StandInMode, TransitionKind, WindowLimits,
-    WriteIntent, accommodates, calculate_offscreen_rect, cover_transition,
+    FrameTransition, Rect, SlotProfile, StandInMode, TransitionKind, WriteIntent,
+    calculate_offscreen_rect, cover_transition,
 };
 
 /// One dragged cascade window covered by the Split Handle drag.
@@ -260,22 +260,6 @@ where
             }
         }
         targets
-    }
-
-    fn split_handle_follow_limits(&self, window_id: LogicalWindowId) -> WindowLimits {
-        if let Some(limits) = self
-            .spaces
-            .current_view()
-            .and_then(|view| view.layout_memory().known_limits(window_id))
-        {
-            return limits;
-        }
-        let Some(surface) = self.active_surface(window_id) else {
-            return WindowLimits::unconstrained();
-        };
-        self.desktop
-            .size_limits(surface)
-            .unwrap_or_else(|_| WindowLimits::unconstrained())
     }
 
     /// The Split Handle release: ends the drag, re-judges the pointer, settles

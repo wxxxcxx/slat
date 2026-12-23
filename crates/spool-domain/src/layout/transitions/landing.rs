@@ -1,11 +1,54 @@
-use super::super::effect::{LayoutEffect, finish_effect};
-use super::super::reconcile::{LayoutMemory, emit_window_error};
+use super::super::effect::{LayoutEffect, finish_effect, prepare_effect};
+use super::super::reconcile::{LayoutMemory, emit_window_error, report_error};
+use super::super::report::LayoutPassReport;
 use super::resident::{effect_landed, report_retained_standin};
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, StandInPresenter,
-    WindowReading, WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
+    WindowReading, WindowWriteError, WindowWriting, WriteIntent, ids::legacy_logical_to_surface,
 };
 use std::collections::BTreeMap;
+
+/// Commit an already-parked window (`write_through` from a pointer gesture):
+/// a fitting target emits one direct `Unpark` and withdraws the cover; a
+/// `SnapshotProxy` keeps the existing park without a redundant park write.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::layout) fn apply_already_parked_effect(
+    window_id: LogicalWindowId,
+    effect: LayoutEffect,
+    title: Option<&str>,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    report: &mut LayoutPassReport,
+    fade_out_ms: u32,
+) -> Result<(), WindowWriteError> {
+    match effect {
+        LayoutEffect::PlaceRealWindow(target) => {
+            let res = writer.write(
+                legacy_logical_to_surface(window_id),
+                WriteIntent::unpark(target),
+            );
+            if res.is_ok() {
+                finish_effect(window_id, effect, standins, fade_out_ms);
+            } else if let Err(ref error) = res {
+                report_error(
+                    diagnostics,
+                    "window write refused",
+                    window_id,
+                    error.to_string(),
+                    title,
+                    report,
+                );
+            }
+            res
+        }
+        LayoutEffect::SnapshotProxy { .. } => {
+            prepare_effect(window_id, effect, standins);
+            Ok(())
+        }
+        LayoutEffect::ParkedRealWindow { .. } => Ok(()),
+    }
+}
 
 /// Land one finished transition timeline: one `Unpark` placement at the
 /// target frame, followed by the stand-in withdrawal (ADR-0021: write first,

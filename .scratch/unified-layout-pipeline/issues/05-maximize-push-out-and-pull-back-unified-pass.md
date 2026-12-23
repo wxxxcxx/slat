@@ -1,6 +1,6 @@
 # 05: Maximize / Monocle 进出收敛至统一入口并实现挤出/缩回屏幕动画
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: 01
 Requires: macos-27, gui-session, accessibility, screen-recording, skylight
 
@@ -33,11 +33,11 @@ Requires: macos-27, gui-session, accessibility, screen-recording, skylight
 
 ## 验收标准
 
-- [ ] 域层新增纯函数计算兄弟窗相对目标窗的挤出屏幕外 rect，单元测试覆盖左、右、上、下、左上/右上/左下/右下 8 个相对方位以及多窗排列场景，确保挤出终点完全在 `screen_bounds` 之外且方向正确。
-- [ ] Maximize 进入、重排与退出全部走唯一布局入口与统一 `finish_layout_pass`，`begin_cover_flight`、`pending_maximize_exit_siblings`、`pending_maximize_standin_settle` 已移除。
-- [ ] 确定性测试覆盖：
+- [x] 域层新增纯函数计算兄弟窗相对目标窗的挤出屏幕外 rect，单元测试覆盖左、右、上、下、左上/右上/左下/右下 8 个相对方位以及多窗排列场景，确保挤出终点完全在 `screen_bounds` 之外且方向正确。
+- [x] Maximize 进入、重排与退出全部走唯一布局入口与统一 `finish_layout_pass`，`begin_cover_flight`、`pending_maximize_exit_siblings`、`pending_maximize_standin_settle` 已移除。
+- [x] 确定性测试覆盖：
   - 进入最大化时，目标窗与所有平铺兄弟窗、非 pass-through 普通浮动窗在同一 pass 中同步发起替身飞行；兄弟窗飞至屏幕外终点后撤替身并保持 park；pass-through 窗口不动；
   - 退出最大化时，目标窗与所有兄弟窗从屏幕外贴边起点同步飞回各自目标位置，放得下的 `unpark` 并淡出，放不下的保留 `Resident` 替身；
   - 动画中途再次按 Maximize（中断反向切换）或发生 Space 切换/窗口消失时，无残留替身、无孤儿 parked 窗口。
-- [ ] `cargo test -p spool-domain` 与 `cargo test -p spool-daemon` 全绿，`cargo fmt --all --check` 通过。
+- [x] `cargo test -p spool-domain` 与 `cargo test -p spool-daemon` 全绿，`cargo fmt --all --check` 通过。
 - [ ] 真机验证：进入/退出最大化时，目标窗放大/缩回与其他窗口贴边挤出/缩回屏幕同步顺滑，无闪现或残留替身（`待人工验收`）。

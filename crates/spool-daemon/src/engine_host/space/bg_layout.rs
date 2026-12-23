@@ -15,9 +15,9 @@ use super::*;
 use crate::engine_host::registry_ports::RegistryReader;
 use crate::standin_host::EngineStandIns;
 use spool_domain::{
-    InstantPresentation, LayoutWindowStatus, LogicalWindowId, OffSpaceWindowFacts, PassFacts,
-    PassOrigin, SnapshotTarget, SpaceId, StandIn, StandInContent, StandInMode, StandInPresenter,
-    WindowId, WindowWriting, apply_settled_layout_with_transitions,
+    LayoutWindowStatus, LogicalWindowId, OffSpaceWindowFacts, PassFacts, PassOrigin,
+    SnapshotTarget, SpaceId, StandIn, StandInContent, StandInMode, StandInPresenter, WindowId,
+    WindowWriting, apply_settled_layout_with_transitions,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -255,7 +255,6 @@ where
             presented: gate.clone(),
             contents,
         };
-        let mut presentation = InstantPresentation;
         let (report, begins) = apply_settled_layout_with_transitions(
             &tree,
             pass_facts,
@@ -264,7 +263,7 @@ where
             &self.desktop_diagnostics,
             &mut standins,
             memory,
-            &mut presentation,
+            self.presentation.as_mut(),
             now,
         );
         let contents = standins.contents;

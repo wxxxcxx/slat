@@ -70,6 +70,7 @@ pub(in crate::engine_host) struct SlotDragLanding {
     pub(in crate::engine_host) from: Rect,
     /// The source Slot at MouseDown: where a miss or a cancel sends the real
     /// window when the tree can no longer answer.
+    #[allow(dead_code)]
     pub(in crate::engine_host) home: Rect,
     /// Whether the real window was parked before the drag: a Resident cover
     /// lands through the presentation's begin leg, a lifted real window
@@ -309,22 +310,6 @@ where
         tree.compute_layout(display.visible_frame)
             .get(&node)
             .copied()
-    }
-
-    fn arm_landing_echo(&mut self, window_id: LogicalWindowId, target: Rect) {
-        if let Some(surface) = self.active_surface(window_id) {
-            self.echo_ledger.arm_pass_writes(
-                Instant::now(),
-                &[(
-                    surface,
-                    FrameTransition {
-                        from: None,
-                        to: target,
-                        kind: TransitionKind::Instant,
-                    },
-                )],
-            );
-        }
     }
 
     /// Fly the landed cover from where the drag let go to the rect the layout

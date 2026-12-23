@@ -1,6 +1,6 @@
 # 02: 切换浮动与关闭平铺接入统一入口及替身代理释放动画
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: 01
 Requires: macos-27, gui-session, accessibility, screen-recording, skylight
 
@@ -26,12 +26,12 @@ Requires: macos-27, gui-session, accessibility, screen-recording, skylight
 
 ## 验收标准
 
-- [ ] `apply_reflow_layout` 移除或收编进唯一布局入口；`ToggleFloating` 在平铺→浮动与浮动→平铺两个方向上，平铺层受影响窗口均产生替身动画（`begins` 非空）。
-- [ ] 命令执行层中 `ToggleFloating` 与 `Toggle(false)` 的裸写 `WriteIntent::unpark` 已移除，统一改为替身释放动画流程（替身过渡到真实窗口大小/位置 → 落地 `unpark` → 替身淡出）。
-- [ ] 确定性测试覆盖：
+- [x] `apply_reflow_layout` 移除或收编进唯一布局入口；`ToggleFloating` 在平铺→浮动与浮动→平铺两个方向上，平铺层受影响窗口均产生替身动画（`begins` 非空）。
+- [x] 命令执行层中 `ToggleFloating` 与 `Toggle(false)` 的裸写 `WriteIntent::unpark` 已移除，统一改为替身释放动画流程（替身过渡到真实窗口大小/位置 → 落地 `unpark` → 替身淡出）。
+- [x] 确定性测试覆盖：
   - 平铺→浮动时剩余平铺窗动画补位；
   - 浮动→平铺时新入窗与旧平铺窗同步动画；
   - 替身代理窗切去浮动时，替身先飞向真实大小/位置，落地后再 `unpark` 并淡出，不发生裸写瞬切；
   - 关闭平铺时，替身代理窗完成释放动画并安全 `unpark` 回到屏幕内，不会被 tiling-off 取消逻辑遗留在屏幕外。
-- [ ] `cargo test -p spool-domain` 与 `cargo test -p spool-daemon` 全绿，`cargo fmt --all --check` 通过。
+- [x] `cargo test -p spool-domain` 与 `cargo test -p spool-daemon` 全绿，`cargo fmt --all --check` 通过。
 - [ ] 真机验证：切换浮动（含窄窗代理态切浮动）与开关平铺时，平铺补位与替身过渡→unpark→淡出无闪烁、无瞬切（`待人工验收`）。
