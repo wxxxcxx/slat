@@ -50,14 +50,34 @@ pub fn resolve_space_target(
     focus_display_id: &DisplayId,
     target: &SpaceTarget,
 ) -> Option<ResolvedSpaceTarget> {
+    resolve_space_target_from(displays, focus_display_id, target, None)
+}
+
+/// Resolve `target` against `displays`, anchoring relative `Step` targets at
+/// `in_flight_origin` (when that Space belongs to the focus display) so rapid
+/// `alt+[` / `alt+]` presses chain from the in-flight target instead of the
+/// stale pre-transition `current_space`.
+pub fn resolve_space_target_from(
+    displays: &[DisplayInfo],
+    focus_display_id: &DisplayId,
+    target: &SpaceTarget,
+    in_flight_origin: Option<SpaceId>,
+) -> Option<ResolvedSpaceTarget> {
     match target {
         SpaceTarget::Step(step) => {
             let display = displays
                 .iter()
                 .find(|display| &display.id == focus_display_id)
                 .or_else(|| active_display(displays))?;
-            let current = display.current_space?;
-            let space = adjacent_space(display, current, *step).unwrap_or(current);
+            let origin = in_flight_origin
+                .filter(|space| {
+                    display
+                        .spaces
+                        .as_ref()
+                        .is_some_and(|spaces| spaces.iter().any(|s| s.id == *space))
+                })
+                .or(display.current_space)?;
+            let space = adjacent_space(display, origin, *step).unwrap_or(origin);
             Some(ResolvedSpaceTarget {
                 display: display.clone(),
                 space,

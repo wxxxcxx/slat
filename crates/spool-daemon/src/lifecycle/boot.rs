@@ -95,6 +95,7 @@ pub(crate) fn run(config: LifecycleConfig) -> Result<(), String> {
             wired.call_tx.clone(),
             &wired.shared_engine,
             &wired.switch_override,
+            &wired.switch_step_delta,
             &wired.switch_pending,
         );
         let listener_tx = wired.call_tx.clone();

@@ -42,6 +42,7 @@ pub(crate) struct WiredDaemon {
     pub(crate) hotkey_bindings: Vec<KeyBinding>,
     pub(crate) loop_hz: u32,
     pub(crate) switch_override: Rc<RefCell<Option<KeyBinding>>>,
+    pub(crate) switch_step_delta: Rc<RefCell<isize>>,
     pub(crate) switch_pending: Arc<AtomicBool>,
 }
 
@@ -213,6 +214,7 @@ pub(crate) fn wire_daemon(
     // steps. The flag must stay in sync with the slot: true exactly while
     // the slot holds an unprocessed switch request.
     let switch_override: Rc<RefCell<Option<KeyBinding>>> = Rc::new(RefCell::new(None));
+    let switch_step_delta: Rc<RefCell<isize>> = Rc::new(RefCell::new(0));
     let switch_pending = Arc::new(AtomicBool::new(false));
     let mut engine_desktop = SystemDesktop::with_diagnostics(Arc::new(FileDiagnostics::new(
         run_config.log_path.clone(),
@@ -298,6 +300,7 @@ pub(crate) fn wire_daemon(
         hotkey_bindings,
         loop_hz,
         switch_override,
+        switch_step_delta,
         switch_pending,
     })
 }

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 /// the gesture. A non-animated switch lands in a few frames; the budget only
 /// absorbs a slow display and the composite readback that follows.
 const SWITCH_DEADLINE: Duration = Duration::from_secs(2);
-const SWITCH_POLL: Duration = Duration::from_millis(50);
+const SWITCH_POLL: Duration = Duration::from_millis(16);
 
 /// How long the `system` transport waits for its own chord to clear this
 /// process's consuming session tap before handing over to the readback.
@@ -207,7 +207,16 @@ pub(super) fn switch_space_with_transport_and_wait(
         return SpaceSwitchOutcome::Unsupported;
     }
 
-    settle_after_post(
+    // If a chained `system` chord (`Ctrl+Arrow`) was posted while a previous
+    // macOS Space-switch animation was still running, macOS Dock can ignore the
+    // mid-flight chord and land on `origin` instead. Watching for `origin`
+    // settling lets us immediately re-post the remaining delta the moment
+    // `origin` lands instead of waiting out the 2-second deadline.
+    let retry_origin = (mode == SpaceSwitchAnimation::System)
+        .then_some(origin)
+        .flatten()
+        .filter(|orig| *orig != space);
+    settle_after_post_with_retry(
         mode,
         delta,
         duration_ms,
@@ -216,6 +225,16 @@ pub(super) fn switch_space_with_transport_and_wait(
         interrupted,
         || managed_display_spaces().ok(),
         |inventory| readback_settled(inventory, display, space),
+        |inventory| {
+            retry_origin.and_then(|orig| {
+                if !readback_settled(inventory, display, orig) {
+                    return None;
+                }
+                let entry = inventory.iter().find(|c| &c.display_id == display)?;
+                let order: Vec<SpaceId> = entry.spaces.iter().map(|(s, _)| *s).collect();
+                native_space_gesture_delta(&order, orig, space).filter(|d| *d != 0)
+            })
+        },
         Instant::now,
         readback_sleep,
     )
@@ -287,10 +306,10 @@ pub(super) fn settle_after_post<Inventory, Read, Settled, Now, Sleep>(
     wait: &dyn SyntheticInputWait,
     budget: Duration,
     interrupted: &dyn Fn() -> bool,
-    mut read_inventory: Read,
+    read_inventory: Read,
     settled: Settled,
-    mut now: Now,
-    mut sleep: Sleep,
+    now: Now,
+    sleep: Sleep,
 ) -> SpaceSwitchOutcome
 where
     Read: FnMut() -> Option<Inventory>,
@@ -298,23 +317,65 @@ where
     Now: FnMut() -> Instant,
     Sleep: FnMut(Duration),
 {
+    settle_after_post_with_retry(
+        mode,
+        delta,
+        duration_ms,
+        wait,
+        budget,
+        interrupted,
+        read_inventory,
+        settled,
+        |_| None,
+        now,
+        sleep,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn settle_after_post_with_retry<Inventory, Read, Settled, RetryDelta, Now, Sleep>(
+    mode: SpaceSwitchAnimation,
+    delta: isize,
+    duration_ms: u32,
+    wait: &dyn SyntheticInputWait,
+    budget: Duration,
+    interrupted: &dyn Fn() -> bool,
+    mut read_inventory: Read,
+    settled: Settled,
+    mut retry_delta: RetryDelta,
+    mut now: Now,
+    mut sleep: Sleep,
+) -> SpaceSwitchOutcome
+where
+    Read: FnMut() -> Option<Inventory>,
+    Settled: Fn(&Inventory) -> bool,
+    RetryDelta: FnMut(&Inventory) -> Option<isize>,
+    Now: FnMut() -> Instant,
+    Sleep: FnMut(Duration),
+{
     if !wait.post(mode, delta, duration_ms) {
         return SpaceSwitchOutcome::Unsupported;
     }
-    // Start the budget now, not before the post: a paced `stretch` post already
-    // spent `duration_ms`, and that must not come out of the readback window.
-    let deadline = now() + budget;
-    // Wait for the event to be *dispatched*, never for the Space to change;
-    // the readback below is still the only source of success.
+    let mut deadline = now() + budget;
     wait.wait_until_dispatched(mode, delta);
+    let mut reposted = false;
     while now() < deadline {
         if interrupted() {
             return SpaceSwitchOutcome::Superseded;
         }
-        if let Some(inventory) = read_inventory()
-            && settled(&inventory)
-        {
-            return SpaceSwitchOutcome::Switched;
+        if let Some(inventory) = read_inventory() {
+            if settled(&inventory) {
+                return SpaceSwitchOutcome::Switched;
+            }
+            if !reposted && let Some(remaining_delta) = retry_delta(&inventory) {
+                reposted = true;
+                if !wait.post(mode, remaining_delta, duration_ms) {
+                    return SpaceSwitchOutcome::Unsupported;
+                }
+                deadline = now() + budget;
+                wait.wait_until_dispatched(mode, remaining_delta);
+                continue;
+            }
         }
         sleep(SWITCH_POLL);
     }

@@ -22,11 +22,13 @@ pub(crate) fn install_hotkeys(
     call_tx: mpsc::Sender<MainThreadInput>,
     shared_engine: &Rc<RefCell<ProductionEngine>>,
     switch_override: &Rc<RefCell<Option<KeyBinding>>>,
+    switch_step_delta: &Rc<RefCell<isize>>,
     switch_pending: &Arc<AtomicBool>,
 ) -> Rc<RefCell<GlobalHotkeyManager>> {
     Rc::new(RefCell::new(GlobalHotkeyManager::new(hotkey_bindings, {
         let shared_engine = Rc::clone(shared_engine);
         let switch_override = Rc::clone(switch_override);
+        let switch_step_delta = Rc::clone(switch_step_delta);
         let switch_pending = Arc::clone(switch_pending);
         move |action| {
             let action_id = action.command.action();
@@ -50,13 +52,23 @@ pub(crate) fn install_hotkeys(
             let consume = hotkey_consume_decision(action_id, eligibility);
             if consume {
                 if action_id == spool_domain::HotkeyAction::SwitchSpace {
-                    // A switch press redirects the in-flight switch
-                    // immediately: park only the newest binding in the
-                    // override slot and raise the flag the in-flight
-                    // readback watches (ADR-0039 third revision). The
-                    // superseding dispatch chains its steps from the
-                    // in-flight target, so a repeated same-key press
-                    // adds zero steps and cannot drift.
+                    // Relative `alt+[` / `alt+]` presses accumulate net steps
+                    // instead of overwriting each other; absolute `alt+1..9`
+                    // targets replace any pending relative count.
+                    match &action.command {
+                        spool_domain::HotkeyCommand::SwitchSpace(
+                            spool_domain::SpaceTarget::Step(step),
+                        ) => {
+                            let delta = match step {
+                                spool_domain::SpaceStep::Next => 1,
+                                spool_domain::SpaceStep::Prev => -1,
+                            };
+                            *switch_step_delta.borrow_mut() += delta;
+                        }
+                        _ => {
+                            *switch_step_delta.borrow_mut() = 0;
+                        }
+                    }
                     *switch_override.borrow_mut() = Some(action);
                     switch_pending.store(true, Ordering::Relaxed);
                 } else {
@@ -79,6 +91,7 @@ pub(crate) fn start_engine_loop(
     let hotkeys = Rc::clone(hotkeys);
     let engine_for_pump = Rc::clone(&wired.shared_engine);
     let switch_override = Rc::clone(&wired.switch_override);
+    let switch_step_delta = Rc::clone(&wired.switch_step_delta);
     let switch_pending = Arc::clone(&wired.switch_pending);
     let mut hotkey_sequence = 0_u64;
     let mut hotkey_tap_retry = HotkeyTapRetry::new();
@@ -185,18 +198,38 @@ pub(crate) fn start_engine_loop(
                 // switch the superseded one's target as the gesture
                 // origin, so the steps chain instead of stacking.
                 let superseding_switch = switch_override.borrow_mut().take();
+                let step_delta = std::mem::take(&mut *switch_step_delta.borrow_mut());
                 switch_pending.store(false, Ordering::Relaxed);
-                if let Some(binding) = superseding_switch {
-                    hotkey_sequence += 1;
-                    let _ = dispatch_hotkey_binding(
-                        binding,
-                        hotkey_sequence,
-                        &log_path,
-                        &version,
-                        &hotkeys,
-                        &engine_for_pump,
-                        engine_loop,
+                if let Some(mut binding) = superseding_switch {
+                    let is_relative = matches!(
+                        binding.command,
+                        spool_domain::HotkeyCommand::SwitchSpace(spool_domain::SpaceTarget::Step(
+                            _
+                        ))
                     );
+                    let skip_cancelled = is_relative && step_delta == 0;
+                    if !skip_cancelled {
+                        if is_relative
+                            && step_delta.abs() > 1
+                            && let Some(target_space) = engine_for_pump
+                                .borrow()
+                                .resolve_multi_step_space(step_delta)
+                        {
+                            binding.command = spool_domain::HotkeyCommand::SwitchSpace(
+                                spool_domain::SpaceTarget::Id(target_space),
+                            );
+                        }
+                        hotkey_sequence += 1;
+                        let _ = dispatch_hotkey_binding(
+                            binding,
+                            hotkey_sequence,
+                            &log_path,
+                            &version,
+                            &hotkeys,
+                            &engine_for_pump,
+                            engine_loop,
+                        );
+                    }
                 }
                 maybe_recover_hotkey_tap(&hotkeys, &mut hotkey_tap_retry, &log_path, &version);
                 engine_for_pump.borrow_mut().on_tick()

@@ -112,7 +112,8 @@ pub use native_anim::{FlightIntent, FlightPhase, FlightState, NativeAnim};
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
     SpaceTarget, active_display, adjacent_display, adjacent_space, focus_display,
-    resolve_display_target, resolve_space_target, space_at_index, space_strip_ordinal,
+    resolve_display_target, resolve_space_target, resolve_space_target_from, space_at_index,
+    space_strip_ordinal,
 };
 pub use observation::{
     FOCUS_CHANGE_DEBOUNCE, PointerEventObserving, StageManagerObservation, StageManagerObserving,

@@ -179,10 +179,45 @@ where
         let HotkeyCommand::SwitchSpace(target) = &binding.command else {
             return false;
         };
-        match resolve_space_target(displays, focus_display_id, target) {
+        match spool_domain::resolve_space_target_from(
+            displays,
+            focus_display_id,
+            target,
+            Some(confirmed),
+        ) {
             Some(resolved) => resolved.space != confirmed,
             None => true,
         }
+    }
+
+    /// Resolve multiple accumulated relative `alt+[` / `alt+]` steps against
+    /// the focus display's Space strip, starting from any in-flight switch
+    /// target before falling back to the live current Space.
+    pub(crate) fn resolve_multi_step_space(&self, steps: isize) -> Option<SpaceId> {
+        if steps == 0 {
+            return None;
+        }
+        let displays = self.desktop.displays().ok()?;
+        let focus_display = self.focus_display(&displays)?;
+        let step = if steps > 0 {
+            spool_domain::SpaceStep::Next
+        } else {
+            spool_domain::SpaceStep::Prev
+        };
+        let mut cursor = self
+            .space_switch
+            .in_flight_switch_target
+            .filter(|space| {
+                focus_display
+                    .spaces
+                    .as_ref()
+                    .is_some_and(|spaces| spaces.iter().any(|s| s.id == *space))
+            })
+            .or(focus_display.current_space)?;
+        for _ in 0..steps.unsigned_abs() {
+            cursor = spool_domain::adjacent_space(&focus_display, cursor, step).unwrap_or(cursor);
+        }
+        Some(cursor)
     }
 
     /// Installs the window-rule configuration this daemon reads at startup.

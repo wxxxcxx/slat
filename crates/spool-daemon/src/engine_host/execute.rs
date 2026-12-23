@@ -428,13 +428,19 @@ where
         let Some(focus_display) = self.focus_display(&displays) else {
             return SpaceSwitchCommandOutcome::Failed;
         };
-        let Some(resolved) = resolve_space_target(&displays, &focus_display.id, &target) else {
+        let Some(resolved) = spool_domain::resolve_space_target_from(
+            &displays,
+            &focus_display.id,
+            &target,
+            self.space_switch.in_flight_switch_target,
+        ) else {
             if let SpaceTarget::Index(index) = &target {
                 self.report_space_index_out_of_range(&focus_display, *index);
             }
             return SpaceSwitchCommandOutcome::Failed;
         };
-        if self.spaces.current_space() == Some(resolved.space)
+        if self.space_switch.in_flight_switch_target.is_none()
+            && self.spaces.current_space() == Some(resolved.space)
             && resolved.display.current_space == Some(resolved.space)
         {
             self.focus_guard.focus_display_id = Some(resolved.display.id.clone());
