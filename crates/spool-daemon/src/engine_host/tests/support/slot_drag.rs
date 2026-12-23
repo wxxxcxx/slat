@@ -95,7 +95,7 @@ pub(crate) fn run_settled_pass_on_engine(
         &host.desktop,
         &host.writer,
         &host.desktop_diagnostics,
-        host.standins.as_mut(),
+        &mut host.standins,
         memory,
         &mut presentation,
         Instant::now(),
@@ -149,7 +149,7 @@ pub(crate) fn hover_handle_host() -> (
 ) {
     let interaction = RecordingInteraction::default();
     let (mut host, world, diagnostics) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     host.start();

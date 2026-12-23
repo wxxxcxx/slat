@@ -6,7 +6,7 @@ use super::super::*;
 fn application_launch_attaches_observation_in_the_launch_batch() {
     let (mut host, _world, _diagnostics, observer) = host_with_state_and_config_and_observer(
         LayoutConfig::default(),
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
         TestObserver::default(),
@@ -33,7 +33,7 @@ fn application_launch_attaches_observation_in_the_launch_batch() {
 fn application_activation_retries_observation() {
     let (mut host, _world, _diagnostics, observer) = host_with_state_and_config_and_observer(
         LayoutConfig::default(),
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
         TestObserver::default(),
@@ -57,7 +57,7 @@ fn failed_application_observation_is_diagnosed_with_its_polling_fallback() {
         .insert(ProcessId(4242), "AXObserverCreate failed".into());
     let (mut host, _world, diagnostics, _observer) = host_with_state_and_config_and_observer(
         LayoutConfig::default(),
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
         observer,

@@ -127,7 +127,7 @@ fn resident_proxy_accommodated_routes_a_landing_flight() {
         native.notify_animation_completed(LogicalWindowId(21)),
         CompletionDisposition::Land
     );
-    let tick = native.advance().expect("one landing per boundary");
+    let tick = native.next_landing().expect("one landing per boundary");
     assert_eq!(tick.window_id, LogicalWindowId(21));
     assert_eq!(tick.rect, new_proxy);
 }
@@ -187,7 +187,7 @@ fn resident_proxy_with_a_fitting_real_target_routes_the_landing_flight() {
         native.notify_animation_completed(LogicalWindowId(23)),
         CompletionDisposition::Land
     );
-    assert_eq!(native.advance().expect("landing").rect, container);
+    assert_eq!(native.next_landing().expect("landing").rect, container);
 }
 
 /// A resident proxy whose effect parks the real window further offscreen

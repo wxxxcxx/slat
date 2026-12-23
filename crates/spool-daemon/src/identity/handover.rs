@@ -39,6 +39,7 @@ struct Half {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SpaceHandoverTracker {
     pending: BTreeMap<(SpaceId, ProcessId), Vec<Half>>,
+    expired_leaves: Vec<(SpaceId, SurfaceId)>,
     suppressed_until: Option<Instant>,
 }
 
@@ -51,6 +52,7 @@ impl SpaceHandoverTracker {
     /// until the short protection window passes.
     pub(crate) fn note_space_switch(&mut self, now: Instant) {
         self.pending.clear();
+        self.expired_leaves.clear();
         self.suppressed_until = Some(now + SPACE_SWITCH_SUPPRESSION_WINDOW);
     }
 
@@ -75,10 +77,24 @@ impl SpaceHandoverTracker {
     }
 
     pub(crate) fn purge_expired(&mut self, now: Instant) {
-        self.pending.retain(|_, halves| {
-            halves.retain(|half| now.saturating_duration_since(half.at) <= HANDOVER_PAIRING_WINDOW);
+        let expired_leaves = &mut self.expired_leaves;
+        self.pending.retain(|&(space, _), halves| {
+            halves.retain(|half| {
+                let keep = now.saturating_duration_since(half.at) <= HANDOVER_PAIRING_WINDOW;
+                if !keep && half.polarity == Polarity::Left {
+                    expired_leaves.push((space, half.surface));
+                }
+                keep
+            });
             !halves.is_empty()
         });
+    }
+
+    /// Purge expired halves and return any unpaired `SpaceSurfaceLeft` events
+    /// that outlived the native-tab pairing window.
+    pub(crate) fn drain_expired_leaves(&mut self, now: Instant) -> Vec<(SpaceId, SurfaceId)> {
+        self.purge_expired(now);
+        std::mem::take(&mut self.expired_leaves)
     }
 
     fn suppressed(&self, now: Instant) -> bool {

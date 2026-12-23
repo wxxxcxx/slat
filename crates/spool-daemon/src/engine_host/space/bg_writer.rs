@@ -1,11 +1,10 @@
 //! Writer layers for background pre-layout: the background contract wrapper
 //! and the async deferring wrapper that queues off-Space placements.
 
-use super::bg_layout::BackgroundPresentationGate;
 use super::bg_worker::BgPlannedWrite;
+use crate::standin_host::BackgroundPresentationGate;
 use spool_domain::{
-    Reach, Rect, TransitionKind, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent,
-    WriteKind,
+    Reach, Rect, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -30,7 +29,6 @@ impl<W: WindowWriting> WindowWriting for BackgroundWindowWriter<W> {
                 axes,
                 ..
             } => WriteKind::Place {
-                transition: TransitionKind::Instant,
                 reach: Reach::OffSpace,
                 clamping,
                 pid,
@@ -38,7 +36,6 @@ impl<W: WindowWriting> WindowWriting for BackgroundWindowWriter<W> {
                 axes,
             },
             WriteKind::Unpark { .. } => WriteKind::Place {
-                transition: TransitionKind::Instant,
                 reach: Reach::OffSpace,
                 clamping: false,
                 pid: None,
@@ -77,13 +74,12 @@ impl<W: WindowWriting> WindowWriting for BackgroundWindowWriter<W> {
     }
 }
 
-/// Wrapper that sits on the platform surface-id side (inside
+/// Wrapper sitting on the platform surface-id side (inside
 /// [`RegistryWriter`]), recording surface `place_targets` for compositor
-/// readback and, when `defer_places` is set, capturing off-Space placements
-/// and parks for the background worker to execute asynchronously.
+/// readback and capturing off-Space placements and parks for the
+/// [`BackgroundSpaceWorker`].
 pub(super) struct DeferredBgWindowWriter<W> {
     inner: W,
-    defer_places: bool,
     place_targets: Rc<RefCell<BTreeMap<WindowId, Rect>>>,
     planned_writes: Rc<RefCell<Vec<BgPlannedWrite>>>,
 }
@@ -91,13 +87,11 @@ pub(super) struct DeferredBgWindowWriter<W> {
 impl<W> DeferredBgWindowWriter<W> {
     pub(super) fn new(
         inner: W,
-        defer_places: bool,
         place_targets: Rc<RefCell<BTreeMap<WindowId, Rect>>>,
         planned_writes: Rc<RefCell<Vec<BgPlannedWrite>>>,
     ) -> Self {
         Self {
             inner,
-            defer_places,
             place_targets,
             planned_writes,
         }
@@ -106,46 +100,38 @@ impl<W> DeferredBgWindowWriter<W> {
 
 impl<W: WindowWriting> WindowWriting for DeferredBgWindowWriter<W> {
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
-        if self.defer_places {
-            let deferred = match intent.kind {
-                WriteKind::Place {
+        let deferred = match intent.kind {
+            WriteKind::Place {
+                clamping,
+                pid,
+                axes,
+                ..
+            } => Some(WriteIntent {
+                frame: intent.frame,
+                kind: WriteKind::Place {
+                    reach: Reach::OffSpace,
                     clamping,
                     pid,
+                    interactive: false,
                     axes,
-                    ..
-                } => Some(WriteIntent {
-                    frame: intent.frame,
-                    kind: WriteKind::Place {
-                        transition: TransitionKind::Instant,
-                        reach: Reach::OffSpace,
-                        clamping,
-                        pid,
-                        interactive: false,
-                        axes,
-                    },
-                }),
-                // A park is already gated by `BackgroundWindowWriter`; hand
-                // it to the worker too so the engine thread performs no AX
-                // write at all.
-                WriteKind::Park { .. } => Some(intent),
-                WriteKind::Unpark { .. } => None,
-            };
-            if let Some(normalized) = deferred {
-                if matches!(normalized.kind, WriteKind::Place { .. }) {
-                    self.place_targets
-                        .borrow_mut()
-                        .insert(window_id, intent.frame);
-                }
-                self.planned_writes.borrow_mut().push(BgPlannedWrite {
-                    window: window_id,
-                    intent: normalized,
-                });
-                return Ok(());
+                },
+            }),
+            // A park is already gated by `BackgroundWindowWriter`; hand it to
+            // the worker too so the engine thread performs no AX write at all.
+            WriteKind::Park { .. } => Some(intent),
+            WriteKind::Unpark { .. } => None,
+        };
+        if let Some(normalized) = deferred {
+            if matches!(normalized.kind, WriteKind::Place { .. }) {
+                self.place_targets
+                    .borrow_mut()
+                    .insert(window_id, intent.frame);
             }
-        } else if matches!(intent.kind, WriteKind::Place { .. }) {
-            self.place_targets
-                .borrow_mut()
-                .insert(window_id, intent.frame);
+            self.planned_writes.borrow_mut().push(BgPlannedWrite {
+                window: window_id,
+                intent: normalized,
+            });
+            return Ok(());
         }
         self.inner.write(window_id, intent)
     }

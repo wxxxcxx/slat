@@ -121,6 +121,14 @@ impl StandInPresenter for FlightRecordingStandIns {
             .animate_stand_in_frame(stand_in, target, duration_ms)
     }
 
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<LogicalWindowId> {
+        self.inner.stand_in_window_number(stand_in)
+    }
+
+    fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<DomainRect> {
+        self.inner.stand_in_window_frame(stand_in)
+    }
+
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
         self.cancels
             .borrow_mut()
@@ -129,64 +137,18 @@ impl StandInPresenter for FlightRecordingStandIns {
     }
 }
 
-impl EngineStandIns for FlightRecordingStandIns {
-    fn start(&mut self) {
-        self.inner.start();
-    }
-
-    fn stop(&mut self) {
-        self.inner.stop();
-    }
-
-    fn drain_events(&mut self) {
-        self.inner.drain_events();
-    }
-
-    fn dismiss_all(&mut self) {
-        self.inner.dismiss_all();
-    }
-
-    fn retain_presented(&mut self, keep: &BTreeSet<LogicalWindowId>) {
-        self.inner.retain_presented(keep);
-    }
-
-    fn set_visible_windows(&mut self, visible: &BTreeSet<LogicalWindowId>) {
-        self.inner.set_visible_windows(visible);
-    }
-
-    fn stand_in_at(&self, point: Point) -> Option<LogicalWindowId> {
-        self.inner.stand_in_at(point)
-    }
-
-    fn stand_in_rect(&self, window_id: LogicalWindowId) -> Option<DomainRect> {
-        self.inner.stand_in_rect(window_id)
-    }
-
-    fn standin_window_number(&self, window_id: LogicalWindowId) -> Option<WindowId> {
-        self.inner.standin_window_number(window_id)
-    }
-
-    fn presented_windows(&self) -> Vec<LogicalWindowId> {
+impl FlightRecordingStandIns {
+    pub(crate) fn presented_windows(&self) -> Vec<LogicalWindowId> {
         self.inner.presented_windows()
     }
+}
 
-    fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<LogicalWindowId>) {
-        self.inner.set_transition_resize_parking_suppressed(windows);
-    }
-
-    fn presented_standins(&self) -> Vec<(LogicalWindowId, WindowId)> {
-        self.inner.presented_standins()
-    }
-
-    fn standin_content(&self, window_id: LogicalWindowId) -> Option<StandInContent> {
-        self.inner.standin_content(window_id)
-    }
-
-    fn standin_snapshot_target(&self, window_id: LogicalWindowId) -> Option<SnapshotTarget> {
-        self.inner.standin_snapshot_target(window_id)
-    }
-
-    fn standin_window_frame(&self, window_id: LogicalWindowId) -> Option<DomainRect> {
-        self.inner.standin_window_frame(window_id)
+impl From<FlightRecordingStandIns> for StandInHost {
+    fn from(presenter: FlightRecordingStandIns) -> Self {
+        let snapshots = RecordingPresenterSnapshots {
+            targets: Rc::clone(&presenter.inner.targets),
+            registered: Rc::clone(&presenter.inner.registered),
+        };
+        StandInHost::for_test(presenter).with_snapshots(snapshots)
     }
 }

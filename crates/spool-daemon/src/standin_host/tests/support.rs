@@ -1,4 +1,4 @@
-use super::super::{ManagedStandIns, SnapshotRuntime};
+use super::super::{SnapshotRuntime, StandInHost, StandInHostPorts};
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
 use spool_domain::LogicalWindowId;
@@ -36,7 +36,7 @@ pub(super) fn managed(
     presenter: Box<dyn StandInPresenter>,
     snapshots: Box<dyn SnapshotRuntime>,
     writer: Box<dyn WindowWriting>,
-) -> ManagedStandIns {
+) -> StandInHost {
     managed_with_diagnostics(
         presenter,
         snapshots,
@@ -50,14 +50,16 @@ pub(super) fn managed_with_diagnostics(
     snapshots: Box<dyn SnapshotRuntime>,
     writer: Box<dyn WindowWriting>,
     diagnostics: Box<dyn DiagnosticsReporting>,
-) -> ManagedStandIns {
-    ManagedStandIns::new(
-        presenter,
-        snapshots,
-        writer,
-        Box::new(spool_testkit::ScriptedDesktop::default()),
-        Box::new(spool_testkit::ScriptedDesktop::default()),
-        diagnostics,
+) -> StandInHost {
+    StandInHost::new(
+        StandInHostPorts {
+            presenter,
+            snapshots,
+            writer,
+            window_reading: Box::new(spool_testkit::ScriptedDesktop::default()),
+            display_reading: Box::new(spool_testkit::ScriptedDesktop::default()),
+            diagnostics,
+        },
         500,
     )
 }

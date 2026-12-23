@@ -1,7 +1,7 @@
 use super::types::{ReadError, WindowWriteError};
 use crate::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
-    SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome, TransitionKind, WindowId,
+    SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome, WindowId,
 };
 
 pub trait PointerWriting {
@@ -82,7 +82,6 @@ impl WriteIntent {
         Self {
             frame,
             kind: WriteKind::Place {
-                transition: TransitionKind::Instant,
                 reach: Reach::Visible,
                 clamping,
                 pid: None,
@@ -164,9 +163,6 @@ pub enum WriteKind {
     /// method variant is a field here. No `Place` suppresses
     /// `AXEnhancedUserInterface`; only `Park` and `Unpark` do.
     Place {
-        /// The policy's transition intent; `Instant` pays the landing
-        /// readback, `Animated` is one interpolated frame.
-        transition: TransitionKind,
         /// Which locator may be used to find the window element.
         reach: Reach,
         /// Clamp the frame to the window's live size limits before writing.

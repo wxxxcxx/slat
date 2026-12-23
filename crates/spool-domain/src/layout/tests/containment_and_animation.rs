@@ -1,7 +1,6 @@
 use super::support::{fixture, run};
 use crate::layout::{
-    LayoutMemory, TransitionKind, WindowTileState, evaluate_window_state,
-    rectangles_within_tolerance,
+    LayoutMemory, WindowTileState, evaluate_window_state, rectangles_within_tolerance,
 };
 use crate::{ContainerTree, LayoutConfig, LogicalWindowId, Rect, WindowLimits};
 
@@ -120,11 +119,7 @@ fn tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on() {
         .frame = Some(Rect::new(100.0, 100.0, 300.0, 200.0));
     let mut memory = LayoutMemory::default();
 
-    let on_screen = run(&mut fixture, &mut memory);
-    assert_eq!(
-        on_screen.window_results[0].transition.kind,
-        TransitionKind::Instant
-    );
+    let _on_screen = run(&mut fixture, &mut memory);
     assert_eq!(fixture.state.borrow().animated_writes.len(), 0);
     assert!(
         !fixture
@@ -144,11 +139,7 @@ fn tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on() {
     });
     fixture.tree.insert_dwindle(&[id], fixture.screen);
     fixture.state.borrow_mut().events.clear();
-    let moved = run(&mut fixture, &mut memory);
-    assert_eq!(
-        moved.window_results[0].transition.kind,
-        TransitionKind::Instant
-    );
+    let _moved = run(&mut fixture, &mut memory);
     assert_eq!(fixture.state.borrow().animated_writes.len(), 0);
 
     // With the switch off the same on-screen change is instant as well.
@@ -160,11 +151,7 @@ fn tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on() {
         ..LayoutConfig::default()
     });
     fixture.tree.insert_dwindle(&[id], fixture.screen);
-    let instant = run(&mut fixture, &mut memory);
-    assert_eq!(
-        instant.window_results[0].transition.kind,
-        TransitionKind::Instant
-    );
+    let _instant = run(&mut fixture, &mut memory);
     assert_eq!(fixture.state.borrow().animated_writes.len(), 0);
 }
 
@@ -197,11 +184,7 @@ fn park_and_proxy_reveal_stay_instant_with_animation_enabled() {
         .borrow_mut()
         .limits
         .insert(id, WindowLimits::unconstrained());
-    let reveal = run(&mut fixture, &mut memory);
-    assert_eq!(
-        reveal.window_results[0].transition.kind,
-        TransitionKind::Instant
-    );
+    let _reveal = run(&mut fixture, &mut memory);
     assert_eq!(
         fixture.state.borrow().animated_writes.len(),
         0,

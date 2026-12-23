@@ -7,7 +7,7 @@ use spool_domain::LogicalWindowId;
 fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     world
@@ -118,7 +118,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -324,7 +324,7 @@ pub(crate) fn release_world() -> ReleaseWorld {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -500,7 +500,7 @@ fn a_split_handle_release_unparks_each_fitting_stand_in_once() {
         world.recording.events.borrow()
     );
     assert!(
-        world.host.frame_animator.animated_windows().is_empty(),
+        world.host.active_stand_in_flight_windows().is_empty(),
         "the release lands directly without starting a new timeline"
     );
     assert!(world.host.presentation.is_idle());

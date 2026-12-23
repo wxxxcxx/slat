@@ -50,13 +50,6 @@ pub enum DirtyReason {
     /// A stand-in control action's grace period ended (by matching facts or by
     /// timeout), so the next reconcile may lay the window out again.
     ControlActionGrace,
-    /// A tween exemption expired (ADR-0044 Amendment 6): the next reconcile
-    /// judges the settled frame against the WindowServer and rewrites only
-    /// the axes that missed. The pass must be an `Instant` one, so this
-    /// reason deliberately stays in [`DirtyMark::pass_origin`]'s
-    /// `Background` arm: a background pass never begins a layout animation,
-    /// so the corrective write cannot re-arm the exemption it just consumed.
-    TweenSettleCheck,
 }
 
 impl DirtyReason {
@@ -86,7 +79,6 @@ impl DirtyReason {
             Self::ReconcileFactsUnreadable => "reconcileFactsUnreadable",
             Self::FocusUnreadable => "focusUnreadable",
             Self::ControlActionGrace => "controlActionGrace",
-            Self::TweenSettleCheck => "tweenSettleCheck",
         }
     }
 }

@@ -91,20 +91,21 @@ pub use known_spaces::{
 };
 pub use layout::{
     FrameTransition, InteractivePreview, InteractivePreviewEntry, InterruptibleLayoutPresentation,
-    LAYOUT_TRANSITION_ECHO_EXEMPTION, LayoutEffect, LayoutMemory, LayoutPassReport,
-    LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeExitPlacement,
-    MaximizeLayoutContext, ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE,
-    StandInCoverFlight, TransitionInterruption, TransitionKind, WindowTileState, accommodates,
+    LayoutEffect, LayoutMemory, LayoutPassReport, LayoutWindowReason, LayoutWindowReport,
+    LayoutWindowStatus, MaximizeExitPlacement, MaximizeExitPlanInput, MaximizeLayoutContext,
+    ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE, StandInCoverFlight,
+    TransitionInterruption, WindowTileState, accommodates,
     apply_interactive_layout_with_presentation, apply_maximize_exit_placements,
     apply_maximize_layout, apply_settled_layout_with_transitions,
     apply_settled_preview_with_transitions, calculate_offscreen_rect, classify_settle_write_axes,
     constrained_maximize_target_rect, cover_transition, evaluate_window_state,
     evaluate_window_state_with_frame, land_transition_window, land_transition_window_off_space,
-    maximize_target_rect, maximized_border_rect, planned_window_write, preview_interactive_layout,
-    push_out_rect_for_sibling, rectangles_within_tolerance,
+    maximize_target_rect, maximized_border_rect, plan_maximize_exit_placements,
+    planned_window_write, preview_interactive_layout, push_out_rect_for_sibling,
+    rectangles_within_tolerance,
 };
 pub use layout_presentation::{
-    AnimationRoute, AnimationTick, CompletionDisposition, InstantPresentation, LayoutChangeKind,
+    AnimationRoute, CompletionDisposition, InstantPresentation, LandingRequest, LayoutChangeKind,
     LayoutPresentation, PassFacts, PassOrigin, PresentationBegin, PresentationDecision,
     SpaceVisibility, StandInFlight, animation_route,
 };
@@ -160,10 +161,9 @@ pub use presentation::{
     TOAST_STROKE_WIDTH_OFF, TOAST_TILING, TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED,
     TOAST_TITLE_FONT_SIZE, TOAST_TOP_INSET, TOAST_TWO_LINE_HEIGHT, TOAST_WIDTH_RATIO, ToastEasing,
     ToastLevel, ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec, ToastText,
-    ToastWindowPresentationSpec, ease_out_cubic, frame_hz_after, frame_rate_ceiling_hz,
-    frame_write_axes, frame_write_budget, frame_write_operations, interpolate_frame,
-    is_layout_animation_enabled, landing_write_axes, sane_refresh_rate_hz,
-    standin_resident_chrome_layout,
+    ToastWindowPresentationSpec, ease_out_cubic, frame_write_axes, frame_write_budget,
+    frame_write_operations, interpolate_frame, is_layout_animation_enabled, landing_write_axes,
+    sane_refresh_rate_hz, standin_resident_chrome_layout,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,

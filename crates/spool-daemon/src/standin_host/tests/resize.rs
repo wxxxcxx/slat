@@ -1,4 +1,4 @@
-use super::super::{EngineStandIns, ManagedStandIns};
+use super::super::{ParkingSuppressionOwner, StandInHost, StandInHostPorts};
 use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, screenshot,
 };
@@ -138,13 +138,15 @@ fn a_resize_request_under_a_layout_transition_is_suppressed_until_the_animation_
     let writes = writer.writes.clone();
     let diagnostics = RecordingDiagnostics::default();
     let events = diagnostics.0.clone();
-    let mut managed = ManagedStandIns::new(
-        Box::new(Presenter::default()),
-        Box::new(runtime.clone()),
-        Box::new(writer),
-        Box::new(spool_testkit::ScriptedDesktop::default()),
-        Box::new(spool_testkit::ScriptedDesktop::default()),
-        Box::new(diagnostics),
+    let mut managed = StandInHost::new(
+        StandInHostPorts {
+            presenter: Box::new(Presenter::default()),
+            snapshots: Box::new(runtime.clone()),
+            writer: Box::new(writer),
+            window_reading: Box::new(spool_testkit::ScriptedDesktop::default()),
+            display_reading: Box::new(spool_testkit::ScriptedDesktop::default()),
+            diagnostics: Box::new(diagnostics),
+        },
         500,
     );
     let window_id = WindowId(59);
@@ -158,9 +160,10 @@ fn a_resize_request_under_a_layout_transition_is_suppressed_until_the_animation_
     let generation = managed
         .generation_for(legacy_surface_to_logical(window_id))
         .unwrap();
-    managed.set_transition_resize_parking_suppressed(&BTreeSet::from([legacy_surface_to_logical(
-        window_id,
-    )]));
+    managed.set_parking_suppressed(
+        ParkingSuppressionOwner::Transition,
+        &BTreeSet::from([legacy_surface_to_logical(window_id)]),
+    );
     let request = SnapshotWorkerEvent::ResizeRequest {
         window_id,
         generation,
@@ -199,7 +202,7 @@ fn a_resize_request_under_a_layout_transition_is_suppressed_until_the_animation_
         "the transition suppression is not silent"
     );
 
-    managed.set_transition_resize_parking_suppressed(&BTreeSet::new());
+    managed.set_parking_suppressed(ParkingSuppressionOwner::Transition, &BTreeSet::new());
     runtime.borrow().events.borrow_mut().push(request);
     managed.drain_events();
 
@@ -247,9 +250,10 @@ fn a_suppressed_transition_standin_still_receives_one_old_ratio_frame() {
     let generation = managed
         .generation_for(legacy_surface_to_logical(window_id))
         .unwrap();
-    managed.set_transition_resize_parking_suppressed(&BTreeSet::from([legacy_surface_to_logical(
-        window_id,
-    )]));
+    managed.set_parking_suppressed(
+        ParkingSuppressionOwner::Transition,
+        &BTreeSet::from([legacy_surface_to_logical(window_id)]),
+    );
 
     let request = SnapshotWorkerEvent::ResizeRequest {
         window_id,
@@ -465,11 +469,11 @@ fn snapshot_ready_during_a_split_handle_pause_presents_at_the_followed_frame() {
         .1;
 
     assert!(
-        managed.follow_stand_in_frame(logical, dragged_to),
+        managed.follow_frame(logical, dragged_to),
         "the followed frame is written"
     );
     assert_eq!(
-        managed.stand_in_rect(logical),
+        managed.presented(logical).map(|s| s.rect),
         Some(dragged_to),
         "a follow records the frame as the presented rect"
     );
@@ -593,11 +597,14 @@ fn a_resize_request_under_a_split_handle_drag_is_deferred_until_the_release() {
         generation: generation_of(WindowId(61)),
         frame: park_frame,
     };
-    managed.set_split_handle_follow_suppressed(&BTreeSet::from([followed]));
+    managed.set_parking_suppressed(
+        ParkingSuppressionOwner::SplitHandleFollow,
+        &BTreeSet::from([followed]),
+    );
 
     // A drag pause: the layout boundary rewrites the (empty) transition set,
     // which must not lift the drag's own suppression.
-    managed.set_transition_resize_parking_suppressed(&BTreeSet::new());
+    managed.set_parking_suppressed(ParkingSuppressionOwner::Transition, &BTreeSet::new());
     runtime.borrow().events.borrow_mut().push(request.clone());
     managed.drain_events();
     assert!(
@@ -614,7 +621,7 @@ fn a_resize_request_under_a_split_handle_drag_is_deferred_until_the_release() {
         "the request is answered, so the worker asks again after the release"
     );
 
-    managed.set_split_handle_follow_suppressed(&BTreeSet::new());
+    managed.set_parking_suppressed(ParkingSuppressionOwner::SplitHandleFollow, &BTreeSet::new());
     runtime.borrow().events.borrow_mut().push(request.clone());
     managed.drain_events();
     assert_eq!(
@@ -660,7 +667,10 @@ fn a_resize_request_for_an_unfollowed_window_is_written_during_a_split_handle_dr
         .find(|(window, _)| *window == WindowId(64))
         .expect("registered")
         .1;
-    managed.set_split_handle_follow_suppressed(&BTreeSet::from([followed]));
+    managed.set_parking_suppressed(
+        ParkingSuppressionOwner::SplitHandleFollow,
+        &BTreeSet::from([followed]),
+    );
 
     runtime
         .borrow()

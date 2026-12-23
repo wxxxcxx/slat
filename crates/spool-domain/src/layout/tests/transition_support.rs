@@ -1,6 +1,6 @@
-use crate::layout::{FrameTransition, LayoutEffect, LayoutWindowReason, TransitionKind};
+use crate::layout::{FrameTransition, LayoutEffect, LayoutWindowReason};
 use crate::{
-    AnimationRoute, AnimationTick, LayoutPresentation, LogicalWindowId, NativeAnim,
+    AnimationRoute, LandingRequest, LayoutPresentation, LogicalWindowId, NativeAnim,
     OffscreenCorner, PassFacts, PassOrigin, PresentationBegin, PresentationDecision, Rect,
     WindowLimits,
 };
@@ -15,11 +15,7 @@ pub(super) fn write_entry(
     crate::layout::SettledPreviewEntry {
         window_id,
         effect: LayoutEffect::PlaceRealWindow(to),
-        transition: FrameTransition {
-            from,
-            to,
-            kind: TransitionKind::Instant,
-        },
+        transition: FrameTransition { from, to },
         changed: true,
         had_previous: true,
         action: crate::layout::SettledDiffAction::Write {
@@ -50,11 +46,7 @@ pub(super) fn interactive_entry(
     crate::layout::InteractivePreviewEntry {
         window_id,
         effect: LayoutEffect::PlaceRealWindow(to),
-        transition: FrameTransition {
-            from,
-            to,
-            kind: TransitionKind::Instant,
-        },
+        transition: FrameTransition { from, to },
         changed: true,
         had_previous: true,
     }
@@ -112,8 +104,8 @@ impl LayoutPresentation for ScriptedPresentation {
         self.native.is_idle()
     }
 
-    fn advance(&mut self, _: u32) -> Vec<AnimationTick> {
-        self.native.advance().into_iter().collect()
+    fn next_landing(&mut self) -> Option<LandingRequest> {
+        self.native.next_landing()
     }
 
     fn abandon(&mut self, window_id: LogicalWindowId) {

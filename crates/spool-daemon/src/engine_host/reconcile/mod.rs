@@ -4,7 +4,7 @@ use super::{APPEARED_WRITE_CONFIRM_DELAY, ParkedRescue, describe_rect, frames_cl
 use super::{EngineHost, MaximizeExitAttempt};
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, LogicalWindowId,
-    ManualReconcileOutcome, PauseReason, Reach, SpaceId, SystemEvent, TransitionKind, WindowClass,
+    ManualReconcileOutcome, PauseReason, Reach, SpaceId, SystemEvent, WindowClass,
     WindowFactChange, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,11 +46,17 @@ where
         // for the reconcile convergence path to dismiss.
         match change {
             WindowFactChange::Vanished(window_id) => {
+                if self.facts.effective_tiling_enabled() {
+                    self.vanished_surfaces.insert(window_id, Instant::now());
+                }
                 if let Some(logical) = self.logical_for_surface(window_id) {
                     self.cancel_transition_for_external_fact(logical, "window vanished");
                 }
                 // The window is gone: its frame timeline must not write it.
                 self.forget_frame_animation(window_id);
+            }
+            WindowFactChange::Appeared(window_id) | WindowFactChange::Restored(window_id) => {
+                self.vanished_surfaces.remove(&window_id);
             }
             WindowFactChange::Minimized(window_id) => {
                 if let Some(logical) = self.logical_for_surface(window_id) {

@@ -25,6 +25,11 @@ pub(crate) fn host_with_standin_space_probe(
         TestDiagnostics::with_category(spool_domain::DiagnosticCategory::Desktop);
     let standin_diagnostics =
         TestDiagnostics::with_category(spool_domain::DiagnosticCategory::StandinSpace);
+    let standins = StandInHost::from(standins)
+        .with_writer(TestWriter(state.clone()))
+        .with_window_reading(TestDesktop(state.clone()))
+        .with_display_reading(TestDesktop(state.clone()))
+        .with_diagnostics(standin_diagnostics.clone());
     let host = EngineHost::new(
         LayoutConfig {
             space_padding: spool_domain::LayoutPadding {
@@ -43,19 +48,24 @@ pub(crate) fn host_with_standin_space_probe(
             writer: TestWriter(state.clone()),
             diagnostics: engine_diagnostics,
             desktop_diagnostics,
-            standin_diagnostics: standin_diagnostics.clone(),
             observer: Box::new(TestObserver::default()),
             events: Box::new(FakeSystemEvents::default()),
             pointer: Box::new(FakePointerInput::default()),
             stage_manager: Box::new(FakeStageManager::default()),
             ui: EngineUiPorts::new(
-                Box::new(standins),
+                standins,
                 Box::new(TestBackdrop(state.clone())),
                 Box::new(TestInteraction),
             ),
             profile_store: crate::profile_store::SlotProfileStore::default(),
         },
-    );
+    )
+    .with_bg_worker(Box::new(
+        crate::engine_host::space::bg_worker::InlineBgSpaceWorker::new(
+            TestDesktop(state.clone()),
+            TestWriter(state.clone()),
+        ),
+    ));
     (host, state, standin_diagnostics)
 }
 

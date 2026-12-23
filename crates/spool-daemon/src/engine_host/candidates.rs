@@ -23,6 +23,9 @@ where
             .collect::<Vec<_>>();
         let mut live_windows = Vec::new();
         for (window_id, live) in self.desktop.live_windows(&window_ids) {
+            if self.is_vanished_surface(window_id) {
+                continue;
+            }
             let live = match live {
                 Ok(Some(live)) => live,
                 Ok(None) => continue,
@@ -185,6 +188,9 @@ where
             .collect::<Vec<_>>();
         let mut live_windows = Vec::new();
         for (window_id, live) in self.desktop.live_windows(&window_ids) {
+            if self.is_vanished_surface(window_id) {
+                continue;
+            }
             let live = match live {
                 Ok(Some(live)) => live,
                 Ok(None) => continue,

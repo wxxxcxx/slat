@@ -152,10 +152,8 @@ fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
         pixel_height: 5,
         decoded_rgba: None,
     };
-    standins.content.borrow_mut().insert(
-        LogicalWindowId(1),
-        StandInContent::Snapshot(Some(screenshot.clone())),
-    );
+    host.standins
+        .seed_screenshot(LogicalWindowId(1), screenshot.clone());
     let target = *standins
         .targets
         .borrow()
@@ -483,10 +481,8 @@ fn a_misplaced_standin_moves_directly_before_retire_when_move_succeeds() {
         pixel_height: 5,
         decoded_rgba: None,
     };
-    standins.content.borrow_mut().insert(
-        LogicalWindowId(1),
-        StandInContent::Snapshot(Some(screenshot.clone())),
-    );
+    host.standins
+        .seed_screenshot(LogicalWindowId(1), screenshot.clone());
 
     host.on_system_event(SystemEvent::SpaceChanged);
     host.on_tick();
@@ -502,8 +498,8 @@ fn a_misplaced_standin_moves_directly_before_retire_when_move_succeeds() {
         "the direct move preserves the stand-in without retire or rebuild"
     );
     assert_eq!(
-        standins.content.borrow().get(&LogicalWindowId(1)),
-        Some(&StandInContent::Snapshot(Some(screenshot))),
+        host.standins.cached_screenshot(LogicalWindowId(1)),
+        Some(&screenshot),
         "the screenshot survives the misplaced reconciliation move"
     );
     assert!(

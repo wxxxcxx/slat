@@ -84,7 +84,7 @@ fn failed_switches_do_not_mutate_engine_state_in_any_mode() {
                     space_stretch_duration_ms: 120,
                     ..LayoutConfig::default()
                 },
-                Box::new(TestStandIns::default()),
+                TestStandIns::default().into(),
                 Box::new(TestInteraction),
                 Box::new(FakeStageManager::default()),
             );

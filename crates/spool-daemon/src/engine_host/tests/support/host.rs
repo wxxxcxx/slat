@@ -47,11 +47,11 @@ pub(crate) fn host_with_state() -> (
     Rc<RefCell<TestWorld>>,
     TestDiagnostics,
 ) {
-    host_with_state_and_stand_ins(Box::new(TestStandIns::default()))
+    host_with_state_and_stand_ins(TestStandIns::default().into())
 }
 
 pub(crate) fn host_with_state_and_stand_ins(
-    stand_ins: Box<dyn EngineStandIns>,
+    stand_ins: StandInHost,
 ) -> (
     EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     Rc<RefCell<TestWorld>>,
@@ -61,7 +61,7 @@ pub(crate) fn host_with_state_and_stand_ins(
 }
 
 pub(crate) fn host_with_state_components(
-    stand_ins: Box<dyn EngineStandIns>,
+    stand_ins: StandInHost,
     interaction: Box<dyn InteractionPresenting>,
 ) -> (
     EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
@@ -76,7 +76,7 @@ pub(crate) fn host_with_state_components(
 }
 
 pub(crate) fn host_with_state_components_and_stage_manager(
-    stand_ins: Box<dyn EngineStandIns>,
+    stand_ins: StandInHost,
     interaction: Box<dyn InteractionPresenting>,
     stage_manager: Box<dyn StageManagerObserving>,
 ) -> (
@@ -122,7 +122,7 @@ pub(crate) fn host_with_state_components_and_stage_manager(
 
 pub(crate) fn host_with_state_and_config(
     config: LayoutConfig,
-    stand_ins: Box<dyn EngineStandIns>,
+    stand_ins: StandInHost,
     interaction: Box<dyn InteractionPresenting>,
     stage_manager: Box<dyn StageManagerObserving>,
 ) -> (
@@ -142,7 +142,7 @@ pub(crate) fn host_with_state_and_config(
 
 pub(crate) fn host_with_state_and_config_and_observer(
     config: LayoutConfig,
-    stand_ins: Box<dyn EngineStandIns>,
+    stand_ins: StandInHost,
     interaction: Box<dyn InteractionPresenting>,
     stage_manager: Box<dyn StageManagerObserving>,
     observer: TestObserver,
@@ -259,6 +259,12 @@ pub(crate) fn host_with_state_and_config_and_observer(
     let state = Rc::new(RefCell::new(world));
     let diagnostics = TestDiagnostics::default();
     let observer_handle = observer.clone();
+    let stand_ins = stand_ins.wire_default_test_ports(
+        TestWriter(state.clone()),
+        TestDesktop(state.clone()),
+        TestDesktop(state.clone()),
+        diagnostics.clone(),
+    );
     let host = EngineHost::new(
         config,
         EngineHostDependencies {
@@ -266,7 +272,6 @@ pub(crate) fn host_with_state_and_config_and_observer(
             writer: TestWriter(state.clone()),
             diagnostics: diagnostics.clone(),
             desktop_diagnostics: diagnostics.clone(),
-            standin_diagnostics: diagnostics.clone(),
             observer: Box::new(observer),
             events: Box::new(FakeSystemEvents::default()),
             pointer: Box::new(FakePointerInput::default()),
@@ -278,7 +283,13 @@ pub(crate) fn host_with_state_and_config_and_observer(
             ),
             profile_store: crate::profile_store::SlotProfileStore::default(),
         },
-    );
+    )
+    .with_bg_worker(Box::new(
+        crate::engine_host::space::bg_worker::InlineBgSpaceWorker::new(
+            TestDesktop(state.clone()),
+            TestWriter(state.clone()),
+        ),
+    ));
     (host, state, diagnostics, observer_handle)
 }
 

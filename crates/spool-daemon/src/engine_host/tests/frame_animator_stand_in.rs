@@ -12,7 +12,7 @@ fn timeline_host() -> (Host, Rc<RefCell<TestWorld>>, RecordingEngineStandIns) {
     let standins = RecordingEngineStandIns::default();
     let (mut host, world, _) = host_with_state_and_config(
         frame_animator::frame_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -47,7 +47,7 @@ fn a_real_window_and_a_stand_in_write_on_the_same_tick() {
     let second = host
         .stand_in_frame_animation(LogicalWindowId(2))
         .expect("timeline");
-    assert_eq!(first.target_frame(), second.target_frame());
+    assert_eq!(first.target, second.target);
     assert_eq!(
         standins.stand_in_animations.borrow().len(),
         2,
@@ -257,7 +257,7 @@ fn animation_off_starts_no_stand_in_timeline() {
     };
     let (mut host, world, _) = host_with_state_and_config(
         config,
-        Box::new(standins.clone()),
+        standins.clone().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );

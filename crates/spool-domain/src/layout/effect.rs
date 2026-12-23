@@ -1,7 +1,7 @@
+use super::FrameTransition;
 use super::containment::WindowTileState;
 use super::reconcile::report_error;
 use super::report::LayoutPassReport;
-use super::{FrameTransition, TransitionKind};
 use crate::{
     DiagnosticsReporting, LogicalWindowId, Rect, Size, SnapshotTarget, StandInContent,
     StandInPresenter, WindowWriteError, WindowWriting, WriteAxes, WriteIntent,
@@ -183,29 +183,25 @@ pub fn classify_settle_write_axes(expected: Rect, observed: Rect) -> Option<Writ
     }
 }
 
-/// Diagnostic title and animation intent for one frame write. The write
-/// itself is a port [`WriteIntent`]; this label only carries what the
-/// diagnostic record and the animation policy contribute.
+/// Diagnostic title and axes for one frame write. The write itself is a port
+/// [`WriteIntent`]; this label only carries what the diagnostic record and
+/// axes-narrowing contribute.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct WriteNote<'a> {
     pub(super) title: Option<&'a str>,
-    pub(super) _kind: TransitionKind,
-    /// The axes an `Instant` write sends. Only a tween settle check narrows
-    /// it (ADR-0044 Amendment 6); every other constructor leaves the default
-    /// [`WriteAxes::Full`].
+    /// The axes an `Instant` write sends. Defaults to [`WriteAxes::Full`].
     pub(super) axes: WriteAxes,
 }
 
 impl<'a> WriteNote<'a> {
-    pub(super) fn whole_frame(title: Option<&'a str>, kind: TransitionKind) -> Self {
+    pub(super) fn whole_frame(title: Option<&'a str>) -> Self {
         Self {
             title,
-            _kind: kind,
             axes: WriteAxes::Full,
         }
     }
 
-    /// Narrow this note to `axes` (a tween settle check, ADR-0044 Amendment 6).
+    /// Narrow this note to `axes`.
     pub(super) fn with_axes(mut self, axes: WriteAxes) -> Self {
         self.axes = axes;
         self

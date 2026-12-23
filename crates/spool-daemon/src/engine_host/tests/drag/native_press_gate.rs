@@ -126,11 +126,7 @@ fn a_press_on_an_unmanaged_or_own_window_never_closes_the_gate() {
 
 #[test]
 fn a_stand_in_under_the_pointer_never_arms_a_native_press() {
-    let stand_ins = TestStandIns {
-        stand_in: Some((LogicalWindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
-        ..Default::default()
-    };
-    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(stand_ins));
+    let (mut host, world, _) = host_with_state_and_stand_ins(TestStandIns::default().into());
     world.borrow_mut().displays = vec![DisplayInfo {
         id: DisplayId("main".into()),
         frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
@@ -146,6 +142,11 @@ fn a_stand_in_under_the_pointer_never_arms_a_native_press() {
     }];
     host.start();
     install_drag_tree(&mut host);
+    host.standins.present(
+        LogicalWindowId(1),
+        Rect::new(0.0, 25.0, 500.0, 750.0),
+        StandInContent::Snapshot(None),
+    );
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().hit_test_order = vec![hit_test_window(
         WindowId(1),

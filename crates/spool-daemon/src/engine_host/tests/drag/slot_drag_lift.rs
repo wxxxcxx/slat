@@ -40,22 +40,21 @@ fn lift_rig() -> LiftRig {
     let flights = platform.flights.clone();
     let parks = RecordingParkWriter::default();
     let park_writes = parks.parks.clone();
-    let managed = ManagedStandIns::new(
-        Box::new(platform),
-        Box::new(snapshots.clone()),
-        Box::new(parks),
-        Box::new(ScriptedDesktop::default()),
-        Box::new(ScriptedDesktop::default()),
-        Box::new(RecordingDiagnostics::new(
-            spool_domain::DiagnosticCategory::StandinSpace,
-        )),
+    let managed = StandInHost::new(
+        StandInHostPorts {
+            presenter: Box::new(platform),
+            snapshots: Box::new(snapshots.clone()),
+            writer: Box::new(parks),
+            window_reading: Box::new(ScriptedDesktop::default()),
+            display_reading: Box::new(ScriptedDesktop::default()),
+            diagnostics: Box::new(RecordingDiagnostics::new(
+                spool_domain::DiagnosticCategory::StandinSpace,
+            )),
+        },
         500,
     );
-    let mut host = host_with_scripted_config(
-        scenario,
-        pinned_transition_mechanism_config(),
-        Box::new(managed),
-    );
+    let mut host =
+        host_with_scripted_config(scenario, pinned_transition_mechanism_config(), managed);
     host.start();
     settle_frame_animations(&mut host);
     frames.borrow_mut().clear();
@@ -240,7 +239,7 @@ fn pressing_the_handle_lifts_the_source_as_a_translucent_cover_and_parks_its_win
     assert_eq!(
         rig.host
             .standins
-            .slot_drag_follow_suppressed()
+            .parking_suppressed(ParkingSuppressionOwner::SlotDragFollow)
             .into_iter()
             .collect::<Vec<_>>(),
         vec![legacy_surface_to_logical(source)],
@@ -352,7 +351,10 @@ fn a_slot_drag_pause_keeps_the_cover_followed_and_defers_the_resize_request() {
     );
     assert!(rig.host.slot_drag.is_some(), "the pause keeps the gesture");
     assert_eq!(
-        rig.host.standins.slot_drag_follow_suppressed().len(),
+        rig.host
+            .standins
+            .parking_suppressed(ParkingSuppressionOwner::SlotDragFollow)
+            .len(),
         1,
         "the source stays suppressed for the whole hold"
     );
@@ -422,7 +424,10 @@ fn releasing_on_a_target_lands_the_source_on_the_target_slot_and_flies_the_cover
         "the cover is back at full opacity before the landing"
     );
     assert!(
-        rig.host.standins.slot_drag_follow_suppressed().is_empty(),
+        rig.host
+            .standins
+            .parking_suppressed(ParkingSuppressionOwner::SlotDragFollow)
+            .is_empty(),
         "the release lifts the drag's parking suppression"
     );
 }
@@ -479,7 +484,10 @@ fn releasing_on_no_target_flies_the_cover_home_and_restores_the_window() {
         "the miss restores full opacity too"
     );
     assert!(
-        rig.host.standins.slot_drag_follow_suppressed().is_empty(),
+        rig.host
+            .standins
+            .parking_suppressed(ParkingSuppressionOwner::SlotDragFollow)
+            .is_empty(),
         "the miss lifts the suppression"
     );
 }
@@ -496,7 +504,10 @@ fn cancelling_the_drag_restores_the_window_and_leaves_no_suppression_behind() {
     let target = target_point(&rig.host);
     mouse_dragged(&mut rig, target);
     {
-        let suppressed = rig.host.standins.slot_drag_follow_suppressed();
+        let suppressed = rig
+            .host
+            .standins
+            .parking_suppressed(ParkingSuppressionOwner::SlotDragFollow);
         assert_eq!(suppressed.len(), 1, "precondition: the drag suppresses");
     }
 
@@ -518,7 +529,10 @@ fn cancelling_the_drag_restores_the_window_and_leaves_no_suppression_behind() {
         "the cancel restores full opacity"
     );
     assert!(
-        rig.host.standins.slot_drag_follow_suppressed().is_empty(),
+        rig.host
+            .standins
+            .parking_suppressed(ParkingSuppressionOwner::SlotDragFollow)
+            .is_empty(),
         "the cancel lifts the suppression"
     );
 }

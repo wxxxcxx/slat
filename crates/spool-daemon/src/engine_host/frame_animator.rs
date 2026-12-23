@@ -1,24 +1,16 @@
-//! Frame Animation: the engine's own stand-in timeline.
+//! Stand-in flight timeline driver on `EngineHost`.
 //!
-//! Item #196 ticket 03 removed the real-window AX per-frame track. A changed
-//! window's visible motion is carried by a Spool-owned stand-in: takeoff hands
-//! one `NSAnimationContext` tween to AppKit and the engine only waits for the
-//! episode deadline before landing the exact target (ADR-0047 Amendment). The
-//! real window only takes one instant `Park` or `Unpark` write at the
-//! episode's endpoints.
+//! All flight state and deadline tracking live in `self.presentation`
+//! (`spool_domain::NativeAnim`). Takeoff hands one `NSAnimationContext` tween
+//! to AppKit and the engine lands the exact target when the deadline elapses
+//! (ADR-0047 Amendment).
 
 mod advance;
 mod interrupt;
 mod stand_in;
-mod state;
-pub(in crate::engine_host) use state::{FrameAnimator, StandInFrameAnimation};
 
 use super::*;
-use spool_domain::LogicalWindowId;
-use spool_domain::{
-    DiagnosticEvent, DiagnosticLevel, FrameAnimationSpec, SpaceId, frame_rate_ceiling_hz,
-    frame_write_axes,
-};
+use spool_domain::{DiagnosticEvent, DiagnosticLevel, LogicalWindowId, SpaceId, frame_write_axes};
 use std::collections::BTreeSet;
 use std::time::Instant;
 
@@ -28,29 +20,50 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    /// Whether a stand-in frame timeline currently owns `window_id`. The
+    /// Whether a stand-in flight timeline currently owns `window_id`. The
     /// Split Handle drag takes an in-flight window over from its current
     /// stand-in frame without landing the real window.
+    pub(in crate::engine_host) fn has_active_stand_in_flights(&self) -> bool {
+        !self.presentation.active_stand_in_flights().is_empty()
+    }
+
     pub(in crate::engine_host) fn has_stand_in_frame_animation(
         &self,
         window_id: LogicalWindowId,
     ) -> bool {
-        self.frame_animator.stand_ins.contains_key(&window_id)
+        self.presentation.has_active_stand_in_flight(window_id)
     }
 
     #[cfg(test)]
-    pub(in crate::engine_host) fn frame_animation_hz(&self) -> u32 {
-        self.frame_animator.clock.hz
+    pub(in crate::engine_host) fn active_stand_in_flight_windows(&self) -> BTreeSet<WindowId> {
+        self.presentation
+            .active_stand_in_flights()
+            .into_iter()
+            .filter_map(|id| u32::try_from(id.0).ok().map(WindowId))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(in crate::engine_host) fn has_frame_animation_for(&self, window_id: WindowId) -> bool {
+        self.presentation
+            .has_active_stand_in_flight(LogicalWindowId(u64::from(window_id.0)))
+    }
+
+    #[cfg(test)]
+    pub(in crate::engine_host) fn stand_in_frame_animation(
+        &self,
+        window_id: LogicalWindowId,
+    ) -> Option<spool_domain::FlightState> {
+        self.presentation
+            .flight_state(window_id)
+            .filter(|flight| flight.start.is_some())
     }
 
     #[cfg(test)]
     pub(in crate::engine_host) fn frame_animation(
         &self,
         window_id: WindowId,
-    ) -> Option<StandInFrameAnimation> {
-        self.frame_animator
-            .stand_ins
-            .get(&LogicalWindowId(u64::from(window_id.0)))
-            .copied()
+    ) -> Option<spool_domain::FlightState> {
+        self.stand_in_frame_animation(LogicalWindowId(u64::from(window_id.0)))
     }
 }

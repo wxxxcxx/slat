@@ -7,7 +7,6 @@ use super::super::effect::{
 };
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
-use super::FrameTransition;
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, PresentationBegin,
     Rect, StandInMode, StandInPresenter, WindowLimits, WindowReading, WindowWriteError,
@@ -25,7 +24,6 @@ pub(in crate::layout) fn resident_proxy_begin(
     effect: LayoutEffect,
     begin: PresentationBegin,
     title: Option<&str>,
-    transition: FrameTransition,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
@@ -47,7 +45,7 @@ pub(in crate::layout) fn resident_proxy_begin(
         LayoutEffect::ParkedRealWindow { .. } => {
             let result = apply_effect(
                 window_id,
-                WriteNote::whole_frame(title, transition.kind),
+                WriteNote::whole_frame(title),
                 effect,
                 writer,
                 diagnostics,

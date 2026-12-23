@@ -15,7 +15,7 @@ fn divider_host() -> (
 ) {
     let interaction = RecordingInteraction::default();
     let (mut host, world, diagnostics) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     host.start();

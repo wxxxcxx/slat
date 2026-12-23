@@ -23,7 +23,7 @@ where
         let frame_animation_spec = FrameAnimationSpec::from_layout_config(&config);
         let presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation> =
             if frame_animation_spec.is_some() {
-                Box::new(crate::engine_host::transition::CompositePresentation::new())
+                Box::new(spool_domain::NativeAnim::default())
             } else {
                 Box::new(spool_domain::InstantPresentation)
             };
@@ -39,7 +39,6 @@ where
             writer,
             diagnostics,
             desktop_diagnostics,
-            standin_diagnostics,
             observer,
             events,
             pointer,
@@ -69,7 +68,6 @@ where
             writer,
             diagnostics,
             desktop_diagnostics,
-            standin_diagnostics,
             observer,
             events,
             pointer,
@@ -104,6 +102,7 @@ where
             floating_geometry_settling: false,
             session_poll: SessionPoll::default(),
             last_liveness_poll: None,
+            vanished_surfaces: BTreeMap::new(),
             snapshot_gate_deferrals: 0,
             echo_ledger: EchoLedger::new(),
             appeared_write_confirmations: BTreeMap::new(),
@@ -115,12 +114,9 @@ where
             restore_runner: None,
             pending_maximize_standin_settle: BTreeMap::new(),
             maximize_exits: MaximizeExitTriggers::default(),
-            frame_animator: frame_animator::FrameAnimator::default(),
             parked_rescue: ParkedRescue::default(),
-            standin_space: StandInSpaceReconciler::default(),
             controls: StandInControlsState::new(controls_presentation),
-            background_space_discovery: space::bg_discovery::BackgroundSpaceDiscovery::default(),
-            bg_worker: None,
+            bg_pipeline: space::bg_pipeline::BackgroundSpacePipeline::default(),
             rule_set: RuleSet::default(),
             space_switch: SpaceSwitchSequencer::new(
                 space_switch_animation,
@@ -136,10 +132,10 @@ where
         host
     }
 
-    /// Install the production background worker for off-Space AX reads and
-    /// pre-layout writes. Without one the host keeps its synchronous path.
+    /// Install the background Space worker adapter (production:
+    /// `ThreadedBgSpaceWorker`; tests: `InlineBgSpaceWorker` or fake).
     pub(crate) fn with_bg_worker(mut self, worker: Box<dyn BackgroundSpaceWorker>) -> Self {
-        self.bg_worker = Some(worker);
+        self.bg_pipeline.set_worker(worker);
         self
     }
 

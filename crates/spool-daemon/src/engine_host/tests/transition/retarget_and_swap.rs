@@ -24,7 +24,7 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -161,7 +161,7 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -275,11 +275,8 @@ fn a_no_change_event_storm_presents_nothing() {
     let scenario = scripted_scenario(&[1, 2]);
     let _desktop = scenario.desktop.clone();
     let standins = RecordingEngineStandIns::default();
-    let mut host = host_with_scripted_config(
-        scenario,
-        LayoutConfig::default(),
-        Box::new(standins.clone()),
-    );
+    let mut host =
+        host_with_scripted_config(scenario, LayoutConfig::default(), standins.clone().into());
     host.start();
     settle_frame_animations(&mut host);
     standins.clear_flight_recordings();
@@ -323,7 +320,7 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -354,7 +351,7 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
 
     let writes = writer.writes().borrow().clone();
     assert_eq!(
-        host.frame_animator.animated_windows(),
+        host.active_stand_in_flight_windows(),
         BTreeSet::from([WindowId(1)]),
         "the reflow runs the frame timeline: {writes:?}"
     );
@@ -415,7 +412,7 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -451,7 +448,7 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
 
     let writes = writer.writes().borrow().clone();
     assert_eq!(
-        host.frame_animator.animated_windows(),
+        host.active_stand_in_flight_windows(),
         BTreeSet::from([WindowId(2)]),
         "one timeline carries the survivor into the freed space: {writes:?}"
     );
@@ -492,7 +489,7 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -529,7 +526,7 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
 
     let writes = writer.writes().borrow().clone();
     assert_eq!(
-        host.frame_animator.animated_windows(),
+        host.active_stand_in_flight_windows(),
         BTreeSet::from([WindowId(2)]),
         "one timeline carries the survivor into the freed space: {writes:?}"
     );
@@ -572,7 +569,7 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -621,7 +618,7 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
 
     let writes = writer.writes().borrow().clone();
     assert_eq!(
-        host.frame_animator.animated_windows(),
+        host.active_stand_in_flight_windows(),
         BTreeSet::from([WindowId(3)]),
         "one timeline carries window 3 into the freed space: {writes:?}"
     );
@@ -665,7 +662,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -685,7 +682,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     // direct-write once (ADR-0044 §1, 2026-12-03 Amendment).
     let writes = writer.writes().borrow().clone();
     assert_eq!(
-        host.frame_animator.animated_windows().len(),
+        host.active_stand_in_flight_windows().len(),
         2,
         "both accommodated survivors animate: {writes:?}"
     );
@@ -716,7 +713,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let retarget_from = host
         .stand_in_frame_animation(LogicalWindowId(2))
         .expect("first refill has a running stand-in timeline")
-        .last_written_frame();
+        .last_written;
     let presentations_before_retarget = standins.presentations.borrow().len();
     desktop_state
         .borrow_mut()
@@ -757,7 +754,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let animation = host
         .frame_animation(WindowId(2))
         .expect("window 2 is still in flight");
-    let origin = animation.origin_frame();
+    let origin = animation.origin;
     assert!(
         (origin.origin.x - retarget_from.origin.x).abs() < 10.0
             && (origin.origin.y - retarget_from.origin.y).abs() < 10.0,
@@ -768,8 +765,7 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         "the retarget does not jump to the newest target first"
     );
     assert_eq!(
-        animation.target_frame(),
-        newest_target,
+        animation.target, newest_target,
         "the newest layout wins the target"
     );
     assert_eq!(
@@ -845,11 +841,8 @@ fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
             },
         );
     }
-    let mut host = host_with_scripted_config(
-        scenario,
-        LayoutConfig::default(),
-        Box::new(standins.clone()),
-    );
+    let mut host =
+        host_with_scripted_config(scenario, LayoutConfig::default(), standins.clone().into());
     host.start();
     settle_frame_animations(&mut host);
     assert!(

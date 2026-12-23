@@ -1,4 +1,6 @@
 use super::*;
+use crate::standin_host::ParkingSuppressionOwner;
+use spool_domain::StandInPresenter;
 use std::time::Instant;
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -18,7 +20,7 @@ where
     /// landing.
     pub(in crate::engine_host) fn fly_pending_stand_in_flights(&mut self, now: Instant) {
         for flight in self.presentation.pending_stand_in_flights() {
-            if self.standins.stand_in_rect(flight.window_id).is_none() {
+            if self.standins.presented(flight.window_id).is_none() {
                 self.report_transition_diagnostic(
                     "stand-in flight failed to start; re-routing on the next pass",
                     vec![flight.window_id],
@@ -56,8 +58,7 @@ where
             );
         }
         self.fly_pending_stand_in_flights(pass_now);
-        self.standins
-            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+        self.sync_transition_parking_suppression();
         let writes = report
             .window_results
             .iter()
@@ -93,70 +94,57 @@ where
             // must follow it even though no pass or landing below runs, or
             // the window's `ResizeRequest` parking stays suppressed until an
             // unrelated layout pass.
-            self.standins
-                .set_transition_resize_parking_suppressed(&BTreeSet::new());
+            self.sync_transition_parking_suppression();
             return;
         }
         let mut landed = Vec::new();
         let mut retained = Vec::new();
-        for tick in self.presentation.advance(0) {
-            // Every tick is a finished landing now; the unfinished branch
-            // exists only because the contract still carries it (the
-            // landing emission is not a tick, ADR-0044 §3).
-            debug_assert!(tick.finished, "no per-tick frames exist (ticket 04)");
-            if !tick.finished {
-                continue;
-            }
-            if release_windows.contains(&tick.window_id) {
-                let landed_ok = self.land_proxy_release_window(tick.window_id, tick.rect);
+        if let Some(request) = self.presentation.next_landing() {
+            if release_windows.contains(&request.window_id) {
+                let landed_ok = self.land_proxy_release_window(request.window_id, request.rect);
                 self.presentation
-                    .notify_landing_outcome(tick.window_id, landed_ok);
+                    .notify_landing_outcome(request.window_id, landed_ok);
                 if landed_ok {
-                    landed.push((tick.window_id, tick.rect));
+                    landed.push((request.window_id, request.rect));
                 } else {
-                    retained.push(tick.window_id);
+                    retained.push(request.window_id);
                 }
-                continue;
-            }
-            let Some(_display) = self.target_display() else {
+            } else if self.target_display().is_none() {
                 // No readable display: the landing cannot prove an on-screen
                 // rect. Drop the flight; the cover stays and reconcile
                 // converges (ADR-0032: no rollback to the pre-animation frame).
-                self.presentation.abandon(tick.window_id);
-                retained.push(tick.window_id);
-                continue;
-            };
-            let Some(space) = self.spaces.window_space(tick.window_id) else {
+                self.presentation.abandon(request.window_id);
+                retained.push(request.window_id);
+            } else if let Some(space) = self.spaces.window_space(request.window_id) {
+                let registry = super::super::writers::registry_writer(&self.writer, &self.identity);
+                let reader = super::super::registry_ports::RegistryReader::new(
+                    &self.desktop,
+                    &self.identity,
+                );
+                let landed_ok = self.spaces.land_transition_window(
+                    space,
+                    request.window_id,
+                    request.rect,
+                    &registry,
+                    &self.desktop_diagnostics,
+                    &mut self.standins,
+                    Some(&reader),
+                );
+                self.presentation
+                    .notify_landing_outcome(request.window_id, landed_ok);
+                if landed_ok {
+                    landed.push((request.window_id, request.rect));
+                } else {
+                    retained.push(request.window_id);
+                }
+            } else {
                 // The window left every Known Space mid-animation: external
                 // facts won, the flight goes without a landing.
-                self.presentation.abandon(tick.window_id);
-                retained.push(tick.window_id);
-                continue;
-            };
-            let registry = super::super::writers::registry_writer(&self.writer, &self.identity);
-            let reader =
-                super::super::registry_ports::RegistryReader::new(&self.desktop, &self.identity);
-            let landed_ok = self.spaces.land_transition_window(
-                space,
-                tick.window_id,
-                tick.rect,
-                &registry,
-                &self.desktop_diagnostics,
-                self.standins.as_mut(),
-                Some(&reader),
-            );
-            if landed_ok {
-                self.presentation
-                    .notify_landing_outcome(tick.window_id, true);
-                landed.push((tick.window_id, tick.rect));
-            } else {
-                self.presentation
-                    .notify_landing_outcome(tick.window_id, false);
-                retained.push(tick.window_id);
+                self.presentation.abandon(request.window_id);
+                retained.push(request.window_id);
             }
         }
-        self.standins
-            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+        self.sync_transition_parking_suppression();
         if !landed.is_empty() {
             // The landing wrote outside a layout pass, so no pass arms its
             // echo rounds: arm them here with the frame the write asked for.
@@ -169,7 +157,6 @@ where
                             FrameTransition {
                                 from: Some(*target),
                                 to: *target,
-                                kind: TransitionKind::Instant,
                             },
                         )
                     })
@@ -201,15 +188,22 @@ where
     pub(crate) fn cancel_running_transitions(&mut self, reason: &str) {
         self.cancel_stand_in_frame_animations(reason);
         if self.presentation.is_idle() {
-            self.standins
-                .set_transition_resize_parking_suppressed(&BTreeSet::new());
+            self.sync_transition_parking_suppression();
             return;
         }
         let windows = self.presentation.animated_windows();
         self.presentation.abandon_all();
-        self.standins
-            .set_transition_resize_parking_suppressed(&BTreeSet::new());
+        self.sync_transition_parking_suppression();
         self.report_transition_diagnostic_reason("layout transitions cancelled", windows, reason);
+    }
+
+    /// Push the current in-flight transition window set to `StandInHost`'s
+    /// `Transition` parking-suppression lease.
+    pub(in crate::engine_host) fn sync_transition_parking_suppression(&mut self) {
+        self.standins.set_parking_suppressed(
+            ParkingSuppressionOwner::Transition,
+            &self.presentation.animated_windows(),
+        );
     }
 
     /// Resolve every running transition whose window left the visible Spaces
@@ -246,8 +240,7 @@ where
                 display.as_ref(),
             );
         }
-        self.standins
-            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+        self.sync_transition_parking_suppression();
     }
 
     /// One interrupted transition: land on the newest target (ADR-0032: newer
@@ -316,7 +309,7 @@ where
                 landing,
                 &registry,
                 &self.desktop_diagnostics,
-                self.standins.as_mut(),
+                &mut self.standins,
                 Some(&reader),
             ) {
                 self.report_transition_diagnostic_reason(
@@ -388,8 +381,7 @@ where
             return;
         }
         self.forget_stand_in_frame_animation(window_id);
-        self.standins
-            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+        self.sync_transition_parking_suppression();
         self.report_transition_diagnostic_reason(
             "layout transition cancelled",
             BTreeSet::from([window_id]),
@@ -425,8 +417,7 @@ where
             self.forget_stand_in_frame_animation(*window);
             self.standins.end_stand_in_frame_timeline(*window);
         }
-        self.standins
-            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+        self.sync_transition_parking_suppression();
         self.report_transition_diagnostic_reason(
             "layout transition cancelled",
             cancelled,

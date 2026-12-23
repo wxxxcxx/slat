@@ -25,9 +25,10 @@ pub use interactive::{
     preview_interactive_layout,
 };
 pub use maximize::{
-    MaximizeExitPlacement, MaximizeLayoutContext, apply_maximize_exit_placements,
-    apply_maximize_layout, constrained_maximize_target_rect, maximize_target_rect,
-    maximized_border_rect, push_out_rect_for_sibling,
+    MaximizeExitPlacement, MaximizeExitPlanInput, MaximizeLayoutContext,
+    apply_maximize_exit_placements, apply_maximize_layout, constrained_maximize_target_rect,
+    maximize_target_rect, maximized_border_rect, plan_maximize_exit_placements,
+    push_out_rect_for_sibling,
 };
 pub use reconcile::LayoutMemory;
 #[cfg(test)]
@@ -40,7 +41,6 @@ pub use report::{
 pub use settled::{SettledDiffAction, SettledPreview, SettledPreviewEntry, preview_settled_layout};
 pub use settled::{apply_settled_layout_with_transitions, apply_settled_preview_with_transitions};
 pub use transitions::{
-    FrameTransition, InterruptibleLayoutPresentation, LAYOUT_TRANSITION_ECHO_EXEMPTION,
-    TransitionInterruption, TransitionKind, cover_transition, land_transition_window,
-    land_transition_window_off_space,
+    FrameTransition, InterruptibleLayoutPresentation, TransitionInterruption, cover_transition,
+    land_transition_window, land_transition_window_off_space,
 };

@@ -12,7 +12,6 @@ use super::super::transitions::{
     FrameTransition, cover_transition_parts, park_at_for_effect, report_park_refused,
     snapshot_target_for, write_park,
 };
-use super::maximize_transition;
 use crate::{
     DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, SnapshotTarget, StandInPresenter,
     WindowWriting,
@@ -198,21 +197,10 @@ pub fn apply_maximize_exit_placements(
             });
             continue;
         }
-        let transition = maximize_transition(
-            config,
-            memory,
-            window_id,
-            from,
-            effect.frame(),
-            screen_bounds,
-            // Only the Maximize target tweens: a neighbour is restored from
-            // its offscreen park, and unparking it across the display edge is
-            // exactly the flash the instant park contract prevents.
-            matches!(effect, LayoutEffect::PlaceRealWindow(_)) && window_id == target,
-        );
+        let transition = FrameTransition::instant(from, effect.frame());
         report.writes += 1;
         report.written_windows.push(window_id);
-        let note = WriteNote::whole_frame(None, transition.kind);
+        let note = WriteNote::whole_frame(None);
         // A neighbour now on screen was parked by the Maximize entry. Its
         // restore is the unpark arm first — move it off the visible area at
         // the landing size, then place it — so the resize happens where the

@@ -20,7 +20,7 @@ fn move_and_resize_facts_still_reconcile_instantly() {
         let mut host = host_with_scripted_config(
             scenario,
             pinned_transition_mechanism_config(),
-            Box::new(standins.clone()),
+            standins.clone().into(),
         );
         host.start();
         settle_frame_animations(&mut host);
@@ -71,7 +71,7 @@ fn a_lagged_removal_in_a_background_pass_animates_immediately_without_deferral()
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -88,7 +88,7 @@ fn a_lagged_removal_in_a_background_pass_animates_immediately_without_deferral()
 
     let writes = writer.writes().borrow().clone();
     assert_eq!(
-        host.frame_animator.animated_windows(),
+        host.active_stand_in_flight_windows(),
         BTreeSet::from([WindowId(2)]),
         "the survivor animates immediately on the same pass: {writes:?}"
     );
@@ -120,7 +120,7 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -141,7 +141,7 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
     // path — one animation-intent write, no stand-in, nothing parks.
     let writes = writer.writes().borrow().clone();
     assert_eq!(
-        host.frame_animator.animated_windows().len(),
+        host.active_stand_in_flight_windows().len(),
         1,
         "the WindowGone pass starts the survivor's timeline: {writes:?}"
     );
@@ -171,13 +171,7 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
             matches!(
                 &write.kind,
                 spool_testkit::ScriptedWriteKind::Layout(intent)
-                    if matches!(
-                        intent.kind,
-                        spool_domain::WriteKind::Place {
-                            transition: spool_domain::TransitionKind::Instant,
-                            ..
-                        }
-                    )
+                    if matches!(intent.kind, spool_domain::WriteKind::Place { .. })
             )
         })
         .count();
@@ -434,7 +428,6 @@ fn a_tween_echo_absorbs_a_mid_flight_frame_and_expires_into_a_real_change() {
         spool_domain::FrameTransition {
             from: Some(from),
             to,
-            kind: spool_domain::TransitionKind::Instant,
         },
     ));
     let echo = host
@@ -462,7 +455,7 @@ fn a_window_gone_pass_starts_survivor_animations_and_arms_the_guard() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -487,7 +480,7 @@ fn a_window_gone_pass_starts_survivor_animations_and_arms_the_guard() {
     host.on_tick();
 
     assert_eq!(
-        host.frame_animator.animated_windows(),
+        host.active_stand_in_flight_windows(),
         BTreeSet::from([WindowId(3)]),
         "the surviving tail window animates into the freed space"
     );
@@ -534,7 +527,7 @@ fn the_instant_configuration_arms_the_burst_not_the_animation_guard() {
             layout_transition_animation: false,
             ..pinned_transition_mechanism_config()
         },
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -598,7 +591,7 @@ fn the_direct_write_switch_off_writes_instant_too() {
             layout_transition_animation: false,
             ..pinned_transition_mechanism_config()
         },
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
     );
     host.start();
     settle_frame_animations(&mut host);

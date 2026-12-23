@@ -12,20 +12,11 @@ use std::collections::BTreeMap;
 pub(super) struct BackgroundReader<R> {
     inner: R,
     facts: BTreeMap<LogicalWindowId, OffSpaceWindowFacts>,
-    allow_inner_size_limits: bool,
 }
 
 impl<R: WindowReading> BackgroundReader<R> {
-    pub(super) fn new(
-        inner: R,
-        facts: BTreeMap<LogicalWindowId, OffSpaceWindowFacts>,
-        allow_inner_size_limits: bool,
-    ) -> Self {
-        Self {
-            inner,
-            facts,
-            allow_inner_size_limits,
-        }
+    pub(super) fn new(inner: R, facts: BTreeMap<LogicalWindowId, OffSpaceWindowFacts>) -> Self {
+        Self { inner, facts }
     }
 }
 
@@ -55,15 +46,10 @@ impl<R: WindowReading> WindowReading for BackgroundReader<R> {
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
         if let Some(facts) = self.facts.get(&LogicalWindowId(u64::from(window_id.0))) {
-            if !self.allow_inner_size_limits {
-                // Hydrated facts already merged AX min/max with the
-                // WindowServer constraints on the background worker; a missing
-                // max_size is a legitimate unbounded fact, so never fall back
-                // to the inner read on the engine thread.
-                return Ok(WindowLimits::from_sizes(facts.min_size, facts.max_size));
-            }
-            let fallback = self.inner.size_limits(window_id);
-            return Ok(WindowLimits::from_off_space_facts(facts, fallback));
+            // Hydrated facts already merged AX min/max with WindowServer
+            // constraints on the background worker; never fall back to the
+            // inner AX read on the engine thread.
+            return Ok(WindowLimits::from_sizes(facts.min_size, facts.max_size));
         }
         self.inner.size_limits(window_id)
     }

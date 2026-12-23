@@ -1,5 +1,5 @@
 use super::support::{apply_interactive_layout, fixture, run};
-use crate::layout::{LayoutMemory, TransitionKind, WindowTileState, evaluate_window_state};
+use crate::layout::{LayoutMemory, WindowTileState, evaluate_window_state};
 use crate::{
     ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, Rect, StandInContent, WindowLimits,
 };
@@ -99,10 +99,6 @@ fn proxy_to_real_reports_the_instant_transition() {
     let to = report.layouts[&fixture.tree.all_leaves()[0].0];
     assert_eq!(report.window_results[0].transition.from, Some(previous));
     assert_eq!(report.window_results[0].transition.to, to);
-    assert_eq!(
-        report.window_results[0].transition.kind,
-        TransitionKind::Instant
-    );
 }
 
 #[test]

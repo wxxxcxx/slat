@@ -8,6 +8,9 @@ impl StandInPresenter for TestStandIns {
     fn dismiss(&mut self, stand_in: StandIn) {
         self.presented.borrow_mut().remove(&stand_in);
     }
+    fn retire(&mut self, stand_in: StandIn) {
+        self.presented.borrow_mut().remove(&stand_in);
+    }
     fn register_snapshot(&mut self, stand_in: StandIn, _target: SnapshotTarget) {
         if !self.presented.borrow().contains_key(&stand_in) {
             self.presented
@@ -26,29 +29,14 @@ impl StandInPresenter for TestStandIns {
     }
 }
 
-impl EngineStandIns for TestStandIns {
-    fn start(&mut self) {}
-    fn stop(&mut self) {}
-    fn drain_events(&mut self) {}
-    fn dismiss_all(&mut self) {}
-    fn retain_presented(&mut self, keep: &BTreeSet<LogicalWindowId>) {
-        self.presented
-            .borrow_mut()
-            .retain(|id, _| keep.contains(id));
-    }
-    fn stand_in_rect(&self, window_id: LogicalWindowId) -> Option<DomainRect> {
-        self.presented.borrow().get(&window_id).copied()
-    }
-    fn stand_in_at(&self, point: Point) -> Option<LogicalWindowId> {
-        self.stand_in
-            .filter(|(_, rect)| rect.contains(point))
-            .map(|(window_id, _)| window_id)
-            .or_else(|| {
-                self.presented
-                    .borrow()
-                    .iter()
-                    .find_map(|(window_id, rect)| rect.contains(point).then_some(*window_id))
-            })
+impl From<TestStandIns> for StandInHost {
+    fn from(presenter: TestStandIns) -> Self {
+        let seeded = presenter.stand_in;
+        let mut host = StandInHost::for_test(presenter);
+        if let Some((window_id, rect)) = seeded {
+            host.present(window_id, rect, StandInContent::Snapshot(None));
+        }
+        host
     }
 }
 
@@ -64,13 +52,10 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) content: Rc<RefCell<BTreeMap<LogicalWindowId, StandInContent>>>,
     pub(crate) targets: Rc<RefCell<BTreeMap<LogicalWindowId, SnapshotTarget>>>,
     pub(crate) registered: Rc<RefCell<Vec<(LogicalWindowId, SnapshotTarget)>>>,
-    /// Targets remembered by background pre-layout without starting capture.
-    pub(crate) deferred_registered: Rc<RefCell<Vec<(LogicalWindowId, SnapshotTarget)>>>,
     pub(crate) frame_reads: Rc<RefCell<Vec<LogicalWindowId>>>,
     /// Injected Spool-owned platform window frames. A window absent here has
     /// no frame fact, so rect convergence skips it rather than guessing.
     pub(crate) frames: Rc<RefCell<BTreeMap<LogicalWindowId, DomainRect>>>,
-    pub(crate) dismiss_all_calls: Rc<RefCell<usize>>,
     pub(crate) visible_windows: Rc<RefCell<Vec<BTreeSet<LogicalWindowId>>>>,
     pub(crate) rects: Rc<RefCell<BTreeMap<LogicalWindowId, DomainRect>>>,
     pub(crate) control_visibility: Rc<RefCell<Vec<(LogicalWindowId, bool)>>>,
@@ -89,10 +74,6 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) stand_in_frames: Rc<RefCell<Vec<(StandIn, DomainRect)>>>,
     /// One-shot AppKit animations the engine requested: `(window, target, duration_ms)`.
     pub(crate) stand_in_animations: Rc<RefCell<Vec<(StandIn, DomainRect, u64)>>>,
-    /// The surface each logical window's stand-in is currently bound to.
-    pub(crate) surface_bindings: Rc<RefCell<BTreeMap<LogicalWindowId, WindowId>>>,
-    /// Every `rebind_surface` call in order: `(logical, new_surface)`.
-    pub(crate) rebinds: Rc<RefCell<Vec<(LogicalWindowId, WindowId)>>>,
     /// Every `order_in_standin` call, in order.
     pub(crate) order_ins: Rc<RefCell<Vec<LogicalWindowId>>>,
     /// Every direct Space move call: `(logical, target_space)`.
@@ -127,6 +108,14 @@ impl RecordingEngineStandIns {
             .clear();
         self.stand_in_frames.borrow_mut().clear();
         self.stand_in_animations.borrow_mut().clear();
+    }
+
+    pub(crate) fn presented_windows(&self) -> Vec<LogicalWindowId> {
+        self.presented.borrow().keys().copied().collect()
+    }
+
+    pub(crate) fn standin_content(&self, window_id: LogicalWindowId) -> Option<StandInContent> {
+        self.content.borrow().get(&window_id).cloned()
     }
 }
 
@@ -177,9 +166,17 @@ impl StandInPresenter for RecordingEngineStandIns {
             target_space,
             rect,
             mode,
-            content,
+            content.clone(),
         ));
-        *self.present_on_space_succeeds.borrow()
+        let ok = *self.present_on_space_succeeds.borrow();
+        if ok {
+            self.content.borrow_mut().insert(stand_in, content);
+            self.rects.borrow_mut().insert(stand_in, rect);
+            self.presented
+                .borrow_mut()
+                .insert(stand_in, standin_window_number(stand_in));
+        }
+        ok
     }
 
     fn order_in_standin(&mut self, stand_in: StandIn) {
@@ -238,10 +235,15 @@ impl StandInPresenter for RecordingEngineStandIns {
         self.targets.borrow_mut().remove(&stand_in);
     }
 
-    /// The platform window's frame, the same fact the domain reads from the
-    /// real presenter. Not a rect-convergence read, so it does not touch
-    /// `frame_reads`.
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<LogicalWindowId> {
+        self.presented
+            .borrow()
+            .get(&stand_in)
+            .map(|number| LogicalWindowId(u64::from(number.0)))
+    }
+
     fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<DomainRect> {
+        self.frame_reads.borrow_mut().push(stand_in);
         self.frames.borrow().get(&stand_in).copied()
     }
 
@@ -288,84 +290,41 @@ impl StandInPresenter for RecordingEngineStandIns {
     }
 }
 
-impl EngineStandIns for RecordingEngineStandIns {
+impl From<RecordingEngineStandIns> for StandInHost {
+    fn from(presenter: RecordingEngineStandIns) -> Self {
+        let snapshots = RecordingPresenterSnapshots {
+            targets: Rc::clone(&presenter.targets),
+            registered: Rc::clone(&presenter.registered),
+        };
+        StandInHost::for_test(presenter).with_snapshots(snapshots)
+    }
+}
+
+pub(crate) struct RecordingPresenterSnapshots {
+    pub(crate) targets: Rc<RefCell<BTreeMap<LogicalWindowId, SnapshotTarget>>>,
+    pub(crate) registered: Rc<RefCell<Vec<(LogicalWindowId, SnapshotTarget)>>>,
+}
+
+impl SnapshotRuntime for RecordingPresenterSnapshots {
     fn start(&mut self) {}
     fn stop(&mut self) {}
-    fn drain_events(&mut self) {}
-    fn dismiss_all(&mut self) {
-        *self.dismiss_all_calls.borrow_mut() += 1;
-        let ids = self.presented.borrow().keys().copied().collect::<Vec<_>>();
-        for window_id in ids {
-            self.dismiss(window_id);
-        }
+    fn register(&self, window_id: WindowId, _generation: u64, target: SnapshotTarget) {
+        let logical = LogicalWindowId(u64::from(window_id.0));
+        self.targets.borrow_mut().insert(logical, target);
+        self.registered.borrow_mut().push((logical, target));
     }
-    fn retain_presented(&mut self, keep: &BTreeSet<LogicalWindowId>) {
-        let remove = self
-            .presented
-            .borrow()
-            .keys()
-            .copied()
-            .filter(|window_id| !keep.contains(window_id))
-            .collect::<Vec<_>>();
-        for window_id in remove {
-            self.dismiss(window_id);
-        }
+    fn unregister(&self, window_id: WindowId) {
+        let logical = LogicalWindowId(u64::from(window_id.0));
+        self.targets.borrow_mut().remove(&logical);
     }
-    fn set_visible_windows(&mut self, visible: &BTreeSet<LogicalWindowId>) {
-        self.visible_windows.borrow_mut().push(visible.clone());
+    fn resize_completed(
+        &self,
+        _window_id: WindowId,
+        _generation: u64,
+        _completion: ResizeCompletion,
+    ) {
     }
-    fn register_deferred_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
-        self.deferred_registered
-            .borrow_mut()
-            .push((stand_in, target));
-    }
-    fn bind_identity(&mut self, logical: LogicalWindowId, surface: WindowId) {
-        self.surface_bindings.borrow_mut().insert(logical, surface);
-    }
-    fn unbind_identity(&mut self, logical: LogicalWindowId) {
-        self.surface_bindings.borrow_mut().remove(&logical);
-    }
-    fn rebind_surface(&mut self, logical: LogicalWindowId, new_surface: WindowId) {
-        self.surface_bindings
-            .borrow_mut()
-            .insert(logical, new_surface);
-        self.rebinds.borrow_mut().push((logical, new_surface));
-    }
-    fn stand_in_at(&self, point: Point) -> Option<LogicalWindowId> {
-        self.rects
-            .borrow()
-            .iter()
-            .find_map(|(window_id, rect)| rect.contains(point).then_some(*window_id))
-    }
-    fn stand_in_rect(&self, window_id: LogicalWindowId) -> Option<DomainRect> {
-        self.rects.borrow().get(&window_id).copied()
-    }
-    fn standin_window_number(&self, window_id: LogicalWindowId) -> Option<WindowId> {
-        self.presented.borrow().get(&window_id).copied()
-    }
-    fn presented_windows(&self) -> Vec<LogicalWindowId> {
-        self.presented.borrow().keys().copied().collect()
-    }
-    fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<LogicalWindowId>) {
-        self.transition_resize_parking_suppressed
-            .borrow_mut()
-            .push(windows.clone());
-    }
-    fn presented_standins(&self) -> Vec<(LogicalWindowId, WindowId)> {
-        self.presented
-            .borrow()
-            .iter()
-            .map(|(window_id, number)| (*window_id, *number))
-            .collect()
-    }
-    fn standin_content(&self, window_id: LogicalWindowId) -> Option<StandInContent> {
-        self.content.borrow().get(&window_id).cloned()
-    }
-    fn standin_snapshot_target(&self, window_id: LogicalWindowId) -> Option<SnapshotTarget> {
-        self.targets.borrow().get(&window_id).copied()
-    }
-    fn standin_window_frame(&self, window_id: LogicalWindowId) -> Option<DomainRect> {
-        self.frame_reads.borrow_mut().push(window_id);
-        self.frames.borrow().get(&window_id).copied()
+    fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
+        Vec::new()
     }
 }

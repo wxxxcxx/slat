@@ -1,7 +1,5 @@
 use super::*;
-use spool_domain::{
-    OffSpaceWindowFacts, PassOrigin, StandInContent, WindowLimits, fill_missing_sizes,
-};
+use spool_domain::{OffSpaceWindowFacts, PassOrigin, WindowLimits, fill_missing_sizes};
 
 /// Result of dispatching a Space move and waiting for live membership.
 ///
@@ -119,7 +117,7 @@ where
                 .cloned()
                 .or_else(|| self.moved_window_ax_facts(source_space, surface));
             if let Some(facts) = facts {
-                self.background_space_discovery
+                self.bg_pipeline
                     .seed_hydrated_facts(target_space, surface, facts);
             }
         }
@@ -144,7 +142,9 @@ where
                 None
             }
         };
-        if let Some(live) = &live {
+        if let Some(live) = &live
+            && !live.has_accessibility_facts()
+        {
             match self
                 .desktop
                 .off_space_window_facts(live.window.pid, surface)
@@ -201,9 +201,8 @@ where
                 is_full_screen: live.is_full_screen,
             });
         }
-        self.background_space_discovery
-            .hydrated_facts
-            .get(&(source_space, surface))
+        self.bg_pipeline
+            .hydrated_facts(source_space, surface)
             .cloned()
     }
 
@@ -346,24 +345,14 @@ where
             &captured_facts,
         );
         for window_id in &window_ids {
-            if self.try_move_standin_to_space(
+            let _ = self.standins.relocate_for_space_change(
                 *window_id,
+                None,
                 target.space,
                 "window moved to target Space",
-            ) {
-                continue;
-            }
-            if !self.standins.presented_windows().contains(window_id) {
-                continue;
-            }
-            let content = self
-                .standins
-                .standin_content(*window_id)
-                .unwrap_or(StandInContent::Snapshot(None));
-            self.standins.retire(*window_id);
-            if !target_visible {
-                self.queue_background_standin_rebuild(*window_id, target.space, content);
-            }
+                !target_visible,
+                false,
+            );
         }
         if follow {
             if self
@@ -458,7 +447,7 @@ where
                     confirmed: false,
                 };
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
 }

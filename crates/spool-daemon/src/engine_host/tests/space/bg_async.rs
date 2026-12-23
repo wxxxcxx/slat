@@ -128,15 +128,14 @@ fn async_hydration_and_layout_never_call_main_thread_ax_and_apply_results() {
     let request = state.hydrate_requests[0].clone();
     drop(state);
     assert!(
-        host.background_space_discovery
-            .in_flight_hydrations
-            .contains(&(SpaceId(8), WindowId(3)))
+        host.bg_pipeline
+            .has_in_flight_hydration(SpaceId(8), WindowId(3))
     );
 
     // Re-enqueueing the same window while its request is in flight is a no-op.
     let displays = world.borrow().displays.clone();
     host.enqueue_background_space_windows(&displays, &BTreeSet::new());
-    assert!(host.background_space_discovery.queue.is_empty());
+    assert!(host.bg_pipeline.queue_is_empty());
     host.drain_background_space_discovery(now);
     assert_eq!(fake.state.borrow().hydrate_requests.len(), 1);
 
@@ -148,20 +147,12 @@ fn async_hydration_and_layout_never_call_main_thread_ax_and_apply_results() {
             result: Ok(Some(standard_facts())),
         });
     host.drain_background_space_events(now);
-    assert!(
-        host.background_space_discovery
-            .in_flight_hydrations
-            .is_empty()
-    );
+    assert!(host.bg_pipeline.in_flight_hydrations_is_empty());
     assert!(
         host.spaces
             .contains_window_in_space(SpaceId(8), LogicalWindowId(3))
     );
-    assert!(
-        host.background_space_discovery
-            .bg_layout_dirty
-            .contains(&SpaceId(8))
-    );
+    assert!(host.bg_pipeline.is_dirty(SpaceId(8)));
 
     world.borrow_mut().limits_reads = 0;
     host.drain_background_space_layout_at(now);
@@ -189,11 +180,7 @@ fn async_hydration_and_layout_never_call_main_thread_ax_and_apply_results() {
         .first()
         .cloned()
         .expect("layout request submitted");
-    assert!(
-        host.background_space_discovery
-            .in_flight_layouts
-            .contains(&SpaceId(8))
-    );
+    assert!(host.bg_pipeline.is_layout_in_flight(SpaceId(8)));
     let target = layout_request.place_targets[&WindowId(3)];
 
     fake.state
@@ -206,13 +193,8 @@ fn async_hydration_and_layout_never_call_main_thread_ax_and_apply_results() {
             server_frames: BTreeMap::from([(WindowId(3), Some(target))]),
         });
     host.drain_background_space_events(now);
-    assert!(host.background_space_discovery.in_flight_layouts.is_empty());
-    assert_eq!(
-        host.background_space_discovery
-            .bg_layout_settle
-            .retries_used(SpaceId(8)),
-        0
-    );
+    assert!(host.bg_pipeline.in_flight_layouts_is_empty());
+    assert_eq!(host.bg_pipeline.settle_retries_used(SpaceId(8)), 0);
     assert!(diagnostics.0.borrow().iter().any(|event| event.message
         == "background Space pre-layout applied"
         && event.fields.get("space").map(String::as_str) == Some("8")));
@@ -254,17 +236,10 @@ fn async_layout_applied_drives_settle_deviation_retry_after_150ms() {
     host.drain_background_space_events(now);
 
     assert!(
-        host.background_space_discovery
-            .bg_layout_dirty
-            .contains(&SpaceId(8)),
+        host.bg_pipeline.is_dirty(SpaceId(8)),
         "a deviated origin re-queues the Space"
     );
-    assert_eq!(
-        host.background_space_discovery
-            .bg_layout_settle
-            .retries_used(SpaceId(8)),
-        1
-    );
+    assert_eq!(host.bg_pipeline.settle_retries_used(SpaceId(8)), 1);
     assert!(
         !diagnostics
             .0
@@ -299,11 +274,9 @@ fn async_layout_applied_drives_settle_deviation_retry_after_150ms() {
             server_frames: BTreeMap::from([(WindowId(3), Some(second_target))]),
         });
     host.drain_background_space_events(now + BG_LAYOUT_SETTLE_RETRY_DELAY);
-    assert!(host.background_space_discovery.bg_layout_dirty.is_empty());
+    assert!(!host.bg_pipeline.has_any_dirty());
     assert_eq!(
-        host.background_space_discovery
-            .bg_layout_settle
-            .retries_used(SpaceId(8)),
+        host.bg_pipeline.settle_retries_used(SpaceId(8)),
         0,
         "the settled LayoutApplied clears the retry state"
     );
@@ -355,9 +328,9 @@ fn async_hydrated_event_rejects_nonstandard_and_cools_down_failures() {
             .spaces
             .contains_window_in_space(SpaceId(8), LogicalWindowId(4))
     );
-    assert!(host.background_space_discovery.bg_layout_dirty.is_empty());
+    assert!(!host.bg_pipeline.has_any_dirty());
     assert_eq!(
-        host.background_space_discovery.queue.len(),
+        host.bg_pipeline.queue_len(),
         1,
         "the failed read stays queued for a cooled-down retry"
     );
@@ -414,20 +387,12 @@ fn async_layout_applied_is_ignored_after_space_becomes_foreground() {
         });
     host.drain_background_space_events(now);
 
-    assert!(host.background_space_discovery.in_flight_layouts.is_empty());
+    assert!(host.bg_pipeline.in_flight_layouts_is_empty());
     assert!(
-        !host
-            .background_space_discovery
-            .bg_layout_dirty
-            .contains(&SpaceId(8)),
+        !host.bg_pipeline.is_dirty(SpaceId(8)),
         "a stale LayoutApplied for a foreground Space must be ignored"
     );
-    assert_eq!(
-        host.background_space_discovery
-            .bg_layout_settle
-            .retries_used(SpaceId(8)),
-        0
-    );
+    assert_eq!(host.bg_pipeline.settle_retries_used(SpaceId(8)), 0);
     assert!(
         !diagnostics
             .0
@@ -570,11 +535,7 @@ fn threaded_bg_worker_keeps_main_drains_fast_under_slow_ax() {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         host.drain_background_space_events(Instant::now());
-        if host
-            .background_space_discovery
-            .bg_layout_dirty
-            .contains(&SpaceId(8))
-        {
+        if host.bg_pipeline.is_dirty(SpaceId(8)) {
             break;
         }
         assert!(Instant::now() < deadline, "hydration event not consumed");
@@ -596,7 +557,7 @@ fn threaded_bg_worker_keeps_main_drains_fast_under_slow_ax() {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         host.drain_background_space_events(Instant::now());
-        if host.background_space_discovery.in_flight_layouts.is_empty()
+        if host.bg_pipeline.in_flight_layouts_is_empty()
             && diagnostics.0.borrow().iter().any(|event| {
                 event.message == "background Space pre-layout applied"
                     && event.fields.get("space").map(String::as_str) == Some("8")
@@ -721,17 +682,8 @@ fn async_write_failure_and_missing_frame_report_and_reschedule_settle() {
             .get("reason")
             .is_some_and(|reason| reason.contains("writeFailed"))
     }));
-    assert!(
-        host.background_space_discovery
-            .bg_layout_dirty
-            .contains(&SpaceId(8))
-    );
-    assert_eq!(
-        host.background_space_discovery
-            .bg_layout_settle
-            .retries_used(SpaceId(8)),
-        1
-    );
+    assert!(host.bg_pipeline.is_dirty(SpaceId(8)));
+    assert_eq!(host.bg_pipeline.settle_retries_used(SpaceId(8)), 1);
     assert!(
         !diagnostics
             .0
@@ -766,17 +718,8 @@ fn async_write_failure_and_missing_frame_report_and_reschedule_settle() {
             .is_some_and(|reason| reason.contains("frameMissing"))),
         "a missing readback frame reports a visible diagnostic"
     );
-    assert_eq!(
-        host.background_space_discovery
-            .bg_layout_settle
-            .retries_used(SpaceId(8)),
-        2
-    );
-    assert!(
-        host.background_space_discovery
-            .bg_layout_dirty
-            .contains(&SpaceId(8))
-    );
+    assert_eq!(host.bg_pipeline.settle_retries_used(SpaceId(8)), 2);
+    assert!(host.bg_pipeline.is_dirty(SpaceId(8)));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use spool_domain::StandInPresenter;
 use std::time::Instant;
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -19,7 +20,8 @@ where
     ) -> Rect {
         let real_size = self
             .standins
-            .standin_snapshot_target(window_id)
+            .presented(window_id)
+            .and_then(|presented| presented.snapshot_target)
             .map(|target| target.best_capture_size)
             .or_else(|| {
                 self.spaces
@@ -61,7 +63,7 @@ where
         now: Instant,
     ) {
         let animation_enabled = spool_domain::is_layout_animation_enabled(self.spaces.config());
-        let cover_present = self.standins.stand_in_rect(window_id).is_some();
+        let cover_present = self.standins.presented(window_id).is_some();
         let space_visible = self
             .spaces
             .window_space(window_id)
@@ -81,8 +83,7 @@ where
                 spool_domain::FlightIntent::ReleaseProxy,
             );
             self.fly_pending_stand_in_flights(now);
-            self.standins
-                .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+            self.sync_transition_parking_suppression();
             return;
         }
         self.land_proxy_release_window(window_id, target);

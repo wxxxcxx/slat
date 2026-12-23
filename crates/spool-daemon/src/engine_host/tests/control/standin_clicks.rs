@@ -5,12 +5,13 @@ use spool_domain::LogicalWindowId;
 
 #[test]
 fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
-    let standins = TestStandIns {
-        stand_in: Some((LogicalWindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
-        ..Default::default()
-    };
-    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
+    let (mut host, world, _) = host_with_state_and_stand_ins(TestStandIns::default().into());
     host.start();
+    host.standins.present(
+        LogicalWindowId(1),
+        Rect::new(0.0, 25.0, 500.0, 750.0),
+        StandInContent::Snapshot(None),
+    );
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::current()
@@ -186,13 +187,15 @@ fn a_resize_deferred_by_a_control_action_grace_is_written_once_the_grace_ends() 
     let runtime = Rc::new(RefCell::new(RecordingSnapshotRuntime::default()));
     let writer = RecordingParkWriter::default();
     let parks = writer.parks.clone();
-    let mut managed = ManagedStandIns::new(
-        Box::new(RecordingPlatformPresenter::default()),
-        Box::new(runtime.clone()),
-        Box::new(writer),
-        Box::new(ScriptedDesktop::default()),
-        Box::new(ScriptedDesktop::default()),
-        Box::new(TestDiagnostics::default()),
+    let mut managed = StandInHost::new(
+        StandInHostPorts {
+            presenter: Box::new(RecordingPlatformPresenter::default()),
+            snapshots: Box::new(runtime.clone()),
+            writer: Box::new(writer),
+            window_reading: Box::new(ScriptedDesktop::default()),
+            display_reading: Box::new(ScriptedDesktop::default()),
+            diagnostics: Box::new(TestDiagnostics::default()),
+        },
         500,
     );
     managed.present(
@@ -209,7 +212,7 @@ fn a_resize_deferred_by_a_control_action_grace_is_written_once_the_grace_ends() 
     );
     let (mut host, world, _diagnostics) = host_with_state_and_config(
         LayoutConfig::default(),
-        Box::new(managed),
+        managed,
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );

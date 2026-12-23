@@ -11,7 +11,7 @@ fn changing_one_visible_display_space_does_not_cancel_a_drag_on_another_display(
         ..Default::default()
     };
     let (mut host, world, _) =
-        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+        host_with_state_components(TestStandIns::default().into(), Box::new(interaction));
     world.borrow_mut().space = SpaceId(1);
     world.borrow_mut().windows = vec![
         live_window(WindowId(41)),
@@ -117,7 +117,7 @@ fn slot_drag_any_tracked_window_loss_cancels_before_release() {
     ] {
         let interaction = RecordingInteraction::default();
         let (mut host, world, _) = host_with_state_components(
-            Box::new(TestStandIns::default()),
+            TestStandIns::default().into(),
             Box::new(interaction.clone()),
         );
         world
@@ -189,7 +189,7 @@ fn slot_drag_any_tracked_window_loss_cancels_before_release() {
 fn slot_drag_profile_change_cancels_before_the_old_target_can_commit() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     world
@@ -265,7 +265,7 @@ fn slot_drag_profile_change_cancels_before_the_old_target_can_commit() {
 fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     world
@@ -380,7 +380,7 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
     ] {
         let interaction = RecordingInteraction::default();
         let (mut host, world, _) = host_with_state_components(
-            Box::new(TestStandIns::default()),
+            TestStandIns::default().into(),
             Box::new(interaction.clone()),
         );
         world

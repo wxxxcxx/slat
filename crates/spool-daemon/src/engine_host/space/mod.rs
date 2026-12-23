@@ -3,6 +3,7 @@ use super::*;
 mod bg_async;
 pub(in crate::engine_host) mod bg_discovery;
 pub(in crate::engine_host) mod bg_layout;
+pub(in crate::engine_host) mod bg_pipeline;
 mod bg_reader;
 pub(in crate::engine_host) mod bg_settle;
 pub(crate) mod bg_worker;

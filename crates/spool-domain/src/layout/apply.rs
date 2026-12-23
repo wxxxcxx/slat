@@ -219,7 +219,6 @@ pub(in crate::layout) fn land(
                             to,
                         },
                         title,
-                        transition,
                         writer,
                         diagnostics,
                         standins,
@@ -267,14 +266,7 @@ pub(in crate::layout) fn land(
                 }
                 report.writes += 1;
                 report.written_windows.push(window_id);
-                let mut transition = transition;
-                transition.kind = super::transitions::write_transition_kind(
-                    transition.kind,
-                    transition.from,
-                    transition.to,
-                    facts.screen_bounds,
-                );
-                let note = WriteNote::whole_frame(title, transition.kind).with_axes(commit.axes);
+                let note = WriteNote::whole_frame(title).with_axes(commit.axes);
                 // A window this engine parked comes back through the unpark
                 // arm: move it off the visible area at the landing size, then
                 // place it, so the resize is never visible (Item #164).

@@ -43,7 +43,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -155,7 +155,7 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -252,7 +252,7 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -353,7 +353,7 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -444,7 +444,7 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -564,7 +564,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -653,7 +653,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -764,7 +764,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -839,7 +839,7 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -904,7 +904,7 @@ fn a_covered_legs_cover_and_real_landing_end_on_the_same_tick() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);

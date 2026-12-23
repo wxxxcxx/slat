@@ -146,7 +146,7 @@ fn animated_maximize_host() -> (
             layout_transition_duration_ms: 300,
             ..LayoutConfig::default()
         },
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     )

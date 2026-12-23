@@ -22,7 +22,7 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
@@ -272,7 +272,7 @@ fn visible_space_sync_restores_handles_for_the_active_space() {
         ..Default::default()
     };
     let (mut host, world, _) =
-        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+        host_with_state_components(TestStandIns::default().into(), Box::new(interaction));
     world.borrow_mut().windows = vec![live_window(WindowId(41)), live_window(WindowId(42))];
     world.borrow_mut().spaces = HashMap::from([
         (WindowId(41), vec![SpaceId(1)]),
@@ -299,7 +299,7 @@ fn visible_handle_sync_updates_every_visible_space_without_running_layout() {
         ..Default::default()
     };
     let (mut host, world, _) =
-        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+        host_with_state_components(TestStandIns::default().into(), Box::new(interaction));
     world.borrow_mut().windows = vec![
         live_window(WindowId(41)),
         live_window(WindowId(43)),
@@ -343,7 +343,7 @@ fn visible_handle_sync_clears_a_visible_space_without_tiled_boundaries() {
         ..Default::default()
     };
     let (mut host, world, _) =
-        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+        host_with_state_components(TestStandIns::default().into(), Box::new(interaction));
     world.borrow_mut().windows = vec![live_window(WindowId(41)), live_window(WindowId(42))];
     world.borrow_mut().spaces = HashMap::from([
         (WindowId(41), vec![SpaceId(1)]),
@@ -372,7 +372,7 @@ fn explicit_space_switch_keeps_the_departed_space_handles_resident() {
         ..Default::default()
     };
     let (mut host, world, _) =
-        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+        host_with_state_components(TestStandIns::default().into(), Box::new(interaction));
     world.borrow_mut().windows = vec![
         live_window(WindowId(41)),
         live_window(WindowId(43)),
@@ -548,7 +548,10 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
     let state = Rc::new(RefCell::new(world));
     let standins = RecordingEngineStandIns::default();
     let events = standins.events.clone();
-    let visible_history = standins.visible_windows.clone();
+    let _visible_history = standins.visible_windows.clone();
+    let host_standins = StandInHost::from(standins)
+        .with_window_reading(TestDesktop(state.clone()))
+        .with_display_reading(TestDesktop(state.clone()));
     let mut host = EngineHost::new(
         LayoutConfig {
             space_padding: spool_domain::LayoutPadding {
@@ -564,13 +567,12 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
             writer: TestWriter(state.clone()),
             diagnostics: TestDiagnostics::default(),
             desktop_diagnostics: TestDiagnostics::default(),
-            standin_diagnostics: TestDiagnostics::default(),
             observer: Box::new(TestObserver::default()),
             events: Box::new(FakeSystemEvents::default()),
             pointer: Box::new(FakePointerInput::default()),
             stage_manager: Box::new(FakeStageManager::default()),
             ui: EngineUiPorts::new(
-                Box::new(standins),
+                host_standins,
                 Box::new(TestBackdrop(state.clone())),
                 Box::new(TestInteraction),
             ),
@@ -585,8 +587,8 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
     state.borrow_mut().space = SpaceId(7);
     host.on_system_event(SystemEvent::SpaceChanged);
     assert_eq!(
-        visible_history.borrow().last(),
-        Some(&BTreeSet::from([legacy_surface_to_logical(first)])),
+        host.standins.visible_windows(),
+        &BTreeSet::from([legacy_surface_to_logical(first)]),
         "SpaceChanged updates the visible worker set synchronously before reconcile"
     );
     host.on_tick();
@@ -715,7 +717,10 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     let state = Rc::new(RefCell::new(world));
     let standins = RecordingEngineStandIns::default();
     let events = standins.events.clone();
-    let visible_history = standins.visible_windows.clone();
+    let _visible_history = standins.visible_windows.clone();
+    let host_standins = StandInHost::from(standins)
+        .with_window_reading(TestDesktop(state.clone()))
+        .with_display_reading(TestDesktop(state.clone()));
     let mut host = EngineHost::new(
         LayoutConfig {
             space_padding: spool_domain::LayoutPadding {
@@ -731,13 +736,12 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
             writer: TestWriter(state.clone()),
             diagnostics: TestDiagnostics::default(),
             desktop_diagnostics: TestDiagnostics::default(),
-            standin_diagnostics: TestDiagnostics::default(),
             observer: Box::new(TestObserver::default()),
             events: Box::new(FakeSystemEvents::default()),
             pointer: Box::new(FakePointerInput::default()),
             stage_manager: Box::new(FakeStageManager::default()),
             ui: EngineUiPorts::new(
-                Box::new(standins),
+                host_standins,
                 Box::new(TestBackdrop(state.clone())),
                 Box::new(TestInteraction),
             ),
@@ -750,8 +754,8 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     host.start();
     assert_eq!(events.borrow().as_slice(), &["present:1"]);
     assert_eq!(
-        visible_history.borrow().last(),
-        Some(&BTreeSet::from([legacy_surface_to_logical(first)]))
+        host.standins.visible_windows(),
+        &BTreeSet::from([legacy_surface_to_logical(first)])
     );
 
     // Switch to Space 8: WindowServer clears is_on_screen on Space 7 and sets it on Space 8.
@@ -769,8 +773,8 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         "inactive Space offscreen window must stay in its Space and keep its stand-in"
     );
     assert_eq!(
-        visible_history.borrow().last(),
-        Some(&BTreeSet::from([legacy_surface_to_logical(second)]))
+        host.standins.visible_windows(),
+        &BTreeSet::from([legacy_surface_to_logical(second)])
     );
     assert!(
         host.spaces
@@ -788,8 +792,8 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     host.on_tick();
     assert_eq!(events.borrow().as_slice(), &["present:1", "present:2"]);
     assert_eq!(
-        visible_history.borrow().last(),
-        Some(&BTreeSet::from([legacy_surface_to_logical(first)]))
+        host.standins.visible_windows(),
+        &BTreeSet::from([legacy_surface_to_logical(first)])
     );
 
     // 1) Vanish real window on inactive Space 8 -> dismisses stand-in 2.
@@ -798,7 +802,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     host.on_tick();
     assert_eq!(
         events.borrow().as_slice(),
-        &["present:1", "present:2", "dismiss:2"]
+        &["present:1", "present:2", "retire:2"]
     );
 
     // 2) Restore real window 1 -> the pass flies its resident proxy toward
@@ -820,7 +824,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     host.on_tick();
     assert_eq!(
         events.borrow().as_slice(),
-        &["present:1", "present:2", "dismiss:2", "dismiss:1"]
+        &["present:1", "present:2", "retire:2", "dismiss:1"]
     );
 
     // Re-enter proxy and test 3) Tiling off -> restores parked window and dismisses stand-in.
@@ -874,12 +878,7 @@ fn a_floating_window_stays_visible_to_its_snapshot_worker() {
 
     host.sync_standin_visibility(&[(SpaceId(7), single_display_with_spaces(7, 8))]);
 
-    let visible = standins
-        .visible_windows
-        .borrow()
-        .last()
-        .cloned()
-        .unwrap_or_default();
+    let visible = host.standins.visible_windows();
     assert!(
         visible.contains(&LogicalWindowId(2)),
         "a floating window's stand-in keeps its worker: {visible:?}"

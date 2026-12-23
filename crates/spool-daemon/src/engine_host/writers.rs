@@ -35,7 +35,6 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<W> {
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         let intent = match intent.kind {
             WriteKind::Place {
-                transition,
                 reach,
                 clamping,
                 pid,
@@ -44,7 +43,6 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<W> {
             } => WriteIntent {
                 frame: intent.frame,
                 kind: WriteKind::Place {
-                    transition,
                     reach,
                     clamping,
                     pid,

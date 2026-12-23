@@ -22,7 +22,7 @@ fn a_stand_in_leg_never_starves_the_real_windows_frames_in_an_exchange() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
@@ -68,7 +68,9 @@ fn a_stand_in_leg_never_starves_the_real_windows_frames_in_an_exchange() {
             .filter(|write| write.kind.is_place() && !write.kind.is_unpark())
             .count();
         host.drain_transition_completions();
-        if cover_end_step.is_none() && host.presentation.is_idle() && host.frame_animator.is_empty()
+        if cover_end_step.is_none()
+            && host.presentation.is_idle()
+            && host.active_stand_in_flight_windows().is_empty()
         {
             cover_end_step = Some(step);
             break;

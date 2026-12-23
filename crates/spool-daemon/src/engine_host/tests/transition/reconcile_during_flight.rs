@@ -22,7 +22,7 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -52,7 +52,7 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
         "the pass defers the animated targets to the timeline: {writes:?}"
     );
     assert_eq!(
-        host.frame_animator.animated_windows().len(),
+        host.active_stand_in_flight_windows().len(),
         2,
         "both changed windows run the frame timeline"
     );
@@ -123,12 +123,8 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
         assert_eq!(live, *target, "the real window sits at its target");
     }
     assert!(
-        recording
-            .transition_resize_parking_suppressed
-            .borrow()
-            .last()
-            .cloned()
-            .unwrap()
+        host.standins
+            .parking_suppressed(ParkingSuppressionOwner::Transition)
             .is_empty(),
         "the suppression set stays empty without a parked window"
     );
@@ -159,7 +155,7 @@ fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -212,11 +208,11 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
     let scenario = scripted_scenario(&[1, 2]);
     let desktop_state = scenario.desktop.state();
     let recording = RecordingEngineStandIns::default();
-    let mut standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
+    let standins = native_anim_tracer::FlightRecordingStandIns::new(recording.clone());
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -258,7 +254,8 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
         .unwrap()
         .frame
         .unwrap();
-    standins.present(LogicalWindowId(1), landed, StandInContent::Snapshot(None));
+    host.standins
+        .present(LogicalWindowId(1), landed, StandInContent::Snapshot(None));
     let before_reconcile = recording.presentations.borrow().len();
     recording.frames.borrow_mut().insert(
         LogicalWindowId(1),
@@ -310,7 +307,7 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);

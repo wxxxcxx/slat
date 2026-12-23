@@ -56,7 +56,7 @@ where
             &registry_reader,
             &writer,
             &self.desktop_diagnostics,
-            self.standins.as_mut(),
+            &mut self.standins,
         );
         self.finish_transient_maximize_pass_deferred(space, &report, pass_now);
         self.mark_overlay_stack_dirty();
@@ -78,6 +78,30 @@ where
         report: &LayoutPassReport,
         pass_now: std::time::Instant,
     ) {
+        self.arm_maximize_pass_writes(report, pass_now);
+        self.enqueue_maximize_cover_flights(report);
+        for window_id in &report.standin_dismissals {
+            let (write, target_rect) = report
+                .window_results
+                .iter()
+                .find(|result| result.window_id == *window_id)
+                .map_or((StandInWrite::Rejected, None), |result| {
+                    (
+                        StandInWrite::from_layout_status(&result.status),
+                        Some(result.transition.to),
+                    )
+                });
+            self.pending_maximize_standin_settle
+                .insert(*window_id, (write, target_rect));
+        }
+        self.defer_layout_if_unreadable(report);
+    }
+
+    pub(super) fn arm_maximize_pass_writes(
+        &mut self,
+        report: &LayoutPassReport,
+        pass_now: std::time::Instant,
+    ) {
         let writes = report
             .window_results
             .iter()
@@ -88,19 +112,6 @@ where
             })
             .collect::<Vec<_>>();
         self.echo_ledger.arm_pass_writes(pass_now, &writes);
-        self.enqueue_maximize_cover_flights(report);
-        for window_id in &report.standin_dismissals {
-            let write = report
-                .window_results
-                .iter()
-                .find(|result| result.window_id == *window_id)
-                .map_or(StandInWrite::Rejected, |result| {
-                    StandInWrite::from_layout_status(&result.status)
-                });
-            self.pending_maximize_standin_settle
-                .insert(*window_id, write);
-        }
-        self.defer_layout_if_unreadable(report);
     }
 
     /// Enqueue the cover flights a Maximize pass handed over without starting
@@ -120,9 +131,7 @@ where
                 flight.opacity,
             );
         }
-        let animated = self.presentation.animated_windows();
-        self.standins
-            .set_transition_resize_parking_suppressed(&animated);
+        self.sync_transition_parking_suppression();
     }
 
     /// Hand enqueued Maximize cover flights to AppKit right before yielding to
@@ -152,12 +161,12 @@ where
     /// is retried on the next tick with the pass's newest write outcome.
     pub(in crate::engine_host) fn settle_pending_maximize_standins(&mut self) {
         let pending = std::mem::take(&mut self.pending_maximize_standin_settle);
-        for (window_id, write) in pending {
-            if EngineStandIns::settle(self.standins.as_mut(), window_id, write)
+        for (window_id, (write, target_rect)) in pending {
+            if self.standins.settle_landing(window_id, write, target_rect)
                 == StandInLanding::KeepShown
             {
                 self.pending_maximize_standin_settle
-                    .insert(window_id, write);
+                    .insert(window_id, (write, target_rect));
             }
         }
     }
@@ -179,134 +188,33 @@ where
     ) -> Vec<spool_domain::MaximizeExitPlacement> {
         let memory = self.spaces.layout_memory_for_space(space);
         let tree = self.spaces.view(space).map(|view| view.spine_tree());
-        let layouts = tree
-            .as_ref()
-            .map(|tree| tree.compute_layout(display.visible_frame));
-        let config = tree
-            .as_ref()
-            .map(|tree| tree.config.clone())
-            .unwrap_or_default();
-
-        // Evaluate a tiled window against its slot with the constraints known
-        // before Maximize began. Unknown constraints stay unconstrained: exit
-        // must not invent a proxy from a frame it has not read.
-        let tiled_state = |window_id: LogicalWindowId| -> Option<spool_domain::WindowTileState> {
-            let tree = tree.as_ref()?;
-            let layouts = layouts.as_ref()?;
-            let (node_id, _) = tree.find_leaf(window_id)?;
-            let container = layouts.get(&node_id).copied()?;
-            let limits = memory
-                .and_then(|memory| memory.known_limits(window_id))
-                .unwrap_or_else(spool_domain::WindowLimits::unconstrained);
-            Some(spool_domain::evaluate_window_state_with_frame(
-                limits,
-                None,
-                container,
-                display.visible_frame,
-                &config,
-            ))
-        };
-        let resolve_tiled =
-            |window_id: LogicalWindowId, recorded: Option<WindowTileState>, fallback: Rect| {
-                // Known constraints decide the presentation outright. Only an
-                // unknown constraint set falls back to the recorded proxy: it
-                // must not expose a window that was parked because it did not
-                // fit, when the exit cannot prove that it now does.
-                let constraints_known = memory
-                    .and_then(|memory| memory.known_limits(window_id))
-                    .is_some_and(|limits| {
-                        limits.min_width_known
-                            && limits.min_height_known
-                            && limits.max_width_known
-                            && limits.max_height_known
-                    });
-                let recorded_proxy =
-                    recorded.filter(|state| matches!(state, WindowTileState::SnapshotProxy { .. }));
-                match tiled_state(window_id) {
-                    Some(state) if constraints_known => state,
-                    Some(state) => recorded_proxy.unwrap_or(state),
-                    None => recorded_proxy.unwrap_or(WindowTileState::Normal { frame: fallback }),
-                }
-            };
-
-        let target_state = match exit.layer {
-            MaximizeLayer::Tiling => resolve_tiled(
-                exit.target,
-                exit.target_return_state.clone(),
-                exit.target_return_frame,
-            ),
-            MaximizeLayer::Floating => {
-                exit.target_return_state
-                    .clone()
-                    .unwrap_or(WindowTileState::Normal {
-                        frame: exit.target_return_frame,
-                    })
-            }
-        };
-
-        let mut placements = Vec::new();
-        if self.spaces.contains_window_in_space(space, exit.target) {
-            placements.push(spool_domain::MaximizeExitPlacement {
-                window_id: exit.target,
-                state: target_state,
-            });
-        }
         let chain_ids = self
             .spaces
             .view(space)
             .map(|view| view.window_chain().window_ids())
             .unwrap_or_default();
-        // Restore tiled windows in their original Window Chain order, then any
-        // parked Floating Layer windows. A Window Chain window that joined
-        // while Maximize was active has no parked entry yet and is restored
-        // from its fresh chain container.
-        for window_id in &chain_ids {
-            if *window_id == exit.target {
-                continue;
-            }
-            let recorded = exit.parked_return_states.get(window_id).cloned();
-            let state = if let Some(frame) = exit.parked_return_frames.get(window_id) {
-                resolve_tiled(*window_id, recorded, *frame)
-            } else {
-                match tiled_state(*window_id) {
-                    Some(state) => state,
-                    None => continue,
-                }
-            };
-            placements.push(spool_domain::MaximizeExitPlacement {
-                window_id: *window_id,
-                state,
-            });
-        }
-        for (window_id, frame) in &exit.parked_return_frames {
-            if *window_id == exit.target || chain_ids.contains(window_id) {
-                continue;
-            }
-            // A sheet/dialog/panel that was never parked keeps the frame the
-            // user put it in. But a window that really carries an offscreen
-            // park effect must come back even if its AX subrole has changed
-            // since, otherwise exit would leave it hidden offscreen.
-            let passed_through = self
-                .active_surface(*window_id)
-                .is_some_and(|surface| self.window_reads_as_passed_through(surface));
-            if passed_through && !self.spaces.parks_real_window(*window_id) {
-                continue;
-            }
-            let recorded = exit.parked_return_states.get(window_id).cloned();
-            let state = if self.spaces.is_floating_container(*window_id) {
-                // A Floating Layer window never runs the tiled pass, so the
-                // only state Layout Memory can hold for it is the Maximize
-                // write itself. Its restore frame is the one the record kept.
-                WindowTileState::Normal { frame: *frame }
-            } else {
-                resolve_tiled(*window_id, recorded, *frame)
-            };
-            placements.push(spool_domain::MaximizeExitPlacement {
-                window_id: *window_id,
-                state,
-            });
-        }
-        placements
+        let input = spool_domain::MaximizeExitPlanInput {
+            exit,
+            screen_bounds: display.visible_frame,
+            tree: tree.as_ref(),
+            memory,
+            target_in_space: self.spaces.contains_window_in_space(space, exit.target),
+            chain_ids: &chain_ids,
+        };
+        spool_domain::plan_maximize_exit_placements(
+            &input,
+            |window_id| self.spaces.is_floating_container(window_id),
+            |window_id| {
+                // A sheet/dialog/panel that was never parked keeps the frame
+                // the user put it in. A window that really carries an
+                // offscreen park effect must come back even if its AX subrole
+                // changed since.
+                let passed_through = self
+                    .active_surface(window_id)
+                    .is_some_and(|surface| self.window_reads_as_passed_through(surface));
+                passed_through && !self.spaces.parks_real_window(window_id)
+            },
+        )
     }
 
     fn window_reads_as_passed_through(&self, window_id: WindowId) -> bool {

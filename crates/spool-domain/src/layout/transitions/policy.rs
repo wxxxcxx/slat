@@ -1,68 +1,19 @@
 use crate::{InstantPresentation, LayoutPresentation, LogicalWindowId, Rect};
-use std::time::Duration;
 
+/// The geometric transition one layout write reports (`from -> to`).
 /// Every real-window layout write is an instant placement; visible motion is
-/// carried by stand-in frame animation instead (Item #196 ticket 03).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransitionKind {
-    Instant,
-}
-
-/// The bounded reconciliation exemption window around an animation-intent
-/// write (ticket 02, ADR-0044 §4). The application tweens the frame over its
-/// measured bound — 0.27s at the slowest of the four spike apps (Ghostty,
-/// Chrome, Safari, Finder; `.scratch/native-anim-spike/conclusions.md`) —
-/// while its accessibility readback already reports the target, so every
-/// geometry echo and Fix A's compositor cross-check inside this window are
-/// absorbed instead of judged, and both resume when it expires. The value is
-/// the measured upper bound plus margin for scheduling jitter and slower
-/// machines. It is a reconciliation correctness envelope, not a user
-/// preference: a fixed constant, deliberately not configuration.
-pub const LAYOUT_TRANSITION_ECHO_EXEMPTION: Duration = Duration::from_millis(400);
-
+/// carried by stand-in flights (ADR-0047).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameTransition {
     pub from: Option<Rect>,
     pub to: Rect,
-    pub kind: TransitionKind,
 }
 
 impl FrameTransition {
     /// The instant structural switch every production layout write reports.
     pub fn instant(from: Option<Rect>, to: Rect) -> Self {
-        Self {
-            from,
-            to,
-            kind: TransitionKind::Instant,
-        }
+        Self { from, to }
     }
-}
-
-/// The one rule no pass may override (ADR-0044 §1/§5): a write that touches
-/// off screen is `Instant`, whatever the caller intended.
-///
-/// Two legs are the reason:
-///
-/// - **the park leg** (`to` is the offscreen park rect): the real window leaves
-///   the display, so there is no visible motion to tween — and an application's
-///   tween of that jump would be a visible slide across the display edge;
-/// - **the unpack landing** (`from` is the offscreen park and `to` is visible):
-///   the endpoint identity switch happens after the stand-in flight already
-///   carried the visible motion, so the real window must appear at the endpoint,
-///   never glide in from outside the display.
-///
-/// Every other visible-to-visible leg keeps the caller's policy: the
-/// configuration switches and the window's own size limits are still the only
-/// things that may grant an animation (ADR-0044 §1, ADR-0046 §1). Shared
-/// landings and the transient Maximize passes all run their transition through
-/// this function, so the rule lives in one place instead of once per call site.
-pub fn write_transition_kind(
-    _intended: TransitionKind,
-    _from: Option<Rect>,
-    _to: Rect,
-    _screen_bounds: Rect,
-) -> TransitionKind {
-    TransitionKind::Instant
 }
 
 /// One running layout animation an external fact interrupted (ticket 06).

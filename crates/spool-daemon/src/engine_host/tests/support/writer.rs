@@ -27,7 +27,6 @@ impl WindowWriting for TestWriter {
         world.write_axes.push((window_id, intent.axes()));
         match intent.kind {
             WriteKind::Place {
-                transition,
                 reach,
                 clamping: _,
                 pid: _,
@@ -35,7 +34,6 @@ impl WindowWriting for TestWriter {
                 axes: _,
             } => {
                 let animated = false;
-                let _ = transition;
                 if reach == Reach::OffSpace {
                     world.writes += 1;
                     world.off_space_writes.push(window_id);

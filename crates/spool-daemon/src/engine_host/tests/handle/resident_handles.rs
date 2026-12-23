@@ -97,7 +97,7 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
 fn slot_drag_handle_follows_tiling_focus_and_disappears_for_floating_focus() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     host.start();
@@ -144,7 +144,7 @@ pub(crate) fn resident_handle_host() -> (
 ) {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     world.borrow_mut().windows = vec![live_window(WindowId(1)), live_window(WindowId(2))];
@@ -335,7 +335,7 @@ fn daemon_shutdown_retires_every_resident_handle() {
 fn a_slot_drag_handle_press_survives_an_invalidated_window_inventory() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     host.start();
@@ -389,7 +389,7 @@ fn a_slot_drag_handle_press_survives_an_invalidated_window_inventory() {
 fn a_slot_drag_handle_press_reads_windowserver_bounds_without_waiting_for_ax() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     host.start();
@@ -441,7 +441,7 @@ fn a_stand_in_space_refusal_does_not_swallow_a_slot_drag_handle_press() {
         stand_in: Some((LogicalWindowId(1), Rect::new(0.0, 25.0, 1000.0, 750.0))),
         ..Default::default()
     };
-    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
+    let (mut host, world, _) = host_with_state_and_stand_ins(standins.into());
     host.start();
     import_world(
         &mut host.spaces,

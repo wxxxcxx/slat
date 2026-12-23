@@ -134,7 +134,7 @@ pub fn preview_settled_layout(
     desktop: &dyn WindowReading,
     diagnostics: &dyn DiagnosticsReporting,
     memory: &mut LayoutMemory,
-    now: Instant,
+    _now: Instant,
 ) -> SettledPreview {
     let layouts = tree.compute_layout(screen_bounds);
     let mut entries = Vec::new();
@@ -207,26 +207,6 @@ pub fn preview_settled_layout(
             &tree.config,
         );
         let effect = LayoutEffect::from_state(&state);
-        // ADR-0046 §3: while the Frame Animation owns a window, no settled
-        // pass judges or rewrites its in-flight frame. The timeline's own end
-        // check lands and verifies it; judging an intermediate frame here
-        // would both misread it as a mismatch and snap the window to target.
-        // The entry still carries the *newest* target, so a target that
-        // arrived mid-flight is queued behind the current segment (the
-        // ticket-03 retarget seam) instead of being lost.
-        if memory.animation_guard_active(window_id, now) {
-            entries.push(settled_entry(
-                window_id,
-                None,
-                effect,
-                previous,
-                SettledDiffAction::SettleInPlace {
-                    needs_standin_settle: false,
-                    state_label: "frame animation owns the window",
-                },
-            ));
-            continue;
-        }
         let already_applied = previous == Some(effect);
         // A window this engine wrote and the snapshot already claims in place
         // is exactly the window whose write the application may have silently
@@ -242,12 +222,12 @@ pub fn preview_settled_layout(
         // An unreadable compositor frame is a missing fact, not a refusal
         // (ADR-0032): the pass keeps judging by the snapshot, and a window
         // this engine did not write has no echo to distrust at all.
-        let compositor_frame =
-            if already_applied && memory.compositor_check_due(window_id, effect, now) {
-                desktop.window_server_frame(legacy_logical_to_surface(window_id))
-            } else {
-                None
-            };
+        let compositor_frame = if already_applied && memory.compositor_check_due(window_id, effect)
+        {
+            desktop.window_server_frame(legacy_logical_to_surface(window_id))
+        } else {
+            None
+        };
         // A changed park/proxy effect is never "in place" even when its
         // offscreen origin agrees: the offscreen anchor is shared by every
         // size (the same corner), so origin equality says nothing about the

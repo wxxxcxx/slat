@@ -187,7 +187,7 @@ where
                 .filter(|window_id| managed.contains(window_id)),
         );
         keep.extend(self.presentation.release_proxy_windows());
-        self.standins.retain_presented(&keep);
+        self.standins.retain_managed(&keep);
         // A window the reconcile no longer manages (application terminated or
         // hidden without a per-window fact) must not keep a timeline alive to
         // re-present a dismissed cover (ticket 06).
@@ -222,7 +222,7 @@ where
         visible: &[(spool_domain::SpaceId, DisplayInfo)],
     ) {
         let visible_tiling = self.visible_window_ids(visible);
-        self.standins.set_visible_windows(&visible_tiling);
+        self.standins.sync_visibility(&visible_tiling, false);
     }
 
     /// Re-order the presented stand-ins whose windows belong to a visible
@@ -238,77 +238,31 @@ where
             }
         };
         let visible_windows = self.visible_window_ids(&visible);
-        self.standins.set_visible_windows(&visible_windows);
-        self.standins.order_in_visible_standins(&visible_windows);
-    }
-
-    /// Retire a stand-in whose real window moved to another Space and report
-    /// the move with a bounded `Notice` so no retire path is silent.
-    pub(in crate::engine_host) fn retire_standin_for_space_move(
-        &mut self,
-        window_id: LogicalWindowId,
-        from_space: spool_domain::SpaceId,
-        to_space: spool_domain::SpaceId,
-    ) {
-        self.standins.retire(window_id);
-        let mut fields = BTreeMap::new();
-        fields.insert("window".into(), self.window_label(window_id).to_string());
-        fields.insert("fromSpace".into(), from_space.0.to_string());
-        fields.insert("toSpace".into(), to_space.0.to_string());
-        fields.insert("reason".into(), "window changed Space".into());
-        self.report_standin_space(
-            spool_domain::DiagnosticLevel::Notice,
-            "stand-in retired; window changed Space",
-            fields,
-        );
-    }
-
-    /// Move a currently presented stand-in directly to `target_space`.
-    /// Returns false when the window has no shown stand-in or the platform
-    /// move/readback failed, so callers can take their retire fallback.
-    pub(in crate::engine_host) fn try_move_standin_to_space(
-        &mut self,
-        window_id: LogicalWindowId,
-        target_space: spool_domain::SpaceId,
-        reason: &str,
-    ) -> bool {
-        if !self.standins.presented_windows().contains(&window_id) {
-            return false;
-        }
-        self.move_standin_for_space_change(window_id, None, target_space, reason)
-    }
-
-    /// Try the direct Space move first (ADR-0024 amendment). Success emits one
-    /// bounded `Notice` and keeps the stand-in alive; false lets the caller
-    /// take its retire + PendingRebuild fallback.
-    pub(in crate::engine_host) fn move_standin_for_space_change(
-        &mut self,
-        window_id: LogicalWindowId,
-        from_space: Option<spool_domain::SpaceId>,
-        to_space: spool_domain::SpaceId,
-        reason: &str,
-    ) -> bool {
-        if !self.standins.move_standin_to_space(window_id, to_space) {
-            return false;
-        }
-        let mut fields = BTreeMap::new();
-        fields.insert("window".into(), self.window_label(window_id).to_string());
-        if let Some(from_space) = from_space {
-            fields.insert("fromSpace".into(), from_space.0.to_string());
-        }
-        fields.insert("toSpace".into(), to_space.0.to_string());
-        fields.insert("reason".into(), reason.into());
-        self.report_standin_space(
-            spool_domain::DiagnosticLevel::Notice,
-            "stand-in moved to target Space",
-            fields,
-        );
-        true
+        self.standins.sync_visibility(&visible_windows, true);
     }
 
     pub(in crate::engine_host) fn sync_standin_visibility_from_current_displays(&mut self) {
         if let Ok(visible) = self.visible_spaces() {
             self.sync_standin_visibility(&visible);
+        }
+    }
+
+    pub(in crate::engine_host) fn reconcile_standin_spaces(
+        &mut self,
+        visible: &[(spool_domain::SpaceId, DisplayInfo)],
+    ) {
+        let visible_spaces: BTreeSet<spool_domain::SpaceId> =
+            visible.iter().map(|(space, _)| *space).collect();
+        let animated = self.presentation.animated_windows();
+        let outcome = self
+            .standins
+            .reconcile_spaces(&self.spaces, &visible_spaces, &animated);
+        for window_id in outcome.controls_to_refresh {
+            self.present_standin_controls(window_id);
+        }
+        if outcome.rebuild_budget_exhausted {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::StandinRebuildPending);
         }
     }
 
@@ -324,19 +278,7 @@ where
                 .is_some_and(|space| space != keep)
             {
                 // Forgotten from its other Space (ADR-0024).
-                let was_presented = self.standins.stand_in_rect(*window_id).is_some();
-                self.standins.retire(*window_id);
-                if was_presented {
-                    let mut fields = BTreeMap::new();
-                    fields.insert("window".into(), self.window_label(*window_id).to_string());
-                    fields.insert("reason".into(), "window moved to another Space".into());
-                    fields.insert("space".into(), keep.0.to_string());
-                    self.report_standin_space(
-                        spool_domain::DiagnosticLevel::Notice,
-                        "stand-in retired; window moved to another Space",
-                        fields,
-                    );
-                }
+                self.standins.retire_for_other_space(*window_id, keep);
                 // Forgotten from its other Space: no frame timeline may write
                 // it there.
                 if let Some(surface) = self.active_surface(*window_id) {

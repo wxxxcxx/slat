@@ -1,12 +1,14 @@
 use super::types::{FlightIntent, FlightPhase, FlightState};
 use crate::layout::LayoutEffect;
 use crate::layout_presentation::{
-    AnimationRoute, CompletionDisposition, LayoutChangeKind, PassFacts, PresentationBegin,
-    PresentationDecision, SpaceVisibility, StandInFlight, animation_route,
+    AnimationRoute, CompletionDisposition, LandingRequest, LayoutChangeKind, PassFacts,
+    PresentationBegin, PresentationDecision, SpaceVisibility, StandInFlight, animation_route,
 };
+use crate::presentation::FrameAnimationSpec;
 use crate::restore::frame_is_visible;
-use crate::{AnimationTick, LogicalWindowId, Rect, TransitionInterruption, WindowLimits};
+use crate::{LogicalWindowId, Rect, TransitionInterruption, WindowLimits};
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Instant;
 
 /// A `decide` hand-off awaiting `began`: the visible flight target and the
 /// flight's endpoint intent.
@@ -144,8 +146,8 @@ impl NativeAnim {
         }
     }
 
-    /// Consume claims into flights. Windows whose claim was superseded drop
-    /// the claim without starting one.
+    /// Consume claims into flights. Windows whose claim was superseded or
+    /// belongs to an aborted pass drop the stale claim without starting one.
     pub fn began(&mut self, begins: &[PresentationBegin]) {
         for begin in begins {
             let Some(claim) = self.claims.remove(&begin.window_id) else {
@@ -154,10 +156,10 @@ impl NativeAnim {
             if begin.to != claim.target {
                 continue;
             }
-            let origin = self
-                .flights
-                .get(&begin.window_id)
-                .map_or(begin.from, |running| running.origin);
+            let (origin, start, last_written) = match self.flights.get(&begin.window_id) {
+                Some(running) => (running.origin, running.start, running.last_written),
+                None => (begin.from, None, begin.from),
+            };
             self.flights.insert(
                 begin.window_id,
                 FlightState {
@@ -166,6 +168,8 @@ impl NativeAnim {
                     intent: claim.intent,
                     phase: FlightPhase::Queued,
                     opacity: None,
+                    start,
+                    last_written,
                 },
             );
         }
@@ -194,6 +198,10 @@ impl NativeAnim {
     ) {
         self.landing_queue.retain(|id| *id != window_id);
         self.claims.remove(&window_id);
+        let (start, last_written) = match self.flights.get(&window_id) {
+            Some(running) => (running.start, running.last_written),
+            None => (None, from),
+        };
         self.flights.insert(
             window_id,
             FlightState {
@@ -202,6 +210,8 @@ impl NativeAnim {
                 intent,
                 phase: FlightPhase::Queued,
                 opacity,
+                start,
+                last_written,
             },
         );
     }
@@ -237,6 +247,7 @@ impl NativeAnim {
             return CompletionDisposition::Unknown;
         }
         flight.phase = FlightPhase::Completed;
+        flight.start = None;
         match flight.intent {
             FlightIntent::Land | FlightIntent::ReleaseProxy => {
                 self.landing_queue.push_back(window_id);
@@ -269,18 +280,98 @@ impl NativeAnim {
     }
 
     /// Emit at most one landing per call.
-    pub fn advance(&mut self) -> Option<AnimationTick> {
+    pub fn next_landing(&mut self) -> Option<LandingRequest> {
         let window_id = self.landing_queue.pop_front()?;
         let target = self.flights.get(&window_id)?.target;
         debug_assert!(
             self.flights.contains_key(&window_id),
             "landing queued for a window without a flight: {window_id:?}"
         );
-        Some(AnimationTick {
+        Some(LandingRequest {
             window_id,
             rect: target,
-            finished: true,
         })
+    }
+
+    pub fn record_flight_takeoff(
+        &mut self,
+        window_id: LogicalWindowId,
+        from: Rect,
+        to: Rect,
+        start: Instant,
+    ) -> bool {
+        if let Some(flight) = self.flights.get_mut(&window_id) {
+            let first_takeoff = flight.start.is_none();
+            flight.target = to;
+            flight.phase = FlightPhase::Flying;
+            flight.start = Some(start);
+            flight.last_written = from;
+            return first_takeoff;
+        }
+        // Direct standalone timeline start (used by unit tests that start a
+        // stand-in timeline without a prior layout-pass `began`).
+        self.flights.insert(
+            window_id,
+            FlightState {
+                origin: from,
+                target: to,
+                intent: FlightIntent::Land,
+                phase: FlightPhase::Flying,
+                opacity: None,
+                start: Some(start),
+                last_written: from,
+            },
+        );
+        true
+    }
+
+    pub fn flight_last_written(&self, window_id: LogicalWindowId) -> Option<Rect> {
+        self.flights
+            .get(&window_id)
+            .filter(|flight| flight.start.is_some())
+            .map(|flight| flight.last_written)
+    }
+
+    pub fn due_stand_in_flights(
+        &self,
+        spec: &FrameAnimationSpec,
+        now: Instant,
+    ) -> Vec<(LogicalWindowId, Rect)> {
+        self.flights
+            .iter()
+            .filter_map(|(&window_id, flight)| {
+                let start = flight.start?;
+                let elapsed = now.saturating_duration_since(start);
+                spec.finished(elapsed).then_some((window_id, flight.target))
+            })
+            .collect()
+    }
+
+    pub fn has_active_stand_in_flight(&self, window_id: LogicalWindowId) -> bool {
+        self.flights
+            .get(&window_id)
+            .is_some_and(|flight| flight.start.is_some())
+    }
+
+    pub fn active_stand_in_flights(&self) -> Vec<LogicalWindowId> {
+        self.flights
+            .iter()
+            .filter(|(_, flight)| flight.start.is_some())
+            .map(|(&window_id, _)| window_id)
+            .collect()
+    }
+
+    pub fn record_flight_landed_frame(&mut self, window_id: LogicalWindowId, frame: Rect) {
+        if let Some(flight) = self.flights.get_mut(&window_id) {
+            flight.last_written = frame;
+        }
+    }
+
+    pub fn clear_flight_timeline(&mut self, window_id: LogicalWindowId) -> bool {
+        let Some(flight) = self.flights.get_mut(&window_id) else {
+            return false;
+        };
+        flight.start.take().is_some()
     }
 
     pub fn animated_windows(&self) -> impl Iterator<Item = LogicalWindowId> + '_ {

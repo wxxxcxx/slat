@@ -298,7 +298,7 @@ fn monocle_survives_a_tab_switch_even_when_focus_arrives_first() {
 fn standin_survives_a_tab_switch_and_rebinds_to_the_new_surface() {
     let standins = RecordingEngineStandIns::default();
     let (mut host, world, _) =
-        host_with_state_components(Box::new(standins.clone()), Box::new(TestInteraction));
+        host_with_state_components(standins.clone().into(), Box::new(TestInteraction));
     world.borrow_mut().windows[0].tab_group_hash = Some(TAB_HASH);
     host.start();
     let logical = LogicalWindowId(1);
@@ -325,13 +325,9 @@ fn standin_survives_a_tab_switch_and_rebinds_to_the_new_surface() {
     host.request_reconcile();
 
     assert_eq!(
-        standins.surface_bindings.borrow().get(&logical),
-        Some(&WindowId(3)),
+        host.standins.surface_binding(logical),
+        Some(WindowId(3)),
         "the stand-in host maps the logical window to its new surface"
-    );
-    assert!(
-        standins.rebinds.borrow().contains(&(logical, WindowId(3))),
-        "the handover goes through the explicit rebind entry"
     );
     assert!(
         standins.events.borrow().is_empty(),

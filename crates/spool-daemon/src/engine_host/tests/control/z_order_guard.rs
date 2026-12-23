@@ -91,7 +91,7 @@ fn a_click_delivered_elsewhere_does_not_start_a_handle_gesture() {
 fn system_windowserver_windows_never_mask_a_slot_drag_target() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     world.borrow_mut().windows.push(scripted_window(3));
@@ -195,7 +195,7 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
 fn offscreen_and_other_space_windows_never_mask_a_slot_drag_target() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     world.borrow_mut().windows.push(scripted_window(3));
@@ -288,7 +288,7 @@ fn offscreen_and_other_space_windows_never_mask_a_slot_drag_target() {
 fn a_window_in_front_in_the_bounds_order_masks_a_slot_drag_target() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     world.borrow_mut().windows.push(scripted_window(3));
@@ -596,8 +596,8 @@ fn a_fully_transparent_window_does_not_mask_the_stand_in() {
 
 #[test]
 fn the_z_order_guard_refuses_a_click_covered_by_another_stand_in() {
-    let (mut host, world, mut standins, _diagnostics) = control_host();
-    standins.present(
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    host.standins.present(
         LogicalWindowId(2),
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         StandInContent::Snapshot(None),

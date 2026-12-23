@@ -14,7 +14,7 @@ fn recording_host() -> (
 ) {
     let interaction = RecordingInteraction::default();
     let (host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     (host, world, interaction)

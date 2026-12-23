@@ -1,4 +1,4 @@
-use super::super::{EngineStandIns, ManagedStandIns};
+use super::super::{StandInHost, StandInHostPorts};
 use super::support::{Presenter, RecordingDiagnostics, RecordingWriter, Runtime, screenshot};
 use crate::test_support_ids::legacy_surface_to_logical;
 use spool_domain::LogicalWindowId;
@@ -47,7 +47,7 @@ fn scripted_state(window: Option<LiveWindow>) -> spool_testkit::ScriptedDesktopS
 
 /// `(wrapper, dismissed window ids, presented events)`
 type SettleFixture = (
-    ManagedStandIns,
+    StandInHost,
     Rc<RefCell<Vec<WindowId>>>,
     Rc<RefCell<Vec<(WindowId, StandInContent)>>>,
 );
@@ -63,13 +63,15 @@ fn settle_fixture_with_fade(
 ) -> SettleFixture {
     let dismissed = presenter.dismissed.clone();
     let events = presenter.events.clone();
-    let managed = ManagedStandIns::new(
-        Box::new(presenter),
-        Box::new(Rc::new(RefCell::new(Runtime::default()))),
-        Box::new(RecordingWriter::default()),
-        Box::new(desktop.clone()),
-        Box::new(desktop.clone()),
-        Box::new(RecordingDiagnostics::default()),
+    let managed = StandInHost::new(
+        StandInHostPorts {
+            presenter: Box::new(presenter),
+            snapshots: Box::new(Rc::new(RefCell::new(Runtime::default()))),
+            writer: Box::new(RecordingWriter::default()),
+            window_reading: Box::new(desktop.clone()),
+            display_reading: Box::new(desktop.clone()),
+            diagnostics: Box::new(RecordingDiagnostics::default()),
+        },
         standin_fade_out_duration_ms,
     );
     (managed, dismissed, events)
@@ -88,10 +90,11 @@ fn settle_hides_the_cover_only_when_every_live_fact_says_the_window_is_there() {
         StandInContent::Snapshot(Some(screenshot(5))),
     );
     assert_eq!(
-        EngineStandIns::settle(
+        StandInHost::settle_landing(
             &mut managed,
             legacy_surface_to_logical(window_id),
-            StandInWrite::Written
+            StandInWrite::Written,
+            None,
         ),
         StandInLanding::Hide,
         "a visible, unminimized, unclipped window at the target lets the cover go"
@@ -100,10 +103,10 @@ fn settle_hides_the_cover_only_when_every_live_fact_says_the_window_is_there() {
     assert_eq!(*dismissed.borrow(), vec![window_id]);
     assert_eq!(events.borrow().len(), 1, "settle-hide never re-presents");
     assert_eq!(
-        managed.standin_content(legacy_surface_to_logical(window_id)),
+        managed.presented_content(legacy_surface_to_logical(window_id)),
         None
     );
-    assert!(managed.presented_windows().is_empty());
+    assert!(managed.presented_all().next().is_none());
 }
 
 /// One disagreeing fact keeps the cover; the same fixture drains to `Hide`
@@ -196,7 +199,12 @@ fn settle_keeps_the_cover_when_any_live_fact_says_the_window_cannot_be_shown() {
         );
 
         assert_eq!(
-            EngineStandIns::settle(&mut managed, legacy_surface_to_logical(window_id), write),
+            StandInHost::settle_landing(
+                &mut managed,
+                legacy_surface_to_logical(window_id),
+                write,
+                None,
+            ),
             StandInLanding::KeepShown,
             "`{name}` must keep the cover up"
         );
@@ -210,12 +218,15 @@ fn settle_keeps_the_cover_when_any_live_fact_says_the_window_cannot_be_shown() {
             "`{name}`: keeping the cover must not re-present (rebuild) it"
         );
         assert_eq!(
-            managed.standin_content(legacy_surface_to_logical(window_id)),
+            managed.presented_content(legacy_surface_to_logical(window_id)),
             Some(StandInContent::Snapshot(Some(screenshot(6)))),
             "`{name}`: the cached cover content stays available"
         );
         assert_eq!(
-            managed.presented_windows(),
+            managed
+                .presented_all()
+                .map(|s| s.logical)
+                .collect::<Vec<_>>(),
             vec![legacy_surface_to_logical(window_id)]
         );
     }
@@ -237,10 +248,11 @@ fn a_target_the_live_window_does_not_occupy_keeps_the_cover() {
     );
 
     assert_eq!(
-        EngineStandIns::settle(
+        StandInHost::settle_landing(
             &mut managed,
             legacy_surface_to_logical(window_id),
-            StandInWrite::Written
+            StandInWrite::Written,
+            None,
         ),
         StandInLanding::KeepShown
     );
@@ -253,10 +265,11 @@ fn settling_a_window_that_is_not_presented_is_a_no_op() {
     let (mut managed, dismissed, events) = settle_fixture(&desktop, Presenter::default());
 
     assert_eq!(
-        EngineStandIns::settle(
+        StandInHost::settle_landing(
             &mut managed,
             legacy_surface_to_logical(WindowId(83)),
-            StandInWrite::Written
+            StandInWrite::Written,
+            None,
         ),
         StandInLanding::Hide,
         "nothing is on screen, so there is nothing left to keep"
@@ -285,43 +298,49 @@ fn a_hidden_proxy_is_resident_but_present_nowhere_else() {
         StandInContent::Snapshot(Some(screenshot(7))),
     );
     let rect = managed
-        .stand_in_rect(legacy_surface_to_logical(window_id))
+        .presented(legacy_surface_to_logical(window_id))
+        .map(|s| s.rect)
         .expect("presented rect");
     assert_eq!(
-        managed.presented_windows(),
+        managed
+            .presented_all()
+            .map(|s| s.logical)
+            .collect::<Vec<_>>(),
         vec![legacy_surface_to_logical(window_id)]
     );
     assert_eq!(
-        managed.stand_in_at(Point::new(rect.origin.x + 1.0, rect.origin.y + 1.0)),
+        managed.hit_test(Point::new(rect.origin.x + 1.0, rect.origin.y + 1.0)),
         Some(legacy_surface_to_logical(window_id))
     );
-    assert_eq!(EngineStandIns::proxy_inventory(&managed).shown, 1);
+    assert_eq!(managed.proxy_inventory().shown, 1);
 
     // Settling by live facts hides the proxy but keeps it resident; the
     // fake presenter models that by clearing presence, not existence.
     assert_eq!(
-        EngineStandIns::settle(
+        StandInHost::settle_landing(
             &mut managed,
             legacy_surface_to_logical(window_id),
-            StandInWrite::Written
+            StandInWrite::Written,
+            None,
         ),
         StandInLanding::Hide
     );
     assert!(proxies.borrow().contains_key(&window_id));
 
-    assert!(managed.presented_windows().is_empty());
-    assert!(managed.presented_standins().is_empty());
+    assert!(managed.presented_all().next().is_none());
+    assert!(managed.presented_all().next().is_none());
     assert!(
         managed
-            .stand_in_rect(legacy_surface_to_logical(window_id))
+            .presented(legacy_surface_to_logical(window_id))
+            .map(|s| s.rect)
             .is_none()
     );
     assert_eq!(
-        managed.stand_in_at(Point::new(rect.origin.x + 1.0, rect.origin.y + 1.0)),
+        managed.hit_test(Point::new(rect.origin.x + 1.0, rect.origin.y + 1.0)),
         None,
         "a hidden proxy must not win the stand-in hit test"
     );
-    let inventory = EngineStandIns::proxy_inventory(&managed);
+    let inventory = managed.proxy_inventory();
     assert_eq!(
         inventory.resident, 1,
         "the proxy is still resident; only its presentation is gone"
@@ -335,7 +354,9 @@ fn a_hidden_proxy_is_resident_but_present_nowhere_else() {
     // The Space reconciliation set is `presented_standins`, which is empty:
     // a hidden proxy is never rebuilt or re-bound from here.
     let reconciliation: BTreeSet<LogicalWindowId> = managed
-        .presented_standins()
+        .presented_all()
+        .filter_map(|s| s.platform_window.map(|w| (s.logical, w)))
+        .collect::<Vec<_>>()
         .into_iter()
         .map(|(window_id, _)| window_id)
         .collect();
@@ -356,10 +377,11 @@ fn settle_hide_uses_the_configured_fade_duration() {
         StandInContent::Snapshot(None),
     );
     assert_eq!(
-        EngineStandIns::settle(
+        StandInHost::settle_landing(
             &mut managed,
             legacy_surface_to_logical(window_id),
-            StandInWrite::Written
+            StandInWrite::Written,
+            None,
         ),
         StandInLanding::Hide
     );
@@ -381,10 +403,11 @@ fn settle_hide_with_zero_fade_dismisses_immediately() {
         StandInContent::Snapshot(None),
     );
     assert_eq!(
-        EngineStandIns::settle(
+        StandInHost::settle_landing(
             &mut managed,
             legacy_surface_to_logical(window_id),
-            StandInWrite::Written
+            StandInWrite::Written,
+            None,
         ),
         StandInLanding::Hide
     );

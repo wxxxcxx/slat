@@ -40,7 +40,7 @@ fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -152,7 +152,7 @@ fn resident_proxy_second_swap_mid_flight_retargets_to_the_new_proxy_rects() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -227,7 +227,7 @@ fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -326,7 +326,7 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -395,7 +395,7 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
             "the resident cover stays in Resident mode"
         );
         assert!(
-            recording.targets.borrow().contains_key(&window_id),
+            host.standins.snapshot_target(window_id).is_some(),
             "the snapshot registration survives the interruption"
         );
     }
@@ -485,7 +485,7 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -499,12 +499,10 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
         }
     ));
     assert_eq!(
-        recording
-            .transition_resize_parking_suppressed
-            .borrow()
-            .last()
-            .map(|set| set.len()),
-        Some(2),
+        host.standins
+            .parking_suppressed(ParkingSuppressionOwner::Transition)
+            .len(),
+        2,
         "both resident covers animate"
     );
 
@@ -516,12 +514,10 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
         host.presentation.is_idle(),
         "the cover flights retire without a landing"
     );
-    assert_eq!(
-        recording
-            .transition_resize_parking_suppressed
-            .borrow()
-            .last(),
-        Some(&BTreeSet::new()),
+    assert!(
+        host.standins
+            .parking_suppressed(ParkingSuppressionOwner::Transition)
+            .is_empty(),
         "the suppression set empties with the flights"
     );
 }
@@ -545,7 +541,7 @@ fn a_swap_flight_moves_the_whole_target_on_the_shared_timeline() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -633,7 +629,7 @@ fn ticket_03_swap_between_real_and_resident_skips_resident_park_and_keeps_reside
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(recording.clone()),
+        recording.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -732,7 +728,7 @@ fn ticket_03_resident_swap_skips_park_and_stays_resident() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -802,7 +798,7 @@ fn ticket_03_swap_unaccommodated_target_stays_resident_without_unpark() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(recording.clone()),
+        recording.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);

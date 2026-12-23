@@ -23,8 +23,9 @@
 //! target costs no stand-in switch.
 
 use super::*;
+use crate::standin_host::ParkingSuppressionOwner;
 use spool_domain::{
-    FrameTransition, Point, Rect, SlotDragLiftSpec, StandInMode, TransitionKind, WriteIntent,
+    FrameTransition, Point, Rect, SlotDragLiftSpec, StandInMode, StandInPresenter, WriteIntent,
     calculate_offscreen_rect, cover_transition,
 };
 
@@ -128,7 +129,7 @@ where
         }
         if !resident {
             if !in_flight {
-                cover_transition(window_id, slot_rect, slot_rect, self.standins.as_mut());
+                cover_transition(window_id, slot_rect, slot_rect, &mut self.standins);
                 self.park_lifted_source(window_id, slot_rect, &display);
             } else {
                 // The cover is already up: only its mode changes — no
@@ -141,13 +142,12 @@ where
         // No snapshot worker `ResizeRequest` may park the real window behind
         // the cover while the drag holds it (split-handle-polish ticket 01's
         // rule, applied to the Slot Drag's own set).
-        self.standins
-            .set_slot_drag_follow_suppressed(&BTreeSet::from([window_id]));
+        self.standins.set_parking_suppressed(
+            ParkingSuppressionOwner::SlotDragFollow,
+            &BTreeSet::from([window_id]),
+        );
         self.standins.set_stand_in_opacity(window_id, lift.alpha);
-        if !self
-            .standins
-            .follow_stand_in_frame(window_id, state.frame_at(grab))
-        {
+        if !self.standins.follow_frame(window_id, state.frame_at(grab)) {
             self.report_error("slot drag lift cover refused", window_id.0.to_string());
         }
         self.slot_drag_lift = Some(state);
@@ -178,7 +178,6 @@ where
                         FrameTransition {
                             from: Some(slot_rect),
                             to: park_at,
-                            kind: TransitionKind::Instant,
                         },
                     )],
                 );
@@ -197,7 +196,7 @@ where
         };
         if !self
             .standins
-            .follow_stand_in_frame(lift.window_id, lift.frame_at(point))
+            .follow_frame(lift.window_id, lift.frame_at(point))
         {
             self.report_error("slot drag lift cover refused", lift.window_id.0.to_string());
         }
@@ -214,7 +213,7 @@ where
         // The release (or cancel) is the one event that restores the real
         // window's linkage; from here the snapshot worker may park it again.
         self.standins
-            .set_slot_drag_follow_suppressed(&BTreeSet::new());
+            .set_parking_suppressed(ParkingSuppressionOwner::SlotDragFollow, &BTreeSet::new());
         self.standins.set_stand_in_opacity(lift.window_id, 1.0);
         let from = point
             .map(|point| lift.frame_at(point))

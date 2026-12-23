@@ -1,8 +1,7 @@
 use super::super::containment::{ORIGIN_TOLERANCE, WindowTileState, rectangles_within_tolerance};
 use super::super::effect::LayoutEffect;
 use crate::{LogicalWindowId, Rect, SnapshotTarget, WindowLimits};
-use std::collections::{BTreeMap, HashMap};
-use std::time::Instant;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::layout) struct LayoutWindowFacts {
@@ -73,13 +72,6 @@ pub struct LayoutMemory {
     /// the effect it confirmed: a confirmation covers only the write it
     /// followed, so it is keyed by effect and reset by every write.
     compositor_confirmed: HashMap<LogicalWindowId, LayoutEffect>,
-    /// Deadlines until which the Frame Animation owns a window (ADR-0046
-    /// §3, replacing ADR-0044's "tween exemption"): while the engine is
-    /// interpolating a window's frame, no other pass may rewrite it and the
-    /// compositor cross-check waits, because every intermediate frame would
-    /// read as a mismatch. The daemon clears the entry when the timeline
-    /// ends; the deadline is the backstop for a timeline that was orphaned.
-    animation_guards: BTreeMap<LogicalWindowId, Instant>,
     /// A real-window placement that followed a resident Snapshot Proxy and is
     /// waiting for a readback to confirm the application let it land. The
     /// remembered `last_applied` stays the proxy until then, so the stand-in
@@ -93,7 +85,6 @@ impl LayoutMemory {
         self.window_facts.clear();
         self.mismatches.clear();
         self.compositor_confirmed.clear();
-        self.animation_guards.clear();
         self.pending_landings.clear();
     }
 
@@ -102,7 +93,6 @@ impl LayoutMemory {
         self.window_facts.remove(&window_id);
         self.mismatches.remove(&window_id);
         self.compositor_confirmed.remove(&window_id);
-        self.animation_guards.remove(&window_id);
         self.pending_landings.remove(&window_id);
     }
 
@@ -225,59 +215,8 @@ impl LayoutMemory {
         &self,
         window_id: LogicalWindowId,
         effect: LayoutEffect,
-        now: Instant,
     ) -> bool {
-        if self.animation_guard_active(window_id, now) {
-            return false;
-        }
         self.compositor_confirmed.get(&window_id) != Some(&effect)
-    }
-
-    /// Give a window to the Frame Animation (ADR-0046 §3): until `until`, no
-    /// layout pass may rewrite it and its compositor cross-check waits. The
-    /// daemon arms it when the timeline starts and clears it when the
-    /// timeline ends; the deadline only bounds an orphaned timeline. A fresh
-    /// write supersedes the previous guard: [`Self::record_applied`] clears
-    /// it first.
-    pub fn arm_animation_guard(&mut self, window_id: LogicalWindowId, until: Instant) {
-        self.animation_guards.insert(window_id, until);
-    }
-
-    /// Whether the Frame Animation owns `window_id` at `now`: the settled
-    /// pass leaves the window alone instead of judging its in-flight frame.
-    pub fn animation_guard_active(&self, window_id: LogicalWindowId, now: Instant) -> bool {
-        self.animation_guards
-            .get(&window_id)
-            .is_some_and(|until| now < *until)
-    }
-
-    /// The deadline of `window_id`'s animation guard, when one is armed.
-    pub fn animation_guard_until(&self, window_id: LogicalWindowId) -> Option<Instant> {
-        self.animation_guards.get(&window_id).copied()
-    }
-
-    /// Release the window back to the layout passes once its timeline ended.
-    pub fn clear_animation_guard(&mut self, window_id: LogicalWindowId) {
-        self.animation_guards.remove(&window_id);
-    }
-
-    /// Take every animation guard whose deadline has passed (`until <= now`),
-    /// in `LogicalWindowId` order. This is the backstop for a timeline that ended
-    /// without clearing its guard: the Tween Settle Check then judges the
-    /// settled frame on the next pass. The caller marks that pass dirty and
-    /// nothing else happens while the list is empty, so an idle engine pays
-    /// one `BTreeMap` scan per tick.
-    pub fn expired_animation_guards(&mut self, now: Instant) -> Vec<LogicalWindowId> {
-        let expired: Vec<LogicalWindowId> = self
-            .animation_guards
-            .iter()
-            .filter(|(_, until)| **until <= now)
-            .map(|(window_id, _)| *window_id)
-            .collect();
-        for window_id in &expired {
-            self.animation_guards.remove(window_id);
-        }
-        expired
     }
 
     /// The effect last applied to (or found presented by) `window_id`: the
@@ -358,11 +297,8 @@ impl LayoutMemory {
         self.last_applied.insert(window_id, effect);
         // A landed write invalidates the confirmation the compositor gave the
         // previous one: the next settled pass asks it once whether the new
-        // frame really landed. It also supersedes the previous write's tween
-        // exemption (ticket 02): the daemon re-arms one for an animation-
-        // intent write after the pass; an instant write leaves none.
+        // frame really landed.
         self.compositor_confirmed.remove(&window_id);
-        self.animation_guards.remove(&window_id);
         self.pending_landings.remove(&window_id);
     }
 

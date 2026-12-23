@@ -1,5 +1,6 @@
 mod exit_placements;
 mod geometry;
+mod plan;
 mod push_out;
 mod transition;
 
@@ -17,8 +18,7 @@ use super::report::{
     StandInCoverFlight,
 };
 use super::transitions::{
-    FrameTransition, TransitionKind, cover_transition, park_at_for_effect, report_park_refused,
-    write_park,
+    FrameTransition, cover_transition, park_at_for_effect, report_park_refused, write_park,
 };
 use crate::{
     DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, StandInPresenter, WindowReading,
@@ -31,7 +31,8 @@ pub use geometry::{
     constrained_maximize_target_rect, maximize_target_rect, maximized_border_rect,
     push_out_rect_for_sibling,
 };
-use transition::{cover_visible_frame, maximize_transition};
+pub use plan::{MaximizeExitPlanInput, plan_maximize_exit_placements};
+use transition::cover_visible_frame;
 
 /// The window facts and ports for one transient Maximize pass.
 pub struct MaximizeLayoutContext<'a> {
@@ -181,15 +182,7 @@ pub fn apply_maximize_layout(
             live_frames.get(&window_id).copied().flatten()
         };
         let last_applied = memory.last_applied.get(&window_id).copied();
-        let transition = maximize_transition(
-            config,
-            memory,
-            window_id,
-            live_frame,
-            effect.frame(),
-            screen_bounds,
-            matches!(effect, LayoutEffect::PlaceRealWindow(_)),
-        );
+        let transition = FrameTransition::instant(live_frame, effect.frame());
         let already_applied = last_applied == Some(effect);
 
         // Item #196 ticket 03: every visible discrete change, including the
@@ -285,7 +278,7 @@ pub fn apply_maximize_layout(
             let transition = FrameTransition::instant(live_frame, effect.frame());
             report.writes += 1;
             report.written_windows.push(target);
-            let note = WriteNote::whole_frame(None, TransitionKind::Instant);
+            let note = WriteNote::whole_frame(None);
             let unpark = last_applied
                 .is_some_and(LayoutEffect::parks_real_window)
                 .then(|| super::effect::unpark_arm(effect, screen_bounds, config.offscreen_corner))
@@ -396,7 +389,7 @@ pub fn apply_maximize_layout(
 
         report.writes += 1;
         report.written_windows.push(window_id);
-        let note = WriteNote::whole_frame(None, transition.kind);
+        let note = WriteNote::whole_frame(None);
         // A parked neighbour is restored through the unpark arm: off the
         // visible area at the landing size, then placed (Item #164).
         let unpark = last_applied

@@ -173,7 +173,7 @@ fn an_appeared_window_that_cannot_fit_is_covered_before_it_is_parked() {
     let stand_ins = RecordingEngineStandIns::default();
     let presentations = Rc::clone(&stand_ins.presentations);
     let registered = Rc::clone(&stand_ins.registered);
-    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(stand_ins));
+    let (mut host, world, _) = host_with_state_and_stand_ins(stand_ins.into());
     host.start();
     absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();

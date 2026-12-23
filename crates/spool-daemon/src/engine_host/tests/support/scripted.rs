@@ -97,17 +97,13 @@ pub(crate) fn host_with_scripted_store(
     scenario: ScriptedScenario,
     profile_store: crate::profile_store::SlotProfileStore,
 ) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
-    host_with_scripted_store_and_standins(
-        scenario,
-        profile_store,
-        Box::new(TestStandIns::default()),
-    )
+    host_with_scripted_store_and_standins(scenario, profile_store, TestStandIns::default().into())
 }
 
 pub(crate) fn host_with_scripted_store_and_standins(
     scenario: ScriptedScenario,
     profile_store: crate::profile_store::SlotProfileStore,
-    stand_ins: Box<dyn EngineStandIns>,
+    stand_ins: StandInHost,
 ) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
     host_with_scripted_store_standins_and_interaction(
         scenario,
@@ -172,7 +168,8 @@ pub(crate) fn seed_stand_in_flight_at(
 ) {
     let display = host.target_display().unwrap().visible_frame;
     let corner = host.spaces.config().offscreen_corner;
-    standins.present(
+    let _ = standins;
+    host.standins.present(
         legacy_surface_to_logical(window_id),
         from,
         StandInContent::Snapshot(None),
@@ -217,7 +214,7 @@ pub(crate) fn seed_stand_in_flight_at(
 pub(crate) fn host_with_scripted_config(
     scenario: ScriptedScenario,
     config: LayoutConfig,
-    stand_ins: Box<dyn EngineStandIns>,
+    stand_ins: StandInHost,
 ) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
     host_with_scripted_config_and_store(
         scenario,
@@ -231,9 +228,17 @@ pub(crate) fn host_with_scripted_config_and_store(
     scenario: ScriptedScenario,
     config: LayoutConfig,
     profile_store: crate::profile_store::SlotProfileStore,
-    stand_ins: Box<dyn EngineStandIns>,
+    stand_ins: StandInHost,
 ) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
     let diagnostics = scenario.diagnostics.clone();
+    let stand_ins = stand_ins.wire_default_test_ports(
+        scenario.writer.clone(),
+        scenario.desktop.clone(),
+        scenario.desktop.clone(),
+        scenario.diagnostics.clone(),
+    );
+    let bg_desktop = scenario.desktop.clone();
+    let bg_writer = scenario.writer.clone();
     EngineHost::new(
         config,
         EngineHostDependencies {
@@ -241,7 +246,6 @@ pub(crate) fn host_with_scripted_config_and_store(
             writer: scenario.writer,
             diagnostics: scenario.diagnostics.clone(),
             desktop_diagnostics: diagnostics,
-            standin_diagnostics: scenario.diagnostics.clone(),
             observer: Box::new(scenario.observer),
             events: Box::new(scenario.events),
             pointer: Box::new(scenario.pointer),
@@ -250,4 +254,7 @@ pub(crate) fn host_with_scripted_config_and_store(
             profile_store,
         },
     )
+    .with_bg_worker(Box::new(
+        crate::engine_host::space::bg_worker::InlineBgSpaceWorker::new(bg_desktop, bg_writer),
+    ))
 }

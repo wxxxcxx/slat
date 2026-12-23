@@ -49,7 +49,22 @@ impl WindowReading for TestDesktop {
                 window_id.0
             )));
         }
-        Ok(world.off_space_facts.get(&(pid, window_id)).cloned())
+        let Some(mut facts) = world.off_space_facts.get(&(pid, window_id)).cloned() else {
+            return Ok(None);
+        };
+        if let Some(limits) = world.limits.get(&window_id) {
+            if facts.min_size.is_none()
+                && let (Some(w), Some(h)) = (limits.min_width, limits.min_height)
+            {
+                facts.min_size = Some(spool_domain::Size::new(w, h));
+            }
+            if facts.max_size.is_none()
+                && let (Some(w), Some(h)) = (limits.max_width, limits.max_height)
+            {
+                facts.max_size = Some(spool_domain::Size::new(w, h));
+            }
+        }
+        Ok(Some(facts))
     }
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {

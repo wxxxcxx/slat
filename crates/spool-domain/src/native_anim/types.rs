@@ -1,4 +1,5 @@
 use crate::Rect;
+use std::time::Instant;
 
 /// What the park path will do with a flight's endpoint (ADR-0044 §3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,7 +24,7 @@ pub enum FlightIntent {
     DismissParked,
 }
 
-/// One window's native flight.
+/// One window's native stand-in flight and its deadline timeline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlightState {
     /// The frame the episode started from: a later interruption restores it
@@ -34,6 +35,12 @@ pub struct FlightState {
     pub phase: FlightPhase,
     /// Optional `(start_alpha, end_alpha)` fade synchronized with the flight.
     pub opacity: Option<(f64, f64)>,
+    /// When the current AppKit stand-in animation started (`Some` while an
+    /// active stand-in timeline is running).
+    pub start: Option<Instant>,
+    /// Last frame written to the stand-in (fallback origin on retarget when
+    /// the platform window frame is unreadable).
+    pub last_written: Rect,
 }
 
 /// The three phases of a native flight (module docs).

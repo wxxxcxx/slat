@@ -15,7 +15,7 @@ mod routing;
 mod tests;
 
 pub use contract::{
-    AnimationTick, CompletionDisposition, InstantPresentation, LayoutPresentation,
+    CompletionDisposition, InstantPresentation, LandingRequest, LayoutPresentation,
     PresentationBegin, PresentationDecision, StandInFlight,
 };
 pub use routing::{

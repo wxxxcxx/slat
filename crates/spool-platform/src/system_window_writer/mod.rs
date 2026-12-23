@@ -202,16 +202,16 @@ struct WriteRoute {
 }
 
 /// Only park and unpark writes suppress `AXEnhancedUserInterface`; every
-/// ordinary placement (instant or animated) leaves it alone.
+/// ordinary placement leaves it alone. Every write verifies its landed frame.
 fn write_route(kind: &WriteKind) -> WriteRoute {
     match kind {
         WriteKind::Park { .. } | WriteKind::Unpark { .. } => WriteRoute {
             suppress: true,
             verify: true,
         },
-        WriteKind::Place { transition, .. } => WriteRoute {
+        WriteKind::Place { .. } => WriteRoute {
             suppress: false,
-            verify: *transition == spool_domain::TransitionKind::Instant,
+            verify: true,
         },
     }
 }

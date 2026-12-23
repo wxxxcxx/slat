@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
+use std::time::Instant;
 
 use super::routing::{LayoutChangeKind, PassFacts};
 use crate::geometry::Rect;
 use crate::ids::LogicalWindowId;
 use crate::layout::LayoutEffect;
-use crate::native_anim::FlightIntent;
+use crate::native_anim::{FlightIntent, FlightState};
+use crate::presentation::FrameAnimationSpec;
 use crate::window::WindowLimits;
 
 /// How one changed window of a settled pass is presented (the
@@ -30,15 +32,12 @@ pub struct PresentationBegin {
     pub to: Rect,
 }
 
-/// One frame an animation wants presented on a tick.
+/// One finished stand-in flight ready to land its real window at the loop
+/// boundary (ADR-0044 §3: at most one landing write burst per loop boundary).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AnimationTick {
+pub struct LandingRequest {
     pub window_id: LogicalWindowId,
     pub rect: Rect,
-    /// The animation reached its target on this tick. It is over exactly
-    /// once with this set, and the caller owns the two-phase landing and the
-    /// stand-in withdrawal (ADR-0021 order).
-    pub finished: bool,
 }
 
 /// One stand-in frame timeline the presentation wants started: the stand-in's
@@ -123,11 +122,8 @@ pub trait LayoutPresentation {
     /// Whether nothing is animated: the engine loop skips its tick.
     fn is_idle(&self) -> bool;
 
-    /// Advance the animation state by one engine boundary: the finished
-    /// landings the timelines marked done. The per-tick frames belong to the
-    /// engine's frame animator (ADR-0046, Item #155); a finished animation is
-    /// over exactly once and no longer counts as animated afterwards.
-    fn advance(&mut self, delta_ms: u32) -> Vec<AnimationTick>;
+    /// Drain at most one queued landing request per loop boundary (ADR-0044 §3).
+    fn next_landing(&mut self) -> Option<LandingRequest>;
 
     /// Drop one window's animation without landing: external facts won and
     /// the reconcile convergence path takes over.
@@ -184,6 +180,60 @@ pub trait LayoutPresentation {
     /// pass writes the real window directly).
     /// Default: nothing to report to.
     fn notify_landing_outcome(&mut self, _window_id: LogicalWindowId, _landed: bool) {}
+
+    /// Record takeoff of one AppKit stand-in animation on the single flight
+    /// table. Returns `true` when this is the flight's first takeoff (not a
+    /// mid-flight retarget).
+    fn record_flight_takeoff(
+        &mut self,
+        _window_id: LogicalWindowId,
+        _from: Rect,
+        _to: Rect,
+        _start: Instant,
+    ) -> bool {
+        false
+    }
+
+    /// Last frame written to the stand-in while in flight (fallback origin on
+    /// retarget when the platform frame is unreadable).
+    fn flight_last_written(&self, _window_id: LogicalWindowId) -> Option<Rect> {
+        None
+    }
+
+    /// Read one window's current flight state (for inspection and tests).
+    fn flight_state(&self, _window_id: LogicalWindowId) -> Option<FlightState> {
+        None
+    }
+
+    /// Every active stand-in flight whose AppKit animation deadline has
+    /// elapsed at `now`, returning `(window_id, target)`.
+    fn due_stand_in_flights(
+        &self,
+        _spec: &FrameAnimationSpec,
+        _now: Instant,
+    ) -> Vec<(LogicalWindowId, Rect)> {
+        Vec::new()
+    }
+
+    /// Whether `window_id` currently owns an active stand-in timeline.
+    fn has_active_stand_in_flight(&self, _window_id: LogicalWindowId) -> bool {
+        false
+    }
+
+    /// All windows with an active stand-in timeline (`start.is_some()`).
+    fn active_stand_in_flights(&self) -> Vec<LogicalWindowId> {
+        Vec::new()
+    }
+
+    /// Record that the stand-in's exact target frame was written at deadline.
+    fn record_flight_landed_frame(&mut self, _window_id: LogicalWindowId, _frame: Rect) {}
+
+    /// Clear the active stand-in timeline (`start = None`) without removing
+    /// the flight's interruption/landing state. Returns `true` if a timeline
+    /// was active.
+    fn clear_flight_timeline(&mut self, _window_id: LogicalWindowId) -> bool {
+        false
+    }
 }
 
 /// The instant presentation: every changed window writes at once, and no
@@ -217,8 +267,8 @@ impl LayoutPresentation for InstantPresentation {
         true
     }
 
-    fn advance(&mut self, _: u32) -> Vec<AnimationTick> {
-        Vec::new()
+    fn next_landing(&mut self) -> Option<LandingRequest> {
+        None
     }
 
     fn abandon(&mut self, _: LogicalWindowId) {}

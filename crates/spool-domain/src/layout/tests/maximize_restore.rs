@@ -4,7 +4,7 @@
 use super::support::{Fixture, fixture};
 use crate::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
-    TransitionKind, apply_maximize_layout, maximize_target_rect,
+    apply_maximize_layout, maximize_target_rect,
 };
 use crate::{LogicalWindowId, Rect, StandInContent, StandInPresenter, WindowLimits};
 use std::collections::BTreeMap;
@@ -102,7 +102,6 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
     assert_eq!(report.writes, 0, "the cover flight owns the write");
     let result = report.window_results.first().expect("the target reported");
     assert_eq!(result.window_id, id);
-    assert_eq!(result.transition.kind, TransitionKind::Instant);
     assert_eq!(result.transition.from, Some(offscreen_rect));
     assert_eq!(result.transition.to, expected);
     assert_eq!(
@@ -376,11 +375,6 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
         "the cover flies the enlarge on the engine timeline"
     );
     let result = report.window_results.first().expect("the target reported");
-    assert_eq!(
-        result.transition.kind,
-        TransitionKind::Instant,
-        "the real window's own write stays the endpoint's instant hand-over"
-    );
     assert_eq!(result.transition.from, Some(offscreen_rect));
     assert_eq!(result.transition.to, expected);
     let events = fixture.state.borrow().events.clone();
@@ -469,11 +463,7 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         .iter()
         .find(|result| result.window_id == neighbour)
         .expect("the neighbour reported");
-    assert_eq!(
-        neighbour_result.transition.kind,
-        TransitionKind::Instant,
-        "a park leg is never animated (ADR-0044 §1)"
-    );
+    let _ = neighbour_result;
     assert!(
         neighbour_result
             .transition
@@ -527,7 +517,7 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         .iter()
         .find(|r| r.window_id == target)
         .unwrap();
-    assert_eq!(target_result.transition.kind, TransitionKind::Instant);
+    let _ = target_result;
 }
 
 #[test]

@@ -38,9 +38,8 @@ where
         // read as on screen.
         let onscreen = if standin {
             self.standins
-                .presented_standins()
-                .iter()
-                .any(|(presented, _)| *presented == logical)
+                .presented(logical)
+                .is_some_and(|presented| presented.platform_window.is_some())
         } else {
             !memory.parks_real_window(logical)
                 && cached.as_ref().is_some_and(|snapshot| {

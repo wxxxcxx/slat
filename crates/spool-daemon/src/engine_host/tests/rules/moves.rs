@@ -511,11 +511,16 @@ fn a_cross_space_move_reuses_the_presented_standin_when_direct_move_succeeds() {
     *standins.space_move_succeeds.borrow_mut() = true;
     let (mut host, world, diagnostics) = rule_move_two_space_world(&standins);
     host.start();
+    host.spaces.ensure_space(SpaceId(8));
     host.sync_windows(spool_domain::PassOrigin::Background);
     world
         .borrow_mut()
         .spaces
         .insert(WindowId(1), vec![SpaceId(8)]);
+    world
+        .borrow_mut()
+        .spaces
+        .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
@@ -551,11 +556,16 @@ fn a_cross_space_move_falls_back_to_retire_and_pending_rebuild_when_move_fails()
     let standins = RecordingEngineStandIns::default();
     let (mut host, world, _diagnostics) = rule_move_two_space_world(&standins);
     host.start();
+    host.spaces.ensure_space(SpaceId(8));
     host.sync_windows(spool_domain::PassOrigin::Background);
     world
         .borrow_mut()
         .spaces
         .insert(WindowId(1), vec![SpaceId(8)]);
+    world
+        .borrow_mut()
+        .spaces
+        .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
@@ -569,11 +579,7 @@ fn a_cross_space_move_falls_back_to_retire_and_pending_rebuild_when_move_fails()
         "a failed move falls back to the retire path"
     );
     assert!(
-        !host
-            .standins
-            .presented_standins()
-            .iter()
-            .any(|(window, _)| *window == LogicalWindowId(1)),
+        host.standins.presented(LogicalWindowId(1)).is_none(),
         "the fallback leaves the stand-in retired for PendingRebuild"
     );
 }

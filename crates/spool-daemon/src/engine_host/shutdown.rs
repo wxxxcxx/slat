@@ -1,5 +1,5 @@
 use super::{EngineHost, ShutdownReport};
-use crate::standin_host::EngineStandIns;
+use crate::standin_host::StandInTeardown;
 use spool_domain::{DiagnosticEvent, DiagnosticsReporting, WindowWriting};
 use std::collections::BTreeMap;
 
@@ -51,11 +51,9 @@ where
             ));
         }
         self.backdrop.present(None, &[]);
-        self.standins.dismiss_all();
         // Proxy windows are resident: dismiss only hides them, so shutdown
-        // must retire the instances explicitly.
-        EngineStandIns::retire_all(&mut *self.standins);
-        self.clear_standin_space_rebuilds();
+        // must retire the instances explicitly and clear pending rebuilds.
+        self.standins.teardown(StandInTeardown::RetireAll);
         // A refused click episode still in progress ends with the host: write
         // its single aggregated Notice so the count is not lost.
         self.flush_pointer_space_refusals();

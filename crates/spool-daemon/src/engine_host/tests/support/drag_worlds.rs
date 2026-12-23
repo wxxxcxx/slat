@@ -29,15 +29,14 @@ pub(crate) fn host_with_stand_in_click_target_and_diagnostics(
     Rc<RefCell<TestWorld>>,
     TestDiagnostics,
 ) {
-    let standins = TestStandIns {
-        stand_in: Some((LogicalWindowId(1), rect)),
-        ..Default::default()
-    };
-    let (mut host, world, diagnostics) = host_with_state_and_stand_ins(Box::new(standins));
+    let (mut host, world, diagnostics) =
+        host_with_state_and_stand_ins(TestStandIns::default().into());
     if let Some(displays) = displays_override {
         world.borrow_mut().displays = displays;
     }
     host.start();
+    host.standins
+        .present(LogicalWindowId(1), rect, StandInContent::Snapshot(None));
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::current()

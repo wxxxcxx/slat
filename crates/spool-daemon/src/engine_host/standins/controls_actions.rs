@@ -14,7 +14,8 @@ where
         if !self.controls.enabled() {
             return;
         }
-        let presented = self.standins.presented_windows();
+        let presented: Vec<LogicalWindowId> =
+            self.standins.presented_all().map(|s| s.logical).collect();
         let presented_set = presented.iter().copied().collect::<BTreeSet<_>>();
         if self
             .controls
@@ -88,7 +89,7 @@ where
         // A stand-in that left the screen between the pointer event and this
         // boundary has nothing to draw, and its capabilities would be dropped
         // by the next refresh anyway.
-        if !self.standins.presented_windows().contains(&window) {
+        if self.standins.presented(window).is_none() {
             return;
         }
         self.read_standin_control_capabilities(window);

@@ -21,7 +21,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -80,13 +80,8 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     // The animating set owns the ResizeRequest suppression across the
     // retargets (ticket 03 acceptance: the suppression survives redirection).
     assert_eq!(
-        standins
-            .inner
-            .transition_resize_parking_suppressed
-            .borrow()
-            .last()
-            .cloned()
-            .unwrap(),
+        host.standins
+            .parking_suppressed(ParkingSuppressionOwner::Transition),
         BTreeSet::from([LogicalWindowId(1), LogicalWindowId(2)])
     );
 
@@ -148,13 +143,8 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     }
     assert!(standins.presented_windows().is_empty(), "the covers leave");
     assert!(
-        standins
-            .inner
-            .transition_resize_parking_suppressed
-            .borrow()
-            .last()
-            .cloned()
-            .unwrap()
+        host.standins
+            .parking_suppressed(ParkingSuppressionOwner::Transition)
             .is_empty(),
         "the suppression is restored when the animation lands"
     );
@@ -204,7 +194,7 @@ fn ticket_03_mid_flight_swap_keeps_real_windows_parked_until_final_landing() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);

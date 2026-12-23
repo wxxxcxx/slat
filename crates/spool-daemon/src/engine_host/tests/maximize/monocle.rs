@@ -369,7 +369,7 @@ fn ticket_03_monocle_enter_handoff_exit_fly_standin_and_unpark() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     host.note_focus_event(Some(WindowId(1)));
@@ -606,7 +606,7 @@ pub(super) fn animated_monocle_host() -> (
             layout_transition_duration_ms: 300,
             ..LayoutConfig::default()
         },
-        Box::new(standins.clone()),
+        standins.clone().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );

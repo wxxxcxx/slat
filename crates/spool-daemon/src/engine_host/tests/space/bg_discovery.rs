@@ -84,9 +84,7 @@ fn background_user_desktop_standard_window_is_admitted_without_mutating_current_
     );
     assert!(!host.spaces.contains_window_in_space(SpaceId(7), logical));
     assert!(
-        host.background_space_discovery
-            .bg_layout_dirty
-            .contains(&SpaceId(8)),
+        host.bg_pipeline.is_dirty(SpaceId(8)),
         "admission marks the Space dirty for ticket 03 pre-layout"
     );
     assert_eq!(
@@ -114,7 +112,7 @@ fn background_nonstandard_windows_are_rejected_before_tree_admission() {
     host.on_tick();
 
     assert!(
-        host.background_space_discovery.bg_layout_dirty.is_empty(),
+        !host.bg_pipeline.has_any_dirty(),
         "non-standard windows never mark a Space for pre-layout"
     );
     assert!(
@@ -150,7 +148,7 @@ fn non_tiling_standard_window_goes_to_the_floating_layer_not_the_tiling_chain() 
         host.spaces.is_floating_container(logical),
         "it lands in Space 8's Floating Layer, matching foreground classification"
     );
-    assert!(host.background_space_discovery.bg_layout_dirty.is_empty());
+    assert!(!host.bg_pipeline.has_any_dirty());
 }
 
 #[test]
@@ -190,7 +188,7 @@ fn fullscreen_and_other_spaces_are_strictly_skipped() {
         world.borrow().off_space_reads.is_empty(),
         "FullscreenApp and Other Spaces are never enqueued"
     );
-    assert!(host.background_space_discovery.bg_layout_dirty.is_empty());
+    assert!(!host.bg_pipeline.has_any_dirty());
 }
 
 #[test]
@@ -212,7 +210,7 @@ fn background_discovery_strictly_respects_the_per_tick_budget() {
     host.on_tick();
     assert_eq!(
         world.borrow().off_space_reads.len(),
-        crate::engine_host::space::bg_discovery::BG_DISCOVERY_BUDGET_PER_TICK,
+        crate::engine_host::space::bg_pipeline::BG_DISCOVERY_BUDGET_PER_TICK,
         "one tick consumes at most the fixed budget"
     );
     assert!(
@@ -271,7 +269,7 @@ fn foreground_layout_transition_yields_the_background_tick() {
             layout_transition_animation: true,
             ..LayoutConfig::default()
         },
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -396,7 +394,7 @@ fn failed_off_space_read_is_diagnosed_and_cools_down_without_spinning() {
             .contains_window_in_space(SpaceId(8), LogicalWindowId(3))
     );
     assert_eq!(
-        host.background_space_discovery.queue.len(),
+        host.bg_pipeline.queue_len(),
         1,
         "the item stays queued for a cooled-down retry"
     );
@@ -418,14 +416,68 @@ fn exhausted_hydration_item_skips_enqueue_during_cooldown() {
     assert_eq!(world.borrow().off_space_reads.len(), 2);
     host.drain_background_space_discovery(now + Duration::from_secs(3));
     assert_eq!(world.borrow().off_space_reads.len(), 3);
-    assert!(host.background_space_discovery.queue.is_empty());
+    assert!(host.bg_pipeline.queue_is_empty());
 
     let displays = world.borrow().displays.clone();
     host.enqueue_background_space_windows(&displays, &BTreeSet::new());
     assert!(
-        host.background_space_discovery.queue.is_empty(),
+        host.bg_pipeline.queue_is_empty(),
         "an exhausted item must not re-enter the queue during the 60s cooldown"
     );
     host.drain_background_space_discovery(now + Duration::from_secs(4));
     assert_eq!(world.borrow().off_space_reads.len(), 3);
+}
+
+#[test]
+fn hidden_and_minimized_background_windows_are_skipped_until_visible_again() {
+    let mut hidden_win = background_window(3);
+    hidden_win.is_hidden = true;
+    let mut minimized_win = background_window(4);
+    minimized_win.is_minimized = true;
+    let minimized_facts = OffSpaceWindowFacts {
+        is_minimized: true,
+        ..standard_facts()
+    };
+    let (mut host, world, _) = background_host(
+        &[hidden_win, minimized_win],
+        vec![
+            (WindowId(3), standard_facts()),
+            (WindowId(4), minimized_facts),
+        ],
+    );
+    host.start();
+    host.drain_background_space_discovery(Instant::now());
+
+    assert!(
+        !host
+            .spaces
+            .contains_window_in_space(SpaceId(8), LogicalWindowId(3)),
+        "hidden app window on a background Space must not be admitted into its tree"
+    );
+    assert!(
+        !host
+            .spaces
+            .contains_window_in_space(SpaceId(8), LogicalWindowId(4)),
+        "minimized window on a background Space must not be admitted into its tree"
+    );
+    assert!(
+        !host.bg_pipeline.is_dirty(SpaceId(8)),
+        "skipped hidden/minimized windows must not dirty the background Space"
+    );
+
+    // Once the application is unhidden, the window is discovered normally
+    // (it was skipped transiently, not permanently rejected).
+    for window in &mut world.borrow_mut().windows {
+        if window.id() == WindowId(3) {
+            window.is_hidden = false;
+        }
+    }
+    let displays = world.borrow().displays.clone();
+    host.enqueue_background_space_windows(&displays, &BTreeSet::from([SpaceId(7)]));
+    host.drain_background_space_discovery(Instant::now());
+    assert!(
+        host.spaces
+            .contains_window_in_space(SpaceId(8), LogicalWindowId(3)),
+        "unhidden background window must be admitted on the next discovery pass"
+    );
 }

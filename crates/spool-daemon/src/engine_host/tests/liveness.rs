@@ -187,7 +187,7 @@ fn a_dead_window_is_evicted_while_the_snapshot_stays_pending() {
 fn the_survivors_refill_through_a_window_gone_pass() {
     let (mut host, world, _diagnostics) = host_with_state_and_config(
         pinned_transition_mechanism_config(),
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -217,7 +217,7 @@ fn the_survivors_refill_through_a_window_gone_pass() {
 
     let world = world.borrow();
     assert_eq!(
-        host.frame_animator.animated_windows(),
+        host.active_stand_in_flight_windows(),
         BTreeSet::from([WindowId(2)]),
         "only the survivor animates: {:?}",
         world.write_axes
@@ -232,7 +232,7 @@ fn the_survivors_refill_through_a_window_gone_pass() {
     );
     // One survivor means exactly one running timeline for the freed space.
     assert_eq!(
-        host.frame_animator.animated_windows(),
+        host.active_stand_in_flight_windows(),
         BTreeSet::from([WindowId(2)]),
         "one timeline for the freed space"
     );
@@ -312,7 +312,7 @@ fn a_dead_window_in_another_space_is_evicted_without_touching_this_one() {
 #[test]
 fn the_eviction_clears_the_dead_windows_stand_in() {
     let standins = RecordingEngineStandIns::default();
-    let (mut host, world, _diagnostics) = host_with_state_and_stand_ins(Box::new(standins.clone()));
+    let (mut host, world, _diagnostics) = host_with_state_and_stand_ins(standins.clone().into());
     host.start();
     let _ = host.scheduler.take_for_tick();
     host.standins.present(
@@ -325,6 +325,7 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
         "the fixture presents a cover for the dead window"
     );
     // The dead window is still in flight on a stand-in frame animation.
+    host.presentation = Box::new(spool_domain::NativeAnim::default());
     host.start_stand_in_frame_animation(
         LogicalWindowId(1),
         Rect::new(0.0, 0.0, 100.0, 100.0),
@@ -332,7 +333,7 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
         Instant::now(),
     );
     assert!(
-        host.frame_animator.owns(WindowId(1)),
+        host.has_frame_animation_for(WindowId(1)),
         "the fixture starts a frame animation for the dead window"
     );
     mark_dead_while_snapshot_pending(&world, WindowId(1));
@@ -350,7 +351,77 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
         standins.presented_windows()
     );
     assert!(
-        host.frame_animator.is_empty(),
+        host.active_stand_in_flight_windows().is_empty(),
         "no frame animation survives the eviction"
+    );
+}
+
+/// macOS runs a ~270 ms close fade-out animation during which WindowServer
+/// still reports the closing window as `is_on_screen = true` even after
+/// `AXUIElementDestroyed` (`WindowFactChange::Vanished`) has arrived.
+/// The first `WindowVanished` reconcile must still remove the window and
+/// animate the survivor immediately instead of waiting for the fade-out and
+/// the 1 s session poll.
+#[test]
+fn vanished_fact_evicts_fading_window_even_while_cg_reports_on_screen() {
+    let (mut host, world, _diagnostics) = host_with_state_and_config(
+        pinned_transition_mechanism_config(),
+        TestStandIns::default().into(),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().events.borrow_mut().clear();
+
+    // Window 1 stays present and on-screen in the fake desktop (fading out),
+    // while Accessibility already delivered `AXUIElementDestroyed`.
+    host.on_window_fact(spool_domain::WindowFactChange::Vanished(WindowId(1)));
+    host.on_tick();
+
+    assert!(
+        !host
+            .spaces
+            .managed_window_ids()
+            .contains(&LogicalWindowId(1)),
+        "a vanished surface must be evicted on the first pass even while CG still reports it on-screen"
+    );
+    assert_eq!(
+        host.active_stand_in_flight_windows(),
+        BTreeSet::from([WindowId(2)]),
+        "survivor must immediately begin refilling on the first WindowVanished pass"
+    );
+}
+
+/// An unpaired `SpaceSurfaceLeft` for a managed window (e.g. native Mission
+/// Control Space move, not a native tab handover) must schedule a
+/// `WindowVanished` reconcile as soon as the 50 ms pairing window expires,
+/// rather than waiting up to 1 s for the session poll.
+#[test]
+fn unpaired_space_surface_left_marks_window_vanished_after_pairing_window() {
+    let (mut host, world, _diagnostics) = started_host();
+    world.borrow_mut().snapshot_pending = true;
+    let space = host.spaces.current_space().expect("current space");
+
+    host.on_system_event(spool_domain::SystemEvent::SpaceSurfaceLeft {
+        space,
+        surface: WindowId(1),
+    });
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "must stay silent during the 50 ms native-tab pairing window"
+    );
+
+    std::thread::sleep(Duration::from_millis(70));
+    host.on_tick();
+
+    let mark = host
+        .scheduler
+        .take_for_tick()
+        .expect("unpaired SpaceSurfaceLeft must schedule a reconcile after pairing window");
+    assert!(
+        mark.contains(spool_domain::DirtyReason::WindowVanished),
+        "expected WindowVanished dirty mark, got {:?}",
+        mark.reasons().collect::<Vec<_>>()
     );
 }

@@ -194,19 +194,10 @@ where
                 display.visible_frame,
                 &writer,
                 &self.desktop_diagnostics,
-                self.standins.as_mut(),
+                &mut self.standins,
             )
         };
-        let writes = report
-            .window_results
-            .iter()
-            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
-            .filter_map(|result| {
-                self.active_surface(result.window_id)
-                    .map(|surface| (surface, result.transition))
-            })
-            .collect::<Vec<_>>();
-        self.echo_ledger.arm_pass_writes(pass_now, &writes);
+        self.arm_maximize_pass_writes(&report, pass_now);
         self.enqueue_maximize_cover_flights(&report);
         self.mark_overlay_stack_dirty();
         // No wait for a new AX generation: the plan already resolved every

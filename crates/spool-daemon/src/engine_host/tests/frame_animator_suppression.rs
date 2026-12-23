@@ -44,7 +44,7 @@ fn a_frame_timeline_opens_one_suppression_scope_and_closes_it_at_its_end() {
     for step in 0..=duration_ms / 10 + 6 {
         host.advance_frame_animations(now + Duration::from_millis(step * 10));
     }
-    assert!(host.frame_animator.is_empty());
+    assert!(host.active_stand_in_flight_windows().is_empty());
     assert!(
         park_unpark_writes(&world).is_empty(),
         "the timeline never touches EUI"
@@ -71,7 +71,7 @@ fn a_retarget_does_not_open_a_second_suppression_scope() {
     for step in 0..=60 {
         host.advance_frame_animations(now + Duration::from_millis(40 + step * 10));
     }
-    assert!(host.frame_animator.is_empty());
+    assert!(host.active_stand_in_flight_windows().is_empty());
     assert!(park_unpark_writes(&world).is_empty());
 }
 
@@ -83,7 +83,7 @@ fn an_interrupted_frame_timeline_closes_its_suppression_scope() {
     world.borrow_mut().events.borrow_mut().clear();
     start(&mut host, now);
     host.cancel_frame_animations("layout writes are gated");
-    assert!(host.frame_animator.is_empty());
+    assert!(host.active_stand_in_flight_windows().is_empty());
     assert!(park_unpark_writes(&world).is_empty());
 }
 

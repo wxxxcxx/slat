@@ -6,12 +6,10 @@
 //! size leg (`AnimatedWritePlan`) is retired.
 
 use super::support::{Fixture, fixture};
-use crate::layout::LayoutMemory;
 use crate::{
-    LAYOUT_TRANSITION_ECHO_EXEMPTION, LayoutEffect, LogicalWindowId, ORIGIN_TOLERANCE, Rect,
-    SIZE_TOLERANCE, TransitionKind, WindowLimits, WriteAxes, frame_write_axes, landing_write_axes,
+    LayoutEffect, LogicalWindowId, ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE, WindowLimits, WriteAxes,
+    frame_write_axes, landing_write_axes,
 };
-use std::time::{Duration, Instant};
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect::new(x, y, w, h)
@@ -110,7 +108,7 @@ fn the_animated_write_effect_sends_a_whole_frame_intent() {
     crate::layout::effect::write_effect(
         id,
         LayoutEffect::PlaceRealWindow(target),
-        crate::layout::effect::WriteNote::whole_frame(None, TransitionKind::Instant),
+        crate::layout::effect::WriteNote::whole_frame(None),
         writer,
         &crate::layout::tests::support::RecordingDiagnostics::default(),
         &mut Default::default(),
@@ -134,40 +132,4 @@ fn the_animated_write_effect_sends_a_whole_frame_intent() {
         state.borrow().animated_writes.is_empty(),
         "no AX animation track exists"
     );
-}
-
-/// An animation guard holds the compositor cross-check while the Frame
-/// Animation owns the window, and releases it when the timeline ends.
-#[test]
-fn an_animation_guard_holds_and_releases_the_compositor_check() {
-    let id = LogicalWindowId(5_145_003);
-    let mut memory = LayoutMemory::default();
-    let effect = LayoutEffect::PlaceRealWindow(rect(0.0, 0.0, 800.0, 600.0));
-    let now = Instant::now();
-    memory.record_applied(id, effect);
-    memory.confirm_compositor(id, effect);
-    assert!(
-        !memory.compositor_check_due(id, effect, now),
-        "the compositor confirmed the write: nothing is due"
-    );
-
-    memory.arm_animation_guard(id, now + LAYOUT_TRANSITION_ECHO_EXEMPTION);
-    assert!(
-        !memory.compositor_check_due(id, effect, now),
-        "the guard holds the check while the timeline is in flight"
-    );
-    memory.clear_animation_guard(id);
-    assert!(
-        !memory.compositor_check_due(id, effect, now),
-        "the confirmed frame stays confirmed after the guard is cleared"
-    );
-    let next = LayoutEffect::PlaceRealWindow(rect(0.0, 0.0, 700.0, 600.0));
-    memory.record_applied(id, next);
-    assert!(
-        memory.compositor_check_due(id, next, now),
-        "a new write owes the compositor one check"
-    );
-    memory.arm_animation_guard(id, now - Duration::from_millis(1));
-    let expired = memory.expired_animation_guards(now);
-    assert_eq!(expired, vec![id], "the orphaned guard expires");
 }

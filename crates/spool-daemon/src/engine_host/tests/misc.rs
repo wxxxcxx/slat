@@ -14,7 +14,7 @@ fn a_removal_of_a_window_outside_the_chain_defers_nothing() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     // Window 3 is adopted into the engine's roster but demoted to the

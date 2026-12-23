@@ -37,6 +37,7 @@ fn repeated_pointer_space_refusals_collapse_into_one_notice_per_space_entry() {
     let (mut host, world, diagnostics) =
         host_with_stand_in_click_target_and_diagnostics(Rect::new(0.0, 25.0, 500.0, 750.0), None);
     // The visible Space (#7) is not where the stand-in's window lives.
+    host.spaces.ensure_space(SpaceId(8));
     world
         .borrow_mut()
         .spaces

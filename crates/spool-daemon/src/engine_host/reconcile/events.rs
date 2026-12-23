@@ -199,7 +199,6 @@ where
                 WriteIntent {
                     frame: confirmation.target,
                     kind: WriteKind::Place {
-                        transition: TransitionKind::Instant,
                         reach: Reach::Visible,
                         clamping: false,
                         pid: Some(confirmation.pid),

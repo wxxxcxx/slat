@@ -64,7 +64,7 @@ fn disabled_backdrop_config_still_presents_no_band() {
             },
             ..LayoutConfig::default()
         },
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );

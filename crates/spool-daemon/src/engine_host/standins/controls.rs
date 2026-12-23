@@ -233,8 +233,8 @@ mod tests {
     use super::super::control_grace::{ControlGrace, PendingControlAction};
     use super::ControlGraceWriter;
     use spool_domain::{
-        LogicalWindowId, Rect, StandInControlAction, TransitionKind, WindowId, WindowWriteError,
-        WindowWriting, WriteAxes, WriteIntent, WriteKind,
+        LogicalWindowId, Rect, StandInControlAction, WindowId, WindowWriteError, WindowWriting,
+        WriteAxes, WriteIntent, WriteKind,
     };
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
@@ -253,10 +253,7 @@ mod tests {
                 WriteKind::Park { .. } | WriteKind::Unpark { .. } => {
                     self.parks.borrow_mut().push(window_id)
                 }
-                WriteKind::Place { .. } => {
-                    let _ = TransitionKind::Instant;
-                    self.places.borrow_mut().push(window_id)
-                }
+                WriteKind::Place { .. } => self.places.borrow_mut().push(window_id),
             }
             Ok(())
         }
@@ -292,7 +289,6 @@ mod tests {
         let place = |clamping| WriteIntent {
             frame,
             kind: WriteKind::Place {
-                transition: TransitionKind::Instant,
                 reach: spool_domain::Reach::Visible,
                 clamping,
                 pid: None,
@@ -303,7 +299,6 @@ mod tests {
         let place_animated = WriteIntent {
             frame,
             kind: WriteKind::Place {
-                transition: TransitionKind::Instant,
                 reach: spool_domain::Reach::Visible,
                 clamping: false,
                 pid: None,

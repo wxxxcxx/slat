@@ -304,7 +304,7 @@ where
             // keep them on the source Space so the later commit can seed the
             // target without a post-move live read.
             if let Some(facts) = self.moved_window_ax_facts(source_space, window_id) {
-                self.background_space_discovery
+                self.bg_pipeline
                     .seed_hydrated_facts(source_space, window_id, facts);
             }
             match self
@@ -396,9 +396,8 @@ where
         }
         let logical = self.resolve_surface_unowned(window_id);
         let captured_facts = self
-            .background_space_discovery
-            .hydrated_facts
-            .get(&(commit.source_space, window_id))
+            .bg_pipeline
+            .hydrated_facts(commit.source_space, window_id)
             .cloned()
             .map(|facts| (window_id, facts))
             .into_iter()

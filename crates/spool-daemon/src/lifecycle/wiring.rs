@@ -14,7 +14,7 @@ use crate::engine_loop::MainThreadInput;
 use crate::level_dispatch::{LevelDispatchBackdrop, SharedInteraction};
 use crate::profile_store::SlotProfileStore;
 use crate::snapshot_worker::ThreadedSnapshotWorker;
-use crate::standin_host::ManagedStandIns;
+use crate::standin_host::{StandInHost, StandInHostPorts};
 use serde_json::json;
 use spool_domain::{
     KeyBinding, LayoutConfig, PointerEventObserving, RuleSet, StageManagerObserving,
@@ -183,21 +183,22 @@ pub(crate) fn wire_daemon(
             spool_domain::DiagnosticCategory::Capture,
         ),
     );
-    let standins = ManagedStandIns::new(
-        Box::new(presenter),
-        Box::new(snapshots),
-        Box::new(SystemWindowWriter::new()),
-        // The landing decision reads the same live facts the engine does:
-        // a read failure keeps the cover up instead of exposing a hole.
-        Box::new(SystemDesktop::new()),
-        Box::new(SystemDesktop::new()),
-        // Split Handle drag suppresses the aspect-drift parking linkage for
-        // the windows it covers (ADR-0040); that decision is diagnosable in
-        // the stand-in Space's own category.
-        Box::new(FileDiagnostics::new(
-            run_config.log_path.clone(),
-            spool_domain::DiagnosticCategory::StandinSpace,
-        )),
+    let standins = StandInHost::new(
+        StandInHostPorts {
+            presenter: Box::new(presenter),
+            snapshots: Box::new(snapshots),
+            writer: Box::new(SystemWindowWriter::new()),
+            // The landing decision reads the same live facts the engine does:
+            // a read failure keeps the cover up instead of exposing a hole.
+            window_reading: Box::new(SystemDesktop::new()),
+            display_reading: Box::new(SystemDesktop::new()),
+            // Stand-in Space reconciliation and suppression decisions live in
+            // the `standin-space` diagnostic category owned by `StandInHost`.
+            diagnostics: Box::new(FileDiagnostics::new(
+                run_config.log_path.clone(),
+                spool_domain::DiagnosticCategory::StandinSpace,
+            )),
+        },
         engine_config.standin_fade_out_duration_ms,
     );
     let hotkey_bindings = engine_config.key_bindings.clone();
@@ -237,15 +238,11 @@ pub(crate) fn wire_daemon(
                 run_config.log_path.clone(),
                 spool_domain::DiagnosticCategory::Desktop,
             ),
-            standin_diagnostics: FileDiagnostics::new(
-                run_config.log_path.clone(),
-                spool_domain::DiagnosticCategory::StandinSpace,
-            ),
             observer: Box::new(observer),
             events: Box::new(events),
             pointer: Box::new(pointer),
             stage_manager: Box::new(stage_manager),
-            ui: EngineUiPorts::new(Box::new(standins), Box::new(backdrop), interaction_port),
+            ui: EngineUiPorts::new(standins, Box::new(backdrop), interaction_port),
             profile_store: SlotProfileStore::at(profile_path),
         },
     );

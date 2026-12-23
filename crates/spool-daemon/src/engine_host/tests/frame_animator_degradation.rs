@@ -46,18 +46,6 @@ impl StandInPresenter for FailingStandIns {
     }
 }
 
-impl EngineStandIns for FailingStandIns {
-    fn start(&mut self) {}
-    fn stop(&mut self) {}
-    fn drain_events(&mut self) {}
-    fn dismiss_all(&mut self) {}
-    fn retain_presented(&mut self, _keep: &BTreeSet<LogicalWindowId>) {}
-    fn stand_in_rect(&self, window_id: LogicalWindowId) -> Option<Rect> {
-        Some(rect(0.0, 0.0, 100.0, 100.0)).filter(|_| window_id.0 != 0)
-    }
-    fn set_transition_resize_parking_suppressed(&mut self, _windows: &BTreeSet<LogicalWindowId>) {}
-}
-
 type Host = EngineHost<TestDesktop, TestWriter, TestDiagnostics>;
 
 fn failing_host() -> (
@@ -69,7 +57,7 @@ fn failing_host() -> (
     let standins = FailingStandIns::default();
     let (mut host, world, diagnostics) = host_with_state_and_config(
         frame_config(),
-        Box::new(standins.clone()),
+        StandInHost::for_test(standins.clone()),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -80,8 +68,10 @@ fn failing_host() -> (
     (host, world, standins, diagnostics)
 }
 
-fn start_flight(host: &mut Host, window_id: WindowId, _from: Rect, _to: Rect, now: Instant) {
+fn start_flight(host: &mut Host, window_id: WindowId, from: Rect, _to: Rect, now: Instant) {
     let logical = LogicalWindowId(u64::from(window_id.0));
+    host.standins
+        .present(logical, from, StandInContent::Snapshot(None));
     let display = host.target_display().expect("display");
     let from = Rect::new(
         display.visible_frame.origin.x + 10.0,
@@ -284,11 +274,11 @@ fn failing_windows_degrade_without_blocking_each_other() {
     standins.failing.borrow_mut().insert(LogicalWindowId(1));
     standins.failing.borrow_mut().insert(LogicalWindowId(2));
     let mut ticks = 0;
-    while !host.frame_animator.is_empty() && ticks < 40 {
+    while !host.active_stand_in_flight_windows().is_empty() && ticks < 40 {
         host.advance_frame_animations(now + Duration::from_millis(10 + ticks * 20));
         ticks += 1;
     }
-    assert!(host.frame_animator.is_empty());
+    assert!(host.active_stand_in_flight_windows().is_empty());
     let events = diagnostics.0.borrow().clone();
     let degraded = events
         .iter()
@@ -331,7 +321,7 @@ fn a_repeat_degradation_reports_once_then_on_its_gate() {
         .count();
     assert_eq!(reports, 2, "two failed episodes report two visible lines");
     assert!(
-        host.frame_animator.is_empty(),
+        host.active_stand_in_flight_windows().is_empty(),
         "both refused stand-in timelines are dropped"
     );
 }

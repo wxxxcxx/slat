@@ -140,11 +140,11 @@ where
         self.interaction.clear_interaction_presentation();
         let release_windows = self.presentation.release_proxy_windows();
         if release_windows.is_empty() {
-            self.standins.dismiss_all();
+            self.standins.teardown(StandInTeardown::DismissAll);
         } else {
-            self.standins.retain_presented(&release_windows);
+            self.standins
+                .teardown(StandInTeardown::DismissExcept(release_windows));
         }
-        self.clear_standin_space_rebuilds();
         self.backdrop.present(None, &[]);
     }
 
@@ -223,7 +223,7 @@ where
         // A flying stand-in owns the screen: its AppKit-driven cover is the
         // visible truth, so hover probing would only pay synchronous
         // WindowServer IPC for a layout nobody sees until the flight lands.
-        if !self.frame_animator.is_empty() {
+        if self.has_active_stand_in_flights() {
             // The flight moved covers over the layout: the first tick after it
             // lands must probe again even if the pointer never moved.
             self.mark_overlay_reveal_probe_dirty();

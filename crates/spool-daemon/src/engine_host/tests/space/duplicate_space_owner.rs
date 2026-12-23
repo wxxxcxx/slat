@@ -50,7 +50,7 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
         ..Default::default()
     };
     let (mut host, world, _) =
-        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+        host_with_state_components(TestStandIns::default().into(), Box::new(interaction));
     world.borrow_mut().windows = vec![live_window(WindowId(41)), live_window(WindowId(42))];
     world.borrow_mut().spaces = HashMap::from([
         (WindowId(41), vec![SpaceId(1)]),
@@ -160,7 +160,7 @@ fn a_duplicate_space_hits_handles_only_inside_the_active_owner_frame() {
         ..Default::default()
     };
     let (mut host, world, _) =
-        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+        host_with_state_components(TestStandIns::default().into(), Box::new(interaction));
     world.borrow_mut().windows = vec![live_window(WindowId(41)), live_window(WindowId(42))];
     world.borrow_mut().spaces = HashMap::from([
         (WindowId(41), vec![SpaceId(1)]),
@@ -206,7 +206,7 @@ fn a_duplicate_space_moves_its_owner_when_the_active_display_switches_away() {
         ..Default::default()
     };
     let (mut host, world, _) =
-        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+        host_with_state_components(TestStandIns::default().into(), Box::new(interaction));
     world.borrow_mut().windows = vec![live_window(WindowId(41)), live_window(WindowId(42))];
     world.borrow_mut().spaces = HashMap::from([
         (WindowId(41), vec![SpaceId(1)]),

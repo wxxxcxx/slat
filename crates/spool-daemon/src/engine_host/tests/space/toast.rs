@@ -18,7 +18,7 @@ fn toast_host(
 ) {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     // The startup Space is not a landing: pin the world before `start` so the

@@ -290,8 +290,8 @@ fn slot_drag_handle_grip_constants_match_the_pill_table() {
 // ---- Frame Animation (ADR-0046) -------------------------------------------
 
 use super::{
-    FrameAnimationSpec, ease_out_cubic, frame_hz_after, frame_rate_ceiling_hz, frame_write_axes,
-    frame_write_budget, frame_write_operations, interpolate_frame, landing_write_axes,
+    FrameAnimationSpec, ease_out_cubic, frame_write_axes, frame_write_budget,
+    frame_write_operations, interpolate_frame, landing_write_axes,
 };
 use crate::{
     LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig, Rect,
@@ -430,23 +430,6 @@ fn frame_axes_are_classified_per_axis() {
         frame_write_axes(from, rect(100.5, 100.5, 200.5, 150.5)),
         None
     );
-}
-
-/// The ladder drops a rung after consecutive over-budget frames and climbs
-/// one after consecutive headroom frames, never past its floor or ceiling.
-#[test]
-fn frame_rate_drops_on_slow_frames_and_climbs_on_fast_ones() {
-    let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
-    assert_eq!(frame_hz_after(&spec, 60, 0, 0, 120), 60);
-    assert_eq!(frame_hz_after(&spec, 60, 2, 0, 120), 30);
-    assert_eq!(frame_hz_after(&spec, 30, 5, 0, 120), 30);
-    assert_eq!(frame_hz_after(&spec, 60, 0, 4, 120), 90);
-    assert_eq!(frame_hz_after(&spec, 90, 0, 4, 120), 120);
-    assert_eq!(frame_hz_after(&spec, 120, 0, 9, 120), 120);
-    // The ceiling is the caller's (the loop / display refresh), not the spec's.
-    assert_eq!(frame_hz_after(&spec, 60, 0, 4, 60), 60);
-    assert_eq!(frame_hz_after(&spec, 90, 0, 4, 60), 60);
-    assert_eq!(frame_hz_after(&spec, 30, 0, 4, 120), 60);
 }
 
 /// A frame that overran its interval leaves room for one window; a cheap
@@ -637,18 +620,6 @@ fn the_budget_counts_platform_writes() {
     assert_eq!(frame_write_operations(WriteAxes::Full), 3);
     let spec = FrameAnimationSpec::LAYOUT_TRANSITION;
     assert_eq!(spec.max_writes_per_frame, 2);
-}
-
-/// The animation's frame-rate ceiling is the display's measured refresh rate
-/// (ADR-0046 §2): 60/90/120 Hz each cap at their own rate, and an unreadable
-/// rate falls back to the engine loop rate.
-#[test]
-fn the_frame_rate_ceiling_follows_the_display_or_the_loop_rate() {
-    const LOOP_HZ: u32 = 60;
-    assert_eq!(frame_rate_ceiling_hz(Some(60.0), LOOP_HZ), 60);
-    assert_eq!(frame_rate_ceiling_hz(Some(90.0), LOOP_HZ), 90);
-    assert_eq!(frame_rate_ceiling_hz(Some(120.0), LOOP_HZ), 120);
-    assert_eq!(frame_rate_ceiling_hz(None, LOOP_HZ), LOOP_HZ);
 }
 
 #[test]

@@ -59,7 +59,6 @@ impl WindowWriting for SystemWindowWriter {
                 route.verify,
             ),
             WriteKind::Place {
-                transition: _,
                 reach,
                 clamping,
                 pid,

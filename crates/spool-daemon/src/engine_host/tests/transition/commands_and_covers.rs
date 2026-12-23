@@ -17,11 +17,8 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
     let diagnostics = scenario.diagnostics.clone();
     let writer = scenario.writer.clone();
     let desktop = scenario.desktop.clone();
-    let mut host = host_with_scripted_config(
-        scenario,
-        LayoutConfig::default(),
-        Box::new(standins.clone()),
-    );
+    let mut host =
+        host_with_scripted_config(scenario, LayoutConfig::default(), standins.clone().into());
     host.start();
     settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
@@ -89,7 +86,7 @@ fn a_closed_transition_switch_writes_the_swap_instantly() {
             layout_transition_animation: false,
             ..LayoutConfig::default()
         },
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -135,7 +132,7 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -216,7 +213,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
         scenario,
         pinned_transition_mechanism_config(),
         store.clone(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -267,7 +264,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
     // (ADR-0044 §1, item #138).
     let writes = writer.writes().borrow().clone();
     assert!(
-        !host.frame_animator.is_empty(),
+        !host.active_stand_in_flight_windows().is_empty(),
         "the ratio change starts frame timelines"
     );
     assert!(
@@ -317,7 +314,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -423,7 +420,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
             layout_transition_animation: false,
             ..LayoutConfig::default()
         },
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -530,7 +527,7 @@ fn a_refused_restore_keeps_the_preexisting_proxy_cover() {
     let mut host = host_with_scripted_store_and_standins(
         scenario,
         crate::profile_store::SlotProfileStore::default(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -614,7 +611,7 @@ fn ticket_03_swap_parks_flys_transition_standins_and_unparks_once() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -732,7 +729,7 @@ fn ticket_03_capture_failure_blank_still_animates_and_unparks() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);

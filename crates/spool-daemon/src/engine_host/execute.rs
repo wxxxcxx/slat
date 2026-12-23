@@ -136,20 +136,16 @@ where
                 self.spaces
                     .parked_window_ids()
                     .into_iter()
-                    .filter_map(|window_id| {
-                        let proxy_rect = self
-                            .standins
-                            .stand_in_rect(window_id)
-                            .or_else(|| {
-                                self.spaces
-                                    .window_space(window_id)
-                                    .and_then(|space| self.spaces.layout_memory_for_space(space))
-                                    .and_then(|memory| memory.interaction_rect(window_id))
-                            })
-                            .or(fallback)?;
-                        let target_rect =
-                            self.proxy_release_target_rect(window_id, proxy_rect, fallback);
-                        Some((window_id, proxy_rect, target_rect))
+                    .filter_map(|id| {
+                        let proxy = self.standins.presented(id).map(|p| p.rect).or_else(|| {
+                            let space = self.spaces.window_space(id)?;
+                            self.spaces
+                                .layout_memory_for_space(space)?
+                                .interaction_rect(id)
+                        });
+                        let proxy_rect = proxy.or(fallback)?;
+                        let target_rect = self.proxy_release_target_rect(id, proxy_rect, fallback);
+                        Some((id, proxy_rect, target_rect))
                     })
                     .collect::<Vec<_>>()
             } else {
@@ -173,7 +169,8 @@ where
                     .then(|| {
                         let proxy_rect = self
                             .standins
-                            .stand_in_rect(window_id)
+                            .presented(window_id)
+                            .map(|p| p.rect)
                             .or_else(|| view.layout_memory().interaction_rect(window_id))
                             .or(fallback)?;
                         let target_rect =

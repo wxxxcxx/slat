@@ -76,7 +76,7 @@ fn the_instant_presentation_has_no_animation_state() {
     let mut instant = InstantPresentation;
     assert!(instant.is_idle());
     assert!(instant.animated_windows().is_empty());
-    assert!(instant.advance(200).is_empty());
+    assert!(instant.next_landing().is_none());
     instant.began(&[PresentationBegin {
         window_id: LogicalWindowId(1),
         from: Rect::new(0.0, 0.0, 100.0, 100.0),

@@ -5,8 +5,8 @@ use spool_domain::LogicalWindowId;
 
 #[test]
 fn the_reveal_starts_centred_on_the_standin_when_the_capture_size_is_known() {
-    let (mut host, world, mut standins, _diagnostics) = control_host();
-    standins.register_snapshot(
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    host.standins.register_snapshot(
         LogicalWindowId(1),
         SnapshotTarget {
             target_aspect_ratio: 2.0,

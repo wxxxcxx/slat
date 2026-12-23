@@ -26,7 +26,7 @@ where
         let Some(window) = self.controls.hovered else {
             return false;
         };
-        if self.standins.stand_in_at(point) != Some(window) {
+        if self.standins.hit_test(point) != Some(window) {
             return false;
         }
         if self.controls.is_pending(window) {
@@ -81,7 +81,7 @@ where
             return false;
         };
         self.present_standin_controls(pressed.window);
-        let same = self.standins.stand_in_at(point) == Some(pressed.window)
+        let same = self.standins.hit_test(point) == Some(pressed.window)
             && self.standin_control_at(point, pressed.window) == Some(pressed.control);
         if !same {
             return true;
@@ -111,7 +111,7 @@ where
         point: Point,
         window: LogicalWindowId,
     ) -> Option<StandInControl> {
-        let rect = self.standins.stand_in_rect(window)?;
+        let rect = self.standins.presented(window)?.rect;
         let controls = self.drawn_control_list(window);
         let layout = standin_control_cluster(rect, &controls, &self.controls.spec)?;
         let capabilities = self.controls.capabilities(window);
@@ -220,7 +220,11 @@ where
         window: LogicalWindowId,
         point: Point,
     ) -> bool {
-        let Some(platform_window) = self.standins.standin_window_number(window) else {
+        let Some(platform_window) = self
+            .standins
+            .presented(window)
+            .and_then(|s| s.platform_window)
+        else {
             return false;
         };
         let windows = match self.desktop.window_hit_test_order() {
@@ -262,9 +266,8 @@ where
         let target = &windows[target_index];
         let stand_ins = self
             .standins
-            .presented_standins()
-            .into_iter()
-            .map(|(_, platform_window)| platform_window)
+            .presented_all()
+            .filter_map(|presented| presented.platform_window)
             .collect::<BTreeSet<_>>();
         // The on-screen list is not Space-scoped: it also holds windows that
         // belong to other Spaces at their own stacking positions. A window can

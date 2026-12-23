@@ -106,11 +106,7 @@ impl EchoLedger {
             now,
             window_id,
             generation,
-            spool_domain::FrameTransition {
-                from,
-                to,
-                kind: spool_domain::TransitionKind::Instant,
-            },
+            spool_domain::FrameTransition { from, to },
         );
     }
 

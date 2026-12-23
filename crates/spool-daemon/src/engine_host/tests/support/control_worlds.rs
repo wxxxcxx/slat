@@ -28,14 +28,14 @@ pub(crate) fn host_with_control_standin(
     TestDiagnostics,
 ) {
     let standins = RecordingEngineStandIns::default();
-    let mut observer = standins.clone();
-    let (host, world, diagnostics) = host_with_state_and_config(
+    let observer = standins.clone();
+    let (mut host, world, diagnostics) = host_with_state_and_config(
         config,
-        Box::new(standins),
+        standins.into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
-    observer.present(
+    host.standins.present(
         LogicalWindowId(1),
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         StandInContent::Snapshot(None),

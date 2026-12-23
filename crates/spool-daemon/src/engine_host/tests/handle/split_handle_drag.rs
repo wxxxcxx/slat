@@ -6,7 +6,7 @@ use spool_domain::LogicalWindowId;
 pub(crate) fn host_with_scripted_store_standins_and_interaction(
     scenario: ScriptedScenario,
     profile_store: crate::profile_store::SlotProfileStore,
-    stand_ins: Box<dyn EngineStandIns>,
+    stand_ins: StandInHost,
     interaction: Box<dyn InteractionPresenting>,
 ) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
     let diagnostics = scenario.diagnostics.clone();
@@ -28,7 +28,6 @@ pub(crate) fn host_with_scripted_store_standins_and_interaction(
             writer: scenario.writer,
             diagnostics: scenario.diagnostics.clone(),
             desktop_diagnostics: diagnostics,
-            standin_diagnostics: scenario.diagnostics.clone(),
             observer: Box::new(scenario.observer),
             events: Box::new(scenario.events),
             pointer: Box::new(scenario.pointer),
@@ -124,7 +123,7 @@ fn split_handle_drag_tracks_the_cursor_through_sub_threshold_and_merged_ticks() 
     let mut host = host_with_scripted_store_standins_and_interaction(
         scenario,
         crate::profile_store::SlotProfileStore::default(),
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction),
     );
     host.start();
@@ -474,7 +473,7 @@ fn follow_host(
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(recording.clone()),
+        recording.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);

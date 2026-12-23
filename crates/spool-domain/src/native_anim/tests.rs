@@ -2,7 +2,7 @@ use super::*;
 use crate::layout_presentation::{
     AnimationRoute, CompletionDisposition, PresentationBegin, PresentationDecision,
 };
-use crate::{AnimationTick, LogicalWindowId, Rect};
+use crate::{LandingRequest, LogicalWindowId, Rect};
 
 pub(super) fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect::new(x, y, w, h)
@@ -50,11 +50,10 @@ fn park_path_flight_queues_then_drains_then_completes_to_landing() {
     assert!(native.animated_windows().any(|id| id == LogicalWindowId(1)));
 
     // The landing is emitted serially, as a finished tick at the target.
-    let tick = native.advance().expect("one landing per boundary");
+    let tick = native.next_landing().expect("one landing per boundary");
     assert_eq!(tick.window_id, LogicalWindowId(1));
     assert_eq!(tick.rect, to);
-    assert!(tick.finished);
-    assert!(native.advance().is_none());
+    assert!(native.next_landing().is_none());
 
     // A successful landing retires the flight entirely.
     native.notify_landing_outcome(LogicalWindowId(1), true);
@@ -124,11 +123,10 @@ fn refused_landing_drops_the_flight_and_the_next_pass_reroutes_fresh() {
     let _ = native.pending_stand_in_flights();
     let _ = native.notify_animation_completed(LogicalWindowId(4));
     assert_eq!(
-        native.advance().expect("landing request"),
-        AnimationTick {
+        native.next_landing().expect("landing request"),
+        LandingRequest {
             window_id: LogicalWindowId(4),
             rect: to,
-            finished: true,
         }
     );
 
@@ -194,7 +192,7 @@ fn hover_flight_completes_without_a_landing_request() {
         native.notify_animation_completed(LogicalWindowId(6)),
         CompletionDisposition::Resident
     );
-    assert!(native.advance().is_none());
+    assert!(native.next_landing().is_none());
     // The resident cover retired on completion; a later pass seeing the same
     // target starts a fresh flight record through the same accommodation route.
     let decision = native.decide(
@@ -223,7 +221,7 @@ fn stale_completion_callback_is_ignored() {
         native.notify_animation_completed(LogicalWindowId(7)),
         CompletionDisposition::Unknown
     );
-    assert!(native.advance().is_none());
+    assert!(native.next_landing().is_none());
 }
 
 #[test]
@@ -236,7 +234,7 @@ fn abandon_removes_flight_and_queued_landing() {
 
     native.abandon(LogicalWindowId(8));
     assert!(native.is_idle());
-    assert!(native.advance().is_none());
+    assert!(native.next_landing().is_none());
 }
 
 #[test]
@@ -266,9 +264,15 @@ fn landing_queue_serializes_two_completions() {
     let _ = native.notify_animation_completed(LogicalWindowId(10));
 
     // Completion order, one landing per boundary (ADR-0044 §3).
-    assert_eq!(native.advance().unwrap().window_id, LogicalWindowId(11));
-    assert_eq!(native.advance().unwrap().window_id, LogicalWindowId(10));
-    assert!(native.advance().is_none());
+    assert_eq!(
+        native.next_landing().unwrap().window_id,
+        LogicalWindowId(11)
+    );
+    assert_eq!(
+        native.next_landing().unwrap().window_id,
+        LogicalWindowId(10)
+    );
+    assert!(native.next_landing().is_none());
 }
 
 #[test]
@@ -295,7 +299,7 @@ fn retarget_drops_the_stale_landing_request() {
     );
     assert!(matches!(decision, PresentationDecision::Begin { .. }));
     native.began(&[begin(LogicalWindowId(12), to_a, to_b)]);
-    assert!(native.advance().is_none());
+    assert!(native.next_landing().is_none());
 
     // The new flight completes and lands once, at the newest target.
     let _ = native.pending_stand_in_flights();
@@ -303,10 +307,12 @@ fn retarget_drops_the_stale_landing_request() {
         native.notify_animation_completed(LogicalWindowId(12)),
         CompletionDisposition::Land
     );
-    let tick = native.advance().expect("one landing for the new flight");
+    let tick = native
+        .next_landing()
+        .expect("one landing for the new flight");
     assert_eq!(tick.window_id, LogicalWindowId(12));
     assert_eq!(tick.rect, to_b);
-    assert!(native.advance().is_none());
+    assert!(native.next_landing().is_none());
 }
 
 #[test]
@@ -323,7 +329,7 @@ fn completed_hover_lands_when_the_target_fits_again() {
         native.notify_animation_completed(LogicalWindowId(13)),
         CompletionDisposition::Resident
     );
-    assert!(native.advance().is_none());
+    assert!(native.next_landing().is_none());
 
     // The blocking window moves away: a fresh pass with a fitting route starts
     // a landing flight from the resident cover toward the same target.
@@ -347,11 +353,10 @@ fn completed_hover_lands_when_the_target_fits_again() {
         CompletionDisposition::Land
     );
     let tick = native
-        .advance()
+        .next_landing()
         .expect("the fitting flight queues a landing");
     assert_eq!(tick.window_id, LogicalWindowId(13));
     assert_eq!(tick.rect, to);
-    assert!(tick.finished);
     native.notify_landing_outcome(LogicalWindowId(13), true);
     assert!(native.is_idle());
 }

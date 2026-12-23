@@ -1,5 +1,5 @@
 use super::support::{fixture, fixture_for, run};
-use crate::layout::{LayoutMemory, LayoutWindowReason, LayoutWindowStatus, TransitionKind};
+use crate::layout::{LayoutMemory, LayoutWindowReason, LayoutWindowStatus};
 use crate::{LogicalWindowId, Rect, WindowLimits};
 
 #[test]
@@ -47,7 +47,6 @@ fn a_first_reconcile_skips_a_window_already_at_its_target_frame() {
     let result = &report.window_results[0];
     assert_eq!(result.transition.from, Some(target));
     assert_eq!(result.transition.to, target);
-    assert_eq!(result.transition.kind, TransitionKind::Instant);
     assert_eq!(
         result.status,
         LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget)
@@ -105,7 +104,6 @@ fn layout_report_contains_only_mismatched_windows_in_the_write_projection() {
         Some(Rect::new(400.0, 300.0, 200.0, 100.0))
     );
     assert_eq!(displaced_report.transition.to, layouts[&displaced_leaf]);
-    assert_eq!(displaced_report.transition.kind, TransitionKind::Instant);
 }
 
 #[test]

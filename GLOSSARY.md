@@ -199,6 +199,10 @@ _避免_：窗口替换、proxy swap（两者没有表达覆盖与撤离的次�
 在每趟消费 Dirty Mark 的 reconcile 末尾，把已呈现替身的实际 Space 与 engine 的 `window_space` 真值比较；不一致时优先用 `SLSMoveWindowsToManagedSpace` + 读回直接搬移复用，失败才销毁该替身并标记待重建，等目标 Space 成为 Visible Space 时重新呈现。它只查 Spool 自有替身窗口的事实，不写焦点，也不回读真实窗口几何。
 _避免_：把错位替身留在错误 Space；把直接搬移等同于 `CanJoinAllSpaces` 或 `Managed`（单 Space 绑定不变）
 
+**StandInHost（替身宿主）**：
+daemon 侧拥有全部替身生命周期、截图缓存、surface 绑定与 **Stand-In Space Reconcile** 的唯一具体模块，直接坐落在 **Stand-In Presenter** seam 之上。引擎与测试都经由它驱动替身，不绕过它另建平行的替身托管 seam；它只接收只读桌面/Space 事实并返回结构化结果，不反向依赖引擎协调器。
+_避免_：EngineStandIns（已退役的假想单 adapter seam）、ManagedStandIns（仅覆盖托管前半段的旧名）
+
 **Stand-In Controls（替身控件）**：
 画在替身窗口内、映射到真实窗口关闭 / 最小化 / 原生全屏的红黄绿控件。它们默认隐藏，指针进入替身时才淡入；只在显示时占用命中，隐藏时点击回到替身原有的聚焦行为。控件只表达会改变布局资格的动作；zoom 与半屏不提供，因为可写窗口的新 frame 会被下一趟布局覆盖。
 _避免_：标题栏按钮、窗口按钮（两者会把替身控件误读成真实窗口的一部分）
@@ -231,21 +235,21 @@ _避免_：原生绿色菜单、popover（前者是 app 自己的菜单且出现
 双路径的分流判据（ADR-0044，2026-12-03 Amendment）：目标位置能否容纳该窗口自身的 size limits（容纳性判定），与目标位置此刻被谁占据无关。放得下且当前是真实窗口 → 直写；放不下且当前是真实窗口 → 替身 park 编排；当前已是替身 → 替身继续承载飞行。替身身份含**常驻静态替身**（Snapshot Proxy / presented cover，2026-12-04 Amendment）：常驻替身过同一谓词，容纳性用真实窗口 limits 判**容器/proxy rect**，不是 offscreen rect。
 _避免_：相交、目标位置未被占据（几何占据判定，owner 已修正为容纳性口径；相交是交换场景的转写误差，不是判定）、「当前是替身」只指在飞替身（常驻静态替身同属该起点）
 
-**Frame Animation（逐帧动画）**：替身窗口的过渡也在这条时间线上：替身是 Spool 自己的 `NSWindow`，逐帧直接写 frame（不经 AX），与真实窗口同 tick、同 spec、同一个每 tick 写预算。 时长来自 `layoutTransitionDurationMs`（默认 700ms，0 = 不动画）。
-路线 B（ADR-0046）：布局过渡的中间帧由引擎自持时间线逐帧写真实窗口。布局趟只产出目标帧与 **Transition Kind**，引擎 loop 按绝对时刻插值（默认 `ease-out-cubic`、220ms 固定常量，不来自配置键），每帧对每个在飞窗口只写变化的轴，两轴都变时按 `size → position → size` 三步（规避一次性大跳 position 被应用 relayout 覆盖）。每帧写入按平台写入次数计预算（单轴 1 次、整帧三步 3 次；默认 2 次，上一帧整帧耗时超过当前帧间隔时降为 1 次），超出的窗口顺延下一帧（不丢帧、不叠加），并按整帧耗时自适应调频（档位 30/60/90/120Hz、默认 60，连续 2 帧超间隔降一档、连续 4 帧不到间隔一半升一档，上限取屏幕刷新率，慢帧丢帧不补帧，总时长不延长）。在飞时来的新目标以当前视觉帧（单窗 WindowServer 读数）为新起点续飞，取不到视觉帧则把新目标排队、等当前段落地再从终帧起新段并出诊断（每段一条）；Slot / Split 拖拽开始、窗口消失 / 最小化 / 隐藏 / 终止 / 遗忘、tiling 关闭、离开可见 Space、替身控制动作、Monocle 进出都立即停止该窗口的在飞动画，交给既有路径按最新目标落位（ADR-0032，不回滚）。动画结束写目标帧后回读核对（见 **Tween Settle Check**），失败按 `write-refused` / `clamped` / `unreadable` 三类降级。替身路径（快照飞行）仍由 AppKit 原生动画承载（时长由 `layoutTransitionDurationMs` 驱动），不走本条。
-_避免_：应用自播 tween（直写路径不再依赖它，ADR-0046 取代 ADR-0044 的直写半边）、`AXEnhancedUserInterface` 当动画开关（本机恒 `-25208`，不再依赖）、逐 tick 自绘替身（ADR-0044 已退役）
+**Frame Animation（替身飞行时间线）**：
+布局过渡由 Spool 自有的替身窗口承载（ADR-0047 修订，取代 ADR-0046 的逐帧写实窗与自适应调频阶梯）：起飞时引擎在单一在飞表（`NativeAnim`）记下起飞时刻与目标，向 AppKit 派发一次 `NSAnimationContext` 替身动画（时长来自 `layoutTransitionDurationMs`，默认 700ms，0 = 不动画）；真实窗口只在端点做一次瞬时 `Park` 或 `Unpark`，中间帧不经 AX 写入也不再运行 `FrameClock` 调频。到期后引擎在 Loop Boundary 落地精确目标（每边界最多落地一窗，ADR-0044 §3）；在飞期间新目标从当前替身帧续飞；Slot / Split 拖拽、窗口消失 / 最小化 / 隐藏 / 终止 / 遗忘、tiling 关闭、离开可见 Space、替身控制动作、Maximize 进出均立即停止在飞时间线并按最新目标落位（ADR-0032，不回滚）。
+_避免_：逐帧写实窗（ADR-0047 已退役）、`FrameClock` / 自适应调频阶梯（随逐帧 AX 写一并移除）、`AXEnhancedUserInterface` 当动画开关（本机恒 `-25208`）
 
 **Transition Kind（过渡形态）**：
-一次布局写入记录的过渡形态，只有两种（ADR-0044 双路径，ADR-0046 修订直写半边）：`Instant` 是无动画的即时变化（单轴变化只写该轴，双轴按 `size → position → size` 三步落位，不再依赖关 EUI；**park 例外**：park 腿的整帧写序是 `position → size`，先移出可见区再在屏外改尺寸，ADR-0046 2026-12-07 Amendment）；`Animated` 是**由引擎逐帧插值写到目标**的过渡意图（**Frame Animation**），park 路径的飞行仍由替身 AppKit 动画承载。怎么过渡由呈现决策体（NativeAnim，经 `LayoutPresentation::decide` 契约）单点判定，不存在可插拔的策略 seam；未来动画仍必须扩展同一写入路径，而不是绕过布局写入。
-_避免_：窗口动画配置、平台动画开关（后者只作用于 Spool 自有 NSWindow）、Transition Policy（过渡策略——可插拔 seam 已删除，双路径由决策体与写入记录的形态承载）、应用/系统自播 tween（直写路径已改由引擎驱动，ADR-0046）
+已退役的历史术语（ADR-0044 / ADR-0046 时代）：曾用 `Instant` / `Animated` 两态区分瞬时写入与直写实窗动画。ADR-0047 将全部布局过渡收归替身飞行（见 **Frame Animation**）后，所有真实窗口写入恒为瞬时落位（单轴只写该轴，双轴按 `size → position → size` 三步落位，park 腿为 `position → size`）；单变体枚举 `TransitionKind` 与 `write_transition_kind` / `maximize_transition` 已从代码库移除。该词条仅保留供历史 ADR 对照。
+_避免_：在 `WriteKind::Place` 或 `FrameTransition` 上重新引入只含单变体的过渡枚举、应用/系统自播 tween
 
 **Staged Animated Write（分段动画写入）**：
 已退役的写法（ADR-0044 2026-12-06 Amendment）：直写路径上位置与尺寸同时变化的 `Animated` 写入曾拆成两段串行——布局趟先写位置，引擎 loop 观测到原点连续到位后再写尺寸，并重挂 echo 账本与 tween 豁免。ADR-0046 把它整体取代：过渡改由引擎自持时间线逐帧插值（**Frame Animation**），两轴同时变化时每帧按 `size → position → size` 三步写，不再跨 tick 分两段、也不再有待发的尺寸段；原「7 类打断取消待发段」并入 **Frame Animation** 的「打断即停止」。该词条是历史条目，保留供 ADR-0044 时代的文档对照：`staged_animated.rs` 及其测试已随票 02 删除，生产与测试代码里已无引用，残留只在 ADR-0044 的退役 Amendment、历史票档与测试台账里。它只用于识别退役机制的残留引用。
 _避免_：把它当成现行写法、在 `Animated` 双轴写入上重新引入跨 tick 分段
 
 **Tween Settle Check（动画结束后的落位核对）**：
-一次引擎自持动画结束后由引擎自己触发的一次落位核对（ADR-0044 2026-12-06 Amendment，ADR-0046 改义为「动画结束后」）。末帧写目标帧后隔一帧让合成器落定再回读：一致则不写；偏离则只补写偏离的轴（`PositionOnly` / `SizeOnly` / 两者都偏 `Full`），补写次数用动画自己的上限 2 次（不是对账路径的 `CLAMPED_RETRY_LIMIT`），用尽归入 `clamped` 降级：写一次最新目标、出一次诊断后停止。末帧读不到视觉帧归入 `unreadable` 降级——同样落位并出诊断，不静默通过、也不假判失败；有排队目标时由该段的续飞承担（见 **Frame Animation**）。与 **Frame Animation** 共享轴容差与写入协议，方向相反：前者收尾补写，后者逐帧推进。
-_避免_：应用 tween 末端的回弹（应用补间把帧留在偏离处而引擎不再核对）、到期后仍以 `Animated` 重写（会重新起动画、永不收敛）、把「到期」当成本条的触发条件（现行触发是动画结束）
+已退役的历史机制（ADR-0044 Amendment 6 / ADR-0046）：曾用于直写实窗动画的豁免到期或末帧结束后触发一次落位核对（`LayoutMemory.animation_guards`、`tween_settle.rs`、`DirtyReason::TweenSettleCheck`）。ADR-0047 将布局过渡收归替身飞行（见 **Frame Animation**）后，真实窗口只在飞行端点做一次瞬时落位，不再存在直写动画期间的写守卫或到期核对，相关代码与 `DirtyReason::TweenSettleCheck` 已移除。该词条仅保留供历史 ADR 对照。
+_避免_：把现行的合成器回读/对账重试当成 Tween Settle Check、重新引入 `animation_guards`
 
 **Best Capture Size（最佳截图尺寸）**：
 按容器宽高比反算出的离屏窗口尺寸，同时满足窗口的 min 约束与容器比例。

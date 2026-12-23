@@ -24,12 +24,11 @@ pub use backdrop::{
 };
 pub use frame_animation::{
     FRAME_ANIMATION_DEFAULT_HZ, FRAME_ANIMATION_GUARD_MARGIN, FrameAnimationSpec, ease_out_cubic,
-    frame_hz_after, frame_write_axes, frame_write_budget, frame_write_operations,
-    interpolate_frame, is_layout_animation_enabled, landing_write_axes,
+    frame_write_axes, frame_write_budget, frame_write_operations, interpolate_frame,
+    is_layout_animation_enabled, landing_write_axes,
 };
 pub use frame_rate::{
-    FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ, REFRESH_RATE_SANITY_MAX_HZ, frame_rate_ceiling_hz,
-    sane_refresh_rate_hz,
+    FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ, REFRESH_RATE_SANITY_MAX_HZ, sane_refresh_rate_hz,
 };
 pub use interaction::{
     InteractionPresentationSpec, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,

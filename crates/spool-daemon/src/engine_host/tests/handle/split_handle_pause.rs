@@ -29,22 +29,21 @@ fn pausing_drag_host() -> (
     let frames = platform.frames.clone();
     let parks = RecordingParkWriter::default();
     let park_writes = parks.parks.clone();
-    let managed = ManagedStandIns::new(
-        Box::new(platform),
-        Box::new(snapshots.clone()),
-        Box::new(parks),
-        Box::new(ScriptedDesktop::default()),
-        Box::new(ScriptedDesktop::default()),
-        Box::new(RecordingDiagnostics::new(
-            spool_domain::DiagnosticCategory::StandinSpace,
-        )),
+    let managed = StandInHost::new(
+        StandInHostPorts {
+            presenter: Box::new(platform),
+            snapshots: Box::new(snapshots.clone()),
+            writer: Box::new(parks),
+            window_reading: Box::new(ScriptedDesktop::default()),
+            display_reading: Box::new(ScriptedDesktop::default()),
+            diagnostics: Box::new(RecordingDiagnostics::new(
+                spool_domain::DiagnosticCategory::StandinSpace,
+            )),
+        },
         500,
     );
-    let mut host = host_with_scripted_config(
-        scenario,
-        pinned_transition_mechanism_config(),
-        Box::new(managed),
-    );
+    let mut host =
+        host_with_scripted_config(scenario, pinned_transition_mechanism_config(), managed);
     host.start();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&ScriptedDesktop::default(), None);
@@ -177,7 +176,9 @@ fn a_split_handle_pause_keeps_the_cover_at_the_dragged_frame_until_release() {
         "the pause keeps the gesture: only a release or a cancel ends it"
     );
     assert_eq!(
-        host.standins.split_handle_follow_suppressed().len(),
+        host.standins
+            .parking_suppressed(ParkingSuppressionOwner::SplitHandleFollow)
+            .len(),
         2,
         "both followed windows are suppressed for the whole hold"
     );
@@ -223,7 +224,9 @@ fn a_split_handle_pause_keeps_the_cover_at_the_dragged_frame_until_release() {
     // release unregisters the snapshot target, so the worker no longer asks
     // for these windows; the fact to pin is the suppression set itself.
     assert!(
-        host.standins.split_handle_follow_suppressed().is_empty(),
+        host.standins
+            .parking_suppressed(ParkingSuppressionOwner::SplitHandleFollow)
+            .is_empty(),
         "the release lifts the drag's parking suppression"
     );
 }
@@ -291,7 +294,9 @@ fn a_cancelled_split_handle_drag_lifts_its_parking_suppression() {
     assert!(!host.split_handle_drag.is_active());
 
     assert!(
-        host.standins.split_handle_follow_suppressed().is_empty(),
+        host.standins
+            .parking_suppressed(ParkingSuppressionOwner::SplitHandleFollow)
+            .is_empty(),
         "a cancelled drag leaves no suppression behind"
     );
 }

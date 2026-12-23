@@ -160,10 +160,10 @@ where
         surface: SurfaceId,
     ) -> Result<(), WindowWriteError> {
         self.forget_frame_animation(surface);
-        if let Some(rect) = self.standins.stand_in_rect(logical) {
-            let target = self
-                .standins
-                .standin_snapshot_target(logical)
+        if let Some(presented) = self.standins.presented(logical) {
+            let rect = presented.rect;
+            let target = presented
+                .snapshot_target
                 .map(|target| standins::centered_reveal(rect, target.best_capture_size))
                 .unwrap_or(rect);
             self.writer

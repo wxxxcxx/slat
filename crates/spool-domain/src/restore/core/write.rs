@@ -3,8 +3,7 @@ use super::super::geometry::frame_is_visible;
 use super::RestoreCore;
 use crate::{
     DiagnosticsReporting, LiveWindow, LogicalWindowId, Reach, ReadError, Rect, SpaceId,
-    TransitionKind, WindowWriteError, WriteAxes, WriteIntent, WriteKind,
-    ids::legacy_logical_to_surface,
+    WindowWriteError, WriteAxes, WriteIntent, WriteKind, ids::legacy_logical_to_surface,
 };
 use std::thread;
 
@@ -106,7 +105,6 @@ impl<'a> RestoreCore<'a> {
         let place = |reach| WriteIntent {
             frame: target,
             kind: WriteKind::Place {
-                transition: TransitionKind::Instant,
                 reach,
                 clamping: true,
                 pid: None,

@@ -35,7 +35,6 @@ mod status;
 mod tests;
 mod toast;
 mod transition;
-mod tween_settle;
 mod window_actions;
 mod writers;
 
@@ -63,14 +62,13 @@ use space::RuleMoveCommit;
 pub(crate) use space::bg_worker::{BackgroundSpaceWorker, ThreadedBgSpaceWorker};
 pub(crate) use standins::ControlGrace;
 use standins::StandInControlsState;
-use standins::StandInSpaceReconciler;
 use writers::{
     EngineDesktop, GracefulRestoreRunner, control_grace_writer, interactive_control_grace_writer,
 };
 
 use crate::debug_seam::e2e_empty_desktop;
 use crate::profile_store::SlotProfileStore;
-use crate::standin_host::EngineStandIns;
+use crate::standin_host::{StandInHost, StandInTeardown};
 use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
 use space::SpaceSwitchSequencer;
@@ -82,16 +80,16 @@ use spool_domain::{
     FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner, FrameAnimationSpec,
     FullscreenOutcome, GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding,
     KnownSpaces, LayoutConfig, LayoutPassReport, LayoutRatioAction, LayoutWindowStatus,
-    LogicalWindowId, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
-    PointerReading, PointerWriting, ProcessId, QuitAppOutcome, ReconcileGate, ReconcileScheduler,
-    Rect, RuleAction, RuleApplication, RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet,
-    SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
-    StageManagerObserving, StandInLanding, StandInWrite, SurfaceId, SystemEventObserving, Window,
+    LogicalWindowId, MaximizeOutcome, PauseReason, PointerEventObserving, PointerReading,
+    PointerWriting, ProcessId, QuitAppOutcome, ReconcileGate, ReconcileScheduler, Rect, RuleAction,
+    RuleApplication, RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState,
+    SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation, SpaceSwitchCommandOutcome,
+    SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving,
+    StandInLanding, StandInPresenter, StandInWrite, SurfaceId, SystemEventObserving, Window,
     WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
     WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, WriteIntent, WriteKind,
-    backdrop_surfaces, current_space_is_fullscreen, resolve_display_target, resolve_space_target,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent, WriteKind, backdrop_surfaces,
+    current_space_is_fullscreen, resolve_display_target, resolve_space_target,
     split_handle_placements,
 };
 use standins::SessionPoll;
@@ -117,7 +115,7 @@ fn describe_rect(rect: Rect) -> String {
 }
 
 pub(crate) struct EngineUiPorts {
-    standins: Box<dyn EngineStandIns>,
+    standins: StandInHost,
     backdrop: Box<dyn BackdropPresenting>,
     interaction: Box<dyn InteractionPresenting>,
 }
@@ -127,9 +125,6 @@ pub(crate) struct EngineHostDependencies<D, W, G> {
     pub writer: W,
     pub diagnostics: G,
     pub desktop_diagnostics: G,
-    /// The presentation host's own sink: `standin-space` reconciliation must
-    /// not borrow the engine's diagnostic category.
-    pub standin_diagnostics: G,
     pub observer: Box<dyn WindowObserving>,
     pub events: Box<dyn SystemEventObserving>,
     pub pointer: Box<dyn PointerEventObserving>,
@@ -140,7 +135,7 @@ pub(crate) struct EngineHostDependencies<D, W, G> {
 
 impl EngineUiPorts {
     pub(crate) fn new(
-        standins: Box<dyn EngineStandIns>,
+        standins: StandInHost,
         backdrop: Box<dyn BackdropPresenting>,
         interaction: Box<dyn InteractionPresenting>,
     ) -> Self {
@@ -178,12 +173,11 @@ where
     writer: W,
     diagnostics: G,
     desktop_diagnostics: G,
-    standin_diagnostics: G,
     observer: Box<dyn WindowObserving>,
     events: Box<dyn SystemEventObserving>,
     pointer: Box<dyn PointerEventObserving>,
     stage_manager: Box<dyn StageManagerObserving>,
-    standins: Box<dyn EngineStandIns>,
+    standins: StandInHost,
     scheduler: ReconcileScheduler,
     completed_reconciles: u64,
     managed_processes: Vec<ProcessId>,
@@ -230,6 +224,12 @@ where
     /// than a [`SessionPoll`]-style memo: this poll keeps no observed set to
     /// compare, so the memo struct would own nothing but this field.
     last_liveness_poll: Option<Instant>,
+    /// Surfaces for which Accessibility already delivered
+    /// `AXUIElementDestroyed`, kept briefly so macOS's ~270 ms window-close
+    /// fade-out animation (where `CGWindowListCopyWindowInfo` still reports
+    /// `is_on_screen = true`) does not fool the `WindowVanished` reconcile
+    /// into keeping the closing window in the tree.
+    vanished_surfaces: BTreeMap<SurfaceId, Instant>,
     /// How many consecutive reconcile passes deferred at the snapshot gate.
     /// The first deferral and every sixtieth report one line, so a generation
     /// that never settles leaves a trace without flooding the log.
@@ -294,16 +294,11 @@ where
     /// settles them from live facts before the next tick's reconcile gate, so
     /// an unreadable AX snapshot cannot keep a stand-in over a maximized
     /// window — and a cover whose target cannot show the real window stays up.
-    pending_maximize_standin_settle: BTreeMap<LogicalWindowId, StandInWrite>,
+    pending_maximize_standin_settle: BTreeMap<LogicalWindowId, (StandInWrite, Option<Rect>)>,
     maximize_exits: MaximizeExitTriggers,
-    /// The Frame Animation timelines (ADR-0046): each in-flight window's
-    /// timeline plus the pacing clock. The engine loop advances them; a layout
-    /// pass only registers them. See `frame_animator.rs`.
-    pub(in crate::engine_host) frame_animator: frame_animator::FrameAnimator,
     /// A display topology change owes one re-anchor of the windows this engine
     /// parked outside a display that no longer exists (Spec §5.2).
     parked_rescue: ParkedRescue,
-    standin_space: StandInSpaceReconciler,
     controls: StandInControlsState,
     /// The window-rule configuration this daemon started with.
     rule_set: RuleSet,
@@ -315,13 +310,9 @@ where
     /// The Space-switch Toast's landing edge (`.scratch/toast/spec.md`): the
     /// last Space the engine presented, so only a real adoption is announced.
     space_toast: toast::SpaceToastEdge,
-    /// Background `UserDesktop` Space discovery and AX fact hydration
-    /// (Item 213 ticket 02). Bounded, foreground-yielding, and marks
-    /// `bg_layout_dirty` for ticket 03.
-    background_space_discovery: space::bg_discovery::BackgroundSpaceDiscovery,
-    /// Optional background thread for off-Space AX hydration and pre-layout
-    /// writes; `None` keeps the synchronous test path.
-    bg_worker: Option<Box<dyn BackgroundSpaceWorker>>,
+    /// Unified background `UserDesktop` Space discovery, hydration, pre-layout
+    /// settle-retry state, and its non-optional [`BackgroundSpaceWorker`].
+    bg_pipeline: space::bg_pipeline::BackgroundSpacePipeline,
     /// Session-level rule state: decisions, the startup adoption baseline,
     /// the pid first-window map, and bounded move-retry bookkeeping.
     /// [`rules::ledgers::RuleLedgers`] owns every entry; adding a rule-state

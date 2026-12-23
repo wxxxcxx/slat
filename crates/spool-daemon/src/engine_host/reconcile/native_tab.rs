@@ -48,7 +48,7 @@ where
             return false;
         }
         if read.live.is_layout_writable() && read.live.has_accessibility_facts() {
-            let is_proxy = self.standins.presented_windows().contains(&logical)
+            let is_proxy = self.standins.presented(logical).is_some()
                 || self
                     .spaces
                     .layout_memory_for_space(space)

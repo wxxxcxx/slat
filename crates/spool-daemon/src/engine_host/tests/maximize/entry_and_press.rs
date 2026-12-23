@@ -257,7 +257,7 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
 fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_layer_visible() {
     let (mut host, world, _) = host_with_state_and_config(
         LayoutConfig::default(),
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -338,7 +338,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
 fn maximize_clears_tiled_split_and_slot_controls_and_exit_restores_them() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     host.start();
@@ -657,13 +657,12 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
                 writer: TestWriter(state.clone()),
                 diagnostics: TestDiagnostics::default(),
                 desktop_diagnostics: TestDiagnostics::default(),
-                standin_diagnostics: TestDiagnostics::default(),
                 observer: Box::new(TestObserver::default()),
                 events: Box::new(FakeSystemEvents::default()),
                 pointer: Box::new(FakePointerInput::default()),
                 stage_manager: Box::new(FakeStageManager::default()),
                 ui: EngineUiPorts::new(
-                    Box::new(standins.clone()),
+                    standins.clone().into(),
                     Box::new(TestBackdrop(state.clone())),
                     Box::new(TestInteraction),
                 ),
@@ -710,8 +709,8 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     let cover_animation = host
         .stand_in_frame_animation(LogicalWindowId(1))
         .expect("the cover owns the enlarge timeline");
-    assert_eq!(cover_animation.target_frame(), target);
-    assert_ne!(cover_animation.origin_frame(), target);
+    assert_eq!(cover_animation.target, target);
+    assert_ne!(cover_animation.origin, target);
 
     // The cover's timeline endpoint writes the real window and drops the cover.
     settle_frame_animations(&mut host);
@@ -762,7 +761,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
 fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcile() {
     let standins = RecordingEngineStandIns::default();
     let events = standins.events.clone();
-    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins.clone()));
+    let (mut host, world, _) = host_with_state_and_stand_ins(standins.clone().into());
     world.borrow_mut().limits.insert(
         WindowId(1),
         WindowLimits {
@@ -933,13 +932,12 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
                 writer: TestWriter(state.clone()),
                 diagnostics: TestDiagnostics::default(),
                 desktop_diagnostics: TestDiagnostics::default(),
-                standin_diagnostics: TestDiagnostics::default(),
                 observer: Box::new(TestObserver::default()),
                 events: Box::new(FakeSystemEvents::default()),
                 pointer: Box::new(FakePointerInput::default()),
                 stage_manager: Box::new(FakeStageManager::default()),
                 ui: EngineUiPorts::new(
-                    Box::new(standins.clone()),
+                    standins.clone().into(),
                     Box::new(TestBackdrop(state.clone())),
                     Box::new(TestInteraction),
                 ),

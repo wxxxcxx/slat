@@ -22,9 +22,6 @@ pub const FRAME_ANIMATION_MIN_HZ: u32 = 30;
 /// Fastest allowed frame rate before the display refresh rate caps it.
 pub const FRAME_ANIMATION_MAX_HZ: u32 = 120;
 
-/// Frames the rate ladder steps through between the floor and the ceiling.
-pub const FRAME_ANIMATION_HZ_LADDER: [u32; 4] = [30, 60, 90, 120];
-
 /// Most platform write operations (ADR-0046 2026-12-06 Amendment: the budget
 /// is counted in writes, not windows — 1 for a single-axis write, 3 for a
 /// whole `size → position → size` frame). The measured two-window exchange
@@ -42,12 +39,6 @@ pub const FRAME_ANIMATION_GUARD_MARGIN: Duration = Duration::from_millis(400);
 
 /// The rate a fresh timeline starts at, before any measured frame.
 pub const FRAME_ANIMATION_DEFAULT_HZ: u32 = 60;
-
-/// Consecutive over-budget frames before the rate drops one rung.
-pub const FRAME_ANIMATION_DOWNSHIFT_AFTER: u32 = 2;
-
-/// Consecutive frames with headroom before the rate climbs one rung.
-pub const FRAME_ANIMATION_UPSHIFT_AFTER: u32 = 4;
 
 /// Whether the configuration enables layout animation at all: both the
 /// window-frame animation switch and a non-zero transition timeline spec must
@@ -208,53 +199,6 @@ pub fn frame_write_operations(axes: WriteAxes) -> usize {
         WriteAxes::PositionOnly | WriteAxes::SizeOnly => 1,
         WriteAxes::Full => 3,
     }
-}
-
-/// The next frame rate after one measured frame: a run of over-budget frames
-/// drops one ladder rung, a longer run with headroom climbs one, anything in
-/// between keeps the current rate. `ceiling_hz` is the display/loop cap.
-pub fn frame_hz_after(
-    spec: &FrameAnimationSpec,
-    current_hz: u32,
-    over_budget_streak: u32,
-    headroom_streak: u32,
-    ceiling_hz: u32,
-) -> u32 {
-    let ceiling = ceiling_hz.clamp(spec.min_hz, spec.max_hz);
-    let current = current_hz.clamp(spec.min_hz, ceiling);
-    if over_budget_streak >= FRAME_ANIMATION_DOWNSHIFT_AFTER {
-        return lower_rung(current, spec.min_hz);
-    }
-    if headroom_streak >= FRAME_ANIMATION_UPSHIFT_AFTER {
-        return raise_rung(current, ceiling);
-    }
-    current
-}
-
-/// The rung below `current` (never below `floor`).
-fn lower_rung(current: u32, floor: u32) -> u32 {
-    FRAME_ANIMATION_HZ_LADDER
-        .iter()
-        .copied()
-        .rfind(|hz| *hz < current && *hz >= floor)
-        .or_else(|| {
-            FRAME_ANIMATION_HZ_LADDER
-                .iter()
-                .copied()
-                .find(|hz| *hz >= floor)
-        })
-        .unwrap_or(floor)
-        .min(current)
-}
-
-/// The rung above `current` (never above `ceiling`).
-fn raise_rung(current: u32, ceiling: u32) -> u32 {
-    FRAME_ANIMATION_HZ_LADDER
-        .iter()
-        .copied()
-        .find(|hz| *hz > current && *hz <= ceiling)
-        .unwrap_or(ceiling)
-        .max(current)
 }
 
 /// How many platform writes this frame may spend.

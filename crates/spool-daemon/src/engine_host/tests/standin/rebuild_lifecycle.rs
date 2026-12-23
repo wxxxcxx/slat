@@ -15,10 +15,8 @@ fn three_failed_rebuilds_abandon_the_window_with_a_snapshotless_placeholder() {
         pixel_height: 2,
         decoded_rgba: None,
     };
-    standins.content.borrow_mut().insert(
-        LogicalWindowId(1),
-        StandInContent::Snapshot(Some(screenshot.clone())),
-    );
+    host.standins
+        .seed_screenshot(LogicalWindowId(1), screenshot.clone());
 
     for _ in 0..4 {
         host.on_system_event(SystemEvent::SpaceChanged);
@@ -301,10 +299,8 @@ fn a_second_rect_mismatch_dismisses_and_rebuilds_from_the_cached_rect() {
         pixel_height: 5,
         decoded_rgba: None,
     };
-    standins.content.borrow_mut().insert(
-        LogicalWindowId(1),
-        StandInContent::Snapshot(Some(screenshot.clone())),
-    );
+    host.standins
+        .seed_screenshot(LogicalWindowId(1), screenshot.clone());
     standins.frames.borrow_mut().insert(
         LogicalWindowId(1),
         DomainRect::new(

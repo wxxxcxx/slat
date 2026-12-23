@@ -13,11 +13,8 @@ fn a_converged_manual_reconcile_presents_nothing() {
     let writer = scenario.writer.clone();
     let _desktop = scenario.desktop.clone();
     let standins = RecordingEngineStandIns::default();
-    let mut host = host_with_scripted_config(
-        scenario,
-        LayoutConfig::default(),
-        Box::new(standins.clone()),
-    );
+    let mut host =
+        host_with_scripted_config(scenario, LayoutConfig::default(), standins.clone().into());
     host.start();
     settle_frame_animations(&mut host);
     writer.writes().borrow_mut().clear();
@@ -62,11 +59,8 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
         state.window_spaces.insert(WindowId(2), vec![SpaceId(2)]);
         state.ignore_display_space_filter = true;
     }
-    let mut host = host_with_scripted_config(
-        scenario,
-        LayoutConfig::default(),
-        Box::new(standins.clone()),
-    );
+    let mut host =
+        host_with_scripted_config(scenario, LayoutConfig::default(), standins.clone().into());
     host.start();
     settle_frame_animations(&mut host);
 
@@ -105,11 +99,8 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
     let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     desktop_state.borrow_mut().ignore_display_space_filter = true;
-    let mut host = host_with_scripted_config(
-        scenario,
-        LayoutConfig::default(),
-        Box::new(standins.clone()),
-    );
+    let mut host =
+        host_with_scripted_config(scenario, LayoutConfig::default(), standins.clone().into());
     host.start();
     settle_frame_animations(&mut host);
 

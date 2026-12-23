@@ -1,11 +1,10 @@
 use super::write_route;
-use spool_domain::{Reach, Rect, TransitionKind, WriteAxes, WriteIntent, WriteKind};
+use spool_domain::{Reach, Rect, WriteAxes, WriteIntent, WriteKind};
 
 /// Only park and unpark suppress EUI; ordinary placements never do.
 #[test]
 fn only_park_and_unpark_suppress_enhanced_ui() {
-    let place = |transition| WriteKind::Place {
-        transition,
+    let place = WriteKind::Place {
         reach: Reach::Visible,
         clamping: false,
         pid: None,
@@ -16,8 +15,8 @@ fn only_park_and_unpark_suppress_enhanced_ui() {
     assert!(write_route(&WriteKind::Park { interactive: true }).suppress);
     assert!(write_route(&WriteKind::Unpark { interactive: false }).suppress);
     assert!(write_route(&WriteKind::Unpark { interactive: true }).suppress);
-    assert!(!write_route(&place(TransitionKind::Instant)).suppress);
-    assert!(write_route(&place(TransitionKind::Instant)).verify);
+    assert!(!write_route(&place).suppress);
+    assert!(write_route(&place).verify);
 }
 
 /// The intent constructors carry the distinguishing kind: a park is not

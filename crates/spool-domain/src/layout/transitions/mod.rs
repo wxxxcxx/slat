@@ -14,7 +14,4 @@ pub(in crate::layout) use resident::{
 
 pub(in crate::layout) use landing::apply_already_parked_effect;
 pub use landing::{land_transition_window, land_transition_window_off_space};
-pub use policy::{
-    FrameTransition, InterruptibleLayoutPresentation, LAYOUT_TRANSITION_ECHO_EXEMPTION,
-    TransitionInterruption, TransitionKind, write_transition_kind,
-};
+pub use policy::{FrameTransition, InterruptibleLayoutPresentation, TransitionInterruption};

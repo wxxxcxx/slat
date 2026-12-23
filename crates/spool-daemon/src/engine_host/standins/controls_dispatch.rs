@@ -103,13 +103,13 @@ where
         // Reveal-first: put the real window where the user is looking and
         // raise it before pressing. The write goes straight to the low-level
         // writer because the grace wrapper would otherwise drop it.
-        if let Some(rect) = self.standins.stand_in_rect(window) {
+        if let Some(presented) = self.standins.presented(window) {
+            let rect = presented.rect;
             // An application may clamp the write up to its minimum size. A
             // known capture size lets the reveal start centred on the stand-in
             // instead of overflowing only to the right and bottom.
-            let target = self
-                .standins
-                .standin_snapshot_target(window)
+            let target = presented
+                .snapshot_target
                 .map(|target| centered_reveal(rect, target.best_capture_size))
                 .unwrap_or(rect);
             if let Err(error) = self

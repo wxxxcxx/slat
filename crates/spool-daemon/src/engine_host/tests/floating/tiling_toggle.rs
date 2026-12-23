@@ -17,7 +17,7 @@ fn a_floating_removal_in_a_background_pass_defers_nothing() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     host.spaces.add_floating_window(LogicalWindowId(1));
@@ -184,7 +184,7 @@ fn empty_and_float_only_screens_publish_no_handles() {
         ..Default::default()
     };
     let (mut host, world, _) =
-        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+        host_with_state_components(TestStandIns::default().into(), Box::new(interaction));
     world.borrow_mut().windows = vec![
         live_window(WindowId(41)),
         live_window(WindowId(43)),
@@ -332,13 +332,12 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
                 writer: TestWriter(state.clone()),
                 diagnostics: TestDiagnostics::default(),
                 desktop_diagnostics: TestDiagnostics::default(),
-                standin_diagnostics: TestDiagnostics::default(),
                 observer: Box::new(TestObserver::default()),
                 events: Box::new(FakeSystemEvents::default()),
                 pointer: Box::new(FakePointerInput::default()),
                 stage_manager: Box::new(FakeStageManager::default()),
                 ui: EngineUiPorts::new(
-                    Box::new(standins.clone()),
+                    standins.clone().into(),
                     Box::new(TestBackdrop(state.clone())),
                     Box::new(TestInteraction),
                 ),

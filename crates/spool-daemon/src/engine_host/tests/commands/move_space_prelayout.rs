@@ -3,7 +3,7 @@
 
 use super::super::frame_animator::frame_config;
 use super::super::*;
-use spool_domain::{LogicalWindowId, Reach, SpaceId, TransitionKind, WriteKind};
+use spool_domain::{LogicalWindowId, Reach, SpaceId, WriteKind};
 
 fn animated_command_host(
     standins: RecordingEngineStandIns,
@@ -14,7 +14,7 @@ fn animated_command_host(
 ) {
     let (host, world, diagnostics) = host_with_state_and_config(
         frame_config(),
-        Box::new(standins),
+        standins.into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -47,15 +47,12 @@ fn moving_to_a_background_space_animates_source_and_prelayouts_target_next_tick(
         diagnostics.0.borrow()
     );
     assert!(
-        host.background_space_discovery
-            .bg_layout_dirty
-            .contains(&SpaceId(8)),
+        host.bg_pipeline.is_dirty(SpaceId(8)),
         "the target background Space is marked dirty"
     );
     let seeded = host
-        .background_space_discovery
-        .hydrated_facts
-        .get(&(SpaceId(8), WindowId(1)))
+        .bg_pipeline
+        .hydrated_facts(SpaceId(8), WindowId(1))
         .expect("moved window AX facts are seeded into background discovery");
     assert_eq!(seeded.title.as_deref(), Some("Synthetic"));
     host.drain_background_space_layout();
@@ -70,7 +67,7 @@ fn moving_to_a_background_space_animates_source_and_prelayouts_target_next_tick(
     host.on_tick();
 
     assert!(
-        host.background_space_discovery.bg_layout_dirty.is_empty(),
+        !host.bg_pipeline.has_any_dirty(),
         "the target Space was pre-laid out"
     );
     let state = world.borrow();
@@ -84,7 +81,6 @@ fn moving_to_a_background_space_animates_source_and_prelayouts_target_next_tick(
             && matches!(
                 intent.kind,
                 WriteKind::Place {
-                    transition: TransitionKind::Instant,
                     reach: Reach::OffSpace,
                     ..
                 }
@@ -186,7 +182,7 @@ fn failed_direct_standin_move_falls_back_to_retire_and_pending_rebuild() {
         standins.events.borrow()
     );
     assert_eq!(
-        host.pending_rebuild_target(LogicalWindowId(1)),
+        host.standins.pending_rebuild_target(LogicalWindowId(1)),
         Some(SpaceId(8)),
         "the background target queues a PendingRebuild"
     );
@@ -243,9 +239,8 @@ fn background_move_seeds_pre_captured_facts_when_live_read_is_invalidated() {
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
     let seeded = host
-        .background_space_discovery
-        .hydrated_facts
-        .get(&(SpaceId(8), WindowId(1)))
+        .bg_pipeline
+        .hydrated_facts(SpaceId(8), WindowId(1))
         .expect("pre-captured AX facts are seeded into the target Space");
     assert_eq!(seeded.title.as_deref(), Some("Synthetic"));
     assert!(
@@ -296,9 +291,8 @@ fn moved_window_without_ax_min_seeds_desktop_size_limits() {
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
     let seeded = host
-        .background_space_discovery
-        .hydrated_facts
-        .get(&(SpaceId(8), WindowId(1)))
+        .bg_pipeline
+        .hydrated_facts(SpaceId(8), WindowId(1))
         .expect("moved window facts are seeded into the target Space");
     assert_eq!(
         seeded.min_size,

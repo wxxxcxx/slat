@@ -13,13 +13,15 @@ fn hover_reaches_the_platform_presenter_through_the_production_standin_wrapper()
     let platform = RecordingPlatformPresenter::default();
     let visibility = platform.visibility.clone();
     let presentations = platform.presentations.clone();
-    let mut managed = ManagedStandIns::new(
-        Box::new(platform),
-        Box::new(NoopSnapshotRuntime),
-        Box::new(NoopWriter),
-        Box::new(ScriptedDesktop::default()),
-        Box::new(ScriptedDesktop::default()),
-        Box::new(TestDiagnostics::default()),
+    let mut managed = StandInHost::new(
+        StandInHostPorts {
+            presenter: Box::new(platform),
+            snapshots: Box::new(NoopSnapshotRuntime),
+            writer: Box::new(NoopWriter),
+            window_reading: Box::new(ScriptedDesktop::default()),
+            display_reading: Box::new(ScriptedDesktop::default()),
+            diagnostics: Box::new(TestDiagnostics::default()),
+        },
         500,
     );
     managed.present(
@@ -29,7 +31,7 @@ fn hover_reaches_the_platform_presenter_through_the_production_standin_wrapper()
     );
     let (mut host, world, _diagnostics) = host_with_state_and_config(
         LayoutConfig::default(),
-        Box::new(managed),
+        managed,
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );

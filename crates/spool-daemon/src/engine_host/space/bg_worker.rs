@@ -184,23 +184,73 @@ fn run_worker<D, W>(
     }
 }
 
-fn execute_hydrate<D: WindowReading>(
-    desktop: &D,
-    events: &Sender<BgSpaceEvent>,
-    request: BgHydrateRequest,
-) -> bool {
-    let result = desktop.off_space_window_facts(request.pid, request.window);
-    events
-        .send(BgSpaceEvent::Hydrated { request, result })
-        .is_ok()
+/// Test adapter: executes off-Space hydration and pre-layout writes inline on
+/// the calling thread and buffers the resulting [`BgSpaceEvent`]s for
+/// `drain_events`, exercising the exact same state machine as production.
+#[cfg(test)]
+pub(crate) struct InlineBgSpaceWorker<D, W> {
+    desktop: D,
+    writer: W,
+    events: Vec<BgSpaceEvent>,
 }
 
-fn execute_layout<D: WindowReading, W: WindowWriting>(
+#[cfg(test)]
+impl<D, W> InlineBgSpaceWorker<D, W> {
+    pub(crate) fn new(desktop: D, writer: W) -> Self {
+        Self {
+            desktop,
+            writer,
+            events: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl<D: WindowReading, W: WindowWriting> BackgroundSpaceWorker for InlineBgSpaceWorker<D, W> {
+    fn submit_hydrate(&mut self, request: BgHydrateRequest) -> bool {
+        self.events.push(run_hydrate(&self.desktop, request));
+        true
+    }
+
+    fn submit_layout_writes(&mut self, request: BgLayoutWriteRequest) -> bool {
+        self.events
+            .push(run_layout(&self.desktop, &self.writer, request));
+        true
+    }
+
+    fn drain_events(&mut self) -> Vec<BgSpaceEvent> {
+        std::mem::take(&mut self.events)
+    }
+}
+
+/// Placeholder worker used until `EngineHost::with_bg_worker` installs the
+/// production or test adapter.
+pub(crate) struct NoopBgSpaceWorker;
+
+impl BackgroundSpaceWorker for NoopBgSpaceWorker {
+    fn submit_hydrate(&mut self, _request: BgHydrateRequest) -> bool {
+        false
+    }
+
+    fn submit_layout_writes(&mut self, _request: BgLayoutWriteRequest) -> bool {
+        false
+    }
+
+    fn drain_events(&mut self) -> Vec<BgSpaceEvent> {
+        Vec::new()
+    }
+}
+
+fn run_hydrate<D: WindowReading>(desktop: &D, request: BgHydrateRequest) -> BgSpaceEvent {
+    let result = desktop.off_space_window_facts(request.pid, request.window);
+    BgSpaceEvent::Hydrated { request, result }
+}
+
+fn run_layout<D: WindowReading, W: WindowWriting>(
     desktop: &D,
     writer: &W,
-    events: &Sender<BgSpaceEvent>,
     request: BgLayoutWriteRequest,
-) -> bool {
+) -> BgSpaceEvent {
     let write_results = request
         .writes
         .iter()
@@ -211,12 +261,27 @@ fn execute_layout<D: WindowReading, W: WindowWriting>(
         .keys()
         .map(|window| (*window, desktop.window_server_frame(*window)))
         .collect();
-    events
-        .send(BgSpaceEvent::LayoutApplied {
-            space: request.space,
-            place_targets: request.place_targets,
-            write_results,
-            server_frames,
-        })
-        .is_ok()
+    BgSpaceEvent::LayoutApplied {
+        space: request.space,
+        place_targets: request.place_targets,
+        write_results,
+        server_frames,
+    }
+}
+
+fn execute_hydrate<D: WindowReading>(
+    desktop: &D,
+    events: &Sender<BgSpaceEvent>,
+    request: BgHydrateRequest,
+) -> bool {
+    events.send(run_hydrate(desktop, request)).is_ok()
+}
+
+fn execute_layout<D: WindowReading, W: WindowWriting>(
+    desktop: &D,
+    writer: &W,
+    events: &Sender<BgSpaceEvent>,
+    request: BgLayoutWriteRequest,
+) -> bool {
+    events.send(run_layout(desktop, writer, request)).is_ok()
 }

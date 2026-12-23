@@ -162,7 +162,7 @@ where
         if self.begin_standin_control_press(point) {
             return;
         }
-        if let Some(window_id) = self.standins.stand_in_at(point) {
+        if let Some(window_id) = self.standins.hit_test(point) {
             // A click operates on what is already visible, so a stand-in is
             // only an interaction source while it really belongs to the Space
             // under the pointer. Crossing a Space here would yank the user to
@@ -262,7 +262,7 @@ where
         // handling above already returned, so reaching this point means the
         // press landed on the real window. Keep the explicit check anyway:
         // stand-in rects and CG bounds can disagree while a transition runs.
-        if self.standins.stand_in_at(point).is_some() {
+        if self.standins.hit_test(point).is_some() {
             return;
         }
         let Some(hit_logical) = self.logical_for_surface(hit.id) else {

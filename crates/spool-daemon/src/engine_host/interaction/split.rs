@@ -24,8 +24,9 @@
 //!   and resets the reveal context.
 
 use super::*;
+use crate::standin_host::ParkingSuppressionOwner;
 use spool_domain::{
-    FrameTransition, Rect, SlotProfile, StandInMode, TransitionKind, WriteIntent,
+    FrameTransition, Rect, SlotProfile, StandInMode, StandInPresenter, WriteIntent,
     calculate_offscreen_rect, cover_transition,
 };
 
@@ -128,7 +129,7 @@ where
                 window_id,
                 entry.original_rect,
                 entry.original_rect,
-                self.standins.as_mut(),
+                &mut self.standins,
             );
             if let Some(surface) = self.active_surface(window_id) {
                 let park_at = calculate_offscreen_rect(
@@ -145,7 +146,6 @@ where
                                 FrameTransition {
                                     from: Some(entry.original_rect),
                                     to: park_at,
-                                    kind: TransitionKind::Instant,
                                 },
                             )],
                         );
@@ -164,7 +164,8 @@ where
         // may park a followed window's real surface: the drag owns its frame,
         // and a pause with no pointer motion is exactly when the worker's
         // own clock asks (split-handle-polish ticket 01).
-        self.standins.set_split_handle_follow_suppressed(
+        self.standins.set_parking_suppressed(
+            ParkingSuppressionOwner::SplitHandleFollow,
             &covered.iter().map(|entry| entry.window_id).collect(),
         );
         self.split_handle_follow = Some(SplitHandleFollow {
@@ -193,7 +194,7 @@ where
             // A follow records the frame as the presented rect too, so a
             // snapshot worker `Ready` landing during a pause re-presents the
             // cover where the drag left it, never at the pre-drag rect.
-            if !self.standins.follow_stand_in_frame(window_id, target) {
+            if !self.standins.follow_frame(window_id, target) {
                 self.report_error(
                     "split handle drag stand-in frame refused",
                     window_id.0.to_string(),
@@ -214,7 +215,7 @@ where
         // The release (or cancel) is the one event that restores the real
         // windows; from here the snapshot worker may park them again.
         self.standins
-            .set_split_handle_follow_suppressed(&BTreeSet::new());
+            .set_parking_suppressed(ParkingSuppressionOwner::SplitHandleFollow, &BTreeSet::new());
         if restore_profile {
             self.spaces
                 .set_slot_profile(follow.space, follow.previous_profile);

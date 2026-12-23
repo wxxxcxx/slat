@@ -100,7 +100,7 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
 fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
     let stand_ins = RecordingEngineStandIns::default();
     let (mut host, world, _) =
-        host_with_state_components(Box::new(stand_ins.clone()), Box::new(TestInteraction));
+        host_with_state_components(stand_ins.clone().into(), Box::new(TestInteraction));
     world.borrow_mut().limits.insert(
         WindowId(1),
         WindowLimits {
@@ -472,7 +472,7 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
             layout_transition_duration_ms: 300,
             ..LayoutConfig::default()
         },
-        Box::new(stand_ins.clone()),
+        stand_ins.clone().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -529,13 +529,11 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
         .stand_in_frame_animation(LogicalWindowId(1))
         .expect("the cover owns the exit's visible motion");
     assert_eq!(
-        animation.target_frame(),
-        slot,
+        animation.target, slot,
         "the cover flies to the restored slot"
     );
     assert_eq!(
-        animation.origin_frame(),
-        display,
+        animation.origin, display,
         "the cover starts where the user saw it"
     );
 
@@ -562,7 +560,7 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
         "the cover stays as the resident proxy"
     );
     assert!(
-        !host.frame_animator.owns(WindowId(1)),
+        !host.has_frame_animation_for(WindowId(1)),
         "the timeline ends with the cover"
     );
 }
@@ -587,7 +585,7 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
             layout_transition_duration_ms: 300,
             ..LayoutConfig::default()
         },
-        Box::new(stand_ins.clone()),
+        stand_ins.clone().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -640,10 +638,9 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
     let animation = host
         .stand_in_frame_animation(LogicalWindowId(1))
         .expect("the cover owns the restore timeline");
-    assert_eq!(animation.origin_frame(), display);
+    assert_eq!(animation.origin, display);
     assert_eq!(
-        animation.target_frame(),
-        slot,
+        animation.target, slot,
         "the cover flies to the restored slot"
     );
 
@@ -663,5 +660,5 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
     );
     assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&slot));
     assert!(!host.spaces.parks_real_window(LogicalWindowId(1)));
-    assert!(!host.frame_animator.owns(WindowId(1)));
+    assert!(!host.has_frame_animation_for(WindowId(1)));
 }

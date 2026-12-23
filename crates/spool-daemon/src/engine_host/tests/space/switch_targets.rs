@@ -66,7 +66,7 @@ fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_st
         let expected_duration_ms = config.space_stretch_duration_ms;
         let (mut host, world, _) = host_with_state_and_config(
             config,
-            Box::new(TestStandIns::default()),
+            TestStandIns::default().into(),
             Box::new(TestInteraction),
             Box::new(FakeStageManager::default()),
         );
@@ -127,7 +127,7 @@ fn every_space_switch_mode_reaches_the_platform_with_its_configured_duration() {
         };
         let (mut host, world, _) = host_with_state_and_config(
             config,
-            Box::new(TestStandIns::default()),
+            TestStandIns::default().into(),
             Box::new(TestInteraction),
             Box::new(FakeStageManager::default()),
         );

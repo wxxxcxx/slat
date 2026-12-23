@@ -1,24 +1,20 @@
-use super::managed::ManagedStandIns;
+//! `StandInPresenter` seam implementation for `StandInHost` so `spool-domain`
+//! layout passes drive stand-ins with zero changes to domain ports.
+
+use super::host::StandInHost;
 use spool_domain::{
     LogicalWindowId, Rect, SnapshotTarget, SpaceId, StandIn, StandInContent,
     StandInControlsPresentation, StandInMode, StandInPresenter,
 };
 
-impl StandInPresenter for ManagedStandIns {
+impl StandInPresenter for StandInHost {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
-        self.visible_windows.insert(stand_in);
+        self.snapshots.mark_visible(stand_in);
         let already_presented = self.presented_rects.insert(stand_in, rect).is_some();
-        let effective_content = match content {
-            StandInContent::Snapshot(Some(screenshot)) => {
-                self.last_screenshots.insert(stand_in, screenshot.clone());
-                StandInContent::Snapshot(Some(screenshot))
-            }
-            StandInContent::Snapshot(None) if !already_presented => {
-                StandInContent::Snapshot(self.last_screenshots.get(&stand_in).cloned())
-            }
-            other => other,
-        };
-        if !self.control_grace.contains(stand_in) {
+        let effective_content =
+            self.snapshots
+                .resolve_present_content(stand_in, already_presented, content);
+        if !self.parking_leases.suppresses_present(stand_in) {
             self.presenter.present(stand_in, rect, effective_content);
         }
     }
@@ -44,17 +40,15 @@ impl StandInPresenter for ManagedStandIns {
         {
             return false;
         }
-        self.visible_windows.insert(stand_in);
-        self.modes.insert(stand_in, mode);
+        self.snapshots.mark_visible(stand_in);
         self.presented_rects.insert(stand_in, rect);
         if let StandInContent::Snapshot(Some(screenshot)) = content {
-            self.last_screenshots.insert(stand_in, screenshot);
+            self.snapshots.cache_screenshot(stand_in, screenshot);
         }
         true
     }
 
     fn set_mode(&mut self, stand_in: StandIn, mode: StandInMode) {
-        self.modes.insert(stand_in, mode);
         self.presenter.set_mode(stand_in, mode);
     }
 
@@ -81,10 +75,6 @@ impl StandInPresenter for ManagedStandIns {
     }
 
     fn retire(&mut self, stand_in: StandIn) {
-        // Destroy path: the ADR-0024 wrong-Space rebuild and a window that
-        // left management. The screenshot cache survives for the rebuild; the
-        // visual mode does not, so a new stand-in starts Resident.
-        self.modes.remove(&stand_in);
         self.forget_presentation(stand_in);
         self.presenter.retire(stand_in);
     }
@@ -93,30 +83,12 @@ impl StandInPresenter for ManagedStandIns {
         let Some(surface) = self.surface_for(stand_in) else {
             return;
         };
-        self.visible_windows.insert(stand_in);
-        if self
-            .snapshot_targets
-            .get(&stand_in)
-            .is_some_and(|(_, existing)| *existing == target)
-            && self.active_worker_targets.contains(&stand_in)
-        {
-            return;
-        }
-        let generation = self.next_generation();
-        self.snapshot_targets.insert(stand_in, (generation, target));
-        self.active_worker_targets.insert(stand_in);
-        self.snapshots.register(surface, generation, target);
+        self.snapshots.register(stand_in, surface, target);
     }
 
     fn unregister_snapshot(&mut self, stand_in: StandIn) {
-        if self.snapshot_targets.remove(&stand_in).is_some() {
-            self.next_generation();
-            if self.active_worker_targets.remove(&stand_in)
-                && let Some(surface) = self.surface_for(stand_in)
-            {
-                self.snapshots.unregister(surface);
-            }
-        }
+        let surface = self.surface_for(stand_in);
+        self.snapshots.unregister(stand_in, surface);
     }
 
     fn reveal_real(&mut self, stand_in: StandIn) {
@@ -147,20 +119,10 @@ impl StandInPresenter for ManagedStandIns {
     fn begin_stand_in_frame_timeline(&mut self, stand_in: StandIn, target: Rect) {
         self.presenter
             .begin_stand_in_frame_timeline(stand_in, target);
-        // The flight's visible endpoint is now this rect. Bookkeeping that
-        // presents on the cover's behalf — a snapshot worker `Ready` arriving
-        // mid-flight — must use it, not the pre-flight presented rect: the
-        // platform's endpoint branch would otherwise see a rect the timeline
-        // does not want and re-frame the cover away from the frame the next
-        // tick writes (ADR-0044 §2, 2026-12-04 Amendment; review finding 1).
         self.presented_rects.insert(stand_in, target);
     }
 
     fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {
-        // `presented_rects` deliberately keeps the flight's endpoint here: an
-        // intermediate rect would send a mid-flight snapshot worker's
-        // `Ready` to the present path with a rect no timeline wants, re-framing
-        // the cover off its tween. The endpoint is where the timeline lands.
         self.presenter.set_stand_in_frame(stand_in, rect)
     }
 

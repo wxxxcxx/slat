@@ -22,7 +22,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -79,7 +79,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
     // park leg, cover or flight runs.
     let commit_writes: Vec<_> = writer.writes().borrow().clone();
     assert_eq!(
-        host.frame_animator.animated_windows(),
+        host.active_stand_in_flight_windows(),
         BTreeSet::from([WindowId(1), WindowId(3)]),
         "the swap's two windows animate: {commit_writes:?}"
     );
@@ -154,7 +154,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
     );
     host.start();
     settle_frame_animations(&mut host);
@@ -289,7 +289,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
 fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     world
@@ -554,7 +554,7 @@ fn slot_drag_does_not_arm_when_occlusion_inventory_is_unreadable() {
 fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     world
@@ -636,7 +636,7 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
 fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) = host_with_state_components(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(interaction.clone()),
     );
     host.start();
@@ -764,7 +764,7 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
     for (occluder, floating) in [(WindowId(5), true), (WindowId(6), false)] {
         let interaction = RecordingInteraction::default();
         let (mut host, world, _) = host_with_state_components(
-            Box::new(TestStandIns::default()),
+            TestStandIns::default().into(),
             Box::new(interaction.clone()),
         );
         world

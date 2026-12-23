@@ -1,4 +1,3 @@
-use super::super::EngineStandIns;
 use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, managed_with_diagnostics,
     screenshot,
@@ -181,7 +180,7 @@ fn space_switch_pauses_offscreen_snapshots_without_dismissing_and_resumes_with_f
 
     // Switch to another Space: stand-in must NOT be dismissed, but worker
     // registration pauses and late events while invisible are ignored.
-    managed.set_visible_windows(&std::collections::BTreeSet::new());
+    managed.sync_visibility(&std::collections::BTreeSet::new(), false);
     assert!(dismissed.borrow().is_empty());
     assert_eq!(
         runtime.borrow().unregistered.borrow().as_slice(),
@@ -203,9 +202,10 @@ fn space_switch_pauses_offscreen_snapshots_without_dismissing_and_resumes_with_f
     // Switch back to Space: existing stand-in keeps previous frame
     // immediately, worker re-registers with a fresh generation, and the new
     // screenshot replaces the previous frame.
-    managed.set_visible_windows(&std::collections::BTreeSet::from([
-        legacy_surface_to_logical(window_id),
-    ]));
+    managed.sync_visibility(
+        &std::collections::BTreeSet::from([legacy_surface_to_logical(window_id)]),
+        false,
+    );
     let resumed_gen = managed
         .generation_for(legacy_surface_to_logical(window_id))
         .unwrap();
@@ -349,7 +349,7 @@ fn a_capture_failure_without_a_presented_standin_only_reports_the_cleared_snapsh
         presented.borrow()
     );
     assert!(
-        managed.presented_windows().is_empty(),
+        managed.presented_all().next().is_none(),
         "the host state stays consistent (no presented rect was invented)"
     );
     let diagnostics = diagnostics.borrow();
@@ -418,7 +418,7 @@ fn a_capture_failure_keeps_the_last_snapshot_of_a_presented_standin() {
         "the presented picture is still the last valid snapshot"
     );
     assert_eq!(
-        managed.standin_content(logical),
+        managed.presented_content(logical),
         Some(StandInContent::Snapshot(Some(screenshot(7)))),
         "the cached snapshot survives the failure"
     );
@@ -617,7 +617,7 @@ fn a_blank_or_transparent_ready_keeps_the_last_snapshot_and_reports_once() {
     }
     assert_eq!(presented.borrow().len(), 1, "no present for blank frames");
     assert_eq!(
-        managed.standin_content(logical),
+        managed.presented_content(logical),
         Some(StandInContent::Snapshot(Some(screenshot(7))))
     );
     {
@@ -644,7 +644,7 @@ fn a_blank_or_transparent_ready_keeps_the_last_snapshot_and_reports_once() {
         });
     managed.drain_events();
     assert_eq!(
-        managed.standin_content(logical),
+        managed.presented_content(logical),
         Some(StandInContent::Snapshot(Some(screenshot(9))))
     );
     runtime.borrow().events.borrow_mut().push(transparent());
@@ -680,7 +680,7 @@ fn retaining_presented_reports_each_retired_window_with_reason() {
         StandInContent::Snapshot(None),
     );
 
-    managed.retain_presented(&std::collections::BTreeSet::new());
+    managed.retain_managed(&std::collections::BTreeSet::new());
 
     assert_eq!(retired.borrow().as_slice(), &[window_id]);
     let diagnostics = diagnostics.borrow();
@@ -729,11 +729,11 @@ fn retaining_presented_keeps_still_managed_windows_silent() {
     let mut keep = std::collections::BTreeSet::new();
     keep.insert(logical);
 
-    managed.retain_presented(&keep);
+    managed.retain_managed(&keep);
 
     assert!(retired.borrow().is_empty());
     assert!(diagnostics.borrow().is_empty());
-    assert!(managed.presented_windows().contains(&logical));
+    assert!(managed.presented(logical).is_some());
 }
 
 /// A first capture that is fully transparent must not enter `last_screenshots`
@@ -779,7 +779,7 @@ fn a_first_blank_frame_is_skipped_and_a_later_visible_frame_is_presented() {
         });
     managed.drain_events();
     assert!(
-        !managed.last_screenshots.contains_key(&logical),
+        managed.cached_screenshot(logical).is_none(),
         "a blank first frame must not enter the screenshot cache"
     );
     assert!(
@@ -804,10 +804,7 @@ fn a_first_blank_frame_is_skipped_and_a_later_visible_frame_is_presented() {
             screenshot: screenshot(11),
         });
     managed.drain_events();
-    assert_eq!(
-        managed.last_screenshots.get(&logical),
-        Some(&screenshot(11))
-    );
+    assert_eq!(managed.cached_screenshot(logical), Some(&screenshot(11)));
 }
 
 /// A deferred snapshot target from background pre-layout does not start the
@@ -840,7 +837,7 @@ fn deferred_snapshot_registration_waits_for_visibility_before_capturing() {
         "an identical deferred target keeps its generation"
     );
 
-    managed.set_visible_windows(&std::collections::BTreeSet::from([logical]));
+    managed.sync_visibility(&std::collections::BTreeSet::from([logical]), false);
     let registrations = runtime.borrow().registrations.borrow().clone();
     assert_eq!(registrations.len(), 1, "{registrations:?}");
     assert_eq!(registrations[0].0, window_id);

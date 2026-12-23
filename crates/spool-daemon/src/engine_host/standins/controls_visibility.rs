@@ -19,7 +19,7 @@ where
         if !self.controls.enabled() {
             return;
         }
-        let Some(window) = self.standins.stand_in_at(point) else {
+        let Some(window) = self.standins.hit_test(point) else {
             self.clear_standin_control_hover();
             return;
         };
@@ -72,7 +72,9 @@ where
         if !self.controls.enabled() {
             return;
         }
-        for window in self.standins.presented_windows() {
+        let presented: Vec<LogicalWindowId> =
+            self.standins.presented_all().map(|s| s.logical).collect();
+        for window in presented {
             self.present_standin_controls(window);
         }
     }
@@ -84,7 +86,8 @@ where
     pub(in crate::engine_host) fn hide_standin_controls(&mut self) {
         self.controls.hovered_control = None;
         self.controls.pressed = None;
-        let mut windows = self.standins.presented_windows();
+        let mut windows: Vec<LogicalWindowId> =
+            self.standins.presented_all().map(|s| s.logical).collect();
         if let Some(hovered) = self.controls.hovered.take() {
             windows.push(hovered);
         }

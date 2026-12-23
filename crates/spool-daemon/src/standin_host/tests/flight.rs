@@ -5,7 +5,6 @@
 //! otherwise re-frame the cover off the frame the next tick writes (ADR-0046
 //! as amended by Item #155).
 
-use super::super::EngineStandIns;
 use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
 use crate::snapshot_worker::SnapshotWorkerEvent;
 use crate::test_support_ids::legacy_surface_to_logical;

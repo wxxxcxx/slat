@@ -6,7 +6,7 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
     let standins = RecordingEngineStandIns::default();
     let interaction = RecordingInteraction::default();
     let (mut host, world, _) =
-        host_with_state_components(Box::new(standins.clone()), Box::new(interaction.clone()));
+        host_with_state_components(standins.clone().into(), Box::new(interaction.clone()));
     host.start();
     host.spaces.add_floating_window(LogicalWindowId(3));
     host.spaces.focus_floating_window(LogicalWindowId(3));
@@ -27,7 +27,7 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
     assert!(host.tiling_enabled());
     assert!(!host.effective_tiling_enabled());
     assert_eq!(host.pause_reason(), Some(PauseReason::StageManager));
-    assert_eq!(*standins.dismiss_all_calls.borrow(), 1);
+    assert!(host.standins.presented_all().next().is_none());
     assert_eq!(world.borrow().backdrop.last(), Some(&None));
     assert!(
         !last_backdrop_has_drag_state(&world),
@@ -126,7 +126,7 @@ fn stage_manager_read_failure_keeps_the_last_stable_pause_state_and_reports_it()
         let _ = observation_tx.send(observation);
     })));
     let (mut host, _world, diagnostics) = host_with_state_components_and_stage_manager(
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(fake.clone()),
     );

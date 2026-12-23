@@ -1,17 +1,41 @@
 use super::*;
 use std::time::Duration;
 
+/// How long an `AXUIElementDestroyed` surface stays shadowed after the
+/// notification arrives, covering macOS's ~270 ms window-close fade-out
+/// animation during which `CGWindowListCopyWindowInfo` still reports
+/// `is_on_screen = true`.
+const VANISHED_SURFACE_TTL: Duration = Duration::from_secs(2);
+
 impl<D, W, G> EngineHost<D, W, G>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
+    pub(in crate::engine_host) fn is_vanished_surface(
+        &self,
+        surface: spool_domain::SurfaceId,
+    ) -> bool {
+        self.vanished_surfaces.contains_key(&surface)
+    }
+
     pub(crate) fn on_tick(&mut self) {
         let now = std::time::Instant::now();
         self.identity
             .purge_expired_retired(now, Duration::from_secs(5));
-        self.handover_tracker.purge_expired(now);
+        self.vanished_surfaces
+            .retain(|_, at| now.saturating_duration_since(*at) < VANISHED_SURFACE_TTL);
+        let expired_leaves = self.handover_tracker.drain_expired_leaves(now);
+        if expired_leaves.into_iter().any(|(space, surface)| {
+            !self.identity.is_retired_surface(surface)
+                && self
+                    .logical_for_surface(surface)
+                    .is_some_and(|logical| self.spaces.window_space(logical) == Some(space))
+        }) {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::WindowVanished);
+        }
         self.echo_ledger.retain_expired(now);
         // AppKit completion callbacks land on the main run loop between
         // engine iterations; their mailbox is drained on the same boundary
@@ -24,7 +48,7 @@ where
         // `.scratch/split-divider/spec.md`); one `now` serves both.
         self.advance_overlay_reveal(now);
         self.confirm_appeared_writes(now);
-        let animating_standins = !self.frame_animator.is_empty();
+        let animating_standins = self.has_active_stand_in_flights();
         if !animating_standins {
             self.poll_session_window_set_if_due();
         }
@@ -43,6 +67,7 @@ where
         self.standins.drain_events();
         if !self.facts.effective_tiling_enabled() {
             self.appeared_write_confirmations.clear();
+            self.vanished_surfaces.clear();
             let release_windows = self.presentation.release_proxy_windows();
             if release_windows.is_empty() {
                 self.cancel_frame_animations("tiling disabled");
@@ -67,11 +92,7 @@ where
         self.drain_transition_completions();
         // A tween exemption that outlived its deadline asks this tick for one
         // settle check (Item #145 ticket 3, ADR-0044 Amendment 6): the mark
-        // below runs the settled pass, which judges the WindowServer frame and
-        // rewrites only the axes that missed. Marking after the scan and
-        // before `take_for_tick` is what makes the check land in this tick.
-        self.expire_animation_guards(now);
-        if self.frame_animator.is_empty() {
+        if !self.has_active_stand_in_flights() {
             self.poll_window_liveness_if_due(now);
             self.refresh_hovered_standin_control_capabilities();
         }
@@ -91,7 +112,7 @@ where
             // only non-structural echo/focus reasons arrived, so AX snapshot
             // recapture does not stutter the 250ms flight. Structural events
             // (Space/display/window open/close) still reconcile immediately.
-            let defer_for_flight = !self.frame_animator.is_empty()
+            let defer_for_flight = self.has_active_stand_in_flights()
                 && mark.reasons().all(|reason| {
                     matches!(
                         reason,

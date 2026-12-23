@@ -97,9 +97,7 @@ where
             .collect::<Vec<_>>();
         let mut all_open_ids = BTreeSet::new();
         for window in &all_open {
-            // A retired surface is the old side of a native tab handover: it
-            // must never come back as a fresh logical window of its own.
-            if self.identity.is_retired_surface(window.id) {
+            if self.identity.is_retired_surface(window.id) || self.is_vanished_surface(window.id) {
                 continue;
             }
             all_open_ids.insert(self.resolve_surface(window.id, window.pid));
@@ -281,15 +279,15 @@ where
             self.mark_background_space_dirty(target_space, inventory);
             // The window changed Space (ADR-0024): move the stand-in directly
             // first; fallback retires it (Item 211 silent disappearance).
-            if target_space != current_space
-                && !self.move_standin_for_space_change(
+            if target_space != current_space {
+                let _ = self.standins.relocate_for_space_change(
                     window_id,
                     Some(current_space),
                     target_space,
                     "window changed Space",
-                )
-            {
-                self.retire_standin_for_space_move(window_id, current_space, target_space);
+                    false,
+                    true,
+                );
             }
             if was_floating {
                 self.spaces
@@ -412,7 +410,9 @@ where
         let initialized = self.spaces.known_spaces();
         if !initialized.is_empty() {
             for window in &all_open {
-                if self.identity.is_retired_surface(window.id) {
+                if self.identity.is_retired_surface(window.id)
+                    || self.is_vanished_surface(window.id)
+                {
                     continue;
                 }
                 let Some(logical) = self.logical_for_surface(window.id) else {

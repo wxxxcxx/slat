@@ -1,16 +1,55 @@
 //! Engine-loop integration for the background Space worker: event draining,
 //! in-flight deduplication and async dispatch for hydration and pre-layout.
 
-use super::bg_discovery::{
-    BG_DISCOVERY_BUDGET_PER_TICK, BG_DISCOVERY_MAX_ATTEMPTS, BackgroundHydration,
-    BackgroundSpaceDiscovery, BackgroundSpaceLookup, BgDiscoveryItem,
-    classify_background_user_desktop_space,
-};
+use super::bg_discovery::{BackgroundHydration, BgDiscoveryItem};
 use super::bg_settle::origin_off;
 use super::bg_worker::{BgHydrateRequest, BgLayoutWriteRequest, BgSpaceEvent};
 use super::*;
 use spool_domain::{LogicalWindowId, OffSpaceWindowFacts, ReadError, WindowWriteError};
 use std::collections::BTreeMap;
+
+/// Classification of a Space for background pre-layout.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::engine_host) enum BackgroundSpaceLookup {
+    /// A non-visible `UserDesktop` Space; carries its owner display bounds.
+    Target(Rect),
+    /// Visible, fullscreen, other, or otherwise not a background desktop.
+    Skip,
+    /// Not listed in any display's readable Space strip yet.
+    Unknown,
+}
+
+pub(in crate::engine_host) fn classify_background_user_desktop_space(
+    displays: &[DisplayInfo],
+    space: SpaceId,
+) -> BackgroundSpaceLookup {
+    if displays
+        .iter()
+        .any(|display| display.current_space == Some(space))
+    {
+        return BackgroundSpaceLookup::Skip;
+    }
+    let mut bounds = None;
+    for display in displays {
+        let Some(spaces) = display.spaces.as_ref() else {
+            continue;
+        };
+        for info in spaces {
+            if info.id != space {
+                continue;
+            }
+            if info.kind == spool_domain::SpaceType::UserDesktop {
+                bounds = Some(display.visible_frame);
+            } else {
+                return BackgroundSpaceLookup::Skip;
+            }
+        }
+    }
+    match bounds {
+        Some(bounds) => BackgroundSpaceLookup::Target(bounds),
+        None => BackgroundSpaceLookup::Unknown,
+    }
+}
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -20,19 +59,15 @@ where
 {
     /// Consume every result the background worker completed since last tick.
     pub(in crate::engine_host) fn drain_background_space_events(&mut self, now: Instant) {
-        let (startup_error, events) = match self.bg_worker.as_mut() {
-            Some(worker) => (worker.take_startup_error(), worker.drain_events()),
-            None => return,
-        };
+        let (startup_error, events) = self.bg_pipeline.drain_worker_events();
         if let Some(error) = startup_error {
             self.report_error("background Space worker unavailable", error);
         }
         for event in events {
             match event {
                 BgSpaceEvent::Hydrated { request, result } => {
-                    self.background_space_discovery
-                        .in_flight_hydrations
-                        .remove(&(request.space, request.window));
+                    self.bg_pipeline
+                        .finish_hydration_in_flight(request.space, request.window);
                     self.handle_background_hydration_result(request, result, now);
                 }
                 BgSpaceEvent::LayoutApplied {
@@ -41,13 +76,7 @@ where
                     write_results,
                     server_frames,
                 } => {
-                    self.background_space_discovery
-                        .in_flight_layouts
-                        .remove(&space);
-                    let candidate = self
-                        .background_space_discovery
-                        .pending_bg_layouts
-                        .remove(&space);
+                    let candidate = self.bg_pipeline.finish_layout_in_flight(space);
                     let displays = match self.desktop.displays() {
                         Ok(displays) => displays,
                         Err(_) => continue,
@@ -79,6 +108,21 @@ where
         }
     }
 
+    /// Whether a background window is transiently unmanageable (hidden app,
+    /// minimized, full-screen, retired, or already vanished) and must not be
+    /// admitted into a background Space's tree.
+    pub(super) fn is_background_window_unmanageable(&self, window: WindowId) -> bool {
+        if self.identity.is_retired_surface(window) || self.is_vanished_surface(window) {
+            return true;
+        }
+        if let Ok(Some(live)) = self.desktop.live_window(window) {
+            return !live.is_layout_writable_ignoring_on_screen();
+        }
+        self.desktop
+            .recent_window_snapshot(window)
+            .is_some_and(|snapshot| snapshot.is_hidden || snapshot.is_minimized)
+    }
+
     fn handle_background_hydration_result(
         &mut self,
         request: BgHydrateRequest,
@@ -97,7 +141,7 @@ where
             Ok(Some(facts)) => facts,
             Ok(None) => {
                 self.report_background_not_found(&item, "off-Space element missing");
-                self.requeue_failed_background_item(item, now);
+                self.bg_pipeline.requeue_failed(item, now);
                 return;
             }
             Err(error) => {
@@ -106,15 +150,14 @@ where
                     item.window,
                     error.to_string(),
                 );
-                self.requeue_failed_background_item(item, now);
+                self.bg_pipeline.requeue_failed(item, now);
                 return;
             }
         };
         match self.apply_background_hydration(&item, facts) {
-            BackgroundHydration::Admitted => {}
+            BackgroundHydration::Admitted | BackgroundHydration::Skipped => {}
             BackgroundHydration::Rejected => {
-                self.background_space_discovery
-                    .reject(item.space, item.window);
+                self.bg_pipeline.reject(item.space, item.window);
             }
             BackgroundHydration::Failed(message) => {
                 self.report_window_error(
@@ -122,7 +165,7 @@ where
                     item.window,
                     message,
                 );
-                self.requeue_failed_background_item(item, now);
+                self.bg_pipeline.requeue_failed(item, now);
             }
         }
     }
@@ -143,95 +186,20 @@ where
 
     /// Advance the background queue for one engine tick.
     pub(in crate::engine_host) fn drain_background_space_discovery(&mut self, now: Instant) {
-        if self.background_space_discovery.queue.is_empty()
+        if !self.bg_pipeline.has_queued_hydrations()
             || !self.desktop_io_enabled
             || !self.facts.effective_tiling_enabled()
             || self.foreground_owns_tick()
         {
             return;
         }
-        if self.bg_worker.is_some() {
-            self.dispatch_background_hydrations(now);
-            return;
+        if let Some(window) = self.bg_pipeline.dispatch_hydrations(now) {
+            self.report_error(
+                "background Space hydration worker unavailable",
+                format!("window #{}", window.0),
+            );
         }
-        let mut budget = BG_DISCOVERY_BUDGET_PER_TICK;
-        while budget > 0 {
-            let Some(index) = self.background_space_discovery.next_ready_index(now) else {
-                break;
-            };
-            let Some(item) = self.background_space_discovery.queue.remove(index) else {
-                break;
-            };
-            budget -= 1;
-            let result = self.desktop.off_space_window_facts(item.pid, item.window);
-            let request = BgHydrateRequest {
-                space: item.space,
-                window: item.window,
-                pid: item.pid,
-                screen_bounds: item.screen_bounds,
-                attempts: item.attempts,
-            };
-            self.handle_background_hydration_result(request, result, now);
-        }
-    }
-
-    fn dispatch_background_hydrations(&mut self, now: Instant) {
-        let mut budget = BG_DISCOVERY_BUDGET_PER_TICK;
-        while budget > 0 {
-            if self.background_space_discovery.in_flight_hydrations.len()
-                >= BG_DISCOVERY_BUDGET_PER_TICK
-            {
-                break;
-            }
-            let Some(index) = self.background_space_discovery.next_ready_index(now) else {
-                break;
-            };
-            let Some(item) = self.background_space_discovery.queue.remove(index) else {
-                break;
-            };
-            budget -= 1;
-            let key = (item.space, item.window);
-            let request = BgHydrateRequest {
-                space: item.space,
-                window: item.window,
-                pid: item.pid,
-                screen_bounds: item.screen_bounds,
-                attempts: item.attempts,
-            };
-            self.background_space_discovery
-                .in_flight_hydrations
-                .insert(key);
-            let submitted = self
-                .bg_worker
-                .as_mut()
-                .is_some_and(|worker| worker.submit_hydrate(request));
-            if !submitted {
-                self.background_space_discovery
-                    .in_flight_hydrations
-                    .remove(&key);
-                self.background_space_discovery.queue.push_back(item);
-                self.report_error(
-                    "background Space hydration worker unavailable",
-                    format!("window #{}", key.1.0),
-                );
-                break;
-            }
-        }
-    }
-
-    /// Back off a failed item with exponential cooldown, dropping it after a
-    /// bounded number of attempts so one unreadable window cannot stall the
-    /// whole background queue or spin forever.
-    fn requeue_failed_background_item(&mut self, item: BgDiscoveryItem, now: Instant) {
-        let mut retry = item;
-        retry.attempts = retry.attempts.saturating_add(1);
-        if retry.attempts >= BG_DISCOVERY_MAX_ATTEMPTS {
-            self.background_space_discovery
-                .note_exhausted(retry.space, retry.window, now);
-            return;
-        }
-        retry.not_before = Some(now + BackgroundSpaceDiscovery::cooldown(retry.attempts));
-        self.background_space_discovery.queue.push_back(retry);
+        self.drain_background_space_events(now);
     }
 
     /// Plan one background Space on the engine thread, then hand its off-Space
@@ -242,7 +210,7 @@ where
         screen_bounds: Rect,
         now: Instant,
     ) {
-        let Some(layout) = self.compute_background_layout(space, screen_bounds, now, true) else {
+        let Some(layout) = self.compute_background_layout(space, screen_bounds, now) else {
             return;
         };
         self.report_background_layout_animation(space, layout.begins);
@@ -257,10 +225,6 @@ where
                 .iter()
                 .all(|result| !matches!(result.status, LayoutWindowStatus::Rejected { .. }));
         let candidate = base_applied.then_some(layout.contents_len);
-        if !(layout.report.unreadable_windows.is_empty() && layout.report.window_results.is_empty())
-        {
-            self.queue_failed_background_standins(space, &layout.gate, &layout.contents);
-        }
         if layout.deferred_writes.is_empty() {
             self.finalize_background_layout_result(
                 space,
@@ -272,31 +236,15 @@ where
             );
             return;
         }
-        self.background_space_discovery
-            .in_flight_layouts
-            .insert(space);
-        self.background_space_discovery
-            .pending_bg_layouts
-            .insert(space, candidate.unwrap_or(0));
         let request = BgLayoutWriteRequest {
             space,
             writes: layout.deferred_writes,
             place_targets: layout.place_targets,
         };
-        let submitted = self
-            .bg_worker
-            .as_mut()
-            .is_some_and(|worker| worker.submit_layout_writes(request));
-        if !submitted {
-            self.background_space_discovery
-                .in_flight_layouts
-                .remove(&space);
-            self.background_space_discovery
-                .pending_bg_layouts
-                .remove(&space);
-            self.background_space_discovery
-                .bg_layout_dirty
-                .insert(space);
+        if !self
+            .bg_pipeline
+            .submit_layout(request, candidate.unwrap_or(0))
+        {
             self.report_error(
                 "background Space layout worker unavailable",
                 format!("Space {}", space.0),
@@ -367,15 +315,8 @@ where
             if origin_not_settled {
                 reasons.push("originDidNotSettle");
             }
-            let scheduled = self
-                .background_space_discovery
-                .bg_layout_settle
-                .schedule(space, now);
-            if scheduled {
-                self.background_space_discovery
-                    .bg_layout_dirty
-                    .insert(space);
-            } else {
+            let scheduled = self.bg_pipeline.schedule_settle_retry(space, now);
+            if !scheduled {
                 self.report_unsettled_background_layout(space, &settle_deviations);
             }
             let mut fields = BTreeMap::new();
@@ -389,9 +330,7 @@ where
                 BTreeMap::new(),
             ));
         } else {
-            self.background_space_discovery
-                .bg_layout_settle
-                .clear(space);
+            self.bg_pipeline.clear_settle_retry(space);
         }
         if let Some(windows) = candidate.filter(|windows| *windows > 0)
             && !has_write_failure

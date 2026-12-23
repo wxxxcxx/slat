@@ -12,6 +12,7 @@ fn reset_reads(world: &Rc<RefCell<TestWorld>>) {
 #[test]
 fn a_flying_stand_in_skips_overlay_reveal_probes() {
     let (mut host, world, interaction, _diagnostics) = hover_handle_host();
+    host.presentation = Box::new(spool_domain::NativeAnim::default());
     world.borrow_mut().hit_test_order = vec![];
     let placement = last_slot_handle_placement(&interaction);
     world.borrow_mut().pointer = handle_hit_point(&placement).expect("handle pixel");
@@ -41,6 +42,7 @@ fn a_flying_stand_in_skips_overlay_reveal_probes() {
 #[test]
 fn a_stationary_pointer_with_clean_layout_skips_window_server_ipc() {
     let (mut host, world, interaction, _diagnostics) = hover_handle_host();
+    host.presentation = Box::new(spool_domain::NativeAnim::default());
     world.borrow_mut().hit_test_order = vec![];
     let placement = last_slot_handle_placement(&interaction);
     world.borrow_mut().pointer = handle_hit_point(&placement).expect("handle pixel");
@@ -75,6 +77,7 @@ fn a_stationary_pointer_with_clean_layout_skips_window_server_ipc() {
 #[test]
 fn one_tick_with_hover_and_dividers_reads_displays_once() {
     let (mut host, world, interaction, _diagnostics) = hover_handle_host();
+    host.presentation = Box::new(spool_domain::NativeAnim::default());
     world.borrow_mut().hit_test_order = vec![];
     let placement = last_slot_handle_placement(&interaction);
     let point = Point::new(
@@ -105,6 +108,7 @@ fn one_tick_with_hover_and_dividers_reads_displays_once() {
 #[test]
 fn a_pointer_outside_geometry_skips_hit_test_until_it_enters_a_handle() {
     let (mut host, world, interaction, _diagnostics) = hover_handle_host();
+    host.presentation = Box::new(spool_domain::NativeAnim::default());
     world.borrow_mut().hit_test_order = vec![];
     let placement = last_slot_handle_placement(&interaction);
     let handle_point = handle_hit_point(&placement).expect("handle pixel");
@@ -147,6 +151,7 @@ fn a_pointer_outside_geometry_skips_hit_test_until_it_enters_a_handle() {
 #[test]
 fn marking_the_layout_dirty_reprobes_a_stationary_pointer() {
     let (mut host, world, interaction, _diagnostics) = hover_handle_host();
+    host.presentation = Box::new(spool_domain::NativeAnim::default());
     world.borrow_mut().hit_test_order = vec![];
     let placement = last_slot_handle_placement(&interaction);
     world.borrow_mut().pointer = handle_hit_point(&placement).expect("handle pixel");

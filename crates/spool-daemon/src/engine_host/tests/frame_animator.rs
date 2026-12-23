@@ -22,7 +22,7 @@ pub(super) fn frame_config() -> LayoutConfig {
 pub(super) fn animated_host() -> (Host, Rc<RefCell<TestWorld>>) {
     let (mut host, world, _) = host_with_state_and_config(
         frame_config(),
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -40,7 +40,7 @@ fn recording_host() -> (
     let standins = RecordingEngineStandIns::default();
     let (mut host, world, _) = host_with_state_and_config(
         frame_config(),
-        Box::new(standins.clone()),
+        standins.clone().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -70,7 +70,7 @@ fn a_layout_transition_writes_frames_and_lands_on_the_target() {
     world.borrow_mut().write_axes.clear();
 
     start_timeline(&mut host, id, from, to, now);
-    assert!(host.frame_animator.owns(id));
+    assert!(host.has_frame_animation_for(id));
     assert!(
         world.borrow().write_axes.is_empty(),
         "no real-window AX frames"
@@ -84,7 +84,7 @@ fn a_layout_transition_writes_frames_and_lands_on_the_target() {
             previous = frame;
         }
     }
-    assert!(!host.frame_animator.owns(id));
+    assert!(!host.has_frame_animation_for(id));
     let frames = standins.stand_in_frames.borrow().clone();
     assert_eq!(
         frames.len(),
@@ -161,7 +161,7 @@ fn the_per_frame_budget_limits_two_windows() {
         "no extra setFrame while in flight"
     );
     host.advance_frame_animations(now + Duration::from_millis(310));
-    assert!(host.frame_animator.is_empty());
+    assert!(host.active_stand_in_flight_windows().is_empty());
     assert_eq!(
         standins.stand_in_frames.borrow().len(),
         6,
@@ -180,7 +180,7 @@ fn the_end_check_rewrites_a_miss_within_the_bound_then_stops() {
     for step in 0..=40 {
         host.advance_frame_animations(now + Duration::from_millis(step * 10));
     }
-    assert!(!host.frame_animator.owns(id));
+    assert!(!host.has_frame_animation_for(id));
     assert_eq!(
         standins
             .stand_in_frames
@@ -271,7 +271,7 @@ fn an_interruption_stops_the_timeline() {
     host.desktop_io_enabled = false;
     host.advance_frame_animations(now + Duration::from_millis(20));
     assert!(
-        host.frame_animator.is_empty(),
+        host.active_stand_in_flight_windows().is_empty(),
         "the interruption drops the timeline"
     );
     assert!(world.borrow().write_axes.is_empty());
@@ -298,7 +298,7 @@ fn both_switches_off_mean_zero_frame_writes() {
         let standins = RecordingEngineStandIns::default();
         let (mut host, world, _) = host_with_state_and_config(
             config,
-            Box::new(standins.clone()),
+            standins.clone().into(),
             Box::new(TestInteraction),
             Box::new(FakeStageManager::default()),
         );
@@ -311,7 +311,7 @@ fn both_switches_off_mean_zero_frame_writes() {
         standins.stand_in_frames.borrow_mut().clear();
         host.apply_layout_for(&display, spool_domain::PassOrigin::Command);
         assert!(
-            host.frame_animator.is_empty(),
+            host.active_stand_in_flight_windows().is_empty(),
             "no stand-in timeline starts"
         );
         assert!(host.presentation.is_idle(), "no flight starts");
@@ -386,7 +386,7 @@ fn a_zero_duration_resolves_to_no_frame_timeline() {
     assert!(FrameAnimationSpec::from_layout_config(&config).is_none());
     let (mut host, world, _) = host_with_state_and_config(
         config,
-        Box::new(TestStandIns::default()),
+        TestStandIns::default().into(),
         Box::new(TestInteraction),
         Box::new(FakeStageManager::default()),
     );
@@ -403,7 +403,7 @@ fn a_zero_duration_resolves_to_no_frame_timeline() {
     for step in 0..=80 {
         host.advance_frame_animations(now + Duration::from_millis(step * 10));
     }
-    assert!(!host.frame_animator.owns(id));
+    assert!(!host.has_frame_animation_for(id));
     assert!(world.borrow().write_axes.is_empty());
 }
 
@@ -419,10 +419,10 @@ fn a_window_leaving_management_drops_its_timeline_and_guard() {
         rect(400.0, 0.0, 100.0, 100.0),
         now,
     );
-    assert!(host.frame_animator.owns(id));
+    assert!(host.has_frame_animation_for(id));
     host.retain_frame_animations_for_kept_windows(&BTreeSet::new());
     assert!(
-        !host.frame_animator.owns(id),
+        !host.has_frame_animation_for(id),
         "a window that left management owns no timeline"
     );
 }
@@ -439,9 +439,9 @@ fn a_timeline_outside_the_visible_spaces_is_dropped() {
         rect(400.0, 0.0, 100.0, 100.0),
         now,
     );
-    assert!(host.frame_animator.owns(id));
+    assert!(host.has_frame_animation_for(id));
     host.retain_frame_animations_in_visible_spaces(&BTreeSet::new());
-    assert!(!host.frame_animator.owns(id));
+    assert!(!host.has_frame_animation_for(id));
 }
 
 #[test]
@@ -457,34 +457,13 @@ fn a_gesture_that_owns_the_frames_stops_the_timeline() {
         now,
     );
     host.cancel_frame_animations("slot drag started");
-    assert!(host.frame_animator.is_empty());
+    assert!(host.active_stand_in_flight_windows().is_empty());
     assert!(world.borrow().write_axes.is_empty());
     assert_eq!(
         standins.stand_in_frames.borrow().len(),
         1,
         "only the takeoff fix was written before cancellation"
     );
-}
-
-#[test]
-fn the_frame_rate_ceiling_comes_from_the_display_refresh_rate() {
-    for (refresh_rate_hz, expected_hz) in [(Some(120.0), 120u32), (None, 60u32)] {
-        let (mut host, world, _standins) = recording_host();
-        world.borrow_mut().display_refresh_rate_hz = refresh_rate_hz;
-        let id = WindowId(1);
-        let now = Instant::now();
-        start_timeline(
-            &mut host,
-            id,
-            rect(0.0, 0.0, 100.0, 100.0),
-            rect(600.0, 0.0, 100.0, 100.0),
-            now,
-        );
-        for step in 0..=22 {
-            host.advance_frame_animations(now + Duration::from_millis(step * 10));
-        }
-        assert_eq!(host.frame_animation_hz(), expected_hz);
-    }
 }
 
 #[test]
@@ -509,12 +488,11 @@ fn a_retarget_starts_from_the_current_visual_frame() {
     host.start_stand_in_frame_animation(logical, written, newest, now + Duration::from_millis(120));
     let animation = host.stand_in_frame_animation(logical).expect("retargeted");
     assert_eq!(
-        animation.origin_frame(),
-        written,
+        animation.origin, written,
         "starts where the stand-in visually is"
     );
-    assert_eq!(animation.target_frame(), newest);
-    assert_eq!(host.frame_animator.animated_windows(), BTreeSet::from([id]));
+    assert_eq!(animation.target, newest);
+    assert_eq!(host.active_stand_in_flight_windows(), BTreeSet::from([id]));
     let duration_ms = host.frame_animation_spec.duration.as_millis() as u64;
     let animations = standins.stand_in_animations.borrow();
     assert_eq!(animations.len(), 2, "takeoff plus one retarget animation");
@@ -546,12 +524,12 @@ fn an_unreadable_visual_frame_finishes_the_segment_then_starts_from_its_landing(
     let animation = host
         .stand_in_frame_animation(logical)
         .expect("one timeline");
-    assert_eq!(animation.origin_frame(), written);
-    assert_eq!(animation.target_frame(), newest);
+    assert_eq!(animation.origin, written);
+    assert_eq!(animation.target, newest);
     for step in 6..=60 {
         host.advance_frame_animations(now + Duration::from_millis(step * 10));
     }
-    assert!(!host.frame_animator.owns(id));
+    assert!(!host.has_frame_animation_for(id));
     assert_eq!(
         standins.stand_in_frames.borrow().last().map(|(_, f)| *f),
         Some(newest)
@@ -598,15 +576,15 @@ fn three_retargets_keep_one_timeline_and_never_rewind() {
         let animation = host
             .stand_in_frame_animation(logical)
             .expect("still one timeline");
-        assert_eq!(animation.origin_frame(), visual);
-        assert_eq!(animation.target_frame(), target);
-        assert_eq!(host.frame_animator.animated_windows(), BTreeSet::from([id]));
+        assert_eq!(animation.origin, visual);
+        assert_eq!(animation.target, target);
+        assert_eq!(host.active_stand_in_flight_windows(), BTreeSet::from([id]));
     }
     let final_at = now + Duration::from_millis(160);
     for step in 1..=40 {
         host.advance_frame_animations(final_at + Duration::from_millis(step * 10));
     }
-    assert!(!host.frame_animator.owns(id));
+    assert!(!host.has_frame_animation_for(id));
     assert_eq!(
         standins.stand_in_frames.borrow().last().map(|(_, f)| *f),
         Some(rect(1200.0, 0.0, 100.0, 100.0))
@@ -646,7 +624,7 @@ fn an_interruption_outranks_a_retarget() {
     host.retain_frame_animations_for_kept_windows(&BTreeSet::new());
     let frames = standins.stand_in_frames.borrow().len();
     host.advance_frame_animations(now + Duration::from_millis(40));
-    assert!(host.frame_animator.is_empty());
+    assert!(host.active_stand_in_flight_windows().is_empty());
     assert_eq!(world.borrow().write_axes.len(), 0);
     assert_eq!(standins.stand_in_frames.borrow().len(), frames);
 }

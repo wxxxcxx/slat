@@ -13,7 +13,7 @@ fn focused_border_host() -> (
     let interaction = RecordingInteraction::default();
     let standins = RecordingEngineStandIns::default();
     let (mut host, world, _) =
-        host_with_state_components(Box::new(standins.clone()), Box::new(interaction.clone()));
+        host_with_state_components(standins.clone().into(), Box::new(interaction.clone()));
     host.start();
     install_drag_tree(&mut host);
     (host, world, standins, interaction)
