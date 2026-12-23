@@ -2,7 +2,7 @@ import AppKit
 import SpoolIPCClient
 
 /// 菜单栏应用实际发出的 RPC 请求。抽成 port 后，测试不必启动 daemon 或套接字，
-/// 仍能断言点击某个菜单项时发出的命令。
+/// 仍能断言点击菜单项或生命周期切换时发出的命令。
 @MainActor
 protocol MenuRPCTransport {
     func isDaemonRunning() -> Bool
@@ -56,10 +56,7 @@ private final class LiveDaemonLifecycleController: DaemonLifecycleController {
         daemonProcess?.isRunning == true
     }
 
-    /// 找 `spool` 可执行文件，按三级回落。
-    ///
-    /// 三级都写全，是因为打包、`./scripts/build` staging 与手工安装三种场景并存。
-    /// 只认其中一种，剩下场景的用户会看到"菜单点了没反应"。
+    /// 找 `spool` 可执行文件，按三级回落（staging / bundle 旁 / Homebrew & /usr/local）。
     private func daemonExecutableURL() -> URL? {
         let fileManager = FileManager.default
         func executableFile(at url: URL) -> Bool {
@@ -90,7 +87,7 @@ private final class LiveDaemonLifecycleController: DaemonLifecycleController {
         let alert = NSAlert()
         alert.messageText = "未找到 spool 可执行文件"
         alert.informativeText = """
-            菜单栏应用需要 `spool` 来启动 daemon，但以下位置都没有它：
+            SpoolApp 需要 `spool` 来启动后台服务，但以下位置都没有它：
             • \(besideBundle.path)
             • \(Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("spool").path ?? "(未知)")
             • /usr/local/bin/spool
@@ -106,9 +103,9 @@ private final class LiveDaemonLifecycleController: DaemonLifecycleController {
 
 /// SpoolApp 的菜单栏代理。
 ///
-/// 它只是 daemon 的通信客户端：不持有引擎、不装热键、不检查辅助功能权限。
-/// 菜单里的每一项都翻译成一次 RPC 调用，交给 `spool run` 那个进程去执行。
-/// 引擎只有一份，就住在 daemon 里；这里再起一份只会让两个进程抢同一批窗口。
+/// 启动时先检查 macOS 辅助功能权限：
+/// - 已有权限：直接拉起或附着到 `spool run` daemon，仅在菜单栏显示图标（菜单项：重启、退出）；
+/// - 缺少权限：弹出系统授权提示并展示引导窗口，每秒轮询权限状态，授权后自动关闭窗口并启动 `spool`。
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
 
@@ -118,10 +115,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var daemonRunning = false
     /// 只有这个 App 拉起的 daemon 才随 App 退出；外部 daemon 不归 App 所有。
     private var ownsDaemon = false
+    private var hasAccessibilityPermission = false
 
-    private weak var daemonStatusItem: NSMenuItem?
-    private weak var enableTilingItem: NSMenuItem?
-    private var layoutMenuItems: [NSMenuItem] = []
     private var userTilingEnabled = false
     private var effectiveTilingEnabled = false
     private var pauseReason: StageManagerPauseReason?
@@ -130,39 +125,36 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let transport: any MenuRPCTransport
     private let lifecycleController: any DaemonLifecycleController
+    private let permissionChecker: any AccessibilityPermissionChecking
+    private let permissionGuide: any PermissionGuidePresenting
 
     public override convenience init() {
         self.init(
             transport: LiveMenuRPCTransport(),
-            lifecycleController: LiveDaemonLifecycleController()
+            lifecycleController: LiveDaemonLifecycleController(),
+            permissionChecker: LiveAccessibilityPermissionChecker(),
+            permissionGuide: LivePermissionGuidePresenter()
         )
     }
 
     init(
         transport: any MenuRPCTransport,
-        lifecycleController: any DaemonLifecycleController = LiveDaemonLifecycleController()
+        lifecycleController: any DaemonLifecycleController = LiveDaemonLifecycleController(),
+        permissionChecker: any AccessibilityPermissionChecking = LiveAccessibilityPermissionChecker(),
+        permissionGuide: any PermissionGuidePresenting = LivePermissionGuidePresenter()
     ) {
         self.transport = transport
         self.lifecycleController = lifecycleController
+        self.permissionChecker = permissionChecker
+        self.permissionGuide = permissionGuide
         super.init()
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
-        print("🚀 SpoolApp started (menu bar client of the spool daemon)")
-
-        // 1. 先看 daemon 是否已由别人（终端 / 登录项）拉起；连得上就什么都不用做。
-        daemonRunning = transport.isDaemonRunning()
-
-        // 2. 没在跑就尝试拉起；成功与否由 `pollForDaemon` 在随后的 2 秒内确认。
-        if !daemonRunning {
-            launchDaemon()
-        }
-
-        // 3. 菜单必须最后建：它的勾选状态和状态栏图标都读 `daemonRunning`。
         setupStatusItem()
-        updateStatusItem()
+        checkPermissionAndStart(prompt: true)
 
         #if DEBUG
         beginE2EAutomationIfRequested()
@@ -170,6 +162,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        permissionGuide.dismiss()
         // 退出 App 仍必须通过同一 Local IPC `.quit` seam，由 daemon 完成窗口复原。
         // 外部启动的 daemon 不归这个 App 所有，退出菜单栏时保持运行。
         if ownsDaemon && daemonRunning {
@@ -182,17 +175,50 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         statusRefreshTimer?.invalidate()
         statusRefreshTimer = nil
+        permissionGuide.dismiss()
+    }
+
+    // MARK: - 权限检查与引导
+
+    /// 启动或重检辅助功能权限。暴露给测试直接验证授权/未授权分支。
+    @discardableResult
+    func checkPermissionAndStart(prompt: Bool) -> Bool {
+        let trusted = permissionChecker.isTrusted(prompt: prompt)
+        hasAccessibilityPermission = trusted
+        if trusted {
+            permissionGuide.dismiss()
+            startOrAttachDaemon()
+        } else {
+            presentPermissionGuide()
+            applyStatusPresentation()
+        }
+        return trusted
+    }
+
+    private func presentPermissionGuide() {
+        permissionGuide.show(
+            onOpenSettings: { [weak self] in
+                self?.permissionChecker.openAccessibilitySettings()
+            },
+            onCheckNow: { [weak self] in
+                guard let self else { return false }
+                let trusted = self.permissionChecker.isTrusted(prompt: false)
+                self.hasAccessibilityPermission = trusted
+                if trusted {
+                    self.startOrAttachDaemon()
+                } else {
+                    self.applyStatusPresentation()
+                }
+                return trusted
+            },
+            onQuit: {
+                NSApp.terminate(nil)
+            }
+        )
     }
 
     // MARK: - 与 daemon 通信
 
-    /// 菜单动作的唯一出口：一次 RPC，失败就把 daemon 记成没在跑并刷新图标。
-    ///
-    /// 所有动作都走这里，所以"某个菜单项忘了处理连不上"这类不一致不可能出现。
-    ///
-    /// `quit` 要单独给一个更长的超时：daemon 在应答之前先把屏外窗口搬回屏幕，最坏是每窗口
-    /// 3 次尝试 × 0.3s。用默认的 3 秒时窗口一多，菜单这边会先超时并把 daemon 记成"没在跑"，
-    /// 而事实上它正在收尾——图标于是与服务状态相反。
     @discardableResult
     private func send(_ method: RPCMethod, _ params: [String: String]? = nil) -> RPCResponse? {
         do {
@@ -208,11 +234,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - 拉起 daemon
+    // MARK: - 拉起与重启 daemon
 
-    /// 尝试在当前机器上找到 `spool` 可执行文件并以后台子进程方式启动它。
-    ///
-    /// 已经在跑时直接返回：第二个 daemon 会撞上"已被占用"判定，起不来也白费一次进程创建。
+    private func startOrAttachDaemon() {
+        daemonRunning = transport.isDaemonRunning()
+        if !daemonRunning {
+            launchDaemon()
+        } else {
+            updateStatusItem()
+        }
+    }
+
     private func launchDaemon() {
         guard !transport.isDaemonRunning() else {
             daemonRunning = true
@@ -224,18 +256,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             try lifecycleController.launch()
         } catch {
-            // 拉不起来就保持 `daemonRunning == false`：状态栏停在"没在跑"，用户看得见。
             print("⚠️ 无法启动 spool daemon: \(error)")
+            daemonRunning = false
+            ownsDaemon = false
+            updateStatusItem()
             return
         }
 
         pollForDaemon()
     }
 
-    /// 拉起之后每 100 毫秒探测一次，最多 20 次（约 2 秒）。
-    ///
-    /// 递归 `asyncAfter` 而不是 `sleep`：主线程要能继续画菜单栏，等待 daemon 绑定套接字
-    /// 不该冻结整个应用的界面。
     private func pollForDaemon(attemptsRemaining: Int = 20) {
         if transport.isDaemonRunning() {
             daemonRunning = true
@@ -254,14 +284,26 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func pollUntilStoppedThenLaunch(attemptsRemaining: Int = 30) {
+        if !transport.isDaemonRunning() {
+            launchDaemon()
+            return
+        }
+        guard attemptsRemaining > 0 else {
+            launchDaemon()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.pollUntilStoppedThenLaunch(attemptsRemaining: attemptsRemaining - 1)
+        }
+    }
+
     // MARK: - 状态栏
 
-    /// 图标与文案反映 daemon 在不在跑，并顺带同步引擎的暂停事实。
     private func updateStatusItem() {
         if daemonRunning {
             refreshDaemonState()
         } else {
-            enableTilingItem?.state = .off
             userTilingEnabled = false
             effectiveTilingEnabled = false
             pauseReason = nil
@@ -271,40 +313,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyStatusPresentation() {
-        let stageManagerPaused = daemonRunning && pauseReason == .stageManager
-        daemonStatusItem?.title = if !daemonRunning {
-            "Daemon: not running"
-        } else if stageManagerPaused {
-            "暂停（Stage Manager）"
+        guard let button = statusItem?.button else { return }
+        if let symbol = NSImage(
+            systemSymbolName: "rectangle.split.2x2",
+            accessibilityDescription: "Spool"
+        ) {
+            symbol.isTemplate = true
+            button.image = symbol
+            button.title = ""
         } else {
-            "Daemon: running"
-        }
-        enableTilingItem?.state = userTilingEnabled ? .on : .off
-        if daemonRunning {
-            for item in layoutMenuItems {
-                item.isEnabled = !stageManagerPaused
-            }
+            button.title = "Spool"
         }
 
-        guard let button = statusItem?.button else { return }
-        button.title = if !daemonRunning {
-            "⚪️"
-        } else if stageManagerPaused {
-            "⏸ 暂停（Stage Manager）"
-        } else {
-            "🪟"
-        }
-        button.toolTip = if !daemonRunning {
-            "Spool - daemon 未运行（用 Start Daemon 启动）"
+        let stageManagerPaused = daemonRunning && pauseReason == .stageManager
+        button.toolTip = if !hasAccessibilityPermission {
+            "Spool - 等待辅助功能权限"
+        } else if !daemonRunning {
+            "Spool - 未运行"
         } else if stageManagerPaused {
             "Spool - Stage Manager 已开启，平铺已暂停"
         } else {
-            "Spool - daemon 正在运行"
+            "Spool - 正在运行"
         }
     }
 
-    /// 状态只从 `status` IPC 读：用户意图和有效平铺状态分开，App 不自行推断
-    /// Stage Manager 或缓存引擎状态。
     private func refreshDaemonState() {
         guard daemonRunning else { return }
         guard let response = send(.status), response.success, let data = response.data else {
@@ -335,6 +367,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// returns to MainActor.
     func refreshStatusInBackgroundForTesting(socketPath: String) {
         scheduleBackgroundStatusRefresh(socketPath: socketPath)
+    }
+
+    var isDaemonRunningForTesting: Bool {
+        daemonRunning
+    }
+
+    var pauseReasonForTesting: StageManagerPauseReason? {
+        pauseReason
     }
 
     private func scheduleBackgroundStatusRefresh(
@@ -372,141 +412,55 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.menu = makeMenu()
         self.statusItem = item
+        applyStatusPresentation()
     }
 
-    /// 构建整个菜单但不装到状态栏上。测试可以直接触发菜单项并观察 RPC port。
+    /// 正常运行时状态栏图标点击后只显示「重启」与「退出」两个菜单项。
     @discardableResult
     func makeMenu() -> NSMenu {
         let menu = NSMenu(title: "Spool")
-        menu.autoenablesItems = false
-        layoutMenuItems = []
 
-        let headerItem = NSMenuItem(title: "Spool Window Manager", action: nil, keyEquivalent: "")
-        headerItem.isEnabled = false
-        menu.addItem(headerItem)
+        let restartItem = NSMenuItem(title: "重启", action: #selector(restartDaemon), keyEquivalent: "r")
+        restartItem.target = self
+        menu.addItem(restartItem)
 
-        let statusLine = NSMenuItem(title: "Daemon: not running", action: nil, keyEquivalent: "")
-        statusLine.isEnabled = false
-        menu.addItem(statusLine)
-        daemonStatusItem = statusLine
-
-        menu.addItem(NSMenuItem.separator())
-
-        let toggleItem = NSMenuItem(title: "Enable Tiling", action: #selector(toggleTiling), keyEquivalent: "t")
-        toggleItem.keyEquivalentModifierMask = [.option, .command]
-        toggleItem.target = self
-        menu.addItem(toggleItem)
-        enableTilingItem = toggleItem
-
-        // 这里必须请求 Manual Reconcile，而不是重建容器树：菜单键位保留 `⌥⌘R`，
-        // 用户获得的修复能力变了，但不必重新学习快捷键。
-        let reconcileItem = NSMenuItem(title: "Reconcile", action: #selector(reconcileDesktop), keyEquivalent: "r")
-        reconcileItem.keyEquivalentModifierMask = [.option, .command]
-        reconcileItem.target = self
-        menu.addItem(reconcileItem)
-        layoutMenuItems.append(reconcileItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        let navMenu = NSMenu(title: "Navigation")
-
-        let leftItem = NSMenuItem(title: "Focus Left", action: #selector(focusLeft), keyEquivalent: "h")
-        leftItem.keyEquivalentModifierMask = [.option, .command]
-        leftItem.target = self
-        navMenu.addItem(leftItem)
-
-        let rightItem = NSMenuItem(title: "Focus Right", action: #selector(focusRight), keyEquivalent: "l")
-        rightItem.keyEquivalentModifierMask = [.option, .command]
-        rightItem.target = self
-        navMenu.addItem(rightItem)
-
-        let upItem = NSMenuItem(title: "Focus Up", action: #selector(focusUp), keyEquivalent: "k")
-        upItem.keyEquivalentModifierMask = [.option, .command]
-        upItem.target = self
-        navMenu.addItem(upItem)
-
-        let downItem = NSMenuItem(title: "Focus Down", action: #selector(focusDown), keyEquivalent: "j")
-        downItem.keyEquivalentModifierMask = [.option, .command]
-        downItem.target = self
-        navMenu.addItem(downItem)
-
-        navMenu.addItem(NSMenuItem.separator())
-
-        let previousItem = NSMenuItem(title: "Focus Previous", action: #selector(focusPrevious), keyEquivalent: "")
-        previousItem.target = self
-        navMenu.addItem(previousItem)
-
-        let nextItem = NSMenuItem(title: "Focus Next", action: #selector(focusNext), keyEquivalent: "")
-        nextItem.target = self
-        navMenu.addItem(nextItem)
-
-        let firstItem = NSMenuItem(title: "Focus First", action: #selector(focusFirst), keyEquivalent: "")
-        firstItem.target = self
-        navMenu.addItem(firstItem)
-
-        let lastItem = NSMenuItem(title: "Focus Last", action: #selector(focusLast), keyEquivalent: "")
-        lastItem.target = self
-        navMenu.addItem(lastItem)
-
-        navMenu.addItem(NSMenuItem.separator())
-
-        let focusFloatItem = NSMenuItem(title: "Focus Floating Window", action: #selector(focusFloatingWindow), keyEquivalent: "f")
-        focusFloatItem.keyEquivalentModifierMask = [.option, .command]
-        focusFloatItem.target = self
-        navMenu.addItem(focusFloatItem)
-
-        let focusTileItem = NSMenuItem(title: "Focus Tiling Window", action: #selector(focusTilingWindow), keyEquivalent: "g")
-        focusTileItem.keyEquivalentModifierMask = [.option, .command]
-        focusTileItem.target = self
-        navMenu.addItem(focusTileItem)
-
-        for (title, action) in [
-            ("Swap Focused Left", #selector(swapFocusedLeft)),
-            ("Swap Focused Right", #selector(swapFocusedRight)),
-            ("Swap Focused Up", #selector(swapFocusedUp)),
-            ("Swap Focused Down", #selector(swapFocusedDown)),
-            ("Move Focused to First Slot", #selector(moveFocusedToFirstSlot)),
-            ("Move Focused to Last Slot", #selector(moveFocusedToLastSlot)),
-        ] {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            item.target = self
-            navMenu.addItem(item)
-        }
-
-        let navSubmenuItem = NSMenuItem(title: "Window Chain", action: nil, keyEquivalent: "")
-        navSubmenuItem.submenu = navMenu
-        menu.addItem(navSubmenuItem)
-        layoutMenuItems.append(navSubmenuItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        let rescueItem = NSMenuItem(title: "Rescue Offscreen Windows", action: #selector(rescueWindows), keyEquivalent: "")
-        rescueItem.target = self
-        menu.addItem(rescueItem)
-        layoutMenuItems.append(rescueItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        // daemon 生命周期只有两个动作：起、停。文案不承诺"停了还能恢复原布局"，
-        // 因为布局没有持久化，重开的 daemon 会按当时的活跃顺序重新排。
-        let startItem = NSMenuItem(title: "Start Daemon", action: #selector(startDaemon), keyEquivalent: "")
-        startItem.target = self
-        menu.addItem(startItem)
-
-        let stopItem = NSMenuItem(title: "Stop Daemon", action: #selector(stopDaemon), keyEquivalent: "")
-        stopItem.target = self
-        menu.addItem(stopItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        let quitItem = NSMenuItem(title: "Quit Spool", action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "退出", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
         return menu
+    }
+
+    // MARK: - 菜单动作
+
+    @objc private func restartDaemon() {
+        guard permissionChecker.isTrusted(prompt: false) else {
+            hasAccessibilityPermission = false
+            presentPermissionGuide()
+            applyStatusPresentation()
+            return
+        }
+        hasAccessibilityPermission = true
+        permissionGuide.dismiss()
+
+        if transport.isDaemonRunning() {
+            _ = send(.quit)
+            daemonRunning = false
+            ownsDaemon = false
+            lifecycleController.forgetExitedProcess()
+            updateStatusItem()
+            pollUntilStoppedThenLaunch()
+        } else {
+            lifecycleController.forgetExitedProcess()
+            launchDaemon()
+        }
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
     }
 
     #if DEBUG
@@ -522,8 +476,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Debug-only App automation used by `scripts/test-e2e`. It drives real
-    /// NSMenu actions and the production `SpoolIPCClient` against a staged UDS, but
-    /// is inert unless the E2E environment explicitly opts in.
+    /// NSMenu actions and the production `SpoolIPCClient` against a staged UDS,
+    /// but is inert unless the E2E environment explicitly opts in.
     private func beginE2EAutomationIfRequested() {
         guard
             let scenario = ProcessInfo.processInfo.environment["SPOOL_E2E_APP_SCENARIO"],
@@ -536,46 +490,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             steps = [
                 .waitForDaemon(true),
                 .delay(0.3),
-                .menu("Reconcile"),
-                .menu("Enable Tiling"),
-                .menu("Reconcile"),
-                .menu("Enable Tiling"),
+                .rpc(.reconcile, nil),
+                .rpc(.toggle, nil),
+                .rpc(.reconcile, nil),
+                .rpc(.toggle, nil),
                 .rpc(.moveWindow, ["direction": "right"]),
                 .rpc(.resizeWindow, ["direction": "left"]),
                 .rpc(.swap, ["containerA": "t:1", "containerB": "t:2"]),
                 .rpc(.layout, ["operation": "swap", "direction": "left"]),
                 .rpc(.layout, ["operation": "insert", "edge": "last"]),
-                .menu("Focus Left"),
-                .menu("Focus Right"),
-                .menu("Focus Up"),
-                .menu("Focus Down"),
-                .menu("Focus Previous"),
-                .menu("Focus Next"),
-                .menu("Focus First"),
-                .menu("Focus Last"),
-                .menu("Focus Floating Window"),
-                .menu("Focus Tiling Window"),
-                .menu("Swap Focused Left"),
-                .menu("Swap Focused Right"),
-                .menu("Swap Focused Up"),
-                .menu("Swap Focused Down"),
-                .menu("Move Focused to First Slot"),
-                .menu("Move Focused to Last Slot"),
-                .menu("Rescue Offscreen Windows"),
+                .rpc(.focus, ["direction": "left"]),
+                .rpc(.rescue, nil),
                 .rpc(.status, nil),
-                .menu("Stop Daemon"),
-                .waitForDaemon(false),
-                .menu("Start Daemon"),
+                .menu("重启"),
                 .waitForDaemon(true),
                 .delay(0.3),
                 .recordState,
-                .menu("Quit Spool"),
+                .menu("退出"),
             ]
         case "status-timeout":
             steps = [
                 .waitForDaemon(true),
                 .delay(0.8),
-                .menu("Reconcile"),
+                .rpc(.reconcile, nil),
                 .delay(0.5),
                 .recordState,
                 .terminate,
@@ -653,8 +590,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             var state: [String: Any] = [
                 "event": "record-state",
                 "daemonRunning": daemonRunning,
-                "menuStatus": daemonStatusItem?.title ?? "",
-                "layoutEnabled": layoutMenuItems.allSatisfy(\.isEnabled),
+                "hasAccessibilityPermission": hasAccessibilityPermission,
                 "userTilingEnabled": userTilingEnabled,
                 "effectiveTilingEnabled": effectiveTilingEnabled,
             ]
@@ -693,23 +629,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func activateE2EMenuItem(_ title: String) {
         guard
             let menu = statusItem?.menu,
-            let item = findE2EMenuItem(title, in: menu),
+            let item = menu.items.first(where: { $0.title == title }),
             let action = item.action,
             let target = item.target as? NSObject
         else {
             return
         }
         NSApplication.shared.sendAction(action, to: target, from: item)
-    }
-
-    private func findE2EMenuItem(_ title: String, in menu: NSMenu) -> NSMenuItem? {
-        for item in menu.items {
-            if item.title == title { return item }
-            if let submenu = item.submenu, let found = findE2EMenuItem(title, in: submenu) {
-                return found
-            }
-        }
-        return nil
     }
 
     private func e2eJSONObject<T: Encodable>(_ value: T) -> Any {
@@ -742,102 +668,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     #endif
-
-    // MARK: - 菜单动作
-
-    @objc private func toggleTiling(_ sender: NSMenuItem) {
-        send(.toggle)
-        updateStatusItem()
-    }
-
-    @objc private func reconcileDesktop() {
-        send(.reconcile)
-    }
-
-    @objc private func focusLeft() {
-        send(.focus, ["direction": "left"])
-    }
-
-    @objc private func focusRight() {
-        send(.focus, ["direction": "right"])
-    }
-
-    @objc private func focusUp() {
-        send(.focus, ["direction": "up"])
-    }
-
-    @objc private func focusDown() {
-        send(.focus, ["direction": "down"])
-    }
-
-    @objc private func focusPrevious() {
-        send(.focus, ["direction": "prev"])
-    }
-
-    @objc private func focusNext() {
-        send(.focus, ["direction": "next"])
-    }
-
-    @objc private func focusFirst() {
-        send(.focus, ["direction": "first"])
-    }
-
-    @objc private func focusLast() {
-        send(.focus, ["direction": "last"])
-    }
-
-    @objc private func focusFloatingWindow() {
-        send(.focus, ["direction": "floating"])
-    }
-
-    @objc private func focusTilingWindow() {
-        send(.focus, ["direction": "tiling"])
-    }
-
-    @objc private func swapFocusedLeft() {
-        send(.layout, ["operation": "swap", "direction": "left"])
-    }
-
-    @objc private func swapFocusedRight() {
-        send(.layout, ["operation": "swap", "direction": "right"])
-    }
-
-    @objc private func swapFocusedUp() {
-        send(.layout, ["operation": "swap", "direction": "up"])
-    }
-
-    @objc private func swapFocusedDown() {
-        send(.layout, ["operation": "swap", "direction": "down"])
-    }
-
-    @objc private func moveFocusedToFirstSlot() {
-        send(.layout, ["operation": "insert", "edge": "first"])
-    }
-
-    @objc private func moveFocusedToLastSlot() {
-        send(.layout, ["operation": "insert", "edge": "last"])
-    }
-
-    @objc private func rescueWindows() {
-        send(.rescue)
-    }
-
-    @objc private func startDaemon() {
-        launchDaemon()
-    }
-
-    @objc private func stopDaemon() {
-        guard send(.quit) != nil else { return }
-        daemonRunning = false
-        lifecycleController.forgetExitedProcess()
-        updateStatusItem()
-    }
-
-    @objc private func quitApp() {
-        NSApp.terminate(nil)
-    }
 }
 
-private enum StageManagerPauseReason: String {
+enum StageManagerPauseReason: String {
     case stageManager
 }

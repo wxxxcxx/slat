@@ -323,7 +323,7 @@ legacy_declaration_count = 1
 contracts = ["menutests-1"]
 owner = "14 + 18 + 23 + 24 + 25 + 26"
 disposition = "R"
-replacement = ["Tests/SpoolAppCoreTests/MenuTests.swift", "ticket 18 focus menu direction mapping tests", "ticket 23 Stop/Quit restore timeout and incomplete-restore warning surface", "ticket 24 proves configured hotkey actions use the same reconcile/focus/toggle/quit command vocabulary as menu surfaces", "scripts/test-e2e.py drives real staged App NSMenu actions against the Rust UDS, including Start, Stop, Quit, all focus items, toggle, toggleFloating, reconcile, rescue, and a real 3-second timeout"]
+replacement = ["Tests/SpoolAppCoreTests/MenuTests.swift (minimal status-bar menu with 重启/退出, Accessibility permission check & guide window, IPC quit/restart lifecycle, Stage Manager status tracking)", "ticket 23 Stop/Quit restore timeout and incomplete-restore warning surface", "ticket 24 proves configured hotkey actions use the same reconcile/focus/toggle/quit command vocabulary", "scripts/test-e2e.py drives real staged App NSMenu actions (重启/退出) and App-visible RPC methods against the Rust UDS, including a real 3-second timeout"]
 evidence = ["swift test --package-path . --filter MenuTests", "./scripts/test-e2e"]
 coverage_retained = true
 

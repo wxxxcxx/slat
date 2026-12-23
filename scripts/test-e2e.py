@@ -499,30 +499,7 @@ def real_app_menu_all_actions(root: Path) -> None:
             for entry in report
             if entry.get("event") == "menu-action"
         }
-        expected_titles = {
-            "Reconcile",
-            "Enable Tiling",
-            "Focus Left",
-            "Focus Right",
-            "Focus Up",
-            "Focus Down",
-            "Focus Previous",
-            "Focus Next",
-            "Focus First",
-            "Focus Last",
-            "Focus Floating Window",
-            "Focus Tiling Window",
-            "Swap Focused Left",
-            "Swap Focused Right",
-            "Swap Focused Up",
-            "Swap Focused Down",
-            "Move Focused to First Slot",
-            "Move Focused to Last Slot",
-            "Rescue Offscreen Windows",
-            "Stop Daemon",
-            "Start Daemon",
-            "Quit Spool",
-        }
+        expected_titles = {"重启", "退出"}
         if menu_titles != expected_titles:
             raise AssertionError(
                 f"App menu actions missing: {expected_titles - menu_titles}; "
@@ -533,14 +510,24 @@ def real_app_menu_all_actions(root: Path) -> None:
             for entry in report
             if entry.get("event") == "rpc"
         }
-        if direct_methods != {"moveWindow", "resizeWindow", "swap", "layout", "status"}:
+        if direct_methods != {
+            "reconcile",
+            "toggle",
+            "moveWindow",
+            "resizeWindow",
+            "swap",
+            "layout",
+            "focus",
+            "rescue",
+            "status",
+        }:
             raise AssertionError(f"App direct RPC coverage mismatch: {direct_methods}")
         states = [
             (entry.get("running"), entry.get("reached"))
             for entry in report
             if entry.get("event") == "daemon-state"
         ]
-        assert states == [(True, True), (False, True), (True, True)], states
+        assert states == [(True, True), (True, True)], states
         assert any(
             entry.get("event") == "record-state" and entry.get("daemonRunning") is True
             for entry in report
@@ -643,7 +630,12 @@ def real_app_status_timeout(root: Path) -> None:
             raise AssertionError("real SpoolApp timeout scenario did not finish")
         assert status == 0, f"SpoolApp timeout scenario exited {status}"
         report = read_json_lines(report_path)
-        assert any(entry.get("event") == "menu-action" and entry.get("title") == "Reconcile" for entry in report)
+        assert any(
+            entry.get("event") == "rpc"
+            and entry.get("method") == "reconcile"
+            and entry.get("transportFailure") is True
+            for entry in report
+        ), report
         assert any(
             entry.get("event") == "record-state" and entry.get("daemonRunning") is False
             for entry in report
@@ -742,13 +734,9 @@ def real_app_stage_manager_status(root: Path) -> None:
             if entry.get("event") == "record-state"
         ]
         assert len(states) == 2, states
-        assert states[0]["menuStatus"] == "暂停（Stage Manager）", states
-        assert states[0]["layoutEnabled"] is False, states
         assert states[0]["userTilingEnabled"] is True, states
         assert states[0]["effectiveTilingEnabled"] is False, states
         assert states[0]["pauseReason"] == "stageManager", states
-        assert states[1]["menuStatus"] == "Daemon: running", states
-        assert states[1]["layoutEnabled"] is True, states
         assert states[1]["effectiveTilingEnabled"] is True, states
         assert "pauseReason" not in states[1], states
     finally:
