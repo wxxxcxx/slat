@@ -12,6 +12,11 @@ where
 {
     /// Create a desktop Space on the focused display.
     pub(crate) fn create_space(&mut self) -> CreateSpaceOutcome {
+        let outcome = self.create_space_inner();
+        self.announce_space_create_outcome(outcome)
+    }
+
+    fn create_space_inner(&mut self) -> CreateSpaceOutcome {
         if !self.desktop_io_enabled {
             return CreateSpaceOutcome::Unsupported;
         }
@@ -34,6 +39,11 @@ where
 
     /// Destroy the requested desktop Space on the focused display.
     pub(crate) fn destroy_space(&mut self, target: DestroySpaceTarget) -> DestroySpaceOutcome {
+        let outcome = self.destroy_space_inner(target);
+        self.announce_space_destroy_outcome(outcome)
+    }
+
+    fn destroy_space_inner(&mut self, target: DestroySpaceTarget) -> DestroySpaceOutcome {
         if !self.desktop_io_enabled {
             return DestroySpaceOutcome::Unsupported;
         }
@@ -73,6 +83,11 @@ where
 
     /// Reorder the current desktop Space on the focused display.
     pub(crate) fn move_space(&mut self, target: MoveSpaceTarget) -> MoveSpaceOutcome {
+        let outcome = self.move_space_inner(target);
+        self.announce_space_move_outcome(outcome)
+    }
+
+    fn move_space_inner(&mut self, target: MoveSpaceTarget) -> MoveSpaceOutcome {
         if !self.desktop_io_enabled {
             return MoveSpaceOutcome::Unsupported;
         }

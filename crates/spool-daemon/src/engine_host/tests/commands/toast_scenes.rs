@@ -167,9 +167,15 @@ fn a_refused_maximize_toggle_sends_nothing() {
             outcome: spool_domain::MaximizeOutcome::Unsupported,
         }
     );
-    assert!(
-        toasts(&interaction).is_empty(),
-        "a refused press never changed the mode and owes no hint"
+    assert_eq!(
+        toasts(&interaction)
+            .into_iter()
+            .map(|(_, text, _, _)| text)
+            .collect::<Vec<_>>(),
+        vec![spool_domain::ToastText::warning(
+            "Window cannot be maximized"
+        )],
+        "a refused maximize press announces why it could not execute"
     );
 }
 
@@ -271,9 +277,15 @@ fn a_rejected_window_layer_toggle_sends_nothing() {
         host.execute(EngineCommand::ToggleFloating),
         EngineCommandResult::ToggledFloating { layer: None }
     ));
-    assert!(
-        toasts(&interaction).is_empty(),
-        "a refused toggle changed no layer and owes no hint"
+    assert_eq!(
+        toasts(&interaction)
+            .into_iter()
+            .map(|(_, text, _, _)| text)
+            .collect::<Vec<_>>(),
+        vec![spool_domain::ToastText::warning(
+            "Cannot toggle window layer"
+        )],
+        "a refused layer toggle announces why it could not execute"
     );
 }
 
@@ -333,9 +345,15 @@ fn a_refused_ratio_cycle_sends_nothing() {
             outcome: spool_domain::SlotProfileEditOutcome::NoFocusedTilingWindow
         }
     ));
-    assert!(
-        toasts(&interaction).is_empty(),
-        "a refused cycle changed no share and owes no hint"
+    assert_eq!(
+        toasts(&interaction)
+            .into_iter()
+            .map(|(_, text, _, _)| text)
+            .collect::<Vec<_>>(),
+        vec![spool_domain::ToastText::warning(
+            "Only tiled windows can resize ratio"
+        )],
+        "a refused ratio cycle announces why it could not execute"
     );
 }
 
@@ -511,9 +529,13 @@ fn a_failed_display_focus_sends_no_hint() {
         )),
         spool_domain::DisplayFocusOutcome::Failed
     );
-    assert!(
-        toasts(&interaction).is_empty(),
-        "a failed display focus changed nothing to announce"
+    assert_eq!(
+        toasts(&interaction)
+            .into_iter()
+            .map(|(_, text, _, _)| text)
+            .collect::<Vec<_>>(),
+        vec![spool_domain::ToastText::warning("Could not focus display")],
+        "a failed display focus announces why it did not execute"
     );
 }
 
@@ -540,8 +562,154 @@ fn a_failed_cross_display_container_move_sends_no_hint() {
         ),
         spool_domain::ContainerMoveOutcome::Failed
     );
-    assert!(
-        toasts(&interaction).is_empty(),
-        "a failed move never landed, so it names no display"
+    assert_eq!(
+        toasts(&interaction)
+            .into_iter()
+            .map(|(_, text, _, _)| text)
+            .collect::<Vec<_>>(),
+        vec![spool_domain::ToastText::warning("Could not move window")],
+        "a failed cross-display move announces why it did not execute"
+    );
+}
+
+#[test]
+fn moving_a_window_to_a_fullscreen_space_warns_the_user() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        let mut display = single_display_with_spaces(7, 8);
+        if let Some(spaces) = display.spaces.as_mut() {
+            spaces[1].kind = spool_domain::SpaceType::FullscreenApp;
+        }
+        world.displays = vec![display];
+    }
+    host.start();
+    focus_window_one(&mut host, &world);
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.move_focused_container_to_space(
+            spool_domain::SpaceTarget::Step(spool_domain::SpaceStep::Next),
+            true,
+        ),
+        spool_domain::ContainerMoveOutcome::TargetSpaceFullscreen
+    );
+    assert_eq!(
+        toasts(&interaction)
+            .into_iter()
+            .map(|(_, text, _, _)| text)
+            .collect::<Vec<_>>(),
+        vec![spool_domain::ToastText::warning(
+            "Cannot move to fullscreen Space"
+        )]
+    );
+}
+
+#[test]
+fn focus_and_swap_with_no_neighbour_warn_the_user() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.start();
+    focus_window_one(&mut host, &world);
+    reset_toasts(&interaction);
+
+    assert!(matches!(
+        host.execute(EngineCommand::Focus {
+            command: spool_domain::FocusCommand::Left,
+            floating_entry: None,
+        }),
+        EngineCommandResult::Focused { changed: false, .. }
+    ));
+    assert_eq!(
+        toasts(&interaction)
+            .into_iter()
+            .map(|(_, text, _, _)| text)
+            .collect::<Vec<_>>(),
+        vec![spool_domain::ToastText::warning(
+            "No window in that direction"
+        )]
+    );
+
+    reset_toasts(&interaction);
+    assert_eq!(
+        host.execute(EngineCommand::Swap(FocusDirection::Left)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoNeighbour),
+        }
+    );
+    assert_eq!(
+        toasts(&interaction)
+            .into_iter()
+            .map(|(_, text, _, _)| text)
+            .collect::<Vec<_>>(),
+        vec![spool_domain::ToastText::warning(
+            "No window to swap in that direction"
+        )]
+    );
+}
+
+#[test]
+fn out_of_range_space_switch_warns_with_detail() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+    }
+    host.start();
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Index(9)),
+        spool_domain::SpaceSwitchCommandOutcome::Failed
+    );
+    assert_eq!(
+        toasts(&interaction)
+            .into_iter()
+            .map(|(_, text, _, _)| text)
+            .collect::<Vec<_>>(),
+        vec![spool_domain::ToastText::warning("Target Space not found").with_detail("Space 9")]
+    );
+}
+
+#[test]
+fn protected_quit_app_and_fullscreen_without_focus_warn_the_user() {
+    let (mut host, world, interaction) = recording_host();
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![single_display_with_spaces(7, 8)];
+        world.focused_now = None;
+        world.frontmost_application = Some(spool_domain::FrontmostApplication {
+            pid: 999,
+            bundle_identifier: Some("com.apple.finder".into()),
+            executable_name: Some("Finder".into()),
+        });
+    }
+    host.start();
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.execute(EngineCommand::QuitApp),
+        EngineCommandResult::QuitApp {
+            outcome: spool_domain::QuitAppOutcome::Protected,
+        }
+    );
+    assert_eq!(
+        host.execute(EngineCommand::ToggleFullscreen),
+        EngineCommandResult::Fullscreen {
+            outcome: spool_domain::FullscreenOutcome::NoFocusedWindow,
+        }
+    );
+    assert_eq!(
+        toasts(&interaction)
+            .into_iter()
+            .map(|(_, text, _, _)| text)
+            .collect::<Vec<_>>(),
+        vec![
+            spool_domain::ToastText::warning("Protected app cannot be quit"),
+            spool_domain::ToastText::warning("No focused window"),
+        ]
     );
 }

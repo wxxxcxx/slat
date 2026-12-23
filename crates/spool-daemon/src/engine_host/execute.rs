@@ -38,6 +38,20 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
+        let ratio_shortcut = match command {
+            EngineCommand::AdjustLayoutRatio(action) => Some(action),
+            _ => None,
+        };
+        let result = self.execute_inner(command, ratio_shortcut);
+        self.announce_command_result_refusal(&result, ratio_shortcut);
+        result
+    }
+
+    fn execute_inner(
+        &mut self,
+        command: EngineCommand,
+        ratio_shortcut: Option<LayoutRatioAction>,
+    ) -> EngineCommandResult {
         self.layout_deferred = false;
         // While the current Space is maximizing, tiling navigation and every
         // layout edit are no-ops: the ordinary tree is parked behind the
@@ -181,10 +195,6 @@ where
             })
         } else {
             None
-        };
-        let ratio_shortcut = match command {
-            EngineCommand::AdjustLayoutRatio(action) => Some(action),
-            _ => None,
         };
         let result = if matches!(command, EngineCommand::ToggleFloating) {
             match self.toggle_rule_ignored_window() {
@@ -347,32 +357,6 @@ where
         result
     }
 
-    /// The no-op result a refused focus command reports. It names no window
-    /// because the engine is not acting on one.
-    fn refused_command_result(&self, command: &EngineCommand) -> EngineCommandResult {
-        match command {
-            EngineCommand::Focus { command, .. } => EngineCommandResult::Focused {
-                command: *command,
-                owner: FocusOwner::None,
-                focused_window: None,
-                changed: false,
-            },
-            EngineCommand::ToggleFloating => EngineCommandResult::ToggledFloating { layer: None },
-            EngineCommand::Swap(_) => EngineCommandResult::Swapped {
-                outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer),
-            },
-            EngineCommand::InsertFocused(_) => EngineCommandResult::Inserted {
-                outcome: Err(spool_domain::WindowInsertError::NoFocusedWindow),
-            },
-            EngineCommand::AdjustLayoutRatio(_) => EngineCommandResult::SlotProfileEdited {
-                outcome: spool_domain::SlotProfileEditOutcome::NoFocusedTilingWindow,
-            },
-            _ => EngineCommandResult::Paused {
-                reason: spool_domain::PauseReason::StageManager,
-            },
-        }
-    }
-
     pub(crate) fn move_floating(&mut self, direction: FocusDirection) -> Option<GeometryOutcome> {
         self.apply_floating_geometry(direction, false)
     }
@@ -392,16 +376,21 @@ where
         // Directional navigation, swap and movement are no-ops while Maximize
         // owns the layout.
         if self.spaces.is_maximizing() {
+            self.announce_toast(&spool_domain::ToastText::swap_disabled_while_maximized());
             return DirectionalHotkeyOutcome::NoFocus;
         }
         let Some(focus) = self.resolve_command_focus(&EngineCommand::Swap(direction)) else {
+            self.announce_toast(&spool_domain::ToastText::swap_refused(
+                ContainerSwapRejection::NoFocusedContainer,
+            ));
             return DirectionalHotkeyOutcome::NoFocus;
         };
         match focus {
             FocusOwner::Floating(_) => {
                 let step = self.spaces.config().floating_move_step;
                 let (dx, dy) = FloatingGeometry::directional_offset(direction, step);
-                DirectionalHotkeyOutcome::FloatingMove(self.move_floating_by(dx, dy))
+                let outcome = self.move_floating_by(dx, dy);
+                DirectionalHotkeyOutcome::FloatingMove(self.announce_floating_move_outcome(outcome))
             }
             FocusOwner::Tiling(_) => match self.execute(EngineCommand::Swap(direction)) {
                 EngineCommandResult::Swapped { outcome } => {
@@ -419,11 +408,11 @@ where
             Ok(displays) => displays,
             Err(error) => {
                 self.report_error("display inventory unreadable", error.to_string());
-                return SpaceSwitchCommandOutcome::Failed;
+                return self.announce_space_switch_outcome(SpaceSwitchCommandOutcome::Failed);
             }
         };
         let Some(focus_display) = self.focus_display(&displays) else {
-            return SpaceSwitchCommandOutcome::Failed;
+            return self.announce_space_switch_outcome(SpaceSwitchCommandOutcome::Failed);
         };
         let Some(resolved) = spool_domain::resolve_space_target_from(
             &displays,
@@ -434,6 +423,7 @@ where
             if let SpaceTarget::Index(index) = &target {
                 self.report_space_index_out_of_range(&focus_display, *index);
             }
+            self.announce_space_target_unavailable(&target);
             return SpaceSwitchCommandOutcome::Failed;
         };
         if self.space_switch.in_flight_switch_target.is_none()
@@ -445,7 +435,7 @@ where
             // flight toward elsewhere, so no later switch may chain from a
             // stale in-flight origin.
             self.space_switch.in_flight_switch_target = None;
-            return SpaceSwitchCommandOutcome::Noop;
+            return self.announce_space_switch_outcome(SpaceSwitchCommandOutcome::Noop);
         }
         // The hint goes out before the gesture is dispatched: the platform
         // switch blocks on its own readback (~250–600ms) and the reconcile
@@ -467,7 +457,7 @@ where
             if outcome != SpaceSwitchOutcome::Superseded {
                 self.space_toast.restore(previous_toast_edge);
             }
-            return SpaceSwitchCommandOutcome::from(outcome);
+            return self.announce_space_switch_outcome(SpaceSwitchCommandOutcome::from(outcome));
         }
         if self.pending_switch_supersedes(resolved.space, &displays, &focus_display.id) {
             // A newer, *different* switch target is waiting in the override

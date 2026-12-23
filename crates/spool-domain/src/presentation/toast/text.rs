@@ -216,6 +216,208 @@ impl ToastText {
         (display_count > 1 && !name.is_empty()).then(|| Self::new(name))
     }
 
+    /// Warning toast for a container move to Space / Display that could not
+    /// execute. Returns `None` for successful moves (`Moved`).
+    pub fn container_move_refused(outcome: crate::ContainerMoveOutcome) -> Option<Self> {
+        use crate::ContainerMoveOutcome::*;
+        let message = match outcome {
+            Moved | Noop => return None,
+            TargetSpaceFullscreen => "Cannot move to fullscreen Space",
+            RequiresTilingContainer => "Floating window cannot move across displays",
+            NoNeighbour => "No display in that direction",
+            NoFocusedContainer => "No focused window to move",
+            MovedFollowFailed => "Moved window, but could not follow",
+            Unsupported | Failed | Partial => "Could not move window",
+        };
+        Some(Self::warning(message))
+    }
+
+    /// Warning toast when a Space target (step or index) cannot be resolved.
+    pub fn space_target_unavailable(target: &crate::SpaceTarget) -> Self {
+        match target {
+            crate::SpaceTarget::Index(index) => {
+                Self::warning("Target Space not found").with_detail(format!("Space {index}"))
+            }
+            crate::SpaceTarget::Step(_) | crate::SpaceTarget::StepWrap(_) => {
+                Self::warning("No Space in that direction")
+            }
+            crate::SpaceTarget::Id(_) => Self::warning("Target Space not found"),
+        }
+    }
+
+    /// Warning toast for a Space switch that did not execute.
+    pub fn space_switch_refused(outcome: crate::SpaceSwitchCommandOutcome) -> Option<Self> {
+        use crate::SpaceSwitchCommandOutcome::*;
+        let message = match outcome {
+            Switched | SwitchedFocusFailed | Superseded | Noop => return None,
+            Unsupported | Failed => "Could not switch Space",
+        };
+        Some(Self::warning(message))
+    }
+
+    /// Warning toast for a Space lifecycle command that could not execute.
+    pub fn space_create_refused(outcome: crate::CreateSpaceOutcome) -> Option<Self> {
+        match outcome {
+            crate::CreateSpaceOutcome::Created(_) => None,
+            crate::CreateSpaceOutcome::Failed | crate::CreateSpaceOutcome::Unsupported => {
+                Some(Self::warning("Could not create Space"))
+            }
+        }
+    }
+
+    pub fn space_destroy_refused(outcome: crate::DestroySpaceOutcome) -> Option<Self> {
+        use crate::DestroySpaceOutcome::*;
+        let message = match outcome {
+            Destroyed(_) => return None,
+            Refused => "Cannot destroy this Space",
+            NotFound => "Target Space not found",
+            Failed | Unsupported => "Could not destroy Space",
+        };
+        Some(Self::warning(message))
+    }
+
+    pub fn space_move_refused(outcome: crate::MoveSpaceOutcome) -> Option<Self> {
+        use crate::MoveSpaceOutcome::*;
+        let message = match outcome {
+            Moved { .. } | NoChange(_) => return None,
+            OutOfRange => "Cannot move Space further",
+            Refused | Failed | Unsupported => "Could not reorder Space",
+        };
+        Some(Self::warning(message))
+    }
+
+    /// Warning toast for a display focus command that did not execute.
+    pub fn display_focus_refused(outcome: crate::DisplayFocusOutcome) -> Option<Self> {
+        use crate::DisplayFocusOutcome::*;
+        let message = match outcome {
+            Focused | Noop => return None,
+            NoNeighbour => "No display in that direction",
+            Failed => "Could not focus display",
+        };
+        Some(Self::warning(message))
+    }
+
+    /// Warning toast for a focus command that found no navigable target.
+    pub fn focus_refused(command: crate::FocusCommand, maximizing: bool) -> Self {
+        if maximizing {
+            return Self::warning("Focus navigation disabled while maximized");
+        }
+        use crate::FocusCommand::*;
+        let message = match command {
+            Floating => "No floating window on this Space",
+            Tiling => "No tiled window on this Space",
+            ToggleLayer => "No window on the other layer",
+            Left | Right | Up | Down | Next | Prev | First | Last => "No window in that direction",
+        };
+        Self::warning(message)
+    }
+
+    /// Warning toast for a swap command that could not execute.
+    pub fn swap_refused(rejection: crate::ContainerSwapRejection) -> Self {
+        use crate::ContainerSwapRejection::*;
+        let message = match rejection {
+            NoNeighbour => "No window to swap in that direction",
+            NoFocusedContainer => "No focused window to swap",
+            Busy => "Layout busy, try again",
+            SameContainer | NotFound | OverlappingSubtrees | CrossTree | UnsupportedContainer => {
+                "Cannot swap windows"
+            }
+        };
+        Self::warning(message)
+    }
+
+    pub fn swap_disabled_while_maximized() -> Self {
+        Self::warning("Swap disabled while maximized")
+    }
+
+    /// Warning toast for a ratio edit that could not execute.
+    pub fn ratio_edit_refused(outcome: crate::SlotProfileEditOutcome) -> Option<Self> {
+        use crate::SlotProfileEditOutcome::*;
+        let message = match outcome {
+            Applied => return None,
+            NoFocusedTilingWindow => "Only tiled windows can resize ratio",
+            NoRatioNeighbour => "Need at least two tiled windows to resize",
+            Busy => "Layout busy, try again",
+            NoActiveSpace | InvalidSlot | InvalidRatio | NoResetSnapshot => {
+                "Cannot adjust window ratio"
+            }
+        };
+        Some(Self::warning(message))
+    }
+
+    /// Warning toast for a window layer toggle that could not execute.
+    pub fn window_layer_refused() -> Self {
+        Self::warning("Cannot toggle window layer")
+    }
+
+    /// Warning toast for a Maximize command that could not execute.
+    pub fn maximize_refused(outcome: crate::MaximizeOutcome) -> Option<Self> {
+        use crate::MaximizeOutcome::*;
+        let message = match outcome {
+            Entered | Exited => return None,
+            NoFocusedWindow => "No focused window to maximize",
+            Unsupported => "Window cannot be maximized",
+        };
+        Some(Self::warning(message))
+    }
+
+    /// Warning toast for a native fullscreen command that could not execute.
+    pub fn fullscreen_refused(outcome: crate::FullscreenOutcome) -> Option<Self> {
+        use crate::FullscreenOutcome::*;
+        let message = match outcome {
+            Entered | Exited | AlreadyFullscreen | NotFullscreen => return None,
+            NoFocusedWindow => "No focused window",
+            Unsupported => "Window does not support fullscreen",
+        };
+        Some(Self::warning(message))
+    }
+
+    /// Warning toast for a close-window command that could not execute.
+    pub fn close_window_refused(outcome: crate::CloseWindowOutcome) -> Option<Self> {
+        use crate::CloseWindowOutcome::*;
+        let message = match outcome {
+            Closed => return None,
+            NoFocusedWindow => "No focused window",
+            Unsupported => "Cannot close window",
+        };
+        Some(Self::warning(message))
+    }
+
+    /// Warning toast for a quit-app command that could not execute.
+    pub fn quit_app_refused(outcome: crate::QuitAppOutcome) -> Option<Self> {
+        use crate::QuitAppOutcome::*;
+        let message = match outcome {
+            Terminated => return None,
+            Protected => "Protected app cannot be quit",
+            NoFrontmostApp => "No active app to quit",
+            Unsupported => "Cannot quit app",
+        };
+        Some(Self::warning(message))
+    }
+
+    /// Warning toast for a floating move that could not execute.
+    pub fn floating_move_refused(outcome: crate::FloatingMoveOutcome) -> Option<Self> {
+        use crate::FloatingMoveOutcome::*;
+        let message = match outcome {
+            Applied | Clamped(_) => return None,
+            NoFloatingFocus => "No focused floating window",
+            Refused => "Window cannot be moved",
+            Failed => "Could not move window",
+        };
+        Some(Self::warning(message))
+    }
+
+    /// Warning toast for a window insert command that could not execute.
+    pub fn insert_refused(error: crate::WindowInsertError) -> Self {
+        use crate::WindowInsertError::*;
+        let message = match error {
+            NoFocusedWindow => "No focused window",
+            Busy => "Layout busy, try again",
+            _ => "Cannot reorder window",
+        };
+        Self::warning(message)
+    }
+
     /// The lines joined with a newline, the form one text layer renders.
     pub fn layer_string(&self) -> String {
         match &self.secondary {

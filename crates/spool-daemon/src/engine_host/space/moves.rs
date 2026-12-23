@@ -39,48 +39,50 @@ where
             Ok(displays) => displays,
             Err(error) => {
                 self.report_error("display inventory unreadable", error.to_string());
-                return ContainerMoveOutcome::Failed;
+                return self.announce_container_move_outcome(ContainerMoveOutcome::Failed);
             }
         };
         let Some(focus_display) = self.focus_display(&displays) else {
-            return ContainerMoveOutcome::Failed;
+            return self.announce_container_move_outcome(ContainerMoveOutcome::Failed);
         };
         let Some(resolved) = resolve_space_target(&displays, &focus_display.id, &target) else {
             if let SpaceTarget::Index(index) = &target {
                 self.report_space_index_out_of_range(&focus_display, *index);
             }
+            self.announce_space_target_unavailable(&target);
             return ContainerMoveOutcome::Failed;
         };
-        let Some(focus) = self.resolve_command_focus(&EngineCommand::Swap(FocusDirection::Right))
-        else {
-            return ContainerMoveOutcome::NoFocusedContainer;
+        let outcome = if resolved.display.spaces.as_ref().is_some_and(|spaces| {
+            spaces
+                .iter()
+                .any(|s| s.id == resolved.space && s.kind == spool_domain::SpaceType::FullscreenApp)
+        }) {
+            ContainerMoveOutcome::TargetSpaceFullscreen
+        } else if let Some((container_id, moving_window_id, source_space)) =
+            self.resolve_focused_move_source()
+        {
+            self.move_focused_container_to_resolved_space(
+                container_id,
+                moving_window_id,
+                source_space,
+                resolved,
+                focus_display,
+                follow,
+            )
+        } else {
+            ContainerMoveOutcome::NoFocusedContainer
         };
-        let Some(container_id) = self.focused_container_id_for(focus) else {
-            return ContainerMoveOutcome::NoFocusedContainer;
-        };
-        let Some(moving_window_id) = focus
+        self.announce_container_move_outcome(outcome)
+    }
+
+    fn resolve_focused_move_source(&mut self) -> Option<(ContainerId, LogicalWindowId, SpaceId)> {
+        let focus = self.resolve_command_focus(&EngineCommand::Swap(FocusDirection::Right))?;
+        let container_id = self.focused_container_id_for(focus)?;
+        let window_id = focus
             .tiling_window_id()
-            .or_else(|| focus.floating_window_id())
-        else {
-            return ContainerMoveOutcome::NoFocusedContainer;
-        };
-        // Tiling ContainerIDs are Spine ids keyed by slot and therefore repeat
-        // across Known Spaces (`t:1` is slot 0 everywhere). The source Space
-        // must come from the moving window, whose id is globally unique —
-        // exactly how display moves resolve it. Looking it up by container id
-        // answers the lowest known Space, which for a high-to-low move is the
-        // target itself and reads as `Noop` (RM-SPACE-002).
-        let Some(source_space) = self.spaces.window_space(moving_window_id) else {
-            return ContainerMoveOutcome::Failed;
-        };
-        self.move_focused_container_to_resolved_space(
-            container_id,
-            moving_window_id,
-            source_space,
-            resolved,
-            focus_display,
-            follow,
-        )
+            .or_else(|| focus.floating_window_id())?;
+        let source_space = self.spaces.window_space(window_id)?;
+        Some((container_id, window_id, source_space))
     }
 
     /// Mark a non-visible `UserDesktop` target Space dirty and seed the moved
@@ -207,6 +209,15 @@ where
     }
 
     pub(crate) fn move_focused_container_to_display(
+        &mut self,
+        target: DisplayTarget,
+        follow: bool,
+    ) -> ContainerMoveOutcome {
+        let outcome = self.move_focused_container_to_display_inner(target, follow);
+        self.announce_container_move_outcome(outcome)
+    }
+
+    fn move_focused_container_to_display_inner(
         &mut self,
         target: DisplayTarget,
         follow: bool,

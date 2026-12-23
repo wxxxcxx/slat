@@ -7,6 +7,11 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn focus_display_target(&mut self, target: DisplayTarget) -> DisplayFocusOutcome {
+        let outcome = self.focus_display_target_inner(target);
+        self.announce_display_focus_outcome(outcome)
+    }
+
+    fn focus_display_target_inner(&mut self, target: DisplayTarget) -> DisplayFocusOutcome {
         let displays = match self.desktop.displays() {
             Ok(displays) => displays,
             Err(error) => {

@@ -34,6 +34,7 @@ mod status;
 #[cfg(test)]
 mod tests;
 mod toast;
+mod toast_refusals;
 mod transition;
 mod window_actions;
 mod writers;

@@ -137,9 +137,12 @@ fn a_refused_shortcut_switch_restores_the_dedupe_edge() {
         SpaceSwitchCommandOutcome::Failed
     );
     assert_eq!(
-        toasts(&interaction).len(),
-        1,
-        "the hint went out before the refused gesture"
+        primaries(&interaction),
+        vec![
+            "Space 2 / 2".to_string(),
+            "Could not switch Space".to_string(),
+        ],
+        "the intent went out before the refused gesture, followed by the refusal warning"
     );
 
     // The refused switch did not move the user: the edge is back on Space 1,
@@ -151,7 +154,11 @@ fn a_refused_shortcut_switch_restores_the_dedupe_edge() {
     );
     assert_eq!(
         primaries(&interaction),
-        vec!["Space 2 / 2".to_string(), "Space 2 / 2".to_string()],
+        vec![
+            "Space 2 / 2".to_string(),
+            "Could not switch Space".to_string(),
+            "Space 2 / 2".to_string(),
+        ],
         "a restored edge lets the retried switch draw again"
     );
 }
@@ -172,7 +179,11 @@ fn a_refused_shortcut_switch_leaves_the_native_landing_owed() {
     host.on_system_event(SystemEvent::SpaceChanged);
     assert_eq!(
         primaries(&interaction),
-        vec!["Space 2 / 2".to_string(), "Space 2 / 2".to_string()],
+        vec![
+            "Space 2 / 2".to_string(),
+            "Could not switch Space".to_string(),
+            "Space 2 / 2".to_string(),
+        ],
         "after a refusal the native landing still announces the Space"
     );
 }
@@ -231,7 +242,14 @@ fn a_refused_switch_before_seeding_still_lets_the_next_landing_draw() {
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(2))),
         SpaceSwitchCommandOutcome::Failed
     );
-    assert_eq!(toasts(&interaction).len(), 1, "the intent still drew");
+    assert_eq!(
+        primaries(&interaction),
+        vec![
+            "Space 2 / 2".to_string(),
+            "Could not switch Space".to_string(),
+        ],
+        "the intent drew and the refusal warned"
+    );
     {
         let mut world = world.borrow_mut();
         world.displays = vec![single_display_with_strip(&[1, 2], 2)];
@@ -240,7 +258,11 @@ fn a_refused_switch_before_seeding_still_lets_the_next_landing_draw() {
     host.on_system_event(SystemEvent::SpaceChanged);
     assert_eq!(
         primaries(&interaction),
-        vec!["Space 2 / 2".to_string(), "Space 2 / 2".to_string()],
+        vec![
+            "Space 2 / 2".to_string(),
+            "Could not switch Space".to_string(),
+            "Space 2 / 2".to_string(),
+        ],
         "the rolled-back edge still treats the native landing as new"
     );
 }
