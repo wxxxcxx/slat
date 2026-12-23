@@ -179,8 +179,6 @@ pub(super) struct Runtime {
     pub(super) registrations: RefCell<Vec<(WindowId, u64)>>,
     pub(super) unregistered: RefCell<Vec<WindowId>>,
     pub(super) resize_results: RefCell<Vec<RecordedResizeResult>>,
-    pub(super) immediate_captures: RefCell<BTreeMap<WindowId, spool_domain::WindowScreenshot>>,
-    pub(super) immediate_capture_calls: RefCell<Vec<WindowId>>,
 }
 
 impl SnapshotRuntime for Rc<RefCell<Runtime>> {
@@ -203,17 +201,6 @@ impl SnapshotRuntime for Rc<RefCell<Runtime>> {
     }
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
         std::mem::take(&mut *self.borrow().events.borrow_mut())
-    }
-    fn capture_immediate(&self, window_id: WindowId) -> Option<spool_domain::WindowScreenshot> {
-        self.borrow()
-            .immediate_capture_calls
-            .borrow_mut()
-            .push(window_id);
-        self.borrow()
-            .immediate_captures
-            .borrow()
-            .get(&window_id)
-            .cloned()
     }
 }
 

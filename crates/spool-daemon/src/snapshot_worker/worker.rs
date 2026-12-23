@@ -1,14 +1,10 @@
 use super::refresh::{finish_resize, refresh_target};
 use super::types::{RefreshTarget, ResizeCompletion, SnapshotWorkerEvent};
-use spool_domain::{
-    Capture, DiagnosticsReporting, SnapshotTarget, WindowId, WindowReading, WindowScreenshot,
-};
+use spool_domain::{Capture, DiagnosticsReporting, SnapshotTarget, WindowId, WindowReading};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-
-const IMMEDIATE_CAPTURE_TIMEOUT: Duration = Duration::from_millis(250);
 
 enum SnapshotCommand {
     Register {
@@ -23,10 +19,6 @@ enum SnapshotCommand {
         window_id: WindowId,
         generation: u64,
         completion: ResizeCompletion,
-    },
-    CaptureImmediate {
-        window_id: WindowId,
-        reply: SyncSender<Option<WindowScreenshot>>,
     },
 }
 
@@ -118,25 +110,6 @@ where
     pub(crate) fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
         self.event_rx.try_iter().collect()
     }
-
-    /// Capture one fresh decoded frame on the worker thread (reusing its warm
-    /// `SCShareableContent` cache) with a bounded timeout so the stand-in can
-    /// cover the real window with up-to-date pixels before the real window
-    /// parks offscreen.
-    pub(crate) fn capture_immediate(&self, window_id: WindowId) -> Option<WindowScreenshot> {
-        let sender = self.command_tx.as_ref()?;
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        sender
-            .send(SnapshotCommand::CaptureImmediate {
-                window_id,
-                reply: reply_tx,
-            })
-            .ok()?;
-        reply_rx
-            .recv_timeout(IMMEDIATE_CAPTURE_TIMEOUT)
-            .ok()
-            .flatten()
-    }
 }
 
 fn run_worker<D, C, G>(
@@ -169,10 +142,6 @@ fn run_worker<D, C, G>(
             }
             Ok(SnapshotCommand::Unregister { window_id }) => {
                 targets.remove(&window_id);
-            }
-            Ok(SnapshotCommand::CaptureImmediate { window_id, reply }) => {
-                let screenshot = capture.capture_decoded(window_id).ok();
-                let _ = reply.send(screenshot);
             }
             Ok(SnapshotCommand::ResizeResult {
                 window_id,

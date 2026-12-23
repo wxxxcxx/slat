@@ -33,7 +33,7 @@ impl StandInPresenter for SystemStandInPresenter {
             CATransaction::begin();
             CATransaction::setDisableActions(true);
             if let Some(window) = self.windows.get_mut(&stand_in) {
-                apply_content(window, content);
+                apply_content(window, content, presentation.state);
                 sync_icon_visibility(window);
                 window.effect_view.layoutSubtreeIfNeeded();
                 sync_overlay_size_from_bounds(window);
@@ -60,7 +60,7 @@ impl StandInPresenter for SystemStandInPresenter {
             if let Some(layer) = window.effect_view.layer() {
                 configure_effect_layer(&layer, presentation.corner_radius);
             }
-            apply_content(window, content);
+            apply_content(window, content, presentation.state);
             sync_icon_visibility(window);
             window.effect_view.layoutSubtreeIfNeeded();
             sync_overlay_size_from_bounds(window);
@@ -386,7 +386,7 @@ impl ZeroFlashOps for ZeroFlash<'_> {
         let state = self.presenter.presentation.state;
         let mode = self.mode;
         if let Some(window) = self.presenter.windows.get_mut(&self.surface) {
-            apply_content(window, self.content.clone());
+            apply_content(window, self.content.clone(), state);
             apply_standin_mode(window, mode, state);
         }
     }

@@ -5,8 +5,6 @@ use objc2_app_kit::{
     NSView, NSVisualEffectState, NSVisualEffectView,
 };
 use objc2_foundation::NSArray;
-#[cfg(test)]
-use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
     PresentationState, ProcessId, ReadError, Size, StandInContent, StandInMode,
@@ -171,7 +169,11 @@ pub(super) fn badge_owner_pid(
 
 /// Apply one content payload to an existing stand-in's views without
 /// touching any frame.
-pub(super) fn apply_content(window: &mut StandInWindow, content: StandInContent) {
+pub(super) fn apply_content(
+    window: &mut StandInWindow,
+    content: StandInContent,
+    effect_state: PresentationState,
+) {
     match content {
         StandInContent::Snapshot(Some(screenshot)) => {
             let Some((decoded_now, picture)) = window.snapshot_picture.picture(&screenshot) else {
@@ -179,22 +181,35 @@ pub(super) fn apply_content(window: &mut StandInWindow, content: StandInContent)
             };
             let view_image = picture.view_image.clone();
             let band_image = picture.image.clone();
-            install_picture(window, decoded_now, view_image, band_image);
+            install_picture(window, decoded_now, view_image, band_image, effect_state);
         }
-        StandInContent::Snapshot(None) => {}
+        StandInContent::Snapshot(None) => {
+            sync_effect_state(window, effect_state);
+        }
     }
 }
 
 pub(super) fn standin_effect_state(
     mode: StandInMode,
+    has_snapshot: bool,
     state: PresentationState,
 ) -> NSVisualEffectState {
-    if mode == StandInMode::Transition {
-        // Stop live backdrop blur sampling while the stand-in flies.
+    if mode == StandInMode::Transition && has_snapshot {
+        // Stop live backdrop blur sampling once an opaque snapshot covers the
+        // flying proxy; without a snapshot, keep translucent frosted glass.
         NSVisualEffectState::Inactive
     } else {
         crate::presentation::state(state)
     }
+}
+
+pub(super) fn sync_effect_state(window: &StandInWindow, effect_state: PresentationState) {
+    let has_snapshot = !window.snapshot_view.isHidden();
+    window.effect_view.setState(standin_effect_state(
+        window.mode,
+        has_snapshot,
+        effect_state,
+    ));
 }
 
 pub(super) fn apply_standin_mode(
@@ -204,9 +219,7 @@ pub(super) fn apply_standin_mode(
 ) {
     window.mode = mode;
     let transition = mode == StandInMode::Transition;
-    window
-        .effect_view
-        .setState(standin_effect_state(mode, effect_state));
+    sync_effect_state(window, effect_state);
     window.band_view.setHidden(transition);
     window.controls_view.setHidden(transition);
     window.resident_chrome_view.setHidden(transition);
@@ -239,6 +252,7 @@ fn install_picture(
     decoded_now: bool,
     view_image: Retained<objc2_app_kit::NSImage>,
     band_image: objc2_core_foundation::CFRetained<objc2_core_graphics::CGImage>,
+    effect_state: PresentationState,
 ) {
     if decoded_now {
         window.snapshot_view.setImage(Some(&view_image));
@@ -247,35 +261,39 @@ fn install_picture(
         }
     }
     window.snapshot_view.setHidden(false);
+    sync_effect_state(window, effect_state);
     sync_icon_visibility(window);
 }
 
 #[cfg(test)]
-pub(super) fn snapshot_frame(bounds: NSRect) -> NSRect {
+pub(super) fn snapshot_frame(bounds: objc2_foundation::NSRect) -> objc2_foundation::NSRect {
     bounds
 }
 
 #[cfg(test)]
-pub(super) fn icon_frame(bounds: NSRect, presentation: StandInPresentationSpec) -> NSRect {
+pub(super) fn icon_frame(
+    bounds: objc2_foundation::NSRect,
+    presentation: StandInPresentationSpec,
+) -> objc2_foundation::NSRect {
     let icon_side = bounds
         .size
         .width
         .min(bounds.size.height)
         .mul_add(presentation.icon_side_fraction, 0.0)
         .min(presentation.icon_max_side);
-    NSRect::new(
-        NSPoint::new(
+    objc2_foundation::NSRect::new(
+        objc2_foundation::NSPoint::new(
             (bounds.size.width - icon_side) / 2.0,
             (bounds.size.height - icon_side) / 2.0,
         ),
-        NSSize::new(icon_side, icon_side),
+        objc2_foundation::NSSize::new(icon_side, icon_side),
     )
 }
 
 #[cfg(test)]
 pub(super) fn resized_child_frames(
-    bounds: NSRect,
+    bounds: objc2_foundation::NSRect,
     presentation: StandInPresentationSpec,
-) -> (NSRect, NSRect) {
+) -> (objc2_foundation::NSRect, objc2_foundation::NSRect) {
     (snapshot_frame(bounds), icon_frame(bounds, presentation))
 }

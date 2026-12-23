@@ -259,12 +259,17 @@ fn transition_disables_live_backdrop_blur_and_resident_restores_active() {
     let state = StandInPresentationSpec::default().state;
     assert_eq!(state, PresentationState::Active);
     assert_eq!(
-        standin_effect_state(StandInMode::Transition, state),
+        standin_effect_state(StandInMode::Transition, true, state),
         NSVisualEffectState::Inactive,
-        "flying proxies must not sample the live backdrop"
+        "flying proxies with an opaque snapshot must not sample the live backdrop"
     );
     assert_eq!(
-        standin_effect_state(StandInMode::Resident, state),
+        standin_effect_state(StandInMode::Transition, false, state),
+        NSVisualEffectState::Active,
+        "a stand-in with no snapshot yet keeps translucent frosted glass"
+    );
+    assert_eq!(
+        standin_effect_state(StandInMode::Resident, true, state),
         NSVisualEffectState::Active,
         "resident proxies restore the configured active material"
     );

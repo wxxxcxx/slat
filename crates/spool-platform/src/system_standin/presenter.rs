@@ -382,7 +382,7 @@ impl SystemStandInPresenter {
             NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(marker), frame);
         effect_view.setMaterial(presentation::material(presentation.material));
         effect_view.setBlendingMode(presentation::blending(presentation.blending));
-        effect_view.setState(standin_effect_state(mode, presentation.state));
+        effect_view.setState(standin_effect_state(mode, false, presentation.state));
         effect_view.setAutoresizesSubviews(false);
         effect_view.setWantsLayer(true);
         if let Some(layer) = effect_view.layer() {
