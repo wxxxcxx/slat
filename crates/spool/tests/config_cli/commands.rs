@@ -79,7 +79,7 @@ keys = [
                 "config: {}\nformat: toml\nwindowFrameAnimation: true\n",
                 "layoutTransitionAnimation: true\nlayoutTransitionDurationMs: 700\n",
                 "spaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nstandInFadeOutDurationMs: 500\n",
-                "toast: enabled=true durationMs=800 position=top shadow=true strokeWidth=0 strokeColor=white\n",
+                "toast: enabled=true durationMs=800 position=center shadow=true strokeWidth=0 strokeColor=white\n",
                 "keys: 1\n  alt+shift+h -> swap direction=left\n{}",
             ),
             path.display(),
