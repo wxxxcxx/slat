@@ -70,9 +70,13 @@ fn appeared_window_is_placed_from_a_single_live_read_before_the_next_tick() {
     host.on_window_fact(WindowFactChange::Appeared(window_id));
 
     assert_eq!(
-        world.borrow().writes,
-        writes_before + 1,
+        writes_to_window(&world, window_id),
+        1,
         "the appearance itself writes the window, without waiting for a tick"
+    );
+    assert!(
+        world.borrow().writes > writes_before + 1,
+        "the unified Cached pass also reflows shifted neighbours immediately"
     );
     assert_eq!(
         world.borrow().reads,
@@ -183,10 +187,11 @@ fn unreadable_membership_places_the_appeared_window_by_display_geometry() {
     host.on_window_fact(WindowFactChange::Appeared(window_id));
 
     assert_eq!(
-        world.borrow().writes,
-        writes_before + 1,
+        writes_to_window(&world, window_id),
+        1,
         "the largest-overlap display is the geometry fallback"
     );
+    assert!(world.borrow().writes > writes_before);
     assert!(
         diagnostics
             .0
@@ -237,10 +242,11 @@ fn the_fast_path_judges_geometry_by_windowserver_bounds_not_the_ax_frame() {
     host.on_window_fact(WindowFactChange::Appeared(window_id));
 
     assert_eq!(
-        world.borrow().writes,
-        writes_before + 1,
+        writes_to_window(&world, window_id),
+        1,
         "the stale AX echo must not make the compositor's default frame look placed"
     );
+    assert!(world.borrow().writes > writes_before);
 }
 
 #[test]
@@ -272,10 +278,11 @@ fn the_fast_path_runs_without_waiting_for_a_snapshot_generation() {
         "the fast path never waits for the snapshot generation"
     );
     assert_eq!(
-        world.borrow().writes,
-        writes_before + 1,
+        writes_to_window(&world, window_id),
+        1,
         "the window is placed while the generation is still invalidated"
     );
+    assert!(world.borrow().writes > writes_before);
 }
 
 #[test]

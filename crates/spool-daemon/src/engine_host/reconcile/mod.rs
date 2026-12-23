@@ -192,7 +192,7 @@ where
                 return;
             }
         };
-        if self.try_rebind_appeared_tab_surface(&read, space, display.visible_frame, window_id) {
+        if self.try_rebind_appeared_tab_surface(&read, space, &display, window_id) {
             return;
         }
         let logical = self.resolve_surface(window_id, read.live.window.pid);
@@ -231,80 +231,39 @@ where
             // classification itself is the same one the reconcile would make.
             return;
         }
-        let Some(planned) = self.spaces.planned_window_write(
-            space,
-            logical,
-            read.limits,
-            read.live.frame,
-            display.visible_frame,
-        ) else {
-            // Not in the chain, or already at the target the settled pass
-            // would write: a second write here would only echo.
-            return;
-        };
-        // Cover first, then park: the user must never see an empty Slot or the
-        // real window jump across the display. This is `prepare_effect`'s order
-        // for the same `SnapshotProxy` state.
-        if let Some((proxy, target)) = planned.cover() {
-            self.standins
-                .present(logical, proxy, spool_domain::StandInContent::Snapshot(None));
-            self.standins.register_snapshot(logical, target);
+        if let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space)) {
+            memory.record_window_facts(logical, read.limits, read.live.frame);
         }
-        // The owning process came from the same WindowServer record the read
-        // used; passing it keeps the writer from enumerating the whole session
-        // again just to answer "who owns this window".
-        let pid = read.live.window.pid;
-        let result = match planned {
-            PlannedWindowWrite::Place(frame) => self.writer.write(
+        // Drive the entire visible Space through the unified layout entry in
+        // Cached mode so both the newly appeared window (when it has an
+        // on-screen origin) and shifted existing tiled windows animate together
+        // without waiting for a full AXWindows snapshot generation.
+        let report = self.apply_tiling_layout_for_space(
+            Some(space),
+            &display,
+            super::layout::LayoutFactSource::Cached { interactive: false },
+            spool_domain::PassOrigin::Command,
+            spool_domain::SpaceVisibility::Visible,
+            &BTreeSet::new(),
+        );
+        if let Some(report) = report
+            && report.accepted_windows.contains(&logical)
+            && let Some(applied) = self
+                .spaces
+                .layout_memory_for_space(space)
+                .and_then(|memory| memory.applied_effect(logical))
+        {
+            self.appeared_write_confirmations.insert(
                 window_id,
-                WriteIntent {
-                    frame,
-                    kind: WriteKind::Place {
-                        transition: TransitionKind::Instant,
-                        reach: Reach::Visible,
-                        clamping: false,
-                        pid: Some(pid),
-                        interactive: false,
-                        axes: WriteAxes::Full,
-                    },
+                super::AppearedWriteConfirmation {
+                    pid: read.live.window.pid,
+                    space,
+                    target: applied.frame(),
+                    is_park: !matches!(applied, spool_domain::LayoutEffect::PlaceRealWindow(_)),
+                    due: std::time::Instant::now() + super::APPEARED_WRITE_CONFIRM_DELAY,
+                    remaining: super::APPEARED_WRITE_CONFIRM_ATTEMPTS,
                 },
-            ),
-            PlannedWindowWrite::Cover { park_at, .. } => {
-                self.writer.write(window_id, WriteIntent::park(park_at))
-            }
-        };
-        match result {
-            Ok(()) => {
-                self.echo_ledger.arm_appeared_window(
-                    std::time::Instant::now(),
-                    window_id,
-                    read.live.frame,
-                    planned.frame(),
-                );
-                // The application's opening animation can still be running and
-                // may restore its default frame without posting a notification.
-                self.appeared_write_confirmations.insert(
-                    window_id,
-                    super::AppearedWriteConfirmation {
-                        pid,
-                        space,
-                        target: planned.frame(),
-                        is_park: planned.cover().is_some(),
-                        due: std::time::Instant::now() + super::APPEARED_WRITE_CONFIRM_DELAY,
-                        remaining: super::APPEARED_WRITE_CONFIRM_ATTEMPTS,
-                    },
-                );
-                self.report_appeared_window_placed(window_id, space, &display, planned);
-            }
-            Err(error) => {
-                // The cover is already up, so a refused park must take it back
-                // down: the settled pass will decide the window again.
-                if planned.cover().is_some() {
-                    self.standins.dismiss(logical);
-                    self.standins.unregister_snapshot(logical);
-                }
-                self.report_appeared_window_deferred(window_id, "write refused", error.to_string());
-            }
+            );
         }
     }
 

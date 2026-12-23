@@ -366,7 +366,7 @@ impl LayoutMemory {
         self.pending_landings.remove(&window_id);
     }
 
-    pub(in crate::layout) fn record_window_facts(
+    pub fn record_window_facts(
         &mut self,
         window_id: LogicalWindowId,
         limits: WindowLimits,

@@ -6,7 +6,7 @@
 //! chain order intact, and aligns the new surface to the existing slot target.
 
 use super::*;
-use spool_domain::{LogicalWindowId, Rect, SurfaceId};
+use spool_domain::{LogicalWindowId, SurfaceId};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -22,7 +22,7 @@ where
         &mut self,
         read: &spool_domain::LiveWindowRead,
         space: SpaceId,
-        display_frame: Rect,
+        display: &DisplayInfo,
         window_id: WindowId,
     ) -> bool {
         let Some(tab_group_hash) = read.live.tab_group_hash else {
@@ -47,34 +47,26 @@ where
         if old.is_none() {
             return false;
         }
-        let placed = if read.live.is_layout_writable() && read.live.has_accessibility_facts() {
-            self.spaces.planned_window_write(
-                space,
-                logical,
-                read.limits,
-                read.live.frame,
-                display_frame,
-            )
-        } else {
-            None
-        };
-        if let Some(PlannedWindowWrite::Place(frame)) = placed
-            && let Err(error) = self.writer.write(
-                window_id,
-                WriteIntent {
-                    frame,
-                    kind: WriteKind::Place {
-                        transition: TransitionKind::Instant,
-                        reach: Reach::Visible,
-                        clamping: false,
-                        pid: Some(pid),
-                        interactive: false,
-                        axes: WriteAxes::Full,
-                    },
-                },
-            )
-        {
-            self.report_appeared_window_deferred(window_id, "write refused", error.to_string());
+        if read.live.is_layout_writable() && read.live.has_accessibility_facts() {
+            let is_proxy = self.standins.presented_windows().contains(&logical)
+                || self
+                    .spaces
+                    .layout_memory_for_space(space)
+                    .is_some_and(|memory| memory.has_standin_proxy(logical));
+            if !is_proxy {
+                if let Some(memory) = self.spaces.layout_memory_mut_for_space(Some(space)) {
+                    memory.forget(logical);
+                    memory.record_window_facts(logical, read.limits, read.live.frame);
+                }
+                let _ = self.apply_tiling_layout_for_space(
+                    Some(space),
+                    display,
+                    super::super::layout::LayoutFactSource::Cached { interactive: false },
+                    spool_domain::PassOrigin::Command,
+                    spool_domain::SpaceVisibility::Visible,
+                    &BTreeSet::new(),
+                );
+            }
         }
         true
     }

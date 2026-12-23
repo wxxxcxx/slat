@@ -80,7 +80,17 @@ fn switching_existing_tab_rebinds_without_reflow() {
     let slot_frame = world.borrow().frames[&WindowId(1)];
     let _ = host.scheduler.take_for_tick();
 
+    let slot_frame = world.borrow().frames[&WindowId(1)];
     set_old_offscreen_and_add(&world, WindowId(1), 3, Some(TAB_HASH));
+    world.borrow_mut().frames.insert(WindowId(3), slot_frame);
+    if let Some(live) = world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|w| w.id() == WindowId(3))
+    {
+        live.frame = Some(slot_frame);
+    }
     host.on_window_fact(WindowFactChange::Appeared(WindowId(3)));
 
     assert_eq!(host.identity.active_surface(logical), Some(WindowId(3)));
@@ -301,7 +311,17 @@ fn standin_survives_a_tab_switch_and_rebinds_to_the_new_surface() {
     standins.events.borrow_mut().clear();
     standins.presentations.borrow_mut().clear();
 
+    let slot_frame = world.borrow().frames[&WindowId(1)];
     set_old_offscreen_and_add(&world, WindowId(1), 3, Some(TAB_HASH));
+    world.borrow_mut().frames.insert(WindowId(3), slot_frame);
+    if let Some(live) = world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|w| w.id() == WindowId(3))
+    {
+        live.frame = Some(slot_frame);
+    }
     host.on_window_fact(WindowFactChange::Appeared(WindowId(3)));
     host.request_reconcile();
 

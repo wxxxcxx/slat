@@ -7,7 +7,8 @@ pub(in crate::engine_host) enum LayoutFactSource {
     /// Read live window frames and limits from the desktop adapter.
     Live,
     /// Use cached facts in `LayoutMemory` without blocking on live AX reads.
-    Cached,
+    /// `interactive` tags writes that originate from a pointer gesture commit.
+    Cached { interactive: bool },
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -48,7 +49,7 @@ where
         };
         let _ = self.apply_tiling_layout_for(
             &display,
-            LayoutFactSource::Cached,
+            LayoutFactSource::Cached { interactive: true },
             spool_domain::PassOrigin::Command,
             SpaceVisibility::Visible,
             &BTreeSet::new(),
@@ -59,7 +60,7 @@ where
         let display = self.target_display()?;
         self.apply_tiling_layout_for(
             &display,
-            LayoutFactSource::Cached,
+            LayoutFactSource::Cached { interactive: true },
             spool_domain::PassOrigin::Command,
             SpaceVisibility::Visible,
             &BTreeSet::new(),
@@ -74,7 +75,7 @@ where
     ) -> Option<LayoutPassReport> {
         self.apply_tiling_layout_for(
             display,
-            LayoutFactSource::Cached,
+            LayoutFactSource::Cached { interactive: true },
             origin,
             SpaceVisibility::Visible,
             write_through,
@@ -106,6 +107,25 @@ where
         space_visibility: SpaceVisibility,
         write_through: &BTreeSet<LogicalWindowId>,
     ) -> Option<LayoutPassReport> {
+        self.apply_tiling_layout_for_space(
+            None,
+            display,
+            source,
+            origin,
+            space_visibility,
+            write_through,
+        )
+    }
+
+    pub(in crate::engine_host) fn apply_tiling_layout_for_space(
+        &mut self,
+        space: Option<spool_domain::SpaceId>,
+        display: &DisplayInfo,
+        source: LayoutFactSource,
+        origin: spool_domain::PassOrigin,
+        space_visibility: SpaceVisibility,
+        write_through: &BTreeSet<LogicalWindowId>,
+    ) -> Option<LayoutPassReport> {
         if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled {
             return None;
         }
@@ -123,8 +143,11 @@ where
             ));
             return None;
         }
-        if self.spaces.is_maximizing() {
-            self.apply_maximize_layout_for(display);
+        let target_space = space.or_else(|| self.spaces.current_space());
+        if target_space.is_some_and(|id| self.space_is_maximizing(id)) {
+            if let Some(id) = target_space {
+                self.apply_maximize_layout_in_space(id, display);
+            }
             return None;
         }
         let facts = spool_domain::PassFacts {
@@ -140,7 +163,7 @@ where
             LayoutFactSource::Live => {
                 let writer =
                     control_grace_writer(&self.writer, &self.identity, self.control_grace());
-                match self.spaces.layout_pass_state(None, self.focus_owner()) {
+                match self.spaces.layout_pass_state(space, self.focus_owner()) {
                     Some((tree, memory)) => spool_domain::apply_settled_layout_with_transitions(
                         &tree,
                         facts,
@@ -155,13 +178,33 @@ where
                     None => (LayoutPassReport::default(), Vec::new()),
                 }
             }
-            LayoutFactSource::Cached => {
+            LayoutFactSource::Cached { interactive: true } => {
                 let writer = interactive_control_grace_writer(
                     &self.writer,
                     &self.identity,
                     self.control_grace(),
                 );
-                match self.spaces.layout_pass_state(None, self.focus_owner()) {
+                match self.spaces.layout_pass_state(space, self.focus_owner()) {
+                    Some((tree, memory)) => {
+                        spool_domain::apply_interactive_layout_with_presentation(
+                            &tree,
+                            facts,
+                            &writer,
+                            &self.desktop_diagnostics,
+                            self.standins.as_mut(),
+                            memory,
+                            self.presentation.as_mut(),
+                            write_through,
+                            Some(&registry_reader),
+                        )
+                    }
+                    None => (LayoutPassReport::default(), Vec::new()),
+                }
+            }
+            LayoutFactSource::Cached { interactive: false } => {
+                let writer =
+                    control_grace_writer(&self.writer, &self.identity, self.control_grace());
+                match self.spaces.layout_pass_state(space, self.focus_owner()) {
                     Some((tree, memory)) => {
                         spool_domain::apply_interactive_layout_with_presentation(
                             &tree,
@@ -181,7 +224,7 @@ where
         };
         self.finish_layout_pass(&report, &begins, pass_now);
         #[cfg(debug_assertions)]
-        if source == LayoutFactSource::Cached {
+        if matches!(source, LayoutFactSource::Cached { interactive: true }) {
             self.report_probe_interactive_layout(&report, begins.len());
         }
         self.mark_overlay_stack_dirty();

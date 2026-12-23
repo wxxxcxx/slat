@@ -28,13 +28,14 @@ fn the_settled_pass_after_a_fast_path_write_does_not_write_the_window_again() {
     assert_eq!(
         writes_to_window(&world, window_id),
         1,
-        "the settled pass finds the window at the frame the fast path wrote"
+        "the settled pass finds the window at the frame the unified Cached pass wrote"
     );
-    // Neighbours still reflow: the single-window write does not pretend to
-    // have moved the rest of the chain.
-    assert!(
-        world.borrow().writes > writes_before_tick,
-        "the chain's other windows are written by the settled pass"
+    // Unified Cached pass already reflowed the whole visible Space on Appeared,
+    // so the subsequent settled pass converges without rewriting any window.
+    assert_eq!(
+        world.borrow().writes,
+        writes_before_tick,
+        "the chain's other windows were already reflowed by the unified Cached pass"
     );
 }
 
