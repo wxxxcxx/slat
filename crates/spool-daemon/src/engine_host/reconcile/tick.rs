@@ -24,7 +24,10 @@ where
         // `.scratch/split-divider/spec.md`); one `now` serves both.
         self.advance_overlay_reveal(now);
         self.confirm_appeared_writes(now);
-        self.poll_session_window_set_if_due();
+        let animating_standins = !self.frame_animator.is_empty();
+        if !animating_standins {
+            self.poll_session_window_set_if_due();
+        }
         // A Maximize layout pass keeps the target's stand-in for one frame.
         // Settle it here from live facts, before the reconcile gate: waiting
         // for another Maximize pass would leave the cover above the real window
@@ -37,7 +40,9 @@ where
         // the window.
         self.confirm_pending_control_actions();
         self.expire_standin_control_actions();
-        self.standins.drain_events();
+        if !animating_standins {
+            self.standins.drain_events();
+        }
         if !self.facts.effective_tiling_enabled() {
             self.appeared_write_confirmations.clear();
             let release_windows = self.presentation.release_proxy_windows();
@@ -68,17 +73,10 @@ where
         // rewrites only the axes that missed. Marking after the scan and
         // before `take_for_tick` is what makes the check land in this tick.
         self.expire_animation_guards(now);
-        // A window the WindowServer no longer lists is evicted from the tree
-        // here, before the gate below: the accessibility inventory that would
-        // otherwise report the removal can stay invalidated for arbitrarily
-        // long, and no reconcile pass is needed to know a window is gone
-        // (Item #137 ticket 137b).
-        self.poll_window_liveness_if_due(now);
-        // A hover reveal waits only on its window's capability read, never on
-        // the AX snapshot generation the reconcile pass is gated on. Take that
-        // read here, before the gate, so pointing at a stand-in reveals its
-        // cluster in this engine-loop iteration.
-        self.refresh_hovered_standin_control_capabilities();
+        if self.frame_animator.is_empty() {
+            self.poll_window_liveness_if_due(now);
+            self.refresh_hovered_standin_control_capabilities();
+        }
         self.report_overdue_native_press(now);
         // Background worker results land before dispatch: hydration only
         // mutates in-memory state and pre-layout settle checks use reported
