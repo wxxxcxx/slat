@@ -1,30 +1,39 @@
-//! Double-buffered snapshot image views with cross-fade transitions.
+//! Double-buffered snapshot image views with explicit Core Animation opacity
+//! transitions.
 //!
 //! Both slots are permanently pinned to the container via Auto Layout and never
 //! leave the subview tree; stacking order switches via `CALayer::zPosition` so
 //! Auto Layout constraints stay intact across every swap.
 //!
-//! - Replacing an image keeps the outgoing slot at full opacity underneath
-//!   while the incoming slot fades from `0.0 -> 1.0`, preventing mid-transition
-//!   background bleed; the outgoing slot is hidden and cleared on completion.
+//! Explicit `CABasicAnimation("opacity")` is used instead of implicit
+//! `NSAnimationContext` alpha actions so an enclosing
+//! `CATransaction::setDisableActions(true)` (used during atomic frame/layout
+//! placement in `present`) can never swallow the fade.
+//!
+//! - Replacing an image places the new image on the bottom slot at full
+//!   opacity (`z = 0`) and fades the outgoing image on the top slot (`z = 1`)
+//!   from `1.0 -> 0.0` — matching the visual language of stand-in restore
+//!   fade-out (`dismiss_with_fade`) and preventing mid-transition bleed.
+//! - Installing the first image over frosted glass fades the incoming slot
+//!   from `0.0 -> 1.0`.
 //! - Removing an image fades the active slot from `1.0 -> 0.0` to reveal the
-//!   translucent frosted glass underneath, then hides and clears it.
-//! - Duration and timing curve match stand-in restore fade-out
-//!   (`standInFadeOutDurationMs` + `kCAMediaTimingFunctionEaseOut`, `0` = instant).
+//!   translucent frosted glass underneath.
 
 use super::helpers::{pin_edges_to_superview, relax_image_view_priorities};
 use super::types::SNAPSHOT_IMAGE_SCALING;
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly, Message};
-use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAnimationContext, NSImage, NSImageView, NSView,
+use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{NSImage, NSImageView, NSView};
+use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, NSString};
+use objc2_quartz_core::{
+    CAAnimation, CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction, CATransaction,
+    kCAMediaTimingFunctionEaseOut,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::{CAMediaTimingFunction, kCAMediaTimingFunctionEaseOut};
-use std::cell::Cell;
-use std::ptr::NonNull;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+const OPACITY_ANIM_KEY: &str = "spool.snapshot.opacity";
 
 pub(super) struct SnapshotImageBuffer {
     pub(super) container: Retained<NSView>,
@@ -74,9 +83,13 @@ impl SnapshotImageBuffer {
         self.has_image
     }
 
-    /// Install a new snapshot image into the back slot and cross-fade it over
-    /// the current image (or over the frosted glass when no image is shown),
-    /// using the shared fade duration (`0` applies immediately).
+    /// Install a new snapshot image into the back slot and transition using the
+    /// shared fade duration (`0` applies immediately).
+    ///
+    /// When replacing an existing image, the new image sits underneath at full
+    /// opacity (`z = 0`) while the old image on top (`z = 1`) fades out
+    /// `1.0 -> 0.0` and is then hidden and cleared. When installing the first
+    /// image over frosted glass, the new image fades in `0.0 -> 1.0`.
     pub(super) fn install_image(
         &mut self,
         image: &NSImage,
@@ -92,15 +105,11 @@ impl SnapshotImageBuffer {
         let incoming = self.slots[incoming_idx].clone();
 
         if duration_ms == 0 {
-            outgoing.setHidden(true);
+            reset_slot(&outgoing, true, 0.0, 1.0);
             outgoing.setImage(None);
-            set_alpha_immediate(&outgoing, 1.0);
-            set_z_position(&outgoing, 0.0);
 
-            set_z_position(&incoming, 1.0);
             incoming.setImage(Some(image));
-            set_alpha_immediate(&incoming, 1.0);
-            incoming.setHidden(false);
+            reset_slot(&incoming, false, 1.0, 1.0);
 
             self.active = incoming_idx;
             self.has_image = true;
@@ -108,54 +117,53 @@ impl SnapshotImageBuffer {
             return;
         }
 
-        if had_image {
-            // Anchor the outgoing slot at full opacity underneath so the
-            // cross-fade never exposes background bleed at 50% progress.
-            set_alpha_immediate(&outgoing, 1.0);
-            outgoing.setHidden(false);
-            set_z_position(&outgoing, 0.0);
-        } else {
-            outgoing.setHidden(true);
-            outgoing.setImage(None);
-            set_z_position(&outgoing, 0.0);
-        }
-
-        set_z_position(&incoming, 1.0);
-        incoming.setImage(Some(image));
-        set_alpha_immediate(&incoming, 0.0);
-        incoming.setHidden(false);
-
-        self.active = incoming_idx;
-        self.has_image = true;
-
-        let generation = Rc::clone(&self.generation);
-        let completion_outgoing = outgoing;
-        let on_complete = std::cell::RefCell::new(Some(on_complete));
-        let completion = RcBlock::new(move || {
-            if generation.get() != token {
-                return;
-            }
-            completion_outgoing.setHidden(true);
-            completion_outgoing.setImage(None);
-            set_alpha_immediate(&completion_outgoing, 1.0);
-            if let Some(callback) = on_complete.borrow_mut().take() {
-                callback();
-            }
-        });
-        let timing =
-            unsafe { CAMediaTimingFunction::functionWithName(kCAMediaTimingFunctionEaseOut) };
         let duration = f64::from(duration_ms) / 1000.0;
-        let anim_incoming = incoming;
-        NSAnimationContext::runAnimationGroup_completionHandler(
-            &RcBlock::new(move |context: NonNull<NSAnimationContext>| {
-                let context = unsafe { context.as_ref() };
-                context.setDuration(duration);
-                context.setTimingFunction(Some(&timing));
-                context.setAllowsImplicitAnimation(true);
-                anim_incoming.animator().setAlphaValue(1.0);
-            }),
-            Some(&completion),
-        );
+        let generation = Rc::clone(&self.generation);
+        let on_complete = RefCell::new(Some(on_complete));
+
+        if had_image {
+            // Place the new image underneath at full opacity (`z = 0`) and
+            // fade the old image on top (`z = 1`) from `1.0 -> 0.0`.
+            incoming.setImage(Some(image));
+            reset_slot(&incoming, false, 0.0, 1.0);
+
+            let from_opacity = current_opacity(&outgoing).max(0.0);
+            reset_slot(&outgoing, false, 1.0, from_opacity);
+
+            self.active = incoming_idx;
+            self.has_image = true;
+
+            let completion_outgoing = outgoing.clone();
+            animate_view_opacity(&outgoing, from_opacity, 0.0, duration, move || {
+                if generation.get() != token {
+                    return;
+                }
+                reset_slot(&completion_outgoing, true, 0.0, 1.0);
+                completion_outgoing.setImage(None);
+                if let Some(callback) = on_complete.borrow_mut().take() {
+                    callback();
+                }
+            });
+        } else {
+            // First image over translucent frosted glass: fade in `0.0 -> 1.0`.
+            reset_slot(&outgoing, true, 0.0, 1.0);
+            outgoing.setImage(None);
+
+            incoming.setImage(Some(image));
+            reset_slot(&incoming, false, 1.0, 0.0);
+
+            self.active = incoming_idx;
+            self.has_image = true;
+
+            animate_view_opacity(&incoming, 0.0, 1.0, duration, move || {
+                if generation.get() != token {
+                    return;
+                }
+                if let Some(callback) = on_complete.borrow_mut().take() {
+                    callback();
+                }
+            });
+        }
     }
 
     /// Fade out and remove the active snapshot image, revealing the frosted
@@ -171,40 +179,26 @@ impl SnapshotImageBuffer {
         let active_idx = self.active;
         let idle_idx = 1 - self.active;
         let idle = &self.slots[idle_idx];
-        idle.setHidden(true);
+        reset_slot(idle, true, 0.0, 1.0);
         idle.setImage(None);
-        set_alpha_immediate(idle, 1.0);
 
         let outgoing = self.slots[active_idx].clone();
         if duration_ms == 0 {
-            outgoing.setHidden(true);
+            reset_slot(&outgoing, true, 0.0, 1.0);
             outgoing.setImage(None);
-            set_alpha_immediate(&outgoing, 1.0);
             return;
         }
+        let from_opacity = current_opacity(&outgoing);
+        let duration = f64::from(duration_ms) / 1000.0;
         let completion_outgoing = outgoing.clone();
         let generation = Rc::clone(&self.generation);
-        let completion = RcBlock::new(move || {
+        animate_view_opacity(&outgoing, from_opacity, 0.0, duration, move || {
             if generation.get() != token {
                 return;
             }
-            completion_outgoing.setHidden(true);
+            reset_slot(&completion_outgoing, true, 0.0, 1.0);
             completion_outgoing.setImage(None);
-            set_alpha_immediate(&completion_outgoing, 1.0);
         });
-        let timing =
-            unsafe { CAMediaTimingFunction::functionWithName(kCAMediaTimingFunctionEaseOut) };
-        let duration = f64::from(duration_ms) / 1000.0;
-        NSAnimationContext::runAnimationGroup_completionHandler(
-            &RcBlock::new(move |context: NonNull<NSAnimationContext>| {
-                let context = unsafe { context.as_ref() };
-                context.setDuration(duration);
-                context.setTimingFunction(Some(&timing));
-                context.setAllowsImplicitAnimation(true);
-                outgoing.animator().setAlphaValue(0.0);
-            }),
-            Some(&completion),
-        );
     }
 
     fn next_generation(&self) -> u64 {
@@ -214,20 +208,75 @@ impl SnapshotImageBuffer {
     }
 }
 
-fn set_z_position(view: &NSView, z: f64) {
-    if let Some(layer) = view.layer() {
-        layer.setZPosition(z);
+fn current_opacity(view: &NSView) -> f32 {
+    let Some(layer) = view.layer() else {
+        return 1.0;
+    };
+    let in_flight = layer.animationKeys().is_some_and(|keys| !keys.is_empty());
+    if in_flight && let Some(presentation) = unsafe { layer.presentationLayer() } {
+        return presentation.opacity();
     }
+    layer.opacity()
 }
 
-fn set_alpha_immediate(view: &NSView, alpha: f64) {
-    let target = view.retain();
-    NSAnimationContext::runAnimationGroup(&RcBlock::new(
-        move |context: NonNull<NSAnimationContext>| {
-            let context = unsafe { context.as_ref() };
-            context.setDuration(0.0);
-            context.setAllowsImplicitAnimation(false);
-            target.animator().setAlphaValue(alpha);
-        },
-    ));
+fn reset_slot(view: &NSView, hidden: bool, z: f64, opacity: f32) {
+    CATransaction::begin();
+    CATransaction::setDisableActions(true);
+    if let Some(layer) = view.layer() {
+        layer.removeAnimationForKey(&NSString::from_str(OPACITY_ANIM_KEY));
+        layer.setZPosition(z);
+        layer.setOpacity(opacity);
+    }
+    view.setHidden(hidden);
+    CATransaction::commit();
+}
+
+fn animate_view_opacity(
+    view: &NSView,
+    from: f32,
+    to: f32,
+    duration: f64,
+    on_complete: impl FnOnce() + 'static,
+) {
+    let Some(layer) = view.layer() else {
+        on_complete();
+        return;
+    };
+    let on_complete = RefCell::new(Some(on_complete));
+    let completion = RcBlock::new(move || {
+        if let Some(callback) = on_complete.borrow_mut().take() {
+            callback();
+        }
+    });
+    CATransaction::begin();
+    // SAFETY: `completion` is an `RcBlock` retained by Core Animation until
+    // the transaction's animations finish on the main thread.
+    unsafe {
+        CATransaction::setCompletionBlock(Some(&completion));
+    }
+
+    CATransaction::begin();
+    CATransaction::setDisableActions(true);
+    layer.setOpacity(to);
+    CATransaction::commit();
+
+    add_opacity_animation(&layer, from, to, duration);
+    CATransaction::commit();
+}
+
+fn add_opacity_animation(layer: &CALayer, from: f32, to: f32, duration: f64) {
+    let animation = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("opacity")));
+    let from_val = NSNumber::numberWithFloat(from);
+    let to_val = NSNumber::numberWithFloat(to);
+    unsafe {
+        animation.setFromValue(Some(&from_val));
+        animation.setToValue(Some(&to_val));
+    }
+    animation.setDuration(duration);
+    let timing = unsafe { CAMediaTimingFunction::functionWithName(kCAMediaTimingFunctionEaseOut) };
+    animation.setTimingFunction(Some(&timing));
+    animation.setRemovedOnCompletion(true);
+    // SAFETY: `CABasicAnimation` is a `CAAnimation` subclass.
+    let ca: Retained<CAAnimation> = unsafe { Retained::cast_unchecked(animation) };
+    layer.addAnimation_forKey(&ca, Some(&NSString::from_str(OPACITY_ANIM_KEY)));
 }
