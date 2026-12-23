@@ -1,60 +1,53 @@
-//! The Toast: one transient line of large text on a display's Toast window.
+//! The Toast registry: owns the active notification cards on one display's
+//! resident Toast window.
 //!
-//! [`ToastRegistry`] owns the one Toast a display's Toast window plays. A Toast is a
-//! rounded, shadowed plate built by [`super::style::build_toast`] (the
-//! single look entry point); it slides in, holds for the spec's dwell and then
-//! slides out while it fades, through one `CAAnimationGroup`. The animation's
-//! delegate removes the entry and the layer the moment it ends, so the window
-//! is back to zero Toast layers without any timer of its own
-//! (`.scratch/toast-window/spec.md`).
-//!
-//! Two invariants live here, enforced by the window that owns this registry:
-//!
-//! - The whole window ignores mouse events unconditionally: a hint can never
-//!   swallow a click.
-//! - A Toast is pure drawing, never a resident member: `active_toast_count` is
-//!   the only count it contributes, and an idle window is an empty pane.
-//!
-//! At most one Toast is in flight per window (latest wins): a new Toast
-//! replaces the previous one instead of queueing behind it, so a fast Space
-//! switch run always shows the latest Space and never a backlog. The presenter
-//! extends that rule across displays.
-//!
-//! Geometry is written through [`crate::overlay::panel::place_layer`], the one
-//! layer-geometry funnel, so the Toast cannot revive the trailing-layer class
-//! of bug the overlay was built to avoid.
+//! - High-frequency `Info` status hints replace the previous `Info` toast
+//!   in-place so rapid Space/ratio switches never spam the screen.
+//! - `Success`, `Warning`, and `Error` notifications stack vertically (up to
+//!   [`spool_domain::TOAST_MAX_STACK`]) so an error/warning is not immediately
+//!   evicted by a casual Space switch.
+//! - Each card's Core Animation delegate removes its own view/layer when the
+//!   lifetime ends, leaving an idle Toast window completely empty with zero
+//!   timers.
 
-use super::style::build_toast;
+use super::card::build_toast_card;
+use crate::overlay::engine_layer_frame;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSRect, NSString};
+use objc2_app_kit::NSView;
+use objc2_foundation::NSString;
 use objc2_quartz_core::{CAAnimation, CAAnimationDelegate, CALayer};
-use spool_domain::{ToastPresentationSpec, ToastText};
+use spool_domain::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec, ToastText};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-/// One in-flight Toast layer plus the delegate that removes it.
+/// One in-flight Toast card (or layer-only test entry) plus its delegate.
 struct Toast {
     sequence: u64,
+    replaces_in_place: bool,
+    card_size: Size,
+    visible_frame: Rect,
+    display_frame: Rect,
+    spec: ToastPresentationSpec,
     layer: Retained<CALayer>,
-    /// The animation delegate, retained here so the (weakly referenced)
-    /// delegate stays alive for exactly the Toast's lifetime.
-    ///
-    /// `play` always fills this in. `None` exists only for the layer-free
-    /// registry test, which reproduces the double borrow on the bookkeeping
-    /// alone and never schedules an animation (so there is no weak delegate
-    /// left dangling).
+    view: Option<Retained<NSView>>,
     _delegate: Option<Retained<ToastDelegate>>,
 }
 
-/// Every Toast one display's Toast window currently plays. At most one.
-///
-/// The registry is shared (`Rc<RefCell<..>>`) with the animation delegate, so
-/// a fade completion can remove its own entry; the delegate holds a `Weak`
-/// reference, so the registry never outlives the panel through it.
+impl Toast {
+    fn detach(&self) {
+        if let Some(view) = &self.view {
+            view.removeFromSuperview();
+        } else {
+            self.layer.removeFromSuperlayer();
+        }
+    }
+}
+
+/// Active Toasts on one display's Toast window (up to [`TOAST_MAX_STACK`]).
 pub(crate) struct ToastRegistry {
-    current: Option<Toast>,
+    entries: Vec<Toast>,
     next_sequence: u64,
 }
 
@@ -67,94 +60,151 @@ impl Default for ToastRegistry {
 impl ToastRegistry {
     pub(crate) fn new() -> Self {
         Self {
-            current: None,
+            entries: Vec::new(),
             next_sequence: 1,
         }
     }
 
-    /// How many Toasts are still on screen (holding or fading). Zero or one.
+    /// How many Toasts are still on screen (holding or fading).
     pub(crate) fn active_count(&self) -> usize {
-        usize::from(self.current.is_some())
+        self.entries.len()
     }
 
-    /// Drop the Toast and its layer. A global pause, a Space retirement or a
-    /// panel rebuild uses this; the fade delegate then finds nothing left.
+    /// Drop every active Toast and its view/layer.
     pub(crate) fn clear(&mut self) {
-        if let Some(toast) = self.current.take() {
-            toast.layer.removeFromSuperlayer();
+        for toast in self.entries.drain(..) {
+            toast.detach();
         }
     }
 
-    /// Remove one finished Toast by sequence. Idempotent: a replaced Toast's
-    /// delegate may still fire afterwards.
+    /// Remove one finished Toast by sequence and reflow remaining stacked cards.
+    /// Idempotent: a replaced Toast's delegate may still fire afterwards.
     fn remove_sequence(&mut self, sequence: u64) {
-        if self
-            .current
-            .as_ref()
-            .is_some_and(|toast| toast.sequence == sequence)
-            && let Some(toast) = self.current.take()
-        {
-            toast.layer.removeFromSuperlayer();
+        let Some(index) = self.entries.iter().position(|t| t.sequence == sequence) else {
+            return;
+        };
+        let removed = self.entries.remove(index);
+        removed.detach();
+        self.reflow_views();
+    }
+
+    /// Reflow stacked native views toward the anchor edge after an eviction or
+    /// removal.
+    fn reflow_views(&self) {
+        let mut stack_offset = 0.0;
+        for entry in &self.entries {
+            if let Some(view) = &entry.view {
+                let rect =
+                    entry
+                        .spec
+                        .toast_rect_for(entry.visible_frame, entry.card_size, stack_offset);
+                let frame = engine_layer_frame(rect, entry.display_frame);
+                view.setFrame(frame);
+            }
+            stack_offset += entry.card_size.height + entry.spec.stack_gap;
         }
     }
 
-    /// Retire the in-flight Toast so the new one can replace it (latest wins).
+    /// Retire in-flight replaceable entries before inserting a new Toast.
     ///
-    /// The sequence is read in its own statement. Written as
-    /// `if let Some(previous) = shared.borrow().current.as_ref()…` the
-    /// `RefCell` borrow stays alive for the whole body, and the `borrow_mut()`
-    /// below panics with "RefCell already borrowed" — which is how the daemon
-    /// aborted on the second Toast. Split out of [`Self::play`] so the borrow
-    /// discipline has a regression test that needs no AppKit object
-    /// (`toast::tests::retiring_an_in_flight_toast_does_not_double_borrow`).
+    /// Sequences are collected in their own statement so the immutable
+    /// `RefCell` borrow ends before `borrow_mut()` runs (preventing the
+    /// double-borrow panic regression).
+    #[cfg(test)]
     fn retire_in_flight(shared: &Rc<RefCell<Self>>) {
-        let previous = shared.borrow().current.as_ref().map(|toast| toast.sequence);
-        if let Some(previous) = previous {
-            shared.borrow_mut().remove_sequence(previous);
+        let previous: Vec<u64> = shared
+            .borrow()
+            .entries
+            .iter()
+            .map(|toast| toast.sequence)
+            .collect();
+        for sequence in previous {
+            shared.borrow_mut().remove_sequence(sequence);
         }
     }
 
-    /// Play one Toast in `frame` with `text` and the spec's beats.
-    ///
-    /// Callers already decided that a Toast is owed; this only draws, replaces
-    /// the in-flight Toast and schedules the removal.
-    pub(crate) fn play(
+    /// Prepare the stack for an incoming Toast:
+    /// - if `replaces_in_place` (`Info`), retire any existing replaceable entry;
+    /// - enforce the `TOAST_MAX_STACK` cap by evicting the oldest entry.
+    fn prepare_slot(shared: &Rc<RefCell<Self>>, replaces_in_place: bool) {
+        let to_remove: Vec<u64> = {
+            let registry = shared.borrow();
+            let mut ids = Vec::new();
+            if replaces_in_place {
+                for entry in &registry.entries {
+                    if entry.replaces_in_place {
+                        ids.push(entry.sequence);
+                    }
+                }
+            }
+            let remaining = registry.entries.len().saturating_sub(ids.len());
+            if remaining >= TOAST_MAX_STACK {
+                let overflow = remaining + 1 - TOAST_MAX_STACK;
+                let extra: Vec<u64> = registry
+                    .entries
+                    .iter()
+                    .filter(|entry| !ids.contains(&entry.sequence))
+                    .take(overflow)
+                    .map(|entry| entry.sequence)
+                    .collect();
+                ids.extend(extra);
+            }
+            ids
+        };
+        for sequence in to_remove {
+            shared.borrow_mut().remove_sequence(sequence);
+        }
+    }
+
+    /// Play one native notification card inside `host_view`.
+    pub(crate) fn play_card(
         shared: &Rc<RefCell<Self>>,
-        root: &objc2_quartz_core::CALayer,
-        frame: NSRect,
-        font_size: f64,
+        host_view: &NSView,
+        visible_frame: Rect,
+        display_frame: Rect,
         text: &ToastText,
         spec: &ToastPresentationSpec,
     ) -> Result<(), String> {
         let marker = MainThreadMarker::new()
             .ok_or_else(|| "toasts must be played on the AppKit main thread".to_string())?;
-        Self::retire_in_flight(shared);
+        let replaces_in_place = text.replaces_in_place();
+        Self::prepare_slot(shared, replaces_in_place);
 
-        // One entry point builds the whole look (plate, text, shadow, stroke)
-        // and the lifetime animation from the spec alone.
-        let layers = build_toast(frame, font_size, text, spec);
+        let stack_offset: f64 = {
+            let registry = shared.borrow();
+            registry
+                .entries
+                .iter()
+                .map(|entry| entry.card_size.height + spec.stack_gap)
+                .sum()
+        };
+        let card_size = spec.card_size(text);
+        let rect = spec.toast_rect_for(visible_frame, card_size, stack_offset);
+        let frame = engine_layer_frame(rect, display_frame);
+        let card = build_toast_card(marker, frame, text, spec)?;
 
         let sequence = {
             let registry = shared.borrow();
             registry.next_sequence
         };
         let delegate = ToastDelegate::new(marker, Rc::downgrade(shared), sequence);
-        layers
-            .animation
+        card.animation
             .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        // Insert the layer before attaching the animation: the focus ring's
-        // first-frame jump came from animating a layer that was not in the
-        // tree yet, and `fillMode = backwards` then covers the pre-start frame.
-        root.addSublayer(&layers.container);
-        layers.container.addAnimation_forKey(
-            &layers.animation,
-            Some(&NSString::from_str("toastLifetime")),
-        );
+        host_view.addSubview(&card.container);
+        card.layer
+            .addAnimation_forKey(&card.animation, Some(&NSString::from_str("toastLifetime")));
 
-        shared.borrow_mut().next_sequence = sequence.saturating_add(1);
-        shared.borrow_mut().current = Some(Toast {
+        let mut registry = shared.borrow_mut();
+        registry.next_sequence = sequence.saturating_add(1);
+        registry.entries.push(Toast {
             sequence,
-            layer: layers.container,
+            replaces_in_place,
+            card_size,
+            visible_frame,
+            display_frame,
+            spec: *spec,
+            layer: card.layer,
+            view: Some(card.container),
             _delegate: Some(delegate),
         });
         Ok(())
@@ -178,7 +228,7 @@ define_class!(
 
     unsafe impl CAAnimationDelegate for ToastDelegate {
         /// The lifetime ended (or the animation was removed): the Toast's time
-        /// is over, so its layer leaves the panel and its registry entry
+        /// is over, so its card leaves the panel and its registry entry
         /// disappears.
         #[unsafe(method(animationDidStop:finished:))]
         fn animation_did_stop(&self, _animation: &CAAnimation, _finished: bool) {
@@ -211,21 +261,32 @@ impl ToastDelegate {
 mod tests {
     use super::{Toast, ToastRegistry};
     use objc2_quartz_core::CALayer;
+    use spool_domain::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec};
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// Record one play in the registry exactly as [`ToastRegistry::play`] does,
-    /// minus the drawing: the layer is never attached to a tree and there is no
-    /// animation delegate. `RefCell` bookkeeping is all the panic needs, and the
-    /// shape keeps these tests off the AppKit main thread (which the libtest
-    /// harness does not own) while the sequence book stays the real one.
-    fn record_play(shared: &Rc<RefCell<ToastRegistry>>, sequence: u64) {
-        shared.borrow_mut().current = Some(Toast {
+    fn record_play_kind(
+        shared: &Rc<RefCell<ToastRegistry>>,
+        sequence: u64,
+        replaces_in_place: bool,
+    ) {
+        let mut registry = shared.borrow_mut();
+        registry.entries.push(Toast {
             sequence,
+            replaces_in_place,
+            card_size: Size::new(220.0, 44.0),
+            visible_frame: Rect::new(0.0, 25.0, 1440.0, 875.0),
+            display_frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
+            spec: ToastPresentationSpec::default(),
             layer: CALayer::new(),
+            view: None,
             _delegate: None,
         });
-        shared.borrow_mut().next_sequence = sequence.saturating_add(1);
+        registry.next_sequence = sequence.saturating_add(1);
+    }
+
+    fn record_play(shared: &Rc<RefCell<ToastRegistry>>, sequence: u64) {
+        record_play_kind(shared, sequence, true);
     }
 
     #[test]
@@ -237,20 +298,11 @@ mod tests {
         );
     }
 
-    /// The regression the daemon died of: the second Toast read the in-flight
-    /// sequence out of an `if let` scrutinee, so the immutable `RefCell` borrow
-    /// covered the `borrow_mut()` in the body and aborted with "RefCell already
-    /// borrowed".
-    ///
-    /// `retire_in_flight` is the exact function `play` calls before drawing the
-    /// new Toast, so reintroducing the one-line `if let` form there turns this
-    /// test red with the same panic message the daemon logged.
     #[test]
     fn retiring_an_in_flight_toast_does_not_double_borrow() {
         let shared = Rc::new(RefCell::new(ToastRegistry::new()));
         record_play(&shared, 1);
 
-        // The second Toast's replacement step.
         ToastRegistry::retire_in_flight(&shared);
 
         assert_eq!(
@@ -264,8 +316,6 @@ mod tests {
         );
     }
 
-    /// Latest wins, three in a row on one registry: each play retires the
-    /// previous Toast and the registry still holds at most one.
     #[test]
     fn three_replacements_in_a_row_keep_one_toast() {
         let shared = Rc::new(RefCell::new(ToastRegistry::new()));
@@ -280,8 +330,6 @@ mod tests {
         }
     }
 
-    /// Nothing in flight: the replacement step borrows immutably once, sees
-    /// `None` and never calls `borrow_mut` — no panic, no book change.
     #[test]
     fn retiring_with_nothing_in_flight_is_a_no_op() {
         let shared = Rc::new(RefCell::new(ToastRegistry::new()));
@@ -290,8 +338,6 @@ mod tests {
         assert_eq!(shared.borrow().next_sequence, 1);
     }
 
-    /// A replaced Toast's fade delegate may still fire afterwards; it must not
-    /// take the newer Toast with it.
     #[test]
     fn a_late_delegate_for_a_replaced_toast_keeps_the_newer_one() {
         let shared = Rc::new(RefCell::new(ToastRegistry::new()));
@@ -302,5 +348,29 @@ mod tests {
             1,
             "Toast 2 is still playing"
         );
+    }
+
+    #[test]
+    fn info_replaces_info_while_warnings_stack_up_to_cap() {
+        let shared = Rc::new(RefCell::new(ToastRegistry::new()));
+        // Warning 1 stays while Info 2 arrives.
+        ToastRegistry::prepare_slot(&shared, false);
+        record_play_kind(&shared, 1, false);
+        ToastRegistry::prepare_slot(&shared, true);
+        record_play_kind(&shared, 2, true);
+        assert_eq!(shared.borrow().active_count(), 2);
+
+        // Info 3 replaces Info 2 but keeps Warning 1.
+        ToastRegistry::prepare_slot(&shared, true);
+        record_play_kind(&shared, 3, true);
+        assert_eq!(shared.borrow().active_count(), 2);
+
+        // Stacking past TOAST_MAX_STACK evicts the oldest entry.
+        for seq in 4..=7_u64 {
+            ToastRegistry::prepare_slot(&shared, false);
+            record_play_kind(&shared, seq, false);
+            assert!(shared.borrow().active_count() <= TOAST_MAX_STACK);
+        }
+        assert_eq!(shared.borrow().active_count(), TOAST_MAX_STACK);
     }
 }

@@ -10,7 +10,8 @@ use super::super::backdrop::BackdropColor;
 use super::super::primitives::{
     PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel,
 };
-use crate::{Rect, TOAST_DEFAULT_DURATION_MS, ToastConfig};
+use super::text::ToastText;
+use crate::{Rect, Size, TOAST_DEFAULT_DURATION_MS, ToastConfig, ToastPosition};
 
 /// Easing curve for the Toast's fade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,55 +21,67 @@ pub enum ToastEasing {
 }
 
 /// The fade's length. The dwell in [`ToastPresentationSpec::duration_ms`]
-/// ends first, then the text fades over this window.
-pub const TOAST_FADE_DURATION_MS: u32 = 300;
-/// How far the text sits below the display's visible-frame top edge, in points.
-pub const TOAST_TOP_INSET: f64 = 64.0;
-/// The font size as a fraction of the visible frame's height, so a 4K display
-/// reads the same as a 1080p one instead of shrinking into a whisper.
-pub const TOAST_FONT_SIZE_RATIO: f64 = 0.04;
-/// The floor for very short visible frames: proportional sizing must never
-/// produce an unreadable line.
-pub const TOAST_MIN_FONT_SIZE: f64 = 24.0;
-/// The box's height per point of font size. Sized for the single-line case the
-/// ticket ships; the secondary line (ticket 02's scenes) reuses the same box.
-pub const TOAST_LINE_HEIGHT_RATIO: f64 = 1.4;
-/// The text box's width as a fraction of the visible frame's width. The box is
-/// centred, so there is room for a long display name without clipping.
-pub const TOAST_WIDTH_RATIO: f64 = 0.4;
-/// The toast container's corner radius, in points. The block reads as one
-/// rounded plate; the text inside never touches the corners.
-pub const TOAST_CORNER_RADIUS: f64 = 12.0;
-/// Horizontal padding between the container's edge and the text box, in
+/// ends first, then the card slides and fades out over this window.
+pub const TOAST_FADE_DURATION_MS: u32 = 260;
+/// Breathing room below the display's visible-frame top edge (menu bar / notch
+/// bottom), in points.
+pub const TOAST_TOP_INSET: f64 = 10.0;
+/// Horizontal (and bottom) margin from the display's visible-frame edges, in
 /// points.
-pub const TOAST_PADDING_X: f64 = 24.0;
-/// Vertical padding above and below the text box, in points. Together with
-/// [`TOAST_LINE_HEIGHT_RATIO`] this is the container's height.
-pub const TOAST_PADDING_Y: f64 = 12.0;
-/// The container background's alpha when the color is semantic. The plate has
-/// to read as solid over arbitrary wallpaper without becoming a black hole.
-pub const TOAST_BACKGROUND_ALPHA: f64 = 0.72;
-/// How intense the default container shadow's blur is. `0.0` disables the
-/// shadow without touching the `enabled` switch.
-pub const TOAST_SHADOW_OPACITY: f64 = 0.35;
+pub const TOAST_EDGE_INSET: f64 = 16.0;
+/// Vertical gap between stacked notification cards, in points.
+pub const TOAST_STACK_GAP: f64 = 8.0;
+/// Maximum simultaneous stacked notification cards on one display.
+pub const TOAST_MAX_STACK: usize = 3;
+/// Minimum notification card width, in points.
+pub const TOAST_MIN_WIDTH: f64 = 180.0;
+/// Maximum notification card width, in points.
+pub const TOAST_MAX_WIDTH: f64 = 360.0;
+/// Primary title font size, in points.
+pub const TOAST_TITLE_FONT_SIZE: f64 = 14.0;
+/// Secondary detail font size, in points.
+pub const TOAST_DETAIL_FONT_SIZE: f64 = 12.0;
+/// Single-line notification card height, in points.
+pub const TOAST_SINGLE_LINE_HEIGHT: f64 = 44.0;
+/// Two-line notification card height, in points.
+pub const TOAST_TWO_LINE_HEIGHT: f64 = 58.0;
+/// Circular icon badge diameter, in points.
+pub const TOAST_ICON_BADGE_SIZE: f64 = 24.0;
+/// Horizontal gap between the icon badge and the text stack, in points.
+pub const TOAST_ICON_TEXT_GAP: f64 = 10.0;
+/// Proportional font-size ratio kept for backwards-compatible spec fields.
+pub const TOAST_FONT_SIZE_RATIO: f64 = 0.04;
+/// Floor for proportional font sizing.
+pub const TOAST_MIN_FONT_SIZE: f64 = 24.0;
+/// Box height per point of font size.
+pub const TOAST_LINE_HEIGHT_RATIO: f64 = 1.4;
+/// Default text box width ratio.
+pub const TOAST_WIDTH_RATIO: f64 = 0.4;
+/// The toast notification card's corner radius, in points.
+pub const TOAST_CORNER_RADIUS: f64 = 14.0;
+/// Horizontal padding inside the notification card, in points.
+pub const TOAST_PADDING_X: f64 = 14.0;
+/// Vertical padding inside the notification card, in points.
+pub const TOAST_PADDING_Y: f64 = 10.0;
+/// Fallback plate background alpha for non-vibrancy layer rendering.
+pub const TOAST_BACKGROUND_ALPHA: f64 = 0.78;
+/// Default container shadow opacity.
+pub const TOAST_SHADOW_OPACITY: f64 = 0.28;
 /// Blur radius of the default container shadow, in points.
-pub const TOAST_SHADOW_RADIUS: f64 = 12.0;
-/// Downward offset of the default container shadow, in points. A Toast sits
-/// near the top edge, so the shadow only ever falls inside the display.
-pub const TOAST_SHADOW_OFFSET_Y: f64 = 2.0;
-/// The default stroke width. Zero paints no border: the stroke is opt-in.
+pub const TOAST_SHADOW_RADIUS: f64 = 16.0;
+/// Downward offset of the default container shadow, in points.
+pub const TOAST_SHADOW_OFFSET_Y: f64 = -4.0;
+/// The default stroke width. Zero uses the subtle built-in hairline border.
 pub const TOAST_STROKE_WIDTH_OFF: f64 = 0.0;
 /// The stroke color used when the user only raises `stroke.width`.
 pub const TOAST_STROKE_COLOR: BackdropColor = BackdropColor::Semantic(PresentationColor::White);
-/// The shadow color every Toast casts. The plate sits on arbitrary wallpaper,
-/// so the shadow is neutral black and only its opacity is style.
+/// The shadow color every Toast casts.
 pub const TOAST_SHADOW_COLOR: BackdropColor = BackdropColor::Rgba(0, 0, 0, 0xFF);
-/// The slide-in's length. The container travels down into place while it
-/// fades in; the dwell starts once it lands.
+/// The slide-in's length, in milliseconds.
 pub const TOAST_APPEAR_DURATION_MS: u32 = 180;
-/// How far the container travels, as a fraction of its own height: the
-/// slide-in comes from above by this much, the slide-out leaves upward by
-/// the same amount.
+/// How far the notification card slides during appear/leave, in points.
+pub const TOAST_SLIDE_TRAVEL: f64 = 14.0;
+/// Slide distance ratio kept for backwards-compatible `slide_distance` callers.
 pub const TOAST_SLIDE_DISTANCE_RATIO: f64 = 0.6;
 
 /// The independent Toast window's policy: level, Space affinity and click
@@ -170,11 +183,17 @@ pub struct ToastPresentationSpec {
     pub stroke: ToastStrokeSpec,
     /// How long the text stays fully opaque, in milliseconds.
     pub duration_ms: u32,
-    /// How long the fade takes, in milliseconds. Zero removes the text the
+    /// How long the fade takes, in milliseconds. Zero removes the card the
     /// moment the dwell ends.
     pub fade_ms: u32,
+    /// Where the notification card anchors inside the display's visible frame.
+    pub position: ToastPosition,
     /// The offset from the visible frame's top edge.
     pub top_inset: f64,
+    /// Margin from the left/right/bottom edges of the visible frame.
+    pub edge_inset: f64,
+    /// Vertical gap between stacked notification cards.
+    pub stack_gap: f64,
     /// The font size as a fraction of the visible frame's height.
     pub font_size_ratio: f64,
     /// The floor for the proportional font size.
@@ -201,7 +220,10 @@ impl Default for ToastPresentationSpec {
             stroke: ToastStrokeSpec::default(),
             duration_ms: TOAST_DEFAULT_DURATION_MS,
             fade_ms: TOAST_FADE_DURATION_MS,
+            position: ToastPosition::TopCenter,
             top_inset: TOAST_TOP_INSET,
+            edge_inset: TOAST_EDGE_INSET,
+            stack_gap: TOAST_STACK_GAP,
             font_size_ratio: TOAST_FONT_SIZE_RATIO,
             min_font_size: TOAST_MIN_FONT_SIZE,
             line_height_ratio: TOAST_LINE_HEIGHT_RATIO,
@@ -221,6 +243,7 @@ impl ToastPresentationSpec {
     pub fn from_config(config: &ToastConfig) -> Option<Self> {
         config.enabled.then(|| Self {
             duration_ms: config.duration_ms,
+            position: config.position,
             shadow: ToastShadowSpec {
                 enabled: config.shadow,
                 ..ToastShadowSpec::default()
@@ -231,6 +254,24 @@ impl ToastPresentationSpec {
             },
             ..Self::default()
         })
+    }
+
+    /// Resolve the dwell duration in milliseconds for one concrete [`ToastText`]:
+    /// caller `duration_ms` wins; otherwise `level.min_default_duration_ms()`
+    /// floors the configured `duration_ms` so warnings/errors stay legible.
+    pub fn effective_duration_ms(&self, text: &ToastText) -> u32 {
+        match text.duration_ms {
+            Some(override_ms) => override_ms,
+            None => self.duration_ms.max(text.level.min_default_duration_ms()),
+        }
+    }
+
+    /// Return a spec copy with `duration_ms` resolved for `text`.
+    pub fn resolved_for(&self, text: &ToastText) -> Self {
+        Self {
+            duration_ms: self.effective_duration_ms(text),
+            ..*self
+        }
     }
 
     /// The dwell in Core Animation's seconds unit.
@@ -288,21 +329,67 @@ impl ToastPresentationSpec {
         (visible_frame.size.height * self.font_size_ratio).max(self.min_font_size)
     }
 
-    /// The container plate, in engine coordinates (global top-left).
-    ///
-    /// Horizontally centred on the visible frame, `top_inset` below its top
-    /// edge. The plate is the text box plus [`Self::padding_x`] and
-    /// [`Self::padding_y`]; the animation's travel distance derives from its
-    /// height. The rectangle is pure geometry; the layer frame goes through the
-    /// panel's own conversion funnel afterwards.
+    /// Compact notification card size fitted to `text`, clamped to
+    /// `[TOAST_MIN_WIDTH, TOAST_MAX_WIDTH]`.
+    pub fn card_size(&self, text: &ToastText) -> Size {
+        let estimate_line = |line: &str, font_pt: f64| -> f64 {
+            line.chars()
+                .map(|ch| {
+                    if ch.is_ascii() {
+                        font_pt * 0.62
+                    } else {
+                        font_pt * 1.05
+                    }
+                })
+                .sum()
+        };
+        let primary_w = estimate_line(&text.primary, TOAST_TITLE_FONT_SIZE);
+        let secondary_w = text
+            .secondary
+            .as_deref()
+            .map_or(0.0, |line| estimate_line(line, TOAST_DETAIL_FONT_SIZE));
+        let text_w = primary_w.max(secondary_w);
+        let width = (2.0 * self.padding_x + TOAST_ICON_BADGE_SIZE + TOAST_ICON_TEXT_GAP + text_w)
+            .clamp(TOAST_MIN_WIDTH, TOAST_MAX_WIDTH);
+        let height = if text.secondary.is_some() {
+            TOAST_TWO_LINE_HEIGHT
+        } else {
+            TOAST_SINGLE_LINE_HEIGHT
+        };
+        Size::new(width, height)
+    }
+
+    /// Place a notification card of `size` inside `visible_frame` according to
+    /// [`Self::position`] and `stack_offset` (vertical offset for stacked cards
+    /// away from the anchored edge), in engine coordinates (global top-left).
+    pub fn toast_rect_for(&self, visible_frame: Rect, size: Size, stack_offset: f64) -> Rect {
+        let width = size.width.min(visible_frame.size.width.max(0.0));
+        let height = size.height;
+        let x = match self.position {
+            ToastPosition::TopLeft | ToastPosition::BottomLeft => {
+                visible_frame.origin.x + self.edge_inset
+            }
+            ToastPosition::TopCenter | ToastPosition::BottomCenter => {
+                visible_frame.origin.x + (visible_frame.size.width - width) / 2.0
+            }
+            ToastPosition::TopRight | ToastPosition::BottomRight => {
+                visible_frame.origin.x + visible_frame.size.width - self.edge_inset - width
+            }
+        };
+        let y = if self.position.is_top() {
+            visible_frame.origin.y + self.top_inset + stack_offset
+        } else {
+            visible_frame.origin.y + visible_frame.size.height
+                - self.edge_inset
+                - height
+                - stack_offset
+        };
+        Rect::new(x, y, width, height)
+    }
+
+    /// Default single-card container plate, in engine coordinates (global
+    /// top-left).
     pub fn toast_rect(&self, visible_frame: Rect) -> Rect {
-        let font_size = self.font_size(visible_frame);
-        let width = visible_frame.size.width * self.width_ratio;
-        Rect::new(
-            visible_frame.origin.x + (visible_frame.size.width - width) / 2.0,
-            visible_frame.origin.y + self.top_inset,
-            width,
-            font_size * self.line_height_ratio + 2.0 * self.padding_y,
-        )
+        self.toast_rect_for(visible_frame, self.card_size(&ToastText::new("")), 0.0)
     }
 }

@@ -223,12 +223,99 @@ where
         spool_domain::owner_display(&displays, space).cloned()
     }
 
-    /// The owner display of the current Space: the window and anchor a global
-    /// scene draws on. `None` means the engine has no Current Space or the
-    /// display cannot be read.
+    /// The owner display of the current Space, falling back to the active
+    /// display when no current Space is adopted yet.
     fn current_space_toast_anchor(&mut self) -> Option<DisplayInfo> {
-        let space = self.spaces.current_space()?;
-        self.owner_display_for_space(space)
+        if let Some(space) = self.spaces.current_space()
+            && let Some(display) = self.owner_display_for_space(space)
+        {
+            return Some(display);
+        }
+        let displays = self.desktop.displays().ok()?;
+        self.focus_display(&displays)
+    }
+
+    /// General-purpose caller entry for emitting any [`ToastText`] (with
+    /// semantic level and optional caller-specified `duration_ms`) on the
+    /// active display.
+    #[allow(dead_code)]
+    pub(crate) fn announce_toast(&mut self, text: &ToastText) {
+        let Some(display) = self.current_space_toast_anchor() else {
+            return;
+        };
+        self.present_toast(&display, text);
+    }
+
+    /// Emit an `Info` notification with optional detail and caller duration.
+    #[allow(dead_code)]
+    pub(crate) fn announce_info(
+        &mut self,
+        title: impl Into<String>,
+        detail: Option<String>,
+        duration_ms: Option<u32>,
+    ) {
+        let mut text = ToastText::info(title);
+        if let Some(detail) = detail {
+            text = text.with_detail(detail);
+        }
+        if let Some(ms) = duration_ms {
+            text = text.with_duration_ms(ms);
+        }
+        self.announce_toast(&text);
+    }
+
+    /// Emit a `Success` notification with optional detail and caller duration.
+    #[allow(dead_code)]
+    pub(crate) fn announce_success(
+        &mut self,
+        title: impl Into<String>,
+        detail: Option<String>,
+        duration_ms: Option<u32>,
+    ) {
+        let mut text = ToastText::success(title);
+        if let Some(detail) = detail {
+            text = text.with_detail(detail);
+        }
+        if let Some(ms) = duration_ms {
+            text = text.with_duration_ms(ms);
+        }
+        self.announce_toast(&text);
+    }
+
+    /// Emit a `Warning` notification with optional detail and caller duration.
+    #[allow(dead_code)]
+    pub(crate) fn announce_warning(
+        &mut self,
+        title: impl Into<String>,
+        detail: Option<String>,
+        duration_ms: Option<u32>,
+    ) {
+        let mut text = ToastText::warning(title);
+        if let Some(detail) = detail {
+            text = text.with_detail(detail);
+        }
+        if let Some(ms) = duration_ms {
+            text = text.with_duration_ms(ms);
+        }
+        self.announce_toast(&text);
+    }
+
+    /// Emit an `Error` notification with optional detail and caller duration.
+    #[allow(dead_code)]
+    pub(crate) fn announce_error(
+        &mut self,
+        title: impl Into<String>,
+        detail: Option<String>,
+        duration_ms: Option<u32>,
+    ) {
+        let mut text = ToastText::error(title);
+        if let Some(detail) = detail {
+            text = text.with_detail(detail);
+        }
+        if let Some(ms) = duration_ms {
+            text = text.with_duration_ms(ms);
+        }
+        self.announce_toast(&text);
     }
 
     /// The tiling switch scene: `TILING ON` / `TILING OFF`.

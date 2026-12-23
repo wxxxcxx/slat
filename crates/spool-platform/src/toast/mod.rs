@@ -21,6 +21,7 @@
 //! [`presenter::ToastPresenter`] owns one window per display and routes every
 //! request to the target display, honouring global latest-wins.
 
+mod card;
 mod facts;
 mod presenter;
 mod registry;
@@ -31,7 +32,7 @@ mod tests;
 pub use facts::ToastWindowFacts;
 pub(crate) use presenter::ToastPresenter;
 
-use crate::overlay::{engine_layer_frame, place_layer};
+use crate::overlay::place_layer;
 use crate::presentation;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
@@ -111,20 +112,26 @@ impl ToastWindow {
         })
     }
 
-    /// Play one Toast against this display's visible frame. The Toast
-    /// rectangle is the spec's top-centre box converted through the same
-    /// engine → layer funnel every other window member uses.
+    /// Play one Toast against this display's visible frame. The Toast resolves
+    /// caller/level duration, computes its notification card frame according to
+    /// `spec.position`, and plays a native frosted-glass card (with stacking
+    /// for warnings/errors and in-place replacement for high-frequency info).
     pub(crate) fn play_toast(
         &mut self,
         visible_frame: Rect,
         text: &ToastText,
         spec: &ToastPresentationSpec,
     ) -> Result<(), String> {
-        let toast = spec.toast_rect(visible_frame);
-        let frame = engine_layer_frame(toast, self.display_frame);
-        let font_size = spec.font_size(visible_frame);
+        let resolved = spec.resolved_for(text);
         let shared = Rc::clone(&self.toasts);
-        ToastRegistry::play(&shared, &self.root, frame, font_size, text, spec)
+        ToastRegistry::play_card(
+            &shared,
+            &self.content,
+            visible_frame,
+            self.display_frame,
+            text,
+            &resolved,
+        )
     }
 
     /// Retract the in-flight Toast; the window stays resident and empty. A

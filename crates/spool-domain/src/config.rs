@@ -201,27 +201,60 @@ impl Default for StandInControlsConfig {
     }
 }
 
-/// Where the Toast sits on the display. `top` is the only legal value this
-/// build supports; `center`/`bottom` are reserved for a later ticket, so the
-/// config refuses them instead of silently accepting an unimplemented value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where the Toast notification card sits on the display's visible frame.
+/// `"top"` is accepted in config as a backwards-compatible alias for
+/// `TopCenter`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastPosition {
-    Top,
+    TopLeft,
+    #[default]
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
 }
 
 impl ToastPosition {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Top => "top",
+            Self::TopLeft => "top-left",
+            Self::TopCenter => "top-center",
+            Self::TopRight => "top-right",
+            Self::BottomLeft => "bottom-left",
+            Self::BottomCenter => "bottom-center",
+            Self::BottomRight => "bottom-right",
         }
+    }
+
+    /// Parse a config string into a [`ToastPosition`]. Legacy `"top"` maps to
+    /// [`Self::TopCenter`].
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "top-left" => Some(Self::TopLeft),
+            "top-center" | "top" => Some(Self::TopCenter),
+            "top-right" => Some(Self::TopRight),
+            "bottom-left" => Some(Self::BottomLeft),
+            "bottom-center" => Some(Self::BottomCenter),
+            "bottom-right" => Some(Self::BottomRight),
+            _ => None,
+        }
+    }
+
+    pub const fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+    }
+
+    pub const fn is_bottom(self) -> bool {
+        !self.is_top()
     }
 }
 
-/// The transient Toast hint drawn on the Interaction Overlay.
+/// The transient Toast notification drawn on each display's Toast window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToastConfig {
     pub enabled: bool,
-    /// How long the text stays fully opaque, in milliseconds.
+    /// How long an `Info` Toast stays fully opaque, in milliseconds.
     pub duration_ms: u32,
     pub position: ToastPosition,
     /// Whether the container casts its default shadow.
@@ -235,7 +268,7 @@ impl Default for ToastConfig {
         Self {
             enabled: true,
             duration_ms: TOAST_DEFAULT_DURATION_MS,
-            position: ToastPosition::Top,
+            position: ToastPosition::TopCenter,
             shadow: true,
             stroke: ToastStrokeConfig::default(),
         }

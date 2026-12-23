@@ -1,40 +1,37 @@
-//! The one method that builds a Toast's look (`.scratch/toast-style/issues/01`).
-//!
-//! A Toast is a rounded plate with the text centred inside it: a container
-//! `CALayer` carrying the background, corner radius, shadow and optional stroke,
-//! plus one `CATextLayer` sublayer. [`build_toast`] is the only entry point, so
-//! every style number comes from [`spool_domain::ToastPresentationSpec`] and the
-//! platform never invents a radius, an alpha or a duration of its own.
-//!
-//! The lifetime is one [`CAAnimationGroup`]: the plate slides down from above
-//! while it fades in (the spec's appear beat), holds for the dwell, then slides
-//! up and fades out. The layer's model state is the end state (invisible), and
-//! the group is `fillMode = backwards` so the first rendered frame already shows
-//! the off-screen start instead of the model position.
+//! Core Animation lifetime tracks and plate style builders for Toast.
 
+#[cfg(test)]
 use crate::overlay::{place_layer, without_implicit_animations};
+#[cfg(test)]
 use crate::presentation;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+#[cfg(test)]
 use objc2_core_foundation::CGSize;
-use objc2_foundation::{NSArray, NSNumber, NSRect, NSString};
+#[cfg(test)]
+use objc2_foundation::NSRect;
+use objc2_foundation::{NSArray, NSNumber, NSString};
 use objc2_quartz_core::{
     CAAnimation, CAAnimationGroup, CAKeyframeAnimation, CAMediaTiming, CAMediaTimingFunction,
-    CATextLayer, kCAAlignmentCenter, kCAFillModeBackwards, kCAMediaTimingFunctionEaseOut,
-    kCAMediaTimingFunctionLinear,
+    kCAFillModeBackwards, kCAMediaTimingFunctionEaseOut, kCAMediaTimingFunctionLinear,
 };
+#[cfg(test)]
+use objc2_quartz_core::{CATextLayer, kCAAlignmentCenter};
+#[cfg(test)]
 use spool_domain::{
-    BackdropPaint, TOAST_SHADOW_COLOR, ToastEasing, ToastPresentationSpec, ToastShadowSpec,
-    ToastStrokeSpec, ToastText,
+    BackdropPaint, TOAST_SHADOW_COLOR, ToastShadowSpec, ToastStrokeSpec, ToastText,
 };
+use spool_domain::{TOAST_SLIDE_TRAVEL, ToastEasing, ToastPresentationSpec};
 
 /// The two layers one Toast owns and the lifetime it plays.
+#[cfg(test)]
 pub(super) struct ToastLayers {
     /// The plate: background, corner radius, shadow, stroke, and the text
     /// sublayer.
     pub(super) container: Retained<objc2_quartz_core::CALayer>,
     /// The slide-in → dwell → slide-out group. The caller sets its delegate and
     /// attaches it after inserting the layer.
+    #[expect(dead_code)]
     pub(super) animation: Retained<CAAnimationGroup>,
 }
 
@@ -44,6 +41,7 @@ pub(super) struct ToastLayers {
 /// origin); `font_size` is resolved by the spec. Geometry goes through the
 /// panel's funnel, and the container is the layer the animation's `position.y`
 /// is read from.
+#[cfg(test)]
 pub(super) fn build_toast(
     frame: NSRect,
     font_size: f64,
@@ -77,7 +75,7 @@ pub(super) fn build_toast(
     }
 }
 
-/// Everything the plate paints, all of it from the spec.
+#[cfg(test)]
 fn apply_plate(layer: &objc2_quartz_core::CALayer, spec: &ToastPresentationSpec) {
     layer.setCornerRadius(spec.corner_radius);
     layer.setBackgroundColor(Some(&paint_color(spec.background, spec.background_alpha)));
@@ -85,9 +83,7 @@ fn apply_plate(layer: &objc2_quartz_core::CALayer, spec: &ToastPresentationSpec)
     apply_stroke(layer, spec.stroke);
 }
 
-/// The plate's shadow. `enabled = false` zeroes the opacity instead of skipping
-/// the properties, so a layer never inherits a stale shadow from a previous
-/// style.
+#[cfg(test)]
 fn apply_shadow(layer: &objc2_quartz_core::CALayer, shadow: ToastShadowSpec) {
     let opacity: f32 = if shadow.enabled {
         shadow.opacity as f32
@@ -100,7 +96,7 @@ fn apply_shadow(layer: &objc2_quartz_core::CALayer, shadow: ToastShadowSpec) {
     layer.setShadowOffset(CGSize::new(0.0, shadow.offset_y));
 }
 
-/// The plate's border. A zero (or negative) width paints nothing, per the spec.
+#[cfg(test)]
 fn apply_stroke(layer: &objc2_quartz_core::CALayer, stroke: ToastStrokeSpec) {
     let width = stroke.width.max(0.0);
     layer.setBorderWidth(width);
@@ -111,7 +107,7 @@ fn apply_stroke(layer: &objc2_quartz_core::CALayer, stroke: ToastStrokeSpec) {
     }
 }
 
-/// The text box inside the plate: the container less the spec's padding.
+#[cfg(test)]
 fn text_frame(container: NSRect, spec: &ToastPresentationSpec) -> NSRect {
     let width = (container.size.width - 2.0 * spec.padding_x).max(0.0);
     let height = (container.size.height - 2.0 * spec.padding_y).max(0.0);
@@ -121,7 +117,7 @@ fn text_frame(container: NSRect, spec: &ToastPresentationSpec) -> NSRect {
     )
 }
 
-/// A configured colour with the requested alpha, ready for `CALayer`.
+#[cfg(test)]
 fn paint_color(
     color: spool_domain::BackdropColor,
     alpha: f64,
@@ -129,16 +125,12 @@ fn paint_color(
     presentation::backdrop_color(BackdropPaint { color, alpha }).CGColor()
 }
 
-/// The same colour fully opaque; the plate background is the only paint that
-/// carries its own alpha.
+#[cfg(test)]
 fn solid_color(color: spool_domain::BackdropColor) -> Retained<objc2_core_graphics::CGColor> {
     paint_color(color, 1.0)
 }
 
-/// The lifetime: slide in + fade in, hold, slide out + fade out, as one group.
-///
-/// `final_y` is the plate's model `position.y` (AppKit grows upward, so the
-/// slide-in starts above it and the slide-out leaves upward again).
+#[cfg(test)]
 fn lifetime_animation(
     spec: &ToastPresentationSpec,
     final_y: f64,
@@ -170,6 +162,56 @@ fn lifetime_animation(
     group.setAnimations(Some(&NSArray::from_retained_slice(&[
         animation_object(opacity),
         animation_object(slide),
+    ])));
+    group.setFillMode(unsafe { kCAFillModeBackwards });
+    group.setRemovedOnCompletion(true);
+    group
+}
+
+/// The card lifetime group for native notification cards: directional slide
+/// (from above for `top-*`, from below for `bottom-*`) + fade + subtle scale.
+pub(super) fn card_lifetime_animation(
+    spec: &ToastPresentationSpec,
+    final_y: f64,
+) -> Retained<CAAnimationGroup> {
+    let lifetime = spec.lifetime_seconds();
+    let appear = spec.appear_fraction();
+    let hold = spec.hold_fraction();
+    let signed_travel = if spec.position.is_top() {
+        TOAST_SLIDE_TRAVEL
+    } else {
+        -TOAST_SLIDE_TRAVEL
+    };
+    let key_times = [0.0, appear, hold, 1.0];
+
+    let opacity = keyframe(
+        "opacity",
+        &opacity_values(),
+        &key_times,
+        spec.easing,
+        lifetime,
+    );
+    let slide = keyframe(
+        "position.y",
+        &slide_values(final_y, signed_travel),
+        &key_times,
+        spec.easing,
+        lifetime,
+    );
+    let scale = keyframe(
+        "transform.scale",
+        &[0.96, 1.0, 1.0, 0.96],
+        &key_times,
+        spec.easing,
+        lifetime,
+    );
+
+    let group = CAAnimationGroup::new();
+    group.setDuration(lifetime);
+    group.setAnimations(Some(&NSArray::from_retained_slice(&[
+        animation_object(opacity),
+        animation_object(slide),
+        animation_object(scale),
     ])));
     group.setFillMode(unsafe { kCAFillModeBackwards });
     group.setRemovedOnCompletion(true);
@@ -249,6 +291,7 @@ fn any_object(value: f64) -> Retained<AnyObject> {
     unsafe { Retained::cast_unchecked::<AnyObject>(NSNumber::numberWithDouble(value)) }
 }
 
+#[cfg(test)]
 fn any_text(value: &str) -> Retained<AnyObject> {
     // SAFETY: `NSString` is an `NSObject` and the cast only erases the concrete
     // class; the retained object stays alive through the returned handle.
@@ -404,10 +447,9 @@ mod tests {
             easing: ToastEasing::Linear,
             ..ToastPresentationSpec::default()
         };
-        assert_eq!(
-            linear.appear_fraction(),
-            180.0 / 1280.0,
-            "the appear beat is 180ms of the 1280ms lifetime"
+        assert!(
+            (linear.appear_fraction() - 180.0 / 1240.0).abs() < 1e-12,
+            "the appear beat is 180ms of the 1240ms lifetime"
         );
     }
 }

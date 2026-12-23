@@ -16,17 +16,20 @@ mod spec;
 mod text;
 
 pub use spec::{
-    TOAST_APPEAR_DURATION_MS, TOAST_BACKGROUND_ALPHA, TOAST_CORNER_RADIUS, TOAST_FADE_DURATION_MS,
-    TOAST_FONT_SIZE_RATIO, TOAST_LINE_HEIGHT_RATIO, TOAST_MIN_FONT_SIZE, TOAST_PADDING_X,
-    TOAST_PADDING_Y, TOAST_SHADOW_COLOR, TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY,
-    TOAST_SHADOW_RADIUS, TOAST_SLIDE_DISTANCE_RATIO, TOAST_STROKE_COLOR, TOAST_STROKE_WIDTH_OFF,
-    TOAST_TOP_INSET, TOAST_WIDTH_RATIO, ToastEasing, ToastPresentationSpec, ToastShadowSpec,
-    ToastStrokeSpec, ToastWindowPresentationSpec,
+    TOAST_APPEAR_DURATION_MS, TOAST_BACKGROUND_ALPHA, TOAST_CORNER_RADIUS, TOAST_DETAIL_FONT_SIZE,
+    TOAST_EDGE_INSET, TOAST_FADE_DURATION_MS, TOAST_FONT_SIZE_RATIO, TOAST_ICON_BADGE_SIZE,
+    TOAST_ICON_TEXT_GAP, TOAST_LINE_HEIGHT_RATIO, TOAST_MAX_STACK, TOAST_MAX_WIDTH,
+    TOAST_MIN_FONT_SIZE, TOAST_MIN_WIDTH, TOAST_PADDING_X, TOAST_PADDING_Y, TOAST_SHADOW_COLOR,
+    TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY, TOAST_SHADOW_RADIUS, TOAST_SINGLE_LINE_HEIGHT,
+    TOAST_SLIDE_DISTANCE_RATIO, TOAST_SLIDE_TRAVEL, TOAST_STACK_GAP, TOAST_STROKE_COLOR,
+    TOAST_STROKE_WIDTH_OFF, TOAST_TITLE_FONT_SIZE, TOAST_TOP_INSET, TOAST_TWO_LINE_HEIGHT,
+    TOAST_WIDTH_RATIO, ToastEasing, ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec,
+    ToastWindowPresentationSpec,
 };
 pub use text::{
     TOAST_FLOATING, TOAST_MAXIMIZE_OFF, TOAST_MAXIMIZE_ON, TOAST_REASON_STAGE_MANAGER,
     TOAST_SHARE_DECIMALS, TOAST_TILING, TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED,
-    ToastText,
+    ToastLevel, ToastText,
 };
 
 #[cfg(test)]
@@ -40,17 +43,17 @@ mod tests {
     fn defaults_hold_the_documented_beats() {
         let spec = ToastPresentationSpec::default();
         assert_eq!(spec.duration_ms, 800, "the dwell is 800ms");
-        assert_eq!(spec.fade_ms, TOAST_FADE_DURATION_MS, "the fade is 300ms");
+        assert_eq!(spec.fade_ms, TOAST_FADE_DURATION_MS, "the fade is 260ms");
         assert_eq!(spec.top_inset, TOAST_TOP_INSET);
         assert_eq!(spec.font_size_ratio, TOAST_FONT_SIZE_RATIO);
         assert_eq!(
             spec.lifetime_seconds(),
-            1.28,
-            "180ms slide-in + 800ms dwell + 300ms fade"
+            1.24,
+            "180ms slide-in + 800ms dwell + 260ms fade"
         );
         assert_eq!(
             spec.hold_fraction(),
-            980.0 / 1280.0,
+            980.0 / 1240.0,
             "the plate is opaque from the landing through the dwell"
         );
     }
@@ -85,7 +88,7 @@ mod tests {
     fn the_slide_comes_from_a_fraction_of_the_plate_height() {
         let spec = ToastPresentationSpec::default();
         assert_eq!(spec.appear_seconds(), 0.18, "the slide-in is 180ms");
-        assert_eq!(spec.appear_fraction(), 180.0 / 1280.0);
+        assert!((spec.appear_fraction() - 180.0 / 1240.0).abs() < 1e-12);
         assert_eq!(spec.slide_distance(100.0), 60.0);
         assert_eq!(spec.slide_distance(0.0), 0.0);
         assert_eq!(
@@ -172,14 +175,40 @@ mod tests {
         let spec = ToastPresentationSpec::default();
         let visible = Rect::new(100.0, 50.0, 1000.0, 800.0);
         let rect = spec.toast_rect(visible);
-        assert_eq!(rect.origin.x, 100.0 + (1000.0 - 400.0) / 2.0);
+        assert_eq!(rect.origin.x, 100.0 + (1000.0 - rect.size.width) / 2.0);
         assert_eq!(rect.origin.y, 50.0 + TOAST_TOP_INSET);
-        assert_eq!(rect.size.width, 400.0);
+        assert_eq!(rect.size.width, TOAST_MIN_WIDTH);
+        assert_eq!(rect.size.height, TOAST_SINGLE_LINE_HEIGHT);
+    }
+
+    #[test]
+    fn positions_levels_and_caller_duration_resolve_cleanly() {
+        let visible = Rect::new(0.0, 38.0, 1440.0, 862.0);
+        let text = ToastText::warning("TILING PAUSED")
+            .with_detail("Stage Manager")
+            .with_duration_ms(4500);
+        let spec = ToastPresentationSpec {
+            position: crate::ToastPosition::BottomRight,
+            ..ToastPresentationSpec::default()
+        };
+        assert_eq!(spec.effective_duration_ms(&text), 4500);
+        let default_warn = ToastText::warning("Heads up");
+        assert_eq!(spec.effective_duration_ms(&default_warn), 2200);
+        let default_err = ToastText::error("Failed");
+        assert_eq!(spec.effective_duration_ms(&default_err), 3000);
+        let size = spec.card_size(&text);
+        assert_eq!(size.height, TOAST_TWO_LINE_HEIGHT);
+        let bottom_right = spec.toast_rect_for(visible, size, 0.0);
         assert_eq!(
-            rect.size.height,
-            800.0 * 0.04 * 1.4 + 2.0 * TOAST_PADDING_Y,
-            "the plate is the text box plus the vertical padding"
+            bottom_right.origin.x,
+            visible.origin.x + visible.size.width - TOAST_EDGE_INSET - size.width
         );
+        assert_eq!(
+            bottom_right.origin.y,
+            visible.origin.y + visible.size.height - TOAST_EDGE_INSET - size.height
+        );
+        let stacked = spec.toast_rect_for(visible, size, size.height + TOAST_STACK_GAP);
+        assert!(stacked.origin.y < bottom_right.origin.y);
     }
 
     #[test]

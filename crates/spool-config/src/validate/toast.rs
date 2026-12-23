@@ -32,15 +32,16 @@ impl Validator<'_> {
             Some(value) => {
                 let position_path = field_path(path, "position");
                 let text = self.string(value, &position_path)?;
-                if text == ToastPosition::Top.as_str() {
-                    ToastPosition::Top
-                } else {
-                    return Err(self.value_error(
+                ToastPosition::parse(&text).ok_or_else(|| {
+                    self.value_error(
                         value,
                         &position_path,
-                        format!("expected \"top\", found \"{text}\""),
-                    ));
-                }
+                        format!(
+                            "expected \"top-left\", \"top-center\", \"top-right\", \
+                             \"bottom-left\", \"bottom-center\" or \"bottom-right\", found \"{text}\""
+                        ),
+                    )
+                })?
             }
             None => built_in.position,
         };

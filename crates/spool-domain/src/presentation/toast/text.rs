@@ -21,7 +21,46 @@ pub const TOAST_SHARE_DECIMALS: usize = 3;
 /// The reason line the pause scene puts under `TILING PAUSED`.
 pub const TOAST_REASON_STAGE_MANAGER: &str = "Stage Manager";
 
-/// The text contract: one primary line plus an optional secondary line.
+/// The semantic severity of a Toast notification.
+///
+/// Controls the icon badge, accent tint, default minimum dwell duration, and
+/// whether a newer Toast replaces an in-flight one (`Info`) or stacks
+/// (`Success`, `Warning`, `Error`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToastLevel {
+    #[default]
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+impl ToastLevel {
+    /// Minimum default dwell duration in milliseconds when the caller does not
+    /// specify an explicit `duration_ms` override.
+    pub const fn min_default_duration_ms(self) -> u32 {
+        match self {
+            Self::Info => 0,
+            Self::Success => 1500,
+            Self::Warning => 2200,
+            Self::Error => 3000,
+        }
+    }
+
+    /// SF Symbol name for the notification badge.
+    pub const fn symbol_name(self) -> &'static str {
+        match self {
+            Self::Info => "info.circle.fill",
+            Self::Success => "checkmark.circle.fill",
+            Self::Warning => "exclamationmark.triangle.fill",
+            Self::Error => "xmark.circle.fill",
+        }
+    }
+}
+
+/// The text and semantics contract for one Toast notification: a primary title,
+/// an optional secondary detail line, a semantic [`ToastLevel`], and an
+/// optional caller-specified display duration (`duration_ms`).
 ///
 /// The literal strings live here so the daemon never invents copy and the
 /// platform never composes a sentence. Every scene of the toast spec has its
@@ -30,23 +69,76 @@ pub const TOAST_REASON_STAGE_MANAGER: &str = "Stage Manager";
 pub struct ToastText {
     pub primary: String,
     pub secondary: Option<String>,
+    pub level: ToastLevel,
+    /// Optional caller override for the dwell duration in milliseconds.
+    /// `None` uses the spec's configured/level default.
+    pub duration_ms: Option<u32>,
 }
 
 impl ToastText {
-    /// One line of text.
+    /// One line of `Info` text.
     pub fn new(primary: impl Into<String>) -> Self {
         Self {
             primary: primary.into(),
             secondary: None,
+            level: ToastLevel::Info,
+            duration_ms: None,
         }
     }
 
-    /// One primary line with a secondary detail line.
+    /// One primary line with a secondary detail line (`Info` level).
     pub fn with_secondary(primary: impl Into<String>, secondary: impl Into<String>) -> Self {
         Self {
             primary: primary.into(),
             secondary: Some(secondary.into()),
+            level: ToastLevel::Info,
+            duration_ms: None,
         }
+    }
+
+    /// Construct an `Info` notification.
+    pub fn info(primary: impl Into<String>) -> Self {
+        Self::new(primary).with_level(ToastLevel::Info)
+    }
+
+    /// Construct a `Success` notification.
+    pub fn success(primary: impl Into<String>) -> Self {
+        Self::new(primary).with_level(ToastLevel::Success)
+    }
+
+    /// Construct a `Warning` notification.
+    pub fn warning(primary: impl Into<String>) -> Self {
+        Self::new(primary).with_level(ToastLevel::Warning)
+    }
+
+    /// Construct an `Error` notification.
+    pub fn error(primary: impl Into<String>) -> Self {
+        Self::new(primary).with_level(ToastLevel::Error)
+    }
+
+    /// Attach or replace the secondary detail line.
+    pub fn with_detail(mut self, secondary: impl Into<String>) -> Self {
+        self.secondary = Some(secondary.into());
+        self
+    }
+
+    /// Set the semantic [`ToastLevel`].
+    pub const fn with_level(mut self, level: ToastLevel) -> Self {
+        self.level = level;
+        self
+    }
+
+    /// Override the display dwell duration in milliseconds for this call.
+    pub const fn with_duration_ms(mut self, duration_ms: u32) -> Self {
+        self.duration_ms = Some(duration_ms);
+        self
+    }
+
+    /// High-frequency `Info` status hints replace the previous `Info` toast
+    /// in-place instead of stacking, whereas `Success`/`Warning`/`Error`
+    /// notifications stack so they are not overwritten by a rapid Space switch.
+    pub const fn replaces_in_place(&self) -> bool {
+        matches!(self.level, ToastLevel::Info)
     }
 
     /// The Space scene: `<ordinal> / <total>` in the owner display's own
@@ -81,10 +173,10 @@ impl ToastText {
     }
 
     /// The Stage Manager pause scene: `TILING PAUSED` with the reason below
-    /// it, so a user who never opened the setting still learns where the
-    /// pause comes from.
+    /// it, styled as a `Warning` notification.
     pub fn pause(reason: PauseReason) -> Self {
         Self::with_secondary(TOAST_TILING_PAUSED, pause_reason_label(reason))
+            .with_level(ToastLevel::Warning)
     }
 
     /// The window layer scene: `FLOATING` / `TILING`.

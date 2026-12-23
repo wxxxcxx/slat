@@ -113,7 +113,10 @@ fn toast_defaults_and_parses_its_three_fields() {
     let default = LayoutConfig::default();
     assert!(default.toast.enabled);
     assert_eq!(default.toast.duration_ms, 800);
-    assert_eq!(default.toast.position, spool_domain::ToastPosition::Top);
+    assert_eq!(
+        default.toast.position,
+        spool_domain::ToastPosition::TopCenter
+    );
     assert!(default.toast.shadow, "the plate shadow is on by default");
     assert_eq!(
         default.toast.stroke.width, 0.0,
@@ -126,6 +129,7 @@ fn toast_defaults_and_parses_its_three_fields() {
         .toast;
     assert!(!explicit.enabled);
     assert_eq!(explicit.duration_ms, 0);
+    assert_eq!(explicit.position, spool_domain::ToastPosition::TopCenter);
     assert_eq!(
         explicit,
         parse("toast = { enabled = false, durationMs = 0 }")
@@ -136,7 +140,21 @@ fn toast_defaults_and_parses_its_three_fields() {
 
     let partial = parse("toast = { durationMs = 1200 }").unwrap().toast;
     assert!(partial.enabled);
-    assert_eq!(partial.position, spool_domain::ToastPosition::Top);
+    assert_eq!(partial.position, spool_domain::ToastPosition::TopCenter);
+
+    for (raw, expected) in [
+        ("top-left", spool_domain::ToastPosition::TopLeft),
+        ("top-center", spool_domain::ToastPosition::TopCenter),
+        ("top-right", spool_domain::ToastPosition::TopRight),
+        ("bottom-left", spool_domain::ToastPosition::BottomLeft),
+        ("bottom-center", spool_domain::ToastPosition::BottomCenter),
+        ("bottom-right", spool_domain::ToastPosition::BottomRight),
+    ] {
+        let parsed = parse(&format!("toast = {{ position = \"{raw}\" }}"))
+            .unwrap()
+            .toast;
+        assert_eq!(parsed.position, expected);
+    }
 
     let styled = parse("toast = { shadow = false, stroke = { color = \"accent\", width = 2 } }")
         .unwrap()
