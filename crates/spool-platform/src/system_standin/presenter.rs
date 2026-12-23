@@ -1,10 +1,10 @@
 use super::chrome::ResidentChromeLayers;
 use super::helpers::{
     badge_owner_pid, band_is_above_snapshot, configure_effect_layer, constrain_centered_badge,
-    icon_is_above_snapshot, pin_edges_to_superview, relax_image_view_priorities,
-    standin_effect_state,
+    icon_is_above_snapshot, pin_edges_to_superview, standin_effect_state,
 };
 use super::picture::SnapshotPictureCache;
+use super::snapshot_buffer::SnapshotImageBuffer;
 use super::types::{
     FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING, StandInBadgeAttributes, StandInBandAttributes,
     StandInWindow, StandInWindowAttributes,
@@ -108,7 +108,8 @@ impl SystemStandInPresenter {
             has_shadow: window.hasShadow(),
             corner_radius: layer.as_ref().map_or(0.0, |layer| layer.cornerRadius()),
             masks_to_bounds: layer.as_ref().is_some_and(|layer| layer.masksToBounds()),
-            stretches_snapshot: standin.snapshot_view.imageScaling() == SNAPSHOT_IMAGE_SCALING,
+            stretches_snapshot: standin.snapshot_buffer.active_view().imageScaling()
+                == SNAPSHOT_IMAGE_SCALING,
             resident_chrome_visible: !standin.resident_chrome_view.isHidden(),
             resident_chrome_badge_visible: !transition
                 && standin
@@ -116,7 +117,7 @@ impl SystemStandInPresenter {
                     .as_ref()
                     .is_some_and(|chrome| chrome.badge_shown()),
             snapshot_fills_bounds: {
-                let frame = standin.snapshot_view.frame();
+                let frame = standin.snapshot_buffer.active_view().frame();
                 let bounds = standin.effect_view.bounds();
                 frame.origin.x.abs() < f64::EPSILON
                     && frame.origin.y.abs() < f64::EPSILON
@@ -140,7 +141,7 @@ impl SystemStandInPresenter {
                         .unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0)),
                     above_snapshot: band_is_above_snapshot(
                         &standin.effect_view,
-                        &standin.snapshot_view,
+                        &standin.snapshot_buffer.container,
                         &standin.band_view,
                         controls.band_layer(),
                     ),
@@ -177,7 +178,7 @@ impl SystemStandInPresenter {
                 owner_pid: standin.owner_pid,
                 above_snapshot: icon_is_above_snapshot(
                     &standin.effect_view,
-                    &standin.snapshot_view,
+                    &standin.snapshot_buffer.container,
                     &standin.icon_view,
                 ),
             },
@@ -341,12 +342,12 @@ impl SystemStandInPresenter {
             .map(|window| window.snapshot_picture.installed())
     }
 
-    /// Whether the stand-in's picture view is hidden. `None` means the
-    /// stand-in has no window here.
+    /// Whether the stand-in's picture buffer currently has no visible image.
+    /// `None` means the stand-in has no window here.
     pub fn snapshot_view_hidden(&self, stand_in: WindowId) -> Option<bool> {
         self.windows
             .get(&stand_in)
-            .map(|window| window.snapshot_view.isHidden())
+            .map(|window| !window.snapshot_buffer.has_image())
     }
 
     /// Ensures the resident proxy window and the stand-in content exist.
@@ -389,21 +390,18 @@ impl SystemStandInPresenter {
             configure_effect_layer(&layer, presentation.corner_radius);
         }
 
-        let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(marker), frame);
-        snapshot_view.setImageScaling(SNAPSHOT_IMAGE_SCALING);
+        let snapshot_buffer = SnapshotImageBuffer::new(marker);
         let icon_view = NSImageView::initWithFrame(NSImageView::alloc(marker), frame);
         // Plain transparent views, ordered by subview order: the band sits
         // above the picture and below the badge, the cluster above all.
         let band_view = NSView::initWithFrame(NSView::alloc(marker), frame);
         let controls_view = NSView::initWithFrame(NSView::alloc(marker), frame);
         let resident_chrome_view = NSView::initWithFrame(NSView::alloc(marker), frame);
-        // No picture yet; `install_picture` unhides the view.
-        snapshot_view.setHidden(true);
         let transition = mode == StandInMode::Transition;
         band_view.setHidden(transition);
         controls_view.setHidden(transition);
         resident_chrome_view.setHidden(transition);
-        effect_view.addSubview(&snapshot_view);
+        effect_view.addSubview(&snapshot_buffer.container);
         effect_view.addSubview(&resident_chrome_view);
         effect_view.addSubview(&band_view);
         effect_view.addSubview(&icon_view);
@@ -411,8 +409,7 @@ impl SystemStandInPresenter {
         // AppKit Auto Layout pins every full-bleed subview to `effect_view`'s
         // four edges and keeps `icon_view` centered and scaled automatically on
         // every window resize or flight animation — no manual per-frame math.
-        relax_image_view_priorities(&snapshot_view);
-        pin_edges_to_superview(&snapshot_view, &effect_view);
+        pin_edges_to_superview(&snapshot_buffer.container, &effect_view);
         pin_edges_to_superview(&resident_chrome_view, &effect_view);
         pin_edges_to_superview(&band_view, &effect_view);
         pin_edges_to_superview(&controls_view, &effect_view);
@@ -421,7 +418,6 @@ impl SystemStandInPresenter {
             proxy.window().setContentView(Some(&effect_view));
         }
 
-        snapshot_view.setWantsLayer(true);
         band_view.setWantsLayer(true);
         controls_view.setWantsLayer(true);
         resident_chrome_view.setWantsLayer(true);
@@ -465,7 +461,7 @@ impl SystemStandInPresenter {
             stand_in,
             StandInWindow {
                 effect_view,
-                snapshot_view,
+                snapshot_buffer,
                 icon_view,
                 band_view,
                 controls_view,

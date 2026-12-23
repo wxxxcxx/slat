@@ -358,8 +358,17 @@ fn standin_present_flushes_rendered_frame_atomically_and_hides_icon_in_transitio
         .next()
         .expect("split yields production source");
     assert!(
-        presenter_src.contains("pin_edges_to_superview(&snapshot_view, &effect_view)"),
+        presenter_src.contains("pin_edges_to_superview(&snapshot_buffer.container, &effect_view)"),
         "stand-in subviews must use Auto Layout edge constraints rather than manual setFrame"
+    );
+    let buffer_src = include_str!("snapshot_buffer.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split yields production source");
+    assert!(
+        buffer_src.contains("slots: [Retained<NSImageView>; 2]")
+            && buffer_src.contains("runAnimationGroup_completionHandler"),
+        "snapshot replacement and removal must use double-buffered NSImageViews with fade transitions"
     );
     assert!(
         !port_src.contains("snapshot_view.setFrame"),

@@ -1,6 +1,6 @@
 use super::helpers::{
-    apply_content, apply_standin_mode, configure_effect_layer, sync_icon_visibility,
-    sync_overlay_size, sync_overlay_size_from_bounds,
+    apply_content, apply_standin_mode, configure_effect_layer, sync_overlay_size,
+    sync_overlay_size_from_bounds,
 };
 use super::presenter::SystemStandInPresenter;
 use super::space_move::{ZeroFlashOps, present_zero_flash};
@@ -34,7 +34,6 @@ impl StandInPresenter for SystemStandInPresenter {
             CATransaction::setDisableActions(true);
             if let Some(window) = self.windows.get_mut(&stand_in) {
                 apply_content(window, content, presentation.state);
-                sync_icon_visibility(window);
                 window.effect_view.layoutSubtreeIfNeeded();
                 sync_overlay_size_from_bounds(window);
             }
@@ -61,7 +60,6 @@ impl StandInPresenter for SystemStandInPresenter {
                 configure_effect_layer(&layer, presentation.corner_radius);
             }
             apply_content(window, content, presentation.state);
-            sync_icon_visibility(window);
             window.effect_view.layoutSubtreeIfNeeded();
             sync_overlay_size_from_bounds(window);
         }

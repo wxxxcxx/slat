@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use super::chrome::ResidentChromeLayers;
 use super::picture::SnapshotPictureCache;
+use super::snapshot_buffer::SnapshotImageBuffer;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StandInWindowAttributes {
@@ -77,7 +78,7 @@ pub(super) const SNAPSHOT_IMAGE_SCALING: NSImageScaling = NSImageScaling::ScaleA
 
 pub(super) struct StandInWindow {
     pub(super) effect_view: Retained<NSVisualEffectView>,
-    pub(super) snapshot_view: Retained<NSImageView>,
+    pub(super) snapshot_buffer: SnapshotImageBuffer,
     pub(super) icon_view: Retained<NSImageView>,
     /// Dedicated transparent overlays that own the z-order of the controls.
     ///

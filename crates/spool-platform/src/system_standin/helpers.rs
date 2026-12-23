@@ -97,12 +97,12 @@ fn subview_index(effect_view: &Retained<NSVisualEffectView>, view: &NSView) -> O
 
 pub(super) fn icon_is_above_snapshot(
     effect_view: &Retained<NSVisualEffectView>,
-    snapshot_view: &Retained<NSImageView>,
+    snapshot_container: &Retained<NSView>,
     icon_view: &Retained<NSImageView>,
 ) -> bool {
     matches!(
         (
-            subview_index(effect_view, snapshot_view),
+            subview_index(effect_view, snapshot_container),
             subview_index(effect_view, icon_view)
         ),
         (Some(snapshot), Some(icon)) if icon > snapshot
@@ -124,7 +124,7 @@ fn layer_is_direct_sublayer(host: &CALayer, layer: &CALayer) -> bool {
 /// view's own layer puts it underneath AppKit's picture layer (ef1f60e9).
 pub(super) fn band_is_above_snapshot(
     effect_view: &Retained<NSVisualEffectView>,
-    snapshot_view: &Retained<NSImageView>,
+    snapshot_container: &Retained<NSView>,
     band_view: &Retained<NSView>,
     band_layer: Option<&CALayer>,
 ) -> bool {
@@ -134,7 +134,7 @@ pub(super) fn band_is_above_snapshot(
     layer_is_direct_sublayer(&band_host, band_layer)
         && matches!(
             (
-                subview_index(effect_view, snapshot_view),
+                subview_index(effect_view, snapshot_container),
                 subview_index(effect_view, band_view)
             ),
             (Some(snapshot), Some(band)) if band > snapshot
@@ -204,7 +204,7 @@ pub(super) fn standin_effect_state(
 }
 
 pub(super) fn sync_effect_state(window: &StandInWindow, effect_state: PresentationState) {
-    let has_snapshot = !window.snapshot_view.isHidden();
+    let has_snapshot = window.snapshot_buffer.has_image();
     window.effect_view.setState(standin_effect_state(
         window.mode,
         has_snapshot,
@@ -229,7 +229,7 @@ pub(super) fn apply_standin_mode(
 
 pub(super) fn sync_icon_visibility(window: &StandInWindow) {
     let hide_in_transition =
-        window.mode == StandInMode::Transition && !window.snapshot_view.isHidden();
+        window.mode == StandInMode::Transition && window.snapshot_buffer.has_image();
     window.icon_view.setHidden(hide_in_transition);
 }
 
@@ -255,14 +255,20 @@ fn install_picture(
     effect_state: PresentationState,
 ) {
     if decoded_now {
-        window.snapshot_view.setImage(Some(&view_image));
         if let Some(controls) = window.controls.as_mut() {
             controls.set_snapshot_image(Some(band_image));
         }
+        let mode = window.mode;
+        let effect_view = window.effect_view.clone();
+        let icon_view = window.icon_view.clone();
+        window.snapshot_buffer.install_image(&view_image, move || {
+            effect_view.setState(standin_effect_state(mode, true, effect_state));
+            icon_view.setHidden(mode == StandInMode::Transition);
+        });
+    } else {
+        sync_effect_state(window, effect_state);
+        sync_icon_visibility(window);
     }
-    window.snapshot_view.setHidden(false);
-    sync_effect_state(window, effect_state);
-    sync_icon_visibility(window);
 }
 
 #[cfg(test)]
