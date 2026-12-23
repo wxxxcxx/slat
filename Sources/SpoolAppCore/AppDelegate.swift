@@ -56,7 +56,8 @@ private final class LiveDaemonLifecycleController: DaemonLifecycleController {
         daemonProcess?.isRunning == true
     }
 
-    /// 找 `spool` 可执行文件，按三级回落（staging / bundle 旁 / Homebrew & /usr/local）。
+    /// 找 `spool` 可执行文件，优先使用当前 `.app` 内置（或同目录 staging）的 `spool`，
+    /// 再回落到 bundle 同级目录与 `/usr/local/bin`、`/opt/homebrew/bin`。
     private func daemonExecutableURL() -> URL? {
         let fileManager = FileManager.default
         func executableFile(at url: URL) -> Bool {
@@ -66,16 +67,16 @@ private final class LiveDaemonLifecycleController: DaemonLifecycleController {
                 && fileManager.isExecutableFile(atPath: url.path)
         }
 
-        let besideBundle = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("spool")
-        if executableFile(at: besideBundle) {
-            return besideBundle
-        }
-
         if let executableURL = Bundle.main.executableURL {
             let sibling = executableURL.deletingLastPathComponent().appendingPathComponent("spool")
             if executableFile(at: sibling) {
                 return sibling
             }
+        }
+
+        let besideBundle = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("spool")
+        if executableFile(at: besideBundle) {
+            return besideBundle
         }
 
         for candidate in ["/usr/local/bin/spool", "/opt/homebrew/bin/spool"] {

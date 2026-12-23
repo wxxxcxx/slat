@@ -1,0 +1,108 @@
+#!/bin/sh
+# Package SpoolApp + spool daemon into a standalone, distributable macOS .app
+# bundle and .zip archive under .build/dist/.
+set -eu
+
+repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+
+config=release
+if [ "${1:-}" = "--debug" ]; then
+    config=debug
+    shift
+fi
+if [ "$#" -ne 0 ]; then
+    echo "usage: scripts/package-app [--debug]" >&2
+    exit 1
+fi
+
+version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+if [ -z "$version" ]; then
+    echo "error: could not read workspace version from Cargo.toml" >&2
+    exit 1
+fi
+
+if [ "$config" = "release" ]; then
+    swift build -c release --product SpoolApp
+    cargo build --release -p spool --bin spool
+    swift_bin=.build/release/SpoolApp
+    rust_bin=target/release/spool
+else
+    swift build --product SpoolApp
+    cargo build -p spool --bin spool
+    swift_bin=.build/debug/SpoolApp
+    rust_bin=target/debug/spool
+fi
+
+for bin in "$swift_bin" "$rust_bin"; do
+    if otool -L "$bin" | grep -Eq '(/nix/store|/opt/homebrew|/usr/local/Cellar)'; then
+        echo "error: $bin links against non-system libraries:" >&2
+        otool -L "$bin" >&2
+        exit 1
+    fi
+done
+
+dist_dir=.build/dist
+app_bundle="$dist_dir/Spool.app"
+contents_dir="$app_bundle/Contents"
+macos_dir="$contents_dir/MacOS"
+resources_dir="$contents_dir/Resources"
+zip_path="$dist_dir/Spool-$version.zip"
+
+rm -rf "$app_bundle" "$zip_path"
+mkdir -p "$macos_dir" "$resources_dir"
+
+install -m 755 "$swift_bin" "$macos_dir/SpoolApp"
+install -m 755 "$rust_bin" "$macos_dir/spool"
+printf 'APPL????' > "$contents_dir/PkgInfo"
+
+cat > "$contents_dir/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleDisplayName</key>
+    <string>Spool</string>
+    <key>CFBundleExecutable</key>
+    <string>SpoolApp</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.spool.SpoolApp</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Spool</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$version</string>
+    <key>CFBundleVersion</key>
+    <string>$version</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>27.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>Spool 需要辅助功能权限来管理与排列窗口。</string>
+</dict>
+</plist>
+EOF
+
+sign_identity="${SIGN_IDENTITY:--}"
+if [ "$sign_identity" = "-" ]; then
+    codesign --force --sign - "$macos_dir/spool"
+    codesign --force --sign - "$app_bundle"
+else
+    codesign --force --options runtime --timestamp --sign "$sign_identity" "$macos_dir/spool"
+    codesign --force --options runtime --timestamp --sign "$sign_identity" "$app_bundle"
+fi
+
+codesign --verify --deep --strict "$app_bundle"
+ditto -c -k --sequesterRsrc --keepParent "$app_bundle" "$zip_path"
+
+echo "Packaged standalone app:"
+echo "  App: $repo_root/$app_bundle"
+echo "  Zip: $repo_root/$zip_path"
