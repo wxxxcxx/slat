@@ -104,8 +104,9 @@ pub use layout::{
     rectangles_within_tolerance,
 };
 pub use layout_presentation::{
-    AnimationRoute, AnimationTick, CompletionDisposition, InstantPresentation, LayoutPresentation,
-    PassFacts, PassOrigin, PresentationBegin, PresentationDecision, StandInFlight, animation_route,
+    AnimationRoute, AnimationTick, CompletionDisposition, InstantPresentation, LayoutChangeKind,
+    LayoutPresentation, PassFacts, PassOrigin, PresentationBegin, PresentationDecision,
+    SpaceVisibility, StandInFlight, animation_route,
 };
 pub use native_anim::{FlightIntent, FlightPhase, FlightState, NativeAnim};
 pub use navigation::{

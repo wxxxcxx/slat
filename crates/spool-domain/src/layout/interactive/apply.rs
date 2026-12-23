@@ -11,8 +11,9 @@ use super::super::report::{LayoutPassReport, LayoutWindowReason};
 use super::super::transitions::route_input_limits;
 use super::preview::{InteractivePreview, InteractivePreviewEntry};
 use crate::{
-    DiagnosticsReporting, LayoutPresentation, LogicalWindowId, PassFacts, PresentationBegin,
-    PresentationDecision, StandInPresenter, WindowReading, WindowWriting, WriteAxes,
+    DiagnosticsReporting, LayoutChangeKind, LayoutPresentation, LogicalWindowId, PassFacts,
+    PresentationBegin, PresentationDecision, StandInPresenter, WindowReading, WindowWriting,
+    WriteAxes,
 };
 use std::collections::BTreeSet;
 
@@ -102,6 +103,7 @@ fn interactive_landing_entry(
             facts,
             route_limits,
             resident,
+            LayoutChangeKind::TargetChanged,
         ) {
             PresentationDecision::Write => Landing::Write(Commit {
                 reason: commit_reason(had_previous),

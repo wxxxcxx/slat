@@ -43,6 +43,8 @@ fn resident_proxy_swap_flies_the_proxy_tween_without_representing() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     // The startup pass evaluated both leaves into SnapshotProxy state: two
@@ -153,6 +155,8 @@ fn resident_proxy_second_swap_mid_flight_retargets_to_the_new_proxy_rects() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_state_focus(&state, Some(WindowId(1)));
     let swap = EngineCommand::Swap(FocusDirection::Right);
@@ -226,6 +230,8 @@ fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     assert_eq!(
@@ -323,6 +329,8 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     assert!(matches!(
@@ -480,6 +488,8 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_state_focus(&state, Some(WindowId(1)));
     assert!(matches!(
@@ -499,6 +509,7 @@ fn resident_cover_completion_lifts_the_resize_parking_suppression() {
     );
 
     settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.drain_transition_completions();
 
     assert!(
@@ -537,6 +548,8 @@ fn a_swap_flight_moves_the_whole_target_on_the_shared_timeline() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_state_focus(&desktop_state, Some(WindowId(1)));
 
@@ -623,10 +636,13 @@ fn ticket_03_swap_between_real_and_resident_skips_resident_park_and_keeps_reside
         Box::new(recording.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    recording.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     settle_frame_animations(&mut host);
+    recording.clear_flight_recordings();
     assert!(
         recording.presented_windows().contains(&LogicalWindowId(2)),
         "precondition: window 2 is a resident proxy"
@@ -719,6 +735,8 @@ fn ticket_03_resident_swap_skips_park_and_stays_resident() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
@@ -787,10 +805,13 @@ fn ticket_03_swap_unaccommodated_target_stays_resident_without_unpark() {
         Box::new(recording.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    recording.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     settle_frame_animations(&mut host);
+    recording.clear_flight_recordings();
     let too_small = spool_domain::WindowLimits {
         min_width: Some(4000.0),
         min_height: Some(4000.0),

@@ -115,6 +115,21 @@ pub(crate) struct RecordingEngineStandIns {
     pub(crate) present_on_space_succeeds: Rc<RefCell<bool>>,
 }
 
+impl RecordingEngineStandIns {
+    /// Reset recorded stand-in flight logs after settling startup animations
+    /// so post-startup test assertions only observe the action under test.
+    pub(crate) fn clear_flight_recordings(&self) {
+        self.events.borrow_mut().clear();
+        self.presentations.borrow_mut().clear();
+        self.modes.borrow_mut().clear();
+        self.transition_resize_parking_suppressed
+            .borrow_mut()
+            .clear();
+        self.stand_in_frames.borrow_mut().clear();
+        self.stand_in_animations.borrow_mut().clear();
+    }
+}
+
 /// Stand-in platform window numbers are derived from the engine window so a
 /// test can pin the stand-in's Space in the scripted desktop.
 pub(crate) fn standin_window_number(stand_in: StandIn) -> WindowId {

@@ -179,6 +179,7 @@ pub(crate) fn seed_stand_in_flight_at(
     );
     let pass = PassFacts {
         origin: PassOrigin::Command,
+        space_visibility: spool_domain::SpaceVisibility::Visible,
         screen_bounds: display,
         offscreen_corner: corner,
         standin_fade_out_duration_ms: 500,
@@ -192,6 +193,7 @@ pub(crate) fn seed_stand_in_flight_at(
         &pass,
         limits,
         false,
+        spool_domain::LayoutChangeKind::TargetChanged,
     );
     let PresentationDecision::Begin {
         from: begin_from, ..

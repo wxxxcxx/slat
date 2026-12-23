@@ -285,6 +285,7 @@ pub(super) fn apply_interactive_layout(
     let preview = crate::layout::preview_interactive_layout(tree, screen_bounds, memory);
     let facts = crate::layout_presentation::PassFacts {
         origin: crate::layout_presentation::PassOrigin::Background,
+        space_visibility: crate::SpaceVisibility::Visible,
         screen_bounds,
         offscreen_corner: tree.config.offscreen_corner,
         standin_fade_out_duration_ms: 500,
@@ -375,6 +376,7 @@ pub(super) fn run(
 ) -> crate::layout::LayoutPassReport {
     let facts = PassFacts {
         origin: PassOrigin::Background,
+        space_visibility: crate::SpaceVisibility::Visible,
         screen_bounds: fixture.screen,
         offscreen_corner: fixture.tree.config.offscreen_corner,
         standin_fade_out_duration_ms: 500,

@@ -49,6 +49,7 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
     let store = crate::profile_store::SlotProfileStore::at(&path);
     let mut host = host_with_scripted_store(scripted_scenario(&[1, 2]), store.clone());
     host.start();
+    settle_frame_animations(&mut host);
     assert_eq!(
         host.execute(EngineCommand::ResetSlotProfile),
         EngineCommandResult::SlotProfileEdited {
@@ -127,6 +128,7 @@ fn split_handle_drag_tracks_the_cursor_through_sub_threshold_and_merged_ticks() 
         Box::new(interaction),
     );
     host.start();
+    settle_frame_animations(&mut host);
     let start = scripted_first_handle_point(&host);
     placements.borrow_mut().clear();
 
@@ -186,6 +188,7 @@ fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
     let store = crate::profile_store::SlotProfileStore::at(&path);
     let mut host = host_with_scripted_store(scripted_scenario(&[1, 2]), store);
     host.start();
+    settle_frame_animations(&mut host);
     assert_eq!(
         host.execute(EngineCommand::SetSlotProfileRatio {
             slot: 0,
@@ -236,6 +239,7 @@ fn canceled_handle_gesture_restores_the_pre_drag_ratio_without_persisting() {
     let store = crate::profile_store::SlotProfileStore::at(&path);
     let mut host = host_with_scripted_store(scripted_scenario(&[1, 2]), store.clone());
     host.start();
+    settle_frame_animations(&mut host);
     let visible = host.target_display().unwrap().visible_frame;
     let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
     let handle = spool_domain::split_handle_placements(&tree, visible)
@@ -274,6 +278,7 @@ fn canceled_handle_gesture_restores_the_pre_drag_ratio_without_persisting() {
 fn focus_change_within_a_visible_space_does_not_cancel_its_split_handle_drag() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     install_drag_tree(&mut host);
     let handle = current_split_handles(&host)
         .into_iter()
@@ -307,6 +312,7 @@ fn focus_change_within_a_visible_space_does_not_cancel_its_split_handle_drag() {
 fn split_handle_drag_presents_no_resize_surface_at_any_point() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(1));
@@ -379,6 +385,7 @@ fn split_handle_drag_presents_no_resize_surface_at_any_point() {
 fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
 
@@ -470,6 +477,7 @@ fn follow_host(
         Box::new(recording.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();

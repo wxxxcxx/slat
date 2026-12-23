@@ -27,6 +27,7 @@ pub(super) fn animated_host() -> (Host, Rc<RefCell<TestWorld>>) {
         Box::new(FakeStageManager::default()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     let _ = host.scheduler.take_for_tick();
     (host, world)
 }
@@ -44,6 +45,7 @@ fn recording_host() -> (
         Box::new(FakeStageManager::default()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().write_axes.clear();
     world.borrow_mut().events.borrow_mut().clear();
@@ -215,6 +217,7 @@ fn a_settled_pass_leaves_an_in_flight_window_alone() {
     let logical = LogicalWindowId(u64::from(id.0));
     let pass = PassFacts {
         origin: PassOrigin::Command,
+        space_visibility: spool_domain::SpaceVisibility::Visible,
         screen_bounds: screen,
         offscreen_corner: host.spaces.config().offscreen_corner,
         standin_fade_out_duration_ms: 500,
@@ -226,6 +229,7 @@ fn a_settled_pass_leaves_an_in_flight_window_alone() {
         &pass,
         WindowLimits::unconstrained(),
         false,
+        spool_domain::LayoutChangeKind::TargetChanged,
     );
     assert!(matches!(decision, PresentationDecision::Begin { .. }));
     host.presentation.began(&[PresentationBegin {
@@ -299,6 +303,7 @@ fn both_switches_off_mean_zero_frame_writes() {
             Box::new(FakeStageManager::default()),
         );
         host.start();
+        settle_frame_animations(&mut host);
         let _ = host.scheduler.take_for_tick();
         let display = host.target_display().expect("a target display");
         world.borrow_mut().write_axes.clear();
@@ -318,6 +323,7 @@ fn both_switches_off_mean_zero_frame_writes() {
 #[test]
 fn an_animated_pass_defers_the_write_to_the_timeline() {
     let (mut host, world, standins) = recording_host();
+    standins.clear_flight_recordings();
     let display = host.target_display().expect("a target display");
     for window_id in [WindowId(1), WindowId(2)] {
         world.borrow_mut().frames.insert(
@@ -331,8 +337,11 @@ fn an_animated_pass_defers_the_write_to_the_timeline() {
         );
     }
     world.borrow_mut().write_axes.clear();
-    standins.stand_in_frames.borrow_mut().clear();
-    host.apply_layout_for(&display, spool_domain::PassOrigin::Command);
+    // Change the layout target via a display resize so both windows have new
+    // target slots and enter stand-in flights.
+    let mut resized = display.clone();
+    resized.visible_frame.size.width -= 120.0;
+    host.apply_layout_for(&resized, spool_domain::PassOrigin::Command);
     assert!(
         !host.presentation.is_idle(),
         "the pass hands changed windows to stand-in flights"
@@ -382,6 +391,7 @@ fn a_zero_duration_resolves_to_no_frame_timeline() {
         Box::new(FakeStageManager::default()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     let _ = host.scheduler.take_for_tick();
     assert_eq!(host.frame_animation_spec, FrameAnimationSpec::DISABLED);
     let id = WindowId(1);

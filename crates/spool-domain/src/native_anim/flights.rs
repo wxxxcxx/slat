@@ -1,8 +1,8 @@
 use super::types::{FlightIntent, FlightPhase, FlightState};
 use crate::layout::LayoutEffect;
 use crate::layout_presentation::{
-    AnimationRoute, CompletionDisposition, PassFacts, PresentationBegin, PresentationDecision,
-    StandInFlight, animation_route,
+    AnimationRoute, CompletionDisposition, LayoutChangeKind, PassFacts, PresentationBegin,
+    PresentationDecision, SpaceVisibility, StandInFlight, animation_route,
 };
 use crate::restore::frame_is_visible;
 use crate::{AnimationTick, LogicalWindowId, Rect, TransitionInterruption, WindowLimits};
@@ -33,6 +33,7 @@ impl NativeAnim {
     /// a target that holds the window's own limits lands the real window
     /// (`FlightIntent::Land`), one that does not stays a resident stand-in
     /// (`FlightIntent::Resident`).
+    #[allow(clippy::too_many_arguments)]
     pub fn decide_for_pass(
         &mut self,
         window_id: LogicalWindowId,
@@ -41,6 +42,7 @@ impl NativeAnim {
         pass: &PassFacts,
         limits: WindowLimits,
         resident_proxy: bool,
+        change_kind: LayoutChangeKind,
     ) -> PresentationDecision {
         if let Some(_flight) = self.flight(window_id) {
             let face = effect.flight_target().unwrap_or_else(|| effect.frame());
@@ -52,7 +54,14 @@ impl NativeAnim {
         let Some(face) = effect.flight_target() else {
             return PresentationDecision::Write;
         };
-        if !pass.origin.begins_layout_animation() {
+        // Only visible Spaces animate; invisible background Spaces share the
+        // exact same pipeline and skip stand-in flights at this single gate.
+        if pass.space_visibility != SpaceVisibility::Visible {
+            return PresentationDecision::Write;
+        }
+        // Drift corrections (target slot unchanged) write directly so system
+        // EUI handles the transition without creating a stand-in.
+        if change_kind == LayoutChangeKind::DriftCorrection {
             return PresentationDecision::Write;
         }
         let on_screen = |frame: Rect| frame_is_visible(frame, &[pass.screen_bounds]);

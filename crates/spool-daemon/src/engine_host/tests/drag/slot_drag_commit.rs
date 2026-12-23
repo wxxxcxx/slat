@@ -25,6 +25,8 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
@@ -40,7 +42,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
         .map(|live| (live.id(), live.frame.unwrap()))
         .collect();
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     // The drag phase (down → hover): zero stand-in presentations — the
     // gesture only paints the hover backdrop, no stand-in follows the
@@ -155,6 +157,8 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
@@ -299,6 +303,7 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
             .insert(window_id, vec![SpaceId(7)]);
     }
     host.start();
+    settle_frame_animations(&mut host);
     let _ = install_slot_drag_tree(
         &mut host,
         &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
@@ -503,6 +508,7 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
 fn slot_drag_does_not_arm_when_occlusion_inventory_is_unreadable() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     install_drag_tree(&mut host);
     host.apply_current_layout();
     absorb_settled_layout_echoes(&mut host);
@@ -562,6 +568,7 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
             .insert(window_id, vec![SpaceId(7)]);
     }
     host.start();
+    settle_frame_animations(&mut host);
     let _ = install_slot_drag_tree(
         &mut host,
         &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
@@ -633,6 +640,7 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
         Box::new(interaction.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     let config = current_view(&host.spaces).spine_tree().config;
     let chain = spool_domain::WindowChain::from_entries(vec![spool_domain::WindowChainEntry {
         window_id: LogicalWindowId(1),
@@ -701,6 +709,7 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
 fn a_screen_covering_source_keeps_its_drag_outline_surface() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     let config = current_view(&host.spaces).spine_tree().config;
     let chain = spool_domain::WindowChain::from_entries(vec![spool_domain::WindowChainEntry {
         window_id: LogicalWindowId(1),
@@ -773,6 +782,7 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
                 .insert(window_id, vec![SpaceId(7)]);
         }
         host.start();
+        settle_frame_animations(&mut host);
         let _ = install_slot_drag_tree(
             &mut host,
             &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],

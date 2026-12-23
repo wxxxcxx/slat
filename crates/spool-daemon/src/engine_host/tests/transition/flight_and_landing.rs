@@ -46,6 +46,8 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
@@ -156,6 +158,8 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let from = desktop.state().borrow().windows[0].frame.unwrap();
@@ -251,6 +255,8 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let from = desktop.state().borrow().windows[0].frame.unwrap();
@@ -350,6 +356,8 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let frames = seeded_flight_frames(&desktop);
@@ -439,6 +447,8 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let frames = seeded_flight_frames(&desktop);
@@ -557,6 +567,8 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
@@ -644,6 +656,8 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
@@ -753,6 +767,8 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
@@ -826,6 +842,8 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
@@ -889,6 +907,8 @@ fn a_covered_legs_cover_and_real_landing_end_on_the_same_tick() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();

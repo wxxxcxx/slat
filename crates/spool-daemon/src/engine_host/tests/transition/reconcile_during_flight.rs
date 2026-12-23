@@ -25,6 +25,8 @@ fn keyboard_swap_direct_writes_both_windows_with_system_tweens() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_state_focus(&desktop_state, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
@@ -160,6 +162,8 @@ fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_state_focus(&desktop_state, Some(WindowId(1)));
     let from = desktop_state.borrow().windows[0].frame.unwrap();
@@ -215,6 +219,8 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_state_focus(&desktop_state, Some(WindowId(1)));
     assert!(matches!(
@@ -226,7 +232,9 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
     // The timeline writes the swapped frames; then the stand-in landings
     // fire between loop boundaries, one window per call (ADR-0044 §3).
     settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.drain_transition_completions();
     host.drain_transition_completions();
     assert!(
@@ -305,6 +313,8 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_state_focus(&desktop_state, Some(WindowId(1)));
 

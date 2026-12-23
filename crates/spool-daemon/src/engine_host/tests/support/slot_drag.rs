@@ -79,6 +79,7 @@ pub(crate) fn run_settled_pass_on_engine(
 ) -> spool_domain::LayoutPassReport {
     let facts = spool_domain::PassFacts {
         origin: spool_domain::PassOrigin::Background,
+        space_visibility: spool_domain::SpaceVisibility::Visible,
         screen_bounds,
         offscreen_corner: host.spaces.config().offscreen_corner,
         standin_fade_out_duration_ms: 500,

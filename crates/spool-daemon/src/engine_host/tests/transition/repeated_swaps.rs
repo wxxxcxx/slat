@@ -24,6 +24,8 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
@@ -168,6 +170,7 @@ fn same_key_mid_flight_chains_zero_steps_from_the_in_flight_target() {
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Superseded;
     host.start();
+    settle_frame_animations(&mut host);
 
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
@@ -204,12 +207,15 @@ fn ticket_03_mid_flight_swap_keeps_real_windows_parked_until_final_landing() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
     settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     assert!(matches!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),

@@ -57,6 +57,11 @@ fn lift_rig() -> LiftRig {
         Box::new(managed),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    frames.borrow_mut().clear();
+    opacities.borrow_mut().clear();
+    flights.borrow_mut().clear();
+    park_writes.borrow_mut().clear();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&ScriptedDesktop::default(), None);
     let _ = host.scheduler.take_for_tick();

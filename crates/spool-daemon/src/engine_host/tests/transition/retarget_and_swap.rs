@@ -27,6 +27,8 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
@@ -162,6 +164,8 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
 
     // Drift window 1 away from its slot: exactly what a reconcile corrects.
     let _drifted = {
@@ -185,39 +189,24 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
         moved
     };
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
-    // Ticket 04: the fitting correction rides the direct-write route — one
-    // system-tween Place at the slot target, no park, no cover.
+    // Drift correction (target slot unchanged) writes directly with system EUI
+    // preserved — no park, no stand-in cover.
     let writes = writer.writes().borrow().clone();
-    assert_eq!(
-        host.frame_animator.animated_windows(),
-        BTreeSet::from([WindowId(1)]),
-        "the corrected window runs the frame timeline: {writes:?}"
+    assert!(
+        writes.iter().all(|write| !write.kind.is_park()),
+        "drift correction does not park behind a stand-in: {writes:?}"
     );
     assert!(
-        writes.iter().any(|write| write.kind.is_park()),
-        "the correction parks behind a Transition cover: {writes:?}"
+        standins.presentations.borrow().is_empty(),
+        "drift correction presents no cover"
     );
     assert!(
-        standins
-            .presentations
-            .borrow()
-            .iter()
-            .any(|(window_id, _, _)| *window_id == LogicalWindowId(1)),
-        "the corrected window presents a cover"
-    );
-    assert_eq!(
-        standins
-            .transition_resize_parking_suppressed
-            .borrow()
-            .last()
-            .cloned()
-            .unwrap(),
-        BTreeSet::from([LogicalWindowId(1)]),
-        "the flying window is in the suppression set"
+        host.presentation.is_idle(),
+        "drift correction does not enter stand-in flight"
     );
 
     // The slot target the write lands.
@@ -265,7 +254,7 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
     // The write already landed: a follow-up reconcile converges without a
     // second write to the corrected window.
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
         writer
@@ -292,7 +281,8 @@ fn a_no_change_event_storm_presents_nothing() {
         Box::new(standins.clone()),
     );
     host.start();
-    standins.presentations.borrow_mut().clear();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
 
     for _ in 0..8 {
         host.on_system_event(spool_domain::SystemEvent::ApplicationActivated(ProcessId(
@@ -336,9 +326,11 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     let old_frame = desktop_state.borrow().windows[0].frame.unwrap();
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     // The surviving display grows: its Space must reflow to the new frame.
     {
@@ -426,6 +418,8 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
 
     // The user closes window 1: the fact removes it from the scripted
     // desktop, exactly what a real disappearance leaves behind.
@@ -434,7 +428,7 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
         .windows
         .retain(|live| live.id() != WindowId(1));
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
     host.on_tick();
@@ -501,6 +495,8 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
 
     desktop_state
         .borrow_mut()
@@ -510,7 +506,7 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
         .unwrap()
         .is_minimized = true;
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     host.on_window_fact(WindowFactChange::Minimized(WindowId(1)));
     host.on_tick();
@@ -579,6 +575,8 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     // One application owns windows 1 and 2; window 3 belongs to another.
     {
         let mut state = desktop_state.borrow_mut();
@@ -600,7 +598,7 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
         }
     }
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     host.on_system_event(SystemEvent::ApplicationHidden);
     host.on_tick();
@@ -670,13 +668,15 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
 
     desktop_state
         .borrow_mut()
         .windows
         .retain(|live| live.id() != WindowId(1));
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
     host.on_tick();
@@ -851,6 +851,7 @@ fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     assert!(
         host.spaces.parks_real_window(LogicalWindowId(2)),
         "the oversized window starts parked"
@@ -864,7 +865,7 @@ fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
         .frame
         .unwrap();
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
     standins
         .transition_resize_parking_suppressed
         .borrow_mut()

@@ -23,9 +23,10 @@ fn move_and_resize_facts_still_reconcile_instantly() {
             Box::new(standins.clone()),
         );
         host.start();
+        settle_frame_animations(&mut host);
         drift_scripted_window(&desktop_state, WindowId(2), 60.0);
         writer.writes().borrow_mut().clear();
-        standins.presentations.borrow_mut().clear();
+        standins.clear_flight_recordings();
 
         host.on_window_fact(fact);
         host.on_tick();
@@ -57,18 +58,12 @@ fn move_and_resize_facts_still_reconcile_instantly() {
     }
 }
 
-/// Item #131 Fix C: an AX enumeration lag can postpone a closed window's
-/// removal past the real WindowVanished pass, so the pass that actually
-/// removes it runs on an unrelated reason (ApplicationActivated in the
-/// diag-131b timeline) with origin `Background`. Without the fix that pass
-/// writes the survivors' fill instantly — the WindowGone origin was already
-/// consumed by the empty earlier pass and the removal's reflow never
-/// animates. The membership reconcile now defers the fill: it marks
-/// `WindowVanished` and skips its own layout step, so the next tick re-runs
-/// the layout with the `WindowGone` origin and the survivor begins a
-/// timeline like any other removal.
+/// Unified layout pipeline (Ticket 01): a lagged removal discovered during an
+/// unrelated reconcile (`ApplicationActivated`) immediately animates the
+/// surviving window into the freed space on that same pass, without needing
+/// the legacy `layout_deferred` workaround.
 #[test]
-fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass() {
+fn a_lagged_removal_in_a_background_pass_animates_immediately_without_deferral() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
     let desktop_state = scenario.desktop.state();
@@ -79,60 +74,23 @@ fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass()
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
 
-    // The snapshot lag: window 1 disappears from the AX enumeration without
-    // its fact arriving, so no dirty mark carries the removal. The engine
-    // tree still holds it (the enumeration is the membership truth, not the
-    // fact stream).
     desktop_state
         .borrow_mut()
         .windows
         .retain(|live| live.id() != WindowId(1));
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
-    // An unrelated reason drives the pass that catches up with the lag.
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(999)));
     host.on_tick();
 
-    // The deferred fill: no write, no cover this pass.
-    assert!(
-        writer.writes().borrow().is_empty(),
-        "the lagged pass must not write the fill instantly: {:?}",
-        writer.writes().borrow()
-    );
-    assert!(
-        standins.presentations.borrow().is_empty(),
-        "the lagged pass starts no cover: {:?}",
-        standins.presentations.borrow()
-    );
-    // The mark it leaves: the next tick runs with the WindowGone origin.
-    // Peek and requeue: taking alone would consume the mark the next tick
-    // needs (the scheduler has no read-only peek).
-    let mark = host
-        .scheduler
-        .take_for_tick()
-        .expect("the lagged removal leaves a dirty mark");
-    assert_eq!(
-        mark.pass_origin(),
-        spool_domain::PassOrigin::WindowGone,
-        "the deferred fill rides the WindowGone origin: {:?}",
-        mark.reasons().collect::<Vec<_>>()
-    );
-    host.scheduler.requeue_for_tick(mark);
-
-    // The next tick: the survivor animates into the freed space.
-    host.on_tick();
     let writes = writer.writes().borrow().clone();
-    assert_eq!(
-        host.frame_animator.animated_windows().len(),
-        1,
-        "the deferred WindowGone pass starts one timeline: {writes:?}"
-    );
     assert_eq!(
         host.frame_animator.animated_windows(),
         BTreeSet::from([WindowId(2)]),
-        "the survivor is the one window in flight"
+        "the survivor animates immediately on the same pass: {writes:?}"
     );
     assert!(
         writes.iter().any(|write| write.kind.is_park()),
@@ -141,6 +99,10 @@ fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass()
     assert!(
         !standins.presented_windows().is_empty(),
         "the survivor is covered during its flight"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "no deferred dirty mark is needed"
     );
 }
 
@@ -161,6 +123,7 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
 
     // The removal rides its own fact: the enumeration and the fact arrive
     // together, so the WindowVanished pass itself does the removal.
@@ -169,7 +132,7 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
         .windows
         .retain(|live| live.id() != WindowId(1));
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
     host.on_tick();
@@ -234,6 +197,7 @@ fn scripted_reconcile_writes_only_an_externally_displaced_window_and_absorbs_the
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
+    settle_frame_animations(&mut host);
     for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
         host.on_window_fact(WindowFactChange::Moved(window_id));
         host.on_window_fact(WindowFactChange::Resized(window_id));
@@ -290,6 +254,7 @@ fn scripted_resize_echo_does_not_swallow_a_later_real_move() {
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
+    settle_frame_animations(&mut host);
     for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
         host.on_window_fact(WindowFactChange::Moved(window_id));
         host.on_window_fact(WindowFactChange::Resized(window_id));
@@ -381,6 +346,7 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
+    settle_frame_animations(&mut host);
     host.execute(EngineCommand::SetSlotProfileRatio {
         slot: 0,
         ratio: 0.37,
@@ -452,6 +418,7 @@ fn a_tween_echo_absorbs_a_mid_flight_frame_and_expires_into_a_real_change() {
     // frame as a real move.
     let (mut host, world, _diagnostics) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     let from = Rect::new(0.0, 0.0, 100.0, 100.0);
@@ -498,6 +465,7 @@ fn a_window_gone_pass_starts_survivor_animations_and_arms_the_guard() {
         Box::new(TestStandIns::default()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
         host.on_window_fact(WindowFactChange::Moved(window_id));
         host.on_window_fact(WindowFactChange::Resized(window_id));
@@ -569,6 +537,7 @@ fn the_instant_configuration_arms_the_burst_not_the_animation_guard() {
         Box::new(TestStandIns::default()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
         host.on_window_fact(WindowFactChange::Moved(window_id));
         host.on_window_fact(WindowFactChange::Resized(window_id));
@@ -632,6 +601,7 @@ fn the_direct_write_switch_off_writes_instant_too() {
         Box::new(TestStandIns::default()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
         host.on_window_fact(WindowFactChange::Moved(window_id));
         host.on_window_fact(WindowFactChange::Resized(window_id));

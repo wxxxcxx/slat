@@ -4,6 +4,7 @@ use crate::{LayoutEffect, LogicalWindowId, Rect, WindowLimits, accommodates};
 fn command_pass(screen: Rect) -> PassFacts {
     PassFacts {
         origin: PassOrigin::Command,
+        space_visibility: SpaceVisibility::Visible,
         screen_bounds: screen,
         offscreen_corner: crate::OffscreenCorner::BottomRight,
         standin_fade_out_duration_ms: 500,
@@ -40,6 +41,7 @@ fn the_instant_presentation_writes_every_changed_window() {
                     &pass,
                     WindowLimits::unconstrained(),
                     false,
+                    LayoutChangeKind::TargetChanged,
                 ),
                 PresentationDecision::Write
             );
@@ -61,6 +63,7 @@ fn the_instant_presentation_writes_every_changed_window() {
             &command_pass(screen),
             WindowLimits::unconstrained(),
             false,
+            LayoutChangeKind::TargetChanged,
         ),
         PresentationDecision::Write
     );

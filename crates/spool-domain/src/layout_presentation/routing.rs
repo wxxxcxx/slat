@@ -61,11 +61,39 @@ impl PassOrigin {
     }
 }
 
+/// Whether the Space being laid out is currently visible on a display.
+///
+/// Visible and hidden Spaces share the exact same reconcile and layout
+/// pipeline; this flag is the single gate that decides whether target changes
+/// fly a stand-in animation (`Visible`) or write the terminal state directly
+/// (`Hidden`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceVisibility {
+    Visible,
+    Hidden,
+}
+
+/// Whether one changed window's target slot actually changed or only drifted
+/// from an unchanged target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutChangeKind {
+    /// The window's target slot or presentation effect changed (including
+    /// initial placement). On a visible Space with an on-screen origin, this
+    /// routes through a stand-in flight.
+    TargetChanged,
+    /// The target slot did not change; the live window drifted or missed its
+    /// settled frame (`GeometryMismatch` / `TweenSettleCheck`). Writes
+    /// directly with system EUI preserved instead of creating a stand-in.
+    DriftCorrection,
+}
+
 /// The per-pass facts a presentation decision may consult and the park path
 /// shares.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PassFacts {
     pub origin: PassOrigin,
+    /// Whether the Space being laid out is visible to the user.
+    pub space_visibility: SpaceVisibility,
     /// The visible frame this pass lays out into: the on-screen test's
     /// bounds.
     pub screen_bounds: Rect,

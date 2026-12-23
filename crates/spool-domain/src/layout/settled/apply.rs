@@ -8,14 +8,14 @@ use super::super::apply::{
     Commit, CommitPolicy, Landing, LandingEntry, MismatchRetry, SkipKind, land,
 };
 use super::super::reconcile::LayoutMemory;
-use super::super::report::LayoutPassReport;
+use super::super::report::{LayoutPassReport, LayoutWindowReason};
 use super::super::transitions::route_input_limits;
 use super::preview::{
     MismatchRetryContext, SettledDiffAction, SettledPreview, SettledPreviewEntry,
 };
 use crate::{
-    DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, PresentationDecision,
-    StandInPresenter, WindowWriting,
+    DiagnosticsReporting, LayoutChangeKind, LayoutPresentation, PassFacts, PresentationBegin,
+    PresentationDecision, StandInPresenter, WindowWriting,
 };
 
 /// The settled pass with the presentation strategy (ADR-0042): one preview
@@ -122,6 +122,11 @@ fn settled_landing_entry(
             // projection folded in by the shared route input builder.
             let resident = memory.has_standin_proxy(window_id);
             let route_limits = route_input_limits(memory, window_id, transition.from, resident);
+            let change_kind = if reason == LayoutWindowReason::GeometryMismatch {
+                LayoutChangeKind::DriftCorrection
+            } else {
+                LayoutChangeKind::TargetChanged
+            };
             let landing = match presentation.decide(
                 window_id,
                 effect,
@@ -129,6 +134,7 @@ fn settled_landing_entry(
                 facts,
                 route_limits,
                 resident,
+                change_kind,
             ) {
                 PresentationDecision::Hold => Landing::Hold,
                 PresentationDecision::Begin { from, running } => Landing::Begin {

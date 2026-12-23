@@ -226,6 +226,7 @@ where
         };
         let pass_facts = PassFacts {
             origin: PassOrigin::Background,
+            space_visibility: spool_domain::SpaceVisibility::Hidden,
             screen_bounds,
             offscreen_corner: config.offscreen_corner,
             standin_fade_out_duration_ms: config.standin_fade_out_duration_ms,

@@ -21,6 +21,7 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
             .insert(window_id, vec![SpaceId(7)]);
     }
     host.start();
+    settle_frame_animations(&mut host);
     let _ = install_slot_drag_tree(
         &mut host,
         &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
@@ -120,6 +121,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     scripted_state_focus(&desktop_state, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
@@ -325,6 +327,8 @@ pub(crate) fn release_world() -> ReleaseWorld {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
+    standins.clear_flight_recordings();
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();

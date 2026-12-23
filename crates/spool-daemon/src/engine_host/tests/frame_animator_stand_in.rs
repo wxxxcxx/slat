@@ -268,6 +268,7 @@ fn animation_off_starts_no_stand_in_timeline() {
     let display = host.target_display().expect("display");
     let pass = PassFacts {
         origin: PassOrigin::Command,
+        space_visibility: spool_domain::SpaceVisibility::Visible,
         screen_bounds: display.visible_frame,
         offscreen_corner: host.spaces.config().offscreen_corner,
         standin_fade_out_duration_ms: 500,
@@ -279,6 +280,7 @@ fn animation_off_starts_no_stand_in_timeline() {
         &pass,
         WindowLimits::unconstrained(),
         false,
+        spool_domain::LayoutChangeKind::TargetChanged,
     );
     assert_eq!(decision, PresentationDecision::Write);
     assert!(host.stand_in_frame_animation(LogicalWindowId(1)).is_none());

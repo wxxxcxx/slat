@@ -19,8 +19,9 @@ fn a_converged_manual_reconcile_presents_nothing() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
@@ -67,11 +68,12 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
 
     // Drift the background Space's window: if it were laid out it would animate.
     drift_scripted_window(&desktop_state, WindowId(2), 80.0);
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
@@ -109,31 +111,28 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
 
     drift_scripted_window(&desktop_state, WindowId(2), -80.0);
     writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    standins.clear_flight_recordings();
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 
     let writes = writer.writes().borrow().clone();
     assert!(
-        host.frame_animator.owns(WindowId(2)),
-        "a visible Space's drifted window animates (control arm): {:?} writes {:?}",
-        standins.presentations.borrow(),
         writes
-    );
-    assert!(
-        writes.iter().any(|write| write.kind.is_park()),
-        "the correction parks behind its Transition cover: {writes:?}"
-    );
-    assert!(
-        standins
-            .presentations
-            .borrow()
             .iter()
-            .any(|(window_id, _, _)| *window_id == LogicalWindowId(2)),
-        "the correction covers the changed window: {:?}",
+            .any(|write| write.window_id == WindowId(2) && write.kind.is_place()),
+        "a visible Space's drifted window is written back directly with EUI (control arm): {writes:?}"
+    );
+    assert!(
+        writes.iter().all(|write| !write.kind.is_park()),
+        "drift correction does not park behind a stand-in: {writes:?}"
+    );
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "drift correction creates no stand-in cover: {:?}",
         standins.presentations.borrow()
     );
     assert!(
@@ -150,6 +149,7 @@ fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
 fn manual_reconcile_corrects_geometry_before_returning_ran() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     let leaf_id = current_view(&host.spaces)
         .spine_tree()
         .find_leaf(LogicalWindowId(1))
@@ -181,6 +181,7 @@ fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
+    settle_frame_animations(&mut host);
     assert_eq!(
         host.execute(EngineCommand::SetSlotProfileRatio {
             slot: 0,
@@ -211,6 +212,7 @@ fn repeated_scripted_reconcile_has_zero_window_writes() {
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
+    settle_frame_animations(&mut host);
     writer.writes().borrow_mut().clear();
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
@@ -230,6 +232,7 @@ fn repeated_scripted_reconcile_has_zero_window_writes() {
 fn manual_reconcile_retries_when_membership_facts_are_unreadable() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     // Displace a window so a completed reconcile would have to write it.
@@ -290,6 +293,7 @@ fn manual_reconcile_retries_when_membership_facts_are_unreadable() {
 fn manual_reconcile_without_a_readable_display_inventory_stays_retrying_and_uncounted() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     let _ = host.scheduler.take_for_tick();
     let completed_before = host.completed_reconciles;
 
@@ -318,6 +322,7 @@ fn manual_reconcile_without_a_readable_display_inventory_stays_retrying_and_unco
 fn manual_reconcile_rereads_membership_inside_the_request() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     world
@@ -370,6 +375,7 @@ fn manual_reconcile_rereads_membership_inside_the_request() {
 fn manual_reconcile_that_finishes_first_time_reads_one_snapshot_generation() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     let _ = host.scheduler.take_for_tick();
     let ensures_before = world.borrow().snapshot_ensures;
     let commits_before = world.borrow().snapshot_commits;
@@ -398,6 +404,7 @@ fn manual_reconcile_that_finishes_first_time_reads_one_snapshot_generation() {
 fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     assert!(
         host.spaces
             .layout_memory_for_space(SpaceId(7))
@@ -457,6 +464,7 @@ fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
 fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     let leaf_a = spool_domain::ContainerNode::leaf(spool_domain::NodeId(101), LogicalWindowId(1));
     let leaf_b = spool_domain::ContainerNode::leaf(spool_domain::NodeId(102), LogicalWindowId(2));
     let root = spool_domain::ContainerNode::Split {
@@ -512,6 +520,7 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
 fn a_queued_manual_reconcile_also_rearms_a_clamped_window() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     let expected = world.borrow().frames[&WindowId(1)];
     let clamped = Rect::new(
         expected.origin.x + 100.0,
@@ -554,6 +563,7 @@ fn a_queued_manual_reconcile_also_rearms_a_clamped_window() {
 fn manual_reconcile_corrects_geometry_after_a_transient_clamp() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
+    settle_frame_animations(&mut host);
     let expected = world.borrow().frames[&WindowId(1)];
     let clamped = Rect::new(
         expected.origin.x + 100.0,

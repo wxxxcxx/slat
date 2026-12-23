@@ -87,9 +87,17 @@ impl LayoutPresentation for ScriptedPresentation {
         pass: &PassFacts,
         limits: WindowLimits,
         resident_proxy: bool,
+        change_kind: crate::LayoutChangeKind,
     ) -> PresentationDecision {
-        self.native
-            .decide_for_pass(window_id, effect, from, pass, limits, resident_proxy)
+        self.native.decide_for_pass(
+            window_id,
+            effect,
+            from,
+            pass,
+            limits,
+            resident_proxy,
+            change_kind,
+        )
     }
 
     fn began(&mut self, begins: &[PresentationBegin]) {
@@ -145,6 +153,7 @@ pub(super) fn animated(flights: &BTreeMap<LogicalWindowId, Rect>) -> ScriptedPre
 pub(super) fn command_pass(screen: Rect, offscreen_corner: OffscreenCorner) -> PassFacts {
     PassFacts {
         origin: PassOrigin::Command,
+        space_visibility: crate::SpaceVisibility::Visible,
         screen_bounds: screen,
         offscreen_corner,
         standin_fade_out_duration_ms: 500,

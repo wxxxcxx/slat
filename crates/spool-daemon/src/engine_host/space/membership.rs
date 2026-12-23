@@ -275,19 +275,8 @@ where
             self.spaces
                 .remove_windows_from_space(current_space, &removals);
         }
-        // Item #131 Fix C: a tiling member left the chain in a pass whose
-        // origin cannot begin an animation. Mark `WindowVanished` so the next
-        // tick re-runs the layout with the `WindowGone` origin and the
-        // survivors animate into the freed space — the intent the lagged
-        // removal otherwise loses to an instant Background write. The
-        // animatable origins (Command, Reconcile, DisplayReflow, WindowGone)
-        // already animate this pass, so their fills are not deferred twice;
-        // a floating departure reflows nothing and marks nothing.
-        let layout_deferred = !tiling_removals.is_empty() && !origin.begins_layout_animation();
-        if layout_deferred {
-            self.scheduler
-                .mark_dirty(spool_domain::DirtyReason::WindowVanished);
-        }
+        let layout_deferred = false;
+        let _ = (&tiling_removals, origin);
         for (window_id, target_space, was_floating) in moves {
             self.mark_background_space_dirty(target_space, inventory);
             // The window changed Space (ADR-0024): move the stand-in directly

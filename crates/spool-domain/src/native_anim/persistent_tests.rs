@@ -42,6 +42,7 @@ fn unaccommodated_limits() -> crate::WindowLimits {
 fn command_pass_with(screen: Rect) -> crate::PassFacts {
     crate::PassFacts {
         origin: crate::PassOrigin::Swap,
+        space_visibility: crate::SpaceVisibility::Visible,
         screen_bounds: screen,
         offscreen_corner: crate::OffscreenCorner::BottomRight,
         standin_fade_out_duration_ms: 500,
@@ -77,6 +78,7 @@ fn resident_proxy_unaccommodated_routes_a_stand_in_flight_to_the_proxy_rect() {
         &command_pass_with(screen),
         limits,
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     let PresentationDecision::Begin { from, running } = decision else {
         panic!("the unaccommodated resident proxy flies: {decision:?}");
@@ -111,6 +113,7 @@ fn resident_proxy_accommodated_routes_a_landing_flight() {
         &command_pass_with(screen),
         limits,
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     let PresentationDecision::Begin { from, .. } = decision else {
         panic!("the accommodated resident proxy flies: {decision:?}");
@@ -146,6 +149,7 @@ fn a_proxy_effect_without_the_resident_fact_still_writes_instantly() {
         &command_pass_with(screen),
         crate::WindowLimits::unconstrained(),
         false,
+        crate::LayoutChangeKind::TargetChanged,
     );
     assert!(matches!(
         decision,
@@ -171,6 +175,7 @@ fn resident_proxy_with_a_fitting_real_target_routes_the_landing_flight() {
         &command_pass_with(screen),
         crate::WindowLimits::unconstrained(),
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     let PresentationDecision::Begin { from, .. } = decision else {
         panic!("the recovered container lands the real window: {decision:?}");
@@ -201,6 +206,7 @@ fn resident_proxy_parked_effect_writes_instantly() {
         &command_pass_with(screen),
         crate::WindowLimits::unconstrained(),
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     assert_eq!(decision, PresentationDecision::Write);
     assert!(native.is_idle());
@@ -221,6 +227,7 @@ fn resident_proxy_swap_pass_begins_a_cover_flight() {
         &command_pass_with(screen),
         unaccommodated_limits(),
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     assert!(
         matches!(decision, PresentationDecision::Begin { .. }),
@@ -228,15 +235,15 @@ fn resident_proxy_swap_pass_begins_a_cover_flight() {
     );
 }
 
-/// Item #138 finding 5: the same resident start under `Background` (event
-/// reconcile, space-switch tails, startup, rule moves, layer toggles) writes
-/// instantly. The cover is already up, but no *new* animation may begin.
+/// Hidden Space pass writes instantly without starting a stand-in flight,
+/// while visible Spaces animate target changes regardless of `PassOrigin`.
 #[test]
-fn resident_proxy_background_pass_writes_instantly() {
+fn resident_proxy_hidden_space_pass_writes_instantly() {
     let screen = rect(0.0, 0.0, 1000.0, 800.0);
     let mut native = NativeAnim::default();
     let pass = crate::PassFacts {
         origin: crate::PassOrigin::Background,
+        space_visibility: crate::SpaceVisibility::Hidden,
         screen_bounds: screen,
         offscreen_corner: crate::OffscreenCorner::BottomRight,
         standin_fade_out_duration_ms: 500,
@@ -248,9 +255,32 @@ fn resident_proxy_background_pass_writes_instantly() {
         &pass,
         unaccommodated_limits(),
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     assert_eq!(decision, PresentationDecision::Write);
-    assert!(native.is_idle(), "no flight may begin from Background");
+    assert!(native.is_idle(), "no flight may begin on a hidden Space");
+
+    let visible_drift = crate::PassFacts {
+        origin: crate::PassOrigin::Background,
+        space_visibility: crate::SpaceVisibility::Visible,
+        screen_bounds: screen,
+        offscreen_corner: crate::OffscreenCorner::BottomRight,
+        standin_fade_out_duration_ms: 500,
+    };
+    let drift = native.decide_for_pass(
+        LogicalWindowId(25),
+        unaccommodated_proxy_effect(),
+        Some(rect(0.0, 0.0, 100.0, 100.0)),
+        &visible_drift,
+        unaccommodated_limits(),
+        true,
+        crate::LayoutChangeKind::DriftCorrection,
+    );
+    assert_eq!(drift, PresentationDecision::Write);
+    assert!(
+        native.is_idle(),
+        "drift correction writes directly with EUI"
+    );
 }
 
 /// Item #138 finding 5's exception: a resident flight already in progress is
@@ -270,6 +300,7 @@ fn resident_flight_retargets_from_background() {
         &command_pass_with(screen),
         unaccommodated_limits(),
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     let PresentationDecision::Begin { from, .. } = decision else {
         panic!("the resident start flies first: {decision:?}");
@@ -278,6 +309,7 @@ fn resident_flight_retargets_from_background() {
 
     let background = crate::PassFacts {
         origin: crate::PassOrigin::Background,
+        space_visibility: crate::SpaceVisibility::Hidden,
         screen_bounds: screen,
         offscreen_corner: crate::OffscreenCorner::BottomRight,
         standin_fade_out_duration_ms: 500,
@@ -289,6 +321,7 @@ fn resident_flight_retargets_from_background() {
         &background,
         unaccommodated_limits(),
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     let PresentationDecision::Begin {
         from: retarget_from,
@@ -327,6 +360,7 @@ fn resident_cover_flight_interruption_has_no_real_window_landing() {
         &command_pass_with(screen),
         limits,
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     let PresentationDecision::Begin { from, .. } = decision else {
         panic!("the unaccommodated resident proxy flies: {decision:?}");
@@ -373,6 +407,7 @@ fn resident_cover_flight_retires_on_completion() {
         &command_pass_with(screen),
         limits,
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     native.began(&[begin(LogicalWindowId(27), old_proxy, new_proxy)]);
     let _ = native.pending_stand_in_flights();
@@ -406,6 +441,7 @@ fn resident_landing_flight_interruption_keeps_its_real_window_landing() {
         &command_pass_with(screen),
         crate::WindowLimits::unconstrained(),
         true,
+        crate::LayoutChangeKind::TargetChanged,
     );
     let PresentationDecision::Begin { from, .. } = decision else {
         panic!("the recovered container lands the real window: {decision:?}");

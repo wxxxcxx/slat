@@ -35,6 +35,14 @@ impl FlightRecordingStandIns {
         }
     }
 
+    pub(crate) fn clear_flight_recordings(&self) {
+        self.inner.clear_flight_recordings();
+        self.flights.borrow_mut().clear();
+        self.frames.borrow_mut().clear();
+        self.animations.borrow_mut().clear();
+        self.cancels.borrow_mut().clear();
+    }
+
     /// Every started cover timeline so far: `(window, target rect,
     /// duration_ms)`. The duration is the shared timeline spec's — there is no
     /// per-flight duration any more (ADR-0046, Item #155).

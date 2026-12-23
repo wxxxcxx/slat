@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::routing::PassFacts;
+use super::routing::{LayoutChangeKind, PassFacts};
 use crate::geometry::Rect;
 use crate::ids::LogicalWindowId;
 use crate::layout::LayoutEffect;
@@ -88,6 +88,7 @@ pub trait LayoutPresentation {
     /// resident proxy routes through the same four branches as an
     /// in-flight stand-in — never short-circuited to an instant write —
     /// with the accommodation judgment aimed at the container/proxy rect.
+    #[allow(clippy::too_many_arguments)]
     fn decide(
         &mut self,
         window_id: LogicalWindowId,
@@ -96,6 +97,7 @@ pub trait LayoutPresentation {
         pass: &PassFacts,
         limits: WindowLimits,
         resident_proxy: bool,
+        change_kind: LayoutChangeKind,
     ) -> PresentationDecision;
 
     /// Take over the windows the pass covered and parked (in pass order).
@@ -176,6 +178,7 @@ impl LayoutPresentation for InstantPresentation {
         _: &PassFacts,
         _: WindowLimits,
         _: bool,
+        _: LayoutChangeKind,
     ) -> PresentationDecision {
         PresentationDecision::Write
     }

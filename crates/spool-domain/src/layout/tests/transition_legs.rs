@@ -246,6 +246,7 @@ fn the_off_screen_rule_does_not_consult_the_pass_origin() {
     ] {
         let facts = crate::PassFacts {
             origin,
+            space_visibility: crate::SpaceVisibility::Visible,
             screen_bounds: screen,
             offscreen_corner: OffscreenCorner::BottomRight,
             standin_fade_out_duration_ms: 500,

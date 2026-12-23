@@ -23,6 +23,7 @@ fn a_transition_cover_walks_the_existing_space_mismatch_path() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     // The flights are seeded through the real presentation decision (the
@@ -91,6 +92,7 @@ fn a_closed_transition_switch_writes_the_swap_instantly() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     writer.writes().borrow_mut().clear();
@@ -136,6 +138,7 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     // Settle the startup layout so only the insert's writes are observed.
@@ -216,6 +219,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
@@ -316,9 +320,11 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
+    settle_frame_animations(&mut host);
     while !host.presentation.is_idle() {
         host.drain_transition_completions();
     }
@@ -420,6 +426,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
@@ -526,6 +533,7 @@ fn a_refused_restore_keeps_the_preexisting_proxy_cover() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     let start = scripted_first_handle_point(&host);
 
     host.on_pointer_event(PointerEvent::MouseDown {
@@ -609,6 +617,7 @@ fn ticket_03_swap_parks_flys_transition_standins_and_unparks_once() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
@@ -726,6 +735,7 @@ fn ticket_03_capture_failure_blank_still_animates_and_unparks() {
         Box::new(standins.clone()),
     );
     host.start();
+    settle_frame_animations(&mut host);
     host.note_focus_event(Some(WindowId(1)));
     scripted_focus(&desktop, Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
@@ -784,6 +794,7 @@ fn a_space_transition_does_not_make_an_untouched_rule_look_user_overridden() {
         )]),
     );
     host.start();
+    settle_frame_animations(&mut host);
     let mut fullscreen = scripted_window(2);
     fullscreen.is_full_screen = true;
     desktop.state().borrow_mut().windows.push(fullscreen);

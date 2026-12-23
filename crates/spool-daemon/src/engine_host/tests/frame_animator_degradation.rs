@@ -97,6 +97,7 @@ fn start_flight(host: &mut Host, window_id: WindowId, _from: Rect, _to: Rect, no
     );
     let pass = PassFacts {
         origin: PassOrigin::Command,
+        space_visibility: spool_domain::SpaceVisibility::Visible,
         screen_bounds: display.visible_frame,
         offscreen_corner: host.spaces.config().offscreen_corner,
         standin_fade_out_duration_ms: 500,
@@ -108,6 +109,7 @@ fn start_flight(host: &mut Host, window_id: WindowId, _from: Rect, _to: Rect, no
         &pass,
         WindowLimits::unconstrained(),
         false,
+        spool_domain::LayoutChangeKind::TargetChanged,
     );
     assert!(matches!(decision, PresentationDecision::Begin { .. }));
     host.presentation.began(&[PresentationBegin {

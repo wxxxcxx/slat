@@ -15,10 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use spool_domain::{
     AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel, DisplayInfo,
-    FlightIntent, FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
-    LayoutPresentation, LayoutWindowStatus, LogicalWindowId, NativeAnim, PassFacts,
-    PresentationBegin, PresentationDecision, Rect, SpaceId, StandInFlight, TransitionInterruption,
-    TransitionKind, WindowLimits, WindowWriting, WriteIntent,
+    FlightIntent, FrameTransition, InterruptibleLayoutPresentation, LayoutChangeKind, LayoutEffect,
+    LayoutPassReport, LayoutPresentation, LayoutWindowStatus, LogicalWindowId, NativeAnim,
+    PassFacts, PresentationBegin, PresentationDecision, Rect, SpaceId, StandInFlight,
+    TransitionInterruption, TransitionKind, WindowLimits, WindowWriting, WriteIntent,
 };
 
 mod host;
@@ -53,9 +53,17 @@ impl LayoutPresentation for CompositePresentation {
         pass: &PassFacts,
         limits: WindowLimits,
         resident_proxy: bool,
+        change_kind: LayoutChangeKind,
     ) -> PresentationDecision {
-        self.native
-            .decide_for_pass(window_id, effect, from, pass, limits, resident_proxy)
+        self.native.decide_for_pass(
+            window_id,
+            effect,
+            from,
+            pass,
+            limits,
+            resident_proxy,
+            change_kind,
+        )
     }
 
     /// Route each hand-over to the owner that claimed it in `decide`. A
