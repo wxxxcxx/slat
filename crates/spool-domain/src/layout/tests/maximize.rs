@@ -288,6 +288,7 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
             from: target_from,
             to: target_to,
             intent: crate::FlightIntent::Land,
+            opacity: None,
         }
     );
     let initial_events = fixture.state.borrow().events.clone();
@@ -766,11 +767,12 @@ fn maximize_exit_keeps_a_neighbour_instant_even_when_its_remembered_leg_is_visib
         "a non-target window never real-window-tweens; its pull-back rides a cover flight"
     );
     assert!(
-        report
-            .standin_cover_flights
-            .iter()
-            .any(|flight| flight.window_id == ids[1] && flight.intent == crate::FlightIntent::Land),
-        "the sibling glides back from offscreen in the same pass"
+        report.standin_cover_flights.iter().any(|flight| {
+            flight.window_id == ids[1]
+                && flight.intent == crate::FlightIntent::Land
+                && flight.opacity == Some((0.0, 1.0))
+        }),
+        "the sibling glides back with a 0→1 opacity fade in the same pass"
     );
 }
 
@@ -780,12 +782,12 @@ fn push_out_rect_for_sibling_covers_all_eight_directions_and_floating_overlap() 
     let max_rect = Rect::new(10.0, 10.0, 980.0, 780.0);
     let target = Rect::new(350.0, 250.0, 300.0, 300.0);
 
+    // (label, sibling_rect, expect_left, expect_right, expect_down)
     let cases = [
         (
             "left",
             Rect::new(50.0, 250.0, 280.0, 300.0),
             true,
-            false,
             false,
             false,
         ),
@@ -795,12 +797,10 @@ fn push_out_rect_for_sibling_covers_all_eight_directions_and_floating_overlap() 
             false,
             true,
             false,
-            false,
         ),
         (
             "top",
             Rect::new(350.0, 20.0, 300.0, 210.0),
-            false,
             false,
             true,
             false,
@@ -810,7 +810,6 @@ fn push_out_rect_for_sibling_covers_all_eight_directions_and_floating_overlap() 
             Rect::new(350.0, 570.0, 300.0, 210.0),
             false,
             false,
-            false,
             true,
         ),
         (
@@ -818,14 +817,12 @@ fn push_out_rect_for_sibling_covers_all_eight_directions_and_floating_overlap() 
             Rect::new(50.0, 20.0, 280.0, 210.0),
             true,
             false,
-            true,
             false,
         ),
         (
             "top-right",
             Rect::new(670.0, 20.0, 280.0, 210.0),
             false,
-            true,
             true,
             false,
         ),
@@ -834,7 +831,6 @@ fn push_out_rect_for_sibling_covers_all_eight_directions_and_floating_overlap() 
             Rect::new(50.0, 570.0, 280.0, 210.0),
             true,
             false,
-            false,
             true,
         ),
         (
@@ -842,47 +838,38 @@ fn push_out_rect_for_sibling_covers_all_eight_directions_and_floating_overlap() 
             Rect::new(670.0, 570.0, 280.0, 210.0),
             false,
             true,
-            false,
             true,
         ),
     ];
-    for (label, sib, expect_left, expect_right, expect_top, expect_bottom) in cases {
+    for (label, sib, expect_left, expect_right, expect_down) in cases {
         let out = crate::push_out_rect_for_sibling(target, max_rect, screen, sib);
         assert!(
-            !crate::frame_is_visible(out, &[screen]),
-            "{label}: pushed-out rect must leave screen_bounds: {out:?}"
+            out.origin.y >= sib.origin.y,
+            "{label}: must never push upward (macOS clamps at menu bar): {out:?}"
         );
         if expect_left {
-            assert!(
-                out.origin.x + out.size.width <= screen.origin.x,
-                "{label}: {out:?}"
-            );
+            assert!(out.origin.x <= sib.origin.x - 120.0, "{label}: {out:?}");
         }
         if expect_right {
-            assert!(
-                out.origin.x >= screen.origin.x + screen.size.width,
-                "{label}: {out:?}"
-            );
+            assert!(out.origin.x >= sib.origin.x + 120.0, "{label}: {out:?}");
         }
-        if expect_top {
-            assert!(
-                out.origin.y + out.size.height <= screen.origin.y,
-                "{label}: {out:?}"
-            );
-        }
-        if expect_bottom {
-            assert!(
-                out.origin.y >= screen.origin.y + screen.size.height,
-                "{label}: {out:?}"
-            );
+        if expect_down {
+            assert!(out.origin.y >= sib.origin.y + 120.0, "{label}: {out:?}");
+        } else {
+            assert_eq!(out.origin.y, sib.origin.y, "{label}: {out:?}");
         }
     }
 
-    // Overlapping ordinary floating window still pushes cleanly offscreen.
+    // Overlapping ordinary floating window still slides away without moving upward.
     let overlapping_float = Rect::new(420.0, 260.0, 250.0, 200.0);
     let out = crate::push_out_rect_for_sibling(target, max_rect, screen, overlapping_float);
     assert!(
-        !crate::frame_is_visible(out, &[screen]),
-        "overlapping floating window must push cleanly offscreen: {out:?}"
+        out.origin.y >= overlapping_float.origin.y,
+        "overlapping floating window must never push upward: {out:?}"
+    );
+    assert!(
+        (out.origin.x - overlapping_float.origin.x).abs() >= 120.0
+            || (out.origin.y - overlapping_float.origin.y) >= 120.0,
+        "overlapping floating window must slide away by at least 120pt: {out:?}"
     );
 }

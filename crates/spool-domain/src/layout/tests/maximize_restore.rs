@@ -68,9 +68,7 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
     );
 
     let expected = maximize_rect(screen, &fixture.tree.config);
-    // Item #167: the covered target's visible face is its cover, so the pass
-    // hands the enlarge to a cover flight instead of writing the real window.
-    // Writing it here would expose it past the still-small cover.
+    // Covered target's visible face is its cover; enlarge runs as a cover flight.
     assert_eq!(
         fixture.state.borrow().windows[&id].frame,
         Some(offscreen_rect),
@@ -92,6 +90,7 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
             from: proxy_rect,
             to: expected,
             intent: crate::FlightIntent::Land,
+            opacity: None,
         }],
         "the cover flies from its proxy rect to the Maximize target"
     );
@@ -99,9 +98,7 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
         fixture.state.borrow().events,
         ["read:limits:5400703", "read:frame:5400703"].map(str::to_owned)
     );
-    // The endpoint write belongs to the cover flight, so the pass books no
-    // write; the endpoint is the same two-leg landing every covered flight
-    // uses (ADR-0021 cover → flight → land).
+    // Endpoint write belongs to the cover flight (ADR-0021).
     assert_eq!(report.writes, 0, "the cover flight owns the write");
     let result = report.window_results.first().expect("the target reported");
     assert_eq!(result.window_id, id);
@@ -374,6 +371,7 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
             from: proxy_rect,
             to: expected,
             intent: crate::FlightIntent::Land,
+            opacity: None,
         }],
         "the cover flies the enlarge on the engine timeline"
     );
@@ -404,9 +402,7 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
     );
 }
 
-/// The same entry pass that hands the target's enlarge to its cover parks every
-/// other window instantly: the park legs race no visible frame, so the visible
-/// motion is only the target's cover flight.
+/// Entry parks non-target windows instantly while the cover enlarges.
 #[test]
 fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
     let target = LogicalWindowId(5_400_720);
@@ -513,7 +509,8 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
             window_id: target,
             from: proxy_rect,
             to: max_rect,
-            intent: crate::FlightIntent::Land
+            intent: crate::FlightIntent::Land,
+            opacity: None,
         }),
     );
     let sib = report
@@ -522,7 +519,9 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         .find(|f| f.window_id == neighbour)
         .expect("sib");
     assert_eq!(sib.intent, crate::FlightIntent::DismissParked);
-    assert!(!crate::frame_is_visible(sib.to, &[screen]));
+    assert_eq!(sib.opacity, Some((1.0, 0.0)));
+    assert!(sib.to.origin.x > neighbour_rect.origin.x);
+    assert!(sib.to.origin.y >= neighbour_rect.origin.y);
     let target_result = report
         .window_results
         .iter()
@@ -586,6 +585,7 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
             from: maximized,
             to: target_return,
             intent: crate::FlightIntent::Land,
+            opacity: None,
         }],
         "the cover carries the restore and lands on the container frame"
     );
@@ -691,6 +691,7 @@ fn maximize_exit_registers_a_capture_for_a_cover_it_inherits() {
             from: maximized,
             to: target_return,
             intent: crate::FlightIntent::Land,
+            opacity: None,
         }],
         "the inherited cover carries the restore"
     );
@@ -737,6 +738,7 @@ fn maximize_exit_registers_a_capture_for_a_proxy_cover_already_on_screen() {
             from: maximized,
             to: proxy_rect,
             intent: crate::FlightIntent::Resident,
+            opacity: None,
         }],
         "the resident cover flies to the proxy rect and stays"
     );
@@ -762,8 +764,7 @@ fn maximize_exit_registers_a_capture_for_a_proxy_cover_already_on_screen() {
     );
 }
 
-/// Item #167 (exit) rule 1: a real window whose restored frame fits flies
-/// itself, with the ordinary animated write and no cover involved.
+/// Item #167 (exit) rule 1: visible real target flies a Transition cover.
 #[test]
 fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
     let id = LogicalWindowId(5_400_741);
@@ -832,9 +833,7 @@ fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
         "no real-window per-frame animation exists: {events:?}"
     );
 }
-/// Item #167 (exit) rule 2's second clause: when the restored frame cannot
-/// hold the window, the cover substitutes the real window first, then flies to
-/// the proxy rect and stays there. The real window parks behind it instantly.
+// Cover substitutes the real window first, then flies to proxy_rect.
 #[test]
 fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_window() {
     let id = LogicalWindowId(5_400_742);
@@ -885,6 +884,7 @@ fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_win
             from: maximized,
             to: proxy_rect,
             intent: crate::FlightIntent::Resident,
+            opacity: None,
         }],
         "the cover substitutes the real window at its live frame, then flies"
     );
@@ -912,9 +912,7 @@ fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_win
     );
 }
 
-/// Item #164: the exit's restore of a window the Maximize entry parked is the
-/// unpark arm first — move it off the visible area at the landing size, then
-/// place it — so the resize happens where the user cannot see it.
+/// Exit unpark moves a parked neighbour offscreen at landing size before placing.
 #[test]
 fn maximize_exit_moves_a_parked_neighbour_off_screen_before_resizing_it() {
     let target = LogicalWindowId(5_400_801);

@@ -32,6 +32,8 @@ pub struct FlightState {
     pub target: Rect,
     pub intent: FlightIntent,
     pub phase: FlightPhase,
+    /// Optional `(start_alpha, end_alpha)` fade synchronized with the flight.
+    pub opacity: Option<(f64, f64)>,
 }
 
 /// The three phases of a native flight (module docs).

@@ -89,6 +89,7 @@ pub(super) fn try_push_out_sibling(
                 from: face,
                 to: push_out,
                 intent: crate::FlightIntent::DismissParked,
+                opacity: Some((1.0, 0.0)),
             });
             report.window_results.push(LayoutWindowReport {
                 window_id,

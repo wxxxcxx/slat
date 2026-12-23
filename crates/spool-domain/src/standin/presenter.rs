@@ -138,6 +138,19 @@ pub trait StandInPresenter {
         true
     }
 
+    /// Animate a stand-in's frame and optionally its opacity (`0.0..=1.0`) in
+    /// the same AppKit animation group so push-out/pull-back fades stay
+    /// synchronized with window motion.
+    fn animate_stand_in_frame_with_opacity(
+        &mut self,
+        stand_in: StandIn,
+        target: Rect,
+        duration_ms: u64,
+        _target_alpha: Option<f64>,
+    ) -> bool {
+        self.animate_stand_in_frame(stand_in, target, duration_ms)
+    }
+
     /// End a stand-in's frame timeline bookkeeping (landed, cancelled or
     /// interrupted). The cover stays where the last platform write or
     /// in-flight animation left it.

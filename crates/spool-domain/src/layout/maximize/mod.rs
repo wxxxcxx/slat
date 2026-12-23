@@ -37,17 +37,14 @@ use transition::{cover_visible_frame, maximize_transition};
 pub struct MaximizeLayoutContext<'a> {
     pub window_ids: &'a [LogicalWindowId],
     pub target: LogicalWindowId,
-    /// Whether the Maximize record says a stand-in was covering the target
-    /// when the mode began (`MaximizeState::target_was_proxy`).
+    /// Whether `MaximizeState::target_was_proxy` was set when entering.
     pub target_was_proxy: bool,
     pub screen_bounds: Rect,
     pub config: &'a LayoutConfig,
     pub desktop: &'a dyn WindowReading,
     pub writer: &'a dyn WindowWriting,
     pub diagnostics: &'a dyn DiagnosticsReporting,
-    /// Frames of newly parked windows, captured before their first offscreen
-    /// write so exit can restore them. Existing entries are left alone to keep
-    /// dirty retries idempotent.
+    /// Frames of newly parked windows captured before offscreen write for exit.
     pub parked_return_frames: &'a mut BTreeMap<LogicalWindowId, Rect>,
 }
 
@@ -467,6 +464,7 @@ pub fn apply_maximize_layout(
                     from: pending.face,
                     to: pending.effect.frame(),
                     intent: crate::FlightIntent::Land,
+                    opacity: None,
                 });
                 report.window_results.push(LayoutWindowReport {
                     window_id: target,
@@ -493,6 +491,7 @@ pub fn apply_maximize_layout(
             from,
             to,
             intent: crate::FlightIntent::Land,
+            opacity: None,
         });
     }
     report

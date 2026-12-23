@@ -54,6 +54,8 @@ pub struct StandInCoverFlight {
     /// Endpoint behavior once the stand-in reaches `to` (`Land`, `Resident`,
     /// or `DismissParked`).
     pub intent: crate::FlightIntent,
+    /// Optional `(start_alpha, end_alpha)` fade synchronized with the flight.
+    pub opacity: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

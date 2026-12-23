@@ -145,6 +145,15 @@ impl StandInPresenter for SystemStandInPresenter {
         self.frame_timeline_targets.end(stand_in);
         self.cancel_fade(stand_in);
         self.hide(stand_in);
+        // Restore full opacity while hidden so the next present starts visible
+        // (push-out flights end at alpha 0.0).
+        if let Some(window) = self
+            .proxies
+            .get(stand_in)
+            .map(|proxy| proxy.retained_window())
+        {
+            window.setAlphaValue(1.0);
+        }
     }
 
     fn dismiss_with_fade(&mut self, stand_in: StandIn, duration_ms: u64) {
@@ -229,6 +238,16 @@ impl StandInPresenter for SystemStandInPresenter {
         target: Rect,
         duration_ms: u64,
     ) -> bool {
+        self.animate_stand_in_frame_with_opacity(stand_in, target, duration_ms, None)
+    }
+
+    fn animate_stand_in_frame_with_opacity(
+        &mut self,
+        stand_in: StandIn,
+        target: Rect,
+        duration_ms: u64,
+        target_alpha: Option<f64>,
+    ) -> bool {
         let stand_in = legacy_logical_to_surface(stand_in);
         self.cancel_fade(stand_in);
         let Some(window) = self
@@ -272,6 +291,11 @@ impl StandInPresenter for SystemStandInPresenter {
                 animation_window
                     .animator()
                     .setFrame_display(app_kit_rect, true);
+                if let Some(alpha) = target_alpha {
+                    animation_window
+                        .animator()
+                        .setAlphaValue(alpha.clamp(0.0, 1.0));
+                }
             },
         ));
         true

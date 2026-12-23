@@ -26,7 +26,13 @@ where
                 self.presentation.abandon(flight.window_id);
                 continue;
             }
-            self.start_stand_in_frame_animation(flight.window_id, flight.from, flight.target, now);
+            self.start_stand_in_frame_animation_with_opacity(
+                flight.window_id,
+                flight.from,
+                flight.target,
+                flight.opacity,
+                now,
+            );
         }
     }
 

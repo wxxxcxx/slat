@@ -51,6 +51,9 @@ pub struct StandInFlight {
     pub window_id: LogicalWindowId,
     pub from: Rect,
     pub target: Rect,
+    /// Optional `(start_alpha, end_alpha)` fade synchronized with the flight
+    /// (`Some((1.0, 0.0))` for push-out, `Some((0.0, 1.0))` for pull-back).
+    pub opacity: Option<(f64, f64)>,
 }
 
 /// What a completed AppKit animation means for the window's identity
@@ -143,6 +146,17 @@ pub trait LayoutPresentation {
         _target: Rect,
         _intent: FlightIntent,
     ) {
+    }
+
+    fn begin_cover_flight_with_opacity(
+        &mut self,
+        window_id: LogicalWindowId,
+        from: Rect,
+        target: Rect,
+        intent: FlightIntent,
+        _opacity: Option<(f64, f64)>,
+    ) {
+        self.begin_cover_flight(window_id, from, target, intent);
     }
 
     /// The stand-in frame timelines queued but not yet started: the engine

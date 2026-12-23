@@ -174,6 +174,21 @@ impl StandInPresenter for ManagedStandIns {
             .animate_stand_in_frame(stand_in, target, duration_ms)
     }
 
+    fn animate_stand_in_frame_with_opacity(
+        &mut self,
+        stand_in: StandIn,
+        target: Rect,
+        duration_ms: u64,
+        target_alpha: Option<f64>,
+    ) -> bool {
+        self.presenter.animate_stand_in_frame_with_opacity(
+            stand_in,
+            target,
+            duration_ms,
+            target_alpha,
+        )
+    }
+
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {
         self.presenter.end_stand_in_frame_timeline(stand_in);
     }

@@ -114,11 +114,12 @@ where
         pass_now: std::time::Instant,
     ) {
         for flight in &report.standin_cover_flights {
-            self.presentation.begin_cover_flight(
+            self.presentation.begin_cover_flight_with_opacity(
                 flight.window_id,
                 flight.from,
                 flight.to,
                 flight.intent,
+                flight.opacity,
             );
         }
         self.fly_pending_stand_in_flights(pass_now);

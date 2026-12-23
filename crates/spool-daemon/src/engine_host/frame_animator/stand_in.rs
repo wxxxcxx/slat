@@ -21,16 +21,31 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    /// Start one stand-in's frame timeline, or retarget the one in flight.
-    ///
-    /// `from` is the episode's pre-animation frame; a readable cover frame
-    /// wins over it, because the platform's own window is the truth about
-    /// where the cover currently sits (a retarget must not rewind the cover).
+    /// Test convenience wrapper for starting a stand-in frame timeline with no
+    /// opacity fade.
+    #[cfg(test)]
     pub(in crate::engine_host) fn start_stand_in_frame_animation(
         &mut self,
         window_id: LogicalWindowId,
         from: Rect,
         to: Rect,
+        now: Instant,
+    ) {
+        self.start_stand_in_frame_animation_with_opacity(window_id, from, to, None, now);
+    }
+
+    /// Start one stand-in's frame timeline, or retarget the one in flight,
+    /// optionally synchronizing an opacity fade `(start_alpha, end_alpha)`.
+    ///
+    /// `from` is the episode's pre-animation frame; a readable cover frame
+    /// wins over it, because the platform's own window is the truth about
+    /// where the cover currently sits (a retarget must not rewind the cover).
+    pub(in crate::engine_host) fn start_stand_in_frame_animation_with_opacity(
+        &mut self,
+        window_id: LogicalWindowId,
+        from: Rect,
+        to: Rect,
+        opacity: Option<(f64, f64)>,
         now: Instant,
     ) {
         // Record the endpoint before the first frame moves: a `present` at
@@ -75,11 +90,22 @@ where
             self.degrade_stand_in_frame_animation(window_id, to);
             return;
         }
+        if first_takeoff && let Some((start_alpha, _)) = opacity {
+            self.standins.set_stand_in_opacity(window_id, start_alpha);
+        }
         let duration_ms = self.frame_animation_spec.duration.as_millis() as u64;
-        if !self
-            .standins
-            .animate_stand_in_frame(window_id, to, duration_ms)
-        {
+        let ok = match opacity {
+            Some((_, end_alpha)) => self.standins.animate_stand_in_frame_with_opacity(
+                window_id,
+                to,
+                duration_ms,
+                Some(end_alpha),
+            ),
+            None => self
+                .standins
+                .animate_stand_in_frame(window_id, to, duration_ms),
+        };
+        if !ok {
             self.degrade_stand_in_frame_animation(window_id, to);
         }
     }

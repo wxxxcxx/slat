@@ -131,6 +131,18 @@ impl LayoutPresentation for CompositePresentation {
             .begin_cover_flight(window_id, from, target, intent);
     }
 
+    fn begin_cover_flight_with_opacity(
+        &mut self,
+        window_id: LogicalWindowId,
+        from: Rect,
+        target: Rect,
+        intent: FlightIntent,
+        opacity: Option<(f64, f64)>,
+    ) {
+        self.native
+            .begin_cover_flight_with_opacity(window_id, from, target, intent, opacity);
+    }
+
     fn notify_animation_completed(&mut self, window_id: LogicalWindowId) -> CompletionDisposition {
         self.native.notify_animation_completed(window_id)
     }

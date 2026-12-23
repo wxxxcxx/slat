@@ -165,6 +165,7 @@ impl NativeAnim {
                     target: claim.target,
                     intent: claim.intent,
                     phase: FlightPhase::Queued,
+                    opacity: None,
                 },
             );
         }
@@ -180,6 +181,17 @@ impl NativeAnim {
         target: Rect,
         intent: FlightIntent,
     ) {
+        self.begin_cover_flight_with_opacity(window_id, from, target, intent, None);
+    }
+
+    pub fn begin_cover_flight_with_opacity(
+        &mut self,
+        window_id: LogicalWindowId,
+        from: Rect,
+        target: Rect,
+        intent: FlightIntent,
+        opacity: Option<(f64, f64)>,
+    ) {
         self.landing_queue.retain(|id| *id != window_id);
         self.claims.remove(&window_id);
         self.flights.insert(
@@ -189,6 +201,7 @@ impl NativeAnim {
                 target,
                 intent,
                 phase: FlightPhase::Queued,
+                opacity,
             },
         );
     }
@@ -204,6 +217,7 @@ impl NativeAnim {
                     window_id: *window_id,
                     from: flight.origin,
                     target: flight.target,
+                    opacity: flight.opacity,
                 });
             }
         }

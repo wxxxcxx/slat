@@ -143,6 +143,7 @@ pub fn apply_maximize_exit_placements(
                 } else {
                     crate::FlightIntent::Resident
                 },
+                opacity: None,
             });
             report.window_results.push(LayoutWindowReport {
                 window_id,
@@ -187,6 +188,7 @@ pub fn apply_maximize_exit_placements(
                 from: push_out_start,
                 to: target_face,
                 intent,
+                opacity: Some((0.0, 1.0)),
             });
             report.window_results.push(LayoutWindowReport {
                 window_id,
