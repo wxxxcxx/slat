@@ -216,6 +216,106 @@ fn follow_move_switches_with_command_origin_animation() {
     );
 }
 
+#[test]
+fn follow_move_marks_vacated_source_space_dirty_and_reflows_remaining_window() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, _diagnostics) = animated_command_host(standins);
+    let display = single_display_with_spaces(7, 8);
+    let full_frame = display.visible_frame;
+    world.borrow_mut().displays = vec![display];
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    let _ = host.scheduler.take_for_tick();
+
+    let half_before = world.borrow().frames[&WindowId(2)];
+    assert!(
+        half_before.size.width < full_frame.size.width,
+        "window 2 starts sharing Space 7 with window 1"
+    );
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), true);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    assert!(
+        host.bg_pipeline.is_dirty(SpaceId(7)),
+        "vacated source Space 7 is marked dirty for background pre-layout"
+    );
+    assert!(
+        host.bg_pipeline
+            .hydrated_facts(SpaceId(7), WindowId(2))
+            .is_some(),
+        "remaining window 2 AX facts are seeded for Space 7 pre-layout"
+    );
+
+    settle_frame_animations(&mut host);
+    world.borrow_mut().off_space_writes.clear();
+    host.on_tick();
+
+    assert!(
+        !host.bg_pipeline.is_dirty(SpaceId(7)),
+        "Space 7 background pre-layout ran"
+    );
+    let state = world.borrow();
+    assert!(
+        state.off_space_writes.contains(&WindowId(2)),
+        "remaining window 2 was reflowed off-Space: {:?}",
+        state.off_space_writes
+    );
+    assert!(
+        state.frames[&WindowId(2)].size.width > half_before.size.width * 1.5,
+        "window 2 expands to fill the vacated slot on Space 7: before={half_before:?} after={:?}",
+        state.frames[&WindowId(2)]
+    );
+}
+
+#[test]
+fn follow_move_animates_existing_window_on_target_space_to_make_room() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) = animated_command_host(standins.clone());
+    let display = single_display_with_spaces(7, 8);
+    let full_frame = display.visible_frame;
+    {
+        let mut state = world.borrow_mut();
+        state.displays = vec![display];
+        let mut w3 = live_window(WindowId(3));
+        w3.frame = Some(full_frame);
+        w3.window.cg_bounds = Some(full_frame);
+        state.windows.push(w3);
+        state
+            .limits
+            .insert(WindowId(3), WindowLimits::unconstrained());
+        state.frames.insert(WindowId(3), full_frame);
+        state.spaces.insert(WindowId(3), vec![SpaceId(8)]);
+    }
+    host.start();
+    host.note_focus_event(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(1));
+    let _ = host.scheduler.take_for_tick();
+    diagnostics.0.borrow_mut().clear();
+    standins.stand_in_animations.borrow_mut().clear();
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), true);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
+    assert!(
+        standins
+            .stand_in_animations
+            .borrow()
+            .iter()
+            .any(|(id, _, _)| *id == LogicalWindowId(3)),
+        "existing window 3 on target Space 8 must animate to make room: anims={:?} diags={:?}",
+        standins.stand_in_animations.borrow(),
+        diagnostics.0.borrow()
+    );
+}
+
 /// Item 214: a Space move invalidates the AX snapshot before post-move reads
 /// can succeed. The command path must capture the window's AX facts before the
 /// move and seed them regardless of the invalidated live read.

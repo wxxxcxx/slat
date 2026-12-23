@@ -291,9 +291,9 @@ where
             .collect::<Vec<_>>();
         // Capture AX facts while the snapshot generation is still readable:
         // the move itself invalidates it before any post-move read could run.
-        // Only a background target consumes an instant pre-layout seed, so a
-        // move onto a visible Space pays no extra AX scan.
-        let captured_facts = if self.space_is_visible(target.space) != Some(false) {
+        // Only a non-followed background target consumes an instant pre-layout
+        // seed; a followed move lays out `target.space` visibly with animation.
+        let captured_facts = if follow || self.space_is_visible(target.space) != Some(false) {
             BTreeMap::new()
         } else {
             surfaces
@@ -303,6 +303,25 @@ where
                         .map(|facts| (*surface, facts))
                 })
                 .collect::<BTreeMap<_, _>>()
+        };
+        // A same-display follow switch turns `source_space` into a background
+        // Space before `sync_visible_spaces_with_origin` runs; pre-capture the
+        // remaining tiled windows so background pre-layout closes the gap.
+        let source_remaining_facts = if follow && target.display.id == source_display.id {
+            self.spaces
+                .view(source_space)
+                .map(|view| view.window_chain().window_ids())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|id| !window_ids.contains(id))
+                .filter_map(|id| self.active_surface(id))
+                .filter_map(|surface| {
+                    self.moved_window_ax_facts(source_space, surface)
+                        .map(|facts| (surface, facts))
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
         };
         let readback =
             self.dispatch_space_move_and_readback(&surfaces, Some(source_space), target.space);
@@ -337,13 +356,18 @@ where
         }
         // A confirmed move into a background UserDesktop Space bypasses
         // membership reconcile, so seed AX facts and mark it for instant
-        // pre-layout here before any follow switch changes visibility.
-        let target_visible = self.mark_moved_windows_background_prelayout(
-            &window_ids,
-            source_space,
-            target.space,
-            &captured_facts,
-        );
+        // pre-layout when staying on the source Space. A `follow` move
+        // immediately switches to `target.space` and animates it visibly.
+        let target_visible = if follow {
+            true
+        } else {
+            self.mark_moved_windows_background_prelayout(
+                &window_ids,
+                source_space,
+                target.space,
+                &captured_facts,
+            )
+        };
         for window_id in &window_ids {
             let _ = self.standins.relocate_for_space_change(
                 *window_id,
@@ -383,6 +407,15 @@ where
                 );
                 self.restore_follow_source(source_space, &source_display);
                 return ContainerMoveOutcome::MovedFollowFailed;
+            }
+            if target.display.id == source_display.id {
+                for (remaining_surface, facts) in source_remaining_facts {
+                    self.bg_pipeline
+                        .seed_hydrated_facts(source_space, remaining_surface, facts);
+                }
+                if let Ok(displays) = self.desktop.displays() {
+                    self.mark_background_space_dirty(source_space, &displays);
+                }
             }
         }
         self.sync_visible_spaces_with_origin(true, PassOrigin::Command);
