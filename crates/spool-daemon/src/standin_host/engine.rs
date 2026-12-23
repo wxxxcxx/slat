@@ -155,8 +155,19 @@ impl EngineStandIns for ManagedStandIns {
                     }
                     self.capture_failure_reported.remove(&logical);
                     self.blank_frame_reported.remove(&logical);
-                    self.last_screenshots.insert(logical, screenshot.clone());
-                    if let Some(rect) = presented {
+                    let had_cached = self
+                        .last_screenshots
+                        .insert(logical, screenshot.clone())
+                        .is_some();
+                    // A stand-in already showing a cached screenshot mid-flight
+                    // skips the ~68ms Retina NSImage swap during its 250ms
+                    // animation; the fresh frame stays cached in
+                    // `last_screenshots` for the next present. First-ever
+                    // captures (`!had_cached`) and resident proxies still
+                    // install immediately.
+                    let skip_mid_flight_swap =
+                        had_cached && self.transition_resize_parking_suppressed.contains(&logical);
+                    if !skip_mid_flight_swap && let Some(rect) = presented {
                         self.presenter.present(
                             logical,
                             rect,

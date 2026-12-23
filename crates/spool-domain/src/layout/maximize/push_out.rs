@@ -5,7 +5,7 @@ use super::super::report::{
     StandInCoverFlight,
 };
 use super::super::transitions::{
-    FrameTransition, cover_transition_parts, report_park_refused, write_park,
+    FrameTransition, cover_transition, report_park_refused, write_park,
 };
 use super::geometry::push_out_rect_for_sibling;
 use super::transition::cover_visible_frame;
@@ -74,11 +74,7 @@ pub(super) fn try_push_out_sibling(
         return false;
     };
     let push_out = push_out_rect_for_sibling(target_origin, target_rect, screen_bounds, face);
-    // Reuse each sibling's cached screenshot instead of starting a concurrent
-    // ScreenCaptureKit capture storm for windows about to fade out in 250ms
-    // (installing fresh Retina NSImages mid-flight stalls the main thread ~68ms
-    // per window).
-    cover_transition_parts(window_id, Some(face), None, standins);
+    cover_transition(window_id, face, face, standins);
     let park_at = effect.frame();
     report.writes += 1;
     report.written_windows.push(window_id);

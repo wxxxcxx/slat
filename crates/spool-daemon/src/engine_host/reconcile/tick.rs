@@ -40,9 +40,7 @@ where
         // the window.
         self.confirm_pending_control_actions();
         self.expire_standin_control_actions();
-        if !animating_standins {
-            self.standins.drain_events();
-        }
+        self.standins.drain_events();
         if !self.facts.effective_tiling_enabled() {
             self.appeared_write_confirmations.clear();
             let release_windows = self.presentation.release_proxy_windows();
