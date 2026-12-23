@@ -216,8 +216,11 @@ mod tests {
             bottom_right.origin.y,
             visible.origin.y + visible.size.height - TOAST_EDGE_INSET - size.height
         );
-        let stacked = spec.toast_rect_for(visible, size, size.height + TOAST_STACK_GAP);
-        assert!(stacked.origin.y < bottom_right.origin.y);
+        let stacked = spec.toast_rect_for(visible, size, spec.stack_offset_for(1));
+        assert_eq!(
+            stacked.origin.y, bottom_right.origin.y,
+            "stacked toast sits at the exact same anchor with zero offset"
+        );
     }
 
     #[test]

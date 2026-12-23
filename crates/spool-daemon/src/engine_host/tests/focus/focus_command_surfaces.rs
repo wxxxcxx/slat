@@ -148,3 +148,28 @@ fn focus_command_refuses_activation_when_the_live_space_is_unreadable() {
         "the unreadable membership is diagnosed once"
     );
 }
+
+#[test]
+fn focus_navigation_with_no_focused_window_activates_the_first_window() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = None;
+    world.borrow_mut().focused_now = None;
+    world.borrow_mut().activated.clear();
+
+    let result = host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+
+    assert!(matches!(
+        result,
+        EngineCommandResult::Focused {
+            owner: FocusOwner::Tiling(LogicalWindowId(1)),
+            focused_window: Some(LogicalWindowId(1)),
+            changed: true,
+            ..
+        }
+    ));
+    assert_eq!(world.borrow().activated, vec![WindowId(1)]);
+}

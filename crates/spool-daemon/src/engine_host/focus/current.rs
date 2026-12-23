@@ -280,7 +280,13 @@ where
     ) -> Option<FocusOwner> {
         let window_id = match self.live_focused_window_id() {
             Ok(Some(window_id)) => window_id,
-            Ok(None) => return self.refuse_command_focus("the system reported no focused window"),
+            Ok(None) => {
+                if matches!(command, EngineCommand::Focus { .. }) {
+                    self.focus_guard.note_command_focus_read();
+                    return Some(FocusOwner::None);
+                }
+                return self.refuse_command_focus("the system reported no focused window");
+            }
             Err(error) => return self.refuse_command_focus(&error.to_string()),
         };
         let logical = self.resolve_surface_unowned(window_id);
@@ -304,7 +310,7 @@ where
             let adopts_ignored = matches!(command, EngineCommand::ToggleFloating)
                 && self.spaces.rule_class_override(logical)
                     == Some(spool_domain::WindowClass::Ignored);
-            if adopts_ignored {
+            if adopts_ignored || matches!(command, EngineCommand::Focus { .. }) {
                 self.focus_guard.note_command_focus_read();
                 return Some(FocusOwner::None);
             }

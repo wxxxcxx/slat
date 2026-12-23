@@ -3,9 +3,9 @@
 //!
 //! - High-frequency `Info` status hints replace the previous `Info` toast
 //!   in-place so rapid Space/ratio switches never spam the screen.
-//! - `Success`, `Warning`, and `Error` notifications stack vertically (up to
-//!   [`spool_domain::TOAST_MAX_STACK`]) so an error/warning is not immediately
-//!   evicted by a casual Space switch.
+//! - `Success`, `Warning`, and `Error` notifications overlap on top of older
+//!   cards with a small vertical offset (up to [`spool_domain::TOAST_MAX_STACK`])
+//!   so an error/warning is not immediately evicted by a casual Space switch.
 //! - Each card's Core Animation delegate removes its own view/layer when the
 //!   lifetime ends, leaving an idle Toast window completely empty with zero
 //!   timers.
@@ -91,9 +91,9 @@ impl ToastRegistry {
     /// Reflow stacked native views toward the anchor edge after an eviction or
     /// removal.
     fn reflow_views(&self) {
-        let mut stack_offset = 0.0;
-        for entry in &self.entries {
+        for (index, entry) in self.entries.iter().enumerate() {
             if let Some(view) = &entry.view {
+                let stack_offset = entry.spec.stack_offset_for(index);
                 let rect =
                     entry
                         .spec
@@ -101,7 +101,6 @@ impl ToastRegistry {
                 let frame = engine_layer_frame(rect, entry.display_frame);
                 view.setFrame(frame);
             }
-            stack_offset += entry.card_size.height + entry.spec.stack_gap;
         }
     }
 
@@ -170,13 +169,9 @@ impl ToastRegistry {
         let replaces_in_place = text.replaces_in_place();
         Self::prepare_slot(shared, replaces_in_place);
 
-        let stack_offset: f64 = {
+        let stack_offset = {
             let registry = shared.borrow();
-            registry
-                .entries
-                .iter()
-                .map(|entry| entry.card_size.height + spec.stack_gap)
-                .sum()
+            spec.stack_offset_for(registry.entries.len())
         };
         let card_size = spec.card_size(text);
         let rect = spec.toast_rect_for(visible_frame, card_size, stack_offset);

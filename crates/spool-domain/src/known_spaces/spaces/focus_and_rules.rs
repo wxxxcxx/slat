@@ -126,6 +126,33 @@ impl KnownSpaces {
         let state = self.current_state_mut()?;
         let mut next = focus;
 
+        if focus == FocusOwner::None {
+            next = match command {
+                FocusCommand::Floating => first_floating_or_none(state, floating_entry),
+                FocusCommand::Tiling => first_tiling_or_none(state),
+                FocusCommand::Last => {
+                    let last = last_tiling(state, FocusOwner::None);
+                    if last != FocusOwner::None {
+                        last
+                    } else {
+                        first_floating_or_none(state, floating_entry)
+                    }
+                }
+                FocusCommand::Left
+                | FocusCommand::Right
+                | FocusCommand::Up
+                | FocusCommand::Down
+                | FocusCommand::Next
+                | FocusCommand::Prev
+                | FocusCommand::First
+                | FocusCommand::ToggleLayer => first_window_or_none(state, floating_entry),
+            };
+            return Some(FocusOutcome {
+                owner: next,
+                changed: next != focus,
+            });
+        }
+
         if focus.floating_window_id().is_some() {
             match command {
                 FocusCommand::Floating => {
@@ -223,6 +250,32 @@ fn first_tiling_or_none(state: &KnownSpaceState) -> FocusOwner {
         .copied()
         .map(FocusOwner::Tiling)
         .unwrap_or(FocusOwner::None)
+}
+
+fn first_floating_or_none(
+    state: &mut KnownSpaceState,
+    floating_entry: Option<LogicalWindowId>,
+) -> FocusOwner {
+    if let Some(window_id) = floating_entry.or_else(|| state.floating_layer.entry_point()) {
+        state.floating_layer.touch_recency(window_id);
+        FocusOwner::Floating(window_id)
+    } else {
+        FocusOwner::None
+    }
+}
+
+/// The first tiled window on the Space, or the first floating window when no
+/// tiled windows exist.
+fn first_window_or_none(
+    state: &mut KnownSpaceState,
+    floating_entry: Option<LogicalWindowId>,
+) -> FocusOwner {
+    let tiling = first_tiling_or_none(state);
+    if tiling != FocusOwner::None {
+        tiling
+    } else {
+        first_floating_or_none(state, floating_entry)
+    }
 }
 
 /// The first chain window, keeping `current` when the chain is empty.

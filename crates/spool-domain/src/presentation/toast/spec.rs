@@ -29,8 +29,9 @@ pub const TOAST_TOP_INSET: f64 = 10.0;
 /// Horizontal (and bottom) margin from the display's visible-frame edges, in
 /// points.
 pub const TOAST_EDGE_INSET: f64 = 16.0;
-/// Vertical gap between stacked notification cards, in points.
-pub const TOAST_STACK_GAP: f64 = 8.0;
+/// Vertical offset between stacked notification cards, in points (`0.0` = no
+/// offset; every card anchors at the exact same spot).
+pub const TOAST_STACK_GAP: f64 = 0.0;
 /// Maximum simultaneous stacked notification cards on one display.
 pub const TOAST_MAX_STACK: usize = 3;
 /// Minimum notification card width, in points.
@@ -192,7 +193,7 @@ pub struct ToastPresentationSpec {
     pub top_inset: f64,
     /// Margin from the left/right/bottom edges of the visible frame.
     pub edge_inset: f64,
-    /// Vertical gap between stacked notification cards.
+    /// Small vertical overlap offset between stacked notification cards.
     pub stack_gap: f64,
     /// The font size as a fraction of the visible frame's height.
     pub font_size_ratio: f64,
@@ -357,6 +358,13 @@ impl ToastPresentationSpec {
             TOAST_SINGLE_LINE_HEIGHT
         };
         Size::new(width, height)
+    }
+
+    /// Vertical offset for the `depth`-th overlapping card (`0` = base card;
+    /// each newer card overlaps on top of the previous one by `stack_gap`
+    /// instead of forming a non-overlapping column).
+    pub fn stack_offset_for(&self, depth: usize) -> f64 {
+        (depth as f64) * self.stack_gap
     }
 
     /// Place a notification card of `size` inside `visible_frame` according to

@@ -134,11 +134,11 @@ impl ToastText {
         self
     }
 
-    /// High-frequency `Info` status hints replace the previous `Info` toast
-    /// in-place instead of stacking, whereas `Success`/`Warning`/`Error`
-    /// notifications stack so they are not overwritten by a rapid Space switch.
+    /// Every incoming Toast replaces the previous in-flight Toast in-place at
+    /// the exact same anchor position (no vertical offset or translucent
+    /// ghosting behind the new card).
     pub const fn replaces_in_place(&self) -> bool {
-        matches!(self.level, ToastLevel::Info)
+        true
     }
 
     /// The Space scene: `<ordinal> / <total>` in the owner display's own

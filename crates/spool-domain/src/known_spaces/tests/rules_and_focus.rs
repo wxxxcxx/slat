@@ -193,3 +193,51 @@ fn chain_layer_toggle_switches_between_floating_and_tiling_focus() {
     );
     assert_eq!(focus, FocusOwner::Tiling(LogicalWindowId(1)));
 }
+
+#[test]
+fn focus_navigation_from_no_focus_selects_the_first_window() {
+    let mut spaces = state(SpaceId(1));
+    spaces.reconcile_live_windows(
+        &[live(1, true), live(2, true)],
+        Rect::default(),
+        FocusOwner::None,
+    );
+
+    for command in [
+        FocusCommand::Left,
+        FocusCommand::Right,
+        FocusCommand::Up,
+        FocusCommand::Down,
+        FocusCommand::Next,
+        FocusCommand::Prev,
+        FocusCommand::First,
+        FocusCommand::ToggleLayer,
+    ] {
+        let mut focus = FocusOwner::None;
+        assert_eq!(
+            focus_command(&mut spaces, command, &mut focus),
+            Some(true),
+            "command {command:?} should focus the first tiled window"
+        );
+        assert_eq!(focus, FocusOwner::Tiling(LogicalWindowId(1)));
+    }
+
+    // Floating-only Space falls back to its first floating window.
+    let mut floating_only = state(SpaceId(2));
+    floating_only.add_floating_window(LogicalWindowId(10));
+    let mut focus = FocusOwner::None;
+    assert_eq!(
+        focus_command(&mut floating_only, FocusCommand::Right, &mut focus),
+        Some(true)
+    );
+    assert_eq!(focus, FocusOwner::Floating(LogicalWindowId(10)));
+
+    // Empty Space stays unfocused.
+    let mut empty = state(SpaceId(3));
+    let mut focus = FocusOwner::None;
+    assert_eq!(
+        focus_command(&mut empty, FocusCommand::Right, &mut focus),
+        Some(false)
+    );
+    assert_eq!(focus, FocusOwner::None);
+}
