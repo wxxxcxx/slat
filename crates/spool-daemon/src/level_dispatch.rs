@@ -88,6 +88,7 @@ impl InteractionPresenting for SharedInteraction {
         // enough; the Underlay's bands are pure drawing.
         let mut overlay = self.overlay.borrow_mut();
         overlay.clear_slot_handle_presentation();
+        overlay.clear_toasts();
         overlay.present_overlay_surfaces(None, &[]);
     }
 

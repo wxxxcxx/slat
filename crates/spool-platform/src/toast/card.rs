@@ -1,20 +1,20 @@
-//! Native macOS notification-style Toast card (`NSVisualEffectView` + tactile
-//! glass depth sheen + dual-rim bevel border + SF Symbol semantic badge +
-//! title/detail `NSTextField`s).
+//! Native macOS Liquid Glass (`NSGlassEffectView` on macOS 26+, falling back to
+//! `NSVisualEffectView` on older macOS) notification-style Toast card with
+//! crisp border, soft shadow, SF Symbol semantic badge, and title/detail text.
 
 use super::style::card_lifetime_animation;
 use crate::overlay::without_implicit_animations;
 use crate::presentation;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::runtime::{AnyClass, AnyObject};
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
 use objc2_app_kit::{
     NSColor, NSFont, NSImage, NSImageScaling, NSImageView, NSTextField, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
 };
-use objc2_core_foundation::{CGPoint, CGSize};
-use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
-use objc2_quartz_core::{CAAnimationGroup, CAGradientLayer, CALayer};
+use objc2_core_foundation::CGSize;
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_quartz_core::{CAAnimationGroup, CALayer};
 use spool_domain::{
     BackdropPaint, TOAST_DETAIL_FONT_SIZE, TOAST_ICON_BADGE_SIZE, TOAST_ICON_TEXT_GAP,
     TOAST_SHADOW_COLOR, TOAST_TITLE_FONT_SIZE, ToastLevel, ToastPresentationSpec, ToastText,
@@ -27,16 +27,7 @@ pub(super) struct ToastCard {
     pub(super) animation: Retained<CAAnimationGroup>,
 }
 
-/// Build one native frosted-glass notification card on the AppKit main thread.
-///
-/// Depth & dark-background separation come from four stacked cues:
-/// 1. Deep soft ambient drop shadow on the outer unclipped container;
-/// 2. `NSVisualEffectView` (`HUDWindow` material, adapts to Light/Dark Mode)
-///    paired with a subtle top-lit frosted glass sheen (`CAGradientLayer`) so
-///    the card lifts off dark windows instead of melting into them;
-/// 3. Dual-rim glass edge: a crisp `1.0pt` bright inner highlight rim (or user
-///    `toast.stroke`) plus an outer dark hairline contrast edge;
-/// 4. Left circular semantic badge with a tinted border ring + SF Symbol.
+/// Build one native Liquid Glass notification card on the AppKit main thread.
 pub(super) fn build_toast_card(
     marker: MainThreadMarker,
     frame: NSRect,
@@ -45,7 +36,7 @@ pub(super) fn build_toast_card(
 ) -> Result<ToastCard, String> {
     let local_bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
 
-    // Outer container owns the deep drop shadow, outer dark contrast rim, and
+    // Outer container owns the rounded perimeter border, soft drop shadow, and
     // hosts the Core Animation lifetime group.
     let container = NSView::initWithFrame(NSView::alloc(marker), frame);
     container.setWantsLayer(true);
@@ -53,20 +44,108 @@ pub(super) fn build_toast_card(
         .layer()
         .ok_or_else(|| "the Toast card container did not create a layer".to_string())?;
 
-    // Inner frosted-glass plate (`HUDWindow` gives stronger elevation than
-    // `Popover` on dark wallpapers while still adapting to Light Mode).
-    let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(marker), local_bounds);
+    let content_view = build_card_content(marker, local_bounds, text, spec);
+    let glass_view =
+        build_glass_background(marker, local_bounds, spec.corner_radius, &content_view);
+    container.addSubview(&glass_view);
+
+    without_implicit_animations(|| {
+        container_layer.setCornerRadius(spec.corner_radius);
+        let stroke_width = spec.stroke.width.max(0.0);
+        if stroke_width > 0.0 {
+            let stroke_color = presentation::backdrop_color(BackdropPaint {
+                color: spec.stroke.color,
+                alpha: 1.0,
+            })
+            .CGColor();
+            container_layer.setBorderWidth(stroke_width);
+            container_layer.setBorderColor(Some(&stroke_color));
+        } else {
+            let border = NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.22).CGColor();
+            container_layer.setBorderWidth(1.0);
+            container_layer.setBorderColor(Some(&border));
+        }
+        container_layer.setShadowColor(Some(
+            &presentation::backdrop_color(BackdropPaint {
+                color: TOAST_SHADOW_COLOR,
+                alpha: 1.0,
+            })
+            .CGColor(),
+        ));
+        container_layer.setShadowOpacity(if spec.shadow.enabled {
+            spec.shadow.opacity as f32
+        } else {
+            0.0
+        });
+        container_layer.setShadowRadius(spec.shadow.radius);
+        container_layer.setShadowOffset(CGSize::new(0.0, spec.shadow.offset_y));
+        container_layer.setOpacity(0.0);
+    });
+
+    let animation = card_lifetime_animation(spec, container_layer.position().y);
+    Ok(ToastCard {
+        container,
+        layer: container_layer,
+        animation,
+    })
+}
+
+/// Create a native macOS 26+ `NSGlassEffectView` (Liquid Glass, Regular style)
+/// hosting `content_view`, falling back to `NSVisualEffectView` on older macOS.
+fn build_glass_background(
+    marker: MainThreadMarker,
+    bounds: NSRect,
+    corner_radius: f64,
+    content_view: &NSView,
+) -> Retained<NSView> {
+    if let Some(glass_class) = AnyClass::get(c"NSGlassEffectView") {
+        // SAFETY: `NSGlassEffectView` is a public `NSView` subclass on macOS 26+
+        // with `-initWithFrame:`, `-setCornerRadius:(CGFloat)`,
+        // `-setStyle:(NSInteger)` (`0` = Regular), and `-setContentView:(NSView *)`.
+        let glass: Option<Retained<NSView>> = unsafe {
+            let alloc: *mut AnyObject = msg_send![glass_class, alloc];
+            let raw: *mut NSView = msg_send![alloc, initWithFrame: bounds];
+            let init = Retained::from_raw(raw);
+            if let Some(ref view) = init {
+                let _: () = msg_send![view, setCornerRadius: corner_radius];
+                let _: () = msg_send![view, setStyle: 0_isize];
+                let _: () = msg_send![view, setContentView: content_view];
+            }
+            init
+        };
+        if let Some(view) = glass {
+            return view;
+        }
+    }
+
+    let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(marker), bounds);
     blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
     blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
     blur.setState(NSVisualEffectState::Active);
     blur.setWantsLayer(true);
+    without_implicit_animations(|| {
+        if let Some(layer) = blur.layer() {
+            layer.setCornerRadius(corner_radius);
+            layer.setMasksToBounds(true);
+        }
+    });
+    blur.addSubview(content_view);
+    // SAFETY: `NSVisualEffectView` is a direct `NSView` subclass.
+    unsafe { Retained::cast_unchecked::<NSView>(blur) }
+}
 
+fn build_card_content(
+    marker: MainThreadMarker,
+    bounds: NSRect,
+    text: &ToastText,
+    spec: &ToastPresentationSpec,
+) -> Retained<NSView> {
+    let content = NSView::initWithFrame(NSView::alloc(marker), bounds);
     let accent = level_color(text.level);
     let badge_bg = accent.colorWithAlphaComponent(0.20);
     let badge_ring = accent.colorWithAlphaComponent(0.36);
 
-    // Left semantic icon badge (26x26 circular tint + crisp ring + SF Symbol).
-    let badge_y = (frame.size.height - TOAST_ICON_BADGE_SIZE) / 2.0;
+    let badge_y = (bounds.size.height - TOAST_ICON_BADGE_SIZE) / 2.0;
     let badge_frame = NSRect::new(
         NSPoint::new(spec.padding_x, badge_y),
         NSSize::new(TOAST_ICON_BADGE_SIZE, TOAST_ICON_BADGE_SIZE),
@@ -96,11 +175,10 @@ pub(super) fn build_toast_card(
         icon_view.setContentTintColor(Some(&accent));
     }
     badge.addSubview(&icon_view);
-    blur.addSubview(&badge);
+    content.addSubview(&badge);
 
-    // Right text stack (primary title + optional secondary detail line).
     let text_x = spec.padding_x + TOAST_ICON_BADGE_SIZE + TOAST_ICON_TEXT_GAP;
-    let text_w = (frame.size.width - text_x - spec.padding_x).max(0.0);
+    let text_w = (bounds.size.width - text_x - spec.padding_x).max(0.0);
     let title_font = NSFont::boldSystemFontOfSize(TOAST_TITLE_FONT_SIZE);
     let title_label = NSTextField::labelWithString(&NSString::from_str(&text.primary), marker);
     title_label.setFont(Some(&title_font));
@@ -112,7 +190,7 @@ pub(super) fn build_toast_card(
         let detail_h = 16.0;
         let line_gap = 2.0;
         let total_h = title_h + line_gap + detail_h;
-        let bottom_y = (frame.size.height - total_h) / 2.0;
+        let bottom_y = (bounds.size.height - total_h) / 2.0;
         title_label.setFrame(NSRect::new(
             NSPoint::new(text_x, bottom_y + detail_h + line_gap),
             NSSize::new(text_w, title_h),
@@ -127,89 +205,17 @@ pub(super) fn build_toast_card(
             NSPoint::new(text_x, bottom_y),
             NSSize::new(text_w, detail_h),
         ));
-        blur.addSubview(&detail_label);
+        content.addSubview(&detail_label);
     } else {
         let title_h = 19.0;
-        let title_y = (frame.size.height - title_h) / 2.0;
+        let title_y = (bounds.size.height - title_h) / 2.0;
         title_label.setFrame(NSRect::new(
             NSPoint::new(text_x, title_y),
             NSSize::new(text_w, title_h),
         ));
     }
-    blur.addSubview(&title_label);
-    container.addSubview(&blur);
-
-    without_implicit_animations(|| {
-        if let Some(blur_layer) = blur.layer() {
-            blur_layer.setCornerRadius(spec.corner_radius);
-            blur_layer.setMasksToBounds(true);
-
-            // Top-lit glass surface sheen: lifts the card off dark backgrounds
-            // and gives a tactile 3D glass thickness.
-            let sheen = CAGradientLayer::layer();
-            sheen.setFrame(local_bounds);
-            sheen.setStartPoint(CGPoint::new(0.5, 1.0));
-            sheen.setEndPoint(CGPoint::new(0.5, 0.0));
-            let top_tint =
-                NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.14).CGColor();
-            let bottom_tint =
-                NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.03).CGColor();
-            let colors = NSArray::from_retained_slice(&[
-                unsafe { Retained::cast_unchecked::<AnyObject>(top_tint) },
-                unsafe { Retained::cast_unchecked::<AnyObject>(bottom_tint) },
-            ]);
-            unsafe {
-                sheen.setColors(Some(&colors));
-            }
-            // Insert sheen underneath the icon/text sublayers.
-            blur_layer.insertSublayer_atIndex(&sheen, 0);
-
-            // Crisp inner specular glass rim (1pt white @ 24%), or user stroke.
-            let stroke_width = spec.stroke.width.max(0.0);
-            if stroke_width > 0.0 {
-                let stroke_color = presentation::backdrop_color(BackdropPaint {
-                    color: spec.stroke.color,
-                    alpha: 1.0,
-                })
-                .CGColor();
-                blur_layer.setBorderWidth(stroke_width);
-                blur_layer.setBorderColor(Some(&stroke_color));
-            } else {
-                let inner_rim =
-                    NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.24).CGColor();
-                blur_layer.setBorderWidth(1.0);
-                blur_layer.setBorderColor(Some(&inner_rim));
-            }
-        }
-        // Subtle outer dark contrast hairline + deep ambient shadow for clean
-        // separation on both light and dark surfaces.
-        container_layer.setCornerRadius(spec.corner_radius);
-        let outer_edge = NSColor::colorWithSRGBRed_green_blue_alpha(0.0, 0.0, 0.0, 0.36).CGColor();
-        container_layer.setBorderWidth(0.5);
-        container_layer.setBorderColor(Some(&outer_edge));
-        container_layer.setShadowColor(Some(
-            &presentation::backdrop_color(BackdropPaint {
-                color: TOAST_SHADOW_COLOR,
-                alpha: 1.0,
-            })
-            .CGColor(),
-        ));
-        container_layer.setShadowOpacity(if spec.shadow.enabled {
-            spec.shadow.opacity as f32
-        } else {
-            0.0
-        });
-        container_layer.setShadowRadius(spec.shadow.radius);
-        container_layer.setShadowOffset(CGSize::new(0.0, spec.shadow.offset_y));
-        container_layer.setOpacity(0.0);
-    });
-
-    let animation = card_lifetime_animation(spec, container_layer.position().y);
-    Ok(ToastCard {
-        container,
-        layer: container_layer,
-        animation,
-    })
+    content.addSubview(&title_label);
+    content
 }
 
 fn level_color(level: ToastLevel) -> Retained<NSColor> {

@@ -234,8 +234,8 @@ impl SystemInteraction {
         }
     }
 
-    /// Global pause, tiling-off or rebuild: retract the handles and their
-    /// shapes from every overlay. Decorations and the resident windows stay.
+    /// Retract the handles and their shapes from every overlay. Resident
+    /// windows and cross-Space Toasts stay untouched.
     pub fn clear_slot_handle_presentation(&mut self) {
         for overlay in self.overlays.values_mut() {
             overlay.clear_slot_handle();
@@ -243,9 +243,11 @@ impl SystemInteraction {
             // A pause is not a focus change: every in-flight ring is retired
             // with the rest of the transient presentation.
         }
-        // A Toast is the same kind of transient, but it lives on its own
-        // window: a pause retires every in-flight Toast and keeps the resident
-        // Toast windows for the next hint.
+    }
+
+    /// Global pause or tiling-off: retract every in-flight Toast while keeping
+    /// the resident cross-Space Toast windows ready for the next hint.
+    pub fn clear_toasts(&mut self) {
         self.toast_presenter.clear_all();
     }
 

@@ -78,6 +78,7 @@ impl ToastWindow {
             false,
         );
         window.setFloatingPanel(true);
+        window.setHidesOnDeactivate(false);
         window.setBecomesKeyOnlyIfNeeded(true);
         window.setWorksWhenModal(true);
         window.setOpaque(false);
