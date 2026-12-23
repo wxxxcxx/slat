@@ -207,9 +207,10 @@ impl Default for StandInControlsConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastPosition {
     TopLeft,
-    #[default]
     TopCenter,
     TopRight,
+    #[default]
+    Center,
     BottomLeft,
     BottomCenter,
     BottomRight,
@@ -221,6 +222,7 @@ impl ToastPosition {
             Self::TopLeft => "top-left",
             Self::TopCenter => "top-center",
             Self::TopRight => "top-right",
+            Self::Center => "center",
             Self::BottomLeft => "bottom-left",
             Self::BottomCenter => "bottom-center",
             Self::BottomRight => "bottom-right",
@@ -234,6 +236,7 @@ impl ToastPosition {
             "top-left" => Some(Self::TopLeft),
             "top-center" | "top" => Some(Self::TopCenter),
             "top-right" => Some(Self::TopRight),
+            "center" => Some(Self::Center),
             "bottom-left" => Some(Self::BottomLeft),
             "bottom-center" => Some(Self::BottomCenter),
             "bottom-right" => Some(Self::BottomRight),
@@ -246,7 +249,10 @@ impl ToastPosition {
     }
 
     pub const fn is_bottom(self) -> bool {
-        !self.is_top()
+        matches!(
+            self,
+            Self::BottomLeft | Self::BottomCenter | Self::BottomRight
+        )
     }
 }
 
@@ -268,7 +274,7 @@ impl Default for ToastConfig {
         Self {
             enabled: true,
             duration_ms: TOAST_DEFAULT_DURATION_MS,
-            position: ToastPosition::TopCenter,
+            position: ToastPosition::Center,
             shadow: true,
             stroke: ToastStrokeConfig::default(),
         }

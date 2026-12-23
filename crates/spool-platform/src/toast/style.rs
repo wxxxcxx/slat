@@ -179,8 +179,10 @@ pub(super) fn card_lifetime_animation(
     let hold = spec.hold_fraction();
     let signed_travel = if spec.position.is_top() {
         TOAST_SLIDE_TRAVEL
-    } else {
+    } else if spec.position.is_bottom() {
         -TOAST_SLIDE_TRAVEL
+    } else {
+        -TOAST_SLIDE_TRAVEL * 0.5
     };
     let key_times = [0.0, appear, hold, 1.0];
 

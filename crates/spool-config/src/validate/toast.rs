@@ -37,7 +37,7 @@ impl Validator<'_> {
                         value,
                         &position_path,
                         format!(
-                            "expected \"top-left\", \"top-center\", \"top-right\", \
+                            "expected \"top-left\", \"top-center\", \"top-right\", \"center\", \
                              \"bottom-left\", \"bottom-center\" or \"bottom-right\", found \"{text}\""
                         ),
                     )

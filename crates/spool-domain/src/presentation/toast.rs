@@ -172,13 +172,22 @@ mod tests {
 
     #[test]
     fn the_box_is_top_centred_below_the_visible_frame_top_edge() {
-        let spec = ToastPresentationSpec::default();
+        let spec = ToastPresentationSpec {
+            position: crate::ToastPosition::TopCenter,
+            ..ToastPresentationSpec::default()
+        };
         let visible = Rect::new(100.0, 50.0, 1000.0, 800.0);
         let rect = spec.toast_rect(visible);
         assert_eq!(rect.origin.x, 100.0 + (1000.0 - rect.size.width) / 2.0);
         assert_eq!(rect.origin.y, 50.0 + TOAST_TOP_INSET);
         assert_eq!(rect.size.width, TOAST_MIN_WIDTH);
         assert_eq!(rect.size.height, TOAST_SINGLE_LINE_HEIGHT);
+
+        let centered = ToastPresentationSpec::default().toast_rect(visible);
+        assert_eq!(
+            centered.origin.y,
+            50.0 + (800.0 - TOAST_SINGLE_LINE_HEIGHT) / 2.0
+        );
     }
 
     #[test]
@@ -215,8 +224,8 @@ mod tests {
     fn the_space_scene_names_the_strip_position_and_length() {
         assert_eq!(
             ToastText::space(3, 4),
-            Some(ToastText::new("3 / 4")),
-            "the ordinal and total are the whole hint"
+            Some(ToastText::new("Space 3 / 4")),
+            "the Space label, ordinal and total are the whole hint"
         );
         assert_eq!(
             ToastText::space(1, 1),

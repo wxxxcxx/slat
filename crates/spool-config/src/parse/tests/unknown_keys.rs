@@ -113,10 +113,7 @@ fn toast_defaults_and_parses_its_three_fields() {
     let default = LayoutConfig::default();
     assert!(default.toast.enabled);
     assert_eq!(default.toast.duration_ms, 800);
-    assert_eq!(
-        default.toast.position,
-        spool_domain::ToastPosition::TopCenter
-    );
+    assert_eq!(default.toast.position, spool_domain::ToastPosition::Center);
     assert!(default.toast.shadow, "the plate shadow is on by default");
     assert_eq!(
         default.toast.stroke.width, 0.0,
@@ -131,21 +128,23 @@ fn toast_defaults_and_parses_its_three_fields() {
     assert_eq!(explicit.duration_ms, 0);
     assert_eq!(explicit.position, spool_domain::ToastPosition::TopCenter);
     assert_eq!(
-        explicit,
         parse("toast = { enabled = false, durationMs = 0 }")
             .unwrap()
-            .toast,
-        "old configs without shadow/stroke keep the built-in style"
+            .toast
+            .position,
+        spool_domain::ToastPosition::Center,
+        "omitting position uses the built-in Center default"
     );
 
     let partial = parse("toast = { durationMs = 1200 }").unwrap().toast;
     assert!(partial.enabled);
-    assert_eq!(partial.position, spool_domain::ToastPosition::TopCenter);
+    assert_eq!(partial.position, spool_domain::ToastPosition::Center);
 
     for (raw, expected) in [
         ("top-left", spool_domain::ToastPosition::TopLeft),
         ("top-center", spool_domain::ToastPosition::TopCenter),
         ("top-right", spool_domain::ToastPosition::TopRight),
+        ("center", spool_domain::ToastPosition::Center),
         ("bottom-left", spool_domain::ToastPosition::BottomLeft),
         ("bottom-center", spool_domain::ToastPosition::BottomCenter),
         ("bottom-right", spool_domain::ToastPosition::BottomRight),
@@ -174,7 +173,7 @@ fn toast_defaults_and_parses_its_three_fields() {
     );
 
     for source in [
-        "toast = { position = \"center\" }",
+        "toast = { position = \"middle\" }",
         "toast = { position = \"bottom\" }",
         "toast = { durationMs = -1 }",
         "toast = { enabled = \"yes\" }",

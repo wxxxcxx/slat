@@ -220,7 +220,7 @@ impl Default for ToastPresentationSpec {
             stroke: ToastStrokeSpec::default(),
             duration_ms: TOAST_DEFAULT_DURATION_MS,
             fade_ms: TOAST_FADE_DURATION_MS,
-            position: ToastPosition::TopCenter,
+            position: ToastPosition::Center,
             top_inset: TOAST_TOP_INSET,
             edge_inset: TOAST_EDGE_INSET,
             stack_gap: TOAST_STACK_GAP,
@@ -369,7 +369,7 @@ impl ToastPresentationSpec {
             ToastPosition::TopLeft | ToastPosition::BottomLeft => {
                 visible_frame.origin.x + self.edge_inset
             }
-            ToastPosition::TopCenter | ToastPosition::BottomCenter => {
+            ToastPosition::TopCenter | ToastPosition::Center | ToastPosition::BottomCenter => {
                 visible_frame.origin.x + (visible_frame.size.width - width) / 2.0
             }
             ToastPosition::TopRight | ToastPosition::BottomRight => {
@@ -378,11 +378,13 @@ impl ToastPresentationSpec {
         };
         let y = if self.position.is_top() {
             visible_frame.origin.y + self.top_inset + stack_offset
-        } else {
+        } else if self.position.is_bottom() {
             visible_frame.origin.y + visible_frame.size.height
                 - self.edge_inset
                 - height
                 - stack_offset
+        } else {
+            visible_frame.origin.y + (visible_frame.size.height - height) / 2.0 + stack_offset
         };
         Rect::new(x, y, width, height)
     }

@@ -150,7 +150,7 @@ impl ToastText {
     /// either.
     pub fn space(ordinal: usize, total: usize) -> Option<Self> {
         (total > 1 && ordinal >= 1 && ordinal <= total)
-            .then(|| Self::new(format!("{ordinal} / {total}")))
+            .then(|| Self::new(format!("Space {ordinal} / {total}")))
     }
 
     /// The tiling switch scene: `TILING ON` / `TILING OFF`.

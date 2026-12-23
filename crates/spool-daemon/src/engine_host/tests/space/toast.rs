@@ -84,7 +84,7 @@ fn a_space_switch_landing_announces_the_strip_position_and_length() {
     );
     assert_eq!(
         shown[0].1,
-        spool_domain::ToastText::new("2 / 4"),
+        spool_domain::ToastText::new("Space 2 / 4"),
         "the text is the Space's position in its display's own strip"
     );
     assert_eq!(
@@ -110,7 +110,7 @@ fn a_shortcut_switch_pre_announces_and_the_landing_does_not_repeat() {
     // the readback or the reconcile behind it.
     assert_eq!(
         primaries(&interaction),
-        vec!["2 / 4".to_string()],
+        vec!["Space 2 / 4".to_string()],
         "the shortcut path announces its target immediately"
     );
 
@@ -151,7 +151,7 @@ fn a_refused_shortcut_switch_restores_the_dedupe_edge() {
     );
     assert_eq!(
         primaries(&interaction),
-        vec!["2 / 2".to_string(), "2 / 2".to_string()],
+        vec!["Space 2 / 2".to_string(), "Space 2 / 2".to_string()],
         "a restored edge lets the retried switch draw again"
     );
 }
@@ -172,7 +172,7 @@ fn a_refused_shortcut_switch_leaves_the_native_landing_owed() {
     host.on_system_event(SystemEvent::SpaceChanged);
     assert_eq!(
         primaries(&interaction),
-        vec!["2 / 2".to_string(), "2 / 2".to_string()],
+        vec!["Space 2 / 2".to_string(), "Space 2 / 2".to_string()],
         "after a refusal the native landing still announces the Space"
     );
 }
@@ -209,7 +209,7 @@ fn a_native_space_change_draws_without_the_ax_snapshot_or_a_tick() {
     host.on_system_event(SystemEvent::SpaceChanged);
     assert_eq!(
         primaries(&interaction),
-        vec!["2 / 2".to_string()],
+        vec!["Space 2 / 2".to_string()],
         "the native landing draws at the event entry"
     );
     assert_eq!(
@@ -240,7 +240,7 @@ fn a_refused_switch_before_seeding_still_lets_the_next_landing_draw() {
     host.on_system_event(SystemEvent::SpaceChanged);
     assert_eq!(
         primaries(&interaction),
-        vec!["2 / 2".to_string(), "2 / 2".to_string()],
+        vec!["Space 2 / 2".to_string(), "Space 2 / 2".to_string()],
         "the rolled-back edge still treats the native landing as new"
     );
 }
@@ -307,7 +307,7 @@ fn the_hint_counts_the_strip_not_the_engine_known_spaces() {
     assert_eq!(shown.len(), 1, "one Toast per landing: {shown:?}");
     assert_eq!(
         shown[0].1,
-        spool_domain::ToastText::new("2 / 2"),
+        spool_domain::ToastText::new("Space 2 / 2"),
         "the total is the strip's length, never the Known Spaces count"
     );
 }
@@ -365,7 +365,7 @@ fn the_toast_lands_on_the_new_spaces_display_panel() {
     assert_eq!(shown[0].0, DisplayId("right".into()));
     assert_eq!(
         shown[0].1,
-        spool_domain::ToastText::new("1 / 2"),
+        spool_domain::ToastText::new("Space 1 / 2"),
         "the ordinal reads the right display's strip"
     );
     assert_eq!(

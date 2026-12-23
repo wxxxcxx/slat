@@ -194,7 +194,10 @@ fn an_unsynced_display_is_registered_by_the_toast_itself() {
 /// the display: the window never re-picks a position of its own.
 #[test]
 fn the_toast_box_stays_the_visible_frames_top_centre() {
-    let spec = spool_domain::ToastPresentationSpec::default();
+    let spec = spool_domain::ToastPresentationSpec {
+        position: spool_domain::ToastPosition::TopCenter,
+        ..spool_domain::ToastPresentationSpec::default()
+    };
     let box_rect = spec.toast_rect(visible_frame());
     assert_eq!(
         box_rect.origin.x,
