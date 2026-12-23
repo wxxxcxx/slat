@@ -467,3 +467,46 @@ fn capture_failure_records_a_visible_diagnostic_and_clears_the_picture_cache() {
         "the last valid screenshot survives for a later present to reuse"
     );
 }
+
+#[test]
+fn first_present_captures_fresh_screenshot_before_covering() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let window_id = WindowId(88);
+    let logical = legacy_surface_to_logical(window_id);
+    runtime
+        .borrow()
+        .immediate_captures
+        .borrow_mut()
+        .insert(window_id, screenshot(7));
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+    );
+    let rect = Rect::new(0.0, 0.0, 500.0, 400.0);
+
+    managed.present(logical, rect, StandInContent::Snapshot(None));
+
+    assert_eq!(
+        runtime.borrow().immediate_capture_calls.borrow().as_slice(),
+        &[window_id],
+        "first cover synchronously requests a fresh capture before the real window parks"
+    );
+    assert_eq!(
+        presented
+            .borrow()
+            .last()
+            .map(|(_, content)| content.clone()),
+        Some(StandInContent::Snapshot(Some(screenshot(7)))),
+        "the cover receives the fresh screenshot on its very first present"
+    );
+    assert_eq!(
+        managed.standin_content(logical),
+        Some(StandInContent::Snapshot(Some(screenshot(7))))
+    );
+}

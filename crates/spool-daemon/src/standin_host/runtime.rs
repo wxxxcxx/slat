@@ -1,5 +1,7 @@
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent, ThreadedSnapshotWorker};
-use spool_domain::{Capture, DiagnosticsReporting, SnapshotTarget, WindowId, WindowReading};
+use spool_domain::{
+    Capture, DiagnosticsReporting, SnapshotTarget, WindowId, WindowReading, WindowScreenshot,
+};
 
 pub(crate) trait SnapshotRuntime {
     fn start(&mut self);
@@ -8,6 +10,12 @@ pub(crate) trait SnapshotRuntime {
     fn unregister(&self, window_id: WindowId);
     fn resize_completed(&self, window_id: WindowId, generation: u64, completion: ResizeCompletion);
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent>;
+
+    /// Synchronously capture a fresh decoded frame for `window_id` on the
+    /// worker thread before covering and parking the real window.
+    fn capture_immediate(&self, _window_id: WindowId) -> Option<WindowScreenshot> {
+        None
+    }
 }
 
 impl<D, C, G> SnapshotRuntime for ThreadedSnapshotWorker<D, C, G>
@@ -38,5 +46,9 @@ where
 
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
         ThreadedSnapshotWorker::drain_events(self)
+    }
+
+    fn capture_immediate(&self, window_id: WindowId) -> Option<WindowScreenshot> {
+        ThreadedSnapshotWorker::capture_immediate(self, window_id)
     }
 }

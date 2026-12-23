@@ -1,9 +1,9 @@
 use super::chrome::ResidentChromeLayers;
 use super::helpers::{
     badge_owner_pid, band_is_above_snapshot, configure_effect_layer, icon_is_above_snapshot,
+    standin_effect_state,
 };
 use super::picture::SnapshotPictureCache;
-use super::port::standin_effect_state;
 use super::types::{
     FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING, StandInBadgeAttributes, StandInBandAttributes,
     StandInWindow, StandInWindowAttributes,

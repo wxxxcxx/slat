@@ -1,7 +1,7 @@
 use super::chrome::ResidentChromeLayers;
+use super::helpers::standin_effect_state;
 use super::helpers::{badge_owner_pid, configure_effect_layer, resized_child_frames};
 use super::picture::SnapshotPictureCache;
-use super::port::standin_effect_state;
 use super::types::{FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING};
 use crate::proxy::PROXY_ANIMATION_BEHAVIOR;
 use objc2_app_kit::{NSImageScaling, NSVisualEffectState, NSWindowAnimationBehavior};
@@ -323,4 +323,29 @@ fn resident_chrome_layers_render_dim_veil_and_top_right_badge() {
     chrome.set_standin_size(Size::new(100.0, 50.0));
     assert!(!chrome.badge_shown());
     assert!(chrome.badge_layer().isHidden());
+}
+
+#[test]
+fn standin_present_flushes_rendered_frame_atomically_and_hides_icon_in_transition() {
+    let port_src = include_str!("port.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split yields production source");
+    let helpers_src = include_str!("helpers.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split yields production source");
+    assert!(
+        port_src.contains("setFrame_display(app_kit_rect, false)"),
+        "initial frame resize must not display stale/blank contents before snapshot installation"
+    );
+    assert!(
+        port_src.contains("displayIfNeeded()") && port_src.contains("CATransaction::flush()"),
+        "stand-in must render and flush to WindowServer before the caller parks the real window"
+    );
+    assert!(
+        helpers_src.contains("window.mode == StandInMode::Transition")
+            && helpers_src.contains("icon_view.setHidden(hide_in_transition)"),
+        "transition stand-in with a snapshot must hide the center app icon badge"
+    );
 }

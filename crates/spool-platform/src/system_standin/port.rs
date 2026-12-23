@@ -1,19 +1,19 @@
-use super::helpers::{configure_effect_layer, resized_child_frames};
+use super::helpers::{
+    apply_content, apply_standin_mode, configure_effect_layer, resized_child_frames,
+    sync_icon_visibility, sync_overlay_size, sync_overlay_size_from_bounds,
+};
 use super::presenter::SystemStandInPresenter;
 use super::space_move::{ZeroFlashOps, present_zero_flash};
-use super::types::StandInWindow;
 use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAnimationContext, NSVisualEffectState, NSWindow,
-};
+use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::CAMediaTimingFunction;
+use objc2_quartz_core::{CAMediaTimingFunction, CATransaction};
 use spool_domain::{
-    LogicalWindowId, PresentationState, ProxyInventory, Rect, STANDIN_FLIGHT_EASING_CONTROL_POINTS,
-    Size, SnapshotTarget, SpaceId, StandIn, StandInContent, StandInControlsPresentation,
-    StandInLanding, StandInMode, StandInPresenter, WindowId,
+    LogicalWindowId, ProxyInventory, Rect, STANDIN_FLIGHT_EASING_CONTROL_POINTS, Size,
+    SnapshotTarget, SpaceId, StandIn, StandInContent, StandInControlsPresentation, StandInLanding,
+    StandInMode, StandInPresenter, WindowId,
 };
 use std::ptr::NonNull;
 
@@ -37,35 +37,41 @@ impl StandInPresenter for SystemStandInPresenter {
             self.proxies.show(stand_in);
             return;
         }
-        // An instant present wins over a timeline in progress: drop the
-        // timeline's target so no later tick re-frames toward a stale target (ADR-0044 §2).
         self.frame_timeline_targets.end(stand_in);
         self.ensure_standin(stand_in);
-        let Some(proxy) = self.proxies.get(stand_in) else {
+        if self.proxies.get(stand_in).is_none() || !self.windows.contains_key(&stand_in) {
             return;
-        };
-        proxy.window().setFrame_display(app_kit_rect, true);
-        let Some(window) = self.windows.get_mut(&stand_in) else {
-            return;
-        };
+        }
         let bounds = NSRect::new(
             NSPoint::new(0.0, 0.0),
             NSSize::new(app_kit_rect.size.width, app_kit_rect.size.height),
         );
-        window.effect_view.setFrame(bounds);
-        if let Some(layer) = window.effect_view.layer() {
-            configure_effect_layer(&layer, presentation.corner_radius);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        if let Some(proxy) = self.proxies.get(stand_in) {
+            proxy.window().setFrame_display(app_kit_rect, false);
         }
-        let (snapshot_frame, icon_frame) = resized_child_frames(bounds, presentation);
-        window.snapshot_view.setFrame(snapshot_frame);
-        window.icon_view.setFrame(icon_frame);
-        window.band_view.setFrame(bounds);
-        window.controls_view.setFrame(bounds);
-        window.resident_chrome_view.setFrame(bounds);
-        sync_overlay_size(window, Size::new(bounds.size.width, bounds.size.height));
-        apply_content(window, content);
-        // Showing a resident proxy; the instance survives a later dismiss.
+        if let Some(window) = self.windows.get_mut(&stand_in) {
+            window.effect_view.setFrame(bounds);
+            if let Some(layer) = window.effect_view.layer() {
+                configure_effect_layer(&layer, presentation.corner_radius);
+            }
+            let (snapshot_frame, icon_frame) = resized_child_frames(bounds, presentation);
+            window.snapshot_view.setFrame(snapshot_frame);
+            window.icon_view.setFrame(icon_frame);
+            window.band_view.setFrame(bounds);
+            window.controls_view.setFrame(bounds);
+            window.resident_chrome_view.setFrame(bounds);
+            sync_overlay_size(window, Size::new(bounds.size.width, bounds.size.height));
+            apply_content(window, content);
+            sync_icon_visibility(window);
+        }
+        if let Some(proxy) = self.proxies.get(stand_in) {
+            proxy.window().displayIfNeeded();
+        }
         self.proxies.show(stand_in);
+        CATransaction::commit();
+        CATransaction::flush();
     }
 
     fn move_to_space(&mut self, stand_in: StandIn, target_space: SpaceId) -> bool {
@@ -409,91 +415,4 @@ impl ZeroFlashOps for ZeroFlash<'_> {
     fn retire_created(&mut self) {
         StandInPresenter::retire(self.presenter, self.logical);
     }
-}
-
-/// Apply one content payload to an existing stand-in's views without
-/// touching any frame. Shared by the full `present` (after its frame and
-/// child geometry) and the flight-aware branch (whose frame AppKit owns for
-/// the length of the animation).
-fn apply_content(window: &mut StandInWindow, content: StandInContent) {
-    match content {
-        StandInContent::Snapshot(Some(screenshot)) => {
-            let Some((decoded_now, picture)) = window.snapshot_picture.picture(&screenshot) else {
-                // The capture could not be decoded: keep the last installed
-                // picture untouched. A never-imaged window stays in its
-                // initial no-image state; there is no clear path.
-                return;
-            };
-            let view_image = picture.view_image.clone();
-            let band_image = picture.image.clone();
-            install_picture(window, decoded_now, view_image, band_image);
-        }
-        StandInContent::Snapshot(None) => {
-            // Keep the last frame while the worker refreshes the proxy. The
-            // image is stretched to the new bounds by AppKit. With no frame
-            // yet this leaves the backdrop and badge visible.
-        }
-    }
-}
-
-/// Update an existing proxy's visual mode in place: hide the controls, band and
-/// resident chrome for Transition, restore them for Resident, and sync the
-/// overlay layers to the current bounds.
-pub(super) fn standin_effect_state(
-    mode: StandInMode,
-    state: PresentationState,
-) -> NSVisualEffectState {
-    if mode == StandInMode::Transition {
-        // Stop live backdrop blur sampling while the stand-in flies.
-        NSVisualEffectState::Inactive
-    } else {
-        crate::presentation::state(state)
-    }
-}
-
-pub(super) fn apply_standin_mode(
-    window: &mut StandInWindow,
-    mode: StandInMode,
-    effect_state: PresentationState,
-) {
-    window.mode = mode;
-    let transition = mode == StandInMode::Transition;
-    window
-        .effect_view
-        .setState(standin_effect_state(mode, effect_state));
-    window.band_view.setHidden(transition);
-    window.controls_view.setHidden(transition);
-    window.resident_chrome_view.setHidden(transition);
-    sync_overlay_size_from_bounds(window);
-}
-
-/// Sync the controls and resident chrome layers to the stand-in size.
-fn sync_overlay_size(window: &mut StandInWindow, size: Size) {
-    if let Some(controls) = window.controls.as_mut() {
-        controls.set_standin_size(size);
-    }
-    if let Some(chrome) = window.resident_chrome.as_mut() {
-        chrome.set_standin_size(size);
-    }
-}
-
-fn sync_overlay_size_from_bounds(window: &mut StandInWindow) {
-    let bounds = window.effect_view.bounds();
-    sync_overlay_size(window, Size::new(bounds.size.width, bounds.size.height));
-}
-
-fn install_picture(
-    window: &mut StandInWindow,
-    decoded_now: bool,
-    view_image: objc2::rc::Retained<objc2_app_kit::NSImage>,
-    band_image: objc2_core_foundation::CFRetained<objc2_core_graphics::CGImage>,
-) {
-    if decoded_now {
-        window.snapshot_view.setImage(Some(&view_image));
-        if let Some(controls) = window.controls.as_mut() {
-            controls.set_snapshot_image(Some(band_image)); // Same source as picture.
-        }
-    }
-    // Cached hits reuse the installed image; either way a picture is shown.
-    window.snapshot_view.setHidden(false);
 }

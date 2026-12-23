@@ -1,8 +1,12 @@
+use super::types::StandInWindow;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSImageView, NSView, NSVisualEffectView};
+use objc2_app_kit::{NSImageView, NSView, NSVisualEffectState, NSVisualEffectView};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
-use spool_domain::{ProcessId, ReadError, StandInPresentationSpec, WindowId};
+use spool_domain::{
+    PresentationState, ProcessId, ReadError, Size, StandInContent, StandInMode,
+    StandInPresentationSpec, WindowId,
+};
 use std::ffi::c_void;
 
 pub(super) fn snapshot_frame(bounds: NSRect) -> NSRect {
@@ -111,4 +115,85 @@ pub(super) fn badge_owner_pid(
         .flatten()
         .filter(|pid| pid.0 > 0)
         .or_else(|| cg_lookup(stand_in).ok().flatten().filter(|pid| pid.0 > 0))
+}
+
+/// Apply one content payload to an existing stand-in's views without
+/// touching any frame.
+pub(super) fn apply_content(window: &mut StandInWindow, content: StandInContent) {
+    match content {
+        StandInContent::Snapshot(Some(screenshot)) => {
+            let Some((decoded_now, picture)) = window.snapshot_picture.picture(&screenshot) else {
+                return;
+            };
+            let view_image = picture.view_image.clone();
+            let band_image = picture.image.clone();
+            install_picture(window, decoded_now, view_image, band_image);
+        }
+        StandInContent::Snapshot(None) => {}
+    }
+}
+
+pub(super) fn standin_effect_state(
+    mode: StandInMode,
+    state: PresentationState,
+) -> NSVisualEffectState {
+    if mode == StandInMode::Transition {
+        // Stop live backdrop blur sampling while the stand-in flies.
+        NSVisualEffectState::Inactive
+    } else {
+        crate::presentation::state(state)
+    }
+}
+
+pub(super) fn apply_standin_mode(
+    window: &mut StandInWindow,
+    mode: StandInMode,
+    effect_state: PresentationState,
+) {
+    window.mode = mode;
+    let transition = mode == StandInMode::Transition;
+    window
+        .effect_view
+        .setState(standin_effect_state(mode, effect_state));
+    window.band_view.setHidden(transition);
+    window.controls_view.setHidden(transition);
+    window.resident_chrome_view.setHidden(transition);
+    sync_icon_visibility(window);
+    sync_overlay_size_from_bounds(window);
+}
+
+pub(super) fn sync_icon_visibility(window: &StandInWindow) {
+    let hide_in_transition =
+        window.mode == StandInMode::Transition && !window.snapshot_view.isHidden();
+    window.icon_view.setHidden(hide_in_transition);
+}
+
+pub(super) fn sync_overlay_size(window: &mut StandInWindow, size: Size) {
+    if let Some(controls) = window.controls.as_mut() {
+        controls.set_standin_size(size);
+    }
+    if let Some(chrome) = window.resident_chrome.as_mut() {
+        chrome.set_standin_size(size);
+    }
+}
+
+pub(super) fn sync_overlay_size_from_bounds(window: &mut StandInWindow) {
+    let bounds = window.effect_view.bounds();
+    sync_overlay_size(window, Size::new(bounds.size.width, bounds.size.height));
+}
+
+fn install_picture(
+    window: &mut StandInWindow,
+    decoded_now: bool,
+    view_image: Retained<objc2_app_kit::NSImage>,
+    band_image: objc2_core_foundation::CFRetained<objc2_core_graphics::CGImage>,
+) {
+    if decoded_now {
+        window.snapshot_view.setImage(Some(&view_image));
+        if let Some(controls) = window.controls.as_mut() {
+            controls.set_snapshot_image(Some(band_image));
+        }
+    }
+    window.snapshot_view.setHidden(false);
+    sync_icon_visibility(window);
 }

@@ -14,7 +14,15 @@ impl StandInPresenter for ManagedStandIns {
                 StandInContent::Snapshot(Some(screenshot))
             }
             StandInContent::Snapshot(None) if !already_presented => {
-                StandInContent::Snapshot(self.last_screenshots.get(&stand_in).cloned())
+                let fresh = self
+                    .surface_for(stand_in)
+                    .and_then(|surface| self.snapshots.capture_immediate(surface));
+                if let Some(screenshot) = fresh {
+                    self.last_screenshots.insert(stand_in, screenshot.clone());
+                    StandInContent::Snapshot(Some(screenshot))
+                } else {
+                    StandInContent::Snapshot(self.last_screenshots.get(&stand_in).cloned())
+                }
             }
             other => other,
         };
