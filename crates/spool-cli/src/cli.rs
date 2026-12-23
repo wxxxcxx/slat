@@ -267,9 +267,13 @@ pub(crate) struct SpaceTargetFollowArgs {
     #[arg(value_name = "TARGET")]
     pub(crate) target: String,
 
-    /// Follow the container into the target Space
-    #[arg(long)]
+    /// Follow the container into the target Space (default)
+    #[arg(long, conflicts_with = "no_follow")]
     pub(crate) follow: bool,
+
+    /// Stay on the current Space after moving the container
+    #[arg(long)]
+    pub(crate) no_follow: bool,
 }
 
 #[derive(Subcommand, Debug)]

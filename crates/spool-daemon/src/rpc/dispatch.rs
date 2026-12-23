@@ -1,7 +1,8 @@
 use super::admission::{RpcAdmission, rpc_admission};
 use super::parse::{
     LayoutRequest, SwapRequest, parse_display_target, parse_floating_move, parse_follow,
-    parse_layout_request, parse_space_target, parse_swap_request, parse_window_id,
+    parse_follow_with_default, parse_layout_request, parse_space_target, parse_swap_request,
+    parse_window_id,
 };
 use super::payload::{
     directional_hotkey_response, insert_outcome_payload, note_layout_deferral,
@@ -265,7 +266,7 @@ pub(crate) fn dispatch_value(
                     "moveContainerToSpace requires exactly one of 'direction', 'spaceId', or 'index'",
                 );
             };
-            let Some(follow) = parse_follow(request.params.as_ref()) else {
+            let Some(follow) = parse_follow_with_default(request.params.as_ref(), true) else {
                 return RPCResponse::failure(
                     request.id.clone(),
                     "Invalid 'follow' parameter; expected true or false",

@@ -47,9 +47,10 @@ pub(crate) fn request_for_binding(binding: KeyBinding, id: impl Into<String>) ->
         }
         HotkeyCommand::MoveContainerToSpace { target, follow } => {
             let mut params = space_target_params(target);
-            if follow {
-                params.insert("follow".into(), "true".into());
-            }
+            params.insert(
+                "follow".into(),
+                if follow { "true" } else { "false" }.into(),
+            );
             (RPCMethod::MoveContainerToSpace, Some(params))
         }
         HotkeyCommand::CreateSpace => (RPCMethod::CreateSpace, None),

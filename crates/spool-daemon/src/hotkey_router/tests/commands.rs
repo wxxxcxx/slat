@@ -148,7 +148,7 @@ fn typed_targets_preserve_named_directions_ids_and_follow() {
                 follow: false,
             },
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("direction", "next")]),
+            params(&[("direction", "next"), ("follow", "false")]),
         ),
         (
             HotkeyCommand::MoveContainerToSpace {

@@ -1112,6 +1112,22 @@ def command_surface(binary: Path, root: Path) -> None:
         params={"direction": "next"},
     )
     check(
+        "space move prev default follow",
+        ["action", "space", "move", "prev"],
+        {"outcome": "moved"},
+        stdout="space prev: moved",
+        request_method="moveContainerToSpace",
+        params={"direction": "prev", "follow": "true"},
+    )
+    check(
+        "space move prev with no-follow",
+        ["action", "space", "move", "prev", "--no-follow"],
+        {"outcome": "moved"},
+        stdout="space prev: moved",
+        request_method="moveContainerToSpace",
+        params={"direction": "prev", "follow": "false"},
+    )
+    check(
         "space move prev with follow",
         ["action", "space", "move", "prev", "--follow"],
         {"outcome": "moved"},

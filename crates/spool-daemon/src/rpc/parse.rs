@@ -188,11 +188,19 @@ pub(crate) fn parse_window_id(
 }
 
 pub(crate) fn parse_follow(params: Option<&HashMap<String, String>>) -> Option<bool> {
+    parse_follow_with_default(params, false)
+}
+
+pub(crate) fn parse_follow_with_default(
+    params: Option<&HashMap<String, String>>,
+    default: bool,
+) -> Option<bool> {
     match params
         .and_then(|params| params.get("follow"))
         .map(String::as_str)
     {
-        None | Some("false") => Some(false),
+        None => Some(default),
+        Some("false") => Some(false),
         Some("true") => Some(true),
         Some(_) => None,
     }

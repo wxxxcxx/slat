@@ -104,12 +104,12 @@ fn bundled_default_file_loads_expected_bindings_and_routes_each_one() {
         (
             "alt+shift+[",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("direction", "prev")]),
+            params(&[("direction", "prev"), ("follow", "true")]),
         ),
         (
             "alt+shift+]",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("direction", "next")]),
+            params(&[("direction", "next"), ("follow", "true")]),
         ),
         ("ctrl+alt+n", spool_ipc::RPCMethod::CreateSpace, None),
         (
@@ -175,47 +175,47 @@ fn bundled_default_file_loads_expected_bindings_and_routes_each_one() {
         (
             "alt+shift+1",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("index", "1")]),
+            params(&[("index", "1"), ("follow", "true")]),
         ),
         (
             "alt+shift+2",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("index", "2")]),
+            params(&[("index", "2"), ("follow", "true")]),
         ),
         (
             "alt+shift+3",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("index", "3")]),
+            params(&[("index", "3"), ("follow", "true")]),
         ),
         (
             "alt+shift+4",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("index", "4")]),
+            params(&[("index", "4"), ("follow", "true")]),
         ),
         (
             "alt+shift+5",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("index", "5")]),
+            params(&[("index", "5"), ("follow", "true")]),
         ),
         (
             "alt+shift+6",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("index", "6")]),
+            params(&[("index", "6"), ("follow", "true")]),
         ),
         (
             "alt+shift+7",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("index", "7")]),
+            params(&[("index", "7"), ("follow", "true")]),
         ),
         (
             "alt+shift+8",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("index", "8")]),
+            params(&[("index", "8"), ("follow", "true")]),
         ),
         (
             "alt+shift+9",
             spool_ipc::RPCMethod::MoveContainerToSpace,
-            params(&[("index", "9")]),
+            params(&[("index", "9"), ("follow", "true")]),
         ),
         (
             "ctrl+alt+h",

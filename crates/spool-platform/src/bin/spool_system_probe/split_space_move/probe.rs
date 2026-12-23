@@ -113,7 +113,10 @@ pub(crate) fn probe_window_chain_space_move(
             &socket,
             "split-space-move-forward",
             "moveContainerToSpace",
-            Some(serde_json::json!({"spaceId": target_space.0.to_string()})),
+            Some(serde_json::json!({
+                "spaceId": target_space.0.to_string(),
+                "follow": "false",
+            })),
         )?;
         require_outcome(&forward, "moved", "moveContainerToSpace forward")?;
         wait_for_moved_membership(desktop, &[first], source_space, target_space)?;
@@ -156,7 +159,10 @@ pub(crate) fn probe_window_chain_space_move(
             &socket,
             "split-space-move-restore",
             "moveContainerToSpace",
-            Some(serde_json::json!({"spaceId": source_space.0.to_string()})),
+            Some(serde_json::json!({
+                "spaceId": source_space.0.to_string(),
+                "follow": "false",
+            })),
         )?;
         require_outcome(&restore, "moved", "moveContainerToSpace restore")?;
         wait_for_moved_membership(desktop, &[first], target_space, source_space)?;

@@ -111,7 +111,7 @@ pub(super) fn focus(FocusArgs { direction }: FocusArgs) -> i32 {
 
 const SPACE_USAGE: &str = concat!(
     "Usage:\n  spool action space switch <next|prev|space-id>\n  ",
-    "spool action space move <next|prev|space-id> [--follow]\n  ",
+    "spool action space move <next|prev|space-id> [--follow|--no-follow]\n  ",
     "spool action space create\n  ",
     "spool action space destroy [current|space-id|index:<n>]\n  ",
     "spool action space reorder <prev|next|index>",
@@ -144,15 +144,17 @@ pub(crate) fn space(command: SpaceCommand) -> i32 {
             call_space_lifecycle(RPCMethod::MoveSpace, params, "reorder", &target)
         }
         SpaceCommand::Switch(SpaceTargetArgs { target }) => {
-            switch_or_move(RPCMethod::SwitchSpace, target, false)
+            switch_or_move(RPCMethod::SwitchSpace, target, None)
         }
-        SpaceCommand::Move(SpaceTargetFollowArgs { target, follow }) => {
-            switch_or_move(RPCMethod::MoveContainerToSpace, target, follow)
-        }
+        SpaceCommand::Move(SpaceTargetFollowArgs {
+            target,
+            follow: _,
+            no_follow,
+        }) => switch_or_move(RPCMethod::MoveContainerToSpace, target, Some(!no_follow)),
     }
 }
 
-fn switch_or_move(method: RPCMethod, target: String, follow: bool) -> i32 {
+fn switch_or_move(method: RPCMethod, target: String, follow: Option<bool>) -> i32 {
     let mut params = HashMap::new();
     if matches!(target.as_str(), "next" | "prev") {
         params.insert("direction".into(), target.clone());
@@ -162,8 +164,11 @@ fn switch_or_move(method: RPCMethod, target: String, follow: bool) -> i32 {
         eprintln!("{SPACE_USAGE}");
         return 1;
     }
-    if follow {
-        params.insert("follow".into(), "true".into());
+    if let Some(follow) = follow {
+        params.insert(
+            "follow".into(),
+            if follow { "true" } else { "false" }.into(),
+        );
     }
     call_outcome(method, params, "space", &target)
 }

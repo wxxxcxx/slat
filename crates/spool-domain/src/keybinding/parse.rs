@@ -247,7 +247,7 @@ impl HotkeyCommand {
                 let target = space_target(action, direction, space_id, index, wrap)?;
                 Self::MoveContainerToSpace {
                     target,
-                    follow: follow.unwrap_or(false),
+                    follow: follow.unwrap_or(true),
                 }
             }
             HotkeyAction::CreateSpace => {

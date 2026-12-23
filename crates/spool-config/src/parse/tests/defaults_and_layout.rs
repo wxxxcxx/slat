@@ -113,7 +113,7 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
                 && binding.command
                     == HotkeyCommand::MoveContainerToSpace {
                         target: SpaceTarget::Index(digit as usize),
-                        follow: false,
+                        follow: true,
                     }
         }));
     }
