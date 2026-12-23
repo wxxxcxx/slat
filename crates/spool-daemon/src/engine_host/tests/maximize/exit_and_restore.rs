@@ -546,7 +546,9 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
         stand_ins
             .stand_in_frames
             .borrow()
-            .last()
+            .iter()
+            .rev()
+            .find(|(window_id, _)| *window_id == LogicalWindowId(1))
             .map(|(_, frame)| *frame),
         Some(slot),
         "the cover's last frame is the restored slot"

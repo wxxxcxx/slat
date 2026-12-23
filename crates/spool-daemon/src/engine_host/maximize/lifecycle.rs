@@ -39,17 +39,11 @@ where
         self.apply_maximize_layout_in_space(space, display);
     }
 
-    /// One transient maximize pass over a named Known Space.
     pub(in crate::engine_host) fn apply_maximize_layout_in_space(
         &mut self,
         space: spool_domain::SpaceId,
         display: &DisplayInfo,
     ) {
-        // A fresh layout pass re-judges this Space's windows, so an exit
-        // neighbour list from an interrupted exit is stale: clearing it keeps
-        // its old endpoint from unparking neighbours over the new layout.
-        self.pending_maximize_exit_siblings
-            .retain(|_, pending| pending.space != space);
         self.settle_pending_maximize_standins();
         let writer =
             interactive_control_grace_writer(&self.writer, &self.identity, self.control_grace());
@@ -64,6 +58,7 @@ where
             self.standins.as_mut(),
         );
         self.finish_transient_maximize_pass(space, &report, pass_now);
+        self.mark_overlay_stack_dirty();
     }
 
     /// The tail every transient maximize pass shares: record the writes it
@@ -127,13 +122,12 @@ where
         pass_now: std::time::Instant,
     ) {
         for flight in &report.standin_cover_flights {
-            let intent = if flight.lands_real_window {
-                spool_domain::FlightIntent::Land
-            } else {
-                spool_domain::FlightIntent::Resident
-            };
-            self.presentation
-                .begin_cover_flight(flight.window_id, flight.from, flight.to, intent);
+            self.presentation.begin_cover_flight(
+                flight.window_id,
+                flight.from,
+                flight.to,
+                flight.intent,
+            );
         }
         self.fly_pending_stand_in_flights(pass_now);
         let animated = self.presentation.animated_windows();
@@ -159,86 +153,6 @@ where
                 self.pending_maximize_standin_settle
                     .insert(window_id, write);
             }
-        }
-    }
-
-    /// Apply the neighbour placements a Maximize exit deferred to `target`'s
-    /// cover endpoint (Item #196). A fitting neighbour restores through the
-    /// ordinary unpark arm; one whose slot cannot hold it stays parked behind
-    /// a Resident stand-in.
-    pub(in crate::engine_host) fn settle_pending_maximize_exit_siblings(
-        &mut self,
-        target: LogicalWindowId,
-    ) {
-        let Some(pending) = self.pending_maximize_exit_siblings.get(&target).cloned() else {
-            return;
-        };
-        let display = match self.desktop.displays() {
-            Ok(displays) => displays
-                .iter()
-                .find(|display| display.current_space == Some(pending.space))
-                .or_else(|| displays.iter().find(|display| display.is_active))
-                .or_else(|| displays.first())
-                .cloned(),
-            Err(_) => None,
-        };
-        let Some(display) = display else {
-            self.report_transition_diagnostic(
-                "maximize exit sibling restore deferred: no readable display",
-                pending
-                    .placements
-                    .iter()
-                    .map(|placement| placement.window_id)
-                    .collect(),
-            );
-            return;
-        };
-        let writer =
-            interactive_control_grace_writer(&self.writer, &self.identity, self.control_grace());
-        let report = self.spaces.apply_maximize_exit_placements(
-            pending.space,
-            target,
-            &pending.placements,
-            display.visible_frame,
-            &writer,
-            &self.desktop_diagnostics,
-            self.standins.as_mut(),
-        );
-        self.pending_maximize_exit_siblings.remove(&target);
-        for placement in &pending.placements {
-            if matches!(
-                placement.state,
-                spool_domain::WindowTileState::SnapshotProxy { .. }
-            ) && report.accepted_windows.contains(&placement.window_id)
-            {
-                self.standins
-                    .set_mode(placement.window_id, spool_domain::StandInMode::Resident);
-            }
-        }
-        let writes = report
-            .window_results
-            .iter()
-            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
-            .filter_map(|result| {
-                self.active_surface(result.window_id)
-                    .map(|surface| (surface, result.transition))
-            })
-            .collect::<Vec<_>>();
-        self.echo_ledger
-            .arm_pass_writes(std::time::Instant::now(), &writes);
-        self.verify_maximize_exit_layout(&report, &display);
-    }
-
-    /// Settle every deferred Maximize exit neighbour list, used before a new
-    /// exit re-judges the windows (Item #196 interruption).
-    pub(in crate::engine_host) fn flush_pending_maximize_exit_siblings(&mut self) {
-        let targets = self
-            .pending_maximize_exit_siblings
-            .keys()
-            .copied()
-            .collect::<Vec<_>>();
-        for target in targets {
-            self.settle_pending_maximize_exit_siblings(target);
         }
     }
 

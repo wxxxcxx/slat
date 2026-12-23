@@ -310,6 +310,13 @@ where
             return false;
         }
         self.cancel_all_pointer_interactions();
+        // Cancel any in-flight layout/exit animations in this Space so an
+        // interrupted exit's sibling pull-back cannot land over the newly
+        // entered Maximize.
+        self.cancel_frame_animations("maximize entry re-judges every window");
+        for window_id in &window_ids {
+            self.presentation.abandon(*window_id);
+        }
         self.apply_maximize_layout_in_space(space, &display);
         self.sync_standin_visibility_from_current_displays();
         self.retain_managed_standins();

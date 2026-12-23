@@ -49,13 +49,11 @@ pub struct StandInCoverFlight {
     pub window_id: LogicalWindowId,
     /// The cover's live frame — the transition's visible origin.
     pub from: Rect,
-    /// Where the cover ends; the real window lands there too when
-    /// `lands_real_window`.
+    /// Where the cover ends.
     pub to: Rect,
-    /// Whether the timeline's endpoint switches identity to the real window
-    /// (`true`) or leaves the cover up as the resident Snapshot Proxy
-    /// (`false`, the target cannot hold the real window).
-    pub lands_real_window: bool,
+    /// Endpoint behavior once the stand-in reaches `to` (`Land`, `Resident`,
+    /// or `DismissParked`).
+    pub intent: crate::FlightIntent,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -76,14 +74,9 @@ pub struct LayoutPassReport {
     /// them. The caller dismisses these covers on the next layout pass, after
     /// the real window has had one frame to accept the new geometry.
     pub standin_dismissals: Vec<LogicalWindowId>,
-    /// Covered targets whose visible motion belongs to the cover, not to the
-    /// real window behind it (Item #167). The real window is written on the
-    /// cover's timeline endpoint, when the cover already occupies `to`.
+    /// Cover flights the pass prepared and wants the engine's frame animator
+    /// to run (Maximize target & push-out/pull-back siblings).
     pub standin_cover_flights: Vec<StandInCoverFlight>,
-    /// Neighbour placements an animated Maximize exit deferred until the
-    /// target's cover flight lands (Item #196). The caller restores them after
-    /// the target's endpoint so no neighbour reappears before the cover flies.
-    pub deferred_exit_siblings: Vec<LogicalWindowId>,
     /// Windows whose live facts could not be read in this pass. Unlike a
     /// window that was read and found absent, these were never evaluated: the
     /// pass skipped their write. The caller must schedule a retry; the retry

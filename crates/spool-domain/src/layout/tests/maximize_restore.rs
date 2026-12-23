@@ -91,7 +91,7 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
             window_id: id,
             from: proxy_rect,
             to: expected,
-            lands_real_window: true,
+            intent: crate::FlightIntent::Land,
         }],
         "the cover flies from its proxy rect to the Maximize target"
     );
@@ -373,7 +373,7 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
             window_id: id,
             from: proxy_rect,
             to: expected,
-            lands_real_window: true,
+            intent: crate::FlightIntent::Land,
         }],
         "the cover flies the enlarge on the engine timeline"
     );
@@ -505,8 +505,12 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         "the real target never animates: its cover carries the enlarge: {events:?}"
     );
     assert_eq!(
-        report.standin_cover_flights.as_slice(),
-        [crate::StandInCoverFlight {
+        report
+            .standin_cover_flights
+            .iter()
+            .find(|flight| flight.window_id == target)
+            .copied(),
+        Some(crate::StandInCoverFlight {
             window_id: target,
             from: proxy_rect,
             to: maximize_target_rect(
@@ -514,10 +518,17 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
                 fixture.tree.config.space_padding,
                 fixture.tree.config.container_padding
             ),
-            lands_real_window: true,
-        }],
+            intent: crate::FlightIntent::Land,
+        }),
         "the target's cover flies to the Maximize frame"
     );
+    let sibling_flight = report
+        .standin_cover_flights
+        .iter()
+        .find(|flight| flight.window_id == neighbour)
+        .expect("the visible neighbour pushes out offscreen in the same pass");
+    assert_eq!(sibling_flight.intent, crate::FlightIntent::DismissParked);
+    assert!(!crate::frame_is_visible(sibling_flight.to, &[screen]));
     let target_result = report
         .window_results
         .iter()
@@ -584,7 +595,7 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
             window_id: id,
             from: maximized,
             to: target_return,
-            lands_real_window: true,
+            intent: crate::FlightIntent::Land,
         }],
         "the cover carries the restore and lands on the container frame"
     );
@@ -689,7 +700,7 @@ fn maximize_exit_registers_a_capture_for_a_cover_it_inherits() {
             window_id: id,
             from: maximized,
             to: target_return,
-            lands_real_window: true,
+            intent: crate::FlightIntent::Land,
         }],
         "the inherited cover carries the restore"
     );
@@ -735,7 +746,7 @@ fn maximize_exit_registers_a_capture_for_a_proxy_cover_already_on_screen() {
             window_id: id,
             from: maximized,
             to: proxy_rect,
-            lands_real_window: false,
+            intent: crate::FlightIntent::Resident,
         }],
         "the resident cover flies to the proxy rect and stays"
     );
@@ -804,7 +815,10 @@ fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
     );
     assert_eq!(report.standin_cover_flights[0].from, maximized);
     assert_eq!(report.standin_cover_flights[0].to, target_return);
-    assert!(report.standin_cover_flights[0].lands_real_window);
+    assert_eq!(
+        report.standin_cover_flights[0].intent,
+        crate::FlightIntent::Land
+    );
     let result = report.window_results.first().expect("the target reported");
     assert_eq!(result.transition.from, Some(maximized));
     assert_eq!(result.transition.to, target_return);
@@ -880,7 +894,7 @@ fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_win
             window_id: id,
             from: maximized,
             to: proxy_rect,
-            lands_real_window: false,
+            intent: crate::FlightIntent::Resident,
         }],
         "the cover substitutes the real window at its live frame, then flies"
     );

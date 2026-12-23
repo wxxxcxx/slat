@@ -106,7 +106,7 @@ where
     /// `Resident` endpoint keeps the cover and owes its siblings their restore
     /// now, a `Land` endpoint's siblings wait for the landing drain, and an
     /// unknown flight still releases any siblings rather than stranding them.
-    fn complete_stand_in_cover(
+    pub(super) fn complete_stand_in_cover(
         &mut self,
         window_id: LogicalWindowId,
         disposition: spool_domain::CompletionDisposition,
@@ -115,12 +115,13 @@ where
             spool_domain::CompletionDisposition::Resident => {
                 self.standins
                     .set_mode(window_id, spool_domain::StandInMode::Resident);
-                self.settle_pending_maximize_exit_siblings(window_id);
             }
-            spool_domain::CompletionDisposition::Land => {}
-            spool_domain::CompletionDisposition::Unknown => {
-                self.settle_pending_maximize_exit_siblings(window_id);
+            spool_domain::CompletionDisposition::Dismissed => {
+                self.standins.dismiss(window_id);
+                self.standins.unregister_snapshot(window_id);
             }
+            spool_domain::CompletionDisposition::Land
+            | spool_domain::CompletionDisposition::Unknown => {}
         }
     }
 
@@ -136,10 +137,6 @@ where
         if self.frame_animator.stand_ins.remove(&window_id).is_some() {
             self.standins.end_stand_in_frame_timeline(window_id);
         }
-        // A Maximize exit whose target flight was interrupted still owes its
-        // deferred neighbours their restore, or they would stay parked with
-        // no timeline left to land them (Item #196).
-        self.settle_pending_maximize_exit_siblings(window_id);
     }
 
     /// The cover refused or lost its window mid-timeline: stop owning it, keep
@@ -167,15 +164,8 @@ where
         // The cover refused or vanished mid-timeline, but the flight's landing
         // still owns the real window: complete it so the landing path runs
         // instead of a flight that waits forever (engineering rule 5).
-        if self.presentation.notify_animation_completed(window_id)
-            == spool_domain::CompletionDisposition::Resident
-        {
-            self.standins
-                .set_mode(window_id, spool_domain::StandInMode::Resident);
-        }
-        // A degraded Maximize exit flight still owes its deferred neighbours
-        // a restore, or they would stay parked with no endpoint left.
-        self.settle_pending_maximize_exit_siblings(window_id);
+        let disposition = self.presentation.notify_animation_completed(window_id);
+        self.complete_stand_in_cover(window_id, disposition);
     }
 
     /// Drop every stand-in timeline without landing (the interruption classes

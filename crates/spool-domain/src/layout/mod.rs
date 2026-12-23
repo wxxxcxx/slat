@@ -27,7 +27,7 @@ pub use interactive::{
 pub use maximize::{
     MaximizeExitPlacement, MaximizeLayoutContext, apply_maximize_exit_placements,
     apply_maximize_layout, constrained_maximize_target_rect, maximize_target_rect,
-    maximized_border_rect,
+    maximized_border_rect, push_out_rect_for_sibling,
 };
 pub use reconcile::LayoutMemory;
 #[cfg(test)]

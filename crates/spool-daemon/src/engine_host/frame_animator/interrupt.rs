@@ -56,12 +56,8 @@ where
         }
         self.cancel_stand_in_frame_animations(reason);
         for window_id in windows {
-            if self.presentation.notify_animation_completed(window_id)
-                == spool_domain::CompletionDisposition::Resident
-            {
-                self.standins
-                    .set_mode(window_id, spool_domain::StandInMode::Resident);
-            }
+            let disposition = self.presentation.notify_animation_completed(window_id);
+            self.complete_stand_in_cover(window_id, disposition);
         }
     }
 

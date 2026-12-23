@@ -109,6 +109,88 @@ pub fn constrained_maximize_target_rect(target_area: Rect, limits: WindowLimits)
     Some(crate::centered(Size::new(width, height), target_area))
 }
 
+/// Compute the off-screen push-out rect for a sibling window (tiled brother or
+/// ordinary floating window) as the maximized target expands from
+/// `target_origin` to `max_rect` inside `screen_bounds`.
+///
+/// Siblings to the left of `target_origin` slide left off-screen, siblings to
+/// the right slide right off-screen, siblings above/below slide up/down, and
+/// diagonal siblings (e.g. top-right) slide diagonally off-screen — glued to
+/// the target window's expanding edges. Exiting Maximize runs the exact mirror
+/// flight (`push_out → sibling_rect`).
+pub fn push_out_rect_for_sibling(
+    target_origin: Rect,
+    max_rect: Rect,
+    screen_bounds: Rect,
+    sibling_rect: Rect,
+) -> Rect {
+    const GAP_TOLERANCE: f64 = 32.0;
+    let target_left = target_origin.origin.x;
+    let target_right = target_origin.origin.x + target_origin.size.width;
+    let target_top = target_origin.origin.y;
+    let target_bottom = target_origin.origin.y + target_origin.size.height;
+
+    let sib_left = sibling_rect.origin.x;
+    let sib_right = sibling_rect.origin.x + sibling_rect.size.width;
+    let sib_top = sibling_rect.origin.y;
+    let sib_bottom = sibling_rect.origin.y + sibling_rect.size.height;
+
+    let mut left_of = sib_right <= target_left + GAP_TOLERANCE;
+    let mut right_of = sib_left >= target_right - GAP_TOLERANCE;
+    let mut above = sib_bottom <= target_top + GAP_TOLERANCE;
+    let mut below = sib_top >= target_bottom - GAP_TOLERANCE;
+
+    // Overlapping floating window fallback: use center-to-center direction.
+    if !left_of && !right_of && !above && !below {
+        let dx = (sib_left + sibling_rect.size.width * 0.5)
+            - (target_left + target_origin.size.width * 0.5);
+        let dy = (sib_top + sibling_rect.size.height * 0.5)
+            - (target_top + target_origin.size.height * 0.5);
+        let adx = dx.abs();
+        let ady = dy.abs();
+        if adx <= f64::EPSILON && ady <= f64::EPSILON {
+            right_of = true;
+        } else {
+            if adx >= ady * 0.35 {
+                if dx < 0.0 {
+                    left_of = true;
+                } else {
+                    right_of = true;
+                }
+            }
+            if ady >= adx * 0.35 {
+                if dy < 0.0 {
+                    above = true;
+                } else {
+                    below = true;
+                }
+            }
+        }
+    }
+
+    let dx_left = max_rect.origin.x - target_left;
+    let dx_right = (max_rect.origin.x + max_rect.size.width) - target_right;
+    let dy_top = max_rect.origin.y - target_top;
+    let dy_bottom = (max_rect.origin.y + max_rect.size.height) - target_bottom;
+
+    let x = if left_of {
+        (sib_left + dx_left).min(screen_bounds.origin.x - sibling_rect.size.width)
+    } else if right_of {
+        (sib_left + dx_right).max(screen_bounds.origin.x + screen_bounds.size.width)
+    } else {
+        sib_left
+    };
+    let y = if above {
+        (sib_top + dy_top).min(screen_bounds.origin.y - sibling_rect.size.height)
+    } else if below {
+        (sib_top + dy_bottom).max(screen_bounds.origin.y + screen_bounds.size.height)
+    } else {
+        sib_top
+    };
+
+    Rect::new(x, y, sibling_rect.size.width, sibling_rect.size.height)
+}
+
 /// The frame one Maximize pass gives its target: the ring-inset visible frame,
 /// or the largest size the window's limits allow centred on it.
 ///

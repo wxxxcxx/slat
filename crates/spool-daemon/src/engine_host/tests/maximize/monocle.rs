@@ -641,19 +641,15 @@ fn monocle_enter_orders_cover_then_all_parks_then_flight_then_target_unpark() {
     let present = event_position(&before_settle, "standin-present:1");
     let park_target = event_position(&before_settle, "park:1");
     let park_sibling = event_position(&before_settle, "park:2");
-    let dismiss_sibling = event_position(&before_settle, "standin-dismiss:2");
     let frame = event_position(&before_settle, "standin-frame:1");
+    let frame_sibling = event_position(&before_settle, "standin-frame:2");
     assert!(
         present < park_target && present < park_sibling,
         "the target cover presents before every window parks: {before_settle:?}"
     );
     assert!(
-        park_sibling < dismiss_sibling,
-        "the sibling parks before its cover is dismissed: {before_settle:?}"
-    );
-    assert!(
-        park_target < frame && park_sibling < frame,
-        "every park completes before the cover animation starts: {before_settle:?}"
+        park_target < frame && park_sibling < frame && park_sibling < frame_sibling,
+        "every park completes before the cover animations start: {before_settle:?}"
     );
     assert!(
         !before_settle.iter().any(|event| event == "unpark:1"),
@@ -663,6 +659,11 @@ fn monocle_enter_orders_cover_then_all_parks_then_flight_then_target_unpark() {
     settle_frame_animations(&mut host);
 
     let events = world.borrow().events.borrow().clone();
+    let dismiss_sibling = event_position(&events, "standin-dismiss:2");
+    assert!(
+        frame_sibling < dismiss_sibling,
+        "the sibling cover dismisses only after its push-out flight finishes: {events:?}"
+    );
     let unpark = event_position(&events, "unpark:1");
     let dismiss = event_position(&events, "standin-dismiss:1");
     assert!(
@@ -823,6 +824,7 @@ fn monocle_exit_siblings_restore_inside_the_landing_drain() {
         "neither the target nor the sibling restores before the drain: {before_drain:?}"
     );
 
+    host.drain_transition_completions();
     host.drain_transition_completions();
 
     let events = world.borrow().events.borrow().clone();

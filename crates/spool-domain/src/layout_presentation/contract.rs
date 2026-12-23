@@ -64,6 +64,9 @@ pub enum CompletionDisposition {
     /// A resident stand-in reached its endpoint: it stays resident at the
     /// target, the real window stays parked.
     Resident,
+    /// A pushed-out sibling cover left the screen: dismiss the cover while the
+    /// real window stays parked offscreen.
+    Dismissed,
     /// The window has no flight this presentation knows of.
     Unknown,
 }

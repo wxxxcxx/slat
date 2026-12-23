@@ -26,7 +26,10 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub use exit_placements::{MaximizeExitPlacement, apply_maximize_exit_placements};
-pub use geometry::{constrained_maximize_target_rect, maximize_target_rect, maximized_border_rect};
+pub use geometry::{
+    constrained_maximize_target_rect, maximize_target_rect, maximized_border_rect,
+    push_out_rect_for_sibling,
+};
 use transition::{cover_visible_frame, maximize_transition};
 
 /// The window facts and ports for one transient Maximize pass.
@@ -160,6 +163,24 @@ pub fn apply_maximize_layout(
     // special: the ordinary placement already unparks it.
     let target_had_cover = record_was_proxy || memory.has_standin_proxy(target);
     let animation_enabled = crate::is_layout_animation_enabled(config);
+    let target_origin_for_push = if animation_enabled {
+        cover_visible_frame(memory.last_applied.get(&target).copied(), target, standins)
+            .or_else(|| {
+                target_previous_effect_frame
+                    .filter(|frame| crate::frame_is_visible(*frame, &[screen_bounds]))
+            })
+            .or_else(|| {
+                desktop
+                    .live_window(legacy_logical_to_surface(target))
+                    .ok()
+                    .flatten()
+                    .and_then(|live| live.frame)
+                    .filter(|frame| crate::frame_is_visible(*frame, &[screen_bounds]))
+            })
+            .unwrap_or(target_rect)
+    } else {
+        target_rect
+    };
     let mut pending_target_park: Option<PendingTargetPark> = None;
     let mut pending_target_flight: Option<(Rect, Rect)> = None;
 
@@ -313,6 +334,71 @@ pub fn apply_maximize_layout(
             continue;
         }
 
+        // Push-out animation for visible siblings (tiled brothers & ordinary
+        // floating windows): cover at their current on-screen frame, park the
+        // real window offscreen, and fly the cover offscreen along the
+        // relative direction from the expanding target window. Once offscreen,
+        // `FlightIntent::DismissParked` dismisses the cover while keeping the
+        // real window parked.
+        if window_id != target
+            && !already_applied
+            && animation_enabled
+            && matches!(effect, LayoutEffect::ParkedRealWindow { .. })
+        {
+            let sibling_face =
+                cover_visible_frame(last_applied, window_id, standins).or_else(|| {
+                    live_frame.filter(|frame| crate::frame_is_visible(*frame, &[screen_bounds]))
+                });
+            if let Some(face) = sibling_face {
+                let push_out = push_out_rect_for_sibling(
+                    target_origin_for_push,
+                    target_rect,
+                    screen_bounds,
+                    face,
+                );
+                cover_transition(window_id, face, face, standins);
+                let park_at = effect.frame();
+                report.writes += 1;
+                report.written_windows.push(window_id);
+                match write_park(window_id, park_at, writer) {
+                    Ok(()) => {
+                        report.accepted_windows.push(window_id);
+                        memory.clear_mismatch(window_id);
+                        memory.record_applied(window_id, effect);
+                        memory.record_live_frame(window_id, park_at);
+                        report.standin_cover_flights.push(StandInCoverFlight {
+                            window_id,
+                            from: face,
+                            to: push_out,
+                            intent: crate::FlightIntent::DismissParked,
+                        });
+                        report.window_results.push(LayoutWindowReport {
+                            window_id,
+                            transition: FrameTransition::instant(live_frame, park_at),
+                            status: LayoutWindowStatus::Written(if last_applied.is_some() {
+                                LayoutWindowReason::TargetChanged
+                            } else {
+                                LayoutWindowReason::InitialTarget
+                            }),
+                        });
+                    }
+                    Err(error) => {
+                        standins.dismiss(window_id);
+                        report_park_refused(window_id, &error, diagnostics, &mut report);
+                        report.window_results.push(LayoutWindowReport {
+                            window_id,
+                            transition: FrameTransition::instant(live_frame, park_at),
+                            status: LayoutWindowStatus::Rejected {
+                                reason: LayoutWindowReason::WriteRefused,
+                                error: error.to_string(),
+                            },
+                        });
+                    }
+                }
+                continue;
+            }
+        }
+
         let in_place_now = in_place(effect, live_frame);
 
         if in_place_now {
@@ -430,7 +516,7 @@ pub fn apply_maximize_layout(
                     window_id: target,
                     from: pending.face,
                     to: pending.effect.frame(),
-                    lands_real_window: true,
+                    intent: crate::FlightIntent::Land,
                 });
                 report.window_results.push(LayoutWindowReport {
                     window_id: target,
@@ -456,7 +542,7 @@ pub fn apply_maximize_layout(
             window_id: target,
             from,
             to,
-            lands_real_window: true,
+            intent: crate::FlightIntent::Land,
         });
     }
     report

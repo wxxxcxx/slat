@@ -235,6 +235,12 @@ impl NativeAnim {
                 self.flights.remove(&window_id);
                 CompletionDisposition::Resident
             }
+            FlightIntent::DismissParked => {
+                // The pushed-out sibling cover left the screen; dismiss it
+                // while the real window remains parked offscreen.
+                self.flights.remove(&window_id);
+                CompletionDisposition::Dismissed
+            }
         }
     }
 
@@ -299,7 +305,11 @@ impl NativeAnim {
             window_id,
             origin: flight.origin,
             target: flight.target,
-            landing: (flight.intent != FlightIntent::Resident).then_some(flight.target),
+            landing: matches!(
+                flight.intent,
+                FlightIntent::Land | FlightIntent::ReleaseProxy
+            )
+            .then_some(flight.target),
         })
     }
 

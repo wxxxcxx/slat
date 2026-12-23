@@ -152,15 +152,6 @@ impl EngineUiPorts {
     }
 }
 
-/// The neighbour placements a Maximize exit deferred to its target's cover
-/// endpoint (Item #196). Restoring them earlier would show parked neighbours
-/// before the target's stand-in finished its exit flight.
-#[derive(Clone)]
-pub(in crate::engine_host) struct PendingMaximizeExitSiblings {
-    pub(in crate::engine_host) space: SpaceId,
-    pub(in crate::engine_host) placements: Vec<MaximizeExitPlacement>,
-}
-
 pub(crate) struct EngineHost<D, W, G>
 where
     D: EngineDesktop,
@@ -304,9 +295,6 @@ where
     /// an unreadable AX snapshot cannot keep a stand-in over a maximized
     /// window — and a cover whose target cannot show the real window stays up.
     pending_maximize_standin_settle: BTreeMap<LogicalWindowId, StandInWrite>,
-    /// Neighbours an animated Maximize exit deferred until its target's cover
-    /// flight lands (Item #196), keyed by the target that owns the endpoint.
-    pending_maximize_exit_siblings: BTreeMap<LogicalWindowId, PendingMaximizeExitSiblings>,
     maximize_exits: MaximizeExitTriggers,
     /// The Frame Animation timelines (ADR-0046): each in-flight window's
     /// timeline plus the pacing clock. The engine loop advances them; a layout

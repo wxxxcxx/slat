@@ -101,7 +101,7 @@ pub use layout::{
     constrained_maximize_target_rect, cover_transition, evaluate_window_state,
     evaluate_window_state_with_frame, land_transition_window, land_transition_window_off_space,
     maximize_target_rect, maximized_border_rect, planned_window_write, preview_interactive_layout,
-    rectangles_within_tolerance,
+    push_out_rect_for_sibling, rectangles_within_tolerance,
 };
 pub use layout_presentation::{
     AnimationRoute, AnimationTick, CompletionDisposition, InstantPresentation, LayoutChangeKind,

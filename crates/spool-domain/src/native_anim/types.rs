@@ -17,6 +17,10 @@ pub enum FlightIntent {
     /// animates to the real window's target size/rect, then unparks the real
     /// window directly beneath the stand-in and fades the stand-in out.
     ReleaseProxy,
+    /// A sibling pushed off-screen when another window maximizes: the stand-in
+    /// slides out past the screen edge alongside the expanding maximized
+    /// window, then dismisses while the real window remains parked off-screen.
+    DismissParked,
 }
 
 /// One window's native flight.

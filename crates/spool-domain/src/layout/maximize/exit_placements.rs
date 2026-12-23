@@ -70,33 +70,28 @@ pub fn apply_maximize_exit_placements(
     memory: &mut LayoutMemory,
 ) -> LayoutPassReport {
     let mut report = LayoutPassReport::default();
-    // An animated target flight hands its visible motion to the cover, so every
-    // neighbour waits until that cover's endpoint instead of reappearing while
-    // the cover is still mid-flight (Item #196).
-    let target_has_cover_flight = placements
+    let animation_enabled = crate::is_layout_animation_enabled(config);
+    let max_rect = memory
+        .last_applied
+        .get(&target)
+        .map(|applied| applied.frame())
+        .filter(|frame| crate::frame_is_visible(*frame, &[screen_bounds]))
+        .unwrap_or_else(|| {
+            super::maximize_target_rect(
+                screen_bounds,
+                config.space_padding,
+                config.container_padding,
+            )
+        });
+    let target_slot_rect = placements
         .iter()
         .find(|placement| placement.window_id == target)
-        .is_some_and(|placement| {
-            let effect = LayoutEffect::from_state(&placement.state);
-            let last_applied = memory.last_applied.get(&target).copied();
-            let from = last_applied.map(|applied| applied.frame());
-            exit_cover_flight(
-                target,
-                effect,
-                last_applied,
-                from,
-                config,
-                screen_bounds,
-                standins,
-            )
-            .is_some()
-        });
+        .map(|placement| LayoutEffect::from_state(&placement.state))
+        .and_then(|effect| effect.flight_target().or_else(|| Some(effect.frame())))
+        .unwrap_or(max_rect);
+
     for placement in placements {
         let window_id = placement.window_id;
-        if window_id != target && target_has_cover_flight {
-            report.deferred_exit_siblings.push(window_id);
-            continue;
-        }
         let effect = LayoutEffect::from_state(&placement.state);
         let last_applied = memory.last_applied.get(&window_id).copied();
         let from = last_applied.map(|applied| applied.frame());
@@ -112,15 +107,6 @@ pub fn apply_maximize_exit_placements(
             )
         {
             let transition = FrameTransition::instant(from, effect.frame());
-            // The cover carries the visible motion: substitute it first when
-            // the real window is what the user can see, then park the real
-            // window behind it (invisible, so `Instant`). The cover is
-            // presented at the live face, not at the effect's `proxy_rect`
-            // the way `prepare_effect` does: presenting at the destination
-            // first would teleport the cover before its flight starts.
-            // The cover needs one capture of the real window's current content
-            // (Item #170 H1): without it the presenter falls back to the stale
-            // `last_screenshots` frame or blank glass for the whole flight.
             cover_transition_parts(window_id, flight.present_at, flight.capture, standins);
             if flight.present_at.is_some() {
                 let park_at = park_at_for_effect(
@@ -152,11 +138,55 @@ pub fn apply_maximize_exit_placements(
                 window_id,
                 from: flight.from,
                 to: flight.to,
-                lands_real_window: flight.lands_real_window,
+                intent: if flight.lands_real_window {
+                    crate::FlightIntent::Land
+                } else {
+                    crate::FlightIntent::Resident
+                },
             });
             report.window_results.push(LayoutWindowReport {
                 window_id,
                 transition,
+                status: LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged),
+            });
+            continue;
+        }
+        // Pull-back animation for parked siblings: present a transition cover
+        // at the mirror off-screen push-out origin and glide it back into the
+        // sibling's restored slot simultaneously with the shrinking target.
+        // The real window is already parked offscreen, so no park write is
+        // needed; landing unparks (or keeps Resident if unfitting).
+        if window_id != target
+            && animation_enabled
+            && let Some(target_face) = effect
+                .flight_target()
+                .filter(|rect| rects_intersect(*rect, screen_bounds))
+        {
+            let push_out_start = super::push_out_rect_for_sibling(
+                target_slot_rect,
+                max_rect,
+                screen_bounds,
+                target_face,
+            );
+            let capture = exit_snapshot_target(effect, Some(target_face));
+            cover_transition_parts(window_id, Some(push_out_start), capture, standins);
+            memory.clear_mismatch(window_id);
+            memory.record_applied(window_id, effect);
+            memory.record_live_frame(window_id, target_face);
+            let intent = match effect {
+                LayoutEffect::PlaceRealWindow(_) => crate::FlightIntent::Land,
+                LayoutEffect::SnapshotProxy { .. } => crate::FlightIntent::Resident,
+                LayoutEffect::ParkedRealWindow { .. } => crate::FlightIntent::DismissParked,
+            };
+            report.standin_cover_flights.push(StandInCoverFlight {
+                window_id,
+                from: push_out_start,
+                to: target_face,
+                intent,
+            });
+            report.window_results.push(LayoutWindowReport {
+                window_id,
+                transition: FrameTransition::instant(Some(push_out_start), target_face),
                 status: LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged),
             });
             continue;
@@ -314,6 +344,13 @@ fn exit_cover_flight(
 /// behind the cover, so the write cannot be seen — and the capture lands the
 /// window's current content under the flying cover instead of a stale frame
 /// or blank glass.
+fn rects_intersect(lhs: Rect, rhs: Rect) -> bool {
+    lhs.origin.x < rhs.origin.x + rhs.size.width
+        && lhs.origin.x + lhs.size.width > rhs.origin.x
+        && lhs.origin.y < rhs.origin.y + rhs.size.height
+        && lhs.origin.y + lhs.size.height > rhs.origin.y
+}
+
 fn exit_snapshot_target(effect: LayoutEffect, face: Option<Rect>) -> Option<SnapshotTarget> {
     effect
         .snapshot_target()

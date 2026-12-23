@@ -160,10 +160,6 @@ where
         let Some(display) = display else {
             return MaximizeExitAttempt::Deferred("no display facts available".into());
         };
-        // Any exit animation from an earlier lifecycle that never reached its
-        // endpoint still owns parked neighbours: settle them before this exit
-        // re-judges the same windows (Item #196).
-        self.flush_pending_maximize_exit_siblings();
         let Some(exit) = self.spaces.stop_maximize_in_space(space) else {
             return MaximizeExitAttempt::NothingToExit;
         };
@@ -211,21 +207,8 @@ where
             })
             .collect::<Vec<_>>();
         self.echo_ledger.arm_pass_writes(pass_now, &writes);
-        if !report.deferred_exit_siblings.is_empty() {
-            let deferred = placements
-                .iter()
-                .filter(|placement| report.deferred_exit_siblings.contains(&placement.window_id))
-                .cloned()
-                .collect();
-            self.pending_maximize_exit_siblings.insert(
-                exit.target,
-                PendingMaximizeExitSiblings {
-                    space,
-                    placements: deferred,
-                },
-            );
-        }
         self.start_maximize_cover_flights(&report, pass_now);
+        self.mark_overlay_stack_dirty();
         // No wait for a new AX generation: the plan already resolved every
         // frame, and WindowServer bounds prove the visible ones landed.
         self.verify_maximize_exit_layout(&report, &display);
