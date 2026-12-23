@@ -188,9 +188,9 @@ impl BackdropPresenting for SystemUnderlay {
             return;
         };
         self.active_space = Some(space);
-        self.store_bands(space, surfaces);
+        let plan_changed = self.store_bands(space, surfaces);
         let visible = visible_spaces();
-        self.refresh(space, visible.clone());
+        self.refresh(space, visible.clone(), plan_changed);
         self.hide_other_panels(space, &visible);
     }
 

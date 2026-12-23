@@ -419,8 +419,12 @@ fn focused_layer_animates_only_when_reused_and_moved_within_a_space() {
         .split("#[cfg(test)]")
         .next()
         .expect("split yields production source");
+    let transition_src = include_str!("transition.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split yields production source");
     assert!(animate_src.contains("CABasicAnimation::animationWithKeyPath"));
-    assert!(animate_src.contains("BACKDROP_FOCUSED_TRANSITION_DURATION_MS"));
+    assert!(transition_src.contains("BACKDROP_FOCUSED_TRANSITION_DURATION_MS"));
     assert!(animate_src.contains("kCAMediaTimingFunctionEaseOut"));
     assert!(
         panel_src.contains("previous_focused.filter"),
@@ -487,5 +491,63 @@ fn focus_to_maximize_reuses_the_same_focused_key_and_pads_transition_panel_for_g
     assert!(
         transition.origin.y + transition.size.height
             >= max_rect.origin.y + max_rect.size.height + glow
+    );
+}
+
+#[test]
+fn right_to_left_transition_samples_in_engine_space_without_snapping_left() {
+    let style = BackdropPresentationSpec::default()
+        .band_style(BackdropState::Focused)
+        .expect("focused band style");
+    let right_obsidian = Rect::new(720.0, 30.0, 720.0, 870.0);
+    let left_telegram = Rect::new(0.0, 30.0, 500.0, 870.0);
+    let transition = super::animate::ActiveFocusTransition {
+        from_rect: right_obsidian,
+        to_rect: left_telegram,
+        from_style: style,
+        from_corner_radius: 14.0,
+        to_corner_radius: 14.0,
+        started_at: std::time::Instant::now(),
+        duration: 0.18,
+    };
+
+    // Immediate redirect before Core Animation commits must start at the right
+    // window, never at x=0 (left edge of the expanded union panel).
+    let (at_start, _) = transition.sample_at_elapsed(0.0).expect("active at t=0");
+    assert_eq!(at_start, right_obsidian);
+
+    let (at_mid, _) = transition
+        .sample_at_elapsed(0.09)
+        .expect("active at midpoint");
+    assert!(at_mid.origin.x > left_telegram.origin.x && at_mid.origin.x < right_obsidian.origin.x);
+    assert!(
+        at_mid.size.width > left_telegram.size.width
+            && at_mid.size.width < right_obsidian.size.width
+    );
+
+    assert!(transition.sample_at_elapsed(0.18).is_none());
+}
+
+#[test]
+fn underlay_resize_defers_display_and_skips_unchanged_reapply() {
+    let panel_src = include_str!("panel.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split yields production source");
+    let lifecycle_src = include_str!("lifecycle.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split yields production source");
+    assert!(
+        !panel_src.contains("engine_rect_to_appkit(frame), true)"),
+        "resizing the panel with display:true flashes the old layer rect before the transition attaches"
+    );
+    assert!(
+        panel_src.contains("CATransaction::begin()"),
+        "panel resize, model placement and CA animations must commit atomically"
+    );
+    assert!(
+        lifecycle_src.contains("if needs_apply"),
+        "identical consecutive plans must not re-apply and restart in-flight focus animations"
     );
 }

@@ -131,6 +131,7 @@ pub(crate) fn panel_layer_rect(rect: Rect, panel: Rect) -> Rect {
 
 /// Exact inverse of [`panel_layer_rect`]: map a layer frame in `panel`'s
 /// bottom-left coordinate space back to global top-left engine coordinates.
+#[cfg(test)]
 pub(super) fn layer_rect_to_engine(layer_rect: Rect, panel: Rect) -> Rect {
     let local_top = panel.size.height - layer_rect.origin.y - layer_rect.size.height;
     Rect::new(

@@ -8,7 +8,8 @@
 //! *new* panel's coordinate space. This eliminates coordinate-shift jumps when
 //! the `NSPanel` grows/moves and smoothly redirects mid-flight transitions.
 
-use super::plan::{layer_rect_to_engine, padded_panel_rect, panel_layer_rect, union};
+use super::plan::{padded_panel_rect, panel_layer_rect, union};
+pub(super) use super::transition::{ActiveFocusTransition, focus_transition_duration};
 use crate::presentation;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -19,14 +20,37 @@ use objc2_quartz_core::{
     CAAnimation, CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction,
     kCAMediaTimingFunctionEaseOut,
 };
-use spool_domain::{BACKDROP_FOCUSED_TRANSITION_DURATION_MS, BackdropStyle, Rect};
+use spool_domain::{BackdropStyle, Rect};
+use std::time::Instant;
+
+impl ActiveFocusTransition {
+    pub(super) fn from_snapshot(
+        from: &FocusedSnapshot,
+        to_rect: Rect,
+        to_corner_radius: f64,
+        started_at: Instant,
+        duration: f64,
+    ) -> Self {
+        Self {
+            from_rect: from.engine_rect,
+            to_rect,
+            from_style: from.style,
+            from_corner_radius: from.corner_radius,
+            to_corner_radius,
+            started_at,
+            duration,
+        }
+    }
+}
 
 /// Visual snapshot of the existing `Focused` layer before `apply` mutates the
 /// panel frame or layer style.
 pub(super) struct FocusedSnapshot {
     pub(super) engine_rect: Rect,
+    pub(super) model_rect: Rect,
     pub(super) style: BackdropStyle,
     pub(super) corner_radius: f64,
+    pub(super) model_corner_radius: f64,
     pub(super) border_width: f64,
     pub(super) border_color: Option<Retained<CGColor>>,
     pub(super) shadow_radius: f64,
@@ -36,14 +60,16 @@ pub(super) struct FocusedSnapshot {
 }
 
 impl FocusedSnapshot {
-    /// Capture the layer's live visual state. When a transition is already in
-    /// flight, read `presentationLayer()` so rapid focus or maximize toggles
-    /// redirect from where the border is actually drawn right now.
+    /// Capture the layer's live visual state. Geometry is sampled in global
+    /// engine coordinates from `active_transition` so panel coordinate shifts
+    /// before render-server commit can never misplace the starting rect; style
+    /// properties read `presentationLayer()` when an animation is in flight.
     pub(super) fn capture(
         layer: &CALayer,
         tint: Option<&CALayer>,
         resting_rect: Rect,
-        panel_frame: Rect,
+        active_transition: Option<ActiveFocusTransition>,
+        now: Instant,
         style: BackdropStyle,
         corner_radius: f64,
     ) -> Self {
@@ -55,15 +81,9 @@ impl FocusedSnapshot {
             .flatten();
         let source = active.as_deref().unwrap_or(layer);
 
-        let engine_rect = if active.is_some() {
-            let f = source.frame();
-            layer_rect_to_engine(
-                Rect::new(f.origin.x, f.origin.y, f.size.width, f.size.height),
-                panel_frame,
-            )
-        } else {
-            resting_rect
-        };
+        let (engine_rect, live_corner_radius) = active_transition
+            .and_then(|transition| transition.sample_at(now))
+            .unwrap_or((resting_rect, corner_radius));
 
         // SAFETY: same main-thread `presentationLayer` contract for `tint`.
         let active_tint = tint
@@ -73,12 +93,10 @@ impl FocusedSnapshot {
 
         Self {
             engine_rect,
+            model_rect: resting_rect,
             style,
-            corner_radius: if active.is_some() {
-                source.cornerRadius()
-            } else {
-                corner_radius
-            },
+            corner_radius: live_corner_radius,
+            model_corner_radius: corner_radius,
             border_width: source.borderWidth(),
             border_color: source.borderColor(),
             shadow_radius: source.shadowRadius(),
@@ -88,14 +106,14 @@ impl FocusedSnapshot {
         }
     }
 
-    pub(super) fn needs_transition(
+    pub(super) fn target_changed(
         &self,
         target_rect: Rect,
         target_corner_radius: f64,
         target_style: BackdropStyle,
     ) -> bool {
-        self.engine_rect != target_rect
-            || (self.corner_radius - target_corner_radius).abs() > 0.01
+        self.model_rect != target_rect
+            || (self.model_corner_radius - target_corner_radius).abs() > 0.01
             || self.style != target_style
     }
 }
@@ -123,8 +141,8 @@ pub(super) fn animate_focus_transition(
     to_corner_radius: f64,
     to_style: BackdropStyle,
     panel: Rect,
+    duration: f64,
 ) {
-    let duration = BACKDROP_FOCUSED_TRANSITION_DURATION_MS as f64 / 1000.0;
     let timing = unsafe { CAMediaTimingFunction::functionWithName(kCAMediaTimingFunctionEaseOut) };
 
     let from_local = panel_layer_rect(from.engine_rect, panel);

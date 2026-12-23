@@ -34,6 +34,7 @@ mod plan;
 mod presenter;
 #[cfg(test)]
 mod tests;
+mod transition;
 mod types;
 
 pub use presenter::SystemUnderlay;

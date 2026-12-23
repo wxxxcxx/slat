@@ -1,5 +1,6 @@
 use super::animate::{
-    FocusedSnapshot, animate_focus_transition, clear_cg_color, transition_panel_frame,
+    ActiveFocusTransition, FocusedSnapshot, animate_focus_transition, clear_cg_color,
+    focus_transition_duration, transition_panel_frame,
 };
 use super::plan::{UnderlayLayer, UnderlayPlan, panel_frame, panel_layer_rect};
 use super::types::{UnderlayError, UnderlayLayerFacts, UnderlayPanelAttributes};
@@ -14,10 +15,11 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::CALayer;
+use objc2_quartz_core::{CALayer, CATransaction};
 use spool_domain::{BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId};
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::time::Instant;
 
 pub(super) struct UnderlayPanel {
     pub(super) window: Retained<NSPanel>,
@@ -29,6 +31,9 @@ pub(super) struct UnderlayPanel {
     /// member any more, because both handle kinds live on the Floating Overlay.
     pub(super) shape: Rc<ShapeState>,
     pub(super) layers: BTreeMap<BackdropSurfaceKey, PanelLayer>,
+    /// Active engine-space focus transition, used to sample live geometry
+    /// without depending on `presentationLayer` across panel resizes.
+    active_focus_transition: Option<ActiveFocusTransition>,
 }
 
 /// One drawn band. `effect_view` is set exactly for a material band; its layer
@@ -89,6 +94,7 @@ impl UnderlayPanel {
             frame,
             shape,
             layers: BTreeMap::new(),
+            active_focus_transition: None,
         })
     }
 
@@ -154,27 +160,25 @@ impl UnderlayPanel {
     /// events: after ADR-0045 it owns no interactive member at all, so a click
     /// on a band still reaches the window underneath.
     pub(super) fn apply(&mut self, plan: &UnderlayPlan) -> Result<(), UnderlayError> {
-        let previous_focused = self.layers.get(&BackdropSurfaceKey::Focused).map(|layer| {
-            FocusedSnapshot::capture(
-                &layer.layer,
-                layer.tint.as_deref(),
-                layer.surface.rect,
-                self.frame,
-                layer.style,
-                layer.corner_radius,
-            )
-        });
+        let now = Instant::now();
+        let active_transition = self
+            .active_focus_transition
+            .filter(|transition| transition.remaining_duration(now).is_some());
+        let previous_focused = self
+            .layers
+            .get(&BackdropSurfaceKey::Focused)
+            .map(|layer| Self::snapshot_focused(layer, active_transition, now));
         let retain_shadow_color_for_fade = previous_focused.as_ref().and_then(|snap| {
             (snap.shadow_opacity > 0.0)
                 .then(|| snap.shadow_color.clone())
                 .flatten()
         });
         self.apply_bands(plan, retain_shadow_color_for_fade)?;
-        let focused_transition = previous_focused.filter(|snap| {
+        let mut focused_transition = previous_focused.filter(|snap| {
             self.layers
                 .get(&BackdropSurfaceKey::Focused)
                 .is_some_and(|layer| {
-                    snap.needs_transition(
+                    snap.target_changed(
                         layer.surface.rect,
                         layer.surface.corner_radius,
                         layer.style,
@@ -182,34 +186,84 @@ impl UnderlayPanel {
                 })
         });
         let Some(frame) = panel_frame(plan) else {
+            self.active_focus_transition = None;
             return Err(UnderlayError::Layer(
                 "an underlay panel needs at least one member".into(),
             ));
         };
-        let target_frame = match &focused_transition {
-            Some(snap) => transition_panel_frame(snap.engine_rect, snap.style, frame),
-            None => frame,
+        let has_focused = self.layers.contains_key(&BackdropSurfaceKey::Focused);
+        let continuing = (focused_transition.is_none() && has_focused)
+            .then_some(active_transition)
+            .flatten();
+        let target_frame = if let Some(snap) = &focused_transition {
+            transition_panel_frame(snap.engine_rect, snap.style, frame)
+        } else if let Some(active) = &continuing {
+            transition_panel_frame(active.from_rect, active.from_style, frame)
+        } else {
+            frame
         };
-        if target_frame != self.frame {
+        let frame_changed = target_frame != self.frame;
+        CATransaction::begin();
+        if frame_changed {
             self.set_frame(target_frame);
         }
+        let mut next_transition = continuing;
         for (key, layer) in self.layers.iter_mut() {
-            Self::place_rect(layer, layer.surface.rect, self.frame);
-            if *key == BackdropSurfaceKey::Focused
-                && let Some(snap) = &focused_transition
+            if *key != BackdropSurfaceKey::Focused {
+                Self::place_rect(layer, layer.surface.rect, self.frame);
+                continue;
+            }
+            let anim = if let Some(snap) = focused_transition.take() {
+                Some((snap, focus_transition_duration()))
+            } else if let Some(active) = continuing.filter(|_| frame_changed)
+                && let Some(remaining) = active.remaining_duration(now)
             {
+                Some((Self::snapshot_focused(layer, Some(active), now), remaining))
+            } else {
+                None
+            };
+            if let Some((snap, duration)) = anim {
+                Self::place_rect(layer, layer.surface.rect, self.frame);
                 animate_focus_transition(
                     &layer.layer,
                     layer.tint.as_deref(),
-                    snap,
+                    &snap,
                     layer.surface.rect,
                     layer.surface.corner_radius,
                     layer.style,
                     self.frame,
+                    duration,
                 );
+                next_transition = Some(ActiveFocusTransition::from_snapshot(
+                    &snap,
+                    layer.surface.rect,
+                    layer.surface.corner_radius,
+                    now,
+                    duration,
+                ));
+            } else if continuing.is_none() {
+                Self::place_rect(layer, layer.surface.rect, self.frame);
             }
         }
+        CATransaction::commit();
+        self.active_focus_transition = has_focused.then_some(next_transition).flatten();
         Ok(())
+    }
+
+    fn snapshot_focused(
+        layer: &PanelLayer,
+        active: Option<ActiveFocusTransition>,
+        now: Instant,
+    ) -> FocusedSnapshot {
+        FocusedSnapshot::capture(
+            &layer.layer,
+            layer.tint.as_deref(),
+            layer.surface.rect,
+            active,
+            now,
+            layer.style,
+            layer.corner_radius,
+        )
     }
 
     fn apply_bands(
@@ -259,6 +313,7 @@ impl UnderlayPanel {
 
     /// Drop every layer and clear the shape, keeping the window resident.
     pub(crate) fn clear(&mut self) {
+        self.active_focus_transition = None;
         for (_, layer) in std::mem::take(&mut self.layers) {
             self.remove_layer(layer);
         }
@@ -418,7 +473,7 @@ impl UnderlayPanel {
             NSSize::new(frame.size.width, frame.size.height),
         );
         self.window
-            .setFrame_display(crate::appkit::engine_rect_to_appkit(frame), true);
+            .setFrame_display(crate::appkit::engine_rect_to_appkit(frame), false);
         self.content.setFrame(bounds);
         place_layer(&self.root, bounds);
     }

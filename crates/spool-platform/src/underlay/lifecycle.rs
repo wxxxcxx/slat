@@ -11,18 +11,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 impl SystemUnderlay {
-    pub(super) fn store_bands(&mut self, space: SpaceId, surfaces: &[BackdropSurface]) {
+    pub(super) fn store_bands(&mut self, space: SpaceId, surfaces: &[BackdropSurface]) -> bool {
         let mut plan = UnderlayPlan::default();
         plan.replace(&self.presentation, surfaces);
         if plan.is_empty() {
-            self.plans.remove(&space);
+            self.plans.remove(&space).is_some()
+        } else if self.plans.get(&space) == Some(&plan) {
+            false
         } else {
             self.plans.insert(space, plan);
+            true
         }
     }
 
     /// Rebuild one Space's panel from the desired state.
-    pub(super) fn refresh(&mut self, space: SpaceId, visible: Option<BTreeSet<SpaceId>>) {
+    pub(super) fn refresh(
+        &mut self,
+        space: SpaceId,
+        visible: Option<BTreeSet<SpaceId>>,
+        plan_changed: bool,
+    ) {
         let now = Instant::now();
         for (known, affinity) in self.affinity.iter_mut() {
             affinity.observe(visible.as_ref().map(|spaces| spaces.contains(known)));
@@ -33,6 +41,11 @@ impl SystemUnderlay {
             self.clear_active_panel(space);
             return;
         };
+        let mut needs_apply = plan_changed
+            || self
+                .panels
+                .get(&space)
+                .is_some_and(|panel| panel.layers.is_empty());
         if !self.panels.contains_key(&space) {
             let space_visible = visible.as_ref().map(|spaces| spaces.contains(&space));
             let affinity = self.affinity.entry(space).or_default();
@@ -47,6 +60,7 @@ impl SystemUnderlay {
             match UnderlayPanel::new(self.marker, frame, level, behavior) {
                 Ok(panel) => {
                     self.panels.insert(space, panel);
+                    needs_apply = true;
                 }
                 Err(error) => {
                     self.last_error = Some(error);
@@ -54,13 +68,15 @@ impl SystemUnderlay {
                 }
             }
         }
-        let result = self
-            .panels
-            .get_mut(&space)
-            .expect("the panel was just created")
-            .apply(&plan);
-        if let Err(UnderlayError::Layer(error)) = result {
-            self.last_error = Some(error);
+        if needs_apply {
+            let result = self
+                .panels
+                .get_mut(&space)
+                .expect("the panel was just created")
+                .apply(&plan);
+            if let Err(UnderlayError::Layer(error)) = result {
+                self.last_error = Some(error);
+            }
         }
         let space_visible = visible.as_ref().map(|spaces| spaces.contains(&space));
         if self.apply_affinity(space, space_visible, now) {
