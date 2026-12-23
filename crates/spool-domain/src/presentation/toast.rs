@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn the_toast_window_is_a_transient_full_screen_auxiliary_all_spaces_panel() {
         let window = ToastWindowPresentationSpec::default();
-        assert_eq!(window.window_level, PresentationWindowLevel::Floating);
+        assert_eq!(window.window_level, PresentationWindowLevel::Status);
         assert!(
             window.collection_behavior.transient,
             "hides in Mission Control"

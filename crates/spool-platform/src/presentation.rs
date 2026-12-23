@@ -1,8 +1,9 @@
 //! Explicit translation from engine presentation values to AppKit objects.
 
 use objc2_app_kit::{
-    NSColor, NSFloatingWindowLevel, NSNormalWindowLevel, NSVisualEffectBlendingMode,
-    NSVisualEffectMaterial, NSVisualEffectState, NSWindowCollectionBehavior, NSWindowLevel,
+    NSColor, NSFloatingWindowLevel, NSNormalWindowLevel, NSStatusWindowLevel,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+    NSWindowCollectionBehavior, NSWindowLevel,
 };
 use spool_domain::{
     BackdropColor, BackdropPaint, PresentationBlending, PresentationCollectionBehavior,
@@ -70,6 +71,7 @@ pub(crate) const fn window_level(value: PresentationWindowLevel) -> NSWindowLeve
     match value {
         PresentationWindowLevel::Normal => NSNormalWindowLevel,
         PresentationWindowLevel::Floating => NSFloatingWindowLevel,
+        PresentationWindowLevel::Status => NSStatusWindowLevel,
         PresentationWindowLevel::BelowNormal(offset) => {
             NSNormalWindowLevel - offset as NSWindowLevel
         }

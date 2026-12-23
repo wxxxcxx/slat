@@ -50,8 +50,8 @@ fn the_toast_window_policy_resolves_to_all_four_collection_bits() {
     );
     assert_eq!(
         presentation::window_level(spec.window_level),
-        NSFloatingWindowLevel,
-        "the Toast floats above ordinary windows"
+        objc2_app_kit::NSStatusWindowLevel,
+        "the Toast sits at status level so it stays pinned across Space transitions"
     );
     assert!(
         spec.ignores_mouse_events,
@@ -209,7 +209,7 @@ fn the_toast_box_stays_the_visible_frames_top_centre() {
 fn the_toast_window_level_is_the_floating_domain_value() {
     assert_eq!(
         ToastWindowPresentationSpec::default().window_level,
-        PresentationWindowLevel::Floating
+        PresentationWindowLevel::Status
     );
 }
 
@@ -231,7 +231,7 @@ fn the_window_facts_report_every_appkit_bit_they_read() {
     );
     assert_eq!(facts.display_id, display("a"));
     assert_eq!(facts.window_number, 41);
-    assert_eq!(facts.window_level, NSFloatingWindowLevel);
+    assert_eq!(facts.window_level, objc2_app_kit::NSStatusWindowLevel);
     assert!(facts.transient);
     assert!(facts.ignores_cycle);
     assert!(facts.can_join_all_spaces);

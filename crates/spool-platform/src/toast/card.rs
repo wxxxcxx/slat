@@ -1,18 +1,20 @@
-//! Native macOS notification-style Toast card (`NSVisualEffectView` + SF Symbol
-//! semantic badge + title/detail `NSTextField`s).
+//! Native macOS notification-style Toast card (`NSVisualEffectView` + tactile
+//! glass depth sheen + dual-rim bevel border + SF Symbol semantic badge +
+//! title/detail `NSTextField`s).
 
 use super::style::card_lifetime_animation;
 use crate::overlay::without_implicit_animations;
 use crate::presentation;
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSColor, NSFont, NSImage, NSImageScaling, NSImageView, NSTextField, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
 };
-use objc2_core_foundation::CGSize;
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-use objc2_quartz_core::{CAAnimationGroup, CALayer};
+use objc2_core_foundation::{CGPoint, CGSize};
+use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
+use objc2_quartz_core::{CAAnimationGroup, CAGradientLayer, CALayer};
 use spool_domain::{
     BackdropPaint, TOAST_DETAIL_FONT_SIZE, TOAST_ICON_BADGE_SIZE, TOAST_ICON_TEXT_GAP,
     TOAST_SHADOW_COLOR, TOAST_TITLE_FONT_SIZE, ToastLevel, ToastPresentationSpec, ToastText,
@@ -26,6 +28,15 @@ pub(super) struct ToastCard {
 }
 
 /// Build one native frosted-glass notification card on the AppKit main thread.
+///
+/// Depth & dark-background separation come from four stacked cues:
+/// 1. Deep soft ambient drop shadow on the outer unclipped container;
+/// 2. `NSVisualEffectView` (`HUDWindow` material, adapts to Light/Dark Mode)
+///    paired with a subtle top-lit frosted glass sheen (`CAGradientLayer`) so
+///    the card lifts off dark windows instead of melting into them;
+/// 3. Dual-rim glass edge: a crisp `1.0pt` bright inner highlight rim (or user
+///    `toast.stroke`) plus an outer dark hairline contrast edge;
+/// 4. Left circular semantic badge with a tinted border ring + SF Symbol.
 pub(super) fn build_toast_card(
     marker: MainThreadMarker,
     frame: NSRect,
@@ -34,26 +45,27 @@ pub(super) fn build_toast_card(
 ) -> Result<ToastCard, String> {
     let local_bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
 
-    // Outer container owns the soft drop shadow and hosts the lifetime
-    // animation (so `masksToBounds` on the inner blur view does not clip the
-    // shadow).
+    // Outer container owns the deep drop shadow, outer dark contrast rim, and
+    // hosts the Core Animation lifetime group.
     let container = NSView::initWithFrame(NSView::alloc(marker), frame);
     container.setWantsLayer(true);
     let container_layer = container
         .layer()
         .ok_or_else(|| "the Toast card container did not create a layer".to_string())?;
 
-    // Inner frosted-glass plate automatically adapts to macOS Light/Dark Mode.
+    // Inner frosted-glass plate (`HUDWindow` gives stronger elevation than
+    // `Popover` on dark wallpapers while still adapting to Light Mode).
     let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(marker), local_bounds);
-    blur.setMaterial(NSVisualEffectMaterial::Popover);
+    blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
     blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
     blur.setState(NSVisualEffectState::Active);
     blur.setWantsLayer(true);
 
     let accent = level_color(text.level);
-    let badge_bg = accent.colorWithAlphaComponent(0.16);
+    let badge_bg = accent.colorWithAlphaComponent(0.20);
+    let badge_ring = accent.colorWithAlphaComponent(0.36);
 
-    // Left semantic icon badge (24x24 circular tint + centered SF Symbol).
+    // Left semantic icon badge (26x26 circular tint + crisp ring + SF Symbol).
     let badge_y = (frame.size.height - TOAST_ICON_BADGE_SIZE) / 2.0;
     let badge_frame = NSRect::new(
         NSPoint::new(spec.padding_x, badge_y),
@@ -64,6 +76,8 @@ pub(super) fn build_toast_card(
     if let Some(badge_layer) = badge.layer() {
         badge_layer.setCornerRadius(TOAST_ICON_BADGE_SIZE / 2.0);
         badge_layer.setBackgroundColor(Some(&badge_bg.CGColor()));
+        badge_layer.setBorderWidth(1.0);
+        badge_layer.setBorderColor(Some(&badge_ring.CGColor()));
     }
 
     let glyph_side = 15.0;
@@ -129,6 +143,28 @@ pub(super) fn build_toast_card(
         if let Some(blur_layer) = blur.layer() {
             blur_layer.setCornerRadius(spec.corner_radius);
             blur_layer.setMasksToBounds(true);
+
+            // Top-lit glass surface sheen: lifts the card off dark backgrounds
+            // and gives a tactile 3D glass thickness.
+            let sheen = CAGradientLayer::layer();
+            sheen.setFrame(local_bounds);
+            sheen.setStartPoint(CGPoint::new(0.5, 1.0));
+            sheen.setEndPoint(CGPoint::new(0.5, 0.0));
+            let top_tint =
+                NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.14).CGColor();
+            let bottom_tint =
+                NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.03).CGColor();
+            let colors = NSArray::from_retained_slice(&[
+                unsafe { Retained::cast_unchecked::<AnyObject>(top_tint) },
+                unsafe { Retained::cast_unchecked::<AnyObject>(bottom_tint) },
+            ]);
+            unsafe {
+                sheen.setColors(Some(&colors));
+            }
+            // Insert sheen underneath the icon/text sublayers.
+            blur_layer.insertSublayer_atIndex(&sheen, 0);
+
+            // Crisp inner specular glass rim (1pt white @ 24%), or user stroke.
             let stroke_width = spec.stroke.width.max(0.0);
             if stroke_width > 0.0 {
                 let stroke_color = presentation::backdrop_color(BackdropPaint {
@@ -139,11 +175,18 @@ pub(super) fn build_toast_card(
                 blur_layer.setBorderWidth(stroke_width);
                 blur_layer.setBorderColor(Some(&stroke_color));
             } else {
-                blur_layer.setBorderWidth(0.5);
-                blur_layer.setBorderColor(Some(&NSColor::separatorColor().CGColor()));
+                let inner_rim =
+                    NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.24).CGColor();
+                blur_layer.setBorderWidth(1.0);
+                blur_layer.setBorderColor(Some(&inner_rim));
             }
         }
+        // Subtle outer dark contrast hairline + deep ambient shadow for clean
+        // separation on both light and dark surfaces.
         container_layer.setCornerRadius(spec.corner_radius);
+        let outer_edge = NSColor::colorWithSRGBRed_green_blue_alpha(0.0, 0.0, 0.0, 0.36).CGColor();
+        container_layer.setBorderWidth(0.5);
+        container_layer.setBorderColor(Some(&outer_edge));
         container_layer.setShadowColor(Some(
             &presentation::backdrop_color(BackdropPaint {
                 color: TOAST_SHADOW_COLOR,

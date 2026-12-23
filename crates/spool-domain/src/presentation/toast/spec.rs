@@ -42,13 +42,13 @@ pub const TOAST_TITLE_FONT_SIZE: f64 = 14.0;
 /// Secondary detail font size, in points.
 pub const TOAST_DETAIL_FONT_SIZE: f64 = 12.0;
 /// Single-line notification card height, in points.
-pub const TOAST_SINGLE_LINE_HEIGHT: f64 = 44.0;
+pub const TOAST_SINGLE_LINE_HEIGHT: f64 = 48.0;
 /// Two-line notification card height, in points.
-pub const TOAST_TWO_LINE_HEIGHT: f64 = 58.0;
+pub const TOAST_TWO_LINE_HEIGHT: f64 = 62.0;
 /// Circular icon badge diameter, in points.
-pub const TOAST_ICON_BADGE_SIZE: f64 = 24.0;
+pub const TOAST_ICON_BADGE_SIZE: f64 = 26.0;
 /// Horizontal gap between the icon badge and the text stack, in points.
-pub const TOAST_ICON_TEXT_GAP: f64 = 10.0;
+pub const TOAST_ICON_TEXT_GAP: f64 = 11.0;
 /// Proportional font-size ratio kept for backwards-compatible spec fields.
 pub const TOAST_FONT_SIZE_RATIO: f64 = 0.04;
 /// Floor for proportional font sizing.
@@ -58,19 +58,19 @@ pub const TOAST_LINE_HEIGHT_RATIO: f64 = 1.4;
 /// Default text box width ratio.
 pub const TOAST_WIDTH_RATIO: f64 = 0.4;
 /// The toast notification card's corner radius, in points.
-pub const TOAST_CORNER_RADIUS: f64 = 14.0;
+pub const TOAST_CORNER_RADIUS: f64 = 15.0;
 /// Horizontal padding inside the notification card, in points.
-pub const TOAST_PADDING_X: f64 = 14.0;
+pub const TOAST_PADDING_X: f64 = 16.0;
 /// Vertical padding inside the notification card, in points.
-pub const TOAST_PADDING_Y: f64 = 10.0;
+pub const TOAST_PADDING_Y: f64 = 11.0;
 /// Fallback plate background alpha for non-vibrancy layer rendering.
 pub const TOAST_BACKGROUND_ALPHA: f64 = 0.78;
 /// Default container shadow opacity.
-pub const TOAST_SHADOW_OPACITY: f64 = 0.28;
+pub const TOAST_SHADOW_OPACITY: f64 = 0.48;
 /// Blur radius of the default container shadow, in points.
-pub const TOAST_SHADOW_RADIUS: f64 = 16.0;
+pub const TOAST_SHADOW_RADIUS: f64 = 22.0;
 /// Downward offset of the default container shadow, in points.
-pub const TOAST_SHADOW_OFFSET_Y: f64 = -4.0;
+pub const TOAST_SHADOW_OFFSET_Y: f64 = -8.0;
 /// The default stroke width. Zero uses the subtle built-in hairline border.
 pub const TOAST_STROKE_WIDTH_OFF: f64 = 0.0;
 /// The stroke color used when the user only raises `stroke.width`.
@@ -104,7 +104,7 @@ pub struct ToastWindowPresentationSpec {
 impl Default for ToastWindowPresentationSpec {
     fn default() -> Self {
         Self {
-            window_level: PresentationWindowLevel::Floating,
+            window_level: PresentationWindowLevel::Status,
             collection_behavior: PresentationCollectionBehavior {
                 transient: true,
                 ignores_cycle: true,

@@ -50,6 +50,9 @@ impl PresentationColor {
 pub enum PresentationWindowLevel {
     Normal,
     Floating,
+    /// `NSStatusWindowLevel` (above menu bar & Space-switch compositing layer,
+    /// so one cross-Space Toast stays pinned on screen across Space slides).
+    Status,
     BelowNormal(u32),
 }
 
