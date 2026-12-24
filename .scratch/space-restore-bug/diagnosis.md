@@ -3,7 +3,7 @@
 Status: root-caused；实现已落（手势路径，无私有降级）；真机复验待 owner 安排
 Date: 2026-11-25
 
-> **2026-11-26 注：** CLI 入口已合并为 `spool status --windows`；RPC 方法 `dump` 保留。下文命令拼写为当时记录。
+> **2026-11-26 注：** CLI 入口已合并为 `slat status --windows`；RPC 方法 `dump` 保留。下文命令拼写为当时记录。
 Branch: `wxxxcxx/space-restore-bug`
 范围：只读诊断 + `switch_space` 实现。诊断阶段未启动 daemon、未写桌面。
 
@@ -11,11 +11,11 @@ Branch: `wxxxcxx/space-restore-bug`
 
 不是窗口被搬到了当前 Space（SLS 归属仍是 #3987），而是 **WindowServer 的「显示器当前显示哪些 Space」集合里同时留下了 #1 和 #3987**，合成时把两个 Space 的整条窗口列表（含各自菜单栏）一起画了出来。
 
-最可能的触发点：`crates/spool-platform/src/skylight.rs:225-249` 的 `switch_space()` 只调用了私有 `SLSManagedDisplaySetCurrentSpace`，**没有配套的 `SLSShowSpaces` / `SLSHideSpaces`**，也就是跳过了 WindowServer 的 Space 显示集合切换。yabai 唯一已知可用的 `SPACE_FOCUS` 序列是 `SLSShowSpaces(dest)` → `SLSHideSpaces(source)` → `SLSManagedDisplaySetCurrentSpace`（payload.m:581-584，commit b2dc8b4）。
+最可能的触发点：`crates/slat-platform/src/skylight.rs:225-249` 的 `switch_space()` 只调用了私有 `SLSManagedDisplaySetCurrentSpace`，**没有配套的 `SLSShowSpaces` / `SLSHideSpaces`**，也就是跳过了 WindowServer 的 Space 显示集合切换。yabai 唯一已知可用的 `SPACE_FOCUS` 序列是 `SLSShowSpaces(dest)` → `SLSHideSpaces(source)` → `SLSManagedDisplaySetCurrentSpace`（payload.m:581-584，commit b2dc8b4）。
 
 ## 实测事实（只读 SLS/CG 探针）
 
-探针：`/tmp/spool-space-probe/probe.swift`、`onscreen_spaces.swift`（`CGWindowListCopyWindowInfo` + `SLSCopySpacesForWindows` + `SLSCopyManagedDisplaySpaces`，无任何写入）。
+探针：`/tmp/slat-space-probe/probe.swift`、`onscreen_spaces.swift`（`CGWindowListCopyWindowInfo` + `SLSCopySpacesForWindows` + `SLSCopyManagedDisplaySpaces`，无任何写入）。
 
 ### 归属没有变
 
@@ -40,15 +40,15 @@ onscreen id=187392 owner=Window Server layer=24 spaces=[1]     rect=0,0 1920x30
 onscreen id=187394 owner=Window Server layer=24 spaces=[3987]  rect=0,0 1920x30
 onscreen id=169999 owner=WindowManager layer=-2147483624 spaces=[1]
 onscreen id=182343 owner=WindowManager layer=-2147483624 spaces=[3987]
-onscreen id=191679 owner=spool layer=3 spaces=[3987] rect=0,0 1920x1080
-onscreen id=191650 owner=spool layer=3 spaces=[1]    rect=0,0 1920x1080
+onscreen id=191679 owner=slat layer=3 spaces=[3987] rect=0,0 1920x1080
+onscreen id=191650 owner=slat layer=3 spaces=[1]    rect=0,0 1920x1080
 ```
 
-两条 **WindowServer 菜单栏窗口**（layer 24，各自 `spaces=[1]` 与 `spaces=[3987]`）同时在屏，说明被合成的是**两个完整的 Space**，不是某个游离窗口。`spool dump` 的 `onscreen` 用的就是这份 `OptionOnScreenOnly` 快照（`crates/spool-platform/src/cg.rs:22-29`、`window_snapshot.rs:293`、`crates/spool-daemon/src/engine_host.rs:2348-2351`），所以事发时 dump 的 `onscreen=True visible=False` 正是这个状态。
+两条 **WindowServer 菜单栏窗口**（layer 24，各自 `spaces=[1]` 与 `spaces=[3987]`）同时在屏，说明被合成的是**两个完整的 Space**，不是某个游离窗口。`slat dump` 的 `onscreen` 用的就是这份 `OptionOnScreenOnly` 快照（`crates/slat-platform/src/cg.rs:22-29`、`window_snapshot.rs:293`、`crates/slat-daemon/src/engine_host.rs:2348-2351`），所以事发时 dump 的 `onscreen=True visible=False` 正是这个状态。
 
 ### quit 本身不是触发器
 
-`/tmp/spool-daemon.log`（pid 60766，09:39:54–10:06:13）：
+`/tmp/slat-daemon.log`（pid 60766，09:39:54–10:06:13）：
 
 ```
 10:06:12.283 shutdown_restore_started
@@ -62,12 +62,12 @@ onscreen id=191650 owner=spool layer=3 spaces=[1]    rect=0,0 1920x1080
 
 ```
 hotkey alt+1
-  crates/spool-daemon/src/hotkey_router.rs:44-45   HotkeyCommand::SwitchSpace → RPC switchSpace
-  crates/spool-daemon/src/lib.rs:1056-1064         parse target → engine.switch_space_target
-  crates/spool-daemon/src/engine_host.rs:1497      switch_space_target
-  crates/spool-daemon/src/engine_host.rs:1517-1519 self.desktop.switch_space(...)
-  crates/spool-platform/src/system_desktop.rs:561-567
-  crates/spool-platform/src/skylight.rs:225-249    SLSManagedDisplaySetCurrentSpace + 50ms×2s 轮询
+  crates/slat-daemon/src/hotkey_router.rs:44-45   HotkeyCommand::SwitchSpace → RPC switchSpace
+  crates/slat-daemon/src/lib.rs:1056-1064         parse target → engine.switch_space_target
+  crates/slat-daemon/src/engine_host.rs:1497      switch_space_target
+  crates/slat-daemon/src/engine_host.rs:1517-1519 self.desktop.switch_space(...)
+  crates/slat-platform/src/system_desktop.rs:561-567
+  crates/slat-platform/src/skylight.rs:225-249    SLSManagedDisplaySetCurrentSpace + 50ms×2s 轮询
 ```
 
 `SLSManagedDisplaySetCurrentSpace` 返回后，轮询只要 `SLSCopyManagedDisplaySpaces` 报出目标 Space 就返回（日志实测 hotkey→result ≈ 196ms）。**之后同一命令栈立刻发生**：
@@ -129,10 +129,10 @@ SLSShowSpaces([dest]) → SLSHideSpaces([source]) → SLSManagedDisplaySetCurren
 
 owner 的裁决：**不保留私有 `SLSManagedDisplaySetCurrentSpace` 降级**——它就是根因，静默降级等于把制造双 Space 合成的路径留在产品里。因此实现改为：
 
-- `crates/spool-platform/src/skylight.rs`：`switch_space()` 只走手势路径（默认非动画 `post_native_space_gesture`；`Ctrl+Fn+←/→` 动画路径已实现但暂无配置入口）。
+- `crates/slat-platform/src/skylight.rs`：`switch_space()` 只走手势路径（默认非动画 `post_native_space_gesture`；`Ctrl+Fn+←/→` 动画路径已实现但暂无配置入口）。
 - 私有 setter 的符号解析与调用一并删除；手势无法推导（当前 Space 读不到、目标不在本显示器、无 Accessibility、事件创建失败）返回 `Unsupported`，手势已发出但 readback 不通过返回 `Failed`。
 - readback 判据：显示器 `current_space == target` **且** on-screen 列表里没有属于非当前 Space 的 WindowServer 菜单栏窗口（owner=`Window Server`, layer=24）。
-- `crates/spool-daemon/src/engine_host.rs`：`switch_space_target` 与 follow 路径在平台失败时记一条 `Space switch failed` 诊断（desktop category），不做二次纠正性私有写入。
+- `crates/slat-daemon/src/engine_host.rs`：`switch_space_target` 与 follow 路径在平台失败时记一条 `Space switch failed` 诊断（desktop category），不做二次纠正性私有写入。
 - 测试：`native_space_gesture_delta` 的顺序/跨显示器/delta=0；菜单栏 staleness 纯逻辑；动画快捷键；readback 的目标 Space 前置条件；daemon 失败诊断。
 
 风险（已写入实现注释）：私有 CGEvent 字段可能随系统变化；System Settings 里关闭三/四指切换时手势是否仍有效需要真机确认；动画路径依赖用户系统快捷键。ADR 由另一张票写（0033）。

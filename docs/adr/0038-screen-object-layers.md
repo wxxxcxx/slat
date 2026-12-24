@@ -5,7 +5,7 @@
 > 修订：ADR-0029（`maximized` 的层级与 Backdrop Surface 的窗口形态）、ADR-0024（代理窗口的销毁重建收敛）、ADR-0028（把手的承载画板）、ADR-0023（maximize 目标铺满 `visibleFrame` 的几何）。
 > 保留：ADR-0021、ADR-0025、ADR-0027、ADR-0031。
 
-当前屏幕上有三套互不统一的表达：每 `(Space, surface key)` 一个 `BelowNormal(1)` 底板窗口（`crates/spool-platform/src/backdrop.rs:29-40`）、每个 Space 一个承载全部把手与 `maximized` 边框的 Floating overlay（`crates/spool-platform/src/overlay.rs:1-8`）、以及按需创建又销毁的替身窗口（`crates/spool-platform/src/system_standin.rs:406-509`、`:571-580`）。结果是「常驻物」与「瞬态反馈」被混在同一个 Floating overlay 里，`maximized` 边框为了不被窗口遮住只能画在窗口之上，替身窗口则在每次 `dismiss` 时消失。
+当前屏幕上有三套互不统一的表达：每 `(Space, surface key)` 一个 `BelowNormal(1)` 底板窗口（`crates/slat-platform/src/backdrop.rs:29-40`）、每个 Space 一个承载全部把手与 `maximized` 边框的 Floating overlay（`crates/slat-platform/src/overlay.rs:1-8`）、以及按需创建又销毁的替身窗口（`crates/slat-platform/src/system_standin.rs:406-509`、`:571-580`）。结果是「常驻物」与「瞬态反馈」被混在同一个 Floating overlay 里，`maximized` 边框为了不被窗口遮住只能画在窗口之上，替身窗口则在每次 `dismiss` 时消失。
 
 本决定把屏幕对象收敛成三类，并用一条规则决定每个成员放在哪一层。
 
@@ -47,7 +47,7 @@
 - **材质表达变弱**：今天每个 band 窗口可以各自选择 material/plain（`BackdropContent::Material` / `Plain`，`backdrop.rs:41-49`），焦点 band 用 `NSVisualEffectView` 的 `HudWindow` 材质。一块面板内的 `CALayer` 不能逐层复用 `NSVisualEffectView`；要么整块面板取一种材质，要么全部用 CALayer 绘制。**这是合并的主要视觉风险，必须由实现的视觉对照覆盖，不能假设逐像素等价。**
 - **单点失败面变大**：一块面板的 Space 错位或 order-out 会影响该 Space 的全部常驻物；换来的是只有一条绑定路径，而不是 N 条各自可能错位的路径。
 - **输入形状集中**：把手迁入后，输入形状只需装在一处；但 Underlay 位于普通窗口下方，点击只在未被窗口覆盖的像素上到达它（见第 4、5 节）。
-- **迁移面大**：`BackdropPresenting`（`crates/spool-domain/src/backdrop.rs:186-195`）、`SystemBackdrop`、部分 `InteractionPresenting` 与 `level_dispatch`（`crates/spool-daemon/src/level_dispatch.rs:1-8`）都要跟着改；迁移期间不允许同时存在两套绘制路径。
+- **迁移面大**：`BackdropPresenting`（`crates/slat-domain/src/backdrop.rs:186-195`）、`SystemBackdrop`、部分 `InteractionPresenting` 与 `level_dispatch`（`crates/slat-daemon/src/level_dispatch.rs:1-8`）都要跟着改；迁移期间不允许同时存在两套绘制路径。
 
 ### 4. 接受把手被遮挡
 
@@ -72,13 +72,13 @@
 | `Hidden` | 窗口存在但不在场上；`orderOut`，截图与控件都不显示。 |
 | `Shown` | 窗口在场上，显示替身截图（可叠加控件）。 |
 
-**「动画中」不是第三个状态**，而是 `Shown` 的属性组合：控件关闭 + frame 跟随中间帧。属性还包括位置/尺寸、层级（`Normal`，当前 `StandInPresentationSpec::default().window_level`，`crates/spool-domain/src/presentation.rs:74-80`）与内容（截图或毛玻璃底板加徽标，`crates/spool-domain/src/standin.rs:11-14`）。
+**「动画中」不是第三个状态**，而是 `Shown` 的属性组合：控件关闭 + frame 跟随中间帧。属性还包括位置/尺寸、层级（`Normal`，当前 `StandInPresentationSpec::default().window_level`，`crates/slat-domain/src/presentation.rs:74-80`）与内容（截图或毛玻璃底板加徽标，`crates/slat-domain/src/standin.rs:11-14`）。
 
 **结束状态由事实决定**：一次替身呈现结束时，看目标位置能否显示真实窗口：
 
-1. 目标 Space 是否可见（`spaces_of_window` 与 Visible Space 集合相交，`crates/spool-domain/src/ports.rs:434`）；
-2. 目标 frame 是否在 owner display 的 `visible_frame` 内（`crates/spool-domain/src/restore.rs:183-190` 的 `frame_is_visible`）；
-3. 窗口是否最小化/隐藏（`LiveWindow::is_minimized` / `is_hidden`，`crates/spool-domain/src/window.rs:36-38`；快照侧同名事实见 `crates/spool-domain/src/ports.rs:87-89`）；
+1. 目标 Space 是否可见（`spaces_of_window` 与 Visible Space 集合相交，`crates/slat-domain/src/ports.rs:434`）；
+2. 目标 frame 是否在 owner display 的 `visible_frame` 内（`crates/slat-domain/src/restore.rs:183-190` 的 `frame_is_visible`）；
+3. 窗口是否最小化/隐藏（`LiveWindow::is_minimized` / `is_hidden`，`crates/slat-domain/src/window.rs:36-38`；快照侧同名事实见 `crates/slat-domain/src/ports.rs:87-89`）；
 4. 写入是否落地：`WindowWriteError`、`ApplicationClamped`，以及下一次 live frame 是否等于目标。
 
 全部说「能」才 `Hidden`；任一说「不能」或读不到事实，就留在 `Shown` 占位。读不到事实按「不能」处理是仓库的保守规则，不能静默当作成功。
@@ -99,7 +99,7 @@ owner 2026-11-27 的最终选择是：**最大化窗口不再铺满整个 `visib
 
 机制：
 
-- maximize 模式的布局目标从 `visibleFrame` 改为 `visibleFrame` 向内缩 `ring` 后的矩形（今天是 `PlaceRealWindow(screen_bounds)`，`crates/spool-domain/src/layout.rs:1180`；`screen_bounds` 来自 `display.visible_frame`，`crates/spool-daemon/src/engine_host.rs:1197`）。
+- maximize 模式的布局目标从 `visibleFrame` 改为 `visibleFrame` 向内缩 `ring` 后的矩形（今天是 `PlaceRealWindow(screen_bounds)`，`crates/slat-domain/src/layout.rs:1180`；`screen_bounds` 来自 `display.visible_frame`，`crates/slat-daemon/src/engine_host.rs:1197`）。
 - 边框 layer 与 band 一起画在 Underlay 的 ring 区域内，层级 `BelowNormal(1)`。
 - 退出 maximize 时仍按现有返回 frame 恢复（ADR-0023 的布局真值不变）。
 
@@ -109,7 +109,7 @@ owner 2026-11-27 的最终选择是：**最大化窗口不再铺满整个 `visib
 - 屏幕边缘的 padding 视觉会变化，需要与焦点 band、`space_padding` 的外沿一起看，避免出现双重边或宽度跳变。
 - 全屏 Space、菜单栏自动隐藏、cover-first（ADR-0021）与焦点 band 在 ring 上的表现需要真机确认。
 
-**不在本文定死的取值**：ring 宽度是沿用 `space_padding`（`crates/spool-domain/src/config.rs:188`，默认 6pt）、沿用 `container_padding`（`:191`，默认 6pt），还是新增独立配置项，列为实现票的设计点。本文只要求：ring 宽度有单一来源、与 band 的 padding 关系写清楚，并且不引入第二套几何真值。
+**不在本文定死的取值**：ring 宽度是沿用 `space_padding`（`crates/slat-domain/src/config.rs:188`，默认 6pt）、沿用 `container_padding`（`:191`，默认 6pt），还是新增独立配置项，列为实现票的设计点。本文只要求：ring 宽度有单一来源、与 band 的 padding 关系写清楚，并且不引入第二套几何真值。
 
 换来的是：分层规则统一（所有常驻物都在下面），`maximized` 边框不需要为「画在窗口之上」开特例，Overlay 在 maximize 时也保持零常驻成员。
 
@@ -130,10 +130,10 @@ owner 2026-11-27 的最终选择是：**最大化窗口不再铺满整个 `visib
 
 ### 代码接缝
 
-- `StandInWindow` / `SystemStandInPresenter`（`crates/spool-platform/src/system_standin.rs:92-109`、`:231-241`）抽出通用 Proxy：懒创建、`Hidden`/`Shown`、属性更新与退休分开；`ManagedStandIns`（`crates/spool-daemon/src/standin_host/traits.rs:7-13`、`managed.rs:26-45`）必须区分「代理存在」与「当前 `Shown`」，否则 `stand_in_at` 会命中不可见代理。
-- `SystemBackdrop` 与 `OverlayWindow` 的常驻部分合并成 Underlay；`route_backdrop_surfaces`（`crates/spool-domain/src/backdrop.rs:170-184`）、`LevelDispatchBackdrop`（`crates/spool-daemon/src/level_dispatch.rs:73-120`）与 `present_overlay_surfaces`（`crates/spool-platform/src/system_interaction.rs:359-375`）的路由要跟着改，不能留两套绘制。
-- `input_shape` 目前装在 Floating overlay 上（`crates/spool-platform/src/input_shape.rs:1-9`、`crates/spool-platform/src/overlay.rs:240-275`），需验证同一私有形状能否装到 `BelowNormal` 窗口；不能假设层级无关就等于命中行为相同。
-- `maximized` 的 `PlaceRealWindow(screen_bounds)`（`crates/spool-domain/src/layout.rs:1180`）与 `apply_maximize_layout_for` 传入的 `display.visible_frame`（`crates/spool-daemon/src/engine_host.rs:1197`）是 ring 的几何入口。
+- `StandInWindow` / `SystemStandInPresenter`（`crates/slat-platform/src/system_standin.rs:92-109`、`:231-241`）抽出通用 Proxy：懒创建、`Hidden`/`Shown`、属性更新与退休分开；`ManagedStandIns`（`crates/slat-daemon/src/standin_host/traits.rs:7-13`、`managed.rs:26-45`）必须区分「代理存在」与「当前 `Shown`」，否则 `stand_in_at` 会命中不可见代理。
+- `SystemBackdrop` 与 `OverlayWindow` 的常驻部分合并成 Underlay；`route_backdrop_surfaces`（`crates/slat-domain/src/backdrop.rs:170-184`）、`LevelDispatchBackdrop`（`crates/slat-daemon/src/level_dispatch.rs:73-120`）与 `present_overlay_surfaces`（`crates/slat-platform/src/system_interaction.rs:359-375`）的路由要跟着改，不能留两套绘制。
+- `input_shape` 目前装在 Floating overlay 上（`crates/slat-platform/src/input_shape.rs:1-9`、`crates/slat-platform/src/overlay.rs:240-275`），需验证同一私有形状能否装到 `BelowNormal` 窗口；不能假设层级无关就等于命中行为相同。
+- `maximized` 的 `PlaceRealWindow(screen_bounds)`（`crates/slat-domain/src/layout.rs:1180`）与 `apply_maximize_layout_for` 传入的 `display.visible_frame`（`crates/slat-daemon/src/engine_host.rs:1197`）是 ring 的几何入口。
 
 ### 术语
 
@@ -174,7 +174,7 @@ item #150（owner 三轮拍板，决策正文 `.scratch/focus-truth-monocle/spec
 后果：
 
 - Overlay 的可见成员集合扩大了一项（瞬时环），常驻成员集合不变；`maximized` 边框、把手、backdrop band 的位置一律不动。
-- 环的并发上限、时长、颜色、外扩与描边属于 `spool-domain::presentation` 的呈现常量与 `focusRing` 配置，不由本文裁决；本文只裁层级、输入形状与静止态判据。
+- 环的并发上限、时长、颜色、外扩与描边属于 `slat-domain::presentation` 的呈现常量与 `focusRing` 配置，不由本文裁决；本文只裁层级、输入形状与静止态判据。
 - 真机项随之增加：多环并发、浮动窗口的环、跨显示器环、环不拦截输入。全部登记为 `待人工验收`，确定性断言只能证明「在途环时 `visible_layer_count == 0` 且 `active_focus_ring_count == n`」，不能证明观感。
 
 一致性：GLOSSARY「Interaction Overlay」「Input Shape」已把焦点环列入 Overlay 成员与纯绘制层，新增「Focus Ring（焦点发光环）」词条；ADR-0029 同日 Amendment 记录 `focus` 状态退役。
@@ -210,10 +210,10 @@ item #176（决策正文 `.scratch/toast-window/spec.md`，取代 `.scratch/toas
 
 1. **Toast 不再是 Interaction Overlay 的成员**：它不再以 `SpaceId` 为窗口键、不走 `SpaceAffinity` 状态机、不占 Overlay 的成员名额，Overlay 的可见/常驻图层与 `input_shape` 里都不再出现它。`OverlayPanelFacts` 移除 `active_toast_count`；在途条数改由 Toast 窗口自己的事实快照观察（见第 2 条）。2026-12-06 Amendment 的「Toast 是 Overlay 的瞬态过渡层」「Overlay 事实新增在途 Toast 计数」两条裁决随之作废。
 2. **Toast 窗口策略的唯一真相源是领域层的 `ToastWindowPresentationSpec`**：窗口层级 `Floating`，collection behavior 为 `transient = true`、`ignores_cycle = true`、`can_join_all_spaces = true`、`full_screen_auxiliary = true`，整窗无条件 `ignores_mouse_events = true`。平台层只把这套显式规格映射成 AppKit 原语（borderless non-activating panel、透明、无阴影），不得另行硬编码窗口策略或视觉常量。每块活跃显示器一个常驻窗口：空闲时保持 ordered-in 且零子图层，播放时只挂载子图层并跑既有 Core Animation，显示器插拔或尺寸变化时增删/更新 frame。播放遵循**跨屏全局 latest-wins**：新 Toast 先把其他显示器仍在途的 Toast 撤掉，再落在目标显示器 `visibleFrame` 顶部居中。
-3. **可观测事实**：`ToastWindowFacts` 从 AppKit 显式回读窗口层级、`transient`、`ignores_cycle`、`can_join_all_spaces`、`full_screen_auxiliary` 与 `ignores_mouse_events`，并附带该显示器 frame 与当前在途条数（`ToastRegistry` 计数）。这四项行为位不得从领域 spec 反推——spec 说「加入所有 Space」而窗口只加入了当前 Space，必须能从外部区分。那次把 Toast 窗口送进 Mission Control 的历史事故，根因正是漏掉一个 collection behavior 位（`crates/spool-platform/src/toast/facts.rs` 的文档注释记录了它），因此四个位在确定性测试里逐位断言。诊断沿用既有 `desktop` 分类，不新增诊断分类，也不把该事实暴露到 `spool status` 或 IPC。
+3. **可观测事实**：`ToastWindowFacts` 从 AppKit 显式回读窗口层级、`transient`、`ignores_cycle`、`can_join_all_spaces`、`full_screen_auxiliary` 与 `ignores_mouse_events`，并附带该显示器 frame 与当前在途条数（`ToastRegistry` 计数）。这四项行为位不得从领域 spec 反推——spec 说「加入所有 Space」而窗口只加入了当前 Space，必须能从外部区分。那次把 Toast 窗口送进 Mission Control 的历史事故，根因正是漏掉一个 collection behavior 位（`crates/slat-platform/src/toast/facts.rs` 的文档注释记录了它），因此四个位在确定性测试里逐位断言。诊断沿用既有 `desktop` 分类，不新增诊断分类，也不把该事实暴露到 `slat status` 或 IPC。
 4. **与 ADR-0022 / ADR-0024 / ADR-0028 的 `canJoinAllSpaces` 否决显式对照**：那三份 ADR 否决 `canJoinAllSpaces` 的对象都是**具有 per-Space 归属语义的呈现**——按 Space 绑定的 Split Divider 与 Slot Drag Handle（ADR-0022、ADR-0028），以及靠「首次上屏时的前台 Space」收敛归属的替身（ADR-0024）。它们跨 Space 出现会错位、会把别的桌面污染成同一套几何，所以否决成立。Toast 是无状态的全局瞬态提示：它没有 per-Space 归属、不随 Space 显隐、不参与布局与焦点，跨 Space 显示正是它的需求，因此该否决理由不适用于 Toast。反过来，这次升格不放宽另外三类对象：Underlay、Interaction Overlay 与 Proxy 仍严格维持 `can_join_all_spaces = false`，Space 显隐继续由 macOS 按 collection affinity 管理。
 5. **Space 切换 Toast 的发点从 reconcile 末尾彻底解耦**：
-   - **spool 快捷键切 Space**：目标 Space 与所属显示器解析完成、派发系统切换手势**之前**立即预发 `3 / 4`，并把去重边（记录已发出 Toast 的落地 Space）推进到目标 Space；连按多次由 latest-wins 保留最新目标（ADR-0039）；系统落地通知到达同一目标时按去重边跳过，不重复弹；切换被拒绝、失败或未发生变化时把去重边回退到实际当前 Space，不影响下一次切换。
+   - **slat 快捷键切 Space**：目标 Space 与所属显示器解析完成、派发系统切换手势**之前**立即预发 `3 / 4`，并把去重边（记录已发出 Toast 的落地 Space）推进到目标 Space；连按多次由 latest-wins 保留最新目标（ADR-0039）；系统落地通知到达同一目标时按去重边跳过，不重复弹；切换被拒绝、失败或未发生变化时把去重边回退到实际当前 Space，不影响下一次切换。
    - **系统原生手势/快捷键**：`SpaceChanged` 在事件入口直接按目标显示器的 Space 条发出 Toast，位置在 AX 重注册、shape 刷新、backdrop 提交与 `mark_dirty` 之前；它绕开 AX 快照失效门、reconcile 的布局同步与 `Settling` / `Dragging` 门。
    - reconcile 只负责首次启动的静默 Space seed；启动首次观察与单 Space 显示器保持静默，不产生 `1 / 1`。原生切换暂不引入私有 `SLSRegisterConnectionNotifyProc`。
 
@@ -250,4 +250,4 @@ Item 208 推翻了 2026-12-06 Amendment 的焦点环部分：
 
 ## Amendment（2026-12-10：ADR-0024 修订后替身可直接跨 Space 搬移）
 
-本节修订正文 §5「与 ADR-0024 的边界」中「错位只能销毁重建、不能靠搬移复用常驻窗口」的表述。ADR-0024 已于同日修订：对已上屏的 Spool 自有 `Transient | IgnoresCycle` 代理窗口，`SLSMoveWindowsToManagedSpace` + `SLSCopySpacesForWindows` 读回可以把它直接搬到目标 Space 并复用（保留截图与 chrome）；搬移失败时才走 `retire` + 在目标 Space 重建。`managed = false`、`can_join_all_spaces = false` 与同一 Space 内 `Hidden`/`Shown` 只改属性的常驻规则不变。
+本节修订正文 §5「与 ADR-0024 的边界」中「错位只能销毁重建、不能靠搬移复用常驻窗口」的表述。ADR-0024 已于同日修订：对已上屏的 Slat 自有 `Transient | IgnoresCycle` 代理窗口，`SLSMoveWindowsToManagedSpace` + `SLSCopySpacesForWindows` 读回可以把它直接搬到目标 Space 并复用（保留截图与 chrome）；搬移失败时才走 `retire` + 在目标 Space 重建。`managed = false`、`can_join_all_spaces = false` 与同一 Space 内 `Hidden`/`Shown` 只改属性的常驻规则不变。

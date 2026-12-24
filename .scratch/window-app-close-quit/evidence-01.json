@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "8d2c3070b33a56473a096803dd78d3fc4c3ee526",
   "profiles": {
@@ -21,7 +21,7 @@
       "status": "PASS"
     },
     {
-      "check": "Built-in two-axis w-code-review ran in parallel. Fixes applied: spec-axis P1 bare SpoolApp executable protection (executable_name fallback when bundle id is nil), norm-axis missing keybinding reject_extra tests, duplicate hotkey consume condition, real-machine runbook Method step, and the evidence file. Raw reports: /tmp/w-code-review-t1-norm.md and /tmp/w-code-review-t1-spec.md.",
+      "check": "Built-in two-axis w-code-review ran in parallel. Fixes applied: spec-axis P1 bare SlatApp executable protection (executable_name fallback when bundle id is nil), norm-axis missing keybinding reject_extra tests, duplicate hotkey consume condition, real-machine runbook Method step, and the evidence file. Raw reports: /tmp/w-code-review-t1-norm.md and /tmp/w-code-review-t1-spec.md.",
       "status": "PASS"
     }
   ],

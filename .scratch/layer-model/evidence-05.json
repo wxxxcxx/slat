@@ -1,22 +1,22 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/layer-model/issues/05-handle-input-in-underlay.md",
   "outcome": "PASS",
   "runtime_commit": "109ea592",
   "note": "Deterministic only; no desktop run. Split Handle and Slot Drag Handle drawing plus the private input shape moved from the Floating Overlay onto the per-Space BelowNormal(1) Underlay panel. The four real-machine items stay 待人工验收 for ticket 07.",
   "commands": [
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "lib 204 passed (base 194 model flow, 203 mid-ticket; +10 handle/shape tests, 1 renamed band-frame test), probe/bin 91 passed, standin_first_present_band harness PASS"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "532 passed (base 531; +1 a_click_delivered_elsewhere_does_not_start_a_handle_gesture)"
     },
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS",
       "detail": "301 passed, unchanged"
     },
@@ -27,14 +27,14 @@
     }
   ],
   "test_counts": {
-    "spool-platform_tests_base_eddf253a": 285,
-    "spool-platform_tests_now": 295,
-    "spool-daemon_tests_base_eddf253a": 531,
-    "spool-daemon_tests_now": 532,
-    "spool-domain_tests_base_eddf253a": 301,
-    "spool-domain_tests_now": 301,
-    "explanation": "spool-platform gained handle planning, panel-frame, layer-order and shape-freeze tests; two overlay tests moved (overlay::the_pill_keeps_the_previous_per_window_geometry -> underlay::the_pill_keeps_the_previous_per_window_geometry; overlay::the_panel_frame_is_the_union_of_its_layers and underlay::the_panel_frame_is_the_union_of_its_layers -> underlay::the_panel_frame_is_the_union_of_its_bands), recorded in .scratch/rust-core-rewrite/test-ledger.toml suite overlayplacementtests-1.",
-    "spool-platform_note": "295 = 204 lib + 91 probe/bin"
+    "slat-platform_tests_base_eddf253a": 285,
+    "slat-platform_tests_now": 295,
+    "slat-daemon_tests_base_eddf253a": 531,
+    "slat-daemon_tests_now": 532,
+    "slat-domain_tests_base_eddf253a": 301,
+    "slat-domain_tests_now": 301,
+    "explanation": "slat-platform gained handle planning, panel-frame, layer-order and shape-freeze tests; two overlay tests moved (overlay::the_pill_keeps_the_previous_per_window_geometry -> underlay::the_pill_keeps_the_previous_per_window_geometry; overlay::the_panel_frame_is_the_union_of_its_layers and underlay::the_panel_frame_is_the_union_of_its_layers -> underlay::the_panel_frame_is_the_union_of_its_bands), recorded in .scratch/rust-core-rewrite/test-ledger.toml suite overlayplacementtests-1.",
+    "slat-platform_note": "295 = 204 lib + 91 probe/bin"
   },
   "deterministic_assertions": [
     "the handle set is exactly the Slot Drag Handle plus every Split Handle rectangle, and no band, drag outline or maximized border ever joins it (underlay::the_input_shape_is_exactly_the_handle_rectangles)",

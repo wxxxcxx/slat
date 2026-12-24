@@ -11,7 +11,7 @@
 1. **`AXMinSize` / `AXMaxSize` 在 macOS 27 上对窗口元素普遍不存在，不是某几个 app 的特例。**
    本次 5 个应用、8 个真实 `AXWindow` 元素、每个属性 10 次读，**0 次成功，全部 `-25205`
    （`kAXErrorAttributeUnsupported`）**；这两个属性也不在该元素 `AXUIElementCopyAttributeNames`
-   的任何一份 28–29 个名字里。补充的全应用扫描（`spool` 自己的 overlay、Notification Center）
+   的任何一份 28–29 个名字里。补充的全应用扫描（`slat` 自己的 overlay、Notification Center）
    同样是 `-25205` 且不在 names 里。命中不到 `AXWindow` 的元素（`AXMenuBar` / `AXTextArea`）
    返回 `-25212`（noValue），也不是这两个属性。
 2. **结论是「元素类型没有这个属性」，不是「这次读不到」。** 区分证据：`-25205` + 不在
@@ -20,7 +20,7 @@
    **探测一次即记住不支持**。
 3. **`AXIdentifier` 的结论相反：它是可用的，只是部分窗口没有值。** Terminal、Telegram、
    Activity Monitor、Ghostty 的窗口 **10/10 成功**并有真实值（例如 Ghostty 的
-   `TerminalWindowRestoration`、Terminal 的 `_NS:136`）；`spool` 与 Notification Center 的
+   `TerminalWindowRestoration`、Terminal 的 `_NS:136`）；`slat` 与 Notification Center 的
    窗口返回 `-25212`（noValue），这是「该窗口没有标识符」的合法答案，不是属性缺失。
    **因此不能把 `AXIdentifier` 缓存成「不可用」**：那样会让 Open/Save 面板检测在所有应用上失效。
    生产代码继续每窗口读它。
@@ -43,7 +43,7 @@
 | Ghostty | 1021 | 183472 | AXStandardWindow | 0/10 `-25205`，中位 60 µs | 0/10 `-25205`，中位 59 µs | 10/10 `0`，`TerminalWindowRestoration` | 29 |
 | Ghostty | 1021 | 186123 | AXStandardWindow | 0/10 `-25205`，中位 59 µs | 0/10 `-25205`，中位 46 µs | 10/10 `0`，`TerminalWindowRestoration` | 29 |
 | Ghostty | 1021 | 182429 | AXStandardWindow | 0/10 `-25205`，中位 45 µs | 0/10 `-25205`，中位 48 µs | 10/10 `0`，`TerminalWindowRestoration` | 29 |
-| spool（overlay） | 76323 | 193327 / 193329 | AXSystemDialog / AXUnknown | 0/10 `-25205` | 0/10 `-25205` | 0/10 `-25212`（不在 names） | 28 |
+| slat（overlay） | 76323 | 193327 / 193329 | AXSystemDialog / AXUnknown | 0/10 `-25205` | 0/10 `-25205` | 0/10 `-25212`（不在 names） | 28 |
 | Notification Center | 1077 | 62–65 | AXUnknown | 0/10 `-25205` | 0/10 `-25205` | 0/10 `-25212`（不在 names） | 28 |
 
 `AXUIElementCopyAttributeNames` 的成员差异恰好解释了 `AXIdentifier`：有值的应用把
@@ -67,7 +67,7 @@ WindowID）。这证明即使枚举为空，窗口元素仍然可读，也是本
 
 ## 2. 改法
 
-`crates/spool-platform/src/accessibility.rs`：
+`crates/slat-platform/src/accessibility.rs`：
 
 - 新增 `AttributeAvailabilityCache`（`AtomicU8`：Unknown / Available / Unsupported）和
   `AttributeRead`（`Read(Option<T>)` / `Unsupported` / `Failed`）。只有显式
@@ -120,7 +120,7 @@ swiftc -O -swift-version 5 .scratch/ax-api-survey/ax_probe_limits.swift -o /tmp/
 
 ## 4. 确定性测试
 
-- `spool-platform`：
+- `slat-platform`：
   - `an_unsupported_size_attribute_is_probed_once_per_process`：8 次读取只触发 1 次探测。
   - `a_no_value_answer_keeps_the_attribute_available_for_later_windows`：`-25212` 不会关闭后续读。
   - `an_unreadable_probe_leaves_the_attribute_unknown`：超时后下一次仍会探测。
@@ -128,9 +128,9 @@ swiftc -O -swift-version 5 .scratch/ax-api-survey/ax_probe_limits.swift -o /tmp/
     unknown；SkyLight 的值不被抹掉。
   - `window_limits_availability_needs_both_attributes_to_conclude`：只有两个属性都 Unsupported
     才是 SkyLight-only。
-- `spool-domain`：`unknown_limits_keep_the_live_frame_projection_and_stay_unbounded` 锁定 §2.1
+- `slat-domain`：`unknown_limits_keep_the_live_frame_projection_and_stay_unbounded` 锁定 §2.1
   的 fallback 语义。
-- `spool-daemon`：
+- `slat-daemon`：
   - `a_missing_accessibility_size_limit_source_is_diagnosed_once`：两次 reconcile 只写一条诊断。
   - `an_unprobed_or_answering_accessibility_source_is_not_diagnosed`：Unknown / Accessibility
     不写这条诊断。

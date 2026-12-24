@@ -1,6 +1,6 @@
 # Real-machine Regression Runbook
 
-本文件是 Agent 执行 Spool 真机回归的入口。它描述什么时候运行、如何选择 case、每项操作的最小方法、如何保留证据，以及在什么情况下必须交给人类完成观察。
+本文件是 Agent 执行 Slat 真机回归的入口。它描述什么时候运行、如何选择 case、每项操作的最小方法、如何保留证据，以及在什么情况下必须交给人类完成观察。
 
 它不是普通 fake/E2E 测试的替代品。普通测试仍按 `AGENTS.md` 的 Verification 顺序执行；本文件只负责 fake 无法证明的真实 macOS 行为。
 
@@ -8,13 +8,13 @@
 
 修改以下任一区域后，读取本文件并确认受影响 case。真机套件默认不在 agent 流程中自动运行；只有用户显式要求时才运行，票里的真机项保持 `待人工验收`。
 
-- `spool-platform` 的 AX、CoreGraphics、SkyLight、AppKit、ScreenCaptureKit adapter；
+- `slat-platform` 的 AX、CoreGraphics、SkyLight、AppKit、ScreenCaptureKit adapter；
 - 窗口写入、readback、约束、三态与 stand-in；
 - display、Known Space、Visible Space、Space 切换与跨屏行为；
 - 焦点、方向导航、focus backdrop、floating layer；
 - 指针、全局热键、拖动换位、split handle 与 overlay；
 - Manual Reconcile、自动对账、rescue、graceful restore 或退出生命周期；
-- `spool-domain::presentation` 的视觉与 interaction spec；
+- `slat-domain::presentation` 的视觉与 interaction spec；
 - App 启动/退出 daemon、staged App 行为或 Local IPC 生命周期。
 
 用户显式要求时，完整回归运行 `core`。只改文档、配置解析或纯 domain 逻辑时，运行对应普通测试，并按需选择受影响的真机 case。
@@ -26,7 +26,7 @@
 以下保护始终生效：
 
 - 只使用临时 socket、临时配置、临时日志与测试自有窗口；
-- 不修改 `~/.config/spool/config.toml` 或其它用户配置；
+- 不修改 `~/.config/slat/config.toml` 或其它用户配置；
 - 不终止非本次 run 拉起的用户 daemon；
 - 不修改 TCC、显示器配置或系统设置；
 - 每个 case 有超时；
@@ -59,7 +59,7 @@
 | `chrome-or-electron` | 可启动并操作 Chromium 或 Electron fixture |
 | `fault-fixture` | 可安全构造 orphan 与写失败 fixture |
 | `system-settings` | 人类可检查并按需临时修改 TCC/System Settings |
-| `stage_manager` | 人类可在 System Settings 中切换 Stage Manager，并观察菜单栏、Spool overlays 与窗口写入结果 |
+| `stage_manager` | 人类可在 System Settings 中切换 Stage Manager，并观察菜单栏、Slat overlays 与窗口写入结果 |
 | `performance-tools` | 可采集 CPU、wakeups 与 WindowServer/收敛指标 |
 | `chrome` | 可启动并操作带多窗口/多标签页的 Chrome |
 | `visual-observation` | 人类可通过截图或人眼判定视觉结果 |
@@ -68,7 +68,7 @@
 
 ## 前置桌面状态
 
-`core` 里创建 helper 窗口的 case 需要一个可读的 user Space：`AXWindows` 只枚举活动 Space，per-Space AppKit 表面在首次 order-in 时绑定当时最前的 Space（ADR-0024、ADR-0028）。`spool-system-probe` 因此在启动 helper 之前把活动显示器切到**规范 user Space**——该显示器 managed Space 顺序中的第一个 `UserDesktop`——并在 case 结束后切回原 Space。探针发出 `space_preparation` 事件（`status`、`original`、`prepared`、`switched`），runner 把它作为 `spacePreparation` 写进 `cases.jsonl` 与 `manifest.json` 的 case 记录，作为本次 case 实际起跑 Space 的证据。
+`core` 里创建 helper 窗口的 case 需要一个可读的 user Space：`AXWindows` 只枚举活动 Space，per-Space AppKit 表面在首次 order-in 时绑定当时最前的 Space（ADR-0024、ADR-0028）。`slat-system-probe` 因此在启动 helper 之前把活动显示器切到**规范 user Space**——该显示器 managed Space 顺序中的第一个 `UserDesktop`——并在 case 结束后切回原 Space。探针发出 `space_preparation` 事件（`status`、`original`、`prepared`、`switched`），runner 把它作为 `spacePreparation` 写进 `cases.jsonl` 与 `manifest.json` 的 case 记录，作为本次 case 实际起跑 Space 的证据。
 
 因此 `core` 的结果不再取决于运行前桌面停在哪个 Space：从 Space 1 与从另一个 user Space 起跑应得到相同的 PASS/FAIL 集合，两次 run 证据里的 `original` 不同是预期的。
 
@@ -165,7 +165,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 ./scripts/real-machine-regression cleanup [--json]
 ```
 
-`list --json` 是 case 元数据的机器可读入口。`spool-system-probe --list` 只列 Rust probe 已实现的 case；runner 的 registry 还包含本地 cleanup、human 与尚未实现的 conditional case。
+`list --json` 是 case 元数据的机器可读入口。`slat-system-probe --list` 只列 Rust probe 已实现的 case；runner 的 registry 还包含本地 cleanup、human 与尚未实现的 conditional case。
 
 在单屏机器上运行 `full` 会因 `RM-DISPLAY-001` 返回 `BLOCKED`，同时把 unimplemented/human case 保持为 `UNVERIFIED`。这是完整矩阵对当前环境的诚实结果，不是基础设施故障。
 
@@ -187,7 +187,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 `run` 与 `preflight` 在接触任何 case 之前都执行同一套检查。结果写入每轮 `manifest.json` 的 `preflight` 字段（`run --json` 的 `run_result.preflight` 也带摘要），既有字段保持不变，新增字段如下：
 
 - `preflight.ran`：本轮是否执行过前置检查（固定为 `true`）。
-- `preflight.socket`：检查的 socket，默认 `/tmp/spool.sock`，可用 `SPOOL_SOCKET_PATH` 覆盖。
+- `preflight.socket`：检查的 socket，默认 `/tmp/slat.sock`，可用 `SLAT_SOCKET_PATH` 覆盖。
 - `preflight.externalDaemon`：活跃的外部 daemon（`socket`、`pid`、`processes`、`suggestion`），没有则为 `null`。
 - `preflight.space`：起始 Space 证据，含 `before`/`after` 的完整显示器与 Space 拓扑、`startSpace`、`endSpace`、`canonicalSpace`、`casePreparation`、`switched`（runner 恒为 `false`）与 `switchOwner`（`probe`）。
 - `preflight.startSpace`：一眼可读的起始 Space `{id, kind}`。
@@ -196,7 +196,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 判定顺序与整轮阻断条件：
 
-1. **外部 daemon**：若配置的 socket 有进程 accept 连接（不是只看文件是否存在），说明有 daemon 不是本次 runner 拉起的。整轮直接 `BLOCKED`，退出码 `3`；每个选中 case 都写 `BLOCKED`，理由带 pid、socket 与 `spool daemon quit` 建议。runner **不会**自动杀别人的 daemon。
+1. **外部 daemon**：若配置的 socket 有进程 accept 连接（不是只看文件是否存在），说明有 daemon 不是本次 runner 拉起的。整轮直接 `BLOCKED`，退出码 `3`；每个选中 case 都写 `BLOCKED`，理由带 pid、socket 与 `slat daemon quit` 建议。runner **不会**自动杀别人的 daemon。
 2. **起始 Space：只检查与记录，不切换**。读取活动显示器与 Space 清单，记录 `startSpace` 与探针会使用的 `canonicalSpace`。切换 Space 只有一层：探针的 `prepare_probe_space` 在创建 helper 前把 fixture case 移到规范 user Space，并在 case 结束后还原（见“前置桌面状态”）。runner 若也切一次，case 就会切两次、并在两次切换之间暴露中间状态；因此 runner 的 `switched` 恒为 `false`。拓扑完全读不到才整轮 `BLOCKED`（证据无法成立）；没有 user Space 时记录 `canonicalSpace=null`，由 case 的 `space-prep:` 理由记 `BLOCKED`。
 3. 外部 daemon 阻断时仍会只读记录 Space 拓扑，但不切换桌面。
 4. 只有以上两项通过后，才执行原有的 `RM-ENV-001` 权限/环境 preflight。
@@ -206,14 +206,14 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - **runner 不切**：无论起始 Space 是 user、3987 还是 fullscreen，都判 `preflight.space.switched == false`、`switchOwner == "probe"`、`run_result.preflight.spaceNormalized == false`；`startSpace` 如实记录。
 - **case 层该切**：起始 Space 与 `canonicalSpace` 不同（例如 3987→1 或 fullscreen→1）时，fixture case 的记录必须有 `spacePreparation.switched == true`、`prepared == canonicalSpace`、`original == startSpace.id`；read-only 的 `RM-ENV-001`、`RM-AX-001`、`RM-DESKTOP-001` 没有 `spacePreparation`。case 结束后桌面回到起始 Space。
 - **不能切时**：`canonicalSpace == null` 或切换 readback 不一致时，fixture case 以 `space-prep:` 开头的 reason 记 `BLOCKED`，绝不记 `PASS`。
-- **整轮阻断**：外部 daemon 占用 socket。判退出码 `3`、所有选中 case 为 `BLOCKED`、`preflight.externalDaemon` 带 pid 与 socket、reason 含 `spool daemon quit`，并且 `manifest.json`、`cases.jsonl`、`stdout.log` 与 `preflight` 命令的 `preflight.json` 都已落盘。`BLOCKED` 不允许只留在终端里。
+- **整轮阻断**：外部 daemon 占用 socket。判退出码 `3`、所有选中 case 为 `BLOCKED`、`preflight.externalDaemon` 带 pid 与 socket、reason 含 `slat daemon quit`，并且 `manifest.json`、`cases.jsonl`、`stdout.log` 与 `preflight` 命令的 `preflight.json` 都已落盘。`BLOCKED` 不允许只留在终端里。
 
 ## 按改动选择 case（`--changed`）
 
 `--changed [<base-ref>]`（默认 `main`）用 `git diff --name-only <base>...HEAD` 取本分支的改动，只跑受影响的 case。`--dry-run` 只打印选中的 case 与理由，不构建 probe、不取 run lock、不碰桌面。
 
 - 每个 `RegressionCase` 用显式 `areas` 字段声明覆盖领域；领域词表由 `AREAS` 固定。
-- `PATH_AREA_RULES` 是手写的「仓库路径前缀 → 领域」表，按最长前缀匹配；没有文件名子串猜测。`crates/spool-platform/src/window_snapshot.rs` 这类多领域共用模块会显式列出全部消费者领域。
+- `PATH_AREA_RULES` 是手写的「仓库路径前缀 → 领域」表，按最长前缀匹配；没有文件名子串猜测。`crates/slat-platform/src/window_snapshot.rs` 这类多领域共用模块会显式列出全部消费者领域。
 - 未在表里出现的路径视为「领域不明」，映射到**全部**领域：漏跑比多跑危险，宁可多选。
 - 明确非 runtime 的目录（`docs/`、`.scratch/`、`fixtures/`、`scripts/` 中未被单独列出的部分等）映射为空领域，不会选中任何 case。
 - 选不中任何 case 时打印 `no regression cases cover the changed paths since <base>`，状态 `NO_CASES`，退出码 `2`（什么都没跑，不是 `PASS`）。
@@ -265,7 +265,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - Method：向 helper 发出 Normal 和 Centered frame 的写入请求；每次请求后读取真实 frame，若与请求不符则再发一次（充当下一趟布局的重写），并在 2 秒内等待 frame 收敛；随后请求低于最小尺寸的 frame 并等待真实 frame 离开上一状态；再用真实 constraints 评估常规容器与低于旧阈值的小容器，二者都应选出 Snapshot Proxy。
 - Pass：两条写入请求都已发出，且在请求或其后一次重写后落入 domain tolerance；低于最小尺寸的请求被系统夹到不小于最小值；写入不改变 container geometry；常规容器与小容器都被选中为 Snapshot Proxy（三态模型下不再有 Icon-Only）。写入本身不等待确认，因此这里判定的是「请求已发出」加「下一趟能观察到不符并重写」，不是同趟内收敛。
-- Evidence boundary：frame timeline 的 retarget（动画中再按交换从当前视觉帧续飞、连按两次不跳回起点、三次连按不抖）属人工视觉验收，登记为 `待人工验收`；deterministic 覆盖在 `cargo test -p spool-daemon engine_host::tests::frame_animator`，不以测试冒充真机通过。逐帧动画的六条观感项同样只作人工验收，登记为 `待人工验收`：
+- Evidence boundary：frame timeline 的 retarget（动画中再按交换从当前视觉帧续飞、连按两次不跳回起点、三次连按不抖）属人工视觉验收，登记为 `待人工验收`；deterministic 覆盖在 `cargo test -p slat-daemon engine_host::tests::frame_animator`，不以测试冒充真机通过。逐帧动画的六条观感项同样只作人工验收，登记为 `待人工验收`：
   1. 交换/重排/最大化的时长与缓动统一（220ms、ease-out-cubic，不随 App 变）；
   2. 大窗口与慢 App 自动降帧的观感可接受（不卡顿、时长不延长）；
   3. 两窗交换的同步性（两窗同时起步、同时落位，不一个跟一个）；
@@ -300,7 +300,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Capability：Engine Loop cadence and overrun diagnostics
 - Granularity：Idle, real drag, IME-auxiliary filtering, and deterministic overrun injection share one temporary daemon metrics contract; each phase observes the same Engine Loop cadence capability under controlled load and cannot independently prove target-versus-actual scheduling semantics.
 
-- Method：正常 fixture 只写 `keys = {}` 并故意省略 `loopHz`，启动临时 daemon 后读取结构化 `status.engineLoop`，验证 bundled/default 配置路径产生 `targetHz=60`。在空闲状态验证没有 Dirty Mark 时 `completedReconciles` 增量为 0；再用真实标题栏拖动和一个小型非标准辅助窗口模拟输入法候选窗生命周期，分别记录 cadence、frame metrics、`dirtyReasonCounts`、`completedReconciles` 与 CPU。最后用仅 debug build 可读、且显式设置 `loopHz=60` 的 `SPOOL_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS=40` 注入每 Loop 阻塞，验证 `actualHz` 下降、`overrunLoops` 增长、注入后的 `lastFrameMilliseconds` 与 daemon-lifetime `maxFrameMilliseconds` 增长，以及完成数不超过无补帧上限。
+- Method：正常 fixture 只写 `keys = {}` 并故意省略 `loopHz`，启动临时 daemon 后读取结构化 `status.engineLoop`，验证 bundled/default 配置路径产生 `targetHz=60`。在空闲状态验证没有 Dirty Mark 时 `completedReconciles` 增量为 0；再用真实标题栏拖动和一个小型非标准辅助窗口模拟输入法候选窗生命周期，分别记录 cadence、frame metrics、`dirtyReasonCounts`、`completedReconciles` 与 CPU。最后用仅 debug build 可读、且显式设置 `loopHz=60` 的 `SLAT_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS=40` 注入每 Loop 阻塞，验证 `actualHz` 下降、`overrunLoops` 增长、注入后的 `lastFrameMilliseconds` 与 daemon-lifetime `maxFrameMilliseconds` 增长，以及完成数不超过无补帧上限。
 - Pass：默认配置路径产生 `targetHz=60`；`actualHz`、`completedLoops`、`overrunLoops`、`lastFrameMilliseconds`、`maxFrameMilliseconds`、`completedReconciles` 与 `dirtyReasonCounts` 均来自结构化 status；空闲 cadence 接近目标且 `completedReconciles` 增量为 0；真实拖动与非标准 IME 辅助窗口期间 Engine Loop 持续运行；这些正常阶段新增 `windowAppeared` 或 `windowVanished` 即 FAIL，重复 appeared/vanished loop 不得写成 PASS；40ms 注入产生可重复 overrun、低于 45Hz 的实际 cadence、至少 35ms 的注入后 last-frame，且没有 catch-up backlog。`maxFrameMilliseconds` 是 daemon 生命周期累计值，证据必须同时记录 before/after 与增长量；启动时已建立的 lifetime high-watermark 可以令 growth 为 0，此时不得把 lifetime max 冒充 scene-local max，场景级 stall 结论由 injected last-frame 与 overrun delta 支撑。所有 profile、CPU 基线、截图与原始输出进入 run evidence。release build 的 debug-only stall seam 行为为 `NOT OBSERVED`，不计作 PASS。
 - Evidence boundary：自动 case 只证明 IME 相关窗口过滤的可执行边界；真实第三方中文输入法与候选窗的人眼/输入源行为仍需人工 observation，不能由 synthetic auxiliary fixture 冒充。
 
@@ -310,7 +310,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、input-monitoring
 - Capability：Global hotkeys and native input pass-through
 
-- Method：验证 exact hotkey 与 downstream event consumption；用 `SessionEventTap` 合成无修饰真实标题栏 mouse down/drag/up，验证普通窗口拖动保持原生且 Window Chain 顺序不变；拖动 helper 内容区域跨越窗口。Slot Drag 只允许从指针所在平铺 Slot 的 Spool 自有 handle 开始（把手跟随指针，不跟随焦点，见 ADR-0043 §2/§5），普通标题栏和内容拖动不得命中该入口。
+- Method：验证 exact hotkey 与 downstream event consumption；用 `SessionEventTap` 合成无修饰真实标题栏 mouse down/drag/up，验证普通窗口拖动保持原生且 Window Chain 顺序不变；拖动 helper 内容区域跨越窗口。Slot Drag 只允许从指针所在平铺 Slot 的 Slat 自有 handle 开始（把手跟随指针，不跟随焦点，见 ADR-0043 §2/§5），普通标题栏和内容拖动不得命中该入口。
 - Pass：精确热键只派发一次并被消费，非精确组合仍下传；真实标题栏拖动不改变 Window Chain 顺序且不创建 Slot Drag target overlay；内容拖动不改变链、不显示 Slot Drag 目标，也不关闭布局闸门。
 
 ### RM-INPUT-002 — Slot Drag real-daemon swap and isolation
@@ -352,7 +352,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - Method：用多个 helper window 启动临时 production daemon，先通过 `layout profileSet` 设置非默认 Slot Profile，再用 `layout insert` 建立非快照默认顺序的 Window Chain；等链/profile 收敛后通过 `tree` 与 `status` 记录顺序、profile 树比例和 Focus Owner。把其中一个 helper 移到错误 frame，确认 live frame 已离开目标后发送真实 `reconcile` RPC；每次请求接受 `ran` 或 `retrying`，`retrying`（成员事实不可读）时在约 2s 的轮询预算内等待后续 engine loop reconcile 落地，并以 live frame 与目标 frame 一致作为收敛判定；显示器清单本身读不到时 Manual Reconcile 也返回 `retrying`，但那不是可重试的成员失败，按 Evidence boundary 记为 `BLOCKED`。随后发送第二次 `reconcile`，再复查 `tree`/`status`、reconcile 计数与 `retrying` 次数。
 - Pass：两次 `reconcile` 都返回 `ran` 或 `retrying`；任一请求返回 `retrying`（成员事实不可读）时，其后约 2s 的轮询预算内观察到至少一趟后续 engine loop reconcile 完成，且 helper 的 live frame 收敛到 Window Chain 目标 frame（探针记录 `retrying` 次数与额外重试趟数）。drift 写入后、第一个请求之前 `completedReconciles` 不变，证明修正不是被自动对账抢先完成。前后 `tree.spaces` 与 `focusedWindowID` 一致，链顺序保持 `insert` 后的非默认顺序，tree 根 ratio 保持 `profileSet` 的非默认值，证明 Manual Reconcile 没有重建链、把 profile 重置为默认或清除 Focus。只要 live frame 没有到达目标 frame（无论 `completedReconciles` 增加多少），判定就是 FAIL，不得写成 PASS。
-- Evidence boundary：缺少 accessibility/skylight 权限、没有可用的 ordinary Space、helper 无法归入同一个 Space 且无法修复、外部 Spool daemon 已占用全局热键或桌面、或前置 fixture 无法建立（设置非默认 profile/链顺序失败、drift 写入未落地）时为 `BLOCKED`，不得写成 `PASS`；`retrying` 本身既不是 FAIL 也不是 BLOCKED。零写入重复对账与 instant from/to 仍由 deterministic EngineHost/domain 覆盖。
+- Evidence boundary：缺少 accessibility/skylight 权限、没有可用的 ordinary Space、helper 无法归入同一个 Space 且无法修复、外部 Slat daemon 已占用全局热键或桌面、或前置 fixture 无法建立（设置非默认 profile/链顺序失败、drift 写入未落地）时为 `BLOCKED`，不得写成 `PASS`；`retrying` 本身既不是 FAIL 也不是 BLOCKED。零写入重复对账与 instant from/to 仍由 deterministic EngineHost/domain 覆盖。
 
 ### RM-RESTORE-001 — Quit, signal restore, and restore boundaries
 
@@ -378,9 +378,9 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、skylight、visual-observation
 - Capability：Persistent stand-in (Snapshot Proxy) swap flights, endpoint identity switches, flight-aware present
 
-- Method：把两个真实窗口 park 成常驻 Snapshot Proxy（unknown-min 或超 min 容器），keyboard swap（alt+shift+h/j/k/l 或 spool RPC swap）交换两个 Slot，再手动 reconcile 或调容器比例让一个容器恢复放得下；60Hz CGWindow bounds 采样 proxy NSWindow，保存帧序列与短录像。
+- Method：把两个真实窗口 park 成常驻 Snapshot Proxy（unknown-min 或超 min 容器），keyboard swap（alt+shift+h/j/k/l 或 slat RPC swap）交换两个 Slot，再手动 reconcile 或调容器比例让一个容器恢复放得下；60Hz CGWindow bounds 采样 proxy NSWindow，保存帧序列与短录像。
 - Pass：放不下支——两个 proxy 各播出一次 AppKit tween（bounds 序列单调趋向新 proxy rect、origin+size 同步插值、时长 ≈ layoutTransitionDurationMs），全程无 proxy 瞬移、无 cover 重现、无桌面裸露，真实窗口全程屏外不可见；放得下支——proxy 飞到容器 rect 后真实窗口两段式落位、cover 一步撤除，端点切换时 proxy 尺寸与真实窗口尺寸一致、无可见跳变；`layoutTransitionAnimation = false` 时同场景全部 instant（抽查）；retarget（动画中再 swap）朝最新目标无回弹。样本与判定写 `proxy-swap-frames.json`；缺 accessibility 或 visual-observation 时记 `BLOCKED`，不得写成 `PASS`。
-- Evidence boundary：飞行路由与落地编排由 `cargo test -p spool-daemon engine_host::tests::transition_9` 与 `cargo test -p spool-domain native_anim::persistent_tests` 确定性覆盖；本 case 只验证真实 AppKit tween 的观感与端点无跳变，不以 deterministic 测试冒充真机通过。
+- Evidence boundary：飞行路由与落地编排由 `cargo test -p slat-daemon engine_host::tests::transition_9` 与 `cargo test -p slat-domain native_anim::persistent_tests` 确定性覆盖；本 case 只验证真实 AppKit tween 的观感与端点无跳变，不以 deterministic 测试冒充真机通过。
 - Cleanup：恢复 fixture 窗口、Space 与 daemon 状态，并执行 cleanup check。
 
 ### RM-SPACE-001 — Real Space switch and restore
@@ -400,8 +400,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Granularity：All modes and durations share one fixture and one observable transition: the menu-bar frame series, readback and composite verdict must be read together to tell a system transition, a stretched swipe and an instant switch apart; separate daemons per scenario would not prove the same configured-mode boundary.
 - Spec basis：`.scratch/space-switch-animation/issues/04-real-machine-three-mode-evidence.md` 与 `.scratch/space-switch-animation/prototype.md`（采样方法、基线与判定边界）；ADR-0033 的两条读回判据。
 
-- Method：每个场景用临时目录里的独立配置与 socket 启一个临时 daemon（`CFFIXED_USER_HOME` 指向 probe 自建目录，不读写用户配置），记 `spool config effective`；采样线程每 ~16 ms 读 layer=24 的 `Window Server` 菜单栏 x、当前 Space id64 与菜单栏 Space 归属；通过 `SystemDesktop::switch_space` 传模式与时长切到另一个 managed Space，覆盖 `system`（默认不写配置）、`stretch` T=120/250/400（正负 delta）、`stretch` T=250/delta=2 三次重复、`instant`。
-- Pass：所有场景的 production outcome 为 `Switched`，current/active 都到达目标，落地后无双菜单栏；`system` 与 `stretch` 有连续中间帧，`instant` 没有；`spool config effective` 与观测模式/时长一致；三个 delta=2 重复场景落地耗时不按 delta 翻倍。场景矩阵与原始帧写入 `space-animation-frames.json`；distinctX/帧数/跨度是观测基线，不作为新判据。
+- Method：每个场景用临时目录里的独立配置与 socket 启一个临时 daemon（`CFFIXED_USER_HOME` 指向 probe 自建目录，不读写用户配置），记 `slat config effective`；采样线程每 ~16 ms 读 layer=24 的 `Window Server` 菜单栏 x、当前 Space id64 与菜单栏 Space 归属；通过 `SystemDesktop::switch_space` 传模式与时长切到另一个 managed Space，覆盖 `system`（默认不写配置）、`stretch` T=120/250/400（正负 delta）、`stretch` T=250/delta=2 三次重复、`instant`。
+- Pass：所有场景的 production outcome 为 `Switched`，current/active 都到达目标，落地后无双菜单栏；`system` 与 `stretch` 有连续中间帧，`instant` 没有；`slat config effective` 与观测模式/时长一致；三个 delta=2 重复场景落地耗时不按 delta 翻倍。场景矩阵与原始帧写入 `space-animation-frames.json`；distinctX/帧数/跨度是观测基线，不作为新判据。
 - Evidence boundary：显式 `system` 改键场景、自然滚动关闭机器上的 stretch 方向、`1000ms` 时长上界未测，保持 `待人工验收`；只有一个普通 Space、无 Accessibility、Socket 外部 daemon 占用或 Space 清单不可读时为 `BLOCKED`，不以帧数冒充通过。
 
 - Cleanup：通过 Local IPC 退出每个临时 daemon，恢复起跑 Space，确认无 helper/socket 残留。
@@ -435,7 +435,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、gui-session
 - Capability：Window rules ignore a real window
 
-- Method：写一份临时 `config.toml`：`keys = []`，`[windowRules]` 下规则的 `match` / `action` 写成 inline table，用 `bundleId = "com.example.spool.system.probe"` 与窗口标题匹配并执行 `ignore = true`。用临时 daemon 管理 helper pid，在 baseline reconcile 之后创建一个带该标题的真实 helper 窗口；从 daemon 日志读到 applied 的 ignore 裁决，并轮询 `dump` 确认该窗口从未成为受管行，同时用 live facts 证明窗口仍然存在。
+- Method：写一份临时 `config.toml`：`keys = []`，`[windowRules]` 下规则的 `match` / `action` 写成 inline table，用 `bundleId = "com.example.slat.system.probe"` 与窗口标题匹配并执行 `ignore = true`。用临时 daemon 管理 helper pid，在 baseline reconcile 之后创建一个带该标题的真实 helper 窗口；从 daemon 日志读到 applied 的 ignore 裁决，并轮询 `dump` 确认该窗口从未成为受管行，同时用 live facts 证明窗口仍然存在。
 - Pass：daemon 记录该窗口的 `action=ignore`、`result=applied` 裁决；窗口在轮询期间从未出现在 `dump` 的受管窗口里；窗口的 live facts 仍可读（没有消失）。bundle id 读取失败会让规则 unresolved、裁决不出现，从而判为 FAIL。
 - Evidence boundary：缺少 accessibility、helper 无法创建窗口、外部 daemon 占用 socket/热键、或 live facts 始终读不到时为 `BLOCKED`/`UNVERIFIED`；不得把 deterministic 测试当作本 case 的 `PASS`。
 
@@ -539,7 +539,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、textedit、chrome-or-electron
 - Capability：Representative real-application lifecycle
 
-- Method：对隐藏、恢复、最小化、恢复、红点关闭、完全退出和跨 Space 移动逐项记录前后 `spool status` 与 AX facts。
+- Method：对隐藏、恢复、最小化、恢复、红点关闭、完全退出和跨 Space 移动逐项记录前后 `slat status` 与 AX facts。
 - Status：当前 `UNVERIFIED`；尚无通用工具时不得手填 `PASS`。
 
 ### RM-RESCUE-001 — Orphan Rescue and write-refusal recovery
@@ -548,7 +548,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、fault-fixture
 - Capability：Orphan Rescue and write-refusal recovery
 
-- Method：构造屏外 orphan，运行 rescue；再用 Spool 自己 parked 的 helper 重复。
+- Method：构造屏外 orphan，运行 rescue；再用 Slat 自己 parked 的 helper 重复。
 - Status：当前 `UNVERIFIED`；不能用 Restore 用例冒充 Rescue。
 
 ### RM-FAIL-001 — Permission denial and platform failure boundaries
@@ -605,8 +605,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、chrome、visual-observation
 - Capability：Chrome tab transfer stays native without Slot Drag feedback
 
-- Method：Agent `prepare` 至少两个平铺 Slot，并在两个 Chrome window 中打开可转移的标签页；人类把一个 Chrome 标签拖出并放入另一个 Chrome window，过程中经过另一个 Spool Slot；保存截图或短录像后由 Agent `verify`。
-- Pass：Chrome 标签按原生 detach/merge 语义完成转移；全程不出现 Spool Slot Drag Handle、源 Slot 高亮、目标轮廓、hover active、ClosedHand cursor 或旧 Drop Zone 外框；松手后无残留反馈，Window Chain、Slot Profile 与 focus 不变。缺少 `chrome` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Method：Agent `prepare` 至少两个平铺 Slot，并在两个 Chrome window 中打开可转移的标签页；人类把一个 Chrome 标签拖出并放入另一个 Chrome window，过程中经过另一个 Slat Slot；保存截图或短录像后由 Agent `verify`。
+- Pass：Chrome 标签按原生 detach/merge 语义完成转移；全程不出现 Slat Slot Drag Handle、源 Slot 高亮、目标轮廓、hover active、ClosedHand cursor 或旧 Drop Zone 外框；松手后无残留反馈，Window Chain、Slot Profile 与 focus 不变。缺少 `chrome` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
 - Cleanup：恢复 Chrome window 与标签页，恢复 fixture 窗口、Space 与 daemon 状态，并执行 cleanup check。
 
 ### RM-VISUAL-005 — Toast scenes, replacement, and click pass-through
@@ -616,8 +616,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Capability：Toast scenes, replacement, and click pass-through
 - Granularity：The six Toast scenes, the latest-wins replacement, the click pass-through and the post-fade empty Overlay are ordered triggers of one transient-hint capability on the same temporary daemon and two-Space fixture; each scene is the same funnel with a different fact, so splitting them would repeat the fixture without isolating any independent setup or recovery.
 
-- Method：Agent `prepare` 一个临时 daemon：两个 user Space，每个 Space 一条两窗口 Window Chain，`toast` 用默认配置；人类依次切换一次 Space、开关 Monocle、关再开平铺、在 System Settings 打开 Stage Manager 触发暂停、循环一次比例预设、把焦点窗口切到 Floating 后再切回；随后快速连按两次 `spool` 快捷键切 Space 制造连替，再用系统原生快捷键或三指手势向另一个 Space 切一次；打开 Mission Control / Exposé 看 Toast 是否自动隐藏；让一个 App 进入原生全屏后切到该全屏 Space；最后在 Toast 停留期间点击它盖住的那个窗口的可见内容。全程保存截图或短录像，Agent 再 `verify`。
-- Pass：Space 场景显示的位置/长度是当前 Space 在其所属显示器 Space 条中的位置与长度并与真实落地 Space 一致，Space 条只有一项时不出 `1 / 1`；`MONOCLE ON` / `MONOCLE OFF`、`TILING ON` / `TILING OFF`、`TILING PAUSED` 下带 `Stage Manager` 副行、当前 share（如 `0.5`）、`FLOATING` / `TILING` 逐条与本条动作相符；每条大约停留 0.8s 后在 300ms 内淡出并自删，落点是**目标显示器的独立常驻跨 Space Toast 窗口**顶部居中（`visibleFrame` 顶部、字号随屏高成比例），不在该 Space 的 Interaction Overlay 上；用 `spool` 快捷键切 Space 时系统过渡动画期间就能看到 `3 / 4`，连按只显示最后一条、不排队、不叠字，系统落地到同一目标后不重复弹；系统原生切 Space 时通知一到达即见，不被 AX 快照重采或布局重排拖慢；Mission Control / Exposé 下 Toast 自动隐没、不被摊开成普通窗口，也不出现在窗口循环列表里；原生全屏 App 的 Space 上 Toast 仍出现在全屏内容上方（`FullScreenAuxiliary`）；Toast 可见期间点击落到它下面的真实窗口，焦点与窗口状态不变（整窗无条件穿透）；被拒绝或失败的操作不产生 Toast。切窗与 Monocle 开关相邻发生时应同时看到**焦点环**与 Toast：两者互不覆盖（环仍在焦点窗口外缘、Toast 仍在顶部居中），且任一都不会因为另一条在途而被吞掉；Toast 淡出完毕后 Interaction Overlay 仍为零可见图层、零输入形状；缺少 `multi-space`、`stage_manager` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Method：Agent `prepare` 一个临时 daemon：两个 user Space，每个 Space 一条两窗口 Window Chain，`toast` 用默认配置；人类依次切换一次 Space、开关 Monocle、关再开平铺、在 System Settings 打开 Stage Manager 触发暂停、循环一次比例预设、把焦点窗口切到 Floating 后再切回；随后快速连按两次 `slat` 快捷键切 Space 制造连替，再用系统原生快捷键或三指手势向另一个 Space 切一次；打开 Mission Control / Exposé 看 Toast 是否自动隐藏；让一个 App 进入原生全屏后切到该全屏 Space；最后在 Toast 停留期间点击它盖住的那个窗口的可见内容。全程保存截图或短录像，Agent 再 `verify`。
+- Pass：Space 场景显示的位置/长度是当前 Space 在其所属显示器 Space 条中的位置与长度并与真实落地 Space 一致，Space 条只有一项时不出 `1 / 1`；`MONOCLE ON` / `MONOCLE OFF`、`TILING ON` / `TILING OFF`、`TILING PAUSED` 下带 `Stage Manager` 副行、当前 share（如 `0.5`）、`FLOATING` / `TILING` 逐条与本条动作相符；每条大约停留 0.8s 后在 300ms 内淡出并自删，落点是**目标显示器的独立常驻跨 Space Toast 窗口**顶部居中（`visibleFrame` 顶部、字号随屏高成比例），不在该 Space 的 Interaction Overlay 上；用 `slat` 快捷键切 Space 时系统过渡动画期间就能看到 `3 / 4`，连按只显示最后一条、不排队、不叠字，系统落地到同一目标后不重复弹；系统原生切 Space 时通知一到达即见，不被 AX 快照重采或布局重排拖慢；Mission Control / Exposé 下 Toast 自动隐没、不被摊开成普通窗口，也不出现在窗口循环列表里；原生全屏 App 的 Space 上 Toast 仍出现在全屏内容上方（`FullScreenAuxiliary`）；Toast 可见期间点击落到它下面的真实窗口，焦点与窗口状态不变（整窗无条件穿透）；被拒绝或失败的操作不产生 Toast。切窗与 Monocle 开关相邻发生时应同时看到**焦点环**与 Toast：两者互不覆盖（环仍在焦点窗口外缘、Toast 仍在顶部居中），且任一都不会因为另一条在途而被吞掉；Toast 淡出完毕后 Interaction Overlay 仍为零可见图层、零输入形状；缺少 `multi-space`、`stage_manager` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
 - Evidence boundary：`ToastWindowFacts`（四个 collection behavior 位、`ignores_mouse_events`、`active_toast_count`、`frame`）与「Toast 不再进 `OverlayPanelFacts`」由确定性测试覆盖，本 case 只判人的观感与点击落点；切 Space 过渡中即见、原生全屏 App 上方可见、Mission Control 自动隐藏与跨屏 latest-wins 这四项是真机专属结论，登记为 `待人工验收`；暂停分支需要人类在 System Settings 开关 Stage Manager，Agent 不能代填。
 - Cleanup：关闭 Stage Manager 并恢复 System Settings 原状态，把两个 Space 恢复到起跑前的落点与聚焦，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
 
@@ -627,7 +627,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、multi-display、physical-input、visual-observation
 - Capability：Toast lands on the target display
 
-- Method：Agent `prepare` 一个临时 daemon：两块显示器各显示一个不同 Space；人类用 `spool` 的显示器聚焦命令与一次容器显示迁移，分别在两块屏之间来回切；再让 Agent 在两块屏各自的 Space 上用 `spool` 快捷键切一次 Space、用系统原生快捷键或手势再切一次，最后拔掉副屏再触发一次显示器聚焦；人类观察 Toast 出现的位置。保存截图或短录像，Agent 再 `verify`。
+- Method：Agent `prepare` 一个临时 daemon：两块显示器各显示一个不同 Space；人类用 `slat` 的显示器聚焦命令与一次容器显示迁移，分别在两块屏之间来回切；再让 Agent 在两块屏各自的 Space 上用 `slat` 快捷键切一次 Space、用系统原生快捷键或手势再切一次，最后拔掉副屏再触发一次显示器聚焦；人类观察 Toast 出现的位置。保存截图或短录像，Agent 再 `verify`。
 - Pass：显示器聚焦与容器显示迁移的 Toast 显示目标显示器的名字，并且出现在**目标显示器的独立常驻跨 Space Toast 窗口**顶部居中，不在源屏，也不在所属 Space 的 Interaction Overlay 上；Space 切换的 Toast 出现在新 Space 的 owner display 上；跨屏连续触发时前一块屏仍在途的 Toast 立即消失，任一时刻两块屏合起来至多一条最新提示；Toast 可见期间在两块屏上点击都穿透到真实窗口；把副屏拔掉后显示器场景不再产生 Toast（单显示器不发），已移除显示器上的在途 Toast 立即消失、它的常驻窗口被退休（`order_out`），其余显示器的常驻窗口继续驻留；缺少 `multi-display` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
 - Evidence boundary：Toast 的锚定显示器由领域侧事件目标决定，确定性测试只能证明锚点是目标 display 且跨屏 latest-wins 会撤掉其他屏的在途条目；实际落在哪块物理屏、跨屏是否错位、拔掉副屏后的观感必须由人眼确认，登记为 `待人工验收`。
 - Cleanup：把两块显示器恢复到原有 Space 与焦点顺序，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
@@ -674,7 +674,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Granularity：Enter, exit, toggle, the default chord, and the fullscreen-Space escape path are ordered phases of one system-window capability on the same fixture; splitting them would not prove the same chord enters and leaves a fullscreen Space.
 - Spec basis：`.scratch/native-fullscreen/spec.md` §3.1–§3.4。
 
-- Method：Agent `prepare` 一个临时 daemon，配置默认快捷键，准备普通平铺窗、替身/停车窗、浮窗与一个已全屏窗；人类依次对平铺窗执行 `spool action fullscreen enter`、`exit`、`toggle`，再按 `Alt+Shift+Enter` 验证默认切换，分别对替身窗、浮窗与已全屏窗触发进入与退出，在平铺关闭与 Stage Manager 暂停态下按 `Alt+Shift+Enter` 进入并退出全屏 Space，最后对无焦点状态触发一次并观察按键透传；保存截图或短录像，Agent 再 `verify`。
+- Method：Agent `prepare` 一个临时 daemon，配置默认快捷键，准备普通平铺窗、替身/停车窗、浮窗与一个已全屏窗；人类依次对平铺窗执行 `slat action fullscreen enter`、`exit`、`toggle`，再按 `Alt+Shift+Enter` 验证默认切换，分别对替身窗、浮窗与已全屏窗触发进入与退出，在平铺关闭与 Stage Manager 暂停态下按 `Alt+Shift+Enter` 进入并退出全屏 Space，最后对无焦点状态触发一次并观察按键透传；保存截图或短录像，Agent 再 `verify`。
 - Pass：`enterFullscreen` 让当前系统焦点窗进入独立 FullscreenApp Space，`exitFullscreen` 退出，`toggleFullscreen` 按实时全屏状态切换；替身/停车窗先 reveal 再进入；已全屏进入返回 `alreadyFullscreen`，未全屏退出返回 `notFullscreen`，无焦点返回 `noFocusedWindow` 且无副作用，不支持全屏返回 `unsupported`；平铺关闭与 Stage Manager 暂停态下命令与 `Alt+Shift+Enter` 均放行并在全屏 Space 内可退出；Monocle 标志不被清除且原生全屏 Space 不进入平铺树、不画焦点环。该项登记为 `待人工验收`，缺少 `multi-space`、`physical-input` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
 - Evidence boundary：六个 outcome、写回退与 reveal-first 由确定性测试覆盖；真实 AX 全屏过渡、全屏 Space 上的按键消费与替身视觉只能由真机/人眼确认，保持 `待人工验收` 且不勾选。
 - Cleanup：退出全屏并恢复所有 fixture 窗口、Space 与 daemon 状态，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
@@ -684,12 +684,12 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Class：human-required
 - Profile：macos-27、accessibility、physical-input、visual-observation
 - Capability：Close window and quit application (alt+w / alt+q)
-- Granularity：Closing tiled, stand-in, and fullscreen windows and quitting ordinary, windowless, Finder, and SpoolApp targets are ordered phases of one system focus-action capability; splitting them would not prove the same chords and protection rules end to end.
+- Granularity：Closing tiled, stand-in, and fullscreen windows and quitting ordinary, windowless, Finder, and SlatApp targets are ordered phases of one system focus-action capability; splitting them would not prove the same chords and protection rules end to end.
 - Spec basis：`.scratch/window-app-close-quit/spec.md` §3.1–§3.3。
 - Status：待人工验收（未勾选，未运行）。
 
-- Method：Agent `prepare` 一个临时 daemon，配置默认快捷键，准备平铺窗、替身/停车窗、原生全屏窗，以及普通应用（含无窗口菜单栏应用）、Finder 与 SpoolApp 窗口；人类依次对平铺窗、替身窗、全屏窗按 `Alt+W`（或执行 `spool action close-window`），再对普通应用、无窗口应用、Finder、SpoolApp 按 `Alt+Q`（或执行 `spool action quit-app`），并在平铺关闭与 Stage Manager 暂停态下重复一次，最后在无焦点窗口、无前台应用时各触发一次并观察按键透传，保存截图或短录像，Agent 再 `verify`。
-- Pass：`closeWindow` 通过原生 `AXCloseButton` 关闭实时焦点窗（含替身/停车窗先 reveal、浮窗、规则忽略窗、全屏窗），无焦点返回 `noFocusedWindow` 且按键透传，无关闭按钮或写入失败返回 `unsupported`；`quitApp` 让前台应用优雅退出（无窗口应用也可退出，未保存文档由应用正常弹确认框），无前台应用返回 `noFrontmostApp` 且按键透传，Finder（`com.apple.finder`）、daemon 自身 pid 与 bundle id 含 spool 的 SpoolApp 返回 `protected` 且不退出；平铺关闭与 Stage Manager 暂停态下命令与 `Alt+W` / `Alt+Q` 均放行；不合成 `Cmd+W` / `Cmd+Q`。该项登记为 `待人工验收`，缺少 `physical-input` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Method：Agent `prepare` 一个临时 daemon，配置默认快捷键，准备平铺窗、替身/停车窗、原生全屏窗，以及普通应用（含无窗口菜单栏应用）、Finder 与 SlatApp 窗口；人类依次对平铺窗、替身窗、全屏窗按 `Alt+W`（或执行 `slat action close-window`），再对普通应用、无窗口应用、Finder、SlatApp 按 `Alt+Q`（或执行 `slat action quit-app`），并在平铺关闭与 Stage Manager 暂停态下重复一次，最后在无焦点窗口、无前台应用时各触发一次并观察按键透传，保存截图或短录像，Agent 再 `verify`。
+- Pass：`closeWindow` 通过原生 `AXCloseButton` 关闭实时焦点窗（含替身/停车窗先 reveal、浮窗、规则忽略窗、全屏窗），无焦点返回 `noFocusedWindow` 且按键透传，无关闭按钮或写入失败返回 `unsupported`；`quitApp` 让前台应用优雅退出（无窗口应用也可退出，未保存文档由应用正常弹确认框），无前台应用返回 `noFrontmostApp` 且按键透传，Finder（`com.apple.finder`）、daemon 自身 pid 与 bundle id 含 slat 的 SlatApp 返回 `protected` 且不退出；平铺关闭与 Stage Manager 暂停态下命令与 `Alt+W` / `Alt+Q` 均放行；不合成 `Cmd+W` / `Cmd+Q`。该项登记为 `待人工验收`，缺少 `physical-input` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
 - Evidence boundary：全部 outcome、替身 reveal-first、保护规则、暂停放行与默认键位由确定性测试覆盖；真实 `AXCloseButton` 命中、`NSRunningApplication.terminate()` 的未保存确认框与按键消费只能由真机/人眼确认，保持 `待人工验收` 且不勾选。
 - Cleanup：关闭所有 fixture 窗口、恢复正常应用状态，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
 
@@ -700,7 +700,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Capability：Physical display plug, unplug, and cross-display focus
 
 - Method：人类拔插副屏，Agent 在每次变化前后记录 display、Space、window membership、focus 与最终可见性。
-- Pass：无窗口滞留屏外；副屏窗口不被错误吸到主屏；replug 后 Spool 不切换任何 Space、不改变焦点、不重排窗口，被重锚的停放窗口保持落点，且没有窗口留在所有屏之外。缺少 `multi-display` 或 `physical-input` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Pass：无窗口滞留屏外；副屏窗口不被错误吸到主屏；replug 后 Slat 不切换任何 Space、不改变焦点、不重排窗口，被重锚的停放窗口保持落点，且没有窗口留在所有屏之外。缺少 `multi-display` 或 `physical-input` 时记录 `BLOCKED`，不得写成 `PASS`。
 
 ### RM-DISPLAY-005 — Multi-display owner-screen split handles
 
@@ -722,7 +722,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Spec basis：`.scratch/space-lifecycle/spec.md` §1–§5。
 - Status：待人工验收（未勾选，未运行）。
 
-- Method：Agent `prepare` 一个临时 daemon，使用默认快捷键配置，并在至少有两个普通桌面 Space 的显示器上准备 fixture；人类用 `ctrl+alt+n` 与 `spool action space create` 创建 Space，用 `ctrl+alt+[` / `ctrl+alt+]` 与 `spool action space reorder <prev|next|<index>>` 重排，用 `ctrl+alt+backspace` 与 `spool action space destroy [current|index:<n>|<space-id>]` 销毁，并验证最后一个桌面 Space 与全屏 Space 的拒绝路径；保存截图或短录像，Agent 再 `verify`。
+- Method：Agent `prepare` 一个临时 daemon，使用默认快捷键配置，并在至少有两个普通桌面 Space 的显示器上准备 fixture；人类用 `ctrl+alt+n` 与 `slat action space create` 创建 Space，用 `ctrl+alt+[` / `ctrl+alt+]` 与 `slat action space reorder <prev|next|<index>>` 重排，用 `ctrl+alt+backspace` 与 `slat action space destroy [current|index:<n>|<space-id>]` 销毁，并验证最后一个桌面 Space 与全屏 Space 的拒绝路径；保存截图或短录像，Agent 再 `verify`。
 - Pass：`createSpace` 在焦点显示器新建一个普通桌面 Space、返回 `created` 与 `spaceId`，结束后 Mission Control 关闭且无 `ExposeShieldWindow` / Spaces Bar 残留；`destroySpace` 销毁请求的普通桌面 Space、拒绝最后一个桌面 Space 与全屏 Space、返回文档化 outcome 且 Mission Control 关闭；`moveSpace` 在同一显示器内重排当前普通桌面 Space、返回 `moved` 及 `spaceId` 与 1-based `index`，同位置返回 `noChange`，越界返回 `outOfRange`，全屏 Space 返回 `refused`；三项操作全程不移动鼠标指针；`ctrl+alt+n/backspace/[/]` 与 CLI 子命令均可用；缺少 `multi-space`、`physical-input` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。该项登记为 `待人工验收` 且保持未勾选。
 - Evidence boundary：全部 outcome、护栏、索引计算、默认 4 条绑定、CLI 解析与 RPC 参数由确定性测试覆盖；真实 Mission Control 弹窗与关闭、AX 节点命中、私有 SPI 读回与指针不动只能由真机确认。
 - Cleanup：恢复原 Space 顺序与当前 Space，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
@@ -749,7 +749,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Status：待人工验收（未勾选，未运行）。
 
 - Method：Agent `prepare` 一个临时 daemon，在 Space 1 准备至少两个超过槽位最小尺寸的窗口，使其成为常驻替身（`SnapshotProxy`，真实窗已 park，代理窗口在屏）；人类用系统快捷键离开 Space 1 到相邻 Space，再快速切回 Space 1（可重复来回切换并穿插一次 swap/容器缩放），随后观察 Space 1 的槽位并保存截图或短录像，由 Agent `verify`。
-- Pass：系统快捷键离开 Space 1 时离开 Space 的常驻替身不主动 `dismiss`/`unregister_snapshot`，切回后代理窗口仍在原目标槽位正常显示，真实窗口保持 park；反复快速切换后每个 `SnapshotProxy` 槽位都不出现静默空洞；单 Space 可见方案保持不变（代理只绑定所属单个 Space，不跨 Space 呈现）；`spool status --windows --json` 对缺失代理不再误报 `onscreen = true`；缺少 `accessibility`、`multi-space` 或 `visual-observation` 时记录 `BLOCKED` 而不是 `PASS`；该项登记为 `待人工验收` 且保持未勾选。
+- Pass：系统快捷键离开 Space 1 时离开 Space 的常驻替身不主动 `dismiss`/`unregister_snapshot`，切回后代理窗口仍在原目标槽位正常显示，真实窗口保持 park；反复快速切换后每个 `SnapshotProxy` 槽位都不出现静默空洞；单 Space 可见方案保持不变（代理只绑定所属单个 Space，不跨 Space 呈现）；`slat status --windows --json` 对缺失代理不再误报 `onscreen = true`；缺少 `accessibility`、`multi-space` 或 `visual-observation` 时记录 `BLOCKED` 而不是 `PASS`；该项登记为 `待人工验收` 且保持未勾选。
 - Evidence boundary：`landing: None` 中断保留替身并贴齐目标 rect、`reconcile_standin_spaces` 对可见 Space 缺失代理的补呈现、非可见 Space 不跨 Space 呈现、`capture_failed` 状态一致与 dump 的 `onscreen` 由确定性测试覆盖；真实 macOS 系统快捷键切 Space 时 AppKit 动画中断与单 Space 原生隐藏/显现只能由真机确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
 
@@ -774,7 +774,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Spec basis：`.scratch/clamped-standin-retention/spec.md` §1–§3。
 - Status：待人工验收（未勾选，未运行）。
 
-- Method：Agent `prepare` 一个临时 daemon，在 Space 1 准备一个因最小尺寸被应用 clamp、无法落到目标槽位的窗口并使其停在常驻替身（`SnapshotProxy`）后；人类观察 spool 重复尝试写入真实窗口期间槽位上的常驻替身始终可见，不应出现空槽；随后切到另一个 Space 再切回 Space 1，确认常驻替身已在槽位中原生显示、没有延迟重建的弹出，保存截图或短录像后由 Agent `verify`。
+- Method：Agent `prepare` 一个临时 daemon，在 Space 1 准备一个因最小尺寸被应用 clamp、无法落到目标槽位的窗口并使其停在常驻替身（`SnapshotProxy`）后；人类观察 slat 重复尝试写入真实窗口期间槽位上的常驻替身始终可见，不应出现空槽；随后切到另一个 Space 再切回 Space 1，确认常驻替身已在槽位中原生显示、没有延迟重建的弹出，保存截图或短录像后由 Agent `verify`。
 - Pass：被 clamp 的 `PlaceRealWindow` 写入不会撤掉常驻替身，`LayoutMemory` 保持 `SnapshotProxy` 直到读回确认真实窗口真正落位；有界 clamp episode 输出保留替身的 `Notice` 诊断；切回 Space 1 时替身已经就位、无空槽与重建弹出，正常落位的窗口仍照常淡出替身；缺少 `accessibility` 或 `visual-observation` 时记录 `BLOCKED` 而不是 `PASS`；该项登记为 `待人工验收` 且保持未勾选。
 - Evidence boundary：clamped 保留替身、正常落位淡出替身、`Notice` 诊断与有界重试由确定性测试覆盖；真实应用 clamp 行为与切 Space 时 AppKit 原生隐藏/显现只能由真机确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
@@ -788,7 +788,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Granularity：Direct Space move and zero-flash background creation share one temporary daemon with two Spaces because both are the same ADR-0024 Space-binding capability observed from one Space transition: the moved stand-in must appear on the target Space while the background creation must never flash the active Space; splitting them would duplicate the two-Space fixture without isolating an independent setup.
 - Status：待人工验收（未勾选，未运行）。
 
-- Method：Agent `prepare` 一个临时 daemon，在 Space 1 准备至少一个常驻替身（`SnapshotProxy`）的窗口并触发其跨 Space 移窗（规则或命令均可），同时在 Space 2 触发一个后台 Space 的新建替身；人类观察移窗前后的当前 Space 无该替身在当前 Space 闪现，切到目标 Space 后确认原替身（保留截图/chrome）已直接出现在目标槽位，且 `spool status --windows --json` 与 `standin-space` 诊断可见有界 `Notice`，保存截图或短录像后由 Agent `verify`。
+- Method：Agent `prepare` 一个临时 daemon，在 Space 1 准备至少一个常驻替身（`SnapshotProxy`）的窗口并触发其跨 Space 移窗（规则或命令均可），同时在 Space 2 触发一个后台 Space 的新建替身；人类观察移窗前后的当前 Space 无该替身在当前 Space 闪现，切到目标 Space 后确认原替身（保留截图/chrome）已直接出现在目标槽位，且 `slat status --windows --json` 与 `standin-space` 诊断可见有界 `Notice`，保存截图或短录像后由 Agent `verify`。
 - Pass：跨 Space 移窗复用已上屏替身，不出现 `retire`/空白重建；后台 Space 零闪现新建序列（屏外 + `alpha=0` → `orderFront` → 搬移读回 → `setFrame` → `alpha=1`）不在当前 Space 闪现；搬移失败时自动回退 `retire` + `PendingRebuild` 并可见报错；`managed=false` 与 `can_join_all_spaces=false` 保持不变；缺少 `accessibility`、`multi-space` 或 `visual-observation` 时记录 `BLOCKED` 而不是 `PASS`；该项登记为 `待人工验收` 且保持未勾选。
 - Evidence boundary：跨 Space 复用与回退、错位对账先搬后回退、零闪现步骤顺序与失败自清理由确定性测试覆盖；真实 macOS Space 切换下的可见性、无闪现观感与 `SLSMoveWindowsToManagedSpace` 跨全屏/Mission Control 行为只能由真机确认。
 - Cleanup：通过 Local IPC 退出临时 daemon，恢复被移动的窗口与 Space，并执行 cleanup check。
@@ -855,7 +855,7 @@ Closeout is blocked on hardware, not on the runtime change. The host has one dis
 
 Standalone runs at the same commit: `RM-SPACE-002` run `20261120T173526-52288` PASS, duration `12.525s`, window IDs `170720,170721`; `RM-DISPLAY-003` run `20261120T173550-52590` BLOCKED with no window IDs. In the core run, `RM-SPACE-002` PASSed in `11.883s` with window IDs `170618,170619` and `RM-DISPLAY-003` was BLOCKED in `6.727s`.
 
-Closing this runtime commit requires reconnecting a second display, re-running `./scripts/real-machine-regression run --suite core --json` plus `./scripts/real-machine-regression run --case RM-SPACE-002 --json`, `./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` and `./scripts/real-machine-regression run --case RM-DISPLAY-004 --json` against the clean runtime commit, and only then replacing this section with a PASS core suite and refreshing the affected `spool-feature-evidence-v1` documents. On the current single-display host, both display-move cases remain `BLOCKED`, not `PASS`. No evidence-only PASS commit was made: no `.scratch/*/evidence.json` was re-pointed at this commit, and `./scripts/check` passes only because this marker short-circuits the evidence contract.
+Closing this runtime commit requires reconnecting a second display, re-running `./scripts/real-machine-regression run --suite core --json` plus `./scripts/real-machine-regression run --case RM-SPACE-002 --json`, `./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` and `./scripts/real-machine-regression run --case RM-DISPLAY-004 --json` against the clean runtime commit, and only then replacing this section with a PASS core suite and refreshing the affected `slat-feature-evidence-v1` documents. On the current single-display host, both display-move cases remain `BLOCKED`, not `PASS`. No evidence-only PASS commit was made: no `.scratch/*/evidence.json` was re-pointed at this commit, and `./scripts/check` passes only because this marker short-circuits the evidence contract.
 
 ### Runtime code commit 与 evidence-only descendant
 

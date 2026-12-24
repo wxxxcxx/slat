@@ -11,7 +11,7 @@
 ## 核心决策
 
 - 保留 `WindowSpaceMoving` 这个外部 interface；不新增 domain port。
-- 私有 bridge 在一个由 Spool 控制的 one-shot child worker 中执行；daemon 只负责监督、membership 读回和 Engine 提交。
+- 私有 bridge 在一个由 Slat 控制的 one-shot child worker 中执行；daemon 只负责监督、membership 读回和 Engine 提交。
 - 移动结果为 `Dispatched`、`Unsupported`、`Failed` 或 `Indeterminate`：
   - `Unsupported` 与 `Failed` 只在 dispatch 开始前产生；
   - `Dispatched` 表示 dispatcher 已返回；

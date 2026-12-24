@@ -2,7 +2,7 @@
 
 ## Background & Goal
 
-Spool 目前存在 5 套并行的布局与写窗入口（Settled Pass、Interactive Pass、Maximize/Monocle 独立管线、指针拖拽释放、以及 Appeared/Tab/Toggle 等多处裸写 `WindowWriting::write`），且动画是否触发被硬编码绑在调用方白名单 `PassOrigin::begins_layout_animation()` 上。
+Slat 目前存在 5 套并行的布局与写窗入口（Settled Pass、Interactive Pass、Maximize/Monocle 独立管线、指针拖拽释放、以及 Appeared/Tab/Toggle 等多处裸写 `WindowWriting::write`），且动画是否触发被硬编码绑在调用方白名单 `PassOrigin::begins_layout_animation()` 上。
 
 这导致了系统性的体验割裂与维护成本：
 - 切换浮动（`ToggleFloating`）走 `apply_reflow_layout` → `PassOrigin::Background`，导致平铺窗口重排动画直接消失；

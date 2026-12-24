@@ -1,4 +1,4 @@
-# Spool 分割把手拖拽实时跟随规格（Drag-Follow Stand-In）
+# Slat 分割把手拖拽实时跟随规格（Drag-Follow Stand-In）
 
 > **Status:** `ready-for-agent`（2026-11-28 owner 裁决全部开放问题，见 `## 开放问题`）
 >
@@ -8,11 +8,11 @@
 
 拖动 Split Handle 时，用户只看到把手移动、比例预览（Focus Backdrop / 容器比例）变化，**受影响窗口纹丝不动**；松手瞬间所有受影响窗口一次性跳到新 frame。整个过程缺乏「窗口跟着把手走」的直接操纵感：用户在拖拽过程中得不到目标布局的视觉反馈，松手后的跳变也无法预期。
 
-现状是成文设计而非成本妥协：ADR-0014 §4 明确「拖动过程只更新 domain ratio、拖拽目标 overlay 和窗口树，不写被管理窗口」，并把「拖动期间持续写真实窗口」列为已否决方案（会放大输入延迟、让 proxy 边界闪烁）。`.scratch/split-handle-bounds/issues/03` 用真实证据支撑了同一结论：连续对 Chrome 下发 AX resize 会让拖动明显不跟手。本规格**不推翻**这条决策，而是在它之上补回「视觉跟随」：真实窗口的写入节奏保持一次落位不变，跟随由 Spool 自有的替身窗口承担。
+现状是成文设计而非成本妥协：ADR-0014 §4 明确「拖动过程只更新 domain ratio、拖拽目标 overlay 和窗口树，不写被管理窗口」，并把「拖动期间持续写真实窗口」列为已否决方案（会放大输入延迟、让 proxy 边界闪烁）。`.scratch/split-handle-bounds/issues/03` 用真实证据支撑了同一结论：连续对 Chrome 下发 AX resize 会让拖动明显不跟手。本规格**不推翻**这条决策，而是在它之上补回「视觉跟随」：真实窗口的写入节奏保持一次落位不变，跟随由 Slat 自有的替身窗口承担。
 
 ## 解决方案
 
-拖拽开始（MouseDown）时，把**受这次分割调整影响的窗口**换成替身（Stand-In）：真实窗口保持原 frame 不动，替身以不透明截图覆盖在各自容器的当前矩形上。拖拽的每个 tick（引擎 Loop 合并后的指针批次，≤60 次/秒），用与新树一致的预览 frame 更新这些替身——替身是 Spool 自己的 `NSWindow`，`setFrame` 是进程内调用，没有 AX 往返、没有跨进程异步，跟随因此是平滑的。
+拖拽开始（MouseDown）时，把**受这次分割调整影响的窗口**换成替身（Stand-In）：真实窗口保持原 frame 不动，替身以不透明截图覆盖在各自容器的当前矩形上。拖拽的每个 tick（引擎 Loop 合并后的指针批次，≤60 次/秒），用与新树一致的预览 frame 更新这些替身——替身是 Slat 自己的 `NSWindow`，`setFrame` 是进程内调用，没有 AX 往返、没有跨进程异步，跟随因此是平滑的。
 
 松手（MouseUp）时，现有的交互式落地路径**原样保留**：按缓存约束做一次三态判断，对 Normal / Centered 窗口写真实 frame，对跨入 Snapshot Proxy 的窗口离屏停放；写入成功后才撤离替身（ADR-0021 的先覆盖后撤离次序不变，真实窗口在替身覆盖下完成位移，用户看不到跳变）。中途取消（Space 离开、应用终止、daemon 停止）只需撤离拖拽期替身——真实窗口从未移动过，取消路径**零窗口写入**。
 
@@ -79,7 +79,7 @@ owner 原话「把所有窗口都换掉」的整 Space 替身化作为替代方�
 - **好测试只断言外部行为**：writer 端口收到的调用、替身呈现端口收到的 rect 序列、比例与 Slot Profile 的终值；不断言内部遍历顺序。
 - **确定性测试**（复用既有 seam，不新建）：
   - domain 层 recording writer 测试（布局层的既有先例）：拖拽 tick 序列期间 writer 零调用；替身预览 rect 与同参数落地时的落地 rect 一致（同一计算的两个 sink 必须给出同一几何——这是「无二次跳动」的确定性表达）。
-  - daemon 层 fake ports 测试（`spool-testkit` 既有 fake）：MouseDown 呈现集合 = 级联集合；每 tick 每受影响窗口恰好一次 `present`；MouseUp 恰好一次交互式落地且先写后撤；取消只撤不写。
+  - daemon 层 fake ports 测试（`slat-testkit` 既有 fake）：MouseDown 呈现集合 = 级联集合；每 tick 每受影响窗口恰好一次 `present`；MouseUp 恰好一次交互式落地且先写后撤；取消只撤不写。
   - ResizeRequest 抑制：手势期间 aspect 漂移不产生真实窗口停车；落地后恢复。
   - 三态跨越：预览跨入/跨出 Snapshot Proxy 的 tick 行为与落地行为一致。
 - **真机验收**（全部 `待人工验收`，按 `docs/agents/real-machine-regression.md` 登记，不在本设计轮执行）：
@@ -92,7 +92,7 @@ owner 原话「把所有窗口都换掉」的整 Space 替身化作为替代方�
 ## 不在范围内
 
 - **#82 多显示器语义**（`.scratch/multi-display/spec.md`，`ready-for-human`）：本特性严格按 ADR-0022 的 per-Space / owner display 几何工作，不设计跨屏跟随、不碰 owner display 推导的修订。
-- **#109 窗口动画**（屏外瞬时 + 屏内保留，`.scratch/window-move-animation/`，等 owner 调研）：本特性真实窗口落地保持 `InstantTransition`；「跟随」由 Spool 自有替身承载，不进入 `WindowWriting` / `TransitionPolicy` seam，不引入对外部窗口的补间。两者互不阻塞，ADR-0040 写明边界。
+- **#109 窗口动画**（屏外瞬时 + 屏内保留，`.scratch/window-move-animation/`，等 owner 调研）：本特性真实窗口落地保持 `InstantTransition`；「跟随」由 Slat 自有替身承载，不进入 `WindowWriting` / `TransitionPolicy` seam，不引入对外部窗口的补间。两者互不阻塞，ADR-0040 写明边界。
 - 替身实时画面（SCStream 活捕捉）：替身内容维持静态截图 + 缩放（ADR-0025），拖拽期间不做实时重截以换取确定性成本。
 - Slot Drag（拖窗换位）的跟随预览：slot drag 的预览形态维持 backdrop outline，本特性不扩展到它。
 - 键盘 ratio 快捷键、`layout profile set`、跨屏移动等非指针路径的视觉动画。

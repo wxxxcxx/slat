@@ -17,7 +17,7 @@
       "close test ran on 10 never-shown off-screen helper windows"
     ],
     "on_screen_windows" : 25,
-    "other_spool_daemon" : "spool run pid 29310 running during the run",
+    "other_slat_daemon" : "slat run pid 29310 running during the run",
     "per_pid" : [
       {
         "app" : "Activity Monitor",
@@ -27,7 +27,7 @@
         "windows" : 1
       },
       {
-        "app" : "spool",
+        "app" : "slat",
         "facts_ok" : 6,
         "millis" : 8.122,
         "pid" : 29310,

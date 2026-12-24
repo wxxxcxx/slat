@@ -22,14 +22,14 @@
     501.5,
     321.0
   ],
-  "dragLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79/drag.jsonl",
+  "dragLog": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79/drag.jsonl",
   "dragHandle": [
     501.5,
     321.0
   ],
   "screenshots": [
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79/mid-animation.png",
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79/after-landing.png"
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79/mid-animation.png",
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79/after-landing.png"
   ],
   "commands": [
     {
@@ -59,8 +59,8 @@
       "latencyMs": 636.4
     }
   ],
-  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79/cg.jsonl",
-  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79/daemon.log",
+  "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79/daemon.log",
   "analysis": {
     "verdict": false,
     "violations": [
@@ -604,5 +604,5 @@
     "stand-in 241784 (helper 241772) did not end on the target rect",
     "takeover: no cascade stand-in followed the pointer 1:1 (pointer 70.0pt, deltas [])"
   ],
-  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79"
+  "fixtureRoot": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795969244326-46aa79"
 }

@@ -9,7 +9,7 @@ set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 guard="$repo_root/scripts/check-file-policy"
-tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/spool-file-policy-tests.XXXXXX")
+tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/slat-file-policy-tests.XXXXXX")
 trap 'rm -rf "$tmp_root"' EXIT HUP INT TERM
 
 fail() {

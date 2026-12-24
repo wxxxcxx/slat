@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/layer-model/issues/07-real-machine-acceptance.md",
   "outcome": "BLOCKED",
   "runtime_commit": "a79641747a7c17e89aca729c393668e6f11e494f",
@@ -76,7 +76,7 @@
       {
         "command": "cargo test --workspace",
         "status": "PASS",
-        "detail": "1326 passed, 0 failed. A first attempt failed only to LINK spool-platform doctests while ./scripts/test-fast compiled into the same target/ concurrently; re-running the workspace alone passed. Recorded once, not retried again."
+        "detail": "1326 passed, 0 failed. A first attempt failed only to LINK slat-platform doctests while ./scripts/test-fast compiled into the same target/ concurrently; re-running the workspace alone passed. Recorded once, not retried again."
       },
       {
         "command": "./scripts/test-fast",
@@ -94,7 +94,7 @@
   },
   "probe_only_change": {
     "kind": "probe",
-    "file": "crates/spool-platform/src/bin/spool_system_probe/interaction.rs",
+    "file": "crates/slat-platform/src/bin/slat_system_probe/interaction.rs",
     "introduced_by": "0f226a7f",
     "no_product_files_in_diff": true,
     "what_was_wrong": "The underlay contract assertion compared the installed input shape against rectangles localised with display.frame.origin, but the panel's installed shape is expressed against the PANEL frame (ShapeModel::desired subtracts window_frame). The panel frame is the union of the band and every handle, so when the band is display.visible_frame the two origin spaces differ by the menu-bar inset: exactly 31pt on this host. Observed shape rects (100,69,24,18) and (300,169,8,64) were 31pt lower in y than the probe's expectation while every x, width and height matched exactly.",
@@ -133,7 +133,7 @@
         "evidence/screencapturekit-window-225466.png"
       ],
       "screenshot_pixels": "140x428 (14495 bytes)",
-      "unverified_sub_fact": "standin_space_membership=unverified reason:skylight-reported-no-space (window 225477). The probe treats a transient window that SkyLight reports in no Space as an intentional skip rather than a failure: crates/spool-platform/src/bin/spool-system-probe.rs:2649-2658. The asserted facts are transient:true and can_join_all_spaces:false, both observed true. This sub-fact is NOT a PASS and stays unverified; it matters for ticket 07's Space-membership acceptance item.",
+      "unverified_sub_fact": "standin_space_membership=unverified reason:skylight-reported-no-space (window 225477). The probe treats a transient window that SkyLight reports in no Space as an intentional skip rather than a failure: crates/slat-platform/src/bin/slat-system-probe.rs:2649-2658. The asserted facts are transient:true and can_join_all_spaces:false, both observed true. This sub-fact is NOT a PASS and stays unverified; it matters for ticket 07's Space-membership acceptance item.",
       "standin_badge": "48x48 owner_pid 67323 icon_present:true, above_snapshot:true",
       "clean_rerun": {
         "run_id": "20261127T190047-6331",
@@ -169,7 +169,7 @@
       "reason": "environment: the owner's Google Chrome window #203532 (layer 0, bounds X=12 Y=43 W=1163 H=1025) persistently covers the fixture's Slot Drag Handle point (112,109) on Space 1. The underlay panel #225620/#226057 was onscreen at BelowNormal(-1), which is below a layer-0 window, so the WindowServer hit test correctly returned the covering window. The probe's premise is an unobstructed handle pixel and it has no 'legitimately occluded' branch. Not a product defect and not retried beyond the attempt cap.",
       "run_1_note": "First attempt failed earlier, on the probe-localisation bug described in probe_only_change (31pt menu-bar offset). That assertion passes after the fix.",
       "positive_observation": "This is ticket 07's '被遮住的把手不吃点击' requirement observed live: an occluded handle did not eat the click and the click fell through to the covering window.",
-      "not_retryable": "Could not be retargeted to an empty Space: canonical_user_space (scripts/real-machine-regression:1006) and spool_system_probe/rules.rs:132 both hard-code user_spaces[0] with no flag, env var or config; prepare_probe_space has no target parameter."
+      "not_retryable": "Could not be retargeted to an empty Space: canonical_user_space (scripts/real-machine-regression:1006) and slat_system_probe/rules.rs:132 both hard-code user_spaces[0] with no flag, env var or config; prepare_probe_space has no target parameter."
     },
     {
       "case": "RM-SPACE-001",
@@ -194,7 +194,7 @@
         "20261127T183532-76917"
       ],
       "criterion": "Chain-head window enters the target Space and leaves the source; source chain keeps the successor with focus; default follow=false leaves the daemon on the source Space; exactly one forward and one restore moveContainerToSpace.",
-      "cause": "The temporary daemon's `switchSpace` RPC to target Space 8374 returned outcome=failed. Engine diagnostic (category desktop, level error, both attempts, identical): reason \"the native Space gesture did not land; no private current-Space write was attempted\", space 8374, display E92F715F. The failing RPC is id split-space-switch-target (crates/spool-platform/src/bin/spool_system_probe/split_space_move.rs:145), which is the FORWARD switch to the target and runs before any moveContainerToSpace.",
+      "cause": "The temporary daemon's `switchSpace` RPC to target Space 8374 returned outcome=failed. Engine diagnostic (category desktop, level error, both attempts, identical): reason \"the native Space gesture did not land; no private current-Space write was attempted\", space 8374, display E92F715F. The failing RPC is id split-space-switch-target (crates/slat-platform/src/bin/slat_system_probe/split_space_move.rs:145), which is the FORWARD switch to the target and runs before any moveContainerToSpace.",
       "consequence_not_cause": "The probe's end-of-case best-effort restore also failed because the desktop was already left on Space 1. That line (space_restored=space:8374 outcome:Failed observed:Some(SpaceId(1))) is a consequence, not the cause.",
       "key_contrast": "RM-SPACE-001 PASSes and its log shows a successful PROBE in-process switch to the same Space 8374 (original:1 target:8374 restored:1). The delta is the DRIVER: in-process SystemDesktop::switch_space lands, the daemon's native gesture over IPC does not.",
       "record_correction": "Two earlier verbal attributions were wrong and were corrected from the daemon log: that the window-move step failed, and that the restore was refused. Both are superseded by the cause above.",
@@ -559,8 +559,8 @@
     ]
   },
   "desktop_restore": {
-    "owner_daemon": "quit through Local IPC at 18:20 with the owner's approval; NOT restarted (the coordinator said to leave it stopped until told otherwise). Restore recipe recorded: cwd /Users/W/Workspace/Personal/spool, binary .build/product/spool run.",
-    "socket": "/tmp/spool.sock free",
+    "owner_daemon": "quit through Local IPC at 18:20 with the owner's approval; NOT restarted (the coordinator said to leave it stopped until told otherwise). Restore recipe recorded: cwd /Users/W/Workspace/Personal/slat, binary .build/product/slat run.",
+    "socket": "/tmp/slat.sock free",
     "helpers_or_probe_residue": "none",
     "space_8374": "appeared on its own mid-session (not created by this worker) and was left untouched",
     "spaces_deleted": "none — no Space was created, so nothing was deleted",

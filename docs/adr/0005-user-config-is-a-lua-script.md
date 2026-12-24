@@ -1,12 +1,12 @@
 # 用户配置是一段 Lua 脚本，`init.lua` 的一份默认文件是唯一真值源
 
-配置最初是 `~/.config/spool/config.json`。纯声明式 JSON 装不下快捷键动作表，也装不下任何条件逻辑。
+配置最初是 `~/.config/slat/config.json`。纯声明式 JSON 装不下快捷键动作表，也装不下任何条件逻辑。
 
-决定把配置改成 Lua 脚本 `~/.config/spool/init.lua`：所有字段直接写成全局变量，`keys` 表列出全部快捷键。Final Cutover 后由 `mlua` 的 vendored Lua 5.4.7 feature 在 Rust `spool-config` 中求值；Swift `CLua` target 已删除。
+决定把配置改成 Lua 脚本 `~/.config/slat/init.lua`：所有字段直接写成全局变量，`keys` 表列出全部快捷键。Final Cutover 后由 `mlua` 的 vendored Lua 5.4.7 feature 在 Rust `slat-config` 中求值；Swift `CLua` target 已删除。
 
 配套的三条硬约束：
 
-1. **`LayoutConfig.default.keyBindings` 是空列表**，57 条默认快捷键只存在于 `crates/spool-config/resources/default.lua` 一处。用户写 `keys = {}` 或配置语法错误时，不该被 Swift 侧硬编码的默认值意外恢复快捷键。
+1. **`LayoutConfig.default.keyBindings` 是空列表**，57 条默认快捷键只存在于 `crates/slat-config/resources/default.lua` 一处。用户写 `keys = {}` 或配置语法错误时，不该被 Swift 侧硬编码的默认值意外恢复快捷键。
 2. **沙箱**：求值配置时清掉 `coroutine` / `pcall` / `xpcall` / `error`，并施加 instruction 与墙钟双预算。实测 `while true do pcall(function() while true do end end) end` 在清掉 `pcall` 后 0.95 毫秒中止；清掉之前超过 320 秒不返回。
 3. **整份回退**：配置任何一处非法（语法、运行时、超时、类型不符、非法 chord、重复 chord），stderr 打印一行带 `config.lua:<行号>` 的错误，然后使用全部内置默认值继续启动。
 
@@ -20,4 +20,4 @@
 
 配置求值时抛出的错误无法被用户 Lua 代码捕获（`pcall` 已拆掉），这是结构性选择而非疏漏 —— 纯 Lua 无法重新装回真正的错误捕获，那需要 C 层的 `setjmp`/`longjmp`。
 
-旧版的 `spool.setup{...}` 格式不会被识别，会在索引 `spool` 全局时失败并静默回退默认。用户不主动检查不会知道，这一点已与操作者确认接受。
+旧版的 `slat.setup{...}` 格式不会被识别，会在索引 `slat` 全局时失败并静默回退默认。用户不主动检查不会知道，这一点已与操作者确认接受。

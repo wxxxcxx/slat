@@ -4,9 +4,9 @@
 
 macOS 的公开 Accessibility API 能改 frame，却不能把第三方窗口改属到另一个 managed Space。可用的 SIP-on 路径是 WindowServer private bridge，它异步执行且没有完成回执；一旦 dispatcher 在当前进程内触发 signal、Objective-C exception 或协议失败，整个 daemon 可能退出。
 
-决定由 `WindowSpaceMoving::move_windows_to_space(&[WindowId], SpaceId)` 保持外部 seam，但具体私有调用只在 Spool 的 same-executable hidden worker 中执行。daemon 负责版本化的一帧请求、完整窗口 ID batch、硬超时、输出上限、kill/reap 和结果分类；Mach-O 解析与 ObjC/SLS dispatch 不得在 daemon 地址空间运行。
+决定由 `WindowSpaceMoving::move_windows_to_space(&[WindowId], SpaceId)` 保持外部 seam，但具体私有调用只在 Slat 的 same-executable hidden worker 中执行。daemon 负责版本化的一帧请求、完整窗口 ID batch、硬超时、输出上限、kill/reap 和结果分类；Mach-O 解析与 ObjC/SLS dispatch 不得在 daemon 地址空间运行。
 
-私有 worker 的 wire request/reply/event、framing 与 typed event 状态机位于只供内部使用的 `spool-window-space-worker-protocol` crate。`spool-platform` 只消费该协议并实现 capability adapter；其 `window_space_worker` 按进程监督、backend 选择和 Mach-O symbol resolution 拆分，不重新定义 IPC 协议。`scripts/check-workspace` 锁定这一依赖方向与模块集合。
+私有 worker 的 wire request/reply/event、framing 与 typed event 状态机位于只供内部使用的 `slat-window-space-worker-protocol` crate。`slat-platform` 只消费该协议并实现 capability adapter；其 `window_space_worker` 按进程监督、backend 选择和 Mach-O symbol resolution 拆分，不重新定义 IPC 协议。`scripts/check-workspace` 锁定这一依赖方向与模块集合。
 
 平台移动结果区分 `dispatched`、`unsupported`、`failed` 与 `indeterminate`。worker 在产生任何 dispatch 副作用前完成 capability 与对象准备：bridged symbol、class、initializer 与 ABI 全部可用时选择桥；仅当 symbol/class/initializer 确定缺失且旧 `SLSMoveWindowsToManagedSpace` 可用时才选择 legacy。ABI mismatch 返回 `unsupported`，bridge operation preparation failure 返回 `failed`，二者都不 fallback。backend 选定后，worker 先发出 `started`，此后绝不 fallback。`unsupported` 与 `failed` 只表示 dispatch 开始前没有副作用；`dispatched` 表示 dispatcher 已返回；`indeterminate` 表示 `started` 后发生 signal、超时、输出截断或协议损坏，副作用可能存在。
 
@@ -17,7 +17,7 @@ private dispatcher 是异步入队调用。worker 在 dispatcher 返回后短暂
 ## 考虑过的方案
 
 - **用公开 AX frame 写入跨越显示器边界**：否决。它可以改变坐标，但不改变 Space membership。
-- **依赖 SA/Dock 注入或关闭 SIP**：否决。权限和版本成本与 Spool 的 SIP-on 产品边界冲突。
+- **依赖 SA/Dock 注入或关闭 SIP**：否决。权限和版本成本与 Slat 的 SIP-on 产品边界冲突。
 - **继续在 daemon 内直接调用 private dispatcher**：否决。ABI 预检无法隔离运行时 signal、ObjC exception 或进程崩溃。
 - **worker 未发 `started` 也按 `indeterminate` 处理**：否决。无法证明 dispatch 已开始；这会把明确的启动或 capability 失败误报为可能的副作用。
 - **bridge 已开始后失败再尝试 legacy**：否决。第二次 private dispatch 会在未知副作用上叠加新副作用，无法安全对账。

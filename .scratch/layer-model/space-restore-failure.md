@@ -25,7 +25,7 @@ Scope: 只读代码与已落盘的 run 证据；本轮未驱动任何 Space 切�
  "space":"8374"},"level":"error","message":"Space switch failed"}
 ```
 
-- 探针侧发起点：`crates/spool-platform/src/bin/spool_system_probe/split_space_move.rs:142`
+- 探针侧发起点：`crates/slat-platform/src/bin/slat_system_probe/split_space_move.rs:142`
   （id `split-space-switch-target`，`method: switchSpace`），断言在 `:148`。
 - 这是 **forward** 那一步（移到目标 Space），不是窗口搬运，也不是最后的 restore。
 - 探针末尾那条 `space_restored ... outcome:Failed observed:Some(SpaceId(1))`
@@ -38,7 +38,7 @@ Scope: 只读代码与已落盘的 run 证据；本轮未驱动任何 Space 切�
 | `20261127T183445-76508` | 1795775695.657651 → 1795775697.664917 | **2.007 s** |
 | `20261127T183532-76917` | 1795775743.421622 → 1795775745.432996 | **2.011 s** |
 
-`SWITCH_DEADLINE` 恰好是 2 s（`crates/spool-platform/src/skylight.rs:229`）。也就是说：
+`SWITCH_DEADLINE` 恰好是 2 s（`crates/slat-platform/src/skylight.rs:229`）。也就是说：
 **不是立刻失败，而是等满了整个预算才失败** —— 手势被发出去了，只是没在预算内落地。
 
 ## 它排除了什么
@@ -100,7 +100,7 @@ probe: switchSpace RPC  (split_space_move.rs:142)
 
 **事实一：默认模式发的是键盘事件，打在 HID tap 上。**
 
-`SPACE_SWITCH_ANIMATION_DEFAULT = System`（`crates/spool-domain/src/config.rs:43`）。
+`SPACE_SWITCH_ANIMATION_DEFAULT = System`（`crates/slat-domain/src/config.rs:43`）。
 `System` 分支调用 `post_animated_space_shortcut`（`skylight.rs:367`），它在
 `skylight.rs:790-797` 为每一档 delta 发一对 `KeyDown`/`KeyUp`（keycode `0x7b/0x7c`，
 Ctrl+Fn），post 位置是 `CGEventTapLocation::HIDEventTap`（`skylight.rs:797`）。
@@ -157,8 +157,8 @@ Space 写入。所以那条被判定为失败、主线程也被判定为等满 2
 
 两者用的是**完全相同的产品和平台代码**，只是进程不同：
 
-- **RM-SPACE-001**（`spool-system-probe.rs:2089` 的 `probe_space_switch`）在 **probe 进程内**
-  直接调 `desktop.switch_space(...)`（`spool-system-probe.rs:2105`），走
+- **RM-SPACE-001**（`slat-system-probe.rs:2089` 的 `probe_space_switch`）在 **probe 进程内**
+  直接调 `desktop.switch_space(...)`（`slat-system-probe.rs:2105`），走
   `SpaceSwitchAnimation::System`，也在 HID tap 上发同一对 chord。它 PASS（`space_switch=passed
   original:1 target:8374 restored:1`）。这个进程**没有装 daemon 那个消费型 session tap**
   ——`probe_global_hotkeys` 只在 `ProbeCase::Input`（`:1420`）和 legacy 全量路径（`:1293`）
@@ -170,7 +170,7 @@ Space 写入。所以那条被判定为失败、主线程也被判定为等满 2
 （`space_animation.rs:405`，文件头 `:4` 明说），commit `f01228b8` 时 10 个场景全 PASS。
 
 所以这不是「手势不可用」，而是「**带着自己的消费型 tap 去发键盘事件**」这一组合不可用。
-产品里真正跑的是 `spool` daemon，即带 tap 的那一侧 —— 用户按 `switchSpace` 热键同样会
+产品里真正跑的是 `slat` daemon，即带 tap 的那一侧 —— 用户按 `switchSpace` 热键同样会
 撞上这个死结（热键本身也是 daemon tap 派发的，等于同一主线程）。
 
 ### 为什么 11-26 还是绿的
@@ -211,7 +211,7 @@ tap 只 mask 了 `KeyDown`（`hotkeys.rs:217`），所以那条路径根本不�
 **票 A（根因修复，平台层，最小）**：让切换路径不再阻塞本线程的 run loop。
 
 - 在 `switch_space_with_transport` 的读回等待里**跑 run loop** 而不是 `thread::sleep`
-  （参照 `spool_system_probe/interaction.rs:220` 的 `pump_main_loop` 形态：
+  （参照 `slat_system_probe/interaction.rs:220` 的 `pump_main_loop` 形态：
   `nextEventMatchingMask_untilDate` + `sendEvent`），这样自己的 tap 有机会派发；
   或
 - 在 post 前**临时停掉/放行** session tap（daemon 已有 `hotkeys.stop()/start()`，见

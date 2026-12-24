@@ -1,7 +1,7 @@
 # i3wm 浮动窗口管理机制（参考实现）
 
-本文档整理上游 i3wm 如何管理浮动窗口（floating window）与浮动窗口上的导航，作为 Spool 复刻的参照。
-第九节给出已定稿的 Spool 浮动窗口规格与设计结论（架构、判定、导航、几何、Z 序与 Backdrop）。
+本文档整理上游 i3wm 如何管理浮动窗口（floating window）与浮动窗口上的导航，作为 Slat 复刻的参照。
+第九节给出已定稿的 Slat 浮动窗口规格与设计结论（架构、判定、导航、几何、Z 序与 Backdrop）。
 
 - 上游版本：i3 `next` 分支，commit `8a97b0feaf1aefc1a3a9828c29df8d540344f741`。
 - 行号均指该 commit。`src/`、`include/` 是 i3 源码目录，**不是**本仓库的 `Sources/`。
@@ -237,6 +237,6 @@ bool floating_maybe_reassign_ws(Con *con) {
 
 ---
 
-> **本文用途：i3 上游参考，不是 Spool 的需求。**
-> Spool 要求的行为写在 `.scratch/floating-layer/spec.md`。
+> **本文用途：i3 上游参考，不是 Slat 的需求。**
+> Slat 要求的行为写在 `.scratch/floating-layer/spec.md`。
 > 本文引用的 `src/*.c` 行号指向 i3 `next` @ `8a97b0f`。

@@ -4,7 +4,7 @@
 Runs the temporary production daemon under a repeated keyboard-swap workload
 and records, per docs/agents/performance-profiling.md:
 
-  * a samply profile of the Spool daemon (`.build/profiles/spool-t09.json.gz`),
+  * a samply profile of the Slat daemon (`.build/profiles/slat-t09.json.gz`),
   * daemon CPU during the burst,
   * WindowServer CPU during the burst and after the daemon is stopped
     (the required control baseline).
@@ -30,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import real_machine_acceptance as R  # noqa: E402
 
-PROFILE = R.ROOT / ".build" / "profiles" / "spool-t09.json.gz"
+PROFILE = R.ROOT / ".build" / "profiles" / "slat-t09.json.gz"
 
 
 def ps_cpu(pid: int) -> float | None:
@@ -66,7 +66,7 @@ def main_locked(argv: list[str]) -> int:
         return 3
 
     fixture = R.Fixture("perf-burst", R.DEFAULT_CONFIG)
-    report: dict = {"schema": "spool-t09-perf-v1", "space": space, "swaps": args.swaps}
+    report: dict = {"schema": "slat-t09-perf-v1", "space": space, "swaps": args.swaps}
     try:
         fixture.start_helper()
         fixture.start_daemon()

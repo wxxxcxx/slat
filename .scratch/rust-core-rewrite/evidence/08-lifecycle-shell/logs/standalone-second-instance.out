@@ -1,3 +1,3 @@
-{"fields":{"log":"/tmp/spool-lifecycle-prototype-98943.log","socket":"/tmp/spool-lifecycle-prototype-98943.sock"},"pid":98950,"schema":"lifecycle-shell-v1","stage":"start","ts":"1794744158.609009","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"log":"/tmp/slat-lifecycle-prototype-98943.log","socket":"/tmp/slat-lifecycle-prototype-98943.sock"},"pid":98950,"schema":"lifecycle-shell-v1","stage":"start","ts":"1794744158.609009","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"reason":"instance lock busy: Resource temporarily unavailable (os error 35)"},"pid":98950,"schema":"lifecycle-shell-v1","stage":"duplicate_rejected","ts":"1794744158.609113","version":"0.0.0-lifecycle-prototype"}
 instance lock busy: Resource temporarily unavailable (os error 35)

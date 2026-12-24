@@ -1,4 +1,4 @@
-# macOS 客户机能否承载 Spool 的真机测试
+# macOS 客户机能否承载 Slat 的真机测试
 
 > 分支：`wxxxcxx/vm-feasibility`（worktree of `main` `6962bebb`）
 > 日期：2026-11-27
@@ -26,15 +26,15 @@
 
 在回答四个问题之前，先把任务描述里两处与仓库现状不一致的地方校准，否则会把实验设计错。
 
-### 1.1 Spool 不依赖 `SLSMoveWindow` / `SLSSetWindowTransform` 移动外部窗口
+### 1.1 Slat 不依赖 `SLSMoveWindow` / `SLSSetWindowTransform` 移动外部窗口
 
-任务把 `SLSMoveWindow` / `SLSSetWindowTransform` 列为 Spool 的依赖。仓库自己的真机调研结论相反：
+任务把 `SLSMoveWindow` / `SLSSetWindowTransform` 列为 Slat 的依赖。仓库自己的真机调研结论相反：
 
 - `SLSMoveWindow` / `SLSMoveWindowWithGroup` 对**其他应用**的窗口返回 `0` 但窗口不动；这是已记录的假阳性。
 - `SLSSetWindowTransform` 对外部窗口返回成功，但 transform 与 bounds 都不变；它只适合代理窗口或自有窗口。
-- Spool 当前真正走的跨 Space 移动路径是：从已加载 SkyLight Mach-O 的 symtab 解析 C++ dispatcher，创建 `SLSBridgedMoveWindowsToManagedSpaceOperation`，再以 `SLSCopySpacesForWindows` membership 读回判定成功。
+- Slat 当前真正走的跨 Space 移动路径是：从已加载 SkyLight Mach-O 的 symtab 解析 C++ dispatcher，创建 `SLSBridgedMoveWindowsToManagedSpaceOperation`，再以 `SLSCopySpacesForWindows` membership 读回判定成功。
 
-来源：`docs/reference/window-move-without-animation.md:12-14`、`docs/reference/yabai-hammerspoon-space-move-research.md`、`crates/spool-platform/src/window_space_worker/backend.rs:200-250`。
+来源：`docs/reference/window-move-without-animation.md:12-14`、`docs/reference/yabai-hammerspoon-space-move-research.md`、`crates/slat-platform/src/window_space_worker/backend.rs:200-250`。
 
 **对 VM 调研的含义：** 客户机里需要验证的不是「`SLSMoveWindow` 能不能动外部窗口」（真机上也不能），而是「bridged operation 的类、initializer、C++ dispatcher 在客户机里能否解析并生效，且 membership 读回是否真实变化」。
 
@@ -42,12 +42,12 @@
 
 任务把问题 2 描述为「客户机里 IOHID 事件路径是否完整」。实际实现是：
 
-- Spool 在**它所在的 macOS 会话内**构造 `CGEvent`，写 private field `55`（event type）、`110`（HID type）、`123`/`124`/`125`/`129`/`132`，并把序列化的 IOHID queue 放在 field `4205`；每个 `DockControl(30)` 事件后面紧跟一个 `Gesture(29)` companion。
+- Slat 在**它所在的 macOS 会话内**构造 `CGEvent`，写 private field `55`（event type）、`110`（HID type）、`123`/`124`/`125`/`129`/`132`，并把序列化的 IOHID queue 放在 field `4205`；每个 `DockControl(30)` 事件后面紧跟一个 `Gesture(29)` companion。
 - 这些事件通过 `CGEventPost` 进入客户机自己的 WindowServer，由客户机自己的 Dock 消费。
 
-来源：`crates/spool-platform/src/skylight.rs:230-271`、`.scratch/space-restore-bug/gesture-landing.md`、`docs/adr/0033-space-switch-goes-through-a-system-transition.md`。
+来源：`crates/slat-platform/src/skylight.rs:230-271`、`.scratch/space-restore-bug/gesture-landing.md`、`docs/adr/0033-space-switch-goes-through-a-system-transition.md`。
 
-**对 VM 调研的含义：** 宿主传给客户机的虚拟键盘/触控板 HID 路径是否完整，**不是**这条手势的前置条件；前置条件是客户机里存在完整的 WindowServer + Dock + IOHIDSystem（完整 macOS 客户机有），以及 Spool 进程拿到 Accessibility。真正的不确定性是 macOS 27 的 Dock 对这段私有 payload 的校验在 VM 里是否一致，以及无头/自动登录会话里 Dock 是否正常。
+**对 VM 调研的含义：** 宿主传给客户机的虚拟键盘/触控板 HID 路径是否完整，**不是**这条手势的前置条件；前置条件是客户机里存在完整的 WindowServer + Dock + IOHIDSystem（完整 macOS 客户机有），以及 Slat 进程拿到 Accessibility。真正的不确定性是 macOS 27 的 Dock 对这段私有 payload 的校验在 VM 里是否一致，以及无头/自动登录会话里 Dock 是否正常。
 
 ---
 
@@ -68,7 +68,7 @@
 
 ### 2.1 Q1：SkyLight 私有 API
 
-**符号层面：高置信存在。** 客户机不是容器或兼容层，而是从同一份 macOS 27 安装的完整系统；`SkyLight.framework`、WindowServer、Dock 都是系统自带组件。Spool 需要的读 API（`SLSCopyManagedDisplaySpaces`、`SLSCopySpacesForWindows`）和写 API（`SLSSetWindowEventShape`、bridged move dispatcher）都来自这同一份镜像。其中 `SLSSetWindowEventShape` 只用在 Spool 自己的 Interaction Overlay 上，且实现是 fail closed：符号不可用或命中测试不对就不产生 overlay（`crates/spool-platform/src/input_shape.rs:1-8`、`GLOSSARY.md:336-340`），因此在客户机里即使它失效，也表现为 overlay 类 case 失败/降级，而不是误吞点击。
+**符号层面：高置信存在。** 客户机不是容器或兼容层，而是从同一份 macOS 27 安装的完整系统；`SkyLight.framework`、WindowServer、Dock 都是系统自带组件。Slat 需要的读 API（`SLSCopyManagedDisplaySpaces`、`SLSCopySpacesForWindows`）和写 API（`SLSSetWindowEventShape`、bridged move dispatcher）都来自这同一份镜像。其中 `SLSSetWindowEventShape` 只用在 Slat 自己的 Interaction Overlay 上，且实现是 fail closed：符号不可用或命中测试不对就不产生 overlay（`crates/slat-platform/src/input_shape.rs:1-8`、`GLOSSARY.md:336-340`），因此在客户机里即使它失效，也表现为 overlay 类 case 失败/降级，而不是误吞点击。
 
 **行为层面：不能直接下结论。** 有三个可能的差异来源：
 
@@ -78,7 +78,7 @@
 
 **最小验证实验（便宜、可回退）：**
 
-- 用宿主编好的 `spool-system-probe`（同架构、同 macOS 27），拷进客户机，先跑只读的 `RM-DESKTOP-001`：确认 `SLSCopyManagedDisplaySpaces` 能列出显示器与 Space、`SLSCopySpacesForWindows` 能读到 helper 窗口归属。
+- 用宿主编好的 `slat-system-probe`（同架构、同 macOS 27），拷进客户机，先跑只读的 `RM-DESKTOP-001`：确认 `SLSCopyManagedDisplaySpaces` 能列出显示器与 Space、`SLSCopySpacesForWindows` 能读到 helper 窗口归属。
 - 再跑 `RM-SPACE-002`：让临时 daemon 管理一个两窗口 Window Chain，向非空目标 Space 发一次 `moveContainerToSpace(follow=false)`，**只以 membership 读回判定成功**。这一步同时验证 bridged dispatcher 与 membership 读回。
 - 如果 `RM-SPACE-002` 在客户机里稳定 PASS，Q1 的核心风险就消掉了；如果只读 API 通过、move 失败，则说明客户机的 WindowServer 对 bridge 有额外限制，需要单独定位。
 
@@ -102,7 +102,7 @@
 
 > ScreenCapture — "A profile can't grant this access; it can only deny it."
 
-也就是说，即使你有 MDM，`ScreenCapture` 也只能拒绝，不能自动授予。Spool 的 `RM-CAPTURE-001`、`RM-VISUAL-003`、`RM-STAGE-001`、`RM-PERF-003` 都依赖 Screen Recording，**这条路径在 macOS 27 上不能靠 PPPC 预置**。来源：[Apple PPPC Services](https://developer.apple.com/documentation/devicemanagement/privacypreferencespolicycontrol/services-data.dictionary)。
+也就是说，即使你有 MDM，`ScreenCapture` 也只能拒绝，不能自动授予。Slat 的 `RM-CAPTURE-001`、`RM-VISUAL-003`、`RM-STAGE-001`、`RM-PERF-003` 都依赖 Screen Recording，**这条路径在 macOS 27 上不能靠 PPPC 预置**。来源：[Apple PPPC Services](https://developer.apple.com/documentation/devicemanagement/privacypreferencespolicycontrol/services-data.dictionary)。
 
 **(b) macOS 27 的 Accessibility PPPC 已弃用，用户可覆盖。** 同一份文档写：
 
@@ -135,7 +135,7 @@
 
 ### 2.4 Q4：辅助问题
 
-**分辨率 1920×1080：可用。** `VZMacGraphicsDisplayConfiguration(widthInPixels:heightInPixels:pixelsPerInch:)` 直接接受宽、高、PPI（[Apple 文档](https://developer.apple.com/documentation/virtualization/vzmacgraphicsdisplayconfiguration)）。Tart 的 `tart set` 支持 `--display 1920x1080px`（[Set.swift](https://github.com/openai/tart/blob/main/Sources/tart/Commands/Set.swift)），默认是 1024×768（[Quick Start](https://tart.run/quick-start/)）。需要实测的是缩放/Retina 行为：用 `px` 固定像素，确认客户机报告 1920×1080 且 backing scale 为 1，避免 Spool 的 point/pixel 断言偏移。
+**分辨率 1920×1080：可用。** `VZMacGraphicsDisplayConfiguration(widthInPixels:heightInPixels:pixelsPerInch:)` 直接接受宽、高、PPI（[Apple 文档](https://developer.apple.com/documentation/virtualization/vzmacgraphicsdisplayconfiguration)）。Tart 的 `tart set` 支持 `--display 1920x1080px`（[Set.swift](https://github.com/openai/tart/blob/main/Sources/tart/Commands/Set.swift)），默认是 1024×768（[Quick Start](https://tart.run/quick-start/)）。需要实测的是缩放/Retina 行为：用 `px` 固定像素，确认客户机报告 1920×1080 且 backing scale 为 1，避免 Slat 的 point/pixel 断言偏移。
 
 **多显示器：不可用。** Tart 维护者在 issue #590 里实测并引用 UTM 文档：
 
@@ -228,7 +228,7 @@ issue 至今 open，标签 `not possible atm`；2024 年的 #896 仍回复「Unf
 | 首次 GUI 登录 + 自动登录 + 解锁 keychain | 5–15 分钟（必须人工一次） |
 | 安装 CLT + Rust（或改拷宿主二进制） | 10–20 分钟（拷二进制约 1 分钟） |
 | 创建 2–3 个 Space + 授予 AX/SR | 5–10 分钟（手工） |
-| 构建 Spool | 5–10 分钟 |
+| 构建 Slat | 5–10 分钟 |
 | 跑一个 case | 1–2 分钟 |
 
 **从零到「能跑一个 case」的人工步骤约 10–13 个**：装 Tart → 拉镜像/建 VM → 启动 → 登录 → 设自动登录 → 解锁 keychain → 创建 Space → 授权 AX →（授权 SR）→ 装工具链/拷二进制 → 构建 → 跑 case。若做一份预置好的 golden image，后续每次 clone 只需 2–4 步（clone → 启动 → 跑 case → 清理）。
@@ -263,7 +263,7 @@ issue 至今 open，标签 `not possible atm`；2024 年的 #896 仍回复「Unf
 1. **准备外置 SSD（≥128 GB）**，把 Tart 缓存、VM、ipsw 都放外置盘。这是唯一需要花钱的一步，也是最容易回退的一步（拔掉即可）。
 2. **安装 Tart**（`brew install`，可卸载），**不下载 ipsw**，先看是否有可用的 macOS 27 基础镜像；如果没有，再单独申请下载 ipsw（约 17 GB）。
 3. **起一台单显示器、两三个 Space 的客户机**：首次 GUI 登录一次，设自动登录，创建 2–3 个 Space，授予 probe Accessibility（先手工）。
-4. **把宿主编好的 `spool-system-probe` 拷进客户机**（`tart run --dir` 或 SSH），**不在客户机里装 Rust/Xcode**，先跑：
+4. **把宿主编好的 `slat-system-probe` 拷进客户机**（`tart run --dir` 或 SSH），**不在客户机里装 Rust/Xcode**，先跑：
    - `RM-ENV-001`（环境与权限）
    - `RM-SPACE-001`（手势）
    - `RM-SPACE-002`（bridged move + membership 读回）
@@ -330,8 +330,8 @@ issue 至今 open，标签 `not possible atm`；2024 年的 #896 仍回复「Unf
 
 **本仓库**
 
-- `crates/spool-platform/src/skylight.rs:230-271` — private CGEvent fields、`DockControl(30)` / `Gesture(29)`、field `4205` IOHID payload。
-- `crates/spool-platform/src/window_space_worker/backend.rs:200-250` — `SLSBridgedMoveWindowsToManagedSpaceOperation`、dispatcher、legacy fallback。
+- `crates/slat-platform/src/skylight.rs:230-271` — private CGEvent fields、`DockControl(30)` / `Gesture(29)`、field `4205` IOHID payload。
+- `crates/slat-platform/src/window_space_worker/backend.rs:200-250` — `SLSBridgedMoveWindowsToManagedSpaceOperation`、dispatcher、legacy fallback。
 - `docs/reference/window-move-without-animation.md:12-14` — `SLSMoveWindow` / `SLSSetWindowTransform` 对外部窗口是假阳性。
 - `docs/reference/yabai-hammerspoon-space-move-research.md` — macOS 27 bridged move 调研。
 - `.scratch/space-restore-bug/gesture-landing.md` — 手势在真机 10/10 落地与 payload 布局。

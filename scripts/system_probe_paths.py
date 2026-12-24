@@ -6,12 +6,12 @@ import os
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PROBE = REPO_ROOT / "target" / "debug" / "spool-system-probe"
-DAEMON = REPO_ROOT / "target" / "debug" / "spool"
+PROBE = REPO_ROOT / "target" / "debug" / "slat-system-probe"
+DAEMON = REPO_ROOT / "target" / "debug" / "slat"
 BUILD_PROBE = REPO_ROOT / "scripts" / "build-system-probe"
 
 
 def probe_environment() -> dict[str, str]:
     environment = os.environ.copy()
-    environment["SPOOL_RUST_DAEMON_PATH"] = str(DAEMON)
+    environment["SLAT_RUST_DAEMON_PATH"] = str(DAEMON)
     return environment

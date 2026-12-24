@@ -17,7 +17,7 @@ ADR-0038 §4 接受「把手沉到 Underlay 后被窗口遮住的像素不可见
 
 ### 1. 载体与范围
 
-- Slot Drag Handle 迁回 Overlay 画板（`crates/spool-platform/src/overlay.rs` 的 Floating NSPanel + CALayer），输入随之回到 Overlay input shape。
+- Slot Drag Handle 迁回 Overlay 画板（`crates/slat-platform/src/overlay.rs` 的 Floating NSPanel + CALayer），输入随之回到 Overlay input shape。
 - **Split Handle 留在 Underlay**，ADR-0038 §2 规则对它继续成立；本票不动它的行为与层级。
 - ADR-0038 §2「常驻 → 下面」修订为带**单例豁免**：承载唯一交互入口、实测被系统性遮挡的常驻物可移 Overlay 并以 hover 显现；新增豁免必须新 ADR。
 
@@ -27,14 +27,14 @@ ADR-0038 §4 接受「把手沉到 Underlay 后被窗口遮住的像素不可见
 
 | 方案 | 结论 | 理由 |
 | --- | --- | --- |
-| **daemon 侧按窗口可见性算差集** | **选定** | `window_hit_test_order`（`crates/spool-domain/src/ports.rs:248`，实现 `crates/spool-platform/src/system_desktop.rs:488`）给出 WindowServer 前后栈序的 on-screen 窗口 `cg_bounds` 列表；从 placement/hit rect 减去所有更高 z 序相交矩形，得可见差集。差集是 `placement × 窗口 rects → rects` 纯函数，确定性测试覆盖；CG bounds 与 native press hit test 同源，不引入第二套窗口几何真值（AX frame 会回显请求值，compositor 才是真值）。 |
+| **daemon 侧按窗口可见性算差集** | **选定** | `window_hit_test_order`（`crates/slat-domain/src/ports.rs:248`，实现 `crates/slat-platform/src/system_desktop.rs:488`）给出 WindowServer 前后栈序的 on-screen 窗口 `cg_bounds` 列表；从 placement/hit rect 减去所有更高 z 序相交矩形，得可见差集。差集是 `placement × 窗口 rects → rects` 纯函数，确定性测试覆盖；CG bounds 与 native press hit test 同源，不引入第二套窗口几何真值（AX frame 会回显请求值，compositor 才是真值）。 |
 | platform 侧按 WindowServer 实时命中 | 否决 | WindowServer 只回答「点归哪个窗口」，把手是 layer 不是窗口，layer 级命中需让 Floating 面板显现前就收全屏指针事件再反查 layer——违背静止时 Overlay 零输入约束；且只能真机验证，可测试性差。 |
 
 差集口径的代价与缓解：枚举是事件时快照，栈变化到重算之间差集可能过时——后果限于 hover 显现早晚一拍，点击正确性不受影响（点击走 input shape + `PointerOrigin::Local` 门）；窗口 appear/disappear/move、layout pass 完成触发重算，不轮询。
 
-语义：指针进入可见差集 → 显现；**差集为空 → 把手在当前布局下正确隐藏**（#123 的失败模式变成合法状态，而非画了点不到）。点击落在本进程 Floating 面板即 `PointerOrigin::Local`（`crates/spool-daemon/src/engine_host/interaction.rs:433`），显现把手可 arm。
+语义：指针进入可见差集 → 显现；**差集为空 → 把手在当前布局下正确隐藏**（#123 的失败模式变成合法状态，而非画了点不到）。点击落在本进程 Floating 面板即 `PointerOrigin::Local`（`crates/slat-daemon/src/engine_host/interaction.rs:433`），显现把手可 arm。
 
-### 3. 新样式：六点 grip（常量进 `spool-domain::presentation`）
+### 3. 新样式：六点 grip（常量进 `slat-domain::presentation`）
 
 `SlotDragHandlePresentationSpec` 扩展（grip 常量组替代旧药丸常量 `width`/`height`/`fill_color`/`fill_alpha`；`top_inset` 保留）：
 

@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "fa2218599eba5c4b7d3eed783b4ab78e2e9193d1",
   "profiles": {
@@ -71,12 +71,12 @@
     {
       "check": "Classification lives in the domain and the daemon no longer hard-codes top-level AX subrole strings.",
       "status": "PASS",
-      "detail": "spool_domain::maximize_window_disposition returns Park/LeaveVisible from LiveWindow facts with exact AXStandardWindow matching and open-panel/save-panel identifier precedence; floating::tests::maximize_parks_standard_windows_and_leaves_auxiliary_panels_visible covers standard, dialog, system dialog, sheet, case-insensitive identifiers, unreadable subrole, suffix variants, and already-parked retries. No production AX subrole literal remains in spool-daemon."
+      "detail": "slat_domain::maximize_window_disposition returns Park/LeaveVisible from LiveWindow facts with exact AXStandardWindow matching and open-panel/save-panel identifier precedence; floating::tests::maximize_parks_standard_windows_and_leaves_auxiliary_panels_visible covers standard, dialog, system dialog, sheet, case-insensitive identifiers, unreadable subrole, suffix variants, and already-parked retries. No production AX subrole literal remains in slat-daemon."
     },
     {
       "check": "LiveWindow carries the raw AXIdentifier needed for panel classification without widening the three-field WindowFacts classifier.",
       "status": "PASS",
-      "detail": "spool-platform reads AXIdentifier into AXWindowFacts and copies it into LiveWindow; spool-domain consumes it only in maximize_window_disposition, keeping ADR-0008's WindowFacts shape unchanged."
+      "detail": "slat-platform reads AXIdentifier into AXWindowFacts and copies it into LiveWindow; slat-domain consumes it only in maximize_window_disposition, keeping ADR-0008's WindowFacts shape unchanged."
     }
   ],
   "remaining_boundaries": [

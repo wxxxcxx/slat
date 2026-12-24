@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "9ce8533c517fb800480b610ec9fc5dc531aae179",
   "profiles": {
@@ -131,7 +131,7 @@
       "sleeping_in_run_settled_protocol": 660,
       "sleeping_in_wait_for_readback": 336,
       "in_cg_window_by_id_windowserver_enumeration_during_readback": 89,
-      "code": "crates/spool-platform/src/system_window_writer.rs"
+      "code": "crates/slat-platform/src/system_window_writer.rs"
     },
     "samples_in_suite": [
       {
@@ -243,7 +243,7 @@
       }
     ],
     "environment_note": "The three in-suite samples were recorded on the 2-display topology published in Current HEAD Evidence. This ticket's own runs saw a 1-display topology (built-in display 37D8832A-2D66-02CA-B9F7-8F30A301B230, 4 ordinary Spaces); the external display was already absent before the first diagnostic run. The same blocking frame appears in both topologies, so the frame - not the topology - sets the reported cadence.",
-    "proposal": "Optimisation ticket, not this one: the settled write ladder in crates/spool-platform/src/system_window_writer.rs sleeps 2 x 200ms per retry round (two rounds) plus a 200ms readback poll and a full CGWindowListCopyWindowInfo enumeration per readback attempt, all on the Engine Loop thread; give the ladder one total budget and take the readback enumeration off the loop thread.",
+    "proposal": "Optimisation ticket, not this one: the settled write ladder in crates/slat-platform/src/system_window_writer.rs sleeps 2 x 200ms per retry round (two rounds) plus a 200ms readback poll and a full CGWindowListCopyWindowInfo enumeration per readback attempt, all on the Engine Loop thread; give the ladder one total budget and take the readback enumeration off the loop thread.",
     "boundaries": [
       "The 30..=75 band, the probe, and all product code were left unchanged; no retries were added.",
       "docs/agents/real-machine-regression.md, .scratch/known-spaces-deepening/evidence.json and .scratch/container-commands-hardening/evidence.json were not touched.",
@@ -254,7 +254,7 @@
   },
   "scope_note": "This ticket produces a diagnosis, not product behaviour, so it runs no new evidence run: it re-mines the recorded core run's engine-loop-diagnostics.json plus the in-suite manifests, and adds standalone RM-PERF-003 observations labelled as diagnosis samples rather than evidence. The three listed runs are the repository's current evidence baseline; no runtime path changed at cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29.",
   "remaining_boundaries": [
-    "The 1.5s blocking frame is not fixed here: it needs its own optimisation ticket against crates/spool-platform/src/system_window_writer.rs.",
+    "The 1.5s blocking frame is not fixed here: it needs its own optimisation ticket against crates/slat-platform/src/system_window_writer.rs.",
     "A failing real_drag phase prints only the derived Hz, so a failed run cannot be decomposed after the fact; the recorded 29.74Hz failure lost its delta, duration and CPU with its .build directory.",
     "The probe's own sample profile starts at the drag scenario's beginning and lasts 1s, so it never covers the release frame that decides the number."
   ],

@@ -1,4 +1,4 @@
-# Spool 容器交换、Space 与显示器命令规格
+# Slat 容器交换、Space 与显示器命令规格
 
 > **Status:** resolved
 > **来源：** 2026-11-16/17 关于容器级交换、跨 Space/显示器迁移、Space 切换和 Focus Display 的连续拷问。所有决策均由维护者确认。
@@ -6,7 +6,7 @@
 
 ## 问题陈述
 
-Spool 已有 Tiling Container 内的叶子窗口交换、Space 读取/switching port、显示器读取和 Floating Layer，但用户还不能：
+Slat 已有 Tiling Container 内的叶子窗口交换、Space 读取/switching port、显示器读取和 Floating Layer，但用户还不能：
 
 1. 交换任意两个互不包含的 Tiling Container，子树不能随容器整体换位。
 2. 把 Focused Container 整体移动到另一个 Space。
@@ -116,13 +116,13 @@ swap
 ### CLI
 
 ```text
-spool tree [--json]
-spool swap <left|right|up|down>
-spool swap <container-id-a> <container-id-b>
-spool space switch <next|prev|space-id>
-spool space move <next|prev|space-id> [--follow]
-spool display focus <left|right|up|down|display-id>
-spool display move <left|right|up|down|display-id> [--follow]
+slat tree [--json]
+slat swap <left|right|up|down>
+slat swap <container-id-a> <container-id-b>
+slat space switch <next|prev|space-id>
+slat space move <next|prev|space-id> [--follow]
+slat display focus <left|right|up|down|display-id>
+slat display move <left|right|up|down|display-id> [--follow]
 ```
 
 ### Lua keys

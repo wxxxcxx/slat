@@ -7,17 +7,17 @@
 
 | Seam | 位置 | 事实 |
 | --- | --- | --- |
-| 布局 diff | `crates/spool-domain/src/layout.rs:1471` `preview_interactive_layout`；entry 结构 `:1440-1453` | 纯遍历：per-window `effect`（LayoutEffect）+ `transition`（FrameTransition from→to）+ `changed`（`previous != Some(effect)`，`:1519`）+ `had_previous`。不写窗口、不读 live facts、不碰 memory（ADR-0014 §4） |
+| 布局 diff | `crates/slat-domain/src/layout.rs:1471` `preview_interactive_layout`；entry 结构 `:1440-1453` | 纯遍历：per-window `effect`（LayoutEffect）+ `transition`（FrameTransition from→to）+ `changed`（`previous != Some(effect)`，`:1519`）+ `had_previous`。不写窗口、不读 live facts、不碰 memory（ADR-0014 §4） |
 | 两 sink 模式 | `layout.rs:1540-1547` `apply_interactive_preview` | 同一份 diff：落地 sink 走 `WindowWriting`，拖拽预览 sink 走 `StandInPresenter`（ADR-0040） |
 | 布局写入 | `layout.rs:708-743` `write_effect` | settled 路径把 `LayoutEffect::PlaceRealWindow` / `ParkedRealWindow` / `SnapshotProxy` 写成 `writer.place` / `writer.park` |
-| 帧写入协议 | `crates/spool-platform/src/system_window_writer.rs:284-302` | size→position→size AX 写，包 `with_enhanced_ui_disabled`；place 中位 161–275 µs |
-| 替身呈现 | `crates/spool-domain/src/standin.rs:54` `StandInPresenter` | `present(stand_in, rect, content)`（一次调用移动+缩放）、`dismiss`、`settle(landing)`、`reveal_real`、`register_snapshot`、`proxy_inventory`（resident vs shown，ADR-0038 §5） |
+| 帧写入协议 | `crates/slat-platform/src/system_window_writer.rs:284-302` | size→position→size AX 写，包 `with_enhanced_ui_disabled`；place 中位 161–275 µs |
+| 替身呈现 | `crates/slat-domain/src/standin.rs:54` `StandInPresenter` | `present(stand_in, rect, content)`（一次调用移动+缩放）、`dismiss`、`settle(landing)`、`reveal_real`、`register_snapshot`、`proxy_inventory`（resident vs shown，ADR-0038 §5） |
 | 替身落位语义 | `standin.rs` `StandInLanding`（Hide/KeepShown） | ADR-0021 先覆盖后撤离的 port 表达 |
 | TransitionPolicy | `layout.rs:15-47` | `TransitionKind` 只有 `Instant`；`OnScreenTransitionPolicy` 按记忆端点判定动画意图（票 08 借它消除原生动画） |
 | 常驻替身库存 | daemon `ManagedStandIns` + `retain_managed_standins`（engine_host.rs:1154 等多处） | ADR-0024/0025/0038：替身常驻、截图统一、错位销毁重建 |
-| 拖拽覆盖 | `crates/spool-daemon/src/engine_host/interaction.rs:715-780` `cover_split_handle_drag_windows` | MouseDown：级联集合 present（Snapshot(None) 毛玻璃兜底）→ 每 cover 一次 `writer.park` 离屏停放（票 07）；逐 tick 零写、MouseUp 两段式落地（票 08） |
+| 拖拽覆盖 | `crates/slat-daemon/src/engine_host/interaction.rs:715-780` `cover_split_handle_drag_windows` | MouseDown：级联集合 present（Snapshot(None) 毛玻璃兜底）→ 每 cover 一次 `writer.park` 离屏停放（票 07）；逐 tick 零写、MouseUp 两段式落地（票 08） |
 | 交互提交 | `interaction.rs:838` + `layout.rs:1259-1374` | `apply_interactive_layout_with_policy` = preview + landing，零 live 读 |
-| 引擎节拍 | `crates/spool-daemon/src/engine_loop.rs` | AppKit 主线程 loopHz（默认 60，1–120）；输入批 → LoopBoundary → scheduler.take_for_tick → reconcile/presentation |
+| 引擎节拍 | `crates/slat-daemon/src/engine_loop.rs` | AppKit 主线程 loopHz（默认 60，1–120）；输入批 → LoopBoundary → scheduler.take_for_tick → reconcile/presentation |
 | 离屏几何 | `layout.rs:225-250` `calculate_offscreen_rect` | 票 07/08 共用停放锚点 |
 
 ## 2. 缺口（统一层要补的）
@@ -30,9 +30,9 @@
 ## 3. #109 吸收论证
 
 `.scratch/window-move-animation/research.md` 一手证据链：
-- Spool 从不对外部窗口补间（全源码排除：无逐帧写、无 CGEvent 拖拽、无私有 SLS/CGS 移动、无外部窗口 Core Animation）；可见「动画」全部来自应用侧 enhanced-UI 响应或应用自身动画。
+- Slat 从不对外部窗口补间（全源码排除：无逐帧写、无 CGEvent 拖拽、无私有 SLS/CGS 移动、无外部窗口 Core Animation）；可见「动画」全部来自应用侧 enhanced-UI 响应或应用自身动画。
 - 「屏内保留动画」的唯一实现路径是**放开 enhanced-UI guard**（`system_window_writer.rs:135,189`），让接收方应用自己播放——异步、不受控、逐应用不一致，且会回归历史 bug（`.scratch/split-handle-bounds/issues/06`：guard 缺失 → 恢复时滑动/拉伸）。
-- 统一层给出替代：**真实窗口永远 instant（enhanced-UI guard 不动），动画全部由 Spool 自有替身窗口承载**（进程内 `setFrame`，同步、确定、逐帧可控）。替身先动（或替身覆盖下真实窗口一次落位），观感平滑且无外部依赖。
+- 统一层给出替代：**真实窗口永远 instant（enhanced-UI guard 不动），动画全部由 Slat 自有替身窗口承载**（进程内 `setFrame`，同步、确定、逐帧可控）。替身先动（或替身覆盖下真实窗口一次落位），观感平滑且无外部依赖。
 - 结论：#109 的「屏外瞬时」腿已被票 07/08 实现；「屏内动画」腿被本系统吸收（替身承载），`TransitionPolicy` / `WindowWriting` seam 不需要 Animated kind。#109 不再独立成立。
 
 ## 4. 统一层草案（供 spec 展开）

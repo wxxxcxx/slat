@@ -121,7 +121,7 @@ swiftc -O -o /tmp/space-switch-animation/space_gesture_proto \
 - 实验过程中 Space 集合从 `[1, 3987, 6627, 8241]` 变成 `[1, 6627, 8241]`——`3987` 消失（全屏窗口退出全屏），与 gesture-landing.md 记录的现象同类；实验不写 Space 集合。
 - 当前 Space 8241 是 type=4 全屏 Space（Orca）；开跑前用 `space_lab27 -1` 连按切回普通 Space 1/6627，跑完切回 8241。
 - 两次读到不同 Space（SLS 快照在通知风暴中短暂不一致）；原型以单一时刻的 `displayStates()` 为准计算目标，并在读回时轮询到 deadline。
-- 桌面同时有实验 daemon（本 worktree `.build/product/spool run`）管理窗口；实验前后按任务要求 quit 外部 daemon、跑完恢复单实例。
+- 桌面同时有实验 daemon（本 worktree `.build/product/slat run`）管理窗口；实验前后按任务要求 quit 外部 daemon、跑完恢复单实例。
 - 未做 delta=2 且 T=250 的 easeInOut 重复三次稳定性跑（只跑一次），实现票可补。
 
 ## 使用的 w 技能步骤

@@ -12,24 +12,24 @@ frame，所以它也是相邻窗口之间的完整距离。
 
 | 事实 | 改动前位置 |
 | --- | --- |
-| `LayoutConfig` 同时有 `padding: LayoutPadding` 与 `gap: f64` | `crates/spool-domain/src/config.rs:64-77` |
-| `padding` 是四边表，默认 12 | `crates/spool-domain/src/config.rs:5-22` |
-| `gap` 默认 12、`backdrop_spread` 默认 6 | `crates/spool-domain/src/config.rs:79-95` |
-| Space 内区 = `visibleFrame − padding` | `crates/spool-domain/src/tree.rs:783-790`，用于 `:452` |
-| split 先从父矩形扣 `(n−1) × gap` 再按比例切 | `crates/spool-domain/src/tree.rs:210-221` |
-| 子容器每次前进 `extent + gap` | `crates/spool-domain/src/tree.rs:226-244` |
-| 叶容器矩形直接写成窗口 frame | `crates/spool-domain/src/layout.rs:1057-1080` |
-| 窗口四态判定读同一矩形 | `crates/spool-domain/src/layout.rs:131-218` |
-| `interaction_rect` = 写入的窗口 frame | `crates/spool-domain/src/layout.rs:379-385` |
-| 分割把手中心 = 左窗右缘 + `gap / 2` | `crates/spool-domain/src/overlay.rs:124-172` |
-| 气泡底板 = 窗口矩形外扩 `backdropSpread` | `crates/spool-domain/src/focus.rs:148-160` |
-| parser 读 `gap`，`backdropSpread` 默认 `gap / 2` | `crates/spool-config/src/parse.rs:15-20` |
-| 默认配置 `padding` 12 / `gap` 12 | `crates/spool-config/resources/default.lua:5-6` |
+| `LayoutConfig` 同时有 `padding: LayoutPadding` 与 `gap: f64` | `crates/slat-domain/src/config.rs:64-77` |
+| `padding` 是四边表，默认 12 | `crates/slat-domain/src/config.rs:5-22` |
+| `gap` 默认 12、`backdrop_spread` 默认 6 | `crates/slat-domain/src/config.rs:79-95` |
+| Space 内区 = `visibleFrame − padding` | `crates/slat-domain/src/tree.rs:783-790`，用于 `:452` |
+| split 先从父矩形扣 `(n−1) × gap` 再按比例切 | `crates/slat-domain/src/tree.rs:210-221` |
+| 子容器每次前进 `extent + gap` | `crates/slat-domain/src/tree.rs:226-244` |
+| 叶容器矩形直接写成窗口 frame | `crates/slat-domain/src/layout.rs:1057-1080` |
+| 窗口四态判定读同一矩形 | `crates/slat-domain/src/layout.rs:131-218` |
+| `interaction_rect` = 写入的窗口 frame | `crates/slat-domain/src/layout.rs:379-385` |
+| 分割把手中心 = 左窗右缘 + `gap / 2` | `crates/slat-domain/src/overlay.rs:124-172` |
+| 气泡底板 = 窗口矩形外扩 `backdropSpread` | `crates/slat-domain/src/focus.rs:148-160` |
+| parser 读 `gap`，`backdropSpread` 默认 `gap / 2` | `crates/slat-config/src/parse.rs:15-20` |
+| 默认配置 `padding` 12 / `gap` 12 | `crates/slat-config/resources/default.lua:5-6` |
 
-其余出现位置：`crates/spool-daemon/src/lib.rs:91`（`configGap`）、
-`crates/spool-daemon/src/engine_host/interaction.rs:99`（`gap_rect` 诊断）、
-`crates/spool-platform/src/system_interaction.rs:312-313`（把手窗口 frame）、
-`crates/spool-domain/src/slot_drag.rs:59,114,133-137`（目标矩形）、
+其余出现位置：`crates/slat-daemon/src/lib.rs:91`（`configGap`）、
+`crates/slat-daemon/src/engine_host/interaction.rs:99`（`gap_rect` 诊断）、
+`crates/slat-platform/src/system_interaction.rs:312-313`（把手窗口 frame）、
+`crates/slat-domain/src/slot_drag.rs:59,114,133-137`（目标矩形）、
 README:100-101、GLOSSARY:92-93/183-184/187/191、`.scratch/layout-core/spec.md`
 §2/§4.4/§4.7/§5.1-5.2、ADR-0002:7、`.scratch/split-handle-bounds/spec.md`。
 
@@ -57,7 +57,7 @@ containerPadding = 6
 - 若保留 `spacePadding = 12` 只把 `gap` 换成 `containerPadding = 6`：间距仍是 12，
   但窗口在屏幕边缘一侧各缩进 6（边缘变 18）。
 
-owner 的 `~/.config/spool/init.lua` 改成上面的 `spacePadding = 6` / `containerPadding = 6`，
+owner 的 `~/.config/slat/init.lua` 改成上面的 `spacePadding = 6` / `containerPadding = 6`，
 删掉旧的 `padding`、`gap`、`backdropSpread`。旧字段会被忽略并在 stderr 各打一条迁移警告。
 
 ## 3. 实现
@@ -71,16 +71,16 @@ owner 的 `~/.config/spool/init.lua` 改成上面的 `spacePadding = 6` / `conta
 - Interaction：分割把手中心 = 相邻容器矩形公共边，比例分母 = 父容器主轴长度，
   `gap_rect` 改名 `handle_rect`；Slot Drag / Stand-in / 截图继续使用窗口可用区域。
 - 配置缺失：`load_startup` 使用 bundled default，**不创建文件或父目录**；
-  `spool config reset` 仍写文件。
+  `slat config reset` 仍写文件。
 
 确定性测试（本轮实际运行）：
 
-- `cargo test -p spool-domain`：192 passed
-- `cargo test -p spool-config`：29 passed
-- `cargo test -p spool-daemon`：269 passed
-- `cargo test -p spool-platform`：73 + 16 passed
-- `cargo test -p spool-testkit`：2 passed
-- `cargo test -p spool`：7 passed（含 `config_cli` 3）
+- `cargo test -p slat-domain`：192 passed
+- `cargo test -p slat-config`：29 passed
+- `cargo test -p slat-daemon`：269 passed
+- `cargo test -p slat-platform`：73 + 16 passed
+- `cargo test -p slat-testkit`：2 passed
+- `cargo test -p slat`：7 passed（含 `config_cli` 3）
 - `cargo fmt --all --check`、`git diff --check`：通过
 - 未运行全量、护栏与真机套件。
 

@@ -1,23 +1,23 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/design-standin-animation/issues/10-standin-rect-convergence-during-transition.md",
   "outcome": "PASS",
   "runtime_commit": "09661a24390d4cd6b5040f4464009d6f73028e2c",
-  "note": "Ticket 10 closes #120. The defect was in check_standin_rect (crates/spool-daemon/src/engine_host/standin_space.rs): it compared a presented stand-in's platform frame against cached_rebuild_rect (the rect Layout Memory remembered from the interaction), but during a layout transition the timeline presents the moving cover every tick while Layout Memory stays frozen at the pre-transition frame until the landing records the target. The first reconcile after the park saw the moving cover as a rect mismatch and presented it back at its starting frame, which is the mid-timeline bounce observed on the real machine at about 104ms of a 161ms timeline. The fix (f483b91d) reads presentation.animated_windows() once per reconcile and makes no rect observation for those windows; rect_deviations for them are pruned so convergence after landing starts from zero, and the instant path is unchanged because the set is empty without an animation. The fix deliberately narrows the diagnosis's suggestion to skip the whole window: only the rect observation is skipped, while Space membership still walks check_standin_space and dismiss_misplaced_standin, because ticket 06 requires the Space-mismatch destroy-and-rebuild path to keep applying to transition covers. The closeout commit (09661a24) adds the spec.md:48 requirement that a suppression not be silent: one Notice per window per animation episode with windows and reason fields, in the same shape as the transition and drag suppression diagnostics, with the per-window mark pruned once the window stops animating. All acceptance is deterministic; no real-machine run was executed, and the real-machine check for a smooth timeline stays with ticket 09's human acceptance item.",
+  "note": "Ticket 10 closes #120. The defect was in check_standin_rect (crates/slat-daemon/src/engine_host/standin_space.rs): it compared a presented stand-in's platform frame against cached_rebuild_rect (the rect Layout Memory remembered from the interaction), but during a layout transition the timeline presents the moving cover every tick while Layout Memory stays frozen at the pre-transition frame until the landing records the target. The first reconcile after the park saw the moving cover as a rect mismatch and presented it back at its starting frame, which is the mid-timeline bounce observed on the real machine at about 104ms of a 161ms timeline. The fix (f483b91d) reads presentation.animated_windows() once per reconcile and makes no rect observation for those windows; rect_deviations for them are pruned so convergence after landing starts from zero, and the instant path is unchanged because the set is empty without an animation. The fix deliberately narrows the diagnosis's suggestion to skip the whole window: only the rect observation is skipped, while Space membership still walks check_standin_space and dismiss_misplaced_standin, because ticket 06 requires the Space-mismatch destroy-and-rebuild path to keep applying to transition covers. The closeout commit (09661a24) adds the spec.md:48 requirement that a suppression not be silent: one Notice per window per animation episode with windows and reason fields, in the same shape as the transition and drag suppression diagnostics, with the per-window mark pruned once the window stops animating. All acceptance is deterministic; no real-machine run was executed, and the real-machine check for a smooth timeline stays with ticket 09's human acceptance item.",
   "profiles": {},
   "commands": [
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "639 passed (base 638 + 1: a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode). The #120 RED repro and its landing control from f483b91d pass unchanged."
     },
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS",
       "detail": "359 passed; no domain code touched"
     },
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "325 passed; no platform code touched"
     },
@@ -35,29 +35,29 @@
   "runs": [],
   "manual_observations": [
     {
-      "check": "deterministic: crates/spool-daemon/src/engine_host/tests.rs::a_reconcile_mid_transition_does_not_rewrite_the_animating_cover is the #120 RED repro promoted to green. After a keyboard swap and one 100ms timeline tick it pins the platform frame of both covers to their mid-transition rects, runs sync_windows, and asserts zero additional present calls: the animating cover is no longer a rect-mismatch target.",
+      "check": "deterministic: crates/slat-daemon/src/engine_host/tests.rs::a_reconcile_mid_transition_does_not_rewrite_the_animating_cover is the #120 RED repro promoted to green. After a keyboard swap and one 100ms timeline tick it pins the platform frame of both covers to their mid-transition rects, runs sync_windows, and asserts zero additional present calls: the animating cover is no longer a rect-mismatch target.",
       "status": "PASS"
     },
     {
-      "check": "deterministic: crates/spool-daemon/src/engine_host/tests.rs::a_reconcile_after_landing_converges_a_drifted_standin_again is the control proving the exemption is animation-scoped, not a permanent opt-out. It lands the transition, presents an ordinary stand-in for the landed window, pushes its frame 40pt outside the tolerance, and asserts the next reconcile rewrites it onto the rect the landing recorded.",
+      "check": "deterministic: crates/slat-daemon/src/engine_host/tests.rs::a_reconcile_after_landing_converges_a_drifted_standin_again is the control proving the exemption is animation-scoped, not a permanent opt-out. It lands the transition, presents an ordinary stand-in for the landed window, pushes its frame 40pt outside the tolerance, and asserts the next reconcile rewrites it onto the rect the landing recorded.",
       "status": "PASS"
     },
     {
-      "check": "deterministic: crates/spool-daemon/src/engine_host/tests.rs::a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode proves the suppression is not silent. Mid-transition it gets exactly one Notice per animating window with message 'stand-in rect convergence exempted during a layout transition', a windows field naming the engine window and a reason field; a second reconcile emits nothing more, the landing emits no exemption, and a second transition re-announces because the per-window mark was pruned.",
+      "check": "deterministic: crates/slat-daemon/src/engine_host/tests.rs::a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode proves the suppression is not silent. Mid-transition it gets exactly one Notice per animating window with message 'stand-in rect convergence exempted during a layout transition', a windows field naming the engine window and a reason field; a second reconcile emits nothing more, the landing emits no exemption, and a second transition re-announces because the per-window mark was pruned.",
       "status": "PASS"
     },
     {
-      "check": "structural: crates/spool-daemon/src/engine_host/standin_space.rs:329 returns RectObservation::Unreadable for animated windows before any cached_rebuild_rect or standin_window_frame read; the Space path earlier in check_standin_space still calls dismiss_misplaced_standin for StandInMismatch::Space, so ticket 06's destroy-and-rebuild contract for transition covers is intact (the narrowed deviation from the whole-window skip suggestion).",
+      "check": "structural: crates/slat-daemon/src/engine_host/standin_space.rs:329 returns RectObservation::Unreadable for animated windows before any cached_rebuild_rect or standin_window_frame read; the Space path earlier in check_standin_space still calls dismiss_misplaced_standin for StandInMismatch::Space, so ticket 06's destroy-and-rebuild contract for transition covers is intact (the narrowed deviation from the whole-window skip suggestion).",
       "status": "PASS"
     }
   ],
   "test_counts": {
-    "spool-daemon_tests_base": 638,
-    "spool-daemon_tests_now": 639,
-    "spool-domain_tests_base": 359,
-    "spool-domain_tests_now": 359,
-    "spool-platform_tests_base": 325,
-    "spool-platform_tests_now": 325,
+    "slat-daemon_tests_base": 638,
+    "slat-daemon_tests_now": 639,
+    "slat-domain_tests_base": 359,
+    "slat-domain_tests_now": 359,
+    "slat-platform_tests_base": 325,
+    "slat-platform_tests_now": 325,
     "explanation": "Base is the branch head f483b91d after the #120 fix: daemon 638 (base 636 + the RED repro and its landing control). This closeout adds one deterministic test (daemon 639); domain and platform are untouched. No test was deleted, merged or renamed, so the migration ledger is unchanged."
   },
   "real_machine": "not-required: all ticket 10 acceptance criteria are deterministic. The real-machine observation that originally motivated the fix (the mid-timeline bounce during a layout transition) stays covered by ticket 09's human-acceptance item for smooth bounds sequences; no real-machine run was executed in this ticket."

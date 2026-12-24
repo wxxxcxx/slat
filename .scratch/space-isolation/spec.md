@@ -1,4 +1,4 @@
-# Spool Space 隔离与对账规格（每 Space 独立树、跨 Space 归属、全屏解绑、崩溃安全）
+# Slat Space 隔离与对账规格（每 Space 独立树、跨 Space 归属、全屏解绑、崩溃安全）
 
 > **Status:** `resolved`
 

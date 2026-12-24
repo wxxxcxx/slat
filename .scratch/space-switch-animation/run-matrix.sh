@@ -4,7 +4,7 @@
 # Requires 3 normal-enough Spaces; starts from index 1, returns after each pair.
 set -u
 TOOL=/tmp/space-switch-animation/space_gesture_proto
-DIR=/Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation
+DIR=/Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation
 mkdir -p "$DIR/evidence"
 LOG="$DIR/matrix.log"
 : > "$LOG"

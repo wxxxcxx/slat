@@ -1,17 +1,17 @@
-> **Final cutover (2026-11-16):** The Rust daemon migration is complete. Rust is the only daemon/CLI and owns every non-App production module. Swift is limited to the menu-bar App shell, AppCore, its tests, and `SpoolIPCClient`. The minimum macOS version is 27. References below to removed Swift production targets are historical rationale, not current repository structure.
+> **Final cutover (2026-11-16):** The Rust daemon migration is complete. Rust is the only daemon/CLI and owns every non-App production module. Swift is limited to the menu-bar App shell, AppCore, its tests, and `SlatIPCClient`. The minimum macOS version is 27. References below to removed Swift production targets are historical rationale, not current repository structure.
 
-# Spool 架构重置规格（历史 Swift 分层；最终结构见上方 Final Cutover note）
+# Slat 架构重置规格（历史 Swift 分层；最终结构见上方 Final Cutover note）
 
 > **Status:** `resolved`
 > **来源：** 一轮 18 题的拷问记录，所有决策由维护者逐题确认。本文件是那些决策的载体；每条决策都记录了被否决的选项与理由。
 
 ## 问题陈述
 
-Spool 目前无缺陷记录、无 OS 层自动化验证、无日志设施。307 个单元测试全部通过（0.211 秒），但它们不穿过任何 `public` 接口——测试与被测代码之间没有接缝，只靠把逻辑抽成纯函数来获得可测性。后果是一批"纯函数可测 + 一个无法测的循环"的配对，测试数量由此膨胀。
+Slat 目前无缺陷记录、无 OS 层自动化验证、无日志设施。307 个单元测试全部通过（0.211 秒），但它们不穿过任何 `public` 接口——测试与被测代码之间没有接缝，只靠把逻辑抽成纯函数来获得可测性。后果是一批"纯函数可测 + 一个无法测的循环"的配对，测试数量由此膨胀。
 
 具体地，维护者面对这些现象：
 
-1. **窗口没被摆到该在的位置时，代码里不留任何证据。** 九处写入失败被 `try?` 静默吞掉（布局应用三处、崩溃复原两处、浮动几何命令三处、离屏截图循环一处）。用户看到"窗口没动"，开发者拿不到任何日志——`SpoolOS` 与引擎层里没有一处 `os_log`、`Logger` 或 `NSLog`。
+1. **窗口没被摆到该在的位置时，代码里不留任何证据。** 九处写入失败被 `try?` 静默吞掉（布局应用三处、崩溃复原两处、浮动几何命令三处、离屏截图循环一处）。用户看到"窗口没动"，开发者拿不到任何日志——`SlatOS` 与引擎层里没有一处 `os_log`、`Logger` 或 `NSLog`。
 2. **模块边界与实际依赖不符。** 基础库四个目录里，配置相关占 1406 行（37%），没有一条是操作系统能力；因此"移动一个窗口"这个能力所在的基础库硬性依赖一整套 vendored 的 Lua 解释器。配置知识横跨两层：键位与 chord 在基础库，键位到动作的映射表在引擎层。
 3. **能力层不可替换。** 引擎里七个文件、约 22 个调用点直接调用基础库的静态函数。因此凡是需要被验证的行为，都必须先被抽成纯函数；凡是被抽成纯函数的，都是真正需要驱动副作用的那部分。
 4. **窗口类型兼有元数据、读写能力、跨线程可变缓存三种身份。** 引擎直接调用窗口对象上的十五处写方法；窗口对象自带一个可变的 AX 元素缓存并标记为 `@unchecked Sendable`，而离屏截图循环确实在后台队列上跑。
@@ -22,11 +22,11 @@ Spool 目前无缺陷记录、无 OS 层自动化验证、无日志设施。307 
 
 ## 解决方案
 
-把基础库收窄成**系统能力层**并改名 `SpoolOS`：只装操作系统能力与这些能力返回的值类型，不含配置、不含 Lua、不含 Spool 自己的通信协议、不含产品视觉。配置按"纯值 / Lua 求值"拆成两个互不依赖的模块；通信协议独立成一个零依赖模块。
+把基础库收窄成**系统能力层**并改名 `SlatOS`：只装操作系统能力与这些能力返回的值类型，不含配置、不含 Lua、不含 Slat 自己的通信协议、不含产品视觉。配置按"纯值 / Lua 求值"拆成两个互不依赖的模块；通信协议独立成一个零依赖模块。
 
 引擎不再直接调用静态函数。所有跨界访问集中到五个可注入的 port 上，由一次性的假实现驱动真实的布局流程——测试因此从"抽纯函数"改为"替换引擎之外的世界"。
 
-窗口对象退回纯事实；写入走单独的写入器。停车与替身窗口留在引擎层，因为它们承载 Spool 的产品视觉与策略，不是系统 API 的封装。
+窗口对象退回纯事实；写入走单独的写入器。停车与替身窗口留在引擎层，因为它们承载 Slat 的产品视觉与策略，不是系统 API 的封装。
 
 诊断作为一条独立的窄 port 进入能力边界，九处静默失败改为"失败即报告"，并按 fault / error / notice / info / debug 五档分级。
 
@@ -75,25 +75,25 @@ daemon 是唯一引擎宿主，菜单栏应用是纯外壳：启动时尝试拉�
 
 依赖关系单向；Swift Package 只保留 App 外壳，Rust workspace 持有全部非 App production：
 
-- **`spool-domain`**：纯 Rust 领域模型与行为，不依赖 Apple framework。
-- **`spool-config`**：Lua 5.4 配置求值、文件操作与唯一 bundled default。
-- **`spool-ipc`**：Rust Local IPC DTO、client/server 与 typeshare Swift DTO 的来源。
-- **`spool-platform`**：AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit capability adapters。
-- **`spool-daemon`**：唯一窗口管理引擎宿主、生命周期、热键与系统副作用。
-- **`spool-cli`**：`spool` 的 Rust 用户命令面。
-- **`spool-testkit`**：Rust deterministic test doubles。
-- **`spool`**（Rust executable）：唯一 daemon/CLI 入口。
-- **`SpoolIPCClient`**（Swift target）：typeshare DTO、`RPCValue`、socket helper 与最小 UDS client。
-- **`SpoolAppCore` / `SpoolApp`**（Swift targets）：菜单行为、daemon 生命周期与菜单栏入口。
-- **`SpoolAppCoreTests`**：仅覆盖 App 菜单与最小 IPC client。
+- **`slat-domain`**：纯 Rust 领域模型与行为，不依赖 Apple framework。
+- **`slat-config`**：Lua 5.4 配置求值、文件操作与唯一 bundled default。
+- **`slat-ipc`**：Rust Local IPC DTO、client/server 与 typeshare Swift DTO 的来源。
+- **`slat-platform`**：AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit capability adapters。
+- **`slat-daemon`**：唯一窗口管理引擎宿主、生命周期、热键与系统副作用。
+- **`slat-cli`**：`slat` 的 Rust 用户命令面。
+- **`slat-testkit`**：Rust deterministic test doubles。
+- **`slat`**（Rust executable）：唯一 daemon/CLI 入口。
+- **`SlatIPCClient`**（Swift target）：typeshare DTO、`RPCValue`、socket helper 与最小 UDS client。
+- **`SlatAppCore` / `SlatApp`**（Swift targets）：菜单行为、daemon 生命周期与菜单栏入口。
+- **`SlatAppCoreTests`**：仅覆盖 App 菜单与最小 IPC client。
 
-旧 `SpoolOS`、`SpoolSettings`、`SpoolLuaConfig`、`CLua`、`SpoolCore`、Swift `spool`、`SpoolIPC` server 与 Orca 示例均已删除；不存在 Swift/Rust daemon 变体 selector。
+旧 `SlatOS`、`SlatSettings`、`SlatLuaConfig`、`CLua`、`SlatCore`、Swift `slat`、`SlatIPC` server 与 Orca 示例均已删除；不存在 Swift/Rust daemon 变体 selector。
 
 ### 能力层的接口形态
 
 四个 port 加一个诊断 port，全部以协议表达，生产实现是唯一真实适配器，测试实现是假实现。
 
-**`Desktop`（读）** 回答系统事实，不含任何 Spool 判断：
+**`Desktop`（读）** 回答系统事实，不含任何 Slat 判断：
 
 - 显示器列表：每个元素带显示器标识、完整矩形、可用区域、菜单栏高度、该屏的 Space 列表、该屏当前 Space、该屏名与活动标记。
 - 窗口列表（按给定范围与屏）、单个窗口的事实（层号、是否在屏、可访问性子角色、标题、当前矩形）、尺寸限制、当前焦点窗口。
@@ -131,11 +131,11 @@ daemon 是唯一引擎宿主，菜单栏应用是纯外壳：启动时尝试拉�
 
 九处静默失败改为"失败即报告"。级别判断集中在报告处，不下放给九个调用点各自决定。
 
-**Review follow-up（已实现）：** 生产 JSON/OSLog 事件统一带 subsystem `com.spool` 与显式 category；engine、desktop、capture 与 IPC 使用各自注入的 `DiagnosticsReporting` 实例，不再共享无类别实现。
+**Review follow-up（已实现）：** 生产 JSON/OSLog 事件统一带 subsystem `com.slat` 与显式 category；engine、desktop、capture 与 IPC 使用各自注入的 `DiagnosticsReporting` 实例，不再共享无类别实现。
 
 ### 呈现规格
 
-替身、焦点气泡、拖拽光圈和分割把手的材质、层级、颜色、圆角、图标比例与 collection behavior 定义在 `spool-domain::presentation`。`spool-platform` 只执行显式 `PresentationSpec` 并映射 AppKit 类型；产品视觉与策略不得回到 capability adapter 内硬编码。
+替身、焦点气泡、拖拽光圈和分割把手的材质、层级、颜色、圆角、图标比例与 collection behavior 定义在 `slat-domain::presentation`。`slat-platform` 只执行显式 `PresentationSpec` 并映射 AppKit 类型；产品视觉与策略不得回到 capability adapter 内硬编码。
 
 ### 显示器与 Space
 
@@ -155,7 +155,7 @@ daemon 是唯一引擎宿主，菜单栏应用是纯外壳：启动时尝试拉�
 
 ### 进程与外壳
 
-`spool` 是唯一引擎宿主。`SpoolApp` 永远只当通信客户端：启动时若无 daemon，尝试拉起；菜单提供启动与停止两个动作，不提供"重启"。
+`slat` 是唯一引擎宿主。`SlatApp` 永远只当通信客户端：启动时若无 daemon，尝试拉起；菜单提供启动与停止两个动作，不提供"重启"。
 
 全局热键移到 daemon 侧。理由是快捷键是引擎的输入，不是菜单栏的输入。
 
@@ -262,7 +262,7 @@ daemon 是唯一引擎宿主，菜单栏应用是纯外壳：启动时尝试拉�
 - **能力层保持静态函数**：零可替换点，是测试数量膨胀的直接原因。
 - **窗口类型保留写方法当薄壳**：薄壳内部必须拿到写入器，而窗口类型由能力层产出，形成反向循环依赖。
 - **一个配置模块**：会让引擎长期链接一个从不使用的 Lua 解释器；可见性修饰挡不住链接。
-- **通信层塞进能力层或引擎**：前者把 Spool 自己的协议装进"系统事实"；后者让命令行工具拖动整个引擎。
+- **通信层塞进能力层或引擎**：前者把 Slat 自己的协议装进"系统事实"；后者让命令行工具拖动整个引擎。
 - **只做只读层而不定型切换接口**：切换语义所需的四个事实全在读数层，晚做会让读数接口改两次。
 - **双路截图（先新后旧）**：回落路径会长期存在，导致无法确认哪条在生效。
 - **持久化树形状、按活跃顺序重新绑定窗口**：重启后活跃顺序由系统重新决定，结果是"形状对了、窗口全错位"。
@@ -291,7 +291,7 @@ daemon 是唯一引擎宿主，菜单栏应用是纯外壳：启动时尝试拉�
 
 ### R5 两处直调生产实现的测试
 
-`Tests/SpoolOSTests/DisplaySpaceTests.swift:271`（`SystemDesktop().switchSpace(...)` → `.unsupported`）与 `Tests/SpoolOSTests/SpoolOSTests.swift:103`（`SystemCapture().capture(...)` → 抛错）。**不修**：它们断言的不是"封装对不对"，而是"这一层在无法验证的环境里给不给出可区分的答案"——`switchSpace` 是接口定型（"实现返回明确的不支持"），`SystemCapture` 那条断言的是"缺窗口时报原因而不是静默 nil"。两条都在"接口定型"与"缺权限返回可区分错误"这两项要求里。**将来**：若要把能力层自身也纳入真机验证，这两条应换成真机用例而不是删掉。
+`Tests/SlatOSTests/DisplaySpaceTests.swift:271`（`SystemDesktop().switchSpace(...)` → `.unsupported`）与 `Tests/SlatOSTests/SlatOSTests.swift:103`（`SystemCapture().capture(...)` → 抛错）。**不修**：它们断言的不是"封装对不对"，而是"这一层在无法验证的环境里给不给出可区分的答案"——`switchSpace` 是接口定型（"实现返回明确的不支持"），`SystemCapture` 那条断言的是"缺窗口时报原因而不是静默 nil"。两条都在"接口定型"与"缺权限返回可区分错误"这两项要求里。**将来**：若要把能力层自身也纳入真机验证，这两条应换成真机用例而不是删掉。
 
 ### R6 诊断 port 的抽象面比"单一方法"宽
 
@@ -303,11 +303,11 @@ daemon 是唯一引擎宿主，菜单栏应用是纯外壳：启动时尝试拉�
 
 ### R8 `info` 只落了"对账节拍起停"，没落"配置加载"与"权限检查"
 
-规格 `:111` 把三者都列为 `info`，实际只有对账节拍。**不修**：配置加载在 `SpoolLuaConfig`（不依赖 `SpoolOS`，装不了诊断），权限检查在 `Sources/spool/Server.swift` 的 14 处 CLI `print` 里（`:229` 明写用户可见输出不改）。两条都不在 `SpoolCore` 的可注入范围内。**将来**：`SpoolLuaConfig` 要报诊断，得先有一条"配置加载失败"的载荷而不是往 `stderr` 打一行；那属配置通道的重新设计。
+规格 `:111` 把三者都列为 `info`，实际只有对账节拍。**不修**：配置加载在 `SlatLuaConfig`（不依赖 `SlatOS`，装不了诊断），权限检查在 `Sources/slat/Server.swift` 的 14 处 CLI `print` 里（`:229` 明写用户可见输出不改）。两条都不在 `SlatCore` 的可注入范围内。**将来**：`SlatLuaConfig` 要报诊断，得先有一条"配置加载失败"的载荷而不是往 `stderr` 打一行；那属配置通道的重新设计。
 
 ### R9 澄清（不是债）：模块数"六个"与所列七项
 
-规格 `:74` 写"重构后共六个模块"却列了七项（`SpoolOS` / `SpoolSettings` / `SpoolLuaConfig` / `SpoolIPC` / `SpoolCore` / `spool` / `SpoolApp`）。实现与所列七项一致，两处可执行目标也在 `Package.swift` 里各有自己的 target。这是规格原文的笔误，数字不改（那是决策原文），此条只作为"实现按七项"的书面对账。
+规格 `:74` 写"重构后共六个模块"却列了七项（`SlatOS` / `SlatSettings` / `SlatLuaConfig` / `SlatIPC` / `SlatCore` / `slat` / `SlatApp`）。实现与所列七项一致，两处可执行目标也在 `Package.swift` 里各有自己的 target。这是规格原文的笔误，数字不改（那是决策原文），此条只作为"实现按七项"的书面对账。
 
 ### R10 测试数量的现状与"完成时目标约一百条"
 

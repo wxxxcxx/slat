@@ -635,58 +635,58 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
-name = "spool"
+name = "slat"
 version = "0.3.0"
 dependencies = [
  "serde_json",
- "spool-cli",
- "spool-daemon",
- "spool-ipc",
- "spool-platform",
+ "slat-cli",
+ "slat-daemon",
+ "slat-ipc",
+ "slat-platform",
 ]
 
 [[package]]
-name = "spool-cli"
+name = "slat-cli"
 version = "0.3.0"
 dependencies = [
  "clap",
  "serde_json",
- "spool-config",
- "spool-domain",
- "spool-ipc",
- "spool-platform",
+ "slat-config",
+ "slat-domain",
+ "slat-ipc",
+ "slat-platform",
 ]
 
 [[package]]
-name = "spool-config"
+name = "slat-config"
 version = "0.3.0"
 dependencies = [
  "saphyr-parser",
- "spool-domain",
+ "slat-domain",
  "toml_edit",
 ]
 
 [[package]]
-name = "spool-daemon"
+name = "slat-daemon"
 version = "0.3.0"
 dependencies = [
  "serde_json",
- "spool-config",
- "spool-domain",
- "spool-ipc",
- "spool-platform",
- "spool-testkit",
+ "slat-config",
+ "slat-domain",
+ "slat-ipc",
+ "slat-platform",
+ "slat-testkit",
 ]
 
 [[package]]
-name = "spool-domain"
+name = "slat-domain"
 version = "0.3.0"
 dependencies = [
  "regex",
 ]
 
 [[package]]
-name = "spool-ipc"
+name = "slat-ipc"
 version = "0.3.0"
 dependencies = [
  "serde",
@@ -695,7 +695,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "spool-platform"
+name = "slat-platform"
 version = "0.3.0"
 dependencies = [
  "block2",
@@ -713,19 +713,19 @@ dependencies = [
  "objc2-screen-capture-kit",
  "serde",
  "serde_json",
- "spool-domain",
- "spool-window-space-worker-protocol",
+ "slat-domain",
+ "slat-window-space-worker-protocol",
 ]
 
 [[package]]
-name = "spool-testkit"
+name = "slat-testkit"
 version = "0.3.0"
 dependencies = [
- "spool-domain",
+ "slat-domain",
 ]
 
 [[package]]
-name = "spool-window-space-worker-protocol"
+name = "slat-window-space-worker-protocol"
 version = "0.3.0"
 dependencies = [
  "serde",

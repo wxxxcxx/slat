@@ -2,9 +2,9 @@
 
 日期：2026-12-01。Owner 指示单轮收敛，以下为第一轮数据的结论。原始日志与截图在本目录；探针源码在 `/tmp/spike-133/`（一次性，不进仓库）。
 
-## 问题 1：真实窗口原生动画与 spool 对账是否打架（echo 战争）
+## 问题 1：真实窗口原生动画与 slat 对账是否打架（echo 战争）
 
-**每 App 一行**（AXEnhancedUserInterface 强制 ON，绕过 guard，spool 同款 size→pos→size 写协议）：
+**每 App 一行**（AXEnhancedUserInterface 强制 ON，绕过 guard，slat 同款 size→pos→size 写协议）：
 
 | App | 动画? | 中间帧/时长 | 中途 retarget |
 | --- | --- | --- | --- |
@@ -15,12 +15,12 @@
 
 要点：
 - **动画真实存在**：四个 App 全部播 0.1–0.27s 的原生 tween，60Hz 下有 5–13 个中间帧，全程单调（无反弹）。
-- **echo 窗口真实存在**：AX 读回在写入后**立即返回目标帧**（echo），而 CG 要 40–270ms 后才 settle。这个差窗就是 spool `LayoutGeometryEcho` 抑制窗口要覆盖的时段。
+- **echo 窗口真实存在**：AX 读回在写入后**立即返回目标帧**（echo），而 CG 要 40–270ms 后才 settle。这个差窗就是 slat `LayoutGeometryEcho` 抑制窗口要覆盖的时段。
 - **中途 retarget 不跳变**：App 的行为是「从当前位置重启 tween 指向新目标」，不排队、不忽略、不 stutter（Finder 除外，tween 太短会被截断）。
 - **Chrome/Ghostty 对「size+位置」组合写的位置部分有选择性忽略**（ landed size 对、position 偏差 30–70pt，见 q1-*.log）；单写位置无此问题。
 - **对活 daemon 的 echo mismatch 计数：UNVERIFIED**（单轮指示下未起 daemon 对照；机制在 AX/CG 层已确认——echo 与 tween 并存，若抑制窗口 < tween 时长，每个中间帧都是潜在 mismatch → 重写 → 动画重启）。
 
-## 问题 2：spool 自有 NSWindow 能否原生动画
+## 问题 2：slat 自有 NSWindow 能否原生动画
 
 **每路一行**：
 

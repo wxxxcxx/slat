@@ -1,10 +1,10 @@
-# Spool 用户配置规格（`init.lua`、沙箱、整份回退、CLI 子命令、快捷键接线）
+# Slat 用户配置规格（`init.lua`、沙箱、整份回退、CLI 子命令、快捷键接线）
 
 > **Status:** `resolved`
 
 ## 问题陈述
 
-早期配置是一个 JSON 文件（`~/.config/spool/config.json`）。它有三个无法修好的问题：
+早期配置是一个 JSON 文件（`~/.config/slat/config.json`）。它有三个无法修好的问题：
 
 1. **装不下快捷键动作表。** JSON 能表达 `{"chord": "...", "action": "..."}`，但用户没法写条件、没法复用、没法注释，改一个键位要小心逗号。
 2. **没有出错时的可预期行为。** 某个字段类型写错，用户不知道该期待"只忽略那一个"还是"整份失效"，行为不确定就会导致"我改了没生效"这类无法诊断的抱怨。
@@ -14,7 +14,7 @@
 
 ## 解决方案
 
-配置改成一段 Lua 脚本 `~/.config/spool/init.lua`，字段直接写成全局变量。
+配置改成一段 Lua 脚本 `~/.config/slat/init.lua`，字段直接写成全局变量。
 
 - **一份默认文件是唯一真值源。** 随包提供 `default.lua`；首次启动时复制成用户配置。57 条默认快捷键只存在于这个文件里，Swift 侧的内置默认是空列表。
 - **沙箱化求值。** 清掉 `coroutine` / `pcall` / `xpcall` / `error`，再加 instruction 与墙钟双预算。
@@ -33,10 +33,10 @@
 8. 作为一个省略了某些字段的用户，我想要省略的字段取内置默认，以便我只写要改的部分。
 9. 作为一个手滑写了死循环的用户，我想要配置求值被中止、程序用默认值启动，以便不会卡在启动阶段。
 10. 作为一个想在配置里包一层错误处理的用户，我想要这个能力不存在（`pcall` 被移除），以便配置的确定性优先于灵活性。
-11. 作为一个想知道配置文件在哪的用户，我想要 `spool config path` 打印绝对路径，以便我不用记目录。
-12. 作为一个改完配置想先验证的用户，我想要 `spool config check` 只求值不写盘、成功打印 ok、失败退出码非零，以便我能进脚本。
-13. 作为一个把配置改坏的过头的用户，我想要 `spool config reset` 先备份再恢复默认，以便我能退回可用状态且不丢掉改动过的版本。
-14. 作为一个想看重置会写成什么样的用户，我想要 `spool config show` 打印内置默认全文，以便我先看一眼再重置。
+11. 作为一个想知道配置文件在哪的用户，我想要 `slat config path` 打印绝对路径，以便我不用记目录。
+12. 作为一个改完配置想先验证的用户，我想要 `slat config check` 只求值不写盘、成功打印 ok、失败退出码非零，以便我能进脚本。
+13. 作为一个把配置改坏的过头的用户，我想要 `slat config reset` 先备份再恢复默认，以便我能退回可用状态且不丢掉改动过的版本。
+14. 作为一个想看重置会写成什么样的用户，我想要 `slat config show` 打印内置默认全文，以便我先看一眼再重置。
 15. 作为一个反复重置的用户，我想要重复执行 reset 时覆盖旧备份不报错，以便不会积累一堆 `.bak`。
 16. 作为一个改了键位的用户，我想要重启后新键位生效、旧键位不再响应，以便确认配置真的被读入了。
 17. 作为一个把旧格式文件留在原地的用户，我想要新版本不迁移它、在失败后静默回退默认，以便行为可预期（即便我需要主动查才知道）。
@@ -52,15 +52,15 @@
 
 | 项 | 路径 |
 | --- | --- |
-| 内置默认配置（编译进资源包） | `Sources/SpoolLuaConfig/Resources/default.lua` |
-| 用户配置 | `~/.config/spool/init.lua` |
-| 备份（`reset` 时产生） | `~/.config/spool/init.lua.bak` |
+| 内置默认配置（编译进资源包） | `Sources/SlatLuaConfig/Resources/default.lua` |
+| 用户配置 | `~/.config/slat/init.lua` |
+| 备份（`reset` 时产生） | `~/.config/slat/init.lua.bak` |
 
 **§1.1 启动行为。**
 - 用户配置不存在 → 从资源包复制默认文件过去，然后正常加载。
 - 用户配置存在 → **不动它**，直接加载。
 
-**§1.2 默认文件的存放位置。** 放在 `SpoolLuaConfig` target 目录内，由 SwiftPM 的 `.copy` 规则编进资源包（包内为根级 `default.lua`）。**不**放在仓库根目录再用 `.copy("目录")` 整体拷贝。
+**§1.2 默认文件的存放位置。** 放在 `SlatLuaConfig` target 目录内，由 SwiftPM 的 `.copy` 规则编进资源包（包内为根级 `default.lua`）。**不**放在仓库根目录再用 `.copy("目录")` 整体拷贝。
 - 判据：整体拷贝目录意味着将来目录里出现临时文件、备份或密钥都会被静默打进发布包。
 
 **§1.3 只有一份默认。** 这个文件只存在这一份，不在别处复制、不在 Swift 里再写一遍。
@@ -111,7 +111,7 @@
 
 ### §5 旧格式不迁移
 
-旧版的 `init.lua` 用 `spool.setup{...}` 与 `spool.bind(...)`，与新格式（纯字段赋值）不兼容。新版本加载旧文件会停在 `attempt to index a nil value (global 'spool')`，然后整份回退内置默认。
+旧版的 `init.lua` 用 `slat.setup{...}` 与 `slat.bind(...)`，与新格式（纯字段赋值）不兼容。新版本加载旧文件会停在 `attempt to index a nil value (global 'slat')`，然后整份回退内置默认。
 
 **操作者决定：不迁移、不加特殊提示。** 理由：
 - 不自动转换：旧字段与新格式未必一一对应，转换逻辑复杂且容易转错。
@@ -124,10 +124,10 @@
 
 | 命令 | 行为 |
 | --- | --- |
-| `spool config path` | 打印用户配置的绝对路径（无论文件是否存在） |
-| `spool config check` | 只求值不加载。成功打印 `ok`，失败打印错误并退出码 1 |
-| `spool config reset` | 备份现有配置到 `.bak`，再用内置默认覆盖；文件不存在则直接创建 |
-| `spool config show` | 打印内置默认全文 |
+| `slat config path` | 打印用户配置的绝对路径（无论文件是否存在） |
+| `slat config check` | 只求值不加载。成功打印 `ok`，失败打印错误并退出码 1 |
+| `slat config reset` | 备份现有配置到 `.bak`，再用内置默认覆盖；文件不存在则直接创建 |
+| `slat config show` | 打印内置默认全文 |
 
 **§6.1 这些子命令不走守护进程。** 它们只操作磁盘文件，不需要 daemon 在跑。这是刻意的：配置坏掉时用户必须还能用 `check` 与 `reset`。
 
@@ -171,7 +171,7 @@
 | `⌥Enter` | Maximize | 受管焦点窗口铺满当前显示器 `visibleFrame`；再次按下还原，未受管时透传 |
 | `⌥⇧⏎` | Toggle Fullscreen | 切换焦点窗口的 macOS 原生全屏；无实时焦点时透传 |
 | `⌥W` | Close Window | 关闭实时焦点窗口（原生关闭按钮）；无实时焦点时透传 |
-| `⌥Q` | Quit App | 退出前台应用（Finder 与 Spool 受保护）；无前台应用时透传 |
+| `⌥Q` | Quit App | 退出前台应用（Finder 与 Slat 受保护）；无前台应用时透传 |
 | `⌥0` | Layout Ratio Cycle | 焦点窗口切到下一个预设份额（`ratioPresets`） |
 | `⌥=` | Layout Ratio Grow | 焦点窗口份额增加 `ratioStep`，上限 0.9 |
 | `⌥-` | Layout Ratio Shrink | 焦点窗口份额减少 `ratioStep`，下限 0.1 |
@@ -232,7 +232,7 @@
 | `LayoutConfig.load` / `LayoutConfig.default` | 值类型 + 加载 | `LayoutConfig JSON decoding & config file loading` |
 | `KeyChord` 解析 | 纯函数：字符串 → 修饰键 + 键码 | `KeyChord parsing` |
 | `KeyBindingTable` 查表 | 纯函数：`(修饰键, 键码)` → 动作 | `Configured key bindings` |
-| `ConfigFileOperations` | 文件操作，走临时目录 | `spool config file operations` |
+| `ConfigFileOperations` | 文件操作，走临时目录 | `slat config file operations` |
 
 **必须守住的断言（变异测试能打穿的地方）：**
 - §3.2 沙箱有效性：`while true do pcall(function() while true do end end) end` 必须在毫秒级中止。这条若写成"1 秒内结束"，在移除 `pcall` 的修复回退后仍会通过（因为原来的行为是永不结束，测试会超时失败 —— 但若测试有超时保护就会误判）。断言应为"在远小于墙钟预算的时间内中止"。
@@ -247,7 +247,7 @@
 
 **测试先例。**
 - `Lua runtime` 里测死循环中止的写法是本规格的范式：写一段真实会挂的 Lua，断言它在极短时间内返回错误。
-- `spool config file operations` 用临时目录、不碰用户真实的家目录配置。
+- `slat config file operations` 用临时目录、不碰用户真实的家目录配置。
 - `KeyChord parsing` 用表驱动：一个字符串数组对一组期望结果。
 
 ## 不在范围内

@@ -1,5 +1,5 @@
 {
-  "schema": "spool-standin-animation-acceptance-v1",
+  "schema": "slat-standin-animation-acceptance-v1",
   "commit": "bfa49cff3660bdca2192087fdff63c22c1b4979c",
   "dirty": true,
   "startedAt": "2026-11-30T00:26:42+0800",
@@ -96,8 +96,8 @@
       "swapDirection": "right",
       "focusedIndex": 0,
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca/mid-animation.png",
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca/after-landing.png"
       ],
       "commands": [
         {
@@ -113,8 +113,8 @@
           "latencyMs": 131.3
         }
       ],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca/cg.jsonl",
-      "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca/daemon.log",
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca/cg.jsonl",
+      "daemonLog": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca/daemon.log",
       "analysis": {
         "verdict": false,
         "violations": [
@@ -412,7 +412,7 @@
         "helper 242058 moved but no daemon stand-in was observed starting at its rect",
         "helper 242059 moved but no daemon stand-in was observed starting at its rect"
       ],
-      "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca"
+      "fixtureRoot": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca"
     }
   ],
   "status": "FAILED"

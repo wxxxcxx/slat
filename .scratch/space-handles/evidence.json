@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "runtime_commit": "f1ac7a4196be8b92df60a695fcd08de7141f992b",
   "outcome": "PASS",
   "profiles": {},
@@ -52,7 +52,7 @@
       "status": "BLOCKED",
       "attempts": 2,
       "reason": "AXWindows query timed out before the feature path; permissions were granted and cleanup found no residue.",
-      "log": "/tmp/spool-space-handles-test-system-rerun.log",
+      "log": "/tmp/slat-space-handles-test-system-rerun.log",
       "log_excerpt": "accessibility_permission=granted screen_capture_permission=granted; system_probe=failed reason=AX↔CGWindowID lookup: AX attribute AXWindows timed out; system probe cleanup: no orphaned daemons, helpers, or temporary bundles"
     }
   ],

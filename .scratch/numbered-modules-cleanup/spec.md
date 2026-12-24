@@ -1,10 +1,10 @@
-# Spool 数字后缀模块清理规格（分层长度护栏、禁新增数字后缀、按语义重切测试）
+# Slat 数字后缀模块清理规格（分层长度护栏、禁新增数字后缀、按语义重切测试）
 
 > **Status:** `ready-for-agent`（Ticket 01 已落地：分层文件长度护栏、数字后缀基线、`AGENTS.md` 更新；Ticket 02–05 待做）
 
 ## 问题陈述
 
-`crates/spool-daemon/src/engine_host/tests/` 里有 **61 个文件名以 `_<数字>.rs` 结尾**的模块：58 个测试分块（`commands_2.rs`、`transition_9.rs` 之类）加 3 个夹具分块（`support/helpers_2.rs`、`helpers_3.rs`、`helpers_4.rs`；同目录的 `helpers.rs` 没有数字后缀，不计入）。它们不是按被测行为组织的，是按提交时间「凑够 480 行就切一刀」切出来的：
+`crates/slat-daemon/src/engine_host/tests/` 里有 **61 个文件名以 `_<数字>.rs` 结尾**的模块：58 个测试分块（`commands_2.rs`、`transition_9.rs` 之类）加 3 个夹具分块（`support/helpers_2.rs`、`helpers_3.rs`、`helpers_4.rs`；同目录的 `helpers.rs` 没有数字后缀，不计入）。它们不是按被测行为组织的，是按提交时间「凑够 480 行就切一刀」切出来的：
 
 1. **同一个主题被切成 3–8 个文件。** `transition` 有 `transition_2.rs` 到 `transition_9.rs`（8 个、3,210 行、35 个用例），`commands` 有 `commands_2.rs` 到 `commands_8.rs`（7 个、2,773 行、56 个用例）。`commands_5/6/7` 甚至是同一个子主题「跨显示器/跨 Space 移动后跟随焦点」的连续切分。
 2. **尾块只有 1–2 个用例。** `rules_5.rs` 62 行 1 个用例，`park_4.rs` 62 行 2 个用例，`commands_8.rs` 85 行 2 个用例。这类文件的名字不携带任何信息，只能靠打开看才知道测什么。
@@ -51,14 +51,14 @@
 ## 拆票计划
 
 1. **Ticket 01（`scripts/` + `AGENTS.md` + tracker）**：分层文件长度护栏、数字后缀禁令与 61 条基线、`AGENTS.md` 更新、`.scratch/numbered-modules-cleanup/` 落盘。
-2. **Ticket 02（`crates/spool-daemon` 测试夹具）**：`support/helpers_2/_3/_4.rs`（3 个文件）按职责重切，去掉 glob 重导出。
+2. **Ticket 02（`crates/slat-daemon` 测试夹具）**：`support/helpers_2/_3/_4.rs`（3 个文件）按职责重切，去掉 glob 重导出。
 3. **Ticket 03（测试分块第一批）**：`commands`、`control`、`display`、`drag`、`floating`、`focus`、`fullscreen` 共 21 个分块文件（7+3+3+4+2+1+1）。
 4. **Ticket 04（测试分块第二批）**：`handle`、`hover`、`maximize`、`membership`、`park`、`reconcile`、`rules` 共 19 个分块文件（3+1+5+1+3+2+4）。
 5. **Ticket 05（测试分块第三批）**：`space`、`standin`、`transition`、`writes` 共 18 个分块文件（6+1+8+3）；完成后数字后缀基线清空。
 
 ## 不做
 
-- 不改 `EngineHost` 的生产侧结构（`crates/spool-daemon/src/engine_host/` 下的语义文件名已经是目标形态）。
+- 不改 `EngineHost` 的生产侧结构（`crates/slat-daemon/src/engine_host/` 下的语义文件名已经是目标形态）。
 - 不重写任何测试体逻辑；只移动、改名、调整可见性与 `super::` 深度。
 - 不改单行 120 字符护栏、不改 clippy 规则。
-- 不跑真机测试；本规格的验收全部由 `./scripts/check`、`cargo test -p spool-daemon` 与护栏自测承载。
+- 不跑真机测试；本规格的验收全部由 `./scripts/check`、`cargo test -p slat-daemon` 与护栏自测承载。

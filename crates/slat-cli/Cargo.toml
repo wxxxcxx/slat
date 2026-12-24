@@ -1,0 +1,18 @@
+[package]
+name = "slat-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+clap.workspace = true
+slat-config = { path = "../slat-config" }
+slat-domain = { path = "../slat-domain" }
+slat-ipc = { path = "../slat-ipc" }
+slat-platform = { path = "../slat-platform" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

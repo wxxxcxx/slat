@@ -19,8 +19,8 @@
   "swapDirection": "right",
   "focusedIndex": 0,
   "screenshots": [
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/mid-animation.png",
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/after-landing.png"
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/mid-animation.png",
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/after-landing.png"
   ],
   "commands": [
     {
@@ -39,8 +39,8 @@
       "latencyMs": 91.7
     }
   ],
-  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/cg.jsonl",
-  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/daemon.log",
+  "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/daemon.log",
   "analysis": {
     "verdict": false,
     "violations": [
@@ -636,5 +636,5 @@
     "stand-in 241644 (helper 241632) reversed direction during the transition",
     "stand-in 241644 (helper 241632) did not end on the target rect"
   ],
-  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a"
+  "fixtureRoot": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a"
 }

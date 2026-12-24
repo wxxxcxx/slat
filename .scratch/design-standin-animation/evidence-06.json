@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/design-standin-animation/issues/06-transition-failures-and-external-facts.md",
   "outcome": "PASS",
   "runtime_commit": "c8453077656d3c657675db78a02cf43f42743158",
@@ -7,17 +7,17 @@
   "profiles": {},
   "commands": [
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS",
       "detail": "357 passed (base 354 + 3: the_instant_presentation_has_no_interrupted_animation / an_off_space_landing_writes_two_legs_through_the_off_space_locator / a_refused_off_space_landing_retains_the_cover_with_diagnostics; the field-echo an_interruption_carries_the_target_and_the_pre_animation_frame was replaced by the last one because it only asserted values it had just assigned)"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "625 passed (base 614 + 11: a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing / a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover / an_application_termination_mid_animation_drops_the_timelines_with_the_window / a_space_switch_lands_the_leaving_transitions_on_their_newest_targets / a_display_change_resolves_transitions_on_the_display_that_left / a_fullscreen_space_does_not_interrupt_its_animating_windows / an_unobtainable_target_restores_the_pre_animation_frame / an_unobtainable_target_with_a_refused_restore_is_diagnosed / a_refused_landing_keeps_the_cover_and_lets_reconcile_converge / a_transition_cover_walks_the_existing_space_mismatch_path / interrupt_hands_back_the_newest_target_and_the_original_frame)"
     },
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "325 passed; no platform code touched"
     },
@@ -97,12 +97,12 @@
     }
   ],
   "test_counts": {
-    "spool-domain_tests_base": 354,
-    "spool-domain_tests_now": 357,
-    "spool-daemon_tests_base": 614,
-    "spool-daemon_tests_now": 625,
-    "spool-platform_tests_base": 325,
-    "spool-platform_tests_now": 325,
+    "slat-domain_tests_base": 354,
+    "slat-domain_tests_now": 357,
+    "slat-daemon_tests_base": 614,
+    "slat-daemon_tests_now": 625,
+    "slat-platform_tests_base": 325,
+    "slat-platform_tests_now": 325,
     "explanation": "Counts are the cargo-test summary lines on runtime commit c8453077 (based on main a746943a). Delta is +3 domain and +11 daemon; the domain field-echo test was replaced by a real off-Space refused-landing assertion and the daemon restore-refusal test was renamed to the new refused-landing semantics, so no coverage was dropped."
   },
   "real_machine": "not-required: all ticket 06 acceptance criteria are deterministic; user-facing smoothness and interruption acceptance is registered for ticket 09 (including the animation-interrupted-by-Space/display-change acceptance item). No real-machine run was executed in this ticket."

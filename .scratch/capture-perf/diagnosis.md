@@ -7,12 +7,12 @@
 
 ## 1. 测量方法
 
-为了不占用共享桌面，没有重启 daemon，也没有启动 `spool-system-probe`。用一个临时 example
+为了不占用共享桌面，没有重启 daemon，也没有启动 `slat-system-probe`。用一个临时 example
 （提交前已删除）驱动产品自己的 `WindowSnapshotCache`：
 
-- `SystemDesktop::new()` 启动同一个 `spool-ax-window-snapshot` 工作线程；
+- `SystemDesktop::new()` 启动同一个 `slat-ax-window-snapshot` 工作线程；
 - 每 16.7 ms 做一次引擎路径读取（`prepare_window_snapshot` → `windows` → `commit_window_snapshot`）与一次
-  命令路径读取（不 prepare，直接 `windows`，等价于 `live_window` / `spool status`）；
+  命令路径读取（不 prepare，直接 `windows`，等价于 `live_window` / `slat status`）；
 - `--storm-hz` 以固定频率调用 `WindowSnapshotCache::invalidate(scope)`，分别按 window / inventory
   scope 注入；
 - capture 内部临时记录 `CG enumerate_all`、每 pid 的 `AXHidden`、`AXWindows`、每窗口 `read_facts`
@@ -48,13 +48,13 @@
 | NSWorkspace application activated / hidden / unhidden | `system_event_sources::register` | 整代作废 | `Application(pid)` |
 | application launched / terminated | 同上 | 整代作废 | `Inventory` |
 | Space 变化、显示器参数变化 | 同上 | 整代作废 | `Inventory` |
-| Spool 自己的 frame 写入（settled / interactive）、raise、minimize、按钮 | `system_window_writer` | 整代作废 | `Window(id)` |
+| Slat 自己的 frame 写入（settled / interactive）、raise、minimize、按钮 | `system_window_writer` | 整代作废 | `Window(id)` |
 | activate、set_application_hidden | `system_window_writer` / `system_desktop` | 整代作废 | `Application(pid)` |
 | close、fullscreen | `system_window_writer` | 整代作废 | `Inventory` |
 | Space 移动、Space 切换 | `system_desktop` | 整代作废 | `Inventory` |
 
 频率的关键不是单个来源，而是**每代的工作时长**：一代 1.1 s 时，任何 1 Hz 量级的通知都足以让它在
-publish 前作废；Spool 自己一轮布局写入数个窗口就会产生同等数量的 invalidate。
+publish 前作废；Slat 自己一轮布局写入数个窗口就会产生同等数量的 invalidate。
 
 ### 丢代概率（修复前）
 
@@ -162,7 +162,7 @@ publish 前作废；Spool 自己一轮布局写入数个窗口就会产生同等
 （`RM-DESKTOP-001`、`RM-INPUT-002`、`RM-WRITE-001` 三项在本机 flaky）。**没有任何 case 从 PASS 变成
 FAIL**；剩余失败在 clean main 上同样失败。
 
-runner 侧修正（都在 `crates/spool-platform/src/bin/`，不放宽断言）：
+runner 侧修正（都在 `crates/slat-platform/src/bin/`，不放宽断言）：
 
 - 一次 live-window 读取可能落在“窗口在 inventory 里、但它的 facts 被本代 retire 成 retained”的generation
   上；`read_live_window_matching` 用既有的 20×100 ms pumped budget 等下一个真的读到 facts 的代。

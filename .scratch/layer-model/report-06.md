@@ -9,10 +9,10 @@ layering into presenter facts, one pure rule checker, deterministic tests and pr
 assertions.
 
 ## Tests
-- `cargo test -p spool-platform`: lib **219 passed** (base 205; +7 layers, +3 underlay, +4 overlay), probe/bin **91 passed**, `standin_first_present_band` harness **PASS**
-- `cargo test -p spool-daemon`: **534 passed** (base 533; +1 hidden-proxy test)
-- `cargo test -p spool-domain`: **305 passed**, unchanged
-- `cargo fmt --all -- --check`: clean; `cargo clippy -p spool-platform -p spool-daemon -p spool-domain --all-targets -- -D warnings`: clean
+- `cargo test -p slat-platform`: lib **219 passed** (base 205; +7 layers, +3 underlay, +4 overlay), probe/bin **91 passed**, `standin_first_present_band` harness **PASS**
+- `cargo test -p slat-daemon`: **534 passed** (base 533; +1 hidden-proxy test)
+- `cargo test -p slat-domain`: **305 passed**, unchanged
+- `cargo fmt --all -- --check`: clean; `cargo clippy -p slat-platform -p slat-daemon -p slat-domain --all-targets -- -D warnings`: clean
 - `./scripts/check` was **not** run as a ticket gate (dispatch hard constraint: only the affected crates). The pre-commit hook ran the workspace boundary, ledger, IPC-schema, doc-contract, real-machine and hook suites and passed — after `scripts/check-workspace` was updated for the new public module.
 
 ## Acceptance (ticket 06)

@@ -1,6 +1,6 @@
-{"fields":{"log":"/tmp/spool-lifecycle-app-integration.log","socket":"/tmp/spool-lifecycle-prototype.sock"},"pid":99778,"schema":"lifecycle-shell-v1","stage":"start","ts":"1794744283.577449","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"log":"/tmp/slat-lifecycle-app-integration.log","socket":"/tmp/slat-lifecycle-prototype.sock"},"pid":99778,"schema":"lifecycle-shell-v1","stage":"start","ts":"1794744283.577449","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"accessory":true},"pid":99778,"schema":"lifecycle-shell-v1","stage":"appkit_ready","ts":"1794744283.616022","version":"0.0.0-lifecycle-prototype"}
-{"fields":{"socket":"/tmp/spool-lifecycle-prototype.sock"},"pid":99778,"schema":"lifecycle-shell-v1","stage":"ipc_ready","ts":"1794744283.616230","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"socket":"/tmp/slat-lifecycle-prototype.sock"},"pid":99778,"schema":"lifecycle-shell-v1","stage":"ipc_ready","ts":"1794744283.616230","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"quit_calls":0,"status_calls":0},"pid":99778,"schema":"lifecycle-shell-v1","stage":"run_loop_enter","ts":"1794744283.616299","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"id":"B60D4711-0E36-443F-B6CE-5472AEF155D8","method":"status"},"pid":99778,"schema":"lifecycle-shell-v1","stage":"rpc_received","ts":"1794744283.665480","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"elapsed_ms":0,"id":"B60D4711-0E36-443F-B6CE-5472AEF155D8","method":"status","success":true},"pid":99778,"schema":"lifecycle-shell-v1","stage":"rpc_answered","ts":"1794744283.665608","version":"0.0.0-lifecycle-prototype"}
@@ -9,9 +9,9 @@
 {"fields":{"id":"B08C9290-030B-431E-9654-A4839641DE13","method":"quit"},"pid":99778,"schema":"lifecycle-shell-v1","stage":"rpc_received","ts":"1794744340.268434","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"elapsed_ms":0,"id":"B08C9290-030B-431E-9654-A4839641DE13","method":"quit","success":true},"pid":99778,"schema":"lifecycle-shell-v1","stage":"rpc_answered","ts":"1794744340.268908","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"quit_calls":1,"reason":"quit_rpc","status_calls":2},"pid":99778,"schema":"lifecycle-shell-v1","stage":"stopped","ts":"1794744340.378347","version":"0.0.0-lifecycle-prototype"}
-{"fields":{"log":"/tmp/spool-lifecycle-app-integration.log","socket":"/tmp/spool-lifecycle-prototype.sock"},"pid":99963,"schema":"lifecycle-shell-v1","stage":"start","ts":"1794744356.545475","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"log":"/tmp/slat-lifecycle-app-integration.log","socket":"/tmp/slat-lifecycle-prototype.sock"},"pid":99963,"schema":"lifecycle-shell-v1","stage":"start","ts":"1794744356.545475","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"accessory":true},"pid":99963,"schema":"lifecycle-shell-v1","stage":"appkit_ready","ts":"1794744356.578783","version":"0.0.0-lifecycle-prototype"}
-{"fields":{"socket":"/tmp/spool-lifecycle-prototype.sock"},"pid":99963,"schema":"lifecycle-shell-v1","stage":"ipc_ready","ts":"1794744356.578977","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"socket":"/tmp/slat-lifecycle-prototype.sock"},"pid":99963,"schema":"lifecycle-shell-v1","stage":"ipc_ready","ts":"1794744356.578977","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"quit_calls":0,"status_calls":0},"pid":99963,"schema":"lifecycle-shell-v1","stage":"run_loop_enter","ts":"1794744356.579041","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"id":"3147D1E5-D667-4FD2-86A9-598B02B19564","method":"status"},"pid":99963,"schema":"lifecycle-shell-v1","stage":"rpc_received","ts":"1794744356.645233","version":"0.0.0-lifecycle-prototype"}
 {"fields":{"elapsed_ms":0,"id":"3147D1E5-D667-4FD2-86A9-598B02B19564","method":"status","success":true},"pid":99963,"schema":"lifecycle-shell-v1","stage":"rpc_answered","ts":"1794744356.645352","version":"0.0.0-lifecycle-prototype"}

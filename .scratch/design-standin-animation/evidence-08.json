@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/design-standin-animation/issues/08-window-frame-animation-absorption.md",
   "outcome": "PASS",
   "runtime_commit": "e480b1b0c50a5cc00c51e2bd1760ec5ad1bcbb8d",
@@ -7,27 +7,27 @@
   "profiles": {},
   "commands": [
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS",
       "detail": "359 passed (base 358 + 1: an_interactive_preview_never_carries_application_animation). on_screen_real_to_real_writes_follow_the_animation_switch renamed to tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on in the same count."
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "636 passed (base 634; every_tiled_entry_writes_through_the_instant_port +1, a_tiled_write_arms_only_the_instant_echo_burst +1, an_animated_echo_absorbs_an_intermediate_frame_and_outlives_an_instant_burst deleted -1, a_floating_move_keeps_the_application_animation_switch +1; a_settled_on_screen_write_uses_animation_but_a_park_stays_instant renamed to a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port). The review closeout added the successor assertion for the deleted animated-echo test."
     },
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "325 passed; no platform code touched"
     },
     {
-      "command": "cargo test -p spool-config",
+      "command": "cargo test -p slat-config",
       "status": "PASS",
       "detail": "86 passed; the key is retained, so every frontend and validator assertion is unchanged"
     },
     {
-      "command": "cargo test -p spool --test config_cli",
+      "command": "cargo test -p slat --test config_cli",
       "status": "PASS",
       "detail": "10 passed; config show/effective still renders windowFrameAnimation in TOML, JSON and YAML"
     },
@@ -54,27 +54,27 @@
       "status": "PASS"
     },
     {
-      "check": "deterministic: crates/spool-domain/src/layout.rs::tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on proves an on-screen real→real settled move is Instant and records zero animated writes with windowFrameAnimation on, across a display change, and with it off",
+      "check": "deterministic: crates/slat-domain/src/layout.rs::tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on proves an on-screen real→real settled move is Instant and records zero animated writes with windowFrameAnimation on, across a display change, and with it off",
       "status": "PASS"
     },
     {
-      "check": "deterministic: crates/spool-domain/src/layout.rs::an_interactive_preview_never_carries_application_animation proves the shared interactive (MouseUp / Slot Drag landing) preview transitions are all Instant with the app-side switch on",
+      "check": "deterministic: crates/slat-domain/src/layout.rs::an_interactive_preview_never_carries_application_animation proves the shared interactive (MouseUp / Slot Drag landing) preview transitions are all Instant with the app-side switch on",
       "status": "PASS"
     },
     {
-      "check": "deterministic: crates/spool-daemon/src/engine_host/tests.rs::a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port proves a settled apply_layout writes through the instant port with no animated-write event, and a park stays instant too",
+      "check": "deterministic: crates/slat-daemon/src/engine_host/tests.rs::a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port proves a settled apply_layout writes through the instant port with no animated-write event, and a park stays instant too",
       "status": "PASS"
     },
     {
-      "check": "deterministic: crates/spool-daemon/src/engine_host/tests.rs::every_tiled_entry_writes_through_the_instant_port drives swap, ratio, Slot Profile set and reset through the command entry, then asserts InsertFocused(First) lands Ok and still writes, and asserts zero animated-write events across all of them",
+      "check": "deterministic: crates/slat-daemon/src/engine_host/tests.rs::every_tiled_entry_writes_through_the_instant_port drives swap, ratio, Slot Profile set and reset through the command entry, then asserts InsertFocused(First) lands Ok and still writes, and asserts zero animated-write events across all of them",
       "status": "PASS"
     },
     {
-      "check": "deterministic: crates/spool-daemon/src/engine_host/tests.rs::a_floating_move_keeps_the_application_animation_switch locks the redefinition: Floating Move uses the animated port when the switch is on and the instant port when it is off",
+      "check": "deterministic: crates/slat-daemon/src/engine_host/tests.rs::a_floating_move_keeps_the_application_animation_switch locks the redefinition: Floating Move uses the animated port when the switch is on and the instant port when it is off",
       "status": "PASS"
     },
     {
-      "check": "deterministic: crates/spool-daemon/src/engine_host/tests.rs::a_tiled_write_arms_only_the_instant_echo_burst succeeds the retired animated-echo test: with windowFrameAnimation on, a tiled write arms only the 100ms LAYOUT_GEOMETRY_ECHO_BURST (never the 400ms animated window) and an intermediate frame contradicting the requested target is a Mismatched real change, not an absorbed echo; an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round still proves every suppression round takes the strict WindowServer comparison path",
+      "check": "deterministic: crates/slat-daemon/src/engine_host/tests.rs::a_tiled_write_arms_only_the_instant_echo_burst succeeds the retired animated-echo test: with windowFrameAnimation on, a tiled write arms only the 100ms LAYOUT_GEOMETRY_ECHO_BURST (never the 400ms animated window) and an intermediate frame contradicting the requested target is a Mismatched real change, not an absorbed echo; an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round still proves every suppression round takes the strict WindowServer comparison path",
       "status": "PASS"
     },
     {
@@ -83,12 +83,12 @@
     }
   ],
   "test_counts": {
-    "spool-domain_tests_base": 358,
-    "spool-domain_tests_now": 359,
-    "spool-daemon_tests_base": 634,
-    "spool-daemon_tests_now": 636,
-    "spool-platform_tests_base": 325,
-    "spool-platform_tests_now": 325,
+    "slat-domain_tests_base": 358,
+    "slat-domain_tests_now": 359,
+    "slat-daemon_tests_base": 634,
+    "slat-daemon_tests_now": 636,
+    "slat-platform_tests_base": 325,
+    "slat-platform_tests_now": 325,
     "explanation": "Counts are the cargo-test summary lines after the ticket 08 review closeout (branch base f99810f8). Domain 359 with one rename; daemon 636: base 634, +1 interactive-entry test, +1 retired-animated-echo successor, -1 deleted animated-echo test, +1 Floating Move redefinition, with the settled test renamed; platform unchanged at 325. workspace 1501 passed across 23 suites."
   },
   "real_machine": "not-required: all ticket 08 acceptance criteria are deterministic. Ticket 09 has a new 待人工验收 item covering the default-config no-dual-transition observation (real window parked off-screen, only the stand-in trajectory, and windowFrameAnimation not changing tiled behavior) alongside the existing instant-fallback check. No real-machine run was executed in this ticket."

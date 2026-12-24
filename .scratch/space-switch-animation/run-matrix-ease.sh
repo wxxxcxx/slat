@@ -2,7 +2,7 @@
 # prototype: full matrix with easeInOut progress curve (smooth interpolation).
 set -u
 TOOL=/tmp/space-switch-animation/space_gesture_proto
-DIR=/Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation
+DIR=/Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation
 EVID="$DIR/evidence"
 LOG="$DIR/matrix-ease.log"
 : > "$LOG"

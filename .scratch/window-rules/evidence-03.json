@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "runtime_commit": "ef2a420c67b3faca511e1ad5c14f90073839143d",
   "outcome": "PASS",
   "profiles": {
@@ -9,7 +9,7 @@
   },
   "commands": [
     {
-      "command": "cargo test -p spool-domain -p spool-config -p spool-daemon -p spool-cli",
+      "command": "cargo test -p slat-domain -p slat-config -p slat-daemon -p slat-cli",
       "status": "PASS"
     },
     {
@@ -37,7 +37,7 @@
   ],
   "manual_observations": [
     {
-      "check": "RM-RULES-002 window 206843 matched the ignore rule via the real per-pid bundle id com.example.spool.system.probe + title, recorded an applied ignore decision, never became a managed dump row, and stayed open in the WindowServer inventory",
+      "check": "RM-RULES-002 window 206843 matched the ignore rule via the real per-pid bundle id com.example.slat.system.probe + title, recorded an applied ignore decision, never became a managed dump row, and stayed open in the WindowServer inventory",
       "status": "PASS"
     }
   ]

@@ -9,22 +9,22 @@ import sys
 from pathlib import Path
 
 EXPECTED_DEPS = {
-    "spool-domain": {("regex", "normal")},
-    "spool-config": {
+    "slat-domain": {("regex", "normal")},
+    "slat-config": {
         ("saphyr-parser", "normal"),
-        ("spool-domain", "normal"),
+        ("slat-domain", "normal"),
         ("toml_edit", "normal"),
     },
-    "spool-ipc": {
+    "slat-ipc": {
         ("serde", "normal"),
         ("serde_json", "normal"),
         ("typeshare", "normal"),
     },
-    "spool-window-space-worker-protocol": {
+    "slat-window-space-worker-protocol": {
         ("serde", "normal"),
         ("serde_json", "normal"),
     },
-    "spool-platform": {
+    "slat-platform": {
         ("block2", "normal"),
         ("dispatch2", "normal"),
         ("libc", "normal"),
@@ -40,257 +40,257 @@ EXPECTED_DEPS = {
         ("objc2-screen-capture-kit", "normal"),
         ("serde", "normal"),
         ("serde_json", "normal"),
-        ("spool-domain", "normal"),
-        ("spool-window-space-worker-protocol", "normal"),
+        ("slat-domain", "normal"),
+        ("slat-window-space-worker-protocol", "normal"),
     },
-    "spool-daemon": {
+    "slat-daemon": {
         ("serde_json", "normal"),
-        ("spool-config", "normal"),
-        ("spool-domain", "normal"),
-        ("spool-ipc", "normal"),
-        ("spool-platform", "normal"),
-        ("spool-testkit", "dev"),
+        ("slat-config", "normal"),
+        ("slat-domain", "normal"),
+        ("slat-ipc", "normal"),
+        ("slat-platform", "normal"),
+        ("slat-testkit", "dev"),
     },
-    "spool-cli": {
+    "slat-cli": {
         ("clap", "normal"),
         ("serde_json", "normal"),
-        ("spool-config", "normal"),
-        ("spool-domain", "normal"),
-        ("spool-ipc", "normal"),
-        ("spool-platform", "normal"),
+        ("slat-config", "normal"),
+        ("slat-domain", "normal"),
+        ("slat-ipc", "normal"),
+        ("slat-platform", "normal"),
     },
-    "spool-testkit": {("spool-domain", "normal")},
-    "spool": {
-        ("spool-platform", "normal"),
-        ("spool-cli", "normal"),
-        ("spool-daemon", "normal"),
+    "slat-testkit": {("slat-domain", "normal")},
+    "slat": {
+        ("slat-platform", "normal"),
+        ("slat-cli", "normal"),
+        ("slat-daemon", "normal"),
         ("serde_json", "dev"),
-        ("spool-ipc", "dev"),
+        ("slat-ipc", "dev"),
     },
 }
 EXPECTED_SWIFT_TARGETS = {
-    "SpoolApp",
-    "SpoolAppCore",
-    "SpoolAppCoreTests",
-    "SpoolIPCClient",
+    "SlatApp",
+    "SlatAppCore",
+    "SlatAppCoreTests",
+    "SlatIPCClient",
 }
-EXPECTED_SWIFT_PRODUCTS = {"SpoolApp", "SpoolIPCClient"}
-EXPECTED_SWIFT_SOURCE_ROOTS = {"SpoolApp", "SpoolAppCore", "SpoolIPCClient"}
+EXPECTED_SWIFT_PRODUCTS = {"SlatApp", "SlatIPCClient"}
+EXPECTED_SWIFT_SOURCE_ROOTS = {"SlatApp", "SlatAppCore", "SlatIPCClient"}
 FORBIDDEN_SWIFT_ROOTS = {
     "CLua",
     "OrcaLimitsExample",
-    "SpoolCore",
-    "SpoolIPC",
-    "SpoolLuaConfig",
-    "SpoolOS",
-    "SpoolSettings",
-    "spool",
+    "SlatCore",
+    "SlatIPC",
+    "SlatLuaConfig",
+    "SlatOS",
+    "SlatSettings",
+    "slat",
 }
-FORBIDDEN_SWIFT_TEST_ROOTS = {"SpoolOSTests"}
+FORBIDDEN_SWIFT_TEST_ROOTS = {"SlatOSTests"}
 PUBLIC_FILE_ALLOWLIST = {
-    Path("crates/spool-config/src/error.rs"),
-    Path("crates/spool-config/src/files.rs"),
-    Path("crates/spool-config/src/parse.rs"),
-    Path("crates/spool-domain/src/backdrop/mod.rs"),
-    Path("crates/spool-domain/src/backdrop/surfaces.rs"),
-    Path("crates/spool-domain/src/capture.rs"),
-    Path("crates/spool-domain/src/chain/mod.rs"),
-    Path("crates/spool-domain/src/chain/profile.rs"),
-    Path("crates/spool-domain/src/chain/spine.rs"),
-    Path("crates/spool-domain/src/chain/window_chain.rs"),
-    Path("crates/spool-domain/src/config.rs"),
-    Path("crates/spool-domain/src/display/mod.rs"),
-    Path("crates/spool-domain/src/display/ownership.rs"),
-    Path("crates/spool-domain/src/display/types.rs"),
-    Path("crates/spool-domain/src/engine/facts.rs"),
-    Path("crates/spool-domain/src/engine/mod.rs"),
-    Path("crates/spool-domain/src/engine/types.rs"),
-    Path("crates/spool-domain/src/floating/classifier.rs"),
-    Path("crates/spool-domain/src/floating/layer.rs"),
-    Path("crates/spool-domain/src/floating/mod.rs"),
-    Path("crates/spool-domain/src/floating_geometry.rs"),
-    Path("crates/spool-domain/src/focus.rs"),
-    Path("crates/spool-domain/src/geometry.rs"),
-    Path("crates/spool-domain/src/ids.rs"),
-    Path("crates/spool-domain/src/keybinding/action.rs"),
-    Path("crates/spool-domain/src/keybinding/chord.rs"),
-    Path("crates/spool-domain/src/keybinding/command.rs"),
-    Path("crates/spool-domain/src/keybinding/mod.rs"),
-    Path("crates/spool-domain/src/keybinding/parse.rs"),
-    Path("crates/spool-domain/src/keybinding/table.rs"),
-    Path("crates/spool-domain/src/known_spaces/mod.rs"),
-    Path("crates/spool-domain/src/known_spaces/monocle.rs"),
-    Path("crates/spool-domain/src/known_spaces/spaces/focus_and_rules.rs"),
-    Path("crates/spool-domain/src/known_spaces/spaces/layout_bridge.rs"),
-    Path("crates/spool-domain/src/known_spaces/spaces/lifecycle.rs"),
-    Path("crates/spool-domain/src/known_spaces/spaces/mod.rs"),
-    Path("crates/spool-domain/src/known_spaces/spaces/ordering.rs"),
-    Path("crates/spool-domain/src/known_spaces/spaces/queries.rs"),
-    Path("crates/spool-domain/src/known_spaces/spaces/ratios.rs"),
-    Path("crates/spool-domain/src/known_spaces/spaces/reconcile.rs"),
-    Path("crates/spool-domain/src/known_spaces/spaces/transfers.rs"),
-    Path("crates/spool-domain/src/known_spaces/state.rs"),
-    Path("crates/spool-domain/src/known_spaces/types.rs"),
-    Path("crates/spool-domain/src/known_spaces/view.rs"),
-    Path("crates/spool-domain/src/layout/mod.rs"),
-    Path("crates/spool-domain/src/layout/containment.rs"),
-    Path("crates/spool-domain/src/layout/effect.rs"),
-    Path("crates/spool-domain/src/layout/interactive/apply.rs"),
-    Path("crates/spool-domain/src/layout/interactive/mod.rs"),
-    Path("crates/spool-domain/src/layout/interactive/preview.rs"),
-    Path("crates/spool-domain/src/layout/maximize/exit_placements.rs"),
-    Path("crates/spool-domain/src/layout/maximize/geometry.rs"),
-    Path("crates/spool-domain/src/layout/maximize/mod.rs"),
-    Path("crates/spool-domain/src/layout/maximize/plan.rs"),
-    Path("crates/spool-domain/src/layout/maximize/transition.rs"),
-    Path("crates/spool-domain/src/layout/maximize_handoff.rs"),
-    Path("crates/spool-domain/src/layout/reconcile/memory.rs"),
-    Path("crates/spool-domain/src/layout/reconcile/mod.rs"),
-    Path("crates/spool-domain/src/layout/report.rs"),
-    Path("crates/spool-domain/src/layout/settled/apply.rs"),
-    Path("crates/spool-domain/src/layout/settled/mod.rs"),
-    Path("crates/spool-domain/src/layout/settled/pass.rs"),
-    Path("crates/spool-domain/src/layout/settled/preview.rs"),
-    Path("crates/spool-domain/src/layout/transitions/cover.rs"),
-    Path("crates/spool-domain/src/layout/transitions/landing.rs"),
-    Path("crates/spool-domain/src/layout/transitions/mod.rs"),
-    Path("crates/spool-domain/src/layout/transitions/policy.rs"),
-    Path("crates/spool-domain/src/layout_presentation/contract.rs"),
-    Path("crates/spool-domain/src/layout_presentation/mod.rs"),
-    Path("crates/spool-domain/src/layout_presentation/routing.rs"),
-    Path("crates/spool-domain/src/native_anim/flights.rs"),
-    Path("crates/spool-domain/src/native_anim/mod.rs"),
-    Path("crates/spool-domain/src/native_anim/types.rs"),
-    Path("crates/spool-domain/src/navigation/mod.rs"),
-    Path("crates/spool-domain/src/navigation/resolve.rs"),
-    Path("crates/spool-domain/src/navigation/types.rs"),
-    Path("crates/spool-domain/src/observation.rs"),
-    Path("crates/spool-domain/src/overlay/mod.rs"),
-    Path("crates/spool-domain/src/overlay/split_divider.rs"),
-    Path("crates/spool-domain/src/ports/diagnostics.rs"),
-    Path("crates/spool-domain/src/ports/mod.rs"),
-    Path("crates/spool-domain/src/ports/read.rs"),
-    Path("crates/spool-domain/src/ports/types.rs"),
-    Path("crates/spool-domain/src/ports/write.rs"),
-    Path("crates/spool-domain/src/presentation/backdrop.rs"),
-    Path("crates/spool-domain/src/presentation/frame_animation.rs"),
-    Path("crates/spool-domain/src/presentation/frame_rate.rs"),
-    Path("crates/spool-domain/src/presentation/interaction.rs"),
-    Path("crates/spool-domain/src/presentation/mod.rs"),
-    Path("crates/spool-domain/src/presentation/primitives.rs"),
-    Path("crates/spool-domain/src/presentation/standin.rs"),
-    Path("crates/spool-domain/src/presentation/toast.rs"),
-    Path("crates/spool-domain/src/presentation/toast/spec.rs"),
-    Path("crates/spool-domain/src/presentation/toast/text.rs"),
-    Path("crates/spool-domain/src/pointer.rs"),
-    Path("crates/spool-domain/src/reconcile.rs"),
-    Path("crates/spool-domain/src/restore/core/inventory.rs"),
-    Path("crates/spool-domain/src/restore/core/mod.rs"),
-    Path("crates/spool-domain/src/restore/core/window.rs"),
-    Path("crates/spool-domain/src/restore/core/write.rs"),
-    Path("crates/spool-domain/src/restore/diagnostics.rs"),
-    Path("crates/spool-domain/src/restore/geometry.rs"),
-    Path("crates/spool-domain/src/restore/mod.rs"),
-    Path("crates/spool-domain/src/restore/parallel.rs"),
-    Path("crates/spool-domain/src/restore/service.rs"),
-    Path("crates/spool-domain/src/restore/types.rs"),
-    Path("crates/spool-domain/src/rules/action.rs"),
-    Path("crates/spool-domain/src/rules/facts.rs"),
-    Path("crates/spool-domain/src/rules/ledger.rs"),
-    Path("crates/spool-domain/src/rules/matcher.rs"),
-    Path("crates/spool-domain/src/rules/mod.rs"),
-    Path("crates/spool-domain/src/slot_drag/hover.rs"),
-    Path("crates/spool-domain/src/slot_drag/mod.rs"),
-    Path("crates/spool-domain/src/space_lifecycle.rs"),
-    Path("crates/spool-domain/src/slot_drag/occlusion.rs"),
-    Path("crates/spool-domain/src/slot_drag/placement.rs"),
-    Path("crates/spool-domain/src/slot_drag/state.rs"),
-    Path("crates/spool-domain/src/standin/landing.rs"),
-    Path("crates/spool-domain/src/standin/mod.rs"),
-    Path("crates/spool-domain/src/standin/presenter.rs"),
-    Path("crates/spool-domain/src/standin/types.rs"),
-    Path("crates/spool-domain/src/standin_controls/layout.rs"),
-    Path("crates/spool-domain/src/standin_controls/mod.rs"),
-    Path("crates/spool-domain/src/standin_controls/types.rs"),
-    Path("crates/spool-domain/src/transition_timeline.rs"),
-    Path("crates/spool-domain/src/tree/focus.rs"),
-    Path("crates/spool-domain/src/tree/mod.rs"),
-    Path("crates/spool-domain/src/tree/mutations.rs"),
-    Path("crates/spool-domain/src/tree/node.rs"),
-    Path("crates/spool-domain/src/tree/state.rs"),
-    Path("crates/spool-domain/src/window/facts.rs"),
-    Path("crates/spool-domain/src/window/filter.rs"),
-    Path("crates/spool-domain/src/window/limits.rs"),
-    Path("crates/spool-domain/src/window/mod.rs"),
-    Path("crates/spool-daemon/src/engine_host/transition.rs"),
-    Path("crates/spool-ipc/src/client.rs"),
-    Path("crates/spool-ipc/src/protocol.rs"),
-    Path("crates/spool-ipc/src/server.rs"),
-    Path("crates/spool-platform/src/appkit.rs"),
-    Path("crates/spool-platform/src/system_capture.rs"),
-    Path("crates/spool-platform/src/system_desktop/mod.rs"),
-    Path("crates/spool-platform/src/system_desktop/desktop.rs"),
-    Path("crates/spool-platform/src/layers/mod.rs"),
-    Path("crates/spool-platform/src/layers/checks.rs"),
-    Path("crates/spool-platform/src/layers/types.rs"),
-    Path("crates/spool-platform/src/overlay/mod.rs"),
-    Path("crates/spool-platform/src/overlay/facts.rs"),
-    Path("crates/spool-platform/src/underlay/mod.rs"),
-    Path("crates/spool-platform/src/underlay/presenter.rs"),
-    Path("crates/spool-platform/src/underlay/types.rs"),
-    Path("crates/spool-platform/src/hotkeys/mod.rs"),
-    Path("crates/spool-platform/src/hotkeys/manager.rs"),
-    Path("crates/spool-platform/src/hotkeys/types.rs"),
-    Path("crates/spool-platform/src/presentation.rs"),
-    Path("crates/spool-platform/src/toast/facts.rs"),
-    Path("crates/spool-platform/src/toast/mod.rs"),
-    Path("crates/spool-platform/src/system_event_sources.rs"),
-    Path("crates/spool-platform/src/system_focus_source.rs"),
-    Path("crates/spool-platform/src/system_interaction/mod.rs"),
-    Path("crates/spool-platform/src/system_interaction/lifecycle.rs"),
-    Path("crates/spool-platform/src/system_interaction/presenter.rs"),
-    Path("crates/spool-platform/src/system_interaction/types.rs"),
-    Path("crates/spool-platform/src/system_observation/mod.rs"),
-    Path("crates/spool-platform/src/system_observation/observer.rs"),
-    Path("crates/spool-platform/src/system_stage_manager.rs"),
-    Path("crates/spool-platform/src/system_standin/mod.rs"),
-    Path("crates/spool-platform/src/system_standin/presenter.rs"),
-    Path("crates/spool-platform/src/system_standin/types.rs"),
-    Path("crates/spool-platform/src/system_window_writer/mod.rs"),
-    Path("crates/spool-config/src/files/discovery.rs"),
-    Path("crates/spool-config/src/files/io.rs"),
-    Path("crates/spool-config/src/files/mod.rs"),
-    Path("crates/spool-config/src/parse/loader.rs"),
-    Path("crates/spool-config/src/parse/mod.rs"),
-    Path("crates/spool-domain/src/backdrop.rs"),
-    Path("crates/spool-domain/src/chain.rs"),
-    Path("crates/spool-domain/src/display.rs"),
-    Path("crates/spool-domain/src/engine.rs"),
-    Path("crates/spool-domain/src/floating.rs"),
-    Path("crates/spool-domain/src/keybinding.rs"),
-    Path("crates/spool-domain/src/layout_presentation.rs"),
-    Path("crates/spool-domain/src/native_anim.rs"),
-    Path("crates/spool-domain/src/navigation.rs"),
-    Path("crates/spool-domain/src/ports.rs"),
-    Path("crates/spool-domain/src/presentation.rs"),
-    Path("crates/spool-domain/src/rules.rs"),
-    Path("crates/spool-domain/src/slot_drag.rs"),
-    Path("crates/spool-domain/src/standin.rs"),
-    Path("crates/spool-domain/src/standin_controls.rs"),
-    Path("crates/spool-domain/src/tree.rs"),
-    Path("crates/spool-domain/src/window.rs"),
-    Path("crates/spool-ipc/src/protocol/dump.rs"),
-    Path("crates/spool-ipc/src/protocol/mod.rs"),
-    Path("crates/spool-ipc/src/protocol/rpc.rs"),
-    Path("crates/spool-ipc/src/protocol/rules.rs"),
-    Path("crates/spool-testkit/src/desktop.rs"),
-    Path("crates/spool-testkit/src/observers.rs"),
-    Path("crates/spool-testkit/src/scenario.rs"),
-    Path("crates/spool-testkit/src/writer.rs"),
+    Path("crates/slat-config/src/error.rs"),
+    Path("crates/slat-config/src/files.rs"),
+    Path("crates/slat-config/src/parse.rs"),
+    Path("crates/slat-domain/src/backdrop/mod.rs"),
+    Path("crates/slat-domain/src/backdrop/surfaces.rs"),
+    Path("crates/slat-domain/src/capture.rs"),
+    Path("crates/slat-domain/src/chain/mod.rs"),
+    Path("crates/slat-domain/src/chain/profile.rs"),
+    Path("crates/slat-domain/src/chain/spine.rs"),
+    Path("crates/slat-domain/src/chain/window_chain.rs"),
+    Path("crates/slat-domain/src/config.rs"),
+    Path("crates/slat-domain/src/display/mod.rs"),
+    Path("crates/slat-domain/src/display/ownership.rs"),
+    Path("crates/slat-domain/src/display/types.rs"),
+    Path("crates/slat-domain/src/engine/facts.rs"),
+    Path("crates/slat-domain/src/engine/mod.rs"),
+    Path("crates/slat-domain/src/engine/types.rs"),
+    Path("crates/slat-domain/src/floating/classifier.rs"),
+    Path("crates/slat-domain/src/floating/layer.rs"),
+    Path("crates/slat-domain/src/floating/mod.rs"),
+    Path("crates/slat-domain/src/floating_geometry.rs"),
+    Path("crates/slat-domain/src/focus.rs"),
+    Path("crates/slat-domain/src/geometry.rs"),
+    Path("crates/slat-domain/src/ids.rs"),
+    Path("crates/slat-domain/src/keybinding/action.rs"),
+    Path("crates/slat-domain/src/keybinding/chord.rs"),
+    Path("crates/slat-domain/src/keybinding/command.rs"),
+    Path("crates/slat-domain/src/keybinding/mod.rs"),
+    Path("crates/slat-domain/src/keybinding/parse.rs"),
+    Path("crates/slat-domain/src/keybinding/table.rs"),
+    Path("crates/slat-domain/src/known_spaces/mod.rs"),
+    Path("crates/slat-domain/src/known_spaces/monocle.rs"),
+    Path("crates/slat-domain/src/known_spaces/spaces/focus_and_rules.rs"),
+    Path("crates/slat-domain/src/known_spaces/spaces/layout_bridge.rs"),
+    Path("crates/slat-domain/src/known_spaces/spaces/lifecycle.rs"),
+    Path("crates/slat-domain/src/known_spaces/spaces/mod.rs"),
+    Path("crates/slat-domain/src/known_spaces/spaces/ordering.rs"),
+    Path("crates/slat-domain/src/known_spaces/spaces/queries.rs"),
+    Path("crates/slat-domain/src/known_spaces/spaces/ratios.rs"),
+    Path("crates/slat-domain/src/known_spaces/spaces/reconcile.rs"),
+    Path("crates/slat-domain/src/known_spaces/spaces/transfers.rs"),
+    Path("crates/slat-domain/src/known_spaces/state.rs"),
+    Path("crates/slat-domain/src/known_spaces/types.rs"),
+    Path("crates/slat-domain/src/known_spaces/view.rs"),
+    Path("crates/slat-domain/src/layout/mod.rs"),
+    Path("crates/slat-domain/src/layout/containment.rs"),
+    Path("crates/slat-domain/src/layout/effect.rs"),
+    Path("crates/slat-domain/src/layout/interactive/apply.rs"),
+    Path("crates/slat-domain/src/layout/interactive/mod.rs"),
+    Path("crates/slat-domain/src/layout/interactive/preview.rs"),
+    Path("crates/slat-domain/src/layout/maximize/exit_placements.rs"),
+    Path("crates/slat-domain/src/layout/maximize/geometry.rs"),
+    Path("crates/slat-domain/src/layout/maximize/mod.rs"),
+    Path("crates/slat-domain/src/layout/maximize/plan.rs"),
+    Path("crates/slat-domain/src/layout/maximize/transition.rs"),
+    Path("crates/slat-domain/src/layout/maximize_handoff.rs"),
+    Path("crates/slat-domain/src/layout/reconcile/memory.rs"),
+    Path("crates/slat-domain/src/layout/reconcile/mod.rs"),
+    Path("crates/slat-domain/src/layout/report.rs"),
+    Path("crates/slat-domain/src/layout/settled/apply.rs"),
+    Path("crates/slat-domain/src/layout/settled/mod.rs"),
+    Path("crates/slat-domain/src/layout/settled/pass.rs"),
+    Path("crates/slat-domain/src/layout/settled/preview.rs"),
+    Path("crates/slat-domain/src/layout/transitions/cover.rs"),
+    Path("crates/slat-domain/src/layout/transitions/landing.rs"),
+    Path("crates/slat-domain/src/layout/transitions/mod.rs"),
+    Path("crates/slat-domain/src/layout/transitions/policy.rs"),
+    Path("crates/slat-domain/src/layout_presentation/contract.rs"),
+    Path("crates/slat-domain/src/layout_presentation/mod.rs"),
+    Path("crates/slat-domain/src/layout_presentation/routing.rs"),
+    Path("crates/slat-domain/src/native_anim/flights.rs"),
+    Path("crates/slat-domain/src/native_anim/mod.rs"),
+    Path("crates/slat-domain/src/native_anim/types.rs"),
+    Path("crates/slat-domain/src/navigation/mod.rs"),
+    Path("crates/slat-domain/src/navigation/resolve.rs"),
+    Path("crates/slat-domain/src/navigation/types.rs"),
+    Path("crates/slat-domain/src/observation.rs"),
+    Path("crates/slat-domain/src/overlay/mod.rs"),
+    Path("crates/slat-domain/src/overlay/split_divider.rs"),
+    Path("crates/slat-domain/src/ports/diagnostics.rs"),
+    Path("crates/slat-domain/src/ports/mod.rs"),
+    Path("crates/slat-domain/src/ports/read.rs"),
+    Path("crates/slat-domain/src/ports/types.rs"),
+    Path("crates/slat-domain/src/ports/write.rs"),
+    Path("crates/slat-domain/src/presentation/backdrop.rs"),
+    Path("crates/slat-domain/src/presentation/frame_animation.rs"),
+    Path("crates/slat-domain/src/presentation/frame_rate.rs"),
+    Path("crates/slat-domain/src/presentation/interaction.rs"),
+    Path("crates/slat-domain/src/presentation/mod.rs"),
+    Path("crates/slat-domain/src/presentation/primitives.rs"),
+    Path("crates/slat-domain/src/presentation/standin.rs"),
+    Path("crates/slat-domain/src/presentation/toast.rs"),
+    Path("crates/slat-domain/src/presentation/toast/spec.rs"),
+    Path("crates/slat-domain/src/presentation/toast/text.rs"),
+    Path("crates/slat-domain/src/pointer.rs"),
+    Path("crates/slat-domain/src/reconcile.rs"),
+    Path("crates/slat-domain/src/restore/core/inventory.rs"),
+    Path("crates/slat-domain/src/restore/core/mod.rs"),
+    Path("crates/slat-domain/src/restore/core/window.rs"),
+    Path("crates/slat-domain/src/restore/core/write.rs"),
+    Path("crates/slat-domain/src/restore/diagnostics.rs"),
+    Path("crates/slat-domain/src/restore/geometry.rs"),
+    Path("crates/slat-domain/src/restore/mod.rs"),
+    Path("crates/slat-domain/src/restore/parallel.rs"),
+    Path("crates/slat-domain/src/restore/service.rs"),
+    Path("crates/slat-domain/src/restore/types.rs"),
+    Path("crates/slat-domain/src/rules/action.rs"),
+    Path("crates/slat-domain/src/rules/facts.rs"),
+    Path("crates/slat-domain/src/rules/ledger.rs"),
+    Path("crates/slat-domain/src/rules/matcher.rs"),
+    Path("crates/slat-domain/src/rules/mod.rs"),
+    Path("crates/slat-domain/src/slot_drag/hover.rs"),
+    Path("crates/slat-domain/src/slot_drag/mod.rs"),
+    Path("crates/slat-domain/src/space_lifecycle.rs"),
+    Path("crates/slat-domain/src/slot_drag/occlusion.rs"),
+    Path("crates/slat-domain/src/slot_drag/placement.rs"),
+    Path("crates/slat-domain/src/slot_drag/state.rs"),
+    Path("crates/slat-domain/src/standin/landing.rs"),
+    Path("crates/slat-domain/src/standin/mod.rs"),
+    Path("crates/slat-domain/src/standin/presenter.rs"),
+    Path("crates/slat-domain/src/standin/types.rs"),
+    Path("crates/slat-domain/src/standin_controls/layout.rs"),
+    Path("crates/slat-domain/src/standin_controls/mod.rs"),
+    Path("crates/slat-domain/src/standin_controls/types.rs"),
+    Path("crates/slat-domain/src/transition_timeline.rs"),
+    Path("crates/slat-domain/src/tree/focus.rs"),
+    Path("crates/slat-domain/src/tree/mod.rs"),
+    Path("crates/slat-domain/src/tree/mutations.rs"),
+    Path("crates/slat-domain/src/tree/node.rs"),
+    Path("crates/slat-domain/src/tree/state.rs"),
+    Path("crates/slat-domain/src/window/facts.rs"),
+    Path("crates/slat-domain/src/window/filter.rs"),
+    Path("crates/slat-domain/src/window/limits.rs"),
+    Path("crates/slat-domain/src/window/mod.rs"),
+    Path("crates/slat-daemon/src/engine_host/transition.rs"),
+    Path("crates/slat-ipc/src/client.rs"),
+    Path("crates/slat-ipc/src/protocol.rs"),
+    Path("crates/slat-ipc/src/server.rs"),
+    Path("crates/slat-platform/src/appkit.rs"),
+    Path("crates/slat-platform/src/system_capture.rs"),
+    Path("crates/slat-platform/src/system_desktop/mod.rs"),
+    Path("crates/slat-platform/src/system_desktop/desktop.rs"),
+    Path("crates/slat-platform/src/layers/mod.rs"),
+    Path("crates/slat-platform/src/layers/checks.rs"),
+    Path("crates/slat-platform/src/layers/types.rs"),
+    Path("crates/slat-platform/src/overlay/mod.rs"),
+    Path("crates/slat-platform/src/overlay/facts.rs"),
+    Path("crates/slat-platform/src/underlay/mod.rs"),
+    Path("crates/slat-platform/src/underlay/presenter.rs"),
+    Path("crates/slat-platform/src/underlay/types.rs"),
+    Path("crates/slat-platform/src/hotkeys/mod.rs"),
+    Path("crates/slat-platform/src/hotkeys/manager.rs"),
+    Path("crates/slat-platform/src/hotkeys/types.rs"),
+    Path("crates/slat-platform/src/presentation.rs"),
+    Path("crates/slat-platform/src/toast/facts.rs"),
+    Path("crates/slat-platform/src/toast/mod.rs"),
+    Path("crates/slat-platform/src/system_event_sources.rs"),
+    Path("crates/slat-platform/src/system_focus_source.rs"),
+    Path("crates/slat-platform/src/system_interaction/mod.rs"),
+    Path("crates/slat-platform/src/system_interaction/lifecycle.rs"),
+    Path("crates/slat-platform/src/system_interaction/presenter.rs"),
+    Path("crates/slat-platform/src/system_interaction/types.rs"),
+    Path("crates/slat-platform/src/system_observation/mod.rs"),
+    Path("crates/slat-platform/src/system_observation/observer.rs"),
+    Path("crates/slat-platform/src/system_stage_manager.rs"),
+    Path("crates/slat-platform/src/system_standin/mod.rs"),
+    Path("crates/slat-platform/src/system_standin/presenter.rs"),
+    Path("crates/slat-platform/src/system_standin/types.rs"),
+    Path("crates/slat-platform/src/system_window_writer/mod.rs"),
+    Path("crates/slat-config/src/files/discovery.rs"),
+    Path("crates/slat-config/src/files/io.rs"),
+    Path("crates/slat-config/src/files/mod.rs"),
+    Path("crates/slat-config/src/parse/loader.rs"),
+    Path("crates/slat-config/src/parse/mod.rs"),
+    Path("crates/slat-domain/src/backdrop.rs"),
+    Path("crates/slat-domain/src/chain.rs"),
+    Path("crates/slat-domain/src/display.rs"),
+    Path("crates/slat-domain/src/engine.rs"),
+    Path("crates/slat-domain/src/floating.rs"),
+    Path("crates/slat-domain/src/keybinding.rs"),
+    Path("crates/slat-domain/src/layout_presentation.rs"),
+    Path("crates/slat-domain/src/native_anim.rs"),
+    Path("crates/slat-domain/src/navigation.rs"),
+    Path("crates/slat-domain/src/ports.rs"),
+    Path("crates/slat-domain/src/presentation.rs"),
+    Path("crates/slat-domain/src/rules.rs"),
+    Path("crates/slat-domain/src/slot_drag.rs"),
+    Path("crates/slat-domain/src/standin.rs"),
+    Path("crates/slat-domain/src/standin_controls.rs"),
+    Path("crates/slat-domain/src/tree.rs"),
+    Path("crates/slat-domain/src/window.rs"),
+    Path("crates/slat-ipc/src/protocol/dump.rs"),
+    Path("crates/slat-ipc/src/protocol/mod.rs"),
+    Path("crates/slat-ipc/src/protocol/rpc.rs"),
+    Path("crates/slat-ipc/src/protocol/rules.rs"),
+    Path("crates/slat-testkit/src/desktop.rs"),
+    Path("crates/slat-testkit/src/observers.rs"),
+    Path("crates/slat-testkit/src/scenario.rs"),
+    Path("crates/slat-testkit/src/writer.rs"),
 
 }
 EXPECTED_PUBLIC_FACADE = {
-    "spool-domain": {
+    "slat-domain": {
         "pub use backdrop::{",
         "pub use capture::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};",
         "pub use chain::{",
@@ -323,12 +323,12 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use tree::{ContainerNode, ContainerTree, SplitOrientation};",
         "pub use window::{",
     },
-    "spool-config": {
+    "slat-config": {
         "pub use error::{ConfigError, ConfigFileError, ConfigWarning};",
         "pub use files::{",
         "pub use parse::{",
     },
-    "spool-ipc": {
+    "slat-ipc": {
         "pub use client::RpcCallError;",
         "pub use client::RpcClient;",
         "pub use protocol::FloatingMove;",
@@ -336,11 +336,11 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use protocol::{EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse};",
         "pub use server::{AfterResponse, ReceiveOutcome, RpcConnection, RpcServer};",
     },
-    "spool-window-space-worker-protocol": {
+    "slat-window-space-worker-protocol": {
         "pub const MAX_PROTOCOL_BYTES: usize = 64 * 1024;",
         "pub const MAX_WINDOW_BATCH: usize = 1024;",
         "pub const PROTOCOL_VERSION: u32 = 1;",
-        "pub const WORKER_ARGUMENT: &str = \"__spool-window-space-worker-v1\";",
+        "pub const WORKER_ARGUMENT: &str = \"__slat-window-space-worker-v1\";",
         "pub enum WorkerEvent {",
         "pub enum WorkerOutcome {",
         "pub event: WorkerEvent,",
@@ -359,7 +359,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub version: u32,",
         "pub windows: Vec<u32>,",
     },
-    "spool-platform": {
+    "slat-platform": {
         "pub struct InstanceLock {",
         "pub use appkit::{ExitSignalSources, install_exit_signal_sources};",
         "pub fn acquire(path: &Path) -> Result<Self, String> {",
@@ -383,7 +383,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use system_standin::{",
         "pub use system_window_writer::SystemWindowWriter;",
     },
-    "spool-daemon": {
+    "slat-daemon": {
         "pub struct LifecycleConfig {",
         "pub socket_path: PathBuf,",
         "pub log_path: PathBuf,",
@@ -391,14 +391,14 @@ EXPECTED_PUBLIC_FACADE = {
         "pub fn new(",
         "pub fn run(config: LifecycleConfig) -> Result<(), String> {",
     },
-    "spool-cli": {"pub fn run(args: &[String]) -> i32 {"},
-    "spool-testkit": {
+    "slat-cli": {"pub fn run(args: &[String]) -> i32 {"},
+    "slat-testkit": {
         "pub use desktop::{ScriptedDesktop, ScriptedDesktopState};",
         "pub use observers::{",
         "pub use scenario::{ParityHarness, ScriptedScenario, assert_parity};",
         "pub use writer::{ScriptedWindowWriter, ScriptedWrite, ScriptedWriteKind};",
     },
-    "spool": set(),
+    "slat": set(),
 }
 APPLE_TOKEN = re.compile(
     r"\b(?:objc2(?:_[A-Za-z0-9_]+)?|core_foundation|core_graphics|"
@@ -465,10 +465,10 @@ def check_rust_graph() -> None:
         if actual != expected:
             fail(f"{name} dependencies: expected {sorted(expected)}, got {sorted(actual)}")
         if any(
-            dependency_name == "spool-testkit" and kind != "dev"
+            dependency_name == "slat-testkit" and kind != "dev"
             for dependency_name, kind in actual
         ):
-            fail(f"{name} may use spool-testkit only as a dev-dependency")
+            fail(f"{name} may use slat-testkit only as a dev-dependency")
 
 
 def strip_comments(text: str) -> str:
@@ -595,7 +595,7 @@ def public_facade_lines(source: Path) -> set[str]:
 def check_facades() -> None:
     for crate in EXPECTED_DEPS:
         crate_dir = Path("crates") / crate / "src"
-        entry_name = "main.rs" if crate == "spool" else "lib.rs"
+        entry_name = "main.rs" if crate == "slat" else "lib.rs"
         if not (crate_dir / entry_name).exists():
             fail(f"missing crate façade: {crate_dir / entry_name}")
 
@@ -606,18 +606,18 @@ def check_facades() -> None:
             fail(f"Rust source contains a raw NUL byte and is not reviewable as text: {source}")
         if len(source.parts) < 2 or source.parts[1] not in EXPECTED_DEPS:
             fail(f"unexpected crate source location: {source}")
-        if source.name == "build.rs" and "spool-platform" not in source.parts:
+        if source.name == "build.rs" and "slat-platform" not in source.parts:
             fail(f"non-platform crates cannot own build scripts: {source}")
-        if "spool-platform" not in source.parts:
+        if "slat-platform" not in source.parts:
             original = source.read_text(encoding="utf-8", errors="replace")
             code = strip_rust_non_code(original)
             if APPLE_TOKEN.search(code):
-                fail(f"Apple binding referenced outside spool-platform: {source}")
+                fail(f"Apple binding referenced outside slat-platform: {source}")
             for attribute in APPLE_LINK_ATTRIBUTE.finditer(code):
                 if APPLE_LINK_FRAMEWORK.search(original[attribute.start() : attribute.end()]):
-                    fail(f"Apple framework linkage outside spool-platform: {source}")
+                    fail(f"Apple framework linkage outside slat-platform: {source}")
             if UNSAFE_CODE.search(code):
-                fail(f"unsafe code outside spool-platform: {source}")
+                fail(f"unsafe code outside slat-platform: {source}")
             if MACRO_EXPORT.search(code) and Path(*source.parts) not in MACRO_EXPORT_ALLOWLIST:
                 fail(f"macro export outside an explicit façade allowlist: {source}")
 
@@ -627,7 +627,7 @@ def check_facades() -> None:
         if PUBLIC_ITEM.search(source.read_text(encoding="utf-8", errors="replace")):
             fail(f"non-façade module exposes a public item: {source}")
 
-    for source in Path("crates/spool-platform/src").glob("*.rs"):
+    for source in Path("crates/slat-platform/src").glob("*.rs"):
         if source.name == "presentation.rs":
             continue
         text = source.read_text(encoding="utf-8", errors="replace")
@@ -653,8 +653,8 @@ def check_facades() -> None:
 
 
 def check_window_space_worker_boundary() -> None:
-    worker_root = Path("crates/spool-platform/src/window_space_worker.rs")
-    worker_modules = Path("crates/spool-platform/src/window_space_worker")
+    worker_root = Path("crates/slat-platform/src/window_space_worker.rs")
+    worker_modules = Path("crates/slat-platform/src/window_space_worker")
     expected_entries = {"backend.rs", "macho", "supervisor"}
     actual_entries = {path.name for path in worker_modules.iterdir()}
     if actual_entries != expected_entries:
@@ -670,11 +670,11 @@ def check_window_space_worker_boundary() -> None:
     for source in adapter_sources:
         text = source.read_text(encoding="utf-8")
         if wire_definition.search(text):
-            fail(f"worker wire definition belongs in spool-window-space-worker-protocol: {source}")
+            fail(f"worker wire definition belongs in slat-window-space-worker-protocol: {source}")
         if "serde_json" in text:
-            fail(f"worker wire framing/parsing belongs in spool-window-space-worker-protocol: {source}")
+            fail(f"worker wire framing/parsing belongs in slat-window-space-worker-protocol: {source}")
 
-    protocol = Path("crates/spool-window-space-worker-protocol/src/lib.rs").read_text(
+    protocol = Path("crates/slat-window-space-worker-protocol/src/lib.rs").read_text(
         encoding="utf-8"
     )
     for required in ("WorkerRequest", "WorkerReply", "WorkerEvent", "WorkerState"):
@@ -724,10 +724,10 @@ def check_swift_package() -> None:
             fail(f"{name} still contains an exit-2 placeholder")
 
     forbidden_source_tokens = (
-        "import SpoolOS",
-        "import SpoolCore",
-        "import SpoolSettings",
-        "import SpoolLuaConfig",
+        "import SlatOS",
+        "import SlatCore",
+        "import SlatSettings",
+        "import SlatLuaConfig",
         "import CLua",
         "IPCServer",
         "DaemonInstanceLock",
@@ -766,7 +766,7 @@ DECLARATION = re.compile(
     r"\b(?:fn|struct|enum|union|trait|const|static|type|mod)\s+([A-Za-z_][A-Za-z0-9_]*)"
 )
 FIELD_DECLARATION = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:")
-SYSTEM_PROBE_BINARIES = Path("crates/spool-platform/src/bin")
+SYSTEM_PROBE_BINARIES = Path("crates/slat-platform/src/bin")
 # Whole-Tree replacement and whole-engine Layout Memory clearing are the
 # world-import seam: they exist so a test fixture or a system probe can build a
 # representative Known Space world in one call. Production changes a Tree or a
@@ -982,7 +982,7 @@ def check_world_import_seams() -> None:
                 fail(
                     f"world-import seam .{seam}() is called from production code: "
                     f"{source}:{number}. Only #[cfg(test)] fixtures and the "
-                    f"spool_system_probe binaries may import a whole Known Space "
+                    f"slat_system_probe binaries may import a whole Known Space "
                     f"world; production changes state through behavior operations."
                 )
 

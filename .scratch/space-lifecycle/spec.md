@@ -4,11 +4,11 @@
 
 ## 1. 背景与目标
 
-为 `spool` 新增三个 macOS Space 生命周期命令及默认快捷键（统一放在无冲突且防误触的 `ctrl+alt` 修饰键族）：
+为 `slat` 新增三个 macOS Space 生命周期命令及默认快捷键（统一放在无冲突且防误触的 `ctrl+alt` 修饰键族）：
 
-1. **创建 Space**（`createSpace`，CLI `spool action space create`，默认 `ctrl+alt+n`）：在当前焦点显示器新建一个普通桌面 Space。
-2. **销毁 Space**（`destroySpace`，CLI `spool action space destroy [current|<space-id>|<index>]`，默认 `ctrl+alt+backspace`）：销毁指定（默认当前）普通桌面 Space。
-3. **重排/移动 Space**（`moveSpace`，CLI `spool action space reorder <prev|next|<index>>`，默认 `ctrl+alt+[` / `ctrl+alt+]`）：将当前普通桌面 Space 在当前显示器内左移、右移或移至指定 1-based 索引。
+1. **创建 Space**（`createSpace`，CLI `slat action space create`，默认 `ctrl+alt+n`）：在当前焦点显示器新建一个普通桌面 Space。
+2. **销毁 Space**（`destroySpace`，CLI `slat action space destroy [current|<space-id>|<index>]`，默认 `ctrl+alt+backspace`）：销毁指定（默认当前）普通桌面 Space。
+3. **重排/移动 Space**（`moveSpace`，CLI `slat action space reorder <prev|next|<index>>`，默认 `ctrl+alt+[` / `ctrl+alt+]`）：将当前普通桌面 Space 在当前显示器内左移、右移或移至指定 1-based 索引。
 
 ## 2. 经实测验证的底层机制（macOS 27.0.1, SIP-on）
 
@@ -35,7 +35,7 @@
 ## 3. 边界、约束与失败语义
 
 - **读回为准（ADR-0032）**：所有三项操作均以 `SLSCopyManagedDisplaySpaces` 读回结果为权威真相；符号缺失/AX 不可达返回 `unsupported`，超时未观测到变化返回 `failed`（不伪造成功）。
-- **不破坏既有 `spool action space move`**：既有 `spool action space move` / `moveContainerToSpace` 继续专指「把窗口/容器移到另一个 Space」；CLI 用 `spool action space reorder` 避免冲突，RPC/配置用 `moveSpace` 与 `moveContainerToSpace` 区分。
+- **不破坏既有 `slat action space move`**：既有 `slat action space move` / `moveContainerToSpace` 继续专指「把窗口/容器移到另一个 Space」；CLI 用 `slat action space reorder` 避免冲突，RPC/配置用 `moveSpace` 与 `moveContainerToSpace` 区分。
 - **KnownSpaces 状态**：沿用 ADR-0035，不持久化 per-display Space 顺序，由下一次 reconcile 自然对账。
 - **超时与暂停态**：`createSpace` / `destroySpace` / `moveSpace` 涉及系统过渡或异步读回，采用 `LONG_MAIN_THREAD_RPC_TIMEOUT`（30s），沿用现有 `SwitchSpace` / `MoveContainerToSpace` 的暂停态准入策略（Stage Manager 暂停时拒绝）。
 
@@ -43,7 +43,7 @@
 
 | 层级 | 创建 Space | 销毁 Space | 重排/移动 Space |
 |---|---|---|---|
-| CLI | `spool action space create` | `spool action space destroy [current\|<space-id>\|<index>]` | `spool action space reorder <prev\|next\|<index>>` |
+| CLI | `slat action space create` | `slat action space destroy [current\|<space-id>\|<index>]` | `slat action space reorder <prev\|next\|<index>>` |
 | 配置 `action` | `createSpace` | `destroySpace` | `moveSpace`（带 `direction: prev\|next` 或 `index: 1..N`） |
 | RPC `method` | `createSpace` | `destroySpace` | `moveSpace` |
 | 默认快捷键 | `ctrl+alt+n` | `ctrl+alt+backspace` | `ctrl+alt+[` (`prev`) / `ctrl+alt+]` (`next`) |

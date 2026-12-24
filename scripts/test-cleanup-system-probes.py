@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def load_cleanup():
-    name = "spool_cleanup_system_probes"
+    name = "slat_cleanup_system_probes"
     loader = SourceFileLoader(name, str(ROOT / "scripts" / "cleanup-system-probes"))
     spec = importlib.util.spec_from_loader(name, loader)
     assert spec is not None
@@ -24,19 +24,19 @@ def load_cleanup():
 def main() -> int:
     cleanup = load_cleanup()
     command = (
-        "/tmp/spool run "
+        "/tmp/slat run "
         "HOME=/Users/w PATH=/usr/bin:/bin "
         "ANTHROPIC_AUTH_TOKEN=magpie "
         "CLAUDE_CODE_MESSAGING_TOKEN=ff5404078793cb63b1e16e1326d831fe "
         "ORCA_AGENT_SESSION_SPAWN_TOKEN=b4310f34-f844-481a-b465-464ad49b7712 "
         "ORCA_PAIRING_CODE=secret-pairing "
         "HTTPS_PROXY=http://user:password@127.0.0.1:7890 "
-        "SPOOL_SOCKET_PATH=/tmp/probe.sock "
-        "SPOOL_SYSTEM_PROBE_WINDOW_IDS=1,2,3"
+        "SLAT_SOCKET_PATH=/tmp/probe.sock "
+        "SLAT_SYSTEM_PROBE_WINDOW_IDS=1,2,3"
     )
     redacted = cleanup.redacted_command(command)
 
-    assert redacted.startswith("/tmp/spool run HOME=/Users/w PATH=/usr/bin:/bin "), redacted
+    assert redacted.startswith("/tmp/slat run HOME=/Users/w PATH=/usr/bin:/bin "), redacted
     for secret in (
         "magpie",
         "ff5404078793cb63b1e16e1326d831fe",
@@ -53,30 +53,30 @@ def main() -> int:
         "HTTPS_PROXY",
     ):
         assert key not in redacted, (key, redacted)
-    assert "SPOOL_SOCKET_PATH=<redacted>" in redacted, redacted
-    assert "SPOOL_SYSTEM_PROBE_WINDOW_IDS=<redacted>" in redacted, redacted
+    assert "SLAT_SOCKET_PATH=<redacted>" in redacted, redacted
+    assert "SLAT_SYSTEM_PROBE_WINDOW_IDS=<redacted>" in redacted, redacted
 
     spaced = cleanup.redacted_command(
-        "/tmp/spool run SECRET_TOKEN=prefix continued HOME=/Users/w"
+        "/tmp/slat run SECRET_TOKEN=prefix continued HOME=/Users/w"
     )
     assert "prefix" not in spaced, spaced
     assert "continued" not in spaced, spaced
     assert "SECRET_TOKEN" not in spaced, spaced
     assert "HOME=/Users/w" in spaced, spaced
 
-    plain = "/tmp/spool run"
+    plain = "/tmp/slat run"
     assert cleanup.redacted_command(plain) == plain
 
     message = cleanup.daemon_leftover_message(
         4242,
         "/tmp/probe.sock",
-        "/tmp/spool run ANTHROPIC_AUTH_TOKEN=magpie SPOOL_SOCKET_PATH=/tmp/probe.sock",
+        "/tmp/slat run ANTHROPIC_AUTH_TOKEN=magpie SLAT_SOCKET_PATH=/tmp/probe.sock",
     )
     assert message.startswith(
-        "orphaned probe daemon: 4242 socket=/tmp/probe.sock /tmp/spool run "
+        "orphaned probe daemon: 4242 socket=/tmp/probe.sock /tmp/slat run "
     ), message
     assert "magpie" not in message, message
-    assert "SPOOL_SOCKET_PATH=<redacted>" in message, message
+    assert "SLAT_SOCKET_PATH=<redacted>" in message, message
     print("cleanup-system-probes environment redaction passed")
     return 0
 

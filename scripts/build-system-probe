@@ -3,7 +3,7 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 mkdir -p .build/system-probes
-cargo build -p spool-platform --bin spool-system-probe
-cargo build -p spool --bin spool
-cp target/debug/spool-system-probe .build/system-probes/spool-system-probe
-cp target/debug/spool .build/system-probes/spool
+cargo build -p slat-platform --bin slat-system-probe
+cargo build -p slat --bin slat
+cp target/debug/slat-system-probe .build/system-probes/slat-system-probe
+cp target/debug/slat .build/system-probes/slat

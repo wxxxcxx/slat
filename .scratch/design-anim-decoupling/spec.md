@@ -1,4 +1,4 @@
-# Spool 布局呈现层解耦（可插拔策略接口）规格
+# Slat 布局呈现层解耦（可插拔策略接口）规格
 
 > **Status:** `ready-for-agent`
 >
@@ -43,7 +43,7 @@ owner 原话（开工后补充）：「有一个布局系统，我可以实现�
 - **好测试只断言外部行为**：writer 收到的写入序列、presenter 收到的 rect 序列、同一 diff 在两个实现下的决定——不测 trait 的内部组织。
 - **行为等价回归网**：关动画的 swap 写序列测试（已存在于 daemon 测试）与票 01-03 全部断言在重构后原样通过，是本票的验收核心。
 - **domain 纯值**：`transition_decision` 的分支（hold / retarget / 新 begin 的 on-screen 条件）在策略接口下保持纯值可测；Instant 实现的决定恒 write 可用一测断言。
-- **seam 复用**：全部走既有 fake ports / `spool-testkit` seam，不新建 seam。
+- **seam 复用**：全部走既有 fake ports / `slat-testkit` seam，不新建 seam。
 
 ## 不在范围内
 

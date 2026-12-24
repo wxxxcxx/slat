@@ -1,4 +1,4 @@
-# Spool 布局核心规格（容器树、四态渲染、气泡底板、分割把手）
+# Slat 布局核心规格（容器树、四态渲染、气泡底板、分割把手）
 
 > **历史文档（superseded，2026-11-19）：** 本文保留旧方案与验收事实；其中 `Option` / `Cmd+Alt` 拖动换位条件已经废止。当前契约是普通无修饰原生拖动加固定 `320×200pt` 中央 Swap Drop Zone，见 [ADR 0015](../../docs/adr/0015-native-window-drag-swap-uses-an-explicit-drop-zone.md)。
 
@@ -230,5 +230,5 @@
 
 ## 补充说明
 
-- 本规格描述的是**已实现**的行为。原始文档里夹带的平台实测数据（SkyLight 探测技术、六个应用的 min/max 尺寸表）不属于 Spool 的需求，已移入 `docs/reference/window-constraints.md`。
+- 本规格描述的是**已实现**的行为。原始文档里夹带的平台实测数据（SkyLight 探测技术、六个应用的 min/max 尺寸表）不属于 Slat 的需求，已移入 `docs/reference/window-constraints.md`。
 - 数值来源可追溯：`padding 12 / gap 12 / iconOnlyThreshold 200×150 / minContainerSize 80×80` 都是 `LayoutConfig` 的编译默认值；`8pt` 最小尺寸容差、`1pt` 位置跳过容差、`2pt` 尺寸跳过容差与校准容差分别对应 `TilingEvaluator.minimumSizeShrinkSlack`、`LayoutApplier.frameTolerance`、`LayoutApplier.sizeTolerance` 与 `WindowWriteTolerance.size`。尺寸那一档是同一个常量：跳过判定与写后校准读的是它，不是两处恰好同值的字面量。

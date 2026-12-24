@@ -2,7 +2,7 @@
 
 > Status: Accepted. 2026-11-20.
 
-Known Space 的一致性不能由调用方通过多份可变 facade 手工维护。Spool 决定让 `KnownSpaces` 成为当前 Space 与全部 per-Space 状态的唯一 owner；每个 `KnownSpaceState` 同时拥有 Container Tree、Floating Layer、Focus Owner、`user_floating` 与 Layout Memory。活动 Space 不再是另一套 clone/take/put 的 tree、layer 与 focus 镜像。
+Known Space 的一致性不能由调用方通过多份可变 facade 手工维护。Slat 决定让 `KnownSpaces` 成为当前 Space 与全部 per-Space 状态的唯一 owner；每个 `KnownSpaceState` 同时拥有 Container Tree、Floating Layer、Focus Owner、`user_floating` 与 Layout Memory。活动 Space 不再是另一套 clone/take/put 的 tree、layer 与 focus 镜像。
 
 生产读取只能得到不可变 projection，写入只能通过带 outcome 的行为操作。跨 Space 的 Container 移动在 implementation 内完成验证与原子 staging，失败时不得留下半迁移状态。`EngineState` 保留为命令入口/adapter，但不再暴露 `model()`、`model_mut()` 或 `WindowModel` 作为旁路。
 

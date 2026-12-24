@@ -1,22 +1,22 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/layer-model/issues/04-maximized-ring.md",
   "outcome": "PASS",
   "runtime_commit": "6dca9d69",
   "note": "Deterministic only; no desktop run and no ./scripts/check (this dispatch restricted the gate to cargo test on the affected crates plus cargo fmt). Maximize now targets visibleFrame inset by the space_padding ring, and the maximized border moved from the Floating Overlay to the Underlay as a BelowNormal(1) band layer that encloses the real window frame. The three real-machine items stay 待人工验收 for ticket 07.",
   "commands": [
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS",
       "detail": "305 passed (base 301; +1 maximize_target_rect table test, +1 maximize layout with a non-zero ring, +1 maximized border rect encloses the ring-inset window, +1 LayoutPadding::largest_inset, and the routing test rewritten in place)"
     },
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "lib 205 passed (base 204; +1 the_maximized_border_is_a_band_layer_above_the_panel_frame), probe/bin 91 passed"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "533 passed (base 532; +1 maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_layer_visible)"
     },
@@ -32,14 +32,14 @@
     }
   ],
   "test_counts": {
-    "spool-domain_tests_base_681cf2e7": 301,
-    "spool-domain_tests_now": 305,
-    "spool-platform_tests_base_681cf2e7": 295,
-    "spool-platform_tests_now": 296,
-    "spool-daemon_tests_base_681cf2e7": 532,
-    "spool-daemon_tests_now": 533,
-    "explanation": "spool-platform 295/296 = lib + probe/bin. backdrop::routing_sends_band_states_to_the_band_and_maximized_to_the_overlay was renamed in place to routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay and recorded in .scratch/rust-core-rewrite/test-ledger.toml suite overlayplacementtests-1.",
-    "spool-platform_note": "296 = 205 lib + 91 probe/bin"
+    "slat-domain_tests_base_681cf2e7": 301,
+    "slat-domain_tests_now": 305,
+    "slat-platform_tests_base_681cf2e7": 295,
+    "slat-platform_tests_now": 296,
+    "slat-daemon_tests_base_681cf2e7": 532,
+    "slat-daemon_tests_now": 533,
+    "explanation": "slat-platform 295/296 = lib + probe/bin. backdrop::routing_sends_band_states_to_the_band_and_maximized_to_the_overlay was renamed in place to routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay and recorded in .scratch/rust-core-rewrite/test-ledger.toml suite overlayplacementtests-1.",
+    "slat-platform_note": "296 = 205 lib + 91 probe/bin"
   },
   "deterministic_assertions": [
     "maximize_target_rect insets every side equally on a primary display, a secondary display with a negative origin, a narrow display (clamped per axis, never negative), ring = 0, ring wider than the display (0x0 centred) and a negative ring (layout::maximize_target_rect_insets_all_four_sides_without_negative_sizes)",

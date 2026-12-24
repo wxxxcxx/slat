@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/design-standin-animation/issues/07-drag-takeover-and-scheduler-remount.md",
   "outcome": "PASS",
   "runtime_commit": "b2dab0c73baab5fee9981f074bd72cbad2bdbaa8",
@@ -7,17 +7,17 @@
   "profiles": {},
   "commands": [
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS",
       "detail": "358 passed (base 357 + 1: the_instant_presentation_has_nothing_to_hand_to_the_follow_clock)"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "634 passed (ticket 07 base 630 + 4 review additions: a_canceled_drag_restores_off_space_windows_through_the_off_space_locator / a_command_during_a_split_handle_drag_begins_no_second_timeline / a_canceled_drag_keeps_a_proxy_windows_cover_and_parked_frame / a_skipped_takeover_landing_restores_the_parked_window_to_the_layout_target; a_canceled_drag_restores_taken_over_windows_to_their_pre_animation_frame renamed to a_canceled_drag_lands_taken_over_windows_on_their_newest_target in the same count)"
     },
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "325 passed; no platform code touched"
     },
@@ -85,12 +85,12 @@
     }
   ],
   "test_counts": {
-    "spool-domain_tests_base": 358,
-    "spool-domain_tests_now": 358,
-    "spool-daemon_tests_base": 630,
-    "spool-daemon_tests_now": 634,
-    "spool-platform_tests_base": 325,
-    "spool-platform_tests_now": 325,
+    "slat-domain_tests_base": 358,
+    "slat-domain_tests_now": 358,
+    "slat-daemon_tests_base": 630,
+    "slat-daemon_tests_now": 634,
+    "slat-platform_tests_base": 325,
+    "slat-platform_tests_now": 325,
     "explanation": "Counts are the cargo-test summary lines on the ticket 07 review runtime commit b2dab0c7 (branch base 7be4c771). The four new daemon tests are additions, domain and platform are unchanged, and the single renamed test is recorded in the migration ledger."
   },
   "real_machine": "not-required: all ticket 07 acceptance criteria are deterministic; the take-over smoothness (no >1 tick handle lag), dual-clock coexistence (including a mid-drag command beginning no second clock), the newest-target cancel landing (off-space locator on a Space leave, proxy parking kept) and the skipped-takeover landing are registered in ticket 09 as 待人工验收. No real-machine run was executed in this ticket."

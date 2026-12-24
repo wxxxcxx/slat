@@ -1,13 +1,13 @@
 {
   "task": "item #133 native-anim spike (w-prototype)",
   "date": "2026-12-01",
-  "method": "one-shot swift probes in /tmp/spike-133 (spike-133-probe.swift, retarget.swift, dbgq2b.swift, q2-a3.swift); 60Hz CGWindowListCopyWindowInfo sampling; AX writes use spool's size→position→size protocol with AXEnhancedUserInterface forced ON (guard bypassed by writing directly instead of via with_enhanced_ui_disabled); AXManualAccessibility set for Chrome/Ghostty",
+  "method": "one-shot swift probes in /tmp/spike-133 (spike-133-probe.swift, retarget.swift, dbgq2b.swift, q2-a3.swift); 60Hz CGWindowListCopyWindowInfo sampling; AX writes use slat's size→position→size protocol with AXEnhancedUserInterface forced ON (guard bypassed by writing directly instead of via with_enhanced_ui_disabled); AXManualAccessibility set for Chrome/Ghostty",
   "owner_directive": "single round per app, first-round data decides, no retries",
   "q1_echo_war": {
     "verdict": "REAL ANIMATION HAPPENS with AXEnhancedUserInterface ON; no echo war with a single write. Retarget mid-flight: apps generally RESTART the tween from current position (no jump, no queue, no ignore). Animation duration ~0.10-0.27s, monotonic ease-out.",
     "per_app": {
       "ghostty": {
-        "window": "CGWindow 239275 (…/Workspace/Personal/spool)",
+        "window": "CGWindow 239275 (…/Workspace/Personal/slat)",
         "enhanced_ui_before": true,
         "animates": true,
         "write_to_A": {"distinct_frames": 12, "duration_s": 0.271, "monotonic": true, "settled_frame": [913, 46, 557, 500], "target": [100, 100, 800, 500], "note": "position did NOT move (target x,y partially ignored across first write in run 1: AX readback (913,46) right after write; second run position DID move (12,46→100,100), see q1-ghostty2.log. Inconsistent position handling on resize+move combined writes; size tween always animates"},
@@ -44,7 +44,7 @@
       }
     },
     "daemon_side": {
-      "note": "spool daemon was NOT running during the spike (no takeover, desktop exclusive). Echo-war effect on spool's reconcile is inferred from protocol semantics: AX readback right after write returns the TARGET frame (echo), while CG shows the START frame for 1-2 more frames (40-70ms). spool's LayoutGeometryEcho suppression window covers reads during this period; a mismatch is declared only when observed != expected during suppression. With animation ON, reads during the ~0.1-0.27s tween see intermediate frames ≠ target → each is a potential echo mismatch → re-assert → animation restart. This is the war mechanism; it was NOT directly measured against a live daemon (out of one-round scope).",
+      "note": "slat daemon was NOT running during the spike (no takeover, desktop exclusive). Echo-war effect on slat's reconcile is inferred from protocol semantics: AX readback right after write returns the TARGET frame (echo), while CG shows the START frame for 1-2 more frames (40-70ms). slat's LayoutGeometryEcho suppression window covers reads during this period; a mismatch is declared only when observed != expected during suppression. With animation ON, reads during the ~0.1-0.27s tween see intermediate frames ≠ target → each is a potential echo mismatch → re-assert → animation restart. This is the war mechanism; it was NOT directly measured against a live daemon (out of one-round scope).",
       "status": "UNVERIFIED-against-live-daemon (not run; single-round directive). Mechanism confirmed at AX/CG level: echo (instant AX target readback) + tween (delayed CG settle) coexist."
     }
   },
@@ -87,14 +87,14 @@
     "screenshots": "shots/q2a-*.png (blue window mid-tween), shots/ghostty-*.png, shots/Chrome-*.png, shots/Safari-*.png (Q1 easing sequences)"
   },
   "recommendations": {
-    "echo_war": "Echo war is REAL but bounded: it exists only if spool writes or re-asserts while an app tween is in flight (~0.1-0.27s). With single write + echo suppression window >= tween duration, no war. Owner's new model (real windows write instantly with enhanced-UI suppressed; stand-in does the motion) avoids the war entirely.",
-    "stand_in_motion": "Use route (a): AppKit native animation on spool-owned NSWindow (setFrame:display:animate:YES for system timing, or NSAnimationContext+animator() for controlled duration/easing). Route (b) is dead: AX size writes to own windows are rejected (-25200).",
+    "echo_war": "Echo war is REAL but bounded: it exists only if slat writes or re-asserts while an app tween is in flight (~0.1-0.27s). With single write + echo suppression window >= tween duration, no war. Owner's new model (real windows write instantly with enhanced-UI suppressed; stand-in does the motion) avoids the war entirely.",
+    "stand_in_motion": "Use route (a): AppKit native animation on slat-owned NSWindow (setFrame:display:animate:YES for system timing, or NSAnimationContext+animator() for controlled duration/easing). Route (b) is dead: AX size writes to own windows are rejected (-25200).",
     "retarget_semantics": "For stand-in: retarget = start a new NSAnimationContext animation from current position (works, smooth). A plain setFrame during an animation does NOT cancel it. Cancel explicitly (layer.removeAllAnimations() or duration-0 group) before committing a final frame."
   },
   "environment_restored": {
     "windows": "ghostty 239275→(12,46 889x898), 245922→(913,46 545x898); chrome 238570→(12,46 1446x898); safari 246587→(229,34 1238x922); finder 246589→(610,182 700x500)",
     "enhanced_ui": "all four apps back to false",
-    "daemons": "none running (pgrep spool/dbgq2/mini empty)",
+    "daemons": "none running (pgrep slat/dbgq2/mini empty)",
     "probe_files": "/tmp/spike-133 (throwaway), evidence copied here"
   },
   "probe_source_files": ["/tmp/spike-133/spike-133-probe.swift", "/tmp/spike-133/retarget.swift", "/tmp/spike-133/dbgq2b.swift", "/tmp/spike-133/q2-a3.swift"]

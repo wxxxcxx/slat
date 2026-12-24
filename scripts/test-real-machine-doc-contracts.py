@@ -116,7 +116,7 @@ def test_evidence_descendant_may_only_change_evidence_documents():
             "docs/agents/real-machine-regression.md",
             ".scratch/container-commands-hardening/issues/06-real-machine-evidence-contract.md",
             ".scratch/container-commands-hardening/spec.md",
-            "crates/spool-platform/src/window_space_worker/supervisor.rs",
+            "crates/slat-platform/src/window_space_worker/supervisor.rs",
             "scripts/test-e2e",
         ],
     )
@@ -171,12 +171,12 @@ def test_test_module_files_are_recognised_from_their_parent_declaration():
     contract = evidence_contract()
 
     assert contract["is_test_module_file"](
-        Path("crates/spool-daemon/src/engine_host/tests.rs")
+        Path("crates/slat-daemon/src/engine_host/tests.rs")
     ), "a module declared by #[cfg(test)] mod tests; is a test file"
     assert not contract["is_test_module_file"](
-        Path("crates/spool-daemon/src/engine_host.rs")
+        Path("crates/slat-daemon/src/engine_host.rs")
     ), "the declaring parent also holds production code"
-    assert not contract["is_test_module_file"](Path("crates/spool-domain/src/lib.rs"))
+    assert not contract["is_test_module_file"](Path("crates/slat-domain/src/lib.rs"))
 
 
 def test_post_runtime_allowed_changes_states_one_rule():
@@ -608,7 +608,7 @@ def test_evidence_documents_are_discovered_from_the_tickets_that_declare_them():
         )
         document = root / ".scratch/alpha/runs.json"
         document.write_text(
-            '{"schema": "spool-feature-evidence-v1", "runtime_commit": "'
+            '{"schema": "slat-feature-evidence-v1", "runtime_commit": "'
             + "a" * 40
             + '", "outcome": "PASS"}',
             encoding="utf-8",

@@ -4,7 +4,7 @@
 
 ## 问题陈述
 
-Spool 当前由独立的事件入口和周期性 Dirty Mark 检查共同驱动。窗口事实、pointer 事件、RPC 和后台结果会先进入不同队列，tick 再定期决定是否执行 reconcile。这个结构能避免空闲时持续对账，但存在三个问题：
+Slat 当前由独立的事件入口和周期性 Dirty Mark 检查共同驱动。窗口事实、pointer 事件、RPC 和后台结果会先进入不同队列，tick 再定期决定是否执行 reconcile。这个结构能避免空闲时持续对账，但存在三个问题：
 
 1. Dirty Mark 的发现延迟取决于独立 tick 间隔，用户感受到的是“事件已经发生，但窗口布局或反馈还没更新”。
 2. 输入处理、Dirty Mark 检查、reconcile 和 UI 呈现没有统一的周期边界，难以解释某一帧里发生了什么，也难以判断实际掉帧发生在哪一段。
@@ -26,28 +26,28 @@ Spool 当前由独立的事件入口和周期性 Dirty Mark 检查共同驱动�
 
 ## 用户故事
 
-1. 作为一个使用 Spool 的用户，我想让窗口事实到达后尽快进入下一处理周期，以便布局和反馈不再等待独立的长周期 tick。
-2. 作为一个使用 Spool 的用户，我想把 Engine Loop 调整到适合当前机器和应用的频率，以便在低延迟与 CPU 成本之间取得平衡。
-3. 作为一个使用 Spool 的用户，我想让默认值接近 60Hz，以便无需配置也能获得及时反馈。
-4. 作为一个使用 Spool 的用户，我想在配置中设置 `loopHz`，以便直接控制 daemon 的目标调度频率。
-5. 作为一个使用 Spool 的用户，我想让超出 `1–120Hz` 的配置被拒绝，以便错误的配置不会悄悄造成极端调度行为。
-6. 作为一个使用 Spool 的用户，我想让所有异步来源只提交事实，以便同一帧内的状态修改有明确的顺序和边界。
-7. 作为一个使用 Spool 的用户，我想让每个 Engine Loop 先吸收输入再检查 Dirty Mark，以便本帧到达的窗口事实可以在本帧被处理。
-8. 作为一个使用 Spool 的用户，我想让每个 Engine Loop 最多消费一次当前 Dirty Mark，以便同一批事实不会在一帧内重复触发对账。
-9. 作为一个使用 Spool 的用户，我想让 Gate 关闭时保留 Dirty Mark，以便拖动或结算结束后的下一个 Loop 仍能完成对账。
-10. 作为一个使用 Spool 的用户，我想让一次 reconcile 在一个 Loop 内完整执行，以便调度模型保持简单且易于推理。
-11. 作为一个使用 Spool 的用户，我想让 reconcile 超出目标帧时间时自然掉帧，不要拆任务或产生跨帧 continuation，以便避免增加复杂状态机。
-12. 作为一个使用 Spool 的用户，我想让掉帧后不积压补帧任务，以便 daemon 不会为了追赶 60Hz 而连续执行多个过期 Loop。
-13. 作为一个使用 Spool 的用户，我想让空闲 Loop 只做轻量检查，以便没有 Dirty Mark 时不会执行 AX 读写。
+1. 作为一个使用 Slat 的用户，我想让窗口事实到达后尽快进入下一处理周期，以便布局和反馈不再等待独立的长周期 tick。
+2. 作为一个使用 Slat 的用户，我想把 Engine Loop 调整到适合当前机器和应用的频率，以便在低延迟与 CPU 成本之间取得平衡。
+3. 作为一个使用 Slat 的用户，我想让默认值接近 60Hz，以便无需配置也能获得及时反馈。
+4. 作为一个使用 Slat 的用户，我想在配置中设置 `loopHz`，以便直接控制 daemon 的目标调度频率。
+5. 作为一个使用 Slat 的用户，我想让超出 `1–120Hz` 的配置被拒绝，以便错误的配置不会悄悄造成极端调度行为。
+6. 作为一个使用 Slat 的用户，我想让所有异步来源只提交事实，以便同一帧内的状态修改有明确的顺序和边界。
+7. 作为一个使用 Slat 的用户，我想让每个 Engine Loop 先吸收输入再检查 Dirty Mark，以便本帧到达的窗口事实可以在本帧被处理。
+8. 作为一个使用 Slat 的用户，我想让每个 Engine Loop 最多消费一次当前 Dirty Mark，以便同一批事实不会在一帧内重复触发对账。
+9. 作为一个使用 Slat 的用户，我想让 Gate 关闭时保留 Dirty Mark，以便拖动或结算结束后的下一个 Loop 仍能完成对账。
+10. 作为一个使用 Slat 的用户，我想让一次 reconcile 在一个 Loop 内完整执行，以便调度模型保持简单且易于推理。
+11. 作为一个使用 Slat 的用户，我想让 reconcile 超出目标帧时间时自然掉帧，不要拆任务或产生跨帧 continuation，以便避免增加复杂状态机。
+12. 作为一个使用 Slat 的用户，我想让掉帧后不积压补帧任务，以便 daemon 不会为了追赶 60Hz 而连续执行多个过期 Loop。
+13. 作为一个使用 Slat 的用户，我想让空闲 Loop 只做轻量检查，以便没有 Dirty Mark 时不会执行 AX 读写。
 14. 作为一个拖动窗口的用户，我想让同一 Loop 内连续到达的 MouseMoved/MouseDragged 合并为最后一个位置，以便 overlay 不重复处理已经过时的中间坐标。
 15. 作为一个拖动窗口的用户，我想让 MouseDown 和 MouseUp 保持为不可合并的控制边界，以便拖动开始、提交和取消语义不会丢失。
 16. 作为一个使用 split handle 的用户，我想让 pointer 合并发生在进入交互状态机之前，以便 ratio 和 overlay 只依据当前帧的最新坐标更新。
 17. 作为一个使用中文输入法的用户，我想让输入法候选窗和辅助窗口仍被过滤，以便更高频率的 Engine Loop 不会放大无关 AX 事件。
-18. 作为一个使用 Spool 的用户，我想让 Engine Loop 继续遵守 AppKit 主线程和 AX 写入约束，以便提高频率不会破坏平台调用时序。
-19. 作为一个使用 Spool 的用户，我想让后台 snapshot worker 继续在自己的线程工作，只把结果送回 Engine Loop，以便昂贵截图不阻塞主线程。
-20. 作为一个使用 Spool 的用户，我想让 Local IPC 请求仍然及时得到响应，以便新的循环结构不会让 CLI 或菜单看起来失去响应。
-21. 作为一个使用 Spool 的用户，我想在 `status` 中看到目标 `loopHz`，以便确认配置是否生效。
-22. 作为一个使用 Spool 的用户，我想在 `status` 中看到实际完成频率，以便 60Hz 目标与实际运行情况不会被混淆。
+18. 作为一个使用 Slat 的用户，我想让 Engine Loop 继续遵守 AppKit 主线程和 AX 写入约束，以便提高频率不会破坏平台调用时序。
+19. 作为一个使用 Slat 的用户，我想让后台 snapshot worker 继续在自己的线程工作，只把结果送回 Engine Loop，以便昂贵截图不阻塞主线程。
+20. 作为一个使用 Slat 的用户，我想让 Local IPC 请求仍然及时得到响应，以便新的循环结构不会让 CLI 或菜单看起来失去响应。
+21. 作为一个使用 Slat 的用户，我想在 `status` 中看到目标 `loopHz`，以便确认配置是否生效。
+22. 作为一个使用 Slat 的用户，我想在 `status` 中看到实际完成频率，以便 60Hz 目标与实际运行情况不会被混淆。
 23. 作为一个性能调试者，我想看到超时 Loop 数和最后/最大 Loop 耗时，以便判断一帧为什么没有达到目标。
 24. 作为一个性能调试者，我想让诊断保持轻量且不每帧写日志，以便观测本身不会显著改变帧耗时。
 25. 作为一个使用拖拽换位的用户，我想让 Engine Loop 改造不改变现有的真实窗口、stand-in、内容拖动、Drop Zone 和无 Option 语义，以便架构调整不重新引入旧问题。
@@ -56,7 +56,7 @@ Spool 当前由独立的事件入口和周期性 Dirty Mark 检查共同驱动�
 
 ### 术语边界
 
-- **Engine Loop** 是 Spool 在主线程上的单个调度周期。
+- **Engine Loop** 是 Slat 在主线程上的单个调度周期。
 - Engine Loop 不是 AppKit `NSRunLoop`、不是后台线程、不是独立的渲染器。
 - 未修饰的 `frame` 继续表示窗口几何；调度相关文档必须写 Engine Loop，不能只用 `frame`。
 - **Layout Scheduler** 仍负责 Dirty Mark 与 Gate；Engine Loop 决定何时向它询问本周期是否有工作。
@@ -164,7 +164,7 @@ Spool 当前由独立的事件入口和周期性 Dirty Mark 检查共同驱动�
 - 拖拽和中文输入期间记录实际频率、超时次数和最大 Loop 耗时。
 - 继续使用现有 `RM-INPUT-001` 验证拖拽/overlay 不回归；继续使用 `RM-PERF-002` 验证 pointer/handle 延迟。
 - 如果现有 case 不能表达“目标 vs 实际 Loop 频率”，新增一个稳定的 real-machine loop diagnostics case。
-- 真实机先记录 Spool profile、daemon CPU、WindowServer CPU 与停止 daemon 后的 WindowServer 基线；不得只凭帧率或单一进程 CPU 判断性能。
+- 真实机先记录 Slat profile、daemon CPU、WindowServer CPU 与停止 daemon 后的 WindowServer 基线；不得只凭帧率或单一进程 CPU 判断性能。
 
 ## 不在范围内
 

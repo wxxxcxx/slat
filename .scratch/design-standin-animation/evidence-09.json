@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/design-standin-animation/issues/09-real-machine-acceptance.md",
   "outcome": "INCOMPLETE",
   "runtime_commit": "85bdbc38",
@@ -18,17 +18,17 @@
       "duration_seconds": 13.077,
       "commit": "15903fe5f068d4472cdf5313f290b913b7f7e5d4",
       "dirty": false,
-      "manifest": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/real-machine-regression/20261130T002840-7077/manifest.json"
+      "manifest": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/real-machine-regression/20261130T002840-7077/manifest.json"
     }
   ],
   "manual_observations": [
     {
       "check": "drag_takeover: \u52a8\u753b\u4e2d\u62d6\u628a\u624b\u63a5\u7ba1\uff1a1:1 \u8ddf\u624b\u3001\u5355\u4e00\u65f6\u949f\u3001\u53d6\u6d88\u540e\u843d\u4f4d \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/drag_takeover.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795972598510-6d749e/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/drag_takeover.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795972598510-6d749e/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795972598510-6d749e/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795972598510-6d749e/after-landing.png"
       ],
       "commands": [
         {
@@ -62,11 +62,11 @@
     {
       "check": "insert: insert \u5165\u53e3 bounds \u5e8f\u5217 \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/insert.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/insert.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/mid-animation.png",
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/after-landing.png"
       ],
       "commands": [
         {
@@ -89,11 +89,11 @@
     {
       "check": "instant_insert: \u5173\u95ed\u52a8\u753b\u914d\u7f6e\uff1ainsert \u56de\u5230 instant \u5199 \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_insert.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_insert.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/mid-animation.png",
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/after-landing.png"
       ],
       "commands": [
         {
@@ -116,11 +116,11 @@
     {
       "check": "instant_profile: \u5173\u95ed\u52a8\u753b\u914d\u7f6e\uff1aprofile \u5207\u6362\u56de\u5230 instant \u5199 \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_profile.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_profile.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/mid-animation.png",
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/after-landing.png"
       ],
       "commands": [
         {
@@ -142,11 +142,11 @@
     {
       "check": "instant_swap: \u5173\u95ed\u52a8\u753b\u914d\u7f6e\uff1aswap \u56de\u5230 instant \u5199 \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_swap.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_swap.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/mid-animation.png",
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/after-landing.png"
       ],
       "commands": [
         {
@@ -169,11 +169,11 @@
     {
       "check": "profile_set: Slot Profile \u5207\u6362 bounds \u5e8f\u5217 \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/profile_set.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/profile_set.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/mid-animation.png",
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/after-landing.png"
       ],
       "commands": [
         {
@@ -195,11 +195,11 @@
     {
       "check": "ratio_grow: ratio \u5feb\u6377\u952e\u5165\u53e3 bounds \u5e8f\u5217 \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/ratio_grow.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/ratio_grow.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/mid-animation.png",
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/after-landing.png"
       ],
       "commands": [
         {
@@ -220,16 +220,16 @@
       "check": "reconcile: reconcile \u91cd\u6392 bounds \u5e8f\u5217",
       "status": "NOT OBSERVED",
       "reason": "the daemon's automatic reconcile corrected the external drift before the manual reconcile command arrived, so the manual path could not be isolated",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/reconcile.json"
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/reconcile.json"
     },
     {
       "check": "space_interrupt: \u52a8\u753b\u4e2d\u5207 Space\uff1a\u65e0\u6b8b\u7559\u3001\u843d\u4f4d\u6b63\u786e \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/space_interrupt.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/space_interrupt.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/mid-animation.png",
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/after-landing.png"
       ],
       "commands": [
         {
@@ -276,11 +276,11 @@
     {
       "check": "swap_once: \u952e\u76d8\u4ea4\u6362 bounds \u5e8f\u5217 / \u771f\u5b9e\u7a97\u53e3\u5c4f\u5916\u951a\u70b9 / \u4e00\u6b65\u5230\u4f4d \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_once.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_once.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/mid-animation.png",
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/after-landing.png"
       ],
       "commands": [
         {
@@ -303,10 +303,10 @@
     {
       "check": "swap_retarget: \u8fde\u6309\u4e24\u6b21\u4ea4\u6362\uff1a\u65e0\u5411\u7b2c\u4e00\u76ee\u6807\u7684\u5b8c\u6574\u56de\u9000\u6bb5 \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_retarget.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795971175244-e0526a/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_retarget.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795971175244-e0526a/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795971175244-e0526a/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795971175244-e0526a/after-landing.png"
       ],
       "commands": [
         {
@@ -342,11 +342,11 @@
     {
       "check": "swap_window_frame_animation_off: windowFrameAnimation \u5f00\u5173\u524d\u540e\u5e73\u94fa\u884c\u4e3a\u4e0d\u53d8\uff08\u65e0\u53cc\u91cd\u8fc7\u6e21\uff09 \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_window_frame_animation_off.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_window_frame_animation_off.json",
+      "raw": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/after-landing.png"
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/mid-animation.png",
+        "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/after-landing.png"
       ],
       "commands": [
         {
@@ -369,7 +369,7 @@
   ],
   "defect": {
     "id": "standin-rect-rewrite-during-transition",
-    "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/defect-standin-rect-rewrite.json",
+    "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/defect-standin-rect-rewrite.json",
     "summary": "while a layout transition is running, the stand-in rect reconciliation rewrites the transition cover back to the pre-transition rect about 100ms into the 161ms timeline, then the real window lands at the target: a visible ~480pt bounce followed by a snap",
     "status": "resolved by #120 (rect-convergence gating): 0 rewrite events across all post-85bdbc38 kit runs; the exemption diagnostic carries the timeline semantics instead"
   },
@@ -378,50 +378,50 @@
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795972598510-6d749e/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/drag_takeover.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795972598510-6d749e/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/drag_takeover.json"
     },
     "insert": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/insert.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/insert.json"
     },
     "instant_insert": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_insert.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_insert.json"
     },
     "instant_profile": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_profile.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_profile.json"
     },
     "instant_swap": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_swap.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_swap.json"
     },
     "profile_set": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/profile_set.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/profile_set.json"
     },
     "ratio_grow": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/ratio_grow.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/ratio_grow.json"
     },
     "reconcile": {
       "status": "FAILED",
@@ -429,36 +429,36 @@
       "violations": [
         "no helper window changed geometry; the scenario triggered nothing"
       ],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795971257901-3fa55f/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/reconcile.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795971257901-3fa55f/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/reconcile.json"
     },
     "space_interrupt": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/space_interrupt.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/space_interrupt.json"
     },
     "swap_once": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_once.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_once.json"
     },
     "swap_retarget": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795971175244-e0526a/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_retarget.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795971175244-e0526a/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_retarget.json"
     },
     "swap_window_frame_animation_off": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_window_frame_animation_off.json"
+      "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_window_frame_animation_off.json"
     }
   },
   "performance": {},
@@ -483,8 +483,8 @@
     "date": "2026-11-30",
     "runtime_code_commit": "85bdbc384df04861830a917ff87c0d18d61df33e",
     "kit_head_commit": "15903fe5f068d4472cdf5313f290b913b7f7e5d4",
-    "summary": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/retest-summary.json",
-    "corrected_analysis_tool": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/retest_corrected_analysis.py",
+    "summary": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/retest-summary.json",
+    "corrected_analysis_tool": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/retest_corrected_analysis.py",
     "kit_scenario_status": "RED on every animated entry in all 3 rounds (FAILED)",
     "corrected_scenario_status": {
       "swap_once": "PASS",
@@ -563,7 +563,7 @@
     "desktop_after": {
       "space": "restored to original fullscreen 352",
       "dirty": false,
-      "orphan_probes": "none (cleanup-system-probes clean; stale /tmp/spool-t09-*.sock.lock from 2026-11-29 debug runs removed)"
+      "orphan_probes": "none (cleanup-system-probes clean; stale /tmp/slat-t09-*.sock.lock from 2026-11-29 debug runs removed)"
     }
   }
 }

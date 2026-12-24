@@ -9,7 +9,7 @@
 
 **能不能对「别的进程的真实窗口」做真动画，取决于你是否拥有合成器（compositor / display server）。Wayland 合成器和 Windows 的 DWM 在系统内部拥有窗口画面；macOS 的 WindowServer 不属于任何第三方，所以 macOS 上的第三方 WM 只有三条路：让目标 App 自己动（不可控）、自己按帧写 AX（Rectangle/Hammerspoon）、或自己画一个截图替身并让真实窗口瞬间到位（yabai；Windows 的 komorebi 是同类）。没有一条是「对真实窗口调用某个动画 API」。**
 
-对 spool 的直接含义：当前 `place_animated`（保留目标 App 的 `AXEnhancedUserInterface` 动画）是第 1 条路的变体，**所有受调查的 WM 都没有把它当作动画机制**，因为它不可控、逐 App 不一致。要可控的「屏内动画 + 屏外瞬时」，可执行的是「Spool 自己的替身 overlay 动画」（复用现有 SnapshotProxy/stand-in）或「Spool 自己按帧写 AX」（Rectangle/Hammerspoon 路线）；私有 SLS 直接动真实窗口已被本仓库实测否掉，yabai 的 transform 只作用于它自己的代理窗口。
+对 slat 的直接含义：当前 `place_animated`（保留目标 App 的 `AXEnhancedUserInterface` 动画）是第 1 条路的变体，**所有受调查的 WM 都没有把它当作动画机制**，因为它不可控、逐 App 不一致。要可控的「屏内动画 + 屏外瞬时」，可执行的是「Slat 自己的替身 overlay 动画」（复用现有 SnapshotProxy/stand-in）或「Slat 自己按帧写 AX」（Rectangle/Hammerspoon 路线）；私有 SLS 直接动真实窗口已被本仓库实测否掉，yabai 的 transform 只作用于它自己的代理窗口。
 
 ## 1. 总表
 
@@ -48,7 +48,7 @@
 - 文档明确：`window_animation_duration` **Requires Screen Recording permissions**，且 **System Integrity Protection must be partially disabled**（`doc/yabai.asciidoc:203-211`）。
 - proxy 换入/换出调用的是 `scripting_addition_swap_window_proxy_in/out`（`:582`），即 yabai 注入 Dock 的 scripting addition；本仓库已有实测：普通进程对**外部窗口**调 `SLSMoveWindow` / `SLSSetWindowTransform` 返回 0 但几何不变，只有 SA 上下文有效（`docs/reference/window-move-without-animation.md:134-198`）。
 
-判定：yabai 的「动画」不是对真实窗口补间，而是**真实窗口瞬移 + 自己的截图代理做视觉过渡**。这条路的代价（屏幕录制、SIP 部分关闭、注入、代理同步）对 spool 都不可接受（见 §6）。
+判定：yabai 的「动画」不是对真实窗口补间，而是**真实窗口瞬移 + 自己的截图代理做视觉过渡**。这条路的代价（屏幕录制、SIP 部分关闭、注入、代理同步）对 slat 都不可接受（见 §6）。
 
 ### 2.2 Rectangle 2.0.5：自己按帧写 AX，enhanced UI 关掉
 
@@ -67,7 +67,7 @@
 
 - `hs.window.animationDuration` 初值 0.2 s，设 0 关闭（`extensions/window/window.lua:21-30`）。
 - 每 17 ms（约 59 fps）跑一次 `animate()`，用 `quadOut` 插值 x/y/w/h，然后 `anim.window:_setFrame(f)`（`window.lua:263-291`）。
-- `_setFrame` 落到 `HSuicore.m:748-778`：读应用级 `AXEnhancedUserInterface`，为 true 则置 false；执行 **size → position → size**；再恢复 true。这与 spool 的 guard 逻辑相同。
+- `_setFrame` 落到 `HSuicore.m:748-778`：读应用级 `AXEnhancedUserInterface`，为 true 则置 false；执行 **size → position → size**；再恢复 true。这与 slat 的 guard 逻辑相同。
 - 它明确对「不适合动画」的窗口退化为瞬时：窗口跨屏/部分离屏、终端或已到最小尺寸、贴边且移动距离不足 100 pt 时 `duration=0`（`window.lua:325-351`）。
 
 判定：Hammerspoon 证明「逐帧写 AX + 每帧关 enhanced UI」在真实用户机器上可长期工作；也证明必须为不配合的窗口留瞬时退化路径。
@@ -144,55 +144,55 @@ Wayland 下 compositor 就是 display server：客户端把 surface 交给 compo
 | 动画实现 | 插值自己的状态变量 | 自己按帧发请求（C）、或画代理（B）、或依赖目标 App（D） |
 | 典型 | Hyprland、swayfx、KWin、Mutter | yabai（代理）、Rectangle/Hammerspoon（逐帧 AX）、FancyZones/i3/sway（瞬移） |
 
-macOS 的关键事实：WindowServer 是系统进程，第三方 daemon 既不是它的 owner，也没有公开的「移动/变换外部窗口」API；私有 SLS 的 move/transform 对**外部窗口**在普通进程里返回成功但不产生几何变化（spool 已有实测，`docs/reference/window-move-without-animation.md:134-198`）。所以 spool 属于右列，只能选 B/C/D。
+macOS 的关键事实：WindowServer 是系统进程，第三方 daemon 既不是它的 owner，也没有公开的「移动/变换外部窗口」API；私有 SLS 的 move/transform 对**外部窗口**在普通进程里返回成功但不产生几何变化（slat 已有实测，`docs/reference/window-move-without-animation.md:134-198`）。所以 slat 属于右列，只能选 B/C/D。
 
-## 6. 对 spool 的取舍建议
+## 6. 对 slat 的取舍建议
 
 先对齐现状（本 worktree `c75b188c` 已实现，不是待实现）：
 
-- `TransitionKind::{Instant, Animated}` 与 `OnScreenTransitionPolicy` 已存在；只有 from/to **都在屏内**且 `window_frame_animation` 为 true 才给 `Animated`（`crates/spool-domain/src/layout.rs:15-89`）。
-- `window_frame_animation` 默认 **true**（`crates/spool-domain/src/config.rs:207,231`）。
-- `Animated` 的落地方式是 `place_animated` / `place_animated_for_pid` / `place_interactive_animated`：**不进入** `with_enhanced_ui_disabled`，把补间交给目标 App（`crates/spool-platform/src/system_window_writer.rs:91-97,232-250`）。
+- `TransitionKind::{Instant, Animated}` 与 `OnScreenTransitionPolicy` 已存在；只有 from/to **都在屏内**且 `window_frame_animation` 为 true 才给 `Animated`（`crates/slat-domain/src/layout.rs:15-89`）。
+- `window_frame_animation` 默认 **true**（`crates/slat-domain/src/config.rs:207,231`）。
+- `Animated` 的落地方式是 `place_animated` / `place_animated_for_pid` / `place_interactive_animated`：**不进入** `with_enhanced_ui_disabled`，把补间交给目标 App（`crates/slat-platform/src/system_window_writer.rs:91-97,232-250`）。
 - `park` / restore / `place_off_space` / 普通 `place` 都走 guard（瞬时）（`system_window_writer.rs:198-260`、`ports.rs:529-560`）。
 
-也就是说，spool 现在走的是第 4 条路（D：目标 App 的 enhanced-UI 动画）。以下是可选路线。
+也就是说，slat 现在走的是第 4 条路（D：目标 App 的 enhanced-UI 动画）。以下是可选路线。
 
-### 路线 A（推荐）：Spool 自己的替身 overlay 动画，真实窗口瞬时到位
+### 路线 A（推荐）：Slat 自己的替身 overlay 动画，真实窗口瞬时到位
 
 **做法**：屏内 real→real 的 `Animated` 不再调用目标 App 的动画，而是：
-1. 用已有的截图/替身能力抓当前窗口画面（或继续用 live capture），在 `from` 矩形显示 Spool 自己的 overlay；
+1. 用已有的截图/替身能力抓当前窗口画面（或继续用 live capture），在 `from` 矩形显示 Slat 自己的 overlay；
 2. 用 guard 把**真实窗口瞬时写到 `to`**（这一写与今天的 `park`/`place` 相同，目标 App 不会自己动）；
-3. Spool 用 60 fps 把 overlay 从 `from` 动画到 `to`（Core Animation / 自绘均可，都是 Spool 自己的窗口）；
+3. Slat 用 60 fps 把 overlay 从 `from` 动画到 `to`（Core Animation / 自绘均可，都是 Slat 自己的窗口）；
 4. 动画结束后按 ADR-0021 的 cover-first 次序把 overlay 撤掉、露出已在终点的真实窗口。
 
 **要改哪里**：
-- `crates/spool-domain/src/layout.rs`：`OnScreenTransitionPolicy` 仍只负责「该不该动画」；把 `TransitionKind::Animated` 的写入从 `place_animated*` 改走「瞬时写真实窗口 + 请求替身动画」；
-- `crates/spool-domain/src/ports.rs`：`place_animated*` 的语义从「让 App 动」改为「瞬时写 + 通知 presenter」；`park`/`place_off_space` 保持不变；
-- `crates/spool-domain` 的 `StandInPresenter` / `crates/spool-daemon/src/standin_host.rs`：新增「animated reveal/adopt」状态，overlay 的 from/to 矩形、时长、曲线；
-- 配置仍用 `window_frame_animation`，但语义变成「屏内是否使用 Spool overlay 动画」；
+- `crates/slat-domain/src/layout.rs`：`OnScreenTransitionPolicy` 仍只负责「该不该动画」；把 `TransitionKind::Animated` 的写入从 `place_animated*` 改走「瞬时写真实窗口 + 请求替身动画」；
+- `crates/slat-domain/src/ports.rs`：`place_animated*` 的语义从「让 App 动」改为「瞬时写 + 通知 presenter」；`park`/`place_off_space` 保持不变；
+- `crates/slat-domain` 的 `StandInPresenter` / `crates/slat-daemon/src/standin_host.rs`：新增「animated reveal/adopt」状态，overlay 的 from/to 矩形、时长、曲线；
+- 配置仍用 `window_frame_animation`，但语义变成「屏内是否使用 Slat overlay 动画」；
 - 回声抑制不需要改：真实窗口只收到一次终值写入，中间帧只发生在 overlay 上。
 
 **代价/风险**：
 - 动画期间 overlay 是静态截图（yabai/komorebi 同样如此）；若要求动画中内容继续更新，需要 ScreenCaptureKit live 流，复杂度和 CPU 都上升。
 - overlay 的 z-order、阴影、圆角、多显示器/多 Space 坐标、与现有 stand-in 的 reveal/adopt 次序都要处理；ADR-0021 的「先覆盖后撤离」不能破。
-- 需要 Screen Recording 权限（spool 的 stand-in 已经在用，见 AGENTS 的 capture/stand-in 架构）。
+- 需要 Screen Recording 权限（slat 的 stand-in 已经在用，见 AGENTS 的 capture/stand-in 架构）。
 - 窗口动画期间用户点击 overlay 的命中测试需要决定（穿透或不穿透）。
 
 **能否满足「屏内动画 + 屏外瞬时」**：**能，而且天然满足**。屏内走 overlay；park/restore/off-space 继续走真实窗口瞬时写，不产生 overlay。这是和现有 `ParkedRealWindow` / `SnapshotProxy` 最贴合的一条。
 
-### 路线 B：Spool 自己按帧写 AX（Rectangle/Hammerspoon 路线）
+### 路线 B：Slat 自己按帧写 AX（Rectangle/Hammerspoon 路线）
 
-**做法**：`Animated` 时在 `spool-platform` 内起一个 60 fps 的 animator，按曲线算中间 frame，每帧调用 `run_frame_protocol`（`size → position → size`）写真实窗口；写时不进 `with_enhanced_ui_disabled`（否则会被 App 的动画干扰），或反过来——保留 guard 但由自己提供帧。动画结束写终值。
+**做法**：`Animated` 时在 `slat-platform` 内起一个 60 fps 的 animator，按曲线算中间 frame，每帧调用 `run_frame_protocol`（`size → position → size`）写真实窗口；写时不进 `with_enhanced_ui_disabled`（否则会被 App 的动画干扰），或反过来——保留 guard 但由自己提供帧。动画结束写终值。
 
 **要改哪里**：
-- `crates/spool-platform/src/system_window_writer.rs`：新增 animator（独立线程/display link 或 tokio timer），复用 `run_protocol`；
-- `crates/spool-domain`：`Animated` 的写入语义改为「多帧」；`arm_layout_echoes` 的 100 ms 回声中窗必须能容忍中间帧（或 animator 独占期间暂停布局写入）；
+- `crates/slat-platform/src/system_window_writer.rs`：新增 animator（独立线程/display link 或 tokio timer），复用 `run_protocol`；
+- `crates/slat-domain`：`Animated` 的写入语义改为「多帧」；`arm_layout_echoes` 的 100 ms 回声中窗必须能容忍中间帧（或 animator 独占期间暂停布局写入）；
 - `LayoutMemory` 的 `record_live_frame` 不能在中间帧更新，否则下一趟布局会以为窗口已到位/被拖动。
 
 **代价/风险**：
-- 每秒 60 次 AX 写；spool 自己实测 `place` 中位 161–275 µs，单窗口 1 秒约 10–17 ms CPU，可接受，但多窗口同时动画会线性增长。
-- 目标 App 可能夹住/量化/异步；Rectangle 为此写了读回、恢复、per-app 例外和 900 行状态机。spool 也必须为终端、离屏、贴边、最小尺寸窗口退化为瞬时（Hammerspoon 的做法）。
-- 与 spool 的回声抑制、`ApplicationClamped`、Dirty Mark 的交互需要重新设计；这是比路线 A 更大的行为风险。
+- 每秒 60 次 AX 写；slat 自己实测 `place` 中位 161–275 µs，单窗口 1 秒约 10–17 ms CPU，可接受，但多窗口同时动画会线性增长。
+- 目标 App 可能夹住/量化/异步；Rectangle 为此写了读回、恢复、per-app 例外和 900 行状态机。slat 也必须为终端、离屏、贴边、最小尺寸窗口退化为瞬时（Hammerspoon 的做法）。
+- 与 slat 的回声抑制、`ApplicationClamped`、Dirty Mark 的交互需要重新设计；这是比路线 A 更大的行为风险。
 - 优点：内容是**实时**的（真实窗口在动），没有截图滞后/权限问题（仍只需 Accessibility）。
 
 **能否满足「屏内动画 + 屏外瞬时」**：**能**。屏内逐帧写；park/restore 仍走单次 guard 写。
@@ -202,7 +202,7 @@ macOS 的关键事实：WindowServer 是系统进程，第三方 daemon 既不�
 **结论：不可行，且已有本仓库实测否证。**
 - 普通进程对外部窗口 `SLSMoveWindow` / `SLSMoveWindowWithGroup` / `SLSSetWindowTransform` 返回 0，但 CG/AX bounds 不变（`docs/reference/window-move-without-animation.md:134-198`，macOS 27 实测）。
 - yabai 的 `SLSTransactionSetWindowTransform` 只作用于它**自己创建的 proxy 窗口**（`window_manager.c:569`），真实窗口是 AX 瞬移的；proxy 的换入/换出在 Dock 注入的 scripting addition 里（`:582`），需要 `load-sa` + SIP 部分关闭（`yabai.asciidoc:203-211`）。
-- 因此「私有 SLS 直接动真实窗口」只有两条前提：SIP 部分关闭 + 代码注入，二者都与 spool 的约束（AGENTS 的边界、无特权 helper）冲突。
+- 因此「私有 SLS 直接动真实窗口」只有两条前提：SIP 部分关闭 + 代码注入，二者都与 slat 的约束（AGENTS 的边界、无特权 helper）冲突。
 
 ### 路线 D（现状）：保留目标 App 的 enhanced-UI 动画
 
@@ -213,10 +213,10 @@ macOS 的关键事实：WindowServer 是系统进程，第三方 daemon 既不�
 ### 推荐
 
 **推荐路线 A**，理由：
-1. 它复用 spool 已有、且是架构核心的 SnapshotProxy/stand-in 与 capture 能力，改动集中在 `StandInPresenter`/`standin_host` 与 `WindowWriting` 的意图语义，不引入私有 API、不需要 SIP。
+1. 它复用 slat 已有、且是架构核心的 SnapshotProxy/stand-in 与 capture 能力，改动集中在 `StandInPresenter`/`standin_host` 与 `WindowWriting` 的意图语义，不引入私有 API、不需要 SIP。
 2. 它天然满足 owner 的「屏内动画 + 屏外瞬时」：park/restore 根本不经过 overlay。
-3. 它不依赖目标 App 配合，也不受 AX 夹取/量化影响；动画的时长/曲线完全由 spool 决定。
-4. yabai（macOS）与 komorebi（Windows）已经证明「真实窗口瞬移 + 代理动画」是这类平台的可行模式；spool 只是把代理从私有 SLS 窗口换成自己的 NSWindow/CA，代价从「SIP + 注入」降到「截图精度 + 权限」。
+3. 它不依赖目标 App 配合，也不受 AX 夹取/量化影响；动画的时长/曲线完全由 slat 决定。
+4. yabai（macOS）与 komorebi（Windows）已经证明「真实窗口瞬移 + 代理动画」是这类平台的可行模式；slat 只是把代理从私有 SLS 窗口换成自己的 NSWindow/CA，代价从「SIP + 注入」降到「截图精度 + 权限」。
 
 **如果 owner 明确要求动画中内容实时更新**（不接受静态截图），则退而选 **路线 B**，并把 per-app 退化、回声抑制、读回恢复列为必须先设计的风险项；不要直接照搬「每帧写 AX」而不做这些。
 
@@ -229,7 +229,7 @@ macOS 的关键事实：WindowServer 是系统进程，第三方 daemon 既不�
    - 稳定性：对普通 AppKit 窗口可用；对终端、被 min/max 约束、会量化 size、离屏/贴边的窗口需要退化或特例（Hammerspoon `window.lua:325-351`、Rectangle 的 `ApplicationClamped` 与 per-app 例外）。不是「对所有 App 都稳定」。
 2. **代理/替身 overlay**（yabai；Windows 的 komorebi 同构）。
    - yabai 的原版实现用**私有 SLS** 做 proxy transform，并要求 Screen Recording + SIP 部分关闭 + scripting addition 注入（`yabai.asciidoc:203-211`、`window_manager.c:539-598`）。这条对我们不可用。
-   - **用户级变体**（不需要私有 SLS）：自己截一张图，放进自己的 NSWindow/CALayer，盖住真实窗口，真实窗口瞬时到位，动画只发生在自己的窗口上。技术上完全可行（spool 已有 stand-in/capture），稳定，但动画期间是静态画面，且要处理 z-order/权限/撤场闪烁。
+   - **用户级变体**（不需要私有 SLS）：自己截一张图，放进自己的 NSWindow/CALayer，盖住真实窗口，真实窗口瞬时到位，动画只发生在自己的窗口上。技术上完全可行（slat 已有 stand-in/capture），稳定，但动画期间是静态画面，且要处理 z-order/权限/撤场闪烁。
 
 **不存在的**：一个公开的、让 WindowServer 对其它进程窗口做几何插值的 API。`AXUIElementSetAttributeValue` 没有动画参数（本仓库 `research.md` 已引 Apple 文档与 SDK 头文件）；`NSWindow.setFrame:display:animate:` 只作用于调用进程自己的窗口；私有 SLS 对普通进程的外部窗口是假成功。**所以「不依赖目标 App」的补间，只能是「自己逐帧写」或「自己画代理」；前者是真实窗口在动，后者是替身在动。**
 
@@ -240,7 +240,7 @@ macOS 的关键事实：WindowServer 是系统进程，第三方 daemon 既不�
 3. **ChunkWM / Phoenix / Spectacle**：ChunkWM 源码仓库本轮 404，未逐行核实；Spectacle 为归档项目；Phoenix 未查。三者都不作为结论依据。
 4. **KWin 的「程序化移动补间」**：本文证明 KWin 作为合成器**有能力**逐帧变换 quads（wobblywindows），且几何下发是即时的；没有找到 KWin 内建的「把窗口从 A 动画到 B」策略。第三方 KWin 脚本若要动画，需要自己在 effect 层实现。
 5. **Mutter/GNOME Shell 的 JS 动画入口**：本轮未取到 `gnome-shell` 的 `js/ui/window.js`（raw 404），因此只对 Mutter 的 actor/scene graph 与 `meta_window_move_resize_internal` 下结论；Shell 的 open/close 动画属于 actor 层，不影响「跨进程无 API」的结论。
-6. **spool 现状**：本报告只描述 `c75b188c` 已有实现，不决定 `windowFrameAnimation` 默认值（owner 决定）。
+6. **slat 现状**：本报告只描述 `c75b188c` 已有实现，不决定 `windowFrameAnimation` 默认值（owner 决定）。
 
 ## 9. 一手来源清单
 
@@ -251,7 +251,7 @@ macOS 的关键事实：WindowServer 是系统进程，第三方 daemon 既不�
 - Hammerspoon：`extensions/window/window.lua:21-30, 263-291, 325-351`；`Hammerspoon/HSuicore.m:748-778`。仓库 `https://github.com/Hammerspoon/hammerspoon`。
 - Amethyst / Silica：`Silica/Sources/SIAccessibilityElement.m:196-226`；Amethyst `Managers/WindowManager.swift`、`Managers/WindowTransitionCoordinator.swift`（无动画）。仓库 `https://github.com/ianyh/Amethyst`、`https://github.com/ianyh/Silica`。
 - AeroSpace：`README.md:20,122-126`；`docs/guide.adoc:433-434`；`Sources/AppBundle/tree/MacApp.swift:174-181, 484-510`。仓库 `https://github.com/nikitabobko/AeroSpace`。
-- spool 自身既有实测：`docs/reference/window-move-without-animation.md:52-99, 134-198`；`.scratch/window-move-animation/research.md`；`.scratch/ax-api-survey/ax-api-survey.md`。
+- slat 自身既有实测：`docs/reference/window-move-without-animation.md:52-99, 134-198`；`.scratch/window-move-animation/research.md`；`.scratch/ax-api-survey/ax-api-survey.md`。
 
 ### Windows（官方文档）
 

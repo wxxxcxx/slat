@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/layer-model/issues/07-real-machine-acceptance.md",
   "note": "Owner-driven human-required observations for ticket 07. Each entry records the owner's own verdict; no agent wrote or inferred a PASS. Cases not listed here are not run. RM-FAIL-001 is deliberately out of scope for this round (it needs TCC changes).",
   "run_date": "2026-11-27",

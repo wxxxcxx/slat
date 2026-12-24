@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "BLOCKED",
   "runtime_commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
   "profiles": {

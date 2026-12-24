@@ -1,4 +1,4 @@
-# Spool 激活与 Space 边界规格（窄化激活、方向导航不跨 Space、可见 Space 不变式）
+# Slat 激活与 Space 边界规格（窄化激活、方向导航不跨 Space、可见 Space 不变式）
 
 ## 问题陈述
 
@@ -6,34 +6,34 @@
 有时会自动跳回**第一个 Space**。
 
 根因已定位（完整证据见
-[`.scratch/spool-space/space-jump-investigation.md`](../spool-space/space-jump-investigation.md)）：
+[`.scratch/slat-space/space-jump-investigation.md`](../slat-space/space-jump-investigation.md)）：
 
-> Spool 交焦点用的是 `NSRunningApplication.activate(.ActivateAllWindows)`
-> （`crates/spool-platform/src/appkit.rs:97-101`，由
-> `crates/spool-platform/src/system_window_writer.rs:116` 调用）。这个方法会让 macOS
-> **切到被激活 App 的窗口所在的 Space**。而 Spool 的受管窗口**全部在第一个 Space**，
-> 所以只要 Spool 在任何别的 Space（尤其全屏 Space）里执行一次激活，用户就被拉回第一个 Space。
+> Slat 交焦点用的是 `NSRunningApplication.activate(.ActivateAllWindows)`
+> （`crates/slat-platform/src/appkit.rs:97-101`，由
+> `crates/slat-platform/src/system_window_writer.rs:116` 调用）。这个方法会让 macOS
+> **切到被激活 App 的窗口所在的 Space**。而 Slat 的受管窗口**全部在第一个 Space**，
+> 所以只要 Slat 在任何别的 Space（尤其全屏 Space）里执行一次激活，用户就被拉回第一个 Space。
 
 三条决定性证据（出处同上）：
 
-1. `spool tree` 实时输出显示唯一有受管窗口的 Space 是 `#1`；`#3761`/`#3765`/`#3794`
+1. `slat tree` 实时输出显示唯一有受管窗口的 Space 是 `#1`；`#3761`/`#3765`/`#3794`
    的树为空。→ 激活目标必然在 `#1`，这解释了"为什么总是第一个 Space"。
 2. daemon 日志里 54 次跳到 Space 1 几乎都伴随 `ApplicationActivated`；
    `SLSManagedDisplaySetCurrentSpace` 从未被调用。→ 是**激活**触发的系统切 Space，
-   不是 Spool 显式切换。
-3. Spool 窗口的 `AppVisible`/`AppDrawing` assertion 密集出现在跳转**之后**
+   不是 Slat 显式切换。
+3. Slat 窗口的 `AppVisible`/`AppDrawing` assertion 密集出现在跳转**之后**
    +0.05~0.16 s。→ "窗口 order front 把 WindowServer 拉回去"被因果方向推翻。
 
 触发路径有两条：
 
 - **A 命令路径**：Focus 命令在焦点实际变化、或显式切层（`FocusCommand::Floating` /
   `Tiling`）时走 `activate_window`；ToggleFloating 切换层级时同样会激活
-  （`crates/spool-daemon/src/engine_host.rs:446-466`、`:424-442`、`:2794-2798`），
-  入口包括状态栏菜单（`Sources/SpoolAppCore/AppDelegate.swift:757-794`）、CLI 与热键。
+  （`crates/slat-daemon/src/engine_host.rs:446-466`、`:424-442`、`:2794-2798`），
+  入口包括状态栏菜单（`Sources/SlatAppCore/AppDelegate.swift:757-794`）、CLI 与热键。
   注意：菜单点 Focus 但焦点没有变化时**未必**激活——这与"52/54 次跳转前后没有热键
   记录"的解释有关。
 - **B 指针路径**：全局 mouse-down → `begin_pointer_interaction`
-  （`crates/spool-daemon/src/engine_host/interaction.rs:110-146`）→
+  （`crates/slat-daemon/src/engine_host/interaction.rs:110-146`）→
   `standins.stand_in_at(point)` 命中替身 → `activate_window`（`:141-145`）。
   **命中没有任何 Space 守卫**：`stand_in_at` 按所有 Space 的 `presented_rects` 命中，
   任意坐标落在任意 Space 的替身矩形上都会无条件激活；引擎 adopt 滞后只是加重条件。
@@ -63,7 +63,7 @@
 引入一条不变量，四项修法都是它的推论：
 
 **Activation Space Invariant（激活 Space 不变式）：**
-Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
+Slat 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
 **Window Activation**；目标不在 Visible Space 时，任何激活路径都不激活、不切换
 （方向导航视为「找不到窗口」），只记一条诊断。实时 Space 读取失败或为空时，一律不激活。
 Space 切换只能来自显式指定目标的命令（`space switch`、`space move --follow`），
@@ -73,7 +73,7 @@ Space 切换只能来自显式指定目标的命令（`space switch`、`space mo
 
 ## 用户故事
 
-1. 作为一个在其他 Space 用 Spool 方向焦点命令的用户，我想要 Spool 把目标当作找不到、
+1. 作为一个在其他 Space 用 Slat 方向焦点命令的用户，我想要 Slat 把目标当作找不到、
    不切换我的 Space，以便方向键只在我看得见的 Space 里移动焦点。
    只有我明确点名 Space/目标的命令才允许切换。
 2. 作为一个在全屏 Space 里点击的用户，我想要点击不会把我弹回第一个 Space，以便操作不被打断。
@@ -124,7 +124,7 @@ Space 切换只能来自显式指定目标的命令（`space switch`、`space mo
 - 必须补上判据：该替身窗口的 `spaces_of_window` 必须包含**指针所在显示器**的
   `current_space`（该显示器读不到时退回 `active_space()`）。
 - 不满足、读取失败或为空 → 该次 mouse-down **不把该替身当作交互源**：不激活、
-  不发起任何 Spool 指针交互。该 handler 只负责 slot drag、split handle 与替身点击；
+  不发起任何 Slat 指针交互。该 handler 只负责 slot drag、split handle 与替身点击；
   普通窗口拖动由 macOS 原生处理，不存在真实窗口回退分支。
 - 不做显式切 Space（决策 3）：指针点击是对**当前可见内容**的操作，
   跨 Space 的替身不该被点中。
@@ -134,7 +134,7 @@ Space 切换只能来自显式指定目标的命令（`space switch`、`space mo
 
 ### §4 焦点采纳：只接受可见 Space
 
-- `check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:2742-2772`）
+- `check_and_update_focus`（`crates/slat-daemon/src/engine_host.rs:2742-2772`）
   在设置 `engine.current_space` 之前，必须确认目标 Space 属于本趟
   `sync_visible_spaces` 的可见集合。
 - 不可见 → 不切换 `engine.current_space`、不改当前树、不移动气泡与把手；
@@ -145,7 +145,7 @@ Space 切换只能来自显式指定目标的命令（`space switch`、`space mo
 
 ### §5 窄化激活
 
-- `crates/spool-platform/src/appkit.rs:97-101` 的 `activate_application` 去掉
+- `crates/slat-platform/src/appkit.rs:97-101` 的 `activate_application` 去掉
   `.ActivateAllWindows`，改为空 options。
 - 探针专用的 `activate_application_for_probe`（`appkit.rs:77-81`）**一并**改为空 options：
   它运行在用户真实桌面上，`ActivateAllWindows` 同样能造成跨 Space 抬升；
@@ -156,7 +156,7 @@ Space 切换只能来自显式指定目标的命令（`space switch`、`space mo
 
 ### §6 诊断
 
-- 新增诊断只用于"因 Space 边界而放弃激活/切换"，沿用 `com.spool` 的 `engine`
+- 新增诊断只用于"因 Space 边界而放弃激活/切换"，沿用 `com.slat` 的 `engine`
   category 与既有 `report_state_transition` / `report_error` 形态。
 - 不得在成功路径新增每 tick 日志。
 
@@ -183,7 +183,7 @@ Space 切换只能来自显式指定目标的命令（`space switch`、`space mo
 - **不**做"全屏硬跳过"特判（决策 3）。
 - **不**改容器树布局、ratio、swap/move 语义。
 - **不**改 `SpaceSwitching` 的 `switch_space` 实现；只用它。
-- **不**把 Space 判据下沉到 `spool-platform` 的 writer；writer 保持 Space 无关。
+- **不**把 Space 判据下沉到 `slat-platform` 的 writer；writer 保持 Space 无关。
 
 ## 测试决策
 
@@ -191,10 +191,10 @@ Space 切换只能来自显式指定目标的命令（`space switch`、`space mo
 
 | seam | 类型 | 现有测试套件/位置 |
 | --- | --- | --- |
-| `begin_pointer_interaction` + `TestStandIns` + `TestDesktop` | host 行为 | `crates/spool-daemon/src/engine_host/tests.rs` |
+| `begin_pointer_interaction` + `TestStandIns` + `TestDesktop` | host 行为 | `crates/slat-daemon/src/engine_host/tests.rs` |
 | `check_and_update_focus`（经 `sync_windows`） | host 行为 | 同上 |
 | 命令结果激活（`execute` + `TestWriter::activated`） | host 行为 | 同上 |
-| 激活选项 | 纯值断言 | `spool-platform` 单测（新增纯函数 seam） |
+| 激活选项 | 纯值断言 | `slat-platform` 单测（新增纯函数 seam） |
 
 必须守住的断言：
 
@@ -220,7 +220,7 @@ Space 切换只能来自显式指定目标的命令（`space switch`、`space mo
   （需要 Space 1 有受管窗口、另一个 Space 跑一个 App；
   有原生全屏 Space 更接近用户报告，但 `active_multi_space` 是硬前提）。
 - 缺少 profile 时结果是 `BLOCKED`，不得写成 `PASS`。
-- 执行等级 `human-required`：需要人手动点菜单/按 Spool 焦点键并观察是否跳 Space。
+- 执行等级 `human-required`：需要人手动点菜单/按 Slat 焦点键并观察是否跳 Space。
 - 证据写入 `.scratch/space-activation/evidence.json`，Markdown 只做人类可读摘要。
 
 ## 不在范围内
@@ -233,7 +233,7 @@ Space 切换只能来自显式指定目标的命令（`space switch`、`space mo
 ## 补充说明
 
 - 本规格描述**待实现**的行为；根因、日志证据与被推翻的备选假设见
-  [`.scratch/spool-space/space-jump-investigation.md`](../spool-space/space-jump-investigation.md)。
+  [`.scratch/slat-space/space-jump-investigation.md`](../slat-space/space-jump-investigation.md)。
 - 架构裁决见 [ADR-0026](../../docs/adr/0026-activation-never-implies-a-space-switch.md)。
 - `GLOSSARY.md` 的 **Window Activation** 条目已随 2026-11-23 owner 修订同步：
   方向导航不跨 Space，只有显式指定目标的命令可以切换。

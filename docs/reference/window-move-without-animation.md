@@ -1,15 +1,15 @@
 # macOS 窗口无动画移动与缩放：能力验证与实现建议
 
-> 面向 Spool 的研究文档。目标是让**其他应用的窗口**在 AX 跨进程写入后立即到达目标 frame，而不是出现可见的平滑动画。
+> 面向 Slat 的研究文档。目标是让**其他应用的窗口**在 AX 跨进程写入后立即到达目标 frame，而不是出现可见的平滑动画。
 >
-> 当前实现位于 `Sources/SpoolOS/WindowManager/SystemWindowWriter.swift` 与 `Sources/SpoolOS/OS/AccessibilityBridge.swift`：通过 AX 写入 position/size，配合多步写入、readback 和重试。仓库现有私有 API 使用集中在 `Sources/SpoolOS/OS/SkyLightBridge.swift`（Space/窗口查询、排序、尺寸约束）以及 `AccessibilityBridge._AXUIElementGetWindow`。
+> 当前实现位于 `Sources/SlatOS/WindowManager/SystemWindowWriter.swift` 与 `Sources/SlatOS/OS/AccessibilityBridge.swift`：通过 AX 写入 position/size，配合多步写入、readback 和重试。仓库现有私有 API 使用集中在 `Sources/SlatOS/OS/SkyLightBridge.swift`（Space/窗口查询、排序、尺寸约束）以及 `AccessibilityBridge._AXUIElementGetWindow`。
 
 ## 结论先行
 
 1. **首选方案是 AX 写入，加上作用域内的 `AXEnhancedUserInterface` 处理。** 在移动/缩放开始前读取目标应用的 `AXEnhancedUserInterface`；若为 true，临时设为 false，完成 frame 写入和 readback 后再恢复。这是 Rectangle、Hammerspoon、Amethyst、yabai 等实现共同采用的方向，不需要关闭 SIP。
-2. **多步写入和 readback 仍然必要。** 推荐继续保留 Spool 现有的 position/size 多步协议、容差和异步应用重试。`AXEnhancedUserInterface` 只能消除一类系统/应用侧动画，不能保证所有应用都同步完成几何变更。
+2. **多步写入和 readback 仍然必要。** 推荐继续保留 Slat 现有的 position/size 多步协议、容差和异步应用重试。`AXEnhancedUserInterface` 只能消除一类系统/应用侧动画，不能保证所有应用都同步完成几何变更。
 3. **不要依赖 `NSAnimationContext` 控制其他应用的窗口。** 它只影响调用进程自己的 AppKit 动画，无法接管目标应用或 WindowServer 对 AX 写入的处理。
-4. **私有 SLS 移动 API 不是当前 Spool 的可直接用方案。** `SLSMoveWindow`、`SLSMoveWindowWithGroup` 等符号在 macOS 27 上存在，但普通进程对**其他应用**的窗口调用时可能返回 `0` 却完全不动；拿到 owner connection ID 也不解决问题。yabai 能工作的调用位于 Dock 注入的 scripting addition（SA）上下文。
+4. **私有 SLS 移动 API 不是当前 Slat 的可直接用方案。** `SLSMoveWindow`、`SLSMoveWindowWithGroup` 等符号在 macOS 27 上存在，但普通进程对**其他应用**的窗口调用时可能返回 `0` 却完全不动；拿到 owner connection ID 也不解决问题。yabai 能工作的调用位于 Dock 注入的 scripting addition（SA）上下文。
 5. **`_AXUIElementSetWindowFrame` 在 macOS 27 上不存在。** SDK `.tbd` 和 ApplicationServices 运行时都没有该符号，不能把它当作简化 AX 写入的备用路径。
 6. **SLS/CGS transform 只适合代理窗口或自有窗口。** 本次对外部窗口调用 `SLSSetWindowTransform` 返回成功，但 transform 和 bounds 都没有变化。transform 也不等同于提交真实窗口 frame。
 7. **`AXEnhancedUserInterface` 的 setter 返回值不可信。** 在 Chrome 157 上，写入 true/false 后 readback 确实发生变化，但 setter 返回 `kAXErrorNotImplemented (-25208)`。因此必须通过 readback 判断是否生效和是否成功恢复。
@@ -25,9 +25,9 @@
 - 使用普通 Swift 探针进程，不是 Dock 注入的 scripting addition。
 - 测试对象包括普通 AppKit 窗口，以及正在运行的 Chrome 157 进程。
 
-## 1. 当前 Spool 实现
+## 1. 当前 Slat 实现
 
-### `Sources/SpoolOS/WindowManager/SystemWindowWriter.swift`
+### `Sources/SlatOS/WindowManager/SystemWindowWriter.swift`
 
 - `place(_:at:clamping:)` 先解析 AX element，并在需要时通过 `desktop.limits(of:)` 夹取目标尺寸。
 - 快路径 `runProtocol` 依次写入 **position、size、position**，随后执行 `waitForReadback`，默认等待 50 ms。
@@ -35,19 +35,19 @@
 - readback 同时检查 origin 和 size，分别使用 `WindowWriteTolerance.origin` 与 `WindowWriteTolerance.size`。
 - `raise`、`activate`、`minimize` 是独立的 AX 操作。
 
-### `Sources/SpoolOS/OS/AccessibilityBridge.swift`
+### `Sources/SlatOS/OS/AccessibilityBridge.swift`
 
 - `setPointAttribute` 和 `setSizeAttribute` 使用 `AXValueCreate` 创建 `CGPoint`/`CGSize`，再调用 `AXUIElementSetAttributeValue`。
 - 还暴露私有 `_AXUIElementGetWindow`，用于 AX element 到 `CGWindowID` 的映射。
 
-### `Sources/SpoolOS/OS/SkyLightBridge.swift`
+### `Sources/SlatOS/OS/SkyLightBridge.swift`
 
 - 当前使用的私有 SLS 能力主要是 Space 与显示器查询、窗口 Space 映射、窗口排序，以及通过 `SLSWindowQuery*` 和 `SLSWindowIteratorGetConstraints` 读取尺寸约束。
 - 目前没有通过 SLS 移动或缩放窗口。
 
 ### 影响
 
-Spool 能否“瞬间摆放”窗口，当前完全取决于目标应用如何处理 AX 几何写入。只要应用或系统进入 enhanced UI、异步布局、动画或写入合并模式，即使 Spool 完成多步写入，也可能出现可见动画或中间状态。
+Slat 能否“瞬间摆放”窗口，当前完全取决于目标应用如何处理 AX 几何写入。只要应用或系统进入 enhanced UI、异步布局、动画或写入合并模式，即使 Slat 完成多步写入，也可能出现可见动画或中间状态。
 
 ## 2. AX 路径
 
@@ -123,7 +123,7 @@ macOS 和目标应用可能根据当前屏幕边界、目标显示器或尺寸�
 
 - **Yabai**：在 `AX_ENHANCED_UI_WORKAROUND` 内执行 **size → position → size**。原因是窗口在屏幕边界处可能需要先调整尺寸才能移动，移动后又需要再次调整尺寸。
 - **Hammerspoon**：`hs.window:_setFrame` 同样使用三步 size → position → size，并在操作期间处理 enhanced UI。
-- **Spool**：当前使用 position → size → position → size，加 readback 与异步重试。它比 yabai/Hammerspoon 多一步，但能覆盖 macOS 27 上尺寸写入导致 origin 回退的情况。
+- **Slat**：当前使用 position → size → position → size，加 readback 与异步重试。它比 yabai/Hammerspoon 多一步，但能覆盖 macOS 27 上尺寸写入导致 origin 回退的情况。
 
 建议：
 
@@ -191,7 +191,7 @@ macOS 和目标应用可能根据当前屏幕边界、目标显示器或尺寸�
 
 ### 3.5 权限模型结论
 
-移动其他应用窗口的 SLS 路径，在当前实测中只有在类似 yabai SA 的注入/特权上下文中才有效。普通 Spool daemon：
+移动其他应用窗口的 SLS 路径，在当前实测中只有在类似 yabai SA 的注入/特权上下文中才有效。普通 Slat daemon：
 
 - 可以继续使用 SLS 读取空间和约束；
 - 不应使用 SLS 移动或 transform 其他应用的窗口；
@@ -280,16 +280,16 @@ macOS 和目标应用可能根据当前屏幕边界、目标显示器或尺寸�
 
 ## 5. 方案评估
 
-| 方案 | 对“无动画”的作用 | 优点 | 风险 | 对 Spool 的适配度 |
+| 方案 | 对“无动画”的作用 | 优点 | 风险 | 对 Slat 的适配度 |
 |---|---|---|---|---|
 | 作用域内关闭/恢复 `AXEnhancedUserInterface` | 可消除一部分应用/系统的 AX 动画和写入合并 | 有成熟项目先例；不需要关闭 SIP | 未文档化；setter 返回值不可信；不同应用支持不同；必须正确恢复 | **最高，首选** |
-| 优化 AX 写入顺序 + 严格 readback | 减少中间状态和错误落点 | 使用公开 AX；与 Spool 现有架构兼容 | 跨屏、边界夹取、异步应用仍需逐项验证 | **高，保留并评估** |
+| 优化 AX 写入顺序 + 严格 readback | 减少中间状态和错误落点 | 使用公开 AX；与 Slat 现有架构兼容 | 跨屏、边界夹取、异步应用仍需逐项验证 | **高，保留并评估** |
 | AX 写入串行化 | 避免同一应用多个窗口交错写入 | 修正底层竞态 | 需要按应用/窗口设计锁 | **中** |
 | `SLSMoveWindowWithGroup` + Space 重关联 | 直接由 WindowServer 移动窗口 | yabai SA 证明在特权上下文可行 | 普通进程返回成功也可能是空操作（no-op）；仅移动 origin；需要 SA | **无 SA 时不可用** |
 | SLS/CGS transform 或 proxy 动画 | 可制造视觉变换 | 适合代理动画 | 不提交真实 frame；容易失步；复杂 | **低，不适合当前目标** |
 | `_AXUIElementSetWindowFrame` | 潜在的单次 frame 写入 | 若存在可减少调用次数 | macOS 27 不存在 | **不可用** |
 | `NSAnimationContext` | 对其他应用无效 | 无 | 只影响本进程 AppKit 动画 | **不适用** |
-| 依赖 Reduce Motion 等全局设置 | 可能改变部分系统动画 | 无需代码 | 不是 Spool 可控的产品方案 | **不适用** |
+| 依赖 Reduce Motion 等全局设置 | 可能改变部分系统动画 | 无需代码 | 不是 Slat 可控的产品方案 | **不适用** |
 
 ## 6. 建议实施计划
 
@@ -381,7 +381,7 @@ verify restoration
 - **应用支持差异**：Chrome 接受变更，简单 AppKit 窗口不接受；不能假设所有应用相同。
 - **恢复时机**：恢复过早可能重新触发应用动画，恢复过晚可能影响辅助功能。
 - **并发**：多个窗口共享同一应用 element，必须避免交错切换。
-- **读写竞态**：应用可能在 Spool readback 后再次改变 frame。
+- **读写竞态**：应用可能在 Slat readback 后再次改变 frame。
 - **私有 API 假阳性**：`SLSMoveWindow*` 可能返回 `0` 但窗口不动；未来所有私有调用都必须通过实际几何验证。
 - **平台漂移**：macOS 可能保留符号但改变签名、权限或行为。
 - **视觉无动画尚未全应用证明**：本次验证确认了 API 能力、权限边界、返回值陷阱和 Chrome 上的属性 readback 行为；没有证明所有应用都能完全消除动画。
@@ -410,12 +410,12 @@ verify restoration
 
 ## 参考资料
 
-### Spool 本地
+### Slat 本地
 
-- `Sources/SpoolOS/WindowManager/SystemWindowWriter.swift`
-- `Sources/SpoolOS/OS/AccessibilityBridge.swift`
-- `Sources/SpoolOS/OS/WindowWriting.swift`
-- `Sources/SpoolOS/OS/SkyLightBridge.swift`
+- `Sources/SlatOS/WindowManager/SystemWindowWriter.swift`
+- `Sources/SlatOS/OS/AccessibilityBridge.swift`
+- `Sources/SlatOS/OS/WindowWriting.swift`
+- `Sources/SlatOS/OS/SkyLightBridge.swift`
 
 ### Apple / 平台
 

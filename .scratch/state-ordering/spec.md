@@ -8,7 +8,7 @@
 
 ## 原则
 
-Spool 的后台 pass 不得让旧事实压过新事实，不得撤销已经生效的用户操作结果，失败时必须留下诊断与
+Slat 的后台 pass 不得让旧事实压过新事实，不得撤销已经生效的用户操作结果，失败时必须留下诊断与
 下一次处理入口。三条约束的可检验表述见 ADR-0032。
 
 ## 术语
@@ -21,7 +21,7 @@ Spool 的后台 pass 不得让旧事实压过新事实，不得撤销已经生�
   `maximize_exits` / `pending_maximize_standin_dismiss` 这类待办意图、每个 Space 的
   `focus_owner`。
 - **Freshness（新鲜度）**——允许覆盖的依据 = **来源** + **取得时刻**。已有先例：窗口过滤时
-  CG bounds 优先于 AX frame（`crates/spool-domain/src/window.rs:379`）。快照代次
+  CG bounds 优先于 AX frame（`crates/slat-domain/src/window.rs:379`）。快照代次
   （`invalidation_epoch`）与替身 generation 已经是两种可用的"时刻"。
 
 覆盖点必须能回答两个问题，否则不许覆盖：
@@ -54,7 +54,7 @@ Spool 的后台 pass 不得让旧事实压过新事实，不得撤销已经生�
 - 焦点事实读不到 → 保留上一个 Focus Owner、报一次诊断、做有界重试（`engine_host.rs:3363`）。
 
 **灰区**（需 owner 裁决，见下）：`restore_follow_source`
-（`crates/spool-daemon/src/engine_host.rs:1921`）在一次 follow 失败后把视口切回源 Space。撤销的是
+（`crates/slat-daemon/src/engine_host.rs:1921`）在一次 follow 失败后把视口切回源 Space。撤销的是
 "跟随"这个动作，不是移动结果，但用户看到的是视口被搬回去。
 
 ## 范围
@@ -66,7 +66,7 @@ Spool 的后台 pass 不得让旧事实压过新事实，不得撤销已经生�
 - 最大化：进入 / 退出 / park 恢复、`maximize_exits`、`pending_maximize_standin_dismiss`。
 - 替身：重建、矩形两级收敛、abandon、截图刷新、stand-in Space 对账。
 - overlay / backdrop：`SpaceAffinity` 的绑定与重建、隐藏/退休、输入形状更新。
-- 探针（`SPOOL_SYSTEM_PROBE_*`、`SPOOL_E2E_*`、`SPOOL_DEBUG_POINTER`）：**只记录，不修**，
+- 探针（`SLAT_SYSTEM_PROBE_*`、`SLAT_E2E_*`、`SLAT_DEBUG_POINTER`）：**只记录，不修**，
   见 audit 的「探针」一节。
 
 **非目标**：不改变 ADR-0008 的只读事实 port 边界；不在本切片引入全局时钟；不重写 Manual

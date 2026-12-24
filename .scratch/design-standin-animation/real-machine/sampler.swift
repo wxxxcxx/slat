@@ -2,7 +2,7 @@
 //
 // Polls CGWindowListCopyWindowInfo(.optionAll) at a fixed interval and writes
 // one JSON object per window per sample. Every fact comes from WindowServer,
-// not from AX and not from a shared Spool snapshot, so a parked real window is
+// not from AX and not from a shared Slat snapshot, so a parked real window is
 // still observable at its off-screen anchor.
 //
 // usage:

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_KEYS = ROOT / "crates/spool-config/resources/default.toml"
+DEFAULT_KEYS = ROOT / "crates/slat-config/resources/default.toml"
 ADR_KEYS = ROOT / "docs/adr/0005-user-config-is-a-lua-script.md"
 LUA_SPEC = ROOT / ".scratch/lua-config/spec.md"
 RM_RUNNER = ROOT / "scripts/real-machine-regression"
@@ -237,7 +237,7 @@ CORE_CASE_EVIDENCE_FIELD = re.compile(
 COMMIT_TOKEN = re.compile(r"\b[0-9a-f]{40}\b")
 RUN_ID_TOKEN = re.compile(r"\b20\d{6}T\d{6}-\d+\b")
 EXECUTABLE_COMMAND_PATTERN = (
-    r"`(?:\./scripts/[^`]+|cargo [^`]+|swift [^`]+|target/debug/spool [^`]+)`"
+    r"`(?:\./scripts/[^`]+|cargo [^`]+|swift [^`]+|target/debug/slat [^`]+)`"
 )
 RESOLVED_COMMAND_TOKEN = re.compile(EXECUTABLE_COMMAND_PATTERN)
 RESOLVED_COMMAND_OUTCOME = re.compile(
@@ -254,7 +254,7 @@ TRIAGE_STATUSES = (
     "wontfix",
 )
 EVIDENCE_TICKET_STATUSES = frozenset(TRIAGE_STATUSES) | {"claimed", "resolved"}
-FEATURE_EVIDENCE_SCHEMA = "spool-feature-evidence-v1"
+FEATURE_EVIDENCE_SCHEMA = "slat-feature-evidence-v1"
 SPEC_STATUS_PATHS = {
     Path(".scratch/container-commands-hardening/spec.md"),
     Path(".scratch/container-commands/spec.md"),
@@ -998,7 +998,7 @@ def validate_structured_evidence(
         errors.append(f"{relative} Evidence commands must be a non-empty array")
     else:
         executable = re.compile(
-            r"^(?:\./scripts/|cargo |swift |target/debug/spool(?:-system-probe)? )"
+            r"^(?:\./scripts/|cargo |swift |target/debug/slat(?:-system-probe)? )"
         )
         for index, command in enumerate(commands):
             if not isinstance(command, dict):

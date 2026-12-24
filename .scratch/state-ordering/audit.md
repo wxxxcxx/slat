@@ -51,13 +51,13 @@ Maximize。几分钟后用户对某个窗口按 Alt+Enter。下一次带 dirty m
 `activate_window` 目标应用就会产生 `ApplicationActivated`，或任意无关窗口事实）会立刻退出它。
 
 **现在的行为。**
-- `on_system_event(DisplaysChanged)` 只置位（`crates/spool-daemon/src/engine_host/reconcile.rs:75`）。
+- `on_system_event(DisplaysChanged)` 只置位（`crates/slat-daemon/src/engine_host/reconcile.rs:75`）。
 - `finish_maximize_lifecycle_exits` 只有在 `exit_maximize_in_all_spaces()` 为 true 时才清位
-  （`crates/spool-daemon/src/engine_host/reconcile.rs:326`）。
+  （`crates/slat-daemon/src/engine_host/reconcile.rs:326`）。
 - `exit_maximize_in_all_spaces` 在 `maximizing_spaces()` 为空时返回 false
-  （`crates/spool-daemon/src/engine_host.rs:979`），于是标志一直为 true。
+  （`crates/slat-daemon/src/engine_host.rs:979`），于是标志一直为 true。
 - tick 里 `finish_maximize_lifecycle_exits` 在 `take_for_tick()` 之后无条件运行
-  （`crates/spool-daemon/src/engine_host/reconcile.rs:158`）。
+  （`crates/slat-daemon/src/engine_host/reconcile.rs:158`）。
 
 **违反。** 约束 2：后台 pass 用一条比用户操作**更旧**的意图撤销了用户操作结果。也隐含违反约束 1
 （旧意图被当成仍然有效的计划）。
@@ -67,7 +67,7 @@ Maximize。几分钟后用户对某个窗口按 Alt+Enter。下一次带 dirty m
 保留待办（见 V5）。不要用"当前是否有 Maximize"来决定是否重试。
 
 **已有测试。** 只覆盖"变化时正在 Maximize"：`display_change_exits_maximize_before_rebuilding_the_current_chain`
-（`crates/spool-daemon/src/engine_host/tests.rs:3104`）、
+（`crates/slat-daemon/src/engine_host/tests.rs:3104`）、
 `display_change_ends_maximize_in_every_space_not_only_the_current_one`（`:3436`）、
 `display_change_exit_retries_after_the_display_inventory_becomes_readable`（`:3482`）。
 **没有**"变化时没有 Maximize，之后才进入"的用例。
@@ -81,11 +81,11 @@ Maximize。几分钟后用户对某个窗口按 Alt+Enter。下一次带 dirty m
 
 **现在的行为。**
 - `reconcile_live_windows` 按发现顺序逐个插入，`insert_tiling_window_with_restore` 把每个新窗口
-  设为 `FocusOwner::Tiling(window_id)`（`crates/spool-domain/src/known_spaces.rs:304-308`），
+  设为 `FocusOwner::Tiling(window_id)`（`crates/slat-domain/src/known_spaces.rs:304-308`），
   最后一个新插入的窗口成为 Focus Owner。
 - 该趟成员发生了变化，`SyncStep::steps(true)` 只返回 `[Layout]`
-  （`crates/spool-domain/src/reconcile.rs:210`），因此 `check_and_update_focus` 不运行
-  （`crates/spool-daemon/src/engine_host.rs:2577`）。
+  （`crates/slat-domain/src/reconcile.rs:210`），因此 `check_and_update_focus` 不运行
+  （`crates/slat-daemon/src/engine_host.rs:2577`）。
 - 这一趟结束时没有新的 dirty mark（Appeared 已被本趟消费），Focus Owner 会一直停在新窗口上，
   直到下一次无关事件或用户动作。期间 backdrop、Maximize 目标、比例快捷键都指向用户没有聚焦的窗口。
 
@@ -96,27 +96,27 @@ Maximize。几分钟后用户对某个窗口按 Alt+Enter。下一次带 dirty m
 有界重试，不会更差。
 
 **已有测试。** 领域侧 `new_windows_insert_after_focus_and_batch_order_is_stable`
-（`crates/spool-domain/src/known_spaces.rs:2174`）钉住插入顺序；引擎侧没有"成员变化后实时焦点仍
+（`crates/slat-domain/src/known_spaces.rs:2174`）钉住插入顺序；引擎侧没有"成员变化后实时焦点仍
 胜出"的用例。
 
 ---
 
 ## V3（中，已裁决并修订：按期望 frame 比对）几何回声抑制丢掉更新的真实事实，且不安排验证
 
-**场景。** 应用把 Spool 的写入夹到别的 frame（最小尺寸、最大尺寸、比例锁定）；或用户在 Spool
+**场景。** 应用把 Slat 的写入夹到别的 frame（最小尺寸、最大尺寸、比例锁定）；或用户在 Slat
 写入后的 100ms 内自己挪了一下窗口。
 
 **审计起点的行为（`e5d44d7f`，行号为当时值）。**
 - 写入成功后 `arm_layout_echoes` 为窗口装一个 100ms 的抑制窗口
-  （`crates/spool-daemon/src/engine_host.rs:3124`）。
+  （`crates/slat-daemon/src/engine_host.rs:3124`）。
 - 期间同窗口、同类型的 `Moved`/`Resized` 事实被 `absorb` 直接吞掉，`on_window_fact` 在置脏前
-  return（`crates/spool-daemon/src/engine_host/reconcile.rs:24`、`engine_host.rs:126`）。
+  return（`crates/slat-daemon/src/engine_host/reconcile.rs:24`、`engine_host.rs:126`）。
 - `absorb` 只看窗口与事实类型，**不看真实 frame**，而 `WindowFactChange` 本身不携带几何
-  （`crates/spool-domain/src/observation.rs:7`）。
-- 布局趟把这次写入记为已应用（`crates/spool-domain/src/layout.rs:870`），ADR-0006 修订五/七
+  （`crates/slat-domain/src/observation.rs:7`）。
+- 布局趟把这次写入记为已应用（`crates/slat-domain/src/layout.rs:870`），ADR-0006 修订五/七
   依赖"后续 settled pass 再读实时 frame"来发现夹取。
 - 那个后续 pass 的触发源正是被吸收掉的事实。Session Window Set Observer 只比较
-  `(窗口, is_on_screen)`（`crates/spool-daemon/src/engine_host.rs:3576`），不覆盖 move/resize。
+  `(窗口, is_on_screen)`（`crates/slat-daemon/src/engine_host.rs:3576`），不覆盖 move/resize。
 
 **违反。** 约束 1：更新的真实 frame 被"我们期望的 frame"压过。约束 3 的一半：失败既没有诊断，
 也没有被安排下一次处理。
@@ -126,7 +126,7 @@ Manual Reconcile 保证"以换取输入延迟；ADR-0006 修订五/七则假设�
 两条 ADR 在这一点上互相矛盾。修复等于修订 ADR-0014 §4 的取舍，不能由 agent 自行决定。
 
 **建议修法（供裁决）。** 在回声窗口结束后，对本次写入过的窗口做一次 WindowServer bounds 读回
-（复用 `verify_maximize_exit_layout` 的现成模式，`crates/spool-daemon/src/engine_host.rs:920`），
+（复用 `verify_maximize_exit_layout` 的现成模式，`crates/slat-daemon/src/engine_host.rs:920`），
 不一致才置脏并报 error。这样不引入 AX 阻塞，也不改变"回声不立即触发 settled reconcile"的初衷。
 
 **裁决（2026-11-25）：维持现状，不补延迟验证。** 记录位置：ADR-0014 §4「已裁决」。理由：应用
@@ -135,7 +135,7 @@ Manual Reconcile 保证"以换取输入延迟；ADR-0006 修订五/七则假设�
 布局认知可能与真实 frame 不一致，直到下一次事实变化把它标脏；期间原先没有独立诊断指出这次
 不一致，现已补上：被 `absorb` 的回声会留下 `Info` 诊断 `layout geometry echo absorbed`（字段为
 窗口、事实类型与剩余抑制毫秒，每窗口每轮抑制至多一条），但该诊断不比较真实 frame，只证明事实
-被吸收，因此仍不能把写入记录当作已落地。重新考虑的触发条件：出现"窗口停住不动但 Spool 认为
+被吸收，因此仍不能把写入记录当作已落地。重新考虑的触发条件：出现"窗口停住不动但 Slat 认为
 成功"的高频用户报告，或真机证据显示被夹取的 frame 长期无人纠正。
 
 **复议与修订（2026-11-25，实现 `e7cf2e43`，真机证据随后记于 `02845e1f`）。** owner 读过
@@ -181,10 +181,10 @@ settled pass 重新有了触发源。仍会被吸收的只剩容差内偏差（�
 
 **现在的行为。**
 - `focused_window_now` 在读完后调用 `note_live_focused` 写回保留事实
-  （`crates/spool-platform/src/system_desktop.rs:384`、`crates/spool-platform/src/window_snapshot.rs:356`）。
+  （`crates/slat-platform/src/system_desktop.rs:384`、`crates/slat-platform/src/window_snapshot.rs:356`）。
 - AX 通知走 `refresh_focused_fact` → `refresh_focused`：先在锁外做 AX 读，再拿锁覆盖
-  （`crates/spool-platform/src/window_snapshot.rs:454`，调用点
-  `crates/spool-platform/src/system_observation.rs:190`）。
+  （`crates/slat-platform/src/window_snapshot.rs:454`，调用点
+  `crates/slat-platform/src/system_observation.rs:190`）。
 - 两处都无条件 `replace_recent_focused`（`:221`），没有代次、序列或时间戳。锁外先读的旧结果
   可以后写，覆盖较新的 live 答案。
 - 快照发布路径有 `invalidation_epoch` 保护（`:243`），focused-only 路径没有等价的保护。
@@ -196,7 +196,7 @@ settled pass 重新有了触发源。仍会被吸收的只剩容差内偏差（�
 序列号不小于当前值的写入。`note_live_focused` 与 `refresh_focused` 走同一条写入路径。
 
 **已有测试。** `a_live_focus_read_replaces_the_retained_fact_while_a_generation_is_pending`
-（`crates/spool-platform/src/window_snapshot.rs:719`）只覆盖串行情形，没有并发/旧读后写。
+（`crates/slat-platform/src/window_snapshot.rs:719`）只覆盖串行情形，没有并发/旧读后写。
 
 ---
 
@@ -205,9 +205,9 @@ settled pass 重新有了触发源。仍会被吸收的只剩容差内偏差（�
 **场景。** 多显示器，`displays()` 在逐 Space 退出之间瞬时失败一次（锁屏、权限抖动）。
 
 **现在的行为。** `exit_maximize_in_all_spaces` 用 `|=` 聚合
-（`crates/spool-daemon/src/engine_host.rs:979`），任一 Space 成功即返回 true；
+（`crates/slat-daemon/src/engine_host.rs:979`），任一 Space 成功即返回 true；
 `finish_maximize_lifecycle_exits` 随即清掉 `displays_changed`
-（`crates/spool-daemon/src/engine_host/reconcile.rs:332`）。失败的 Space 的 Maximize 与其 park
+（`crates/slat-daemon/src/engine_host/reconcile.rs:332`）。失败的 Space 的 Maximize 与其 park
 窗口不会再被这条路径重试——只有等下一次 `DisplaysChanged` 或用户操作。
 
 **违反。** 约束 3：失败被成功掩盖，重试意图被丢弃。
@@ -227,9 +227,9 @@ settled pass 重新有了触发源。仍会被吸收的只剩容差内偏差（�
 
 **现在的行为。**
 - `ManagedStandIns::drain_events` 在 `control_grace` 命中时对 `ResizeRequest` 直接返回
-  `Ok(())`，不 park（`crates/spool-daemon/src/standin_host.rs:239`）。
+  `Ok(())`，不 park（`crates/slat-daemon/src/standin_host.rs:239`）。
 - `finish_resize` 因此把 `resized_ratio` 记为已达成，不再请求 resize
-  （`crates/spool-daemon/src/snapshot_worker.rs:146`）。
+  （`crates/slat-daemon/src/snapshot_worker.rs:146`）。
 - 之后的抓取仍按旧比例，画面被拉伸到替身矩形；本次 generation 内没有再次 resize 的入口。
 
 **违反。** 约束 3（跳过被上报为成功；失败没有诊断与后续入口），并产生错误的抓取证据。
@@ -239,7 +239,7 @@ worker 在收到跳过时保留 `resize_requested`，等宽限期结束后由下
 `resized_ratio`。
 
 **已有测试。** `resize_requests_are_written_on_the_calling_engine_loop_thread`
-（`crates/spool-daemon/src/standin_host.rs:537`）只测正常路径；宽限期测试
+（`crates/slat-daemon/src/standin_host.rs:537`）只测正常路径；宽限期测试
 （`tests.rs:14864`、`:15076`）不涉及 `ResizeRequest`。
 
 ---
@@ -249,7 +249,7 @@ worker 在收到跳过时保留 `resize_requested`，等宽限期结束后由下
 **场景。** 显示器/分辨率变化后，替身的 Space 或矩形不匹配，触发销毁重建。
 
 **现在的行为。** `rebuild_pending_standins` 用 `cached_rebuild_rect` 取**新**布局矩形，却注册
-dismiss 时捕获的 `entry.snapshot_target`（`crates/spool-daemon/src/engine_host/standin_space.rs:456`；
+dismiss 时捕获的 `entry.snapshot_target`（`crates/slat-daemon/src/engine_host/standin_space.rs:456`；
 capture 在 `:358`）。新矩形配旧 `target_aspect_ratio` / `best_capture_size`，worker 会把真实
 窗口 resize 到旧尺寸，抓到的画面再被拉伸到新替身。下一次标准布局趟重算 target 后才修正。
 
@@ -268,11 +268,11 @@ capture 在 `:358`）。新矩形配旧 `target_aspect_ratio` / `best_capture_si
 
 **现在的行为。**
 - `on_tick` 在 `prepare_window_snapshot()` 成功后立刻 `completed_reconciles += 1`，之后才
-  `sync_windows()`（`crates/spool-daemon/src/engine_host/reconcile.rs:172`）；`sync_windows`
-  失败只会置重试标记（`crates/spool-daemon/src/engine_host.rs:2458`）。
+  `sync_windows()`（`crates/slat-daemon/src/engine_host/reconcile.rs:172`）；`sync_windows`
+  失败只会置重试标记（`crates/slat-daemon/src/engine_host.rs:2458`）。
 - 显示器清单不可读时 `VisibleSpaceSync { visible: None, complete: true }`
-  （`crates/spool-daemon/src/engine_host.rs:2513`），Manual Reconcile 把它当完整趟并计数
-  （`crates/spool-daemon/src/engine_host/reconcile.rs:321`），尽管它一个成员都没读到。
+  （`crates/slat-daemon/src/engine_host.rs:2513`），Manual Reconcile 把它当完整趟并计数
+  （`crates/slat-daemon/src/engine_host/reconcile.rs:321`），尽管它一个成员都没读到。
 - `status.engineLoop.completedReconciles` 因此无法区分"收敛完成"和"一直重试"。
 
 **违反。** 约束 3 的报告面：失败没有被如实记录，反而被计为成功。状态本身没有被回滚，所以严重度低。
@@ -292,7 +292,7 @@ capture 在 `:358`）。新矩形配旧 `target_aspect_ratio` / `best_capture_si
 `displays()` 读失败。
 
 **现在的行为。** 对账按 `BTreeMap` 顺序遍历 Visible Spaces
-（`crates/spool-daemon/src/engine_host.rs:2544`），结束时用
+（`crates/slat-daemon/src/engine_host.rs:2544`），结束时用
 `if let Ok(displays) = self.desktop.displays() && let Some(space) = …` 恢复活动 Space
 （`:2566`）。条件不成立时 `engine.current_space()` 保持为**最后遍历到的** Space——一个没有事实
 依据的派生值。随后 `present_backdrop`（`:3456`）与不切换 Space 的命令都把它当 current。
@@ -312,8 +312,8 @@ capture 在 `:358`）。新矩形配旧 `target_aspect_ratio` / `best_capture_si
 `SpaceChanged`、指针移动都会直接调用）。
 
 **现在的行为。** `visible_backdrop_surfaces` 用 `latest_window_fact` 判断窗口是否覆盖整屏
-（`crates/spool-daemon/src/engine_host.rs:3568`），该事实只在 `publish` 时更新
-（`crates/spool-platform/src/window_snapshot.rs:243`）。比它新的真实 frame / fullscreen 尚未
+（`crates/slat-daemon/src/engine_host.rs:3568`），该事实只在 `publish` 时更新
+（`crates/slat-platform/src/window_snapshot.rs:243`）。比它新的真实 frame / fullscreen 尚未
 进入保留事实，于是底板可能该隐藏时显示、该显示时隐藏。
 
 **违反。** 约束 1 的弱形式，纯呈现层，无持久后果，一次快照代内自愈。
@@ -327,7 +327,7 @@ capture 在 `:358`）。新矩形配旧 `target_aspect_ratio` / `best_capture_si
 
 ## V11（争议）Maximize 目标在实时焦点读失败时回退到旧快照或引擎 owner
 
-`system_focused_managed_window`（`crates/spool-daemon/src/engine_host.rs:1348`）在
+`system_focused_managed_window`（`crates/slat-daemon/src/engine_host.rs:1348`）在
 `focused_window_now()` 失败时依次回退到 `focused_window()`（最近发布的 generation）与
 `engine.focused_window_id()`。按约束 3 的字面，读失败应留给下一次用户动作；代码明确选择"宁可
 作用在旧焦点上，也不要热键无反应"。裁决见 spec 开放裁决 2。
@@ -335,7 +335,7 @@ capture 在 `:358`）。新矩形配旧 `target_aspect_ratio` / `best_capture_si
 ## V12（争议）Maximize 退出的三态判断使用保留约束
 
 `maximize_exit_placements` 用 `LayoutMemory::known_limits` 决定窗口退出后是 Normal 还是
-SnapshotProxy（`crates/spool-daemon/src/engine_host.rs:815`）。窗口在最大化期间改变最小尺寸时，
+SnapshotProxy（`crates/slat-daemon/src/engine_host.rs:815`）。窗口在最大化期间改变最小尺寸时，
 退出会按旧约束落写；`verify_maximize_exit_layout`（`:920`）会用 CG bounds 发现不符并置脏重试，
 所以能自愈。争议点：这是"用保留事实换退出不阻塞"的有意取舍，还是应该先做一次 cheap bounds 读。
 裁决见 spec 开放裁决 3。
@@ -343,7 +343,7 @@ SnapshotProxy（`crates/spool-daemon/src/engine_host.rs:815`）。窗口在最�
 ## V13（争议）系统说"没有应用持有焦点"时保留旧 Focus Owner
 
 `check_and_update_focus` 的 `Ok(None)` 分支只刷新 backdrop，保留旧 Focus Owner
-（`crates/spool-daemon/src/engine_host.rs:3244`）。这是完整答案（不是读失败），但引擎继续把旧
+（`crates/slat-daemon/src/engine_host.rs:3244`）。这是完整答案（不是读失败），但引擎继续把旧
 窗口当焦点。是否要清成 `FocusOwner::None`、以及桌面焦点如何呈现，需要产品裁决。
 见 spec 开放裁决 4。
 
@@ -352,37 +352,37 @@ SnapshotProxy（`crates/spool-daemon/src/engine_host.rs:815`）。窗口在最�
 ## 正例（本次审计确认已经符合原则的实现）
 
 1. **焦点写回。** `focused_window_now` 把实时读采纳后写回保留事实
-   （`crates/spool-platform/src/system_desktop.rs:384`），且 port 契约把这条要求写进了文档
-   （`crates/spool-domain/src/ports.rs:236`）。`637437f6` 的修复方式本身就是本 ADR 的范例。
+   （`crates/slat-platform/src/system_desktop.rs:384`），且 port 契约把这条要求写进了文档
+   （`crates/slat-domain/src/ports.rs:236`）。`637437f6` 的修复方式本身就是本 ADR 的范例。
 2. **不可读 ≠ 不可见。** `space_is_visible` 在显示器清单不可读时返回 `None`
-   （`crates/spool-daemon/src/engine_host.rs:2646`），所有调用点都不把 `None` 当成隐藏。
+   （`crates/slat-daemon/src/engine_host.rs:2646`），所有调用点都不把 `None` 当成隐藏。
 3. **焦点读失败的有界重试。** 保留旧 owner、每个 episode 只报一条诊断、最多 3 次重试，然后交给
-   下一次系统事件（`crates/spool-daemon/src/engine_host.rs:3363`）。
+   下一次系统事件（`crates/slat-daemon/src/engine_host.rs:3363`）。
 4. **手势冻结 + 新事实作废。** Slot Drag 在 MouseDown 冻结树/比例/层序，`is_valid`
-   （`crates/spool-domain/src/slot_drag.rs:177`）在 Space、树或 profile 变化时作废手势，而不是用
+   （`crates/slat-domain/src/slot_drag.rs:177`）在 Space、树或 profile 变化时作废手势，而不是用
    冻结状态去覆盖新事实。
 5. **Manual Reconcile 的 `Retrying`。** 成员不可读时返回 `retrying` 并置重试标记，不谎报 `ran`
-   （`crates/spool-daemon/src/engine_host/reconcile.rs:318`）。
+   （`crates/slat-daemon/src/engine_host/reconcile.rs:318`）。
 6. **写拒绝保留旧 park 效果。** `keeps_parked_proxy` 让被拒绝的可见写入不覆盖旧的停放记录，
-   下一趟可以继续重试（`crates/spool-domain/src/layout.rs:870`）。
+   下一趟可以继续重试（`crates/slat-domain/src/layout.rs:870`）。
 7. **来源优先级成文。** `filter_size` 规定 CG bounds 优先、AX frame 仅作缺失兜底
-   （`crates/spool-domain/src/window.rs:379`），是 ADR-0032 要求的最小先例。
+   （`crates/slat-domain/src/window.rs:379`），是 ADR-0032 要求的最小先例。
 8. **SpaceAffinity 的"不可读不新建绑定"。** `None` 的可见性永远不会 order-in
-   （`crates/spool-platform/src/overlay.rs:107`），避免用猜测创建新的 Space 绑定。
+   （`crates/slat-platform/src/overlay.rs:107`），避免用猜测创建新的 Space 绑定。
 
 ## 探针（只记录，不修）
 
 以下属于测试设施，审计不判违规、不提修复：
 
-- `SPOOL_SYSTEM_PROBE_WINDOW_IDS` 把对账的事实全集缩到探测窗口
-  （`crates/spool-daemon/src/engine_host.rs:2395`、`:2727`）。开着它时真实窗口对引擎不存在，
+- `SLAT_SYSTEM_PROBE_WINDOW_IDS` 把对账的事实全集缩到探测窗口
+  （`crates/slat-daemon/src/engine_host.rs:2395`、`:2727`）。开着它时真实窗口对引擎不存在，
   这是刻意的窗口集收窄，不是事实排序问题。
-- `SPOOL_E2E_QUEUE_RECONCILE` 关闭 `Dragging` 闸门以测试 `queued`
-  （`crates/spool-daemon/src/lib.rs:809`）。
-- `SPOOL_DEBUG_POINTER` 与 probe 诊断（`probe pointer event`、`probe interactive layout`）只读，
+- `SLAT_E2E_QUEUE_RECONCILE` 关闭 `Dragging` 闸门以测试 `queued`
+  （`crates/slat-daemon/src/lib.rs:809`）。
+- `SLAT_DEBUG_POINTER` 与 probe 诊断（`probe pointer event`、`probe interactive layout`）只读，
   不改变状态。
-- `SPOOL_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS` 注入 engine loop 延迟
-  （`crates/spool-daemon/src/engine_loop.rs:161`），release 编译时不存在。
+- `SLAT_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS` 注入 engine loop 延迟
+  （`crates/slat-daemon/src/engine_loop.rs:161`），release 编译时不存在。
 
 ## 方法与边界
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kill orphaned Spool probe helpers and remove their temporary app bundles."""
+"""Kill orphaned Slat probe helpers and remove their temporary app bundles."""
 from __future__ import annotations
 
 import os
@@ -13,15 +13,15 @@ import time
 from pathlib import Path
 
 PATTERNS = (
-    "spool-system-probe",
-    "SpoolSystemProbe.app/Contents/MacOS",
-    "SpoolTicket20Probe.app/Contents/MacOS",
-    "SpoolTicket21Probe.app/Contents/MacOS",
+    "slat-system-probe",
+    "SlatSystemProbe.app/Contents/MacOS",
+    "SlatTicket20Probe.app/Contents/MacOS",
+    "SlatTicket21Probe.app/Contents/MacOS",
 )
 TEMP_PREFIXES = (
-    "spool-system-probe-",
-    "spool-ticket20-probe-",
-    "spool-ticket21-probe-",
+    "slat-system-probe-",
+    "slat-ticket20-probe-",
+    "slat-ticket21-probe-",
 )
 # `ps eww` appends a daemon's whole environment to its command line. The probe
 # daemon inherits the runner's environment, which can carry API tokens, pairing
@@ -139,12 +139,12 @@ def matching_daemons() -> list[tuple[int, str, str, str]]:
             continue
         if pid == os.getpid() or "cleanup-system-probes" in command:
             continue
-        daemon = re.match(r"(\S*spool)\s+run(?:\s|$)", command)
+        daemon = re.match(r"(\S*slat)\s+run(?:\s|$)", command)
         if daemon is None:
             continue
-        if "SPOOL_SYSTEM_PROBE_WINDOW_IDS=" not in command and "spool-system-probe-" not in command:
+        if "SLAT_SYSTEM_PROBE_WINDOW_IDS=" not in command and "slat-system-probe-" not in command:
             continue
-        socket_match = re.search(r"SPOOL_SOCKET_PATH=(\S+)", command)
+        socket_match = re.search(r"SLAT_SOCKET_PATH=(\S+)", command)
         if socket_match is None:
             continue
         matches.append((pid, daemon.group(1), socket_match.group(1), command))
@@ -154,7 +154,7 @@ def matching_daemons() -> list[tuple[int, str, str, str]]:
 def quit_daemons(daemons: list[tuple[int, str, str, str]]) -> None:
     for _, daemon, socket_path, _ in daemons:
         env = os.environ.copy()
-        env["SPOOL_SOCKET_PATH"] = socket_path
+        env["SLAT_SOCKET_PATH"] = socket_path
         subprocess.run(
             [daemon, "action", "rpc", "quit"],
             env=env,

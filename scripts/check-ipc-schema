@@ -3,11 +3,11 @@
 set -eu
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
-expected=Sources/SpoolIPCClient/Generated/SpoolProtocol.generated.swift
-actual=$(mktemp "${TMPDIR:-/tmp}/spool-protocol.XXXXXX.swift")
+expected=Sources/SlatIPCClient/Generated/SlatProtocol.generated.swift
+actual=$(mktemp "${TMPDIR:-/tmp}/slat-protocol.XXXXXX.swift")
 trap 'rm -f "$actual"' EXIT HUP INT TERM
 ./scripts/check-typeshare-version
-typeshare crates/spool-ipc/src \
+typeshare crates/slat-ipc/src \
     --lang swift \
     --config-file tools/typeshare.toml \
     --output-file "$actual" >/dev/null 2>&1

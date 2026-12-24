@@ -12,11 +12,11 @@ only.
 | `sampler.swift` | polls CGWindowList every 16ms for selected pids; writes `{t,wid,pid,layer,onscreen,x,y,w,h}` per window per sample, plus display geometry and marker lines |
 | `axmove.swift` | writes a real window frame through the Accessibility API (external drift for the reconcile scenario) |
 | `drag.swift` | synthesises a left-button HID drag with per-step uptime timestamps (split-handle takeover) |
-| `real_machine_acceptance.py` | prepares the canonical user Space, launches the probe AppKit helper (3 tiled windows), starts a temporary production daemon (`SPOOL_SYSTEM_PROBE_WINDOW_IDS`, temp socket/config/log/HOME), runs one scenario, reduces the stream to verdicts |
+| `real_machine_acceptance.py` | prepares the canonical user Space, launches the probe AppKit helper (3 tiled windows), starts a temporary production daemon (`SLAT_SYSTEM_PROBE_WINDOW_IDS`, temp socket/config/log/HOME), runs one scenario, reduces the stream to verdicts |
 | `perf_burst.py` | repeated-swap workload under `samply record`, daemon CPU, WindowServer CPU, and the stopped-daemon WindowServer control |
 
 All entries re-exec under `scripts/desktop-test-lock`. Nothing reads or writes
-the user's Spool configuration; the daemon is built from the checkout under
+the user's Slat configuration; the daemon is built from the checkout under
 test and stops through `.quit`.
 
 ## Judgment thresholds (programmatic)

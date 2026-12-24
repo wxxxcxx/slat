@@ -4,7 +4,7 @@
 
 ## Question
 
-Can a Rust process provide the minimum first-cut daemon shell: AppKit `.accessory` main loop, independent Unix-domain-socket listener, compatible `status`/`quit`, single-instance protection, observable lifecycle/diagnostics, and integration with the real Swift `SpoolAppCore` menu client — without any window-management side effect?
+Can a Rust process provide the minimum first-cut daemon shell: AppKit `.accessory` main loop, independent Unix-domain-socket listener, compatible `status`/`quit`, single-instance protection, observable lifecycle/diagnostics, and integration with the real Swift `SlatAppCore` menu client — without any window-management side effect?
 
 ## Verdict
 
@@ -18,7 +18,7 @@ The prototype uses `objc2`/`objc2-app-kit`, `serde`/`serde_json`, a Rust Unix so
 
 - `cargo check` and `cargo build` pass.
 - `status` returns the compatible payload fields: `daemon`, `version`, `tilingEnabled`, `managedWindows`, `tiledWindows`, `floatingWindows`, `focusedWindowID`.
-- A second `spool run` is rejected by the instance lock with exit code 1.
+- A second `slat run` is rejected by the instance lock with exit code 1.
 - `quit` returns `{status: "shutting_down", unrestored: 0}`, then removes the socket and exits 0.
 - `SIGKILL` leaves a stale socket; the next daemon removes it and recovers.
 - The socket is created with mode `0600`.
@@ -32,16 +32,16 @@ Logs:
 
 ### Swift App integration
 
-The Swift side is a copy of the current `SpoolIPC`, `SpoolAppCore`, and `SpoolApp` sources. The only source delta is `defaultSpoolSocketPath = /tmp/spool-lifecycle-prototype.sock`, so the test does not touch an unrelated live `/tmp/spool.sock` process.
+The Swift side is a copy of the current `SlatIPC`, `SlatAppCore`, and `SlatApp` sources. The only source delta is `defaultSlatSocketPath = /tmp/slat-lifecycle-prototype.sock`, so the test does not touch an unrelated live `/tmp/slat.sock` process.
 
 Observed through the real AppKit menu and accessibility automation:
 
-- Launching `SpoolApp` finds sibling `spool`, starts `spool run`, detects the socket, sends `status`, and shows `Daemon: running`.
-- External `spool status` succeeds.
+- Launching `SlatApp` finds sibling `slat`, starts `slat run`, detects the socket, sends `status`, and shows `Daemon: running`.
+- External `slat status` succeeds.
 - Menu `Stop Daemon` sends `quit`; daemon exits and the socket disappears.
 - Menu `Start Daemon` starts a second daemon; it again sends `status`.
 - A second `Stop Daemon` exits it cleanly.
-- Menu `Quit Spool` terminates the App.
+- Menu `Quit Slat` terminates the App.
 
 Logs:
 
@@ -59,7 +59,7 @@ Logs:
 
 ### Schema generation
 
-`rust/src/protocol.rs` is the DTO source. Running fixed `typeshare 1.13.4` produces `rust/generated/SpoolProtocol.generated.swift`.
+`rust/src/protocol.rs` is the DTO source. Running fixed `typeshare 1.13.4` produces `rust/generated/SlatProtocol.generated.swift`.
 
 - Generated Swift `RpcRequest`, `RpcResponse`, and `RpcMethod` are `Codable` and `Sendable`.
 - The generated file type-checks with the current `RPCValue` Swift implementation.
@@ -70,7 +70,7 @@ Logs/tooling:
 
 - `logs/tooling.log`
 - `rust/typeshare.toml`
-- `rust/generated/SpoolProtocol.generated.swift`
+- `rust/generated/SlatProtocol.generated.swift`
 
 ## Important findings
 

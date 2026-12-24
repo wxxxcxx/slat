@@ -4,7 +4,7 @@
 ========== Q1: ghostty (pid 13272) ==========
   enhancedUI before: false
   enhancedUI set ON: Optional(true)
-  ghostty: picked CGWindow 239275 "…/Workspace/Personal/spool" (12.0, 46.0, 800.0, 500.0)
+  ghostty: picked CGWindow 239275 "…/Workspace/Personal/slat" (12.0, 46.0, 800.0, 500.0)
   AX frame0: (12.0, 46.0, 800.0 x 500.0)
   [baseline] t= 0.001  frame=(12.0, 46.0, 800.0 x 500.0) vis=1
   → baseline: distinct=1 duration=0.000s monotonic  (12,46 800x500) → (12,46 800x500)

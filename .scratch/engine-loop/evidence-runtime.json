@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "scope": "Engine Loop interface, runtime diagnostics, and targeted real-machine interaction cases. Full-spec dual-display and human IME observations remain tracked separately in evidence.json.",
   "runtime_commit": "4648614fc5fbf1303f8b43b3f443e508e7744ac0",

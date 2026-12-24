@@ -8,7 +8,7 @@
 
 ## 问题陈述
 
-Spool 目前只在窗口**已经出现之后**按固定规则分类：能平铺的进入当前 Space 的 Window Chain，能浮动/对话类的进入 Floating Layer，其余 Ignore。用户无法表达「这个应用的新窗口应该去第 2 个 Space 的第 1 个槽位」「这个应用永远浮动」「这个应用 Spool 完全别碰」。结果是每开一个新窗口，用户仍要手动拖到目标 Space 或手动切换层。
+Slat 目前只在窗口**已经出现之后**按固定规则分类：能平铺的进入当前 Space 的 Window Chain，能浮动/对话类的进入 Floating Layer，其余 Ignore。用户无法表达「这个应用的新窗口应该去第 2 个 Space 的第 1 个槽位」「这个应用永远浮动」「这个应用 Slat 完全别碰」。结果是每开一个新窗口，用户仍要手动拖到目标 Space 或手动切换层。
 
 同时，配置的运行时契约被写成了 Lua 脚本（ADR-0005）。Lua 适合做作者前端（注释、算值、复用），但窗口规则必须是可移植、可校验、能被非 Lua 工具生成的纯数据；如果规则只能写成 Lua 函数或闭包，那么「同一份配置用 JSON/TOML/YAML 表达」就不成立，规则也无法被静态校验和诊断。
 
@@ -271,7 +271,7 @@ windowRules = {
 - **错误信息带位置**：JSON/TOML/YAML 解析错误带 `file:line:col`；校验错误带字段路径（如 `windowRules.rules[2].match.titleRegex`）并尽量附来源行列。Lua 在求值阶段有 `config.lua:<line>`；**求值后的校验没有表项行号**（Lua 表不携带源位置），只能给出 `config.lua` + 字段路径。这是 Lua 前端的固有限制，也是规范格式的收益之一。
 - **整份回退不变**：任何解析或校验错误都放弃整份配置、改用随包默认，并在 stderr 打一行带位置与字段路径的错误（ADR-0005 的 all-or-nothing 语义）。
 - **未知字段策略**：顶层未知字段继续忽略（向前兼容）；`keys` 条目与 `windowRules`/`match`/`action` 内的未知字段是错误（规则拼错一个字却静默不生效，比启动失败更难诊断）。
-- **默认文件仍是唯一来源**：随包默认继续是 `crates/spool-config/resources/default.lua`，不新增第二份运行时默认；JSON/TOML/YAML 等价片段只是文档与 `config show --format` 的展示，不与默认文件形成双源。是否把默认迁移成规范格式见 Q13。
+- **默认文件仍是唯一来源**：随包默认继续是 `crates/slat-config/resources/default.lua`，不新增第二份运行时默认；JSON/TOML/YAML 等价片段只是文档与 `config show --format` 的展示，不与默认文件形成双源。是否把默认迁移成规范格式见 Q13。
 
 ## 窗口规则模型
 
@@ -342,7 +342,7 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 
 ### Rule Facts
 
-`RuleFacts` 是纯值：`bundle_id: Option<String>`（读失败由外层区分）、`app_name`、`title`、`subrole`、`first_seen_seq`/是否该 pid 首窗、`is_fullscreen`、`is_minimized`、以及该窗口当前的 Space/可写性。匹配函数是 `spool-domain` 里的纯函数：`RuleSet × RuleFacts → RuleDecision`，不读系统、不写窗口，可用表驱动测试。
+`RuleFacts` 是纯值：`bundle_id: Option<String>`（读失败由外层区分）、`app_name`、`title`、`subrole`、`first_seen_seq`/是否该 pid 首窗、`is_fullscreen`、`is_minimized`、以及该窗口当前的 Space/可写性。匹配函数是 `slat-domain` 里的纯函数：`RuleSet × RuleFacts → RuleDecision`，不读系统、不写窗口，可用表驱动测试。
 
 ### 动作的应用路径
 
@@ -363,7 +363,7 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 | 目标 Space 在另一块显示器且不可达 | 明确失败；不切换用户当前 Space（除非 `follow`） |
 | 规则命中但窗口不满足动作前提（如 `slot` + 非 tiling-eligible） | 整条动作失败并诊断；不做「部分应用」 |
 | 事实读不到 | 不记录 Decision，下一趟重试（ADR-0032/0034） |
-| 超过有界重试 | `Failed` 终态；窗口留在原地；一条诊断；`spool rules undo` 可清理 |
+| 超过有界重试 | `Failed` 终态；窗口留在原地；一条诊断；`slat rules undo` 可清理 |
 
 原则：**规则失败绝不 park、绝不离屏隐藏、绝不覆盖用户刚完成的操作**。失败向前，留下诊断与恢复入口。
 
@@ -384,10 +384,10 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 ## 安全阀、可观测性与恢复
 
 - **全局 kill switch**：`windowRules.enabled = false` 时所有规则不裁决、不应用；配置仍是 all-or-nothing，写错整份回退默认。配置只在启动时读（现有模型），所以改开关需要重启 daemon；热重载是独立票（Q12）。
-- **静态校验**：`match`/`action` 的未知字段、互斥字段、非法正则、空动作、重复 `name` 都在加载时拒绝整份配置；`spool config check` 输出带文件/行列与字段路径的错误。一个拼错的规则不会「静默不生效」。
-- **诊断**：每次 Applied / Deferred / Failed 发一条诊断（subsystem `com.spool`，category `engine`），带规则序号与 `name`、窗口 id、动作、结果/失败原因；窗口标题等私有字段不进日志正文（沿用 GLOSSARY 的诊断约束）。
-- **查看**：`spool rules list` 显示生效顺序与规范化后的 `match`/`action`（不需要 daemon，读同一份配置）；`spool rules explain <window-id>` 显示该窗口的 facts、命中的规则、Decision 与应用状态、最后错误（需要 daemon）；`spool status --windows` 的窗口条目增加 `rule`/`ruleApplication` 字段。
-- **恢复**：`spool rules undo <window-id>` 把该窗口移回它所属显示器的可见 Space（Owner Display，见 ADR-0035）并清除其 Decision（需要 daemon）；即使 daemon 已重启、Decision 已丢失也能用。`spool rescue` 语义不变（只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来）。
+- **静态校验**：`match`/`action` 的未知字段、互斥字段、非法正则、空动作、重复 `name` 都在加载时拒绝整份配置；`slat config check` 输出带文件/行列与字段路径的错误。一个拼错的规则不会「静默不生效」。
+- **诊断**：每次 Applied / Deferred / Failed 发一条诊断（subsystem `com.slat`，category `engine`），带规则序号与 `name`、窗口 id、动作、结果/失败原因；窗口标题等私有字段不进日志正文（沿用 GLOSSARY 的诊断约束）。
+- **查看**：`slat rules list` 显示生效顺序与规范化后的 `match`/`action`（不需要 daemon，读同一份配置）；`slat rules explain <window-id>` 显示该窗口的 facts、命中的规则、Decision 与应用状态、最后错误（需要 daemon）；`slat status --windows` 的窗口条目增加 `rule`/`ruleApplication` 字段。
+- **恢复**：`slat rules undo <window-id>` 把该窗口移回它所属显示器的可见 Space（Owner Display，见 ADR-0035）并清除其 Decision（需要 daemon）；即使 daemon 已重启、Decision 已丢失也能用。`slat rescue` 语义不变（只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来）。
 - **默认无规则**：随包默认 `windowRules.rules = []`，`enabled = true`，`adoptExisting = false`。升级不会移动任何现有窗口；用户必须显式写规则。
 
 ## 用户故事
@@ -397,7 +397,7 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 3. 作为一个用户，我想要在不知道 bundle id 时用应用名写规则，以便快速开始。
 4. 作为一个用户，我想要按窗口标题匹配，以便同一个应用里某个特定窗口去别处。
 5. 作为一个用户，我想要把某个应用强制为浮动，以便它的面板不进入 Window Chain。
-6. 作为一个用户，我想要某个应用完全不被 Spool 管理，以便我的特殊工具保持原样。
+6. 作为一个用户，我想要某个应用完全不被 Slat 管理，以便我的特殊工具保持原样。
 7. 作为一个用户，我想要用稳定的 Space id 指定目标，以便我增删/重排 Space 后规则不漂移。
 8. 作为一个用户，我想要用「该显示器第 N 个 Space」指定目标，以便写起来像 `alt+2` 一样直观。
 9. 作为一个用户，我想要指定新窗口插到第几个槽位，以便终端总是出现在链首或链尾。
@@ -413,8 +413,8 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 19. 作为一个用户，我想要我手动移动/切换窗口后规则不再把它拉回去，以便窗口管理器不和我抢。
 20. 作为一个用户，我想要规则到不了目标 Space 时窗口留在原地并留下诊断，以便窗口不会消失。
 21. 作为一个用户，我想要一个全局开关关掉所有规则，以便我能快速恢复。
-22. 作为一个用户，我想要 `spool rules explain` 与 `spool status --windows` 显示延迟/失败的裁决，以便我知道窗口为什么没动。
-23. 作为一个用户，我想要 `spool rules undo` 把被规则移走的窗口带回可见 Space，以便从坏规则中恢复。
+22. 作为一个用户，我想要 `slat rules explain` 与 `slat status --windows` 显示延迟/失败的裁决，以便我知道窗口为什么没动。
+23. 作为一个用户，我想要 `slat rules undo` 把被规则移走的窗口带回可见 Space，以便从坏规则中恢复。
 24. 作为一个用户，我想要规则默认不碰启动前就存在的窗口，以便升级不会重排我的桌面。
 25. 作为一个用户，我想要显式选择「收编现有窗口」，以便把规则应用到当前会话。
 26. 作为一个用户，我想要事实还读不到时规则先不裁决、稍后重试，以便一次 AX 抖动不会把窗口放错。
@@ -431,12 +431,12 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 
 ### 模块归属
 
-- **`spool-domain`**：`WindowRule`、`RuleMatch`、`RuleAction`、`RuleFacts`、`RuleDecision`、`RuleSet` 与纯匹配函数；`rule_class_overrides` 的 per-window 语义（或作为 `KnownSpaces` 的会话级状态）。不读系统、不写窗口。
-- **`spool-config`**：规范配置文档模型、格式前端（JSON/TOML/YAML/Lua）、唯一校验器、带位置的错误。产出 `LayoutConfig` + `RuleSet`，不接触引擎。
-- **`spool-platform`**：新增按 pid 读 `bundleIdentifier` 的能力（`DesktopReading` 的只读 port），返回 `Result<Option<String>, ReadError>`；AX/CG/AppKit 类型只留在这里。该读取与多屏票 01/02 的 per-pid 应用事实读取共用同一缓存/代次（见「事实与新鲜度」），不新增第二个 `NSRunningApplication` 读取路径。
-- **`spool-daemon`**：在 reconcile 管线中求值规则、维护 Decision 账本与应用状态、调用现有移动/分类路径、发诊断。规则动作跨 Loop 时受 Gate/ADR-0032 约束。
-- **`spool-ipc` / `spool-cli`**：`rules list` / `rules explain <window-id>` / `rules undo <window-id>`；`spool status --windows` 增加规则字段；`config check/effective` 覆盖新格式。
-- **`spool-testkit`**：scripted desktop 增加 bundle id 事实、可控的 membership 读回失败、按窗口的第一次出现时序。
+- **`slat-domain`**：`WindowRule`、`RuleMatch`、`RuleAction`、`RuleFacts`、`RuleDecision`、`RuleSet` 与纯匹配函数；`rule_class_overrides` 的 per-window 语义（或作为 `KnownSpaces` 的会话级状态）。不读系统、不写窗口。
+- **`slat-config`**：规范配置文档模型、格式前端（JSON/TOML/YAML/Lua）、唯一校验器、带位置的错误。产出 `LayoutConfig` + `RuleSet`，不接触引擎。
+- **`slat-platform`**：新增按 pid 读 `bundleIdentifier` 的能力（`DesktopReading` 的只读 port），返回 `Result<Option<String>, ReadError>`；AX/CG/AppKit 类型只留在这里。该读取与多屏票 01/02 的 per-pid 应用事实读取共用同一缓存/代次（见「事实与新鲜度」），不新增第二个 `NSRunningApplication` 读取路径。
+- **`slat-daemon`**：在 reconcile 管线中求值规则、维护 Decision 账本与应用状态、调用现有移动/分类路径、发诊断。规则动作跨 Loop 时受 Gate/ADR-0032 约束。
+- **`slat-ipc` / `slat-cli`**：`rules list` / `rules explain <window-id>` / `rules undo <window-id>`；`slat status --windows` 增加规则字段；`config check/effective` 覆盖新格式。
+- **`slat-testkit`**：scripted desktop 增加 bundle id 事实、可控的 membership 读回失败、按窗口的第一次出现时序。
 
 ### 配置与校验
 
@@ -444,7 +444,7 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 - 一个校验器；错误带 `file:line:col`（规范格式）或 `config.lua` + 字段路径（Lua）。
 - 正则用 Rust `regex` crate（线性时间、无回溯）；加载时编译并缓存，非法模式整份回退。模式长度设上限（如 1024 字节）。
 - TOML/YAML 需要新的工作区依赖；JSON 已有 `serde_json`。依赖版本在工作区统一 pin，新增前评估维护成本。
-- 文件发现：单文件；多个候选时的优先级与诊断见 Q12。`spool config path` 打印实际选中的文件。
+- 文件发现：单文件；多个候选时的优先级与诊断见 Q12。`slat config path` 打印实际选中的文件。
 - 默认文件仍只有 `default.lua` 一份；不新增运行时默认。
 
 ### 规则语义
@@ -470,13 +470,13 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 **seam（尽量少、尽量高）**：
 
 1. **纯匹配 seam（新增，最高价值）**：`RuleSet × RuleFacts → RuleDecision`。表驱动覆盖：单键/多键 AND、首条命中、无命中、正则、`firstWindowOfApp`、互斥动作校验。不读系统。
-2. **配置归一 seam（复用现有 `spool-config` seam）**：`load_document(source, format) → ConfigValue` 与 `validate(ConfigValue) → LayoutConfig + RuleSet`。跨格式 parity：同一份文档用 JSON/TOML/YAML/Lua 写出，产出的 `LayoutConfig`/`RuleSet` 逐字段相等；错误位置可断言。
-3. **daemon 集成 seam（复用 `EngineHost` + `spool-testkit` scripted desktop）**：写入含规则的配置 → 喂入窗口事实/Appeared 事实 → 驱动 loop → 断言 Space/Slot/层、Decision、诊断；覆盖用户覆盖、失败重试、事实不可读、stand-in 重建。
+2. **配置归一 seam（复用现有 `slat-config` seam）**：`load_document(source, format) → ConfigValue` 与 `validate(ConfigValue) → LayoutConfig + RuleSet`。跨格式 parity：同一份文档用 JSON/TOML/YAML/Lua 写出，产出的 `LayoutConfig`/`RuleSet` 逐字段相等；错误位置可断言。
+3. **daemon 集成 seam（复用 `EngineHost` + `slat-testkit` scripted desktop）**：写入含规则的配置 → 喂入窗口事实/Appeared 事实 → 驱动 loop → 断言 Space/Slot/层、Decision、诊断；覆盖用户覆盖、失败重试、事实不可读、stand-in 重建。
 4. **平台 seam**：bundle id 读取走 fake `DesktopReading`；真实 NSRunningApplication 读取进 system probe / 真机 case。
 
 **测试先例**：
-- 配置跨格式/回退：现有 `spool-config` 的 `parse_source` 表驱动测试与 `load_from_source` 回退测试。
-- 首见/链插入：`spool-domain` 的 `chain`/`known_spaces` 时序测试。
+- 配置跨格式/回退：现有 `slat-config` 的 `parse_source` 表驱动测试与 `load_from_source` 回退测试。
+- 首见/链插入：`slat-domain` 的 `chain`/`known_spaces` 时序测试。
 - daemon 行为：`engine_host/tests.rs` 的 scripted world + 诊断断言。
 - 真机：`docs/agents/real-machine-regression.md` 的 `RM-*` 模式。
 
@@ -509,7 +509,7 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 | Q11 | min/max 尺寸覆盖 | (a) 本期不做，schema 不接收 (b) 本期支持 per-rule `minSize`/`maxSize` | **(a)**。尺寸在首见时不稳定，且会与窗口三态/ADR-0002 交互；等真实需求再开票。 |
 | Q12 | 配置文件发现与热重载 | (a) 单文件、按扩展名；多个候选时 `init.lua` > `config.toml` > `config.yaml` > `config.yml` > `config.json` 并打印诊断；热重载独立票 (b) 多候选报错 (c) 本期做热重载 | **(a)**。向后兼容、不丢配置；热重载依赖独立票。 |
 | Q13 | 现有默认与 `1/3` 的迁移 | (a) 保留 `default.lua` 作为唯一随包默认，Lua 算术只是前端糖；规范文档用十进制 (b) 把默认迁成 TOML/JSON 并生成 Lua | **(a)**。避免双源；迁移成本低。 |
-| Q14 | 恢复入口 | (a) 新增 `spool rules undo <window-id>`（回可见 Space、清 Decision） (b) 只靠 `spool rescue`/重启 | **(a)**。`rescue` 只召回离屏窗口，救不了被移到另一个 Space 的窗口。 |
+| Q14 | 恢复入口 | (a) 新增 `slat rules undo <window-id>`（回可见 Space、清 Decision） (b) 只靠 `slat rescue`/重启 | **(a)**。`rescue` 只召回离屏窗口，救不了被移到另一个 Space 的窗口。 |
 | Q15 | `firstWindowOfApp` 定义 | (a) 该 pid 在本会话首个被观察到的窗口（被 Ignore 的也计数） (b) 该 pid 首个可布局且未被 Ignore 的窗口 (c) 匹配时该 pid 只有一个窗口 | **(a)**。确定、便宜、可解释；需要更细语义时用多条规则。 |
 | Q16 | 全屏/最小化窗口是否可匹配 | (a) 可匹配；写几何/移动的动作延后到可写（不强制退出全屏/唤醒） (b) 直接不匹配 | **(a)**。`ignore`/`floating` 的判断仍需要匹配；移动类动作延后更安全。 |
 | Q17 | 「跟随焦点 Space」作为动作目标 | (a) 本期不支持；只支持固定 `space` + `follow` (b) 支持 `space = "focused"`（把窗口送到当前焦点 Space） | **(a)**。语义容易和「用户正在看的 Space」漂移；先观察真实需求。 |
@@ -522,8 +522,8 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 - `ratioPresets` 的 `1/3`、`2/3` 在规范格式里必须写成十进制（Lua 文件不用改）。
 - Lua 后置校验没有表项行号，只能给 `config.lua` + 字段路径；规范格式有精确行列。
 - 需要定义多个候选配置文件的发现规则与诊断；否则用户不知道哪份生效。
-- `spool config show` 需要能把随包默认渲染成 JSON/TOML/YAML，否则非 Lua 用户没有起点。
-- `spool config path/check/effective` 的输出与帮助文本要覆盖新格式与优先级。
+- `slat config show` 需要能把随包默认渲染成 JSON/TOML/YAML，否则非 Lua 用户没有起点。
+- `slat config path/check/effective` 的输出与帮助文本要覆盖新格式与优先级。
 
 ## 不在范围内
 
@@ -536,13 +536,13 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 - **跨显示器 ordinal 语义**：`index` 只在窗口所属显示器（或回退焦点显示器）内解析。
 - **持久化 Rule Decision**：不跨 daemon 重启。
 - **对非显示 Space 的窗口做启动收编**：没有 current AX 事实（ADR-0034），不做。
-- **`spool rescue` 语义变更**：不变；恢复被规则移走的窗口用 `rules undo`。
+- **`slat rescue` 语义变更**：不变；恢复被规则移走的窗口用 `rules undo`。
 
 ## 补充说明
 
 - **为什么首条命中而不是合并**：合并需要定义「Space 来自 A、Floating 来自 B」这类组合的优先级，还要处理互斥动作冲突；首条命中把复杂度交给用户可见的列表顺序，诊断也只报一个规则。
 - **为什么规则只裁决一次**：ADR-0032 要求「用户操作结果不被后台回退」。持续重评会让规则在用户手动移动窗口后把它拉回，正是该 ADR 禁止的形态。裁决一次 + 用户覆盖清除 override，是同一原则在规则层的落地。
 - **为什么不给默认规则**：默认规则会移动用户已有窗口；规则是 opt-in 的能力，随包默认必须是空列表。
-- **与 i3/yabai 的差异**：i3 `for_window` 在窗口出现时执行命令，yabai 的 rules 是 ordered signals。Spool 采用「纯数据 + 首条命中 + 一次裁决」，因为 Spool 的 Space/Slot 模型是显式状态，跨 Space 移动必须走 membership 读回（ADR-0013），不能像 X11 那样直接改自己的树。
-- **迁移代价清单（写进票 01/02 的验收）**：新增 TOML/YAML 与 `regex` 依赖；Lua 后置校验没有行号；`ratioPresets` 的 `1/3`/`2/3` 在规范格式里要写十进制；`default.lua` 保持为唯一默认；多个候选配置文件需要发现规则与诊断；`spool config` 子命令的输出要覆盖新格式。
+- **与 i3/yabai 的差异**：i3 `for_window` 在窗口出现时执行命令，yabai 的 rules 是 ordered signals。Slat 采用「纯数据 + 首条命中 + 一次裁决」，因为 Slat 的 Space/Slot 模型是显式状态，跨 Space 移动必须走 membership 读回（ADR-0013），不能像 X11 那样直接改自己的树。
+- **迁移代价清单（写进票 01/02 的验收）**：新增 TOML/YAML 与 `regex` 依赖；Lua 后置校验没有行号；`ratioPresets` 的 `1/3`/`2/3` 在规范格式里要写十进制；`default.lua` 保持为唯一默认；多个候选配置文件需要发现规则与诊断；`slat config` 子命令的输出要覆盖新格式。
 - **与 ADR-0005 的关系**：ADR-0036 修订 ADR-0005。Lua 仍是受支持的作者前端与默认文件格式；沙箱、双预算、整份回退、`config` 子命令语义都不变。改变的是「运行时契约」：规范文档才是契约，Lua 只是产出它的一种方式。

@@ -3,7 +3,7 @@
 > **Status:** `research`（只研究，不改 `crates/` 生产代码）
 > **日期:** 2026-11-24
 > **分支:** `wxxxcxx/overlay-research`（main 的 worktree）
-> **原型:** `/tmp/spool-overlay-probe/`，一次性代码，未提交
+> **原型:** `/tmp/slat-overlay-probe/`，一次性代码，未提交
 > **方法:** `w-research`（问题拆解 → primary source → 最小实验 → 结论/备选）；穿透点击用 `w-prototype` 写一次性 AppKit 验证程序；模块边界用 `w-codebase-design` 的深模块/seam 判据复核
 
 ## 0. 证据等级
@@ -17,7 +17,7 @@
 | `[R]` | 本仓库代码/文档，附 `file:line` |
 | `[U]` | 推测或尚未验证；§12 集中列出 |
 
-> 真机 probe 没有跑：owner 的 daemon 正在运行，且任务明确要求不跑真机 probe。所有窗口实验都是临时进程里的独立窗口，未写入 Spool 状态、未切换 Space、未移动真实指针、未点击。
+> 真机 probe 没有跑：owner 的 daemon 正在运行，且任务明确要求不跑真机 probe。所有窗口实验都是临时进程里的独立窗口，未写入 Slat 状态、未切换 Space、未移动真实指针、未点击。
 
 ---
 
@@ -45,8 +45,8 @@
 
 三条硬约束的 z-order 互斥：
 
-- 焦点底板在真实窗口**之下**：`BelowNormal(1)`（`crates/spool-domain/src/presentation.rs:92`，ADR-0029）。
-- Slot Drag 把手与源/目标轮廓在真实窗口**之上**：`Floating`（`crates/spool-domain/src/presentation.rs:125,152,184`）。
+- 焦点底板在真实窗口**之下**：`BelowNormal(1)`（`crates/slat-domain/src/presentation.rs:92`，ADR-0029）。
+- Slot Drag 把手与源/目标轮廓在真实窗口**之上**：`Floating`（`crates/slat-domain/src/presentation.rs:125,152,184`）。
 - 最大化边框必须在最大化窗口**之上**：`Floating`（ADR-0029 §「为什么最大化是唯一例外」；`.scratch/backdrop-states/spec.md` §3）。
 
 一个 AppKit 窗口只有一个 level，所以「一个窗口画全部」在 level 上不可行。两层是下界，不是设计偏好。
@@ -54,7 +54,7 @@
 ### 1.3 为什么现在可行、以及代价
 
 - 成败关键是「同一窗口内按区域穿透点击」。macOS 27 上存在私有 API `SLSSetWindowEventShape` / `CGSSetWindowEventShape`，可以给**自己的 AppKit 窗口**设置一个「只在这些区域接收事件」的输入形状；[V] 本机实验证明它在 `NSWindow` 和 `NSPanel` 上按预期工作，形状之外 WindowServer 命中测试直接跳过该窗口。
-- 代价是接受一个**私有、无文档、被反向头文件标为 DEPRECATED** 的 SkyLight 写入。仓库已经有 SkyLight 私有读取和 `SLSManagedDisplaySetCurrentSpace` 写入（`crates/spool-platform/src/skylight.rs:11-32,225-249`），并且 `docs/reference/macos-window-management-api-capabilities.md:160` 已经记录过 `SLSSetWindowShape` 一类符号；这不是从零引入一条私有依赖，但确实扩大了写入面。
+- 代价是接受一个**私有、无文档、被反向头文件标为 DEPRECATED** 的 SkyLight 写入。仓库已经有 SkyLight 私有读取和 `SLSManagedDisplaySetCurrentSpace` 写入（`crates/slat-platform/src/skylight.rs:11-32,225-249`），并且 `docs/reference/macos-window-management-api-capabilities.md:160` 已经记录过 `SLSSetWindowShape` 一类符号；这不是从零引入一条私有依赖，但确实扩大了写入面。
 - 最大的非显而易见代价是**显存**：每 Space 每层一个全屏 surface。以 1470×956@2x 估算，单层约 21 MiB；6K 屏单层约 78 MiB。必须由 owner 决定是否接受（§11）。
 
 ### 1.4 不推荐的做法
@@ -63,7 +63,7 @@
 - **`NSView.hitTest` 返回 nil 实现穿透**：不行；[V] 证明 WindowServer 仍然把该窗口当作鼠标命中目标，点击会被窗口吃掉，不会落到下面的 app。
 - **动态切换 `ignoresMouseEvents`**：公共 API，但它是**整窗**属性，不是按区域；用全局 pointer 事件决定何时开/关存在决策延迟与竞态，且窗口处于「接收」状态时，空白区域的点击会被吃掉。只适合作为私有 API 被否决时的降级方案，不适合作为主方案。
 - **一个 `CanJoinAllSpaces` 全局窗口**：ADR-0028 已明确否决；跨 Space 会显示错误内容，且与 per-Space Known Space 状态冲突。
-- **`CGEventTap` 消费并重投鼠标事件**：技术上可做，但要改仓库「pointer 只观察、不消费/不重放」的不变量（`crates/spool-domain/src/pointer.rs:1-6`），给每次点击增加 tap 延迟，还要处理递归与 tap 被系统禁用；风险显著高于私有 input shape。
+- **`CGEventTap` 消费并重投鼠标事件**：技术上可做，但要改仓库「pointer 只观察、不消费/不重放」的不变量（`crates/slat-domain/src/pointer.rs:1-6`），给每次点击增加 tap 延迟，还要处理递归与 tap 被系统禁用；风险显著高于私有 input shape。
 
 ### 1.5 最保守的替代
 
@@ -92,7 +92,7 @@ owner 的原始问题可以拆成六个可独立回答的子问题：
 
 一个方案要算「可行」，必须同时满足：
 
-- **形状内**：点击落在把手上时，事件进入 Spool 的 overlay 窗口，能开始 Split Handle 拖动 / Slot Drag；
+- **形状内**：点击落在把手上时，事件进入 Slat 的 overlay 窗口，能开始 Split Handle 拖动 / Slot Drag；
 - **形状外**：点击落在屏幕其他任何地方时，事件**不进入** overlay，而是落到下面的 app（包括文本选择、窗口拖动、按钮点击）；
 - **拖拽期间**：从把手开始的 mouse-down 之后，overlay 能持续收到 drag/up，即使指针移出把手区域；
 - **无竞态**：不存在「指针刚移出把手、点击已经被 overlay 吃掉」的窗口期。
@@ -128,7 +128,7 @@ $ dlsym(SkyLight, "CGSPointInRegion")         -> FOUND
 
 **语义 [V]**
 
-以下全部在 `/tmp/spool-overlay-probe/` 的一次性程序里验证，窗口是 AppKit `NSWindow` / 非激活 `NSPanel`：
+以下全部在 `/tmp/slat-overlay-probe/` 的一次性程序里验证，窗口是 AppKit `NSWindow` / 非激活 `NSPanel`：
 
 1. **接受 AppKit 窗口**：对 `window.windowNumber` 调用 `SLSSetWindowEventShape(conn, wid, region)` 返回 `CGError 0`，窗口不需要是 SLS 自建窗口，也不需要特殊 entitlement（原型是未签名命令行程序）。
 2. **空形状 = 整窗穿透**：空 region 时，窗口覆盖区域内的 `NSWindow.windowNumber(at:belowWindowWithWindowNumber:)` 返回下面的窗口，而不是 overlay。
@@ -156,7 +156,7 @@ $ dlsym(SkyLight, "CGSPointInRegion")         -> FOUND
 ### 3.4 为什么 `NSView.hitTest` 不行（直接实验）
 
 ```
-$ /tmp/spool-overlay-probe/hitnil
+$ /tmp/slat-overlay-probe/hitnil
 hitTest->nil, ignoresMouseEvents=NO : window=184867 hit=184867 STILL_TARGETED
 hitTest->nil, ignoresMouseEvents=YES: window=184867 hit=179858 passthrough
 ```
@@ -179,8 +179,8 @@ hitTest->nil, ignoresMouseEvents=YES: window=184867 hit=179858 passthrough
 
 ### 3.6 `CGEventTap` 备选
 
-- 仓库已经有一个 **consuming** 的 session tap，但只订阅 `KeyDown`：`crates/spool-platform/src/hotkeys.rs:217`（`1_u64 << CGEventType::KeyDown.0`）。把它扩展到鼠标事件在技术上可行：tap 回调可以返回 `NULL` 消费事件，也可以修改事件后返回。`[D]`
-- 但要做到「把手区域给 Spool、其余给下面的 app」，需要在 tap 里判断位置，并对把手点击做某种重定向。可行路径是：消费原始事件 → 自己向 overlay 投递一个合成事件。代价：
+- 仓库已经有一个 **consuming** 的 session tap，但只订阅 `KeyDown`：`crates/slat-platform/src/hotkeys.rs:217`（`1_u64 << CGEventType::KeyDown.0`）。把它扩展到鼠标事件在技术上可行：tap 回调可以返回 `NULL` 消费事件，也可以修改事件后返回。`[D]`
+- 但要做到「把手区域给 Slat、其余给下面的 app」，需要在 tap 里判断位置，并对把手点击做某种重定向。可行路径是：消费原始事件 → 自己向 overlay 投递一个合成事件。代价：
   - 每次点击都过 tap，增加全局输入延迟；
   - 合成事件会再次经过 tap，需要递归保护；
   - 合成事件的目标窗口/坐标语义不等于原始事件；
@@ -274,13 +274,13 @@ dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus
 
 **结论：seam 已经存在，不需要新 port。**
 
-- `InteractionPresenting`（`crates/spool-domain/src/overlay.rs:32-61`）已经是一个**深模块**：接口只有 5 个方法（更新 slot handle、按 Space 更新 split handles、呈现 feedback、按 Known Space 退休、设 cursor），背后藏着全部 AppKit 窗口/层级/生命周期。把「N 个窗口」换成「1 个窗口 + N 个 layer」是**实现替换**，daemon 的调用点与 domain 完全不变。这正是 `w-codebase-design` 说的「接口即测试面」：确定性测试仍然穿过同一个接口。
-- 新的全屏窗口/region/坐标转换应该是 `spool-platform` 内部的 **internal seam**，不是 trait：
+- `InteractionPresenting`（`crates/slat-domain/src/overlay.rs:32-61`）已经是一个**深模块**：接口只有 5 个方法（更新 slot handle、按 Space 更新 split handles、呈现 feedback、按 Known Space 退休、设 cursor），背后藏着全部 AppKit 窗口/层级/生命周期。把「N 个窗口」换成「1 个窗口 + N 个 layer」是**实现替换**，daemon 的调用点与 domain 完全不变。这正是 `w-codebase-design` 说的「接口即测试面」：确定性测试仍然穿过同一个接口。
+- 新的全屏窗口/region/坐标转换应该是 `slat-platform` 内部的 **internal seam**，不是 trait：
   - 只有一个 adapter（真实 AppKit/SkyLight），没有第二个实现，按「一个 adapter 意味着假想的 seam」原则，不要引入 trait；
   - 纯函数 `window_local_rect` / `input_shape_rects` 可以直接单元测试；
-  - 私有 SkyLight 调用只能出现在 `spool-platform`（`scripts/check-workspace` 会拒绝 `spool-platform` 之外的 Apple token 与 `unsafe`，见 `scripts/check-workspace:368-375`）。
-- 视觉常量继续由 `spool-domain::presentation` 拥有；`spool-platform` 只做映射。`scripts/check-workspace:383-392` 会拒绝 `controlAccentColor`/`whiteColor`/`NSVisualEffectMaterial::` 等 token 出现在 `presentation.rs` 之外，所以新 overlay 代码必须继续从 `presentation::color()`/`material()` 取值。
-- 如果要新增模块文件（例如 `crates/spool-platform/src/overlay_window.rs`），其中的 item 应保持 `pub(crate)`；带 `pub` item 的新文件需要同时加入 `scripts/check-workspace` 的 `PUBLIC_FILE_ALLOWLIST`（`scripts/check-workspace:120-131`）。AGENTS.md 要求「改动边界时必须在同一提交同步 guard」。
+  - 私有 SkyLight 调用只能出现在 `slat-platform`（`scripts/check-workspace` 会拒绝 `slat-platform` 之外的 Apple token 与 `unsafe`，见 `scripts/check-workspace:368-375`）。
+- 视觉常量继续由 `slat-domain::presentation` 拥有；`slat-platform` 只做映射。`scripts/check-workspace:383-392` 会拒绝 `controlAccentColor`/`whiteColor`/`NSVisualEffectMaterial::` 等 token 出现在 `presentation.rs` 之外，所以新 overlay 代码必须继续从 `presentation::color()`/`material()` 取值。
+- 如果要新增模块文件（例如 `crates/slat-platform/src/overlay_window.rs`），其中的 item 应保持 `pub(crate)`；带 `pub` item 的新文件需要同时加入 `scripts/check-workspace` 的 `PUBLIC_FILE_ALLOWLIST`（`scripts/check-workspace:120-131`）。AGENTS.md 要求「改动边界时必须在同一提交同步 guard」。
 - 诊断接口 `InteractionWindowAttributes`（`system_interaction.rs:116-137`）今天描述的是「每个把手一个窗口」。合并后它必须改成「每 Space 一个窗口 + N 个 layer + input shape 矩形」；这是**接口变化**，会影响 system probe 与测试账本（§9）。
 
 ---
@@ -392,10 +392,10 @@ dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus
 
 ### 7.4 Stage Manager
 
-- Spool 在 Stage Manager 开启时**全局暂停**：`set_stage_manager_enabled` 设置 `PauseReason::StageManager`（`crates/spool-domain/src/engine.rs:185-194`），`effective_tiling_enabled()` 变 false（`:177-179`）。
+- Slat 在 Stage Manager 开启时**全局暂停**：`set_stage_manager_enabled` 设置 `PauseReason::StageManager`（`crates/slat-domain/src/engine.rs:185-194`），`effective_tiling_enabled()` 变 false（`:177-179`）。
 - 暂停路径会 `retain_split_handle_spaces(空)`、`backdrop.present(None,None)`（`engine_host.rs:450-456,2830-2836`），即所有 overlay 退休/隐藏。
 - 因此**不需要为 Stage Manager 设计特殊的 overlay 绑定**；需要验证的是「暂停时全屏 overlay 确实不出现、不残留在 stage strip / Mission Control」。这是真机项（§12）。
-- 如果将来 Spool 要在 Stage Manager 下继续显示 overlay，再单独设计；不在本方案范围。
+- 如果将来 Slat 要在 Stage Manager 下继续显示 overlay，再单独设计；不在本方案范围。
 
 ### 7.5 原生全屏 app
 
@@ -449,22 +449,22 @@ dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus
 
 | 模块 | 改动 | 风险 |
 | --- | --- | --- |
-| `crates/spool-platform/src/system_interaction.rs` | 用「每 Space 一个 T 层窗口 + layer 注册表」替换 `SplitHandleWindow`/`SlotDragHandleWindow`/`SlotDragFeedbackWindow`；`InteractionPresenting` 实现保持不变 | 中；文件大、测试/probe 依赖窗口属性 |
-| 新 `crates/spool-platform/src/overlay_window.rs`（或并入 `system_interaction.rs`） | 全屏 panel 工厂、layer host、`window_local_rect`、input shape 构建、SkyLight 调用封装 | 中；必须保持 `pub(crate)` 或同步 guard |
-| `crates/spool-platform/src/skylight.rs` | 增加 `SLSSetWindowEventShape` / `CGSNewRegionWithRect` / `CGSUnionRegionWithRect` / `CGSReleaseRegion` 的 dlsym 与 C ABI 封装；能力探测 | 中；私有 ABI、CF 生命周期 |
-| `crates/spool-platform/src/presentation.rs` | 不需要新视觉常量；继续做 spec → AppKit 映射 | 低 |
-| `crates/spool-domain/src/presentation.rs` | 阶段 1 不需要改。阶段 2 按 backdrop-states 增加每状态的 background/border spec | 低/中 |
-| `crates/spool-daemon/src/engine_host.rs` | 阶段 1 调用点不变（`InteractionPresenting` 签名不变）。阶段 2 `present_focus_backdrop` → `present_backdrop`（backdrop-states） | 低 |
-| `crates/spool-platform/src/bin/spool_system_probe/interaction.rs` | 重写窗口契约 probe：从「每 handle 一个窗口」改为「每 Space 一个窗口 + input shape + layer 数」；用 `NSWindow.windowNumber(at:)` 做穿透 readback | 中；真机 probe |
-| `crates/spool-daemon/src/engine_host/tests.rs` / domain tests | 阶段 1 基本不变；窗口属性相关断言需要改 | 低/中 |
+| `crates/slat-platform/src/system_interaction.rs` | 用「每 Space 一个 T 层窗口 + layer 注册表」替换 `SplitHandleWindow`/`SlotDragHandleWindow`/`SlotDragFeedbackWindow`；`InteractionPresenting` 实现保持不变 | 中；文件大、测试/probe 依赖窗口属性 |
+| 新 `crates/slat-platform/src/overlay_window.rs`（或并入 `system_interaction.rs`） | 全屏 panel 工厂、layer host、`window_local_rect`、input shape 构建、SkyLight 调用封装 | 中；必须保持 `pub(crate)` 或同步 guard |
+| `crates/slat-platform/src/skylight.rs` | 增加 `SLSSetWindowEventShape` / `CGSNewRegionWithRect` / `CGSUnionRegionWithRect` / `CGSReleaseRegion` 的 dlsym 与 C ABI 封装；能力探测 | 中；私有 ABI、CF 生命周期 |
+| `crates/slat-platform/src/presentation.rs` | 不需要新视觉常量；继续做 spec → AppKit 映射 | 低 |
+| `crates/slat-domain/src/presentation.rs` | 阶段 1 不需要改。阶段 2 按 backdrop-states 增加每状态的 background/border spec | 低/中 |
+| `crates/slat-daemon/src/engine_host.rs` | 阶段 1 调用点不变（`InteractionPresenting` 签名不变）。阶段 2 `present_focus_backdrop` → `present_backdrop`（backdrop-states） | 低 |
+| `crates/slat-platform/src/bin/slat_system_probe/interaction.rs` | 重写窗口契约 probe：从「每 handle 一个窗口」改为「每 Space 一个窗口 + input shape + layer 数」；用 `NSWindow.windowNumber(at:)` 做穿透 readback | 中；真机 probe |
+| `crates/slat-daemon/src/engine_host/tests.rs` / domain tests | 阶段 1 基本不变；窗口属性相关断言需要改 | 低/中 |
 | `.scratch/rust-core-rewrite/test-ledger.toml` | `overlayplacementtests-1` 的 replacement 明确包含 `system_interaction.rs` 与 system probe；重写测试时必须同一提交更新账本 | 流程要求 |
-| `scripts/check-workspace` | 若新增带 `pub` item 的模块，加入 `PUBLIC_FILE_ALLOWLIST`；Apple token/unsafe 仍在 `spool-platform` 内，无需改 | 流程要求 |
+| `scripts/check-workspace` | 若新增带 `pub` item 的模块，加入 `PUBLIC_FILE_ALLOWLIST`；Apple token/unsafe 仍在 `slat-platform` 内，无需改 | 流程要求 |
 
 ### 9.2 分阶段
 
 **Phase 0 — 能力探测与一次性验证（不动产品行为）**
 
-- 在 `spool-platform` 内加一个不导出的能力探测：dlsym 四个符号；创建一个小的**不透明**测试窗口（例如 8×8；透明窗口会被 `windowNumber(at:)` 的透明规则跳过，造成假阳性），先用 `NSWindow.windowNumber(at:)` 确认它本来是命中目标，再设置空 shape 并确认它变成穿透，然后销毁。
+- 在 `slat-platform` 内加一个不导出的能力探测：dlsym 四个符号；创建一个小的**不透明**测试窗口（例如 8×8；透明窗口会被 `windowNumber(at:)` 的透明规则跳过，造成假阳性），先用 `NSWindow.windowNumber(at:)` 确认它本来是命中目标，再设置空 shape 并确认它变成穿透，然后销毁。
 - 失败则 `Unsupported`，不启用全屏 overlay。
 - 产物：一个确定性测试（符号存在性）+ 一个 system probe case（真实穿透）。
 - 这一步可以独立提交、独立回滚。
@@ -476,7 +476,7 @@ dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus
 - `InteractionPresenting` 不变；daemon 不变。
 - 保留 focus backdrop 现状。
 - 收益：`L+1 → 2` 常驻窗口；拖动瞬态 `L → 0`；拓扑变化/拖动不再创建 NSWindow。
-- 回滚：`crates/spool-daemon/src/lib.rs:191` 的 `SystemInteraction::new` 换回旧 presenter（保留旧实现一个版本），或直接 revert 该提交。这是一个**组合根**替换，不是运行时 fallback。
+- 回滚：`crates/slat-daemon/src/lib.rs:191` 的 `SystemInteraction::new` 换回旧 presenter（保留旧实现一个版本），或直接 revert 该提交。这是一个**组合根**替换，不是运行时 fallback。
 
 **Phase 2 — B 层合并（等 backdrop-states）**
 
@@ -606,7 +606,7 @@ dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus
 
 ### 13.1 本机原型与原始输出
 
-原型目录：`/tmp/spool-overlay-probe/`（一次性，未提交）。所有程序都是命令行 AppKit 程序，创建临时窗口后立即 `orderOut`，不写 Spool 状态。
+原型目录：`/tmp/slat-overlay-probe/`（一次性，未提交）。所有程序都是命令行 AppKit 程序，创建临时窗口后立即 `orderOut`，不写 Slat 状态。
 
 **没有做的事**：没有切换 Space、没有移动真实指针、没有 post 任何鼠标事件、没有点击任何 app。命中测试统一使用公开的 `+[NSWindow windowNumberAtPoint:belowWindowWithWindowNumber:]`——Apple 文档明确说它「uses the same rules as mouse-down hit-testing」，并且会跳过 transparent / `ignoresMouseEvents` 的窗口。因此它是「WindowServer 会把这次 mouse-down 派给哪个窗口」的公开代理，而不是我们自己发明的判据。真实的「点击进入 app 后发生什么」仍需真机验证（§12）。
 
@@ -730,38 +730,38 @@ NSPanel wid=184869 nonactivating=1  left-shape(x<100): in(350,450)=HIT  out(450,
 
 | 事实 | 位置 |
 | --- | --- |
-| Focus Backdrop 视觉 spec（HudWindow、BelowNormal(1)、白 1pt） | `crates/spool-domain/src/presentation.rs:75-102` |
-| Slot Drag Handle spec（Floating） | `crates/spool-domain/src/presentation.rs:104-133` |
-| Slot Drag 源/目标 spec（Floating、3/2/4pt） | `crates/spool-domain/src/presentation.rs:135-193` |
-| `InteractionPresentationSpec` | `crates/spool-domain/src/presentation.rs:195-228` |
-| Focus Backdrop 几何（bubble = 容器矩形、圆角 = window + padding） | `crates/spool-domain/src/focus.rs:128-160` |
-| `FocusBackdropPresenting` port | `crates/spool-domain/src/focus.rs:184-187` |
-| `InteractionPresenting` port | `crates/spool-domain/src/overlay.rs:32-61` |
-| Split Handle placement（每个 sibling 边界一个） | `crates/spool-domain/src/overlay.rs:90-199` |
-| Split Handle drag 状态 | `crates/spool-domain/src/overlay.rs:210-291` |
-| Slot Drag feedback（源 + 所有目标） | `crates/spool-domain/src/slot_drag.rs:71-87,156-178` |
-| Focus Backdrop 每 Space 一个窗口 | `crates/spool-platform/src/focus_backdrop.rs:19,89-94,98-144` |
-| Split Handle 每 handle 一个窗口 | `crates/spool-platform/src/system_interaction.rs:177,329-332,443-496` |
-| Slot Drag Handle 每 Space 一个窗口 | `crates/spool-platform/src/system_interaction.rs:181,263-266,516-558` |
-| Slot Drag Feedback 每次拖动创建/销毁 | `crates/spool-platform/src/system_interaction.rs:182,279-298,569-615` |
-| 非激活 panel / 无阴影 / clear 背景 | `crates/spool-platform/src/system_interaction.rs:666-708` |
-| `acceptsFirstMouse` / cursor tracking | `crates/spool-platform/src/system_interaction.rs:29-113,658-664` |
-| Stand-In 每窗口一个 NSWindow | `crates/spool-platform/src/system_standin.rs:158-163,275-349` |
-| SkyLight 私有符号加载 | `crates/spool-platform/src/skylight.rs:11-32,169-223` |
-| 指针事件只观察、不消费/不重放 | `crates/spool-domain/src/pointer.rs:1-6` |
-| 全局/本地 pointer monitor | `crates/spool-platform/src/system_event_sources.rs:94-153` |
-| 现有 consuming tap 只订阅 KeyDown | `crates/spool-platform/src/hotkeys.rs:204-256`（mask 在 `:217`） |
-| 可见 Space 的把手创建 + Known Space 退休 | `crates/spool-daemon/src/engine_host.rs:2787-2810` |
-| 焦点底板 present / coverage 规则 | `crates/spool-daemon/src/engine_host.rs:3065-3132` |
-| 暂停/Stage Manager 清理 overlay | `crates/spool-daemon/src/engine_host.rs:450-456,2830-2836` |
-| Stage Manager 全局暂停 | `crates/spool-domain/src/engine.rs:177-194` |
-| `visible_spaces` + owner display | `crates/spool-daemon/src/engine_host.rs:2285-2304` |
-| presenter 组合根 | `crates/spool-daemon/src/lib.rs:180-208`（`SystemInteraction::new` 在 `:191`） |
-| system probe 的 per-window 契约 | `crates/spool-platform/src/bin/spool_system_probe/interaction.rs:816-916` |
-| 窗口属性诊断结构 | `crates/spool-platform/src/system_interaction.rs:116-137` |
+| Focus Backdrop 视觉 spec（HudWindow、BelowNormal(1)、白 1pt） | `crates/slat-domain/src/presentation.rs:75-102` |
+| Slot Drag Handle spec（Floating） | `crates/slat-domain/src/presentation.rs:104-133` |
+| Slot Drag 源/目标 spec（Floating、3/2/4pt） | `crates/slat-domain/src/presentation.rs:135-193` |
+| `InteractionPresentationSpec` | `crates/slat-domain/src/presentation.rs:195-228` |
+| Focus Backdrop 几何（bubble = 容器矩形、圆角 = window + padding） | `crates/slat-domain/src/focus.rs:128-160` |
+| `FocusBackdropPresenting` port | `crates/slat-domain/src/focus.rs:184-187` |
+| `InteractionPresenting` port | `crates/slat-domain/src/overlay.rs:32-61` |
+| Split Handle placement（每个 sibling 边界一个） | `crates/slat-domain/src/overlay.rs:90-199` |
+| Split Handle drag 状态 | `crates/slat-domain/src/overlay.rs:210-291` |
+| Slot Drag feedback（源 + 所有目标） | `crates/slat-domain/src/slot_drag.rs:71-87,156-178` |
+| Focus Backdrop 每 Space 一个窗口 | `crates/slat-platform/src/focus_backdrop.rs:19,89-94,98-144` |
+| Split Handle 每 handle 一个窗口 | `crates/slat-platform/src/system_interaction.rs:177,329-332,443-496` |
+| Slot Drag Handle 每 Space 一个窗口 | `crates/slat-platform/src/system_interaction.rs:181,263-266,516-558` |
+| Slot Drag Feedback 每次拖动创建/销毁 | `crates/slat-platform/src/system_interaction.rs:182,279-298,569-615` |
+| 非激活 panel / 无阴影 / clear 背景 | `crates/slat-platform/src/system_interaction.rs:666-708` |
+| `acceptsFirstMouse` / cursor tracking | `crates/slat-platform/src/system_interaction.rs:29-113,658-664` |
+| Stand-In 每窗口一个 NSWindow | `crates/slat-platform/src/system_standin.rs:158-163,275-349` |
+| SkyLight 私有符号加载 | `crates/slat-platform/src/skylight.rs:11-32,169-223` |
+| 指针事件只观察、不消费/不重放 | `crates/slat-domain/src/pointer.rs:1-6` |
+| 全局/本地 pointer monitor | `crates/slat-platform/src/system_event_sources.rs:94-153` |
+| 现有 consuming tap 只订阅 KeyDown | `crates/slat-platform/src/hotkeys.rs:204-256`（mask 在 `:217`） |
+| 可见 Space 的把手创建 + Known Space 退休 | `crates/slat-daemon/src/engine_host.rs:2787-2810` |
+| 焦点底板 present / coverage 规则 | `crates/slat-daemon/src/engine_host.rs:3065-3132` |
+| 暂停/Stage Manager 清理 overlay | `crates/slat-daemon/src/engine_host.rs:450-456,2830-2836` |
+| Stage Manager 全局暂停 | `crates/slat-domain/src/engine.rs:177-194` |
+| `visible_spaces` + owner display | `crates/slat-daemon/src/engine_host.rs:2285-2304` |
+| presenter 组合根 | `crates/slat-daemon/src/lib.rs:180-208`（`SystemInteraction::new` 在 `:191`） |
+| system probe 的 per-window 契约 | `crates/slat-platform/src/bin/slat_system_probe/interaction.rs:816-916` |
+| 窗口属性诊断结构 | `crates/slat-platform/src/system_interaction.rs:116-137` |
 | ADR-0028 常驻把手 + macOS 管显隐 | `docs/adr/0028-handle-windows-stay-resident-and-macos-owns-space-visibility.md` |
 | ADR-0029 backdrop 状态指示器 | `docs/adr/0029-backdrop-is-a-state-indicator.md`（在 `wxxxcxx/backdrop-states` worktree） |
-| backdrop-states spec | `/Users/W/.orca/workspaces/spool/backdrop-states/.scratch/backdrop-states/spec.md` |
+| backdrop-states spec | `/Users/W/.orca/workspaces/slat/backdrop-states/.scratch/backdrop-states/spec.md` |
 | 私有 API 能力清单（含 SLSSetWindowShape） | `docs/reference/macos-window-management-api-capabilities.md:160` |
 | 私有路径政策（探测/readback/降级） | `.scratch/private-windowserver-fast-path/spec.md` |
 | 窗口 first-order 决定 Space 归属 | `.scratch/standin-space/spec.md:9` |

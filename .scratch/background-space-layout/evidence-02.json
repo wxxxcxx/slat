@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/background-space-layout/issues/02-bg-space-discovery-and-budget.md",
   "outcome": "PASS",
   "runtime_commit": "ec430295cbfc6e62b4cdbb1500383124995875fb",
@@ -11,7 +11,7 @@
     {
       "command": "cargo test --workspace",
       "status": "PASS",
-      "detail": "workspace tests passed, 0 failed (spool-daemon 936 passed incl. 12 new background discovery tests; spool-domain 546 passed; spool-platform 363 passed)"
+      "detail": "workspace tests passed, 0 failed (slat-daemon 936 passed incl. 12 new background discovery tests; slat-domain 546 passed; slat-platform 363 passed)"
     },
     {
       "command": "swift test --package-path .",
@@ -45,9 +45,9 @@
     }
   ],
   "deterministic_assertions": [
-    "Domain WindowReading has default off_space_window_facts returning Ok(None), preserving mock compatibility; OffSpaceWindowFacts carries role/subrole/min_size/max_size/title/frame plus titlebar/resizable/minimized/fullscreen and domain is_standard_window/is_tiling_eligible predicates (crates/spool-domain/src/ports/{read,types}.rs).",
-    "SystemDesktop implements off_space_window_facts via accessibility/remote.rs read_off_space_window_facts, reusing locate_window_remotely's _AXUIElementCreateWithRemoteToken locator, (pid, CGWindowID) cache and REMOTE_SCAN_BUDGET, propagating errors with no production unwrap/expect (crates/spool-platform/src/accessibility/remote.rs, crates/spool-platform/src/system_desktop/window_reading.rs).",
-    "BackgroundSpaceDiscovery maintains a bounded (64) deduplicating queue, rejected-pair memoization, exponential failure cooldown with max 3 attempts, and bg_layout_dirty BTreeSet plus bounded hydrated facts retained for ticket 03 (crates/spool-daemon/src/engine_host/space/bg_discovery.rs).",
+    "Domain WindowReading has default off_space_window_facts returning Ok(None), preserving mock compatibility; OffSpaceWindowFacts carries role/subrole/min_size/max_size/title/frame plus titlebar/resizable/minimized/fullscreen and domain is_standard_window/is_tiling_eligible predicates (crates/slat-domain/src/ports/{read,types}.rs).",
+    "SystemDesktop implements off_space_window_facts via accessibility/remote.rs read_off_space_window_facts, reusing locate_window_remotely's _AXUIElementCreateWithRemoteToken locator, (pid, CGWindowID) cache and REMOTE_SCAN_BUDGET, propagating errors with no production unwrap/expect (crates/slat-platform/src/accessibility/remote.rs, crates/slat-platform/src/system_desktop/window_reading.rs).",
+    "BackgroundSpaceDiscovery maintains a bounded (64) deduplicating queue, rejected-pair memoization, exponential failure cooldown with max 3 attempts, and bg_layout_dirty BTreeSet plus bounded hydrated facts retained for ticket 03 (crates/slat-daemon/src/engine_host/space/bg_discovery.rs).",
     "Only non-visible SpaceType::UserDesktop Spaces are enqueued; FullscreenApp and Other are skipped; windows claimed by a visible Space or rule-ignored are skipped (bg_discovery.rs; test fullscreen_and_other_spaces_are_strictly_skipped).",
     "Startup and every global membership sync enqueue unadmitted background windows; reconcile tick drains before scheduler gate with foreground yield on active layout transition, frame animation, split-handle drag and Slot Drag, and a fixed budget of 2 items per tick (space/sync.rs, reconcile/tick.rs; tests foreground_drag_yields_the_background_tick_and_resumes_after_release, foreground_slot_drag_yields_the_background_tick, foreground_layout_transition_yields_the_background_tick, background_discovery_strictly_respects_the_per_tick_budget).",
     "Admission rejects AXDialog/AXSheet/popover and routes standard non-tiling windows to the Floating Layer; tiling standard windows are inserted with FocusOwner::None and never change current_space() or focus, marking bg_layout_dirty (tests background_user_desktop_standard_window_is_admitted_without_mutating_current_space, background_nonstandard_windows_are_rejected_before_tree_admission, non_tiling_standard_window_goes_to_the_floating_layer_not_the_tiling_chain).",

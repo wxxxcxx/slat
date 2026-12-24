@@ -4,7 +4,7 @@
             "type": "swift",
             "request": "launch",
             "args": [],
-            "cwd": "${workspaceFolder:spool}",
+            "cwd": "${workspaceFolder:slat}",
             "name": "Debug OrcaLimitsExample",
             "target": "OrcaLimitsExample",
             "configuration": "debug",
@@ -14,7 +14,7 @@
             "type": "swift",
             "request": "launch",
             "args": [],
-            "cwd": "${workspaceFolder:spool}",
+            "cwd": "${workspaceFolder:slat}",
             "name": "Release OrcaLimitsExample",
             "target": "OrcaLimitsExample",
             "configuration": "release",
@@ -24,41 +24,41 @@
             "type": "swift",
             "request": "launch",
             "args": [],
-            "cwd": "${workspaceFolder:spool}",
-            "name": "Debug spool",
-            "target": "spool",
+            "cwd": "${workspaceFolder:slat}",
+            "name": "Debug slat",
+            "target": "slat",
             "configuration": "debug",
-            "preLaunchTask": "swift: Build Debug spool"
+            "preLaunchTask": "swift: Build Debug slat"
         },
         {
             "type": "swift",
             "request": "launch",
             "args": [],
-            "cwd": "${workspaceFolder:spool}",
-            "name": "Release spool",
-            "target": "spool",
+            "cwd": "${workspaceFolder:slat}",
+            "name": "Release slat",
+            "target": "slat",
             "configuration": "release",
-            "preLaunchTask": "swift: Build Release spool"
+            "preLaunchTask": "swift: Build Release slat"
         },
         {
             "type": "swift",
             "request": "launch",
             "args": [],
-            "cwd": "${workspaceFolder:spool}",
-            "name": "Debug SpoolApp",
-            "target": "SpoolApp",
+            "cwd": "${workspaceFolder:slat}",
+            "name": "Debug SlatApp",
+            "target": "SlatApp",
             "configuration": "debug",
-            "preLaunchTask": "swift: Build Debug SpoolApp"
+            "preLaunchTask": "swift: Build Debug SlatApp"
         },
         {
             "type": "swift",
             "request": "launch",
             "args": [],
-            "cwd": "${workspaceFolder:spool}",
-            "name": "Release SpoolApp",
-            "target": "SpoolApp",
+            "cwd": "${workspaceFolder:slat}",
+            "name": "Release SlatApp",
+            "target": "SlatApp",
             "configuration": "release",
-            "preLaunchTask": "swift: Build Release SpoolApp"
+            "preLaunchTask": "swift: Build Release SlatApp"
         }
     ]
 }

@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "runtime_commit": "5b59760264533acf62d4df23fc4a17254127ed66",
   "outcome": "PASS",
   "profiles": {
@@ -17,11 +17,11 @@
       "status": "PASS"
     },
     {
-      "command": "target/debug/spool-system-probe --case RM-WRITE-001 --json",
+      "command": "target/debug/slat-system-probe --case RM-WRITE-001 --json",
       "status": "PASS"
     },
     {
-      "command": "target/debug/spool-system-probe --case RM-DESKTOP-001 --json",
+      "command": "target/debug/slat-system-probe --case RM-DESKTOP-001 --json",
       "status": "PASS"
     }
   ],

@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "27c80916",
   "profiles": {
@@ -26,7 +26,7 @@
     {
       "check": "dismiss only hides the platform proxy: the window number and the decoded picture survive, so dismiss -> present without a fresh capture reuses both.",
       "status": "PASS",
-      "detail": "crates/spool-platform/tests/standin_first_present_band.rs (harness = false, real NSWindow on the AppKit main thread): after dismiss presented_count == 0 and resident_count == 1; the re-presented stand-in reports the same window_id and snapshot_picture_installed is unchanged; band.has_contents stays true from the retained picture. Before the change the same test failed on `dismiss still retires the proxy` (verified red)."
+      "detail": "crates/slat-platform/tests/standin_first_present_band.rs (harness = false, real NSWindow on the AppKit main thread): after dismiss presented_count == 0 and resident_count == 1; the re-presented stand-in reports the same window_id and snapshot_picture_installed is unchanged; band.has_contents stays true from the retained picture. Before the change the same test failed on `dismiss still retires the proxy` (verified red)."
     },
     {
       "check": "Explicit retire drops the proxy and a later present builds a fresh window; retire_all still drops everything.",
@@ -51,7 +51,7 @@
     {
       "check": "The real-machine probe describes the new lifecycle instead of asserting destroy-on-dismiss.",
       "status": "COMPILED_NOT_RUN",
-      "detail": "crates/spool-platform/src/bin/spool_system_probe/capture_and_standin.rs now asserts dismiss hides + keeps the window number, re-present reuses it, and retire drops it. The probe is real-machine only and was NOT executed in this dispatch."
+      "detail": "crates/slat-platform/src/bin/slat_system_probe/capture_and_standin.rs now asserts dismiss hides + keeps the window number, re-present reuses it, and retire drops it. The probe is real-machine only and was NOT executed in this dispatch."
     },
     {
       "check": "Only a wrong-Space rebuild retires; a same-Space rect rebuild hides, and nine engine_host tests pin which path each call site takes.",

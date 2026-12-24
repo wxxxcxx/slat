@@ -1,21 +1,21 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/layer-model/issues/02-proxy-landing-by-facts.md",
   "outcome": "PASS",
   "note": "Deterministic only; no desktop run. The real-machine observation stays unchecked for ticket 07.",
   "commands": [
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS",
       "detail": "301 passed (base 295; +6 standin landing tests)"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "531 passed (base 527; +4 settle tests)"
     },
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "lib 194 passed (main's Underlay merge added 7), probe/bin 91 passed, standin_first_present_band harness PASS"
     },
@@ -25,14 +25,14 @@
     }
   ],
   "test_counts": {
-    "spool-domain_tests_base_07859ff1": 295,
-    "spool-domain_tests_now": 301,
-    "spool-daemon_tests_base_07859ff1": 527,
-    "spool-daemon_tests_now": 531,
-    "spool-platform_tests_base_07859ff1": 278,
-    "spool-platform_tests_now": 285,
+    "slat-domain_tests_base_07859ff1": 295,
+    "slat-domain_tests_now": 301,
+    "slat-daemon_tests_base_07859ff1": 527,
+    "slat-daemon_tests_now": 531,
+    "slat-platform_tests_base_07859ff1": 278,
+    "slat-platform_tests_now": 285,
     "explanation": "Only additions. No existing test was removed, renamed or merged, so the test ledger needs no update.",
-    "spool-platform_note": "counted after rebasing onto 95066364 (main's Underlay work added 7 declarations); spool-platform has no declaration change from this ticket"
+    "slat-platform_note": "counted after rebasing onto 95066364 (main's Underlay work added 7 declarations); slat-platform has no declaration change from this ticket"
   },
   "real_machine": "pending: target window on another Space / minimized / off screen keeps the proxy after a presentation ends. Deferred to ticket 07."
 }

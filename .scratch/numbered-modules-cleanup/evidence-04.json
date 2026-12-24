@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "ed7a59383a65923b315881183045d47e1919d76e",
   "profiles": {},
@@ -9,7 +9,7 @@
       "status": "PASS"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS"
     },
     {
@@ -32,11 +32,11 @@
   "runs": [],
   "manual_observations": [
     {
-      "check": "The 20 numbered chunks are gone: `rg 'handle_[0-9]|hover_[0-9]|maximize_[0-9]|membership_[0-9]|park_[0-9]|reconcile_[0-9]|rules_[0-9]' crates/spool-daemon/src` returns nothing. The only hit before the last edit was a comment in hover_follow.rs naming `hover_2`, which now names tests/hover/visible_difference.rs.",
+      "check": "The 20 numbered chunks are gone: `rg 'handle_[0-9]|hover_[0-9]|maximize_[0-9]|membership_[0-9]|park_[0-9]|reconcile_[0-9]|rules_[0-9]' crates/slat-daemon/src` returns nothing. The only hit before the last edit was a comment in hover_follow.rs naming `hover_2`, which now names tests/hover/visible_difference.rs.",
       "status": "PASS"
     },
     {
-      "check": "Test count unchanged: `cargo test -p spool-daemon` reports 699 passed / 0 failed before and after the re-cut, `cargo test -p spool-daemon -- --list` lists 699 identities both times, and the sorted set of 699 function names is identical. 212 identities were removed from their old paths and 212 re-added under the new ones.",
+      "check": "Test count unchanged: `cargo test -p slat-daemon` reports 699 passed / 0 failed before and after the re-cut, `cargo test -p slat-daemon -- --list` lists 699 identities both times, and the sorted set of 699 function names is identical. 212 identities were removed from their old paths and 212 re-added under the new ones.",
       "status": "PASS"
     },
     {
@@ -56,7 +56,7 @@
       "status": "PASS"
     },
     {
-      "check": ".scratch/rust-core-rewrite/test-ledger.toml records the new home of every moved Rust test identity in spoolostests-1's replacement array, one array element per source file, so `scripts/check-ledger --worktree` matches each removed identity literally and exits 0.",
+      "check": ".scratch/rust-core-rewrite/test-ledger.toml records the new home of every moved Rust test identity in slatostests-1's replacement array, one array element per source file, so `scripts/check-ledger --worktree` matches each removed identity literally and exits 0.",
       "status": "PASS"
     }
   ]

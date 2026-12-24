@@ -222,7 +222,7 @@ pub struct RecentWindowSnapshot {
 
 字段顺序与分组就是接口文档的一部分：**日期只覆盖 AX 事实**。
 
-### 4.2 `spool-platform::window_snapshot` 内部
+### 4.2 `slat-platform::window_snapshot` 内部
 
 ```rust
 struct RetainedWindowFacts {
@@ -341,7 +341,7 @@ if let Some((window_id, element)) = accessibility::on_screen_focused_or_main(pid
 - `EnumerationGapReporter` 的文案与字段改用 `EnumerationGapReason` / 计数；报告时机仍由 `request_id` 代次约束。
 - `WindowSnapshotCache` 的 `prepare` / `ensure_ready` / `commit` / `invalidate` 签名与语义不变；账本只在 `publish` 里更新，因此被拒绝的旧代不会污染年龄或修剪。
 
-**测试影响。** 守护进程与 testkit 的 fake 只需补一个 `RecentWindowSnapshot` 字面量字段（`engine_host/tests.rs:417` 一处；`spool-testkit` 不构造它）；平台内部有三处 `window_snapshot::WindowSnapshot` 测试字面量与两处 `WindowEnumerationGap` 字面量。全部落在 `#[cfg(test)]` 内，按仓库契约不构成 runtime change，也不改变任何确定性测试的语义。新增的平台内部纯函数（`enumeration_gap`、`facts_age`、`has_on_screen_window`）可以直接单测，不需要真实 AX。
+**测试影响。** 守护进程与 testkit 的 fake 只需补一个 `RecentWindowSnapshot` 字面量字段（`engine_host/tests.rs:417` 一处；`slat-testkit` 不构造它）；平台内部有三处 `window_snapshot::WindowSnapshot` 测试字面量与两处 `WindowEnumerationGap` 字面量。全部落在 `#[cfg(test)]` 内，按仓库契约不构成 runtime change，也不改变任何确定性测试的语义。新增的平台内部纯函数（`enumeration_gap`、`facts_age`、`has_on_screen_window`）可以直接单测，不需要真实 AX。
 
 ### 4.4 IPC / CLI
 
@@ -358,7 +358,7 @@ pub struct DumpFactAge {
 }
 ```
 
-- 只影响 Rust CLI（`crates/spool-cli/src/dump.rs`），没有 Swift 消费者。
+- 只影响 Rust CLI（`crates/slat-cli/src/dump.rs`），没有 Swift 消费者。
 - 打印建议：retained 的标题后缀 `~`，详细信息里显示 `facts@N`；`onscreen` 用当前 inventory 值。
 - `DumpWindow.onscreen` 的注释（`protocol.rs:289–292`）要改：它现在描述的「其它 Space 的窗口仍可能是 `onscreen=yes`」是保留投影造成的，不是 CG 的语义；刷新后该组合会显著减少。`visible` 的三态逻辑不变。
 - 现有 JSON 消费者按可选字段处理，不破坏 schema。

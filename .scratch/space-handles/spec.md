@@ -1,4 +1,4 @@
-# Spool Space Handles 规格（比例调节把手属于某个 Space）
+# Slat Space Handles 规格（比例调节把手属于某个 Space）
 
 > **Status:** `ready-for-agent`
 
@@ -21,7 +21,7 @@ Split Handle 已经从 Window Chain 与 Slot Profile 派生，平台层也已经
 - 各 Visible Space 按各自 owner display 的 `visibleFrame` 独立计算；同一 Space 出现在多个显示器的数据中时只使用唯一 owner display。
 - 没有可调 Split 边界的 Space 不产生把手；只有浮窗或没有平铺窗口的屏自然没有把手。
 - 活动拖动绑定开始时的 Space。该 Space 离开 Visible Space、归属显示变化或显式切走时，结束手势、收起把手、复位 cursor、释放 Gate，且不把拖动状态带到新 Space。
-- Split Handle 使用与替身一致的 Spool-owned、非激活呈现语义：不抢键盘焦点，不进入 Window Chain、Floating Layer、Focus Owner 或 managed Window Class，不参与窗口层级与焦点判断。
+- Split Handle 使用与替身一致的 Slat-owned、非激活呈现语义：不抢键盘焦点，不进入 Window Chain、Floating Layer、Focus Owner 或 managed Window Class，不参与窗口层级与焦点判断。
 
 ## 用户故事
 
@@ -54,7 +54,7 @@ Split Handle 已经从 Window Chain 与 Slot Profile 派生，平台层也已经
 - **显式切换立即收敛**：成功的 Space 或 Focus Display 切换在更新当前 Space 后，使用新的 Visible Space 数据立即刷新把手可见集，不等系统通知。
 - **系统事件延后到事实收敛**：Space/Display 系统事件仍只置 Dirty Mark；下一趟同步读到新的 Visible Space 后，仅取消其所属 Space 已不可见的交互。这样另一块显示器上的无关拖动不会被全局 `SpaceChanged` 误杀。
 - **焦点不是可见性条件**：Focus Owner 变化不隐藏可见 Space 的把手。焦点切到不可见 Space 时，系统可见性变化负责隐藏旧集合；多屏上两个 Visible Space 的把手可共存。
-- **maximize 不引入独立状态**：仓库没有 Spool-owned maximize/maximized 状态。原生全屏通过成员对账离开 Window Chain；单个窗口没有相邻 Slot；只有真实可调边界存在时才有把手。不得用外部窗口 frame 猜测新的 maximize 模式。
+- **maximize 不引入独立状态**：仓库没有 Slat-owned maximize/maximized 状态。原生全屏通过成员对账离开 Window Chain；单个窗口没有相邻 Slot；只有真实可调边界存在时才有把手。不得用外部窗口 frame 猜测新的 maximize 模式。
 - **平台呈现保持非业务窗口语义**：Split Handle 是 nonactivating panel，使用 transient、单 Space collection affinity、忽略窗口循环，不加入所有 Space；它不进入窗体模型、焦点选择或 managed Window Class。
 - **最高测试 seam**：复用 `EngineHost` 的系统事件、tick、显式切换和 pointer 入口，用现有 `InteractionPresenting` 记录每个 Space 的 placements、retain 集合与 cursor/Gate 状态。Domain 只测试拖动绑定 Space 的纯状态约束；平台只测试 nonactivating/collection/window exclusion 属性。无机器可证明的视觉结论不能由 fake 冒充。
 

@@ -1,5 +1,5 @@
 [package]
-name = "spool-p0-probes"
+name = "slat-p0-probes"
 version = "0.1.0"
 edition = "2024"
 

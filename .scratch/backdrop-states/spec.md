@@ -1,4 +1,4 @@
-# Spool Backdrop 状态规格（焦点 / 拖动源 / 拖动目标 / 调整比例 / 最大化）
+# Slat Backdrop 状态规格（焦点 / 拖动源 / 拖动目标 / 调整比例 / 最大化）
 
 > **Status:** `accepted`（决策已由 owner 拍板；实现按 01→05 逐票落地。真机项保持 `待人工验收`）
 
@@ -6,12 +6,12 @@
 
 现在的「backdrop」只有一种语义：**聚焦气泡底板**。它是一个垫在聚焦容器下方的磨砂窗口，
 填满该叶容器的 padding 带，用一圈 1pt 白边勾轮廓
-（`crates/spool-domain/src/focus.rs:129-160`、`crates/spool-platform/src/focus_backdrop.rs:16-184`）。
+（`crates/slat-domain/src/focus.rs:129-160`、`crates/slat-platform/src/focus_backdrop.rs:16-184`）。
 
-但用户需要知道的「Spool 现在认为什么重要」不止焦点一件事：
+但用户需要知道的「Slat 现在认为什么重要」不止焦点一件事：
 
 - 拖动 Slot 时，源槽位与目标槽位的反馈走的是另一套独立窗口（`SlotDragFeedback`，
-  白色 / Accent 轮廓，`crates/spool-domain/src/presentation.rs:135-193`），
+  白色 / Accent 轮廓，`crates/slat-domain/src/presentation.rs:135-193`），
   几何用的是**窗口可用区域**而不是容器矩形，层级是 Floating。
 - 拖动 Split Handle 时没有任何「我正在改哪块区域」的整体提示，只有把手本身。
 - Maximize 期间没有任何常驻提示，用户只能靠窗口铺满屏幕来推断状态。
@@ -36,23 +36,23 @@ owner 要求把 backdrop 升级成**统一的状态提示**：
 
 | 事实 | 位置 |
 | --- | --- |
-| 焦点归属 | `crates/spool-domain/src/known_spaces.rs:485`（每 Space）、`:792`（当前 Space）；出口 `crates/spool-domain/src/engine.rs:341` |
-| 平铺/浮动判定 | `crates/spool-domain/src/focus.rs:36-59`（`FocusOwner`），`:149` 只接受 tiling |
-| 底板几何 | `crates/spool-domain/src/focus.rs:139-159`：`bubble_rect = compute_container_layout[node]`，圆角 `window_corner_radius + container_padding` |
-| 底板呈现端口 | `crates/spool-domain/src/focus.rs:184-187`（`FocusBackdropPresenting::present(space, placement)`，每次只有一个） |
-| AppKit 底板窗口 | `crates/spool-platform/src/focus_backdrop.rs:16-95`（每 Space 一个窗口）、`:146-184`（present / hide） |
-| 底板视觉常量 | `crates/spool-domain/src/presentation.rs:75-102`（HudWindow 材质、BelowNormal(1)、白色 1pt） |
-| 颜色枚举与映射 | `crates/spool-domain/src/presentation.rs:21-26`；`crates/spool-platform/src/presentation.rs:30-36` |
-| Slot Drag 状态 | daemon 字段 `crates/spool-daemon/src/engine_host.rs:256`；开始 `crates/spool-daemon/src/engine_host/interaction.rs:150-157` |
-| Slot Drag 源/目标 | `crates/spool-domain/src/slot_drag.rs:48-105`；反馈列表 `:156-178`（`slot_rect` = 窗口可用区域，见 `:76`） |
-| Slot Drag 反馈窗口 | `crates/spool-platform/src/system_interaction.rs:168-172`、`:569-656`（Floating、border-only、`ignoresMouseEvents`） |
-| Split Handle 拖动 | daemon 字段 `crates/spool-daemon/src/engine_host.rs:254`；开始 `interaction.rs:174-182`；每次移动 `interaction.rs:451-482` |
-| Split Handle 事实 | `crates/spool-domain/src/overlay.rs:210-291`（`SplitHandleDrag`）；placement `:73-80` 含 `parent_rect`；由 `compute_container_layout` 计算 `:90-137` |
-| Maximize 状态 | `crates/spool-domain/src/known_spaces.rs:78-88`；出口 `crates/spool-domain/src/engine.rs:603-613` |
-| Maximize 实际几何 | 目标窗口直接写到 `display.visible_frame`：`crates/spool-daemon/src/engine_host.rs:648-662` + `crates/spool-domain/src/layout.rs:879` |
-| 覆盖时隐藏底板的规则 | `crates/spool-daemon/src/engine_host.rs:55-59`、`:3100-3131` |
-| 配置解析 | `crates/spool-config/src/parse.rs:10-44`；内置默认 `crates/spool-config/resources/default.lua`；README「配置」一节 |
-| 容器密铺（容器矩形无重叠） | `crates/spool-domain/src/tree.rs:211-235`（子容器按 ratios 顺序切分，不扣间隙） |
+| 焦点归属 | `crates/slat-domain/src/known_spaces.rs:485`（每 Space）、`:792`（当前 Space）；出口 `crates/slat-domain/src/engine.rs:341` |
+| 平铺/浮动判定 | `crates/slat-domain/src/focus.rs:36-59`（`FocusOwner`），`:149` 只接受 tiling |
+| 底板几何 | `crates/slat-domain/src/focus.rs:139-159`：`bubble_rect = compute_container_layout[node]`，圆角 `window_corner_radius + container_padding` |
+| 底板呈现端口 | `crates/slat-domain/src/focus.rs:184-187`（`FocusBackdropPresenting::present(space, placement)`，每次只有一个） |
+| AppKit 底板窗口 | `crates/slat-platform/src/focus_backdrop.rs:16-95`（每 Space 一个窗口）、`:146-184`（present / hide） |
+| 底板视觉常量 | `crates/slat-domain/src/presentation.rs:75-102`（HudWindow 材质、BelowNormal(1)、白色 1pt） |
+| 颜色枚举与映射 | `crates/slat-domain/src/presentation.rs:21-26`；`crates/slat-platform/src/presentation.rs:30-36` |
+| Slot Drag 状态 | daemon 字段 `crates/slat-daemon/src/engine_host.rs:256`；开始 `crates/slat-daemon/src/engine_host/interaction.rs:150-157` |
+| Slot Drag 源/目标 | `crates/slat-domain/src/slot_drag.rs:48-105`；反馈列表 `:156-178`（`slot_rect` = 窗口可用区域，见 `:76`） |
+| Slot Drag 反馈窗口 | `crates/slat-platform/src/system_interaction.rs:168-172`、`:569-656`（Floating、border-only、`ignoresMouseEvents`） |
+| Split Handle 拖动 | daemon 字段 `crates/slat-daemon/src/engine_host.rs:254`；开始 `interaction.rs:174-182`；每次移动 `interaction.rs:451-482` |
+| Split Handle 事实 | `crates/slat-domain/src/overlay.rs:210-291`（`SplitHandleDrag`）；placement `:73-80` 含 `parent_rect`；由 `compute_container_layout` 计算 `:90-137` |
+| Maximize 状态 | `crates/slat-domain/src/known_spaces.rs:78-88`；出口 `crates/slat-domain/src/engine.rs:603-613` |
+| Maximize 实际几何 | 目标窗口直接写到 `display.visible_frame`：`crates/slat-daemon/src/engine_host.rs:648-662` + `crates/slat-domain/src/layout.rs:879` |
+| 覆盖时隐藏底板的规则 | `crates/slat-daemon/src/engine_host.rs:55-59`、`:3100-3131` |
+| 配置解析 | `crates/slat-config/src/parse.rs:10-44`；内置默认 `crates/slat-config/resources/default.lua`；README「配置」一节 |
+| 容器密铺（容器矩形无重叠） | `crates/slat-domain/src/tree.rs:211-235`（子容器按 ratios 顺序切分，不扣间隙） |
 
 ## 决定
 
@@ -87,7 +87,7 @@ dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus
   「松手会发生什么」；失去它就等于失去落点提示。
 - `dragTarget` 比 `dragSource` 更「即将发生」：源已经确定，目标还在选择。
 - `splitResize` 也是直接操纵，但它覆盖整块区域、视觉重量大，因此排在拖动之后。
-  它与 Slot Drag 互斥（`crates/spool-daemon/src/engine_host/interaction.rs:147-149`
+  它与 Slot Drag 互斥（`crates/slat-daemon/src/engine_host/interaction.rs:147-149`
   在任一手势进行中拒绝新的 pointer interaction），所以这条排序只影响规则完备性。
 - `maximized` 是模式而不是手势，低于直接操纵，高于常态焦点。
 - `focus` 是环境态，永远兜底。
@@ -123,7 +123,7 @@ dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus
 ### 4. 配置 schema
 
 沿用仓库既有惯例：Lua 顶层全局量、camelCase、表字段可省略、省略取内置默认
-（`crates/spool-config/src/parse.rs:10-44`）。下面是**最终形状**；实现票按状态逐个加入这些键
+（`crates/slat-config/src/parse.rs:10-44`）。下面是**最终形状**；实现票按状态逐个加入这些键
 （01 只加 `enabled` + `focus`，02 加三个拖动键，03 加 `splitResize`，04 加 `maximized`），
 避免出现「配了但还没生效」的字段。
 
@@ -155,7 +155,7 @@ backdrop = {
   `spacePadding`、`minContainerSize` 这类表都描述多个数值，而颜色是单值。
   十六进制串是用户唯一不需要额外文档就能读懂的形式，同时便于在默认值里使用语义名。
 - 为什么保留语义名：默认值必须**逐像素复现**今天的观感，而 `dragTarget` 现在用的是
-  `NSColor.controlAccentColor()`（`crates/spool-platform/src/presentation.rs:30-36`），
+  `NSColor.controlAccentColor()`（`crates/slat-platform/src/presentation.rs:30-36`），
   它随用户强调色变化，不能写死成某个十六进制。
 - **alpha 规则**：给了 `#RRGGBBAA` 就以字符串里的 alpha 为准；语义名沿用该状态内置的
   alpha 常量（见 §5 表格）；`background = "none"` 表示「不额外加色」，底板材质
@@ -181,7 +181,7 @@ backdrop = {
 
 焦点状态的 alpha 是 1.0、材质是 `HudWindow`、层级是 `BelowNormal(1)`、圆角是
 `windowCornerRadius + containerPadding`——全部沿用
-`crates/spool-domain/src/presentation.rs:75-102` 与 `crates/spool-domain/src/focus.rs:157`。
+`crates/slat-domain/src/presentation.rs:75-102` 与 `crates/slat-domain/src/focus.rs:157`。
 默认配置下，焦点底板的矩形、颜色、宽度、圆角、层级与今天**逐像素相同**。
 
 ### 5. 呈现管线
@@ -208,7 +208,7 @@ pub trait BackdropPresenting {
 
 - 平台侧 `BTreeMap<(SpaceId, BackdropSurfaceKey), BackdropWindow>`；同 key 只在
   rect / state 变化时移动，绝不每次布局重建（复用 `needs_placement`，
-  `crates/spool-domain/src/focus.rs:162-164`）。
+  `crates/slat-domain/src/focus.rs:162-164`）。
 - 切换 Space 时**不** `orderOut` 其它 Space 的窗口（ADR-0028 的同一条理由：
   显隐由 macOS 的 collection affinity 决定）；只有 Known Space 集合收缩或 daemon 停止
   才退休。

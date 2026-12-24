@@ -87,7 +87,7 @@ ratios `[0.37, 0.618…, 0.618…]`、padding 6：
 - dump 的 `layout`（226140，slot 2）**逐位等于 3 槽表的 slot 2**
   （`1190.0399999999997 × 384.098753666359 @717.96,683.901246333641`）。
 - 探针记录的 target **逐位等于 4 槽表的 slot 3**（四舍五入 `447×384 @1460,684`）。
-- helper 1 的尺寸上限是 `900×700`（`spool-system-probe.rs:2913-2924`
+- helper 1 的尺寸上限是 `900×700`（`slat-system-probe.rs:2913-2924`
   `helper_window_limits`）。因此：
   - 4 槽 slot 3（447×384）**不触发 clamp** → effect 就是 447×384 → 探针的 target。
   - 3 槽 slot 2（容器 1190×384）**触发 max_width 900** → `Centered`
@@ -130,7 +130,7 @@ ratios `[0.37, 0.618…, 0.618…]`、padding 6：
 ### 综合：两个产品侧缺陷叠加
 
 **缺陷 1（根因，制造了不可能的 target）：不可 resizable 的窗口被放进 Window Chain。**
-第 4 个 helper 是 `Titled | Closable`（无 `Resizable`，`spool-system-probe.rs:2985`），
+第 4 个 helper 是 `Titled | Closable`（无 `Resizable`，`slat-system-probe.rs:2985`），
 `is_resizable = is_attribute_settable("AXSize")`（`accessibility.rs:715`），
 `is_tiling_eligible()` 要求 `is_resizable`（`window.rs:81-86`）。它却一度成为链叶子
 （事实 B）。于是链长在 case 中途从 4 变 3，探针在 4 槽时刻采到的 `target`（447×384）
@@ -210,14 +210,14 @@ spine 一致。
 - `.scratch/layer-model/evidence/reconcile-failure-dump.json`
   （`git show 57ebabcf:...`，提交里仍可取出）
 - `.scratch/layer-model/evidence/real-machine-acceptance.json`（同 commit，RM-RECON-001 条目）
-- `crates/spool-platform/src/bin/spool_system_probe/reconcile.rs:289-357, 505-560, 658-682`
-- `crates/spool-domain/src/layout.rs:913-1016, 1710-1720`
-- `crates/spool-domain/src/chain.rs:126-129, 166-201`
-- `crates/spool-domain/src/tree.rs:281-330`
-- `crates/spool-domain/src/known_spaces.rs:273-276, 318-343, 1153-1250`
-- `crates/spool-domain/src/window.rs:81-86`
-- `crates/spool-platform/src/accessibility.rs:714-715, 1243-1255`
-- `crates/spool-platform/src/bin/spool-system-probe.rs:2985, 2913-2924`
+- `crates/slat-platform/src/bin/slat_system_probe/reconcile.rs:289-357, 505-560, 658-682`
+- `crates/slat-domain/src/layout.rs:913-1016, 1710-1720`
+- `crates/slat-domain/src/chain.rs:126-129, 166-201`
+- `crates/slat-domain/src/tree.rs:281-330`
+- `crates/slat-domain/src/known_spaces.rs:273-276, 318-343, 1153-1250`
+- `crates/slat-domain/src/window.rs:81-86`
+- `crates/slat-platform/src/accessibility.rs:714-715, 1243-1255`
+- `crates/slat-platform/src/bin/slat-system-probe.rs:2985, 2913-2924`
 - 运行日志（删除前摘录）：`20261127T184149-82598` / `20261127T184236-83273` 的
   `daemon-reconcile-daemon.log`、`stdout.log`
 - 历史 PASS 对照：main 仓库 `.build/real-machine-regression/20261126T180517-32084`

@@ -11,7 +11,7 @@
 ADR-0038 把 Split Handle 与 Slot Drag Handle 从 Floating Overlay 沉到 Underlay（`BelowNormal(1)`），换来分层规则统一，并明确接受「把手被普通窗口遮挡即不可见、不可点」（§4）。真机回归否定了这个接受：
 
 - `RM-INPUT-002`：fixture 把手被 owner 的 Chrome 窗口占据同一矩形后 `BLOCKED`；换成 Ghostty 占据同一矩形复现，证明这是对任意普通层窗口成立的限制（`.scratch/layer-model/issues/07-real-machine-acceptance.md`）。
-- 正常布局下，Slot Drag Handle 挂在 Slot 顶部 padding 带内（当时由 `top_inset` 6pt 定位，定义在今日的 `crates/spool-domain/src/presentation/`；该常量已在 §3 随顶部外侧几何删除），这条带通常紧贴上一行窗口的底边或直接被窗口覆盖；ADR-0038 假设的「把手只在 padding 带/接缝附近出现，大部分区域可见」在真实布局下不成立——padding 带要么太窄，要么整条被盖。#121（Underlay 把手被真实窗口盖住）与 #123（全平铺下把手零未覆盖像素，daemon 拒绝 arm）踩的就是这个坑。
+- 正常布局下，Slot Drag Handle 挂在 Slot 顶部 padding 带内（当时由 `top_inset` 6pt 定位，定义在今日的 `crates/slat-domain/src/presentation/`；该常量已在 §3 随顶部外侧几何删除），这条带通常紧贴上一行窗口的底边或直接被窗口覆盖；ADR-0038 假设的「把手只在 padding 带/接缝附近出现，大部分区域可见」在真实布局下不成立——padding 带要么太窄，要么整条被盖。#121（Underlay 把手被真实窗口盖住）与 #123（全平铺下把手零未覆盖像素，daemon 拒绝 arm）踩的就是这个坑。
 
 结论：**Slot Drag Handle 必须回到 Overlay（`Floating`）**。代价是把手会盖住窗口内容的一小块，本文用两条新约束压住这个代价：**hover 才显现**（平时隐藏，可见区域按真实遮挡计算）与**把手缩小成六点 grip**（视觉占用远小于旧的 24×18 药丸）。
 
@@ -35,8 +35,8 @@ ADR-0038 把 Split Handle 与 Slot Drag Handle 从 Floating Overlay 沉到 Under
 owner 给出两种口径，本文选定 **daemon 侧差集**：
 
 - **准入判定用的是「最前窗口是不是这个 leaf」，差集只决定一个已准入的把手还剩多少像素。** 两者不混用：差集从不让浮窗上的指针显现把手（ticket 142 实测到的「把手盖在浮窗上、还能点」就是这么来的）。
-- **选定：daemon 按窗口可见性算 hit rect。** daemon 在 placement 变化或窗口栈变化时，用 `WindowReading::window_hit_test_order`（`crates/spool-domain/src/ports.rs:248`；实现 `crates/spool-platform/src/system_desktop.rs:488`，CoreGraphics `OptionOnScreenOnly` 枚举，顺序即 WindowServer 前后栈序）取 z 序窗口列表，从 placement 矩形里减去所有 `cg_bounds` 与之相交且在把手之上的窗口 rect，得到可见差集。指针进入差集 → 显现；差集为空 → 该把手在当前布局下不可 hover（等价于 #123 的失败模式，但语义是「正确隐藏」而不是「把手画了点不到」）。
-- **否决：platform 侧按 WindowServer 实时命中判定。** 理论上更准（命中判定与窗口系统一致），但把手是 layer 不是窗口，WindowServer 只回答「这个点归哪个窗口」，不回答「这个点在 Spool 面板的哪个 layer 上」；要拿到 layer 级答案就得让整个 Floating 面板参与命中再反查 layer——这等于把手显现前就要让面板收全屏指针事件，与静止时 Overlay 零输入的约束冲突。此外该路径只能在真机上验证，可测试性差。
+- **选定：daemon 按窗口可见性算 hit rect。** daemon 在 placement 变化或窗口栈变化时，用 `WindowReading::window_hit_test_order`（`crates/slat-domain/src/ports.rs:248`；实现 `crates/slat-platform/src/system_desktop.rs:488`，CoreGraphics `OptionOnScreenOnly` 枚举，顺序即 WindowServer 前后栈序）取 z 序窗口列表，从 placement 矩形里减去所有 `cg_bounds` 与之相交且在把手之上的窗口 rect，得到可见差集。指针进入差集 → 显现；差集为空 → 该把手在当前布局下不可 hover（等价于 #123 的失败模式，但语义是「正确隐藏」而不是「把手画了点不到」）。
+- **否决：platform 侧按 WindowServer 实时命中判定。** 理论上更准（命中判定与窗口系统一致），但把手是 layer 不是窗口，WindowServer 只回答「这个点归哪个窗口」，不回答「这个点在 Slat 面板的哪个 layer 上」；要拿到 layer 级答案就得让整个 Floating 面板参与命中再反查 layer——这等于把手显现前就要让面板收全屏指针事件，与静止时 Overlay 零输入的约束冲突。此外该路径只能在真机上验证，可测试性差。
 
 差集方案的取舍：
 
@@ -46,7 +46,7 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 
 ### 3. 新样式：六点 grip，三个交互态
 
-把手从 24×18 药丸改为**六点 grip**（2 列 × 3 行 dot grid），全部视觉常量进 `spool-domain::presentation`，落在 `SlotDragHandlePresentationSpec` 的扩展上（platform 只按 spec 映射 AppKit/CALayer 原语，不得硬编码）：
+把手从 24×18 药丸改为**六点 grip**（2 列 × 3 行 dot grid），全部视觉常量进 `slat-domain::presentation`，落在 `SlotDragHandlePresentationSpec` 的扩展上（platform 只按 spec 映射 AppKit/CALayer 原语，不得硬编码）：
 
 | 常量 | 值 | 说明 |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 | `corner_radius` | 4.0 pt（hit rect） | hit rect 自身不绘制，只用于形状/命中 |
 
 - 三个态是 `SlotDragHandlePresentationSpec` 上的**颜色插值目标**，不引入新状态机：rest → hover 由 pointer enter/leave 驱动，hover → pressed 由 mouse down 驱动，mouse up / drag start 后进入既有 Slot Drag 手势路径。
-- 显隐与颜色是两件事：图层只在 `revealed` 为真时可见（`crates/spool-platform/src/overlay/window.rs` 的 `slot_handle_layer_visible`），`rest_color` 只在插值的第一帧被用到。
+- 显隐与颜色是两件事：图层只在 `revealed` 为真时可见（`crates/slat-platform/src/overlay/window.rs` 的 `slot_handle_layer_visible`），`rest_color` 只在插值的第一帧被用到。
 - 旧常量 `width` / `height` / `fill_color` / `fill_alpha`（药丸）被 grip 常量组替代；`top_inset` 随「顶部外侧居中」几何（`.scratch/slot-drag-handle-top-center/spec.md`）失去意义，Ticket 02 已从 `SlotDragHandlePresentationSpec` 删除——placement 不再消费它。
 - hit rect（20×20）大于可见绘制（约 14×14 点阵），visible-diff 与 input shape 都按 hit rect 计算；绘制层居中。
 
@@ -71,7 +71,7 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 - **ADR-0045 推广**：同一块 Overlay 上的多个可交互成员（Slot Drag Handle 与 Split Divider）共用一个形状，装入的是各自 `visible_rects` 的**并集**，只经 `OverlayWindow::install_input_shape` 一条路径安装；任一成员撤回只缩小并集，不会抹掉另一个成员的可点像素。
 - 显现中的 hit rect 是**差集后的可见区域**而不是整个 placement 矩形：被盖住的那部分像素不进 input shape，点击穿透到盖住它的窗口。这把 #123 的「daemon 拒绝 arm」修复在源头——形状里根本没有不可达像素。
 - 拖动开始后的形状冻结沿用现行 `ShapeState` 语义（mouse down 时冻结，mouse up 重算）；拖动中把手保持显现与 pressed 色。
-- **`PointerOrigin::Local` 门保持不变**：点击落在本进程 Floating 面板上本身就是 Local（`crates/spool-daemon/src/engine_host/interaction.rs:433`），所以显现的把手可 arm；这替代了 Underlay 时代「Local = 落在 Underlay 上」的等价判断。确定性断言「把手矩形外、被盖像素穿透」由 shape 纯函数 + 差集纯函数共同承担。
+- **`PointerOrigin::Local` 门保持不变**：点击落在本进程 Floating 面板上本身就是 Local（`crates/slat-daemon/src/engine_host/interaction.rs:433`），所以显现的把手可 arm；这替代了 Underlay 时代「Local = 落在 Underlay 上」的等价判断。确定性断言「把手矩形外、被盖像素穿透」由 shape 纯函数 + 差集纯函数共同承担。
 
 ### 5. 显现状态机与防抖
 
@@ -97,9 +97,9 @@ owner 给出两种口径，本文选定 **daemon 侧差集**：
 
 ### 代码接缝（票的依据，不在此展开实现）
 
-- 绘制与输入迁回：`UnderlayPanel` 的 slot 成员（`crates/spool-platform/src/underlay.rs:544` `update_slot_drag_handle_for_space`、`:575` `update_slot_drag_handle`、HandlePlan 的 slot 字段）回到 `OverlayWindow` 的 layer 注册表；Split Handle 相关入口留在 Underlay。
-  - **ADR-0045 已改动这条**：Split Divider 的入口也路由到 Overlay（`crates/spool-daemon/src/level_dispatch.rs::update_split_handles_for_space`），Underlay 只剩 backdrop band，`HandlePlan` 与 `handle_z` 已删除。
-- 差集计算：新纯函数落在 `spool-domain`（输入 placement + 窗口 rect 列表，输出可见 rect），daemon 在 placement 变化与窗口栈事件处调用；`window_hit_test_order` 已具备（ADR-0038 时代为 native press 建立）。
+- 绘制与输入迁回：`UnderlayPanel` 的 slot 成员（`crates/slat-platform/src/underlay.rs:544` `update_slot_drag_handle_for_space`、`:575` `update_slot_drag_handle`、HandlePlan 的 slot 字段）回到 `OverlayWindow` 的 layer 注册表；Split Handle 相关入口留在 Underlay。
+  - **ADR-0045 已改动这条**：Split Divider 的入口也路由到 Overlay（`crates/slat-daemon/src/level_dispatch.rs::update_split_handles_for_space`），Underlay 只剩 backdrop band，`HandlePlan` 与 `handle_z` 已删除。
+- 差集计算：新纯函数落在 `slat-domain`（输入 placement + 窗口 rect 列表，输出可见 rect），daemon 在 placement 变化与窗口栈事件处调用；`window_hit_test_order` 已具备（ADR-0038 时代为 native press 建立）。
 - 样式常量：`SlotDragHandlePresentationSpec` 扩展为 grip 常量组（§3 表），`presentation.rs` 是唯一来源。
 - hover 状态机：daemon 侧，驱动 Overlay 的显隐与颜色态；平台层只接收「显现/隐藏/颜色态 + shape rects」这类声明式指令。
 - Overlay 静止不变式（ADR-0038 §2 后果 2）保持：把手隐藏时空 shape 穿透，`verify_idle_layer_contract` 的断言口径随载体修订。

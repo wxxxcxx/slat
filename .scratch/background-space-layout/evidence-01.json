@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/background-space-layout/issues/01-standin-direct-space-move.md",
   "outcome": "PASS",
   "runtime_commit": "0e0f6b8c73149d765245abcff8521e05321719ea",
@@ -11,7 +11,7 @@
     {
       "command": "cargo test --workspace",
       "status": "PASS",
-      "detail": "workspace tests passed, 0 failed (spool-daemon 925 passed, 3 new tests; spool-platform 363 passed, 2 new sequence tests)"
+      "detail": "workspace tests passed, 0 failed (slat-daemon 925 passed, 3 new tests; slat-platform 363 passed, 2 new sequence tests)"
     },
     {
       "command": "swift test --package-path .",
@@ -45,12 +45,12 @@
     }
   ],
   "deterministic_assertions": [
-    "ADR-0024 is amended (original decision preserved plus dated Amendment) to document macOS 27.0.1 SLSMoveWindowsToManagedSpace + SLSCopySpacesForWindows readback on Spool's own Shown Transient|IgnoresCycle windows, the off-screen (-10000,-10000) alpha=0 zero-flash sequence, the forbidden hidden-window move, and retire + PendingRebuild fallback; can_join_all_spaces=false and managed=false remain unchanged; ADR-0038 has a cross Amendment (docs/adr/0024-*.md, docs/adr/0038-*.md).",
-    "StandInPresenter exposes move_to_space and present_on_space with false defaults; EngineStandIns exposes move_standin_to_space and present_on_space; ManagedStandIns forwards both while preserving screenshot cache and presentation bookkeeping (crates/spool-domain/src/standin/presenter.rs, crates/spool-daemon/src/standin_host/{traits,presenter,engine}.rs).",
-    "skylight::move_window_to_space calls SLSMoveWindowsToManagedSpace as void and verifies SLSCopySpacesForWindows equals exactly [target_space], reporting any failure to stderr while returning ReadError; SystemStandInPresenter::move_to_space only moves an already-shown proxy (crates/spool-platform/src/skylight/api.rs, crates/spool-platform/src/proxy.rs, crates/spool-platform/src/system_standin/port.rs).",
-    "present_on_space for an unshown/new proxy uses the zero-flash sequence and retires the created proxy on move failure; the order and auto-retire are pinned by space_move.rs tests zero_flash_sequence_orders_steps_and_restores_alpha and zero_flash_sequence_retires_created_window_on_move_failure (crates/spool-platform/src/system_standin/space_move.rs, port.rs).",
-    "Cross-Space window moves attempt move_standin_to_space first; success keeps the stand-in (no retire/rebuild) and emits Notice stand-in moved to target Space; failure falls back to retire_standin_for_space_move and PendingRebuild (crates/spool-daemon/src/engine_host/space/membership.rs, standins/floating.rs; tests a_cross_space_move_reuses_the_presented_standin_when_direct_move_succeeds, a_cross_space_move_falls_back_to_retire_and_pending_rebuild_when_move_fails).",
-    "Misplaced stand-in Space reconciliation tries move_standin_to_space before retire + rebuild, while Rect-tier mismatch never attempts a Space move; success preserves the stand-in and emits bounded Notice (crates/spool-daemon/src/engine_host/standins/space.rs; test a_misplaced_standin_moves_directly_before_retire_when_move_succeeds).",
+    "ADR-0024 is amended (original decision preserved plus dated Amendment) to document macOS 27.0.1 SLSMoveWindowsToManagedSpace + SLSCopySpacesForWindows readback on Slat's own Shown Transient|IgnoresCycle windows, the off-screen (-10000,-10000) alpha=0 zero-flash sequence, the forbidden hidden-window move, and retire + PendingRebuild fallback; can_join_all_spaces=false and managed=false remain unchanged; ADR-0038 has a cross Amendment (docs/adr/0024-*.md, docs/adr/0038-*.md).",
+    "StandInPresenter exposes move_to_space and present_on_space with false defaults; EngineStandIns exposes move_standin_to_space and present_on_space; ManagedStandIns forwards both while preserving screenshot cache and presentation bookkeeping (crates/slat-domain/src/standin/presenter.rs, crates/slat-daemon/src/standin_host/{traits,presenter,engine}.rs).",
+    "skylight::move_window_to_space calls SLSMoveWindowsToManagedSpace as void and verifies SLSCopySpacesForWindows equals exactly [target_space], reporting any failure to stderr while returning ReadError; SystemStandInPresenter::move_to_space only moves an already-shown proxy (crates/slat-platform/src/skylight/api.rs, crates/slat-platform/src/proxy.rs, crates/slat-platform/src/system_standin/port.rs).",
+    "present_on_space for an unshown/new proxy uses the zero-flash sequence and retires the created proxy on move failure; the order and auto-retire are pinned by space_move.rs tests zero_flash_sequence_orders_steps_and_restores_alpha and zero_flash_sequence_retires_created_window_on_move_failure (crates/slat-platform/src/system_standin/space_move.rs, port.rs).",
+    "Cross-Space window moves attempt move_standin_to_space first; success keeps the stand-in (no retire/rebuild) and emits Notice stand-in moved to target Space; failure falls back to retire_standin_for_space_move and PendingRebuild (crates/slat-daemon/src/engine_host/space/membership.rs, standins/floating.rs; tests a_cross_space_move_reuses_the_presented_standin_when_direct_move_succeeds, a_cross_space_move_falls_back_to_retire_and_pending_rebuild_when_move_fails).",
+    "Misplaced stand-in Space reconciliation tries move_standin_to_space before retire + rebuild, while Rect-tier mismatch never attempts a Space move; success preserves the stand-in and emits bounded Notice (crates/slat-daemon/src/engine_host/standins/space.rs; test a_misplaced_standin_moves_directly_before_retire_when_move_succeeds).",
     "RM-STANDIN-SPACE-MOVE-001 is registered bidirectionally in scripts/real-machine-regression and docs/agents/real-machine-regression.md as human-required with matching Granularity rationale, marked 待人工验收 and unchecked; GLOSSARY Stand-In Space Reconcile is updated."
   ],
   "review_reports": {

@@ -1,10 +1,10 @@
 # WindowServer 私有写能力卡
 
-`spool-windowserver-lab` 是维护者工具，不是用户 CLI。它只用于验证一个候选私有写 API 是否真的改变第三方窗口状态，并且能否稳定恢复。
+`slat-windowserver-lab` 是维护者工具，不是用户 CLI。它只用于验证一个候选私有写 API 是否真的改变第三方窗口状态，并且能否稳定恢复。
 
 ```sh
-swift run spool-windowserver-lab --list
-swift run spool-windowserver-lab \
+swift run slat-windowserver-lab --list
+swift run slat-windowserver-lab \
   --window-id <CGWindowID> \
   --pid <owner PID> \
   [--alternate-space <SpaceID>]

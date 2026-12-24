@@ -7,7 +7,7 @@ never from a human reading one field or one screenshot. The driver:
   1. prepares a canonical user Space (the probe utility, one switch),
   2. launches the probe's AppKit helper fixture (three tiled windows),
   3. starts a temporary production daemon on the current checkout
-     (`SPOOL_SYSTEM_PROBE_WINDOW_IDS`, temp socket/config/log/HOME),
+     (`SLAT_SYSTEM_PROBE_WINDOW_IDS`, temp socket/config/log/HOME),
   4. runs one scenario (swap, retarget, profile switch, instant fallback,
      reconcile) while `sampler` records both the helper windows and every
      daemon-owned window,
@@ -23,8 +23,8 @@ Usage:
 
 The script is desktop-disruptive: it re-execs itself under
 `scripts/desktop-test-lock` unless the lock marker is already set. It never
-touches the user's config: HOME/CFFIXED_USER_HOME, SPOOL_SOCKET_PATH,
-SPOOL_CONFIG_PATH and the daemon log all live in a temp directory. It stops
+touches the user's config: HOME/CFFIXED_USER_HOME, SLAT_SOCKET_PATH,
+SLAT_CONFIG_PATH and the daemon log all live in a temp directory. It stops
 only the daemon and helper it started, kills the helper by pid, and restores
 the Space it switched away from.
 """
@@ -48,12 +48,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 BUILD = ROOT / ".build" / "rm-t09"
-SPOOL = ROOT / ".build" / "system-probes" / "spool"
-PROBE = ROOT / ".build" / "system-probes" / "spool-system-probe"
+SLAT = ROOT / ".build" / "system-probes" / "slat"
+PROBE = ROOT / ".build" / "system-probes" / "slat-system-probe"
 SAMPLER_SRC = Path(__file__).resolve().parent / "sampler.swift"
 SAMPLER = BUILD / "sampler"
 EVIDENCE = ROOT / ".scratch" / "design-standin-animation" / "real-machine" / "evidence"
-LOCK_MARKER = "SPOOL_DESKTOP_TEST_LOCK_HELD"
+LOCK_MARKER = "SLAT_DESKTOP_TEST_LOCK_HELD"
 DISPLAY_ID = "37D8832A-2D66-02CA-B9F7-8F30A301B230"
 ORIGIN_TOL = 1.0
 SIZE_TOL = 2.0
@@ -412,23 +412,23 @@ class Fixture:
         stamp = f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
         self.root = BUILD / "runs" / f"{self.label}-{stamp}"
         self.root.mkdir(parents=True)
-        self.socket = Path(f"/tmp/spool-t09-{self.label}-{os.getpid()}-{stamp}.sock")
+        self.socket = Path(f"/tmp/slat-t09-{self.label}-{os.getpid()}-{stamp}.sock")
         self.rpc = Rpc(self.socket)
 
     # ---- helper ---------------------------------------------------------
     def start_helper(self) -> None:
-        bundle = BUILD / "SpoolHelper.app"
+        bundle = BUILD / "SlatHelper.app"
         macos = bundle / "Contents" / "MacOS"
-        if not (macos / "SpoolHelper").exists():
+        if not (macos / "SlatHelper").exists():
             macos.mkdir(parents=True)
-            shutil.copy2(PROBE, macos / "SpoolHelper")
+            shutil.copy2(PROBE, macos / "SlatHelper")
             (bundle / "Contents" / "Info.plist").write_text(
                 """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>SpoolHelper</string>
-<key>CFBundleIdentifier</key><string>com.example.spool.t09.helper</string>
-<key>CFBundleName</key><string>SpoolHelper</string>
+<key>CFBundleExecutable</key><string>SlatHelper</string>
+<key>CFBundleIdentifier</key><string>com.example.slat.t09.helper</string>
+<key>CFBundleName</key><string>SlatHelper</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 """
@@ -486,7 +486,7 @@ class Fixture:
         # The AppKit helper is a copy of the probe; a SIGTERM leaves no daemon
         # but may leave the process in termination. Sweep the bundle path too.
         subprocess.run(
-            ["pkill", "-f", "SpoolHelper.app/Contents/MacOS/SpoolHelper"],
+            ["pkill", "-f", "SlatHelper.app/Contents/MacOS/SlatHelper"],
             capture_output=True,
             text=True,
         )
@@ -499,17 +499,17 @@ class Fixture:
         env = os.environ.copy()
         env.update(
             {
-                "SPOOL_SOCKET_PATH": str(self.socket),
-                "SPOOL_DAEMON_LOG": str(self.root / "daemon.log"),
-                "SPOOL_CONFIG_PATH": str(self.root / "config.toml"),
-                "SPOOL_SYSTEM_PROBE_WINDOW_IDS": ",".join(str(wid) for wid in self.window_ids),
+                "SLAT_SOCKET_PATH": str(self.socket),
+                "SLAT_DAEMON_LOG": str(self.root / "daemon.log"),
+                "SLAT_CONFIG_PATH": str(self.root / "config.toml"),
+                "SLAT_SYSTEM_PROBE_WINDOW_IDS": ",".join(str(wid) for wid in self.window_ids),
                 "HOME": str(home),
                 "CFFIXED_USER_HOME": str(home),
             }
         )
         out = (self.root / "daemon.out").open("wb")
         self.daemon = subprocess.Popen(
-            [str(SPOOL), "run"],
+            [str(SLAT), "run"],
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=out,
@@ -1111,7 +1111,7 @@ def _visible_fraction(bounds: tuple[float, float, float, float], displays: list[
 
 
 def _offscreen(bounds: tuple[float, float, float, float], displays: list[dict]) -> bool:
-    # Spool parks a window just past the display's right edge (observed as
+    # Slat parks a window just past the display's right edge (observed as
     # x = display_right - 1) and macOS clamps the off-screen y, leaving at most
     # a 1pt column visible. "Parked" therefore means either effectively
     # invisible by area (<1%) or anchored on the display's right edge.
@@ -1848,7 +1848,7 @@ def main_locked(argv: list[str]) -> int:
 
     ensure_tools()
     report: dict = {
-        "schema": "spool-standin-animation-acceptance-v1",
+        "schema": "slat-standin-animation-acceptance-v1",
         "commit": subprocess.run(
             ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True
         ).stdout.strip(),

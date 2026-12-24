@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29",
   "profiles": {
@@ -121,7 +121,7 @@
     "accessibility": "granted",
     "screen_capture": "granted"
   },
-  "runtime_commit_note": "cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29 is the frozen runtime code commit that follows 90c9653e6ff22a42ddcb9a67132368e5e57820bf. It fixes the five review findings on the domain seam (floating windows in background Spaces, stale per-Space LayoutConfig, two undeclared world-import seams, three copies of the five-fact window removal, GLOSSARY SpaceTrees) and changes no spool-system-probe fixture, so the fixtures repaired by 90c9653e are recorded here unchanged.",
+  "runtime_commit_note": "cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29 is the frozen runtime code commit that follows 90c9653e6ff22a42ddcb9a67132368e5e57820bf. It fixes the five review findings on the domain seam (floating windows in background Spaces, stale per-Space LayoutConfig, two undeclared world-import seams, three copies of the five-fact window removal, GLOSSARY SpaceTrees) and changes no slat-system-probe fixture, so the fixtures repaired by 90c9653e are recorded here unchanged.",
   "probe_fixture_fixes": [],
   "remaining_boundaries": [
     "human-required cases (RM-VISUAL-001, RM-VISUAL-002, RM-DRAG-001, RM-DISPLAY-002, RM-FAIL-001) were not prepared or verified: this ticket requires no physical-input, visual-observation, chrome, system-settings or multi-display-unplug profile, and an agent may not certify them.",

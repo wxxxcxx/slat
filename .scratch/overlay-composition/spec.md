@@ -17,7 +17,7 @@
 3. 焦点底板（`BelowNormal`）暂不动，继续用今天每 Space 的小窗口；阶段 2 等 backdrop-states 落地后再合并 B 层。
 4. 不采用单窗口画全部、全局 `CanJoinAllSpaces` 窗口、`NSView.hitTest` 返回 nil、动态整窗 `ignoresMouseEvents` 或 `CGEventTap` 重投作为主方案（理由见研究 §3、§10）。
 5. 不做长期运行时 A/B fallback；能力在一次启动时决定，回滚靠 revert 提交或组合根替换。
-6. 视觉常量继续由 `spool-domain::presentation` 拥有；平台只做映射。
+6. 视觉常量继续由 `slat-domain::presentation` 拥有；平台只做映射。
 
 ## 3. 外部前置：backdrop-states
 
@@ -60,10 +60,10 @@
 ## 5. seam 与模块边界
 
 - `InteractionPresenting`（domain port）保持签名不变；daemon 调用点不变。把「N 个窗口」换成「1 个窗口 + N 个 layer」是平台实现替换，不是接口替换。
-- 新的全屏窗口、layer host、坐标转换、input shape 封装是 `spool-platform` 内部的 **internal seam**，不是 trait：只有一个 adapter，按「一个 adapter 意味着假想的 seam」原则不引入 trait。
+- 新的全屏窗口、layer host、坐标转换、input shape 封装是 `slat-platform` 内部的 **internal seam**，不是 trait：只有一个 adapter，按「一个 adapter 意味着假想的 seam」原则不引入 trait。
 - 纯函数（窗口局部矩形、可交互矩形并集、`y` 翻转）必须可单元测试；它们不依赖 AppKit 运行时。
-- 私有 SkyLight 调用只能出现在 `spool-platform`；Apple token 与 `unsafe` 的隔离由 `scripts/check-workspace` 强制。新模块默认 `pub(crate)`；若引入 `pub` item，必须在同一提交更新 `PUBLIC_FILE_ALLOWLIST` 或公开 façade。
-- 视觉常量继续从 `spool-domain::presentation` 取；`scripts/check-workspace` 禁止在平台层硬编码产品视觉 token。
+- 私有 SkyLight 调用只能出现在 `slat-platform`；Apple token 与 `unsafe` 的隔离由 `scripts/check-workspace` 强制。新模块默认 `pub(crate)`；若引入 `pub` item，必须在同一提交更新 `PUBLIC_FILE_ALLOWLIST` 或公开 façade。
+- 视觉常量继续从 `slat-domain::presentation` 取；`scripts/check-workspace` 禁止在平台层硬编码产品视觉 token。
 - 诊断契约需要从「每个把手一个窗口」演进为「每 Space 一个窗口 + N 个 layer + input shape 矩形」；这会同时影响 system probe 与测试账本，由对应票在同一提交更新。
 
 ## 6. 输入形状不变量
@@ -102,7 +102,7 @@
 ## 9. owner 第二轮决定（2026-11-24，全部开放问题已关闭）
 
 - **D1（原 Q1）拖动源/目标轮廓迁到 T 层。** `dragSource` / `dragTarget` / `dragTargetActive` 的边框轮廓由 T 层 overlay 绘制（`Floating`）；B 层只保留 padding 带里的背景色，不画边框。必须避免同一状态出现两条轮廓。该分工需同步给 backdrop worker。
-- **D2（原 Q2）Floating 面路由采用组合根分派。** 组合根同时持有 B 呈现器与 T 呈现器；`BackdropPresenting` 的每个面按 `spool-domain::presentation` 解析出的 level 分派到 B 或 T。domain 与 daemon 的调用点不变，不做运行时 A/B fallback。
+- **D2（原 Q2）Floating 面路由采用组合根分派。** 组合根同时持有 B 呈现器与 T 呈现器；`BackdropPresenting` 的每个面按 `slat-domain::presentation` 解析出的 level 分派到 B 或 T。domain 与 daemon 的调用点不变，不做运行时 A/B fallback。
 - **D3（原 Q3/Q6）全部常驻，并接受常驻内存。** 每个 Space 的 T overlay 常驻；切 Space、无把手、暂停或 tiling off 都不 `orderOut`，只清空 layer 并把 shape 置空。内存估算按层/按 Space 记录：1470×956@2x 约 21 MiB/层/Space，6K 约 78 MiB/层/Space；K 个已访问 Space 的 T 层约为 K 倍。实际占用必须暴露到诊断/日志，便于观测。
 - **D4（原 Q4）私有 API 不可用时 fail closed。** 不加第二套 presenter；能力缺失时没有 T overlay，daemon 不崩，诊断记录 `Unsupported` 与原因。
 - **D5（原 Q5）拖动期间保持 shape。** 拖动开始后 shape 保持当时的把手并集，不因指针离开把手而缩小或清空；拖动结束后立即按新布局重算。
@@ -119,7 +119,7 @@ EXT ── 01 ── 02 ─┬─ 03 ─┐
 
 | # | 一句话 |
 | --- | --- |
-| 01 | 在 `spool-platform` 内建立私有输入形状的能力探测与安全封装，并提供窗口局部坐标与矩形并集的纯函数。 |
+| 01 | 在 `slat-platform` 内建立私有输入形状的能力探测与安全封装，并提供窗口局部坐标与矩形并集的纯函数。 |
 | 02 | 每个 Space 一个 Floating 全屏 overlay，先把 Slot Drag Handle 迁进去，用 input shape 做到把手可点、其余穿透。 |
 | 03 | 把所有 Split Handle 迁入 overlay，input shape 扩展为全部可交互把手的并集，布局变化只增删 layer。 |
 | 04 | 把拖动源/目标轮廓与最大化边框作为纯绘制 layer 迁入 overlay，且永不进入 input shape。 |
@@ -132,7 +132,7 @@ EXT ── 01 ── 02 ─┬─ 03 ─┐
 
 - 纯函数、能力探测、窗口属性与 presenter 调用序列用相关 crate 的确定性测试；不为假 AppKit 行为写“通过”的视觉断言。
 - 真实穿透、Space 切换、Mission Control/Stage Manager/原生全屏、多显示器与显存只能在真机证明，统一登记到 06 的 `RM-INPUT-003` / `RM-VISUAL-006`；未运行的真实系统行为保持 `待人工验收` / `BLOCKED`。
-- 证据 JSON 放在本 feature 目录（`.scratch/overlay-composition/`），符合 `spool-feature-evidence-v1`；`Requires` 非 `none` 的 ticket 在 resolved 时必须声明 `Evidence:`。
+- 证据 JSON 放在本 feature 目录（`.scratch/overlay-composition/`），符合 `slat-feature-evidence-v1`；`Requires` 非 `none` 的 ticket 在 resolved 时必须声明 `Evidence:`。
 - 删除、合并或改名测试时，在同一提交更新 `.scratch/rust-core-rewrite/test-ledger.toml`，写明可执行替代 evidence。
 - 真机 case 的登记必须发生在产生证据的 runtime commit 中；纯文档提交不能事后补 case 定义。
 

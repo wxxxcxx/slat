@@ -14,7 +14,7 @@
 - 焦点在 Tiling Domain 时，同样四个 chord 继续执行现有 swapWindow，不新增键位。
 - 每次 `KeyDown` 立即提交一次固定位移；系统自动重复时每次重复同样提交一步，不累计、不等松手。
 - 位移只做纯像素加减，并按当前显示器 `visibleFrame` 与 40pt 标题栏可见性 clamp；不吸附边缘、不引入网格。
-- 新增 `FloatingMove { dx, dy }` Local IPC 与 `spool floating move --dx N --dy M` CLI，作为显式像素移动入口。
+- 新增 `FloatingMove { dx, dy }` Local IPC 与 `slat floating move --dx N --dy M` CLI，作为显式像素移动入口。
 - Floating Move 不修改 Window Chain、Slot Profile、Focus Owner 或 Floating Layer 顺序，不产生 Dirty Mark，也不触发 Reconcile；它自己的几何回声按 Layout Geometry Echo 吸收。
 - `alt+f` 双向切换窗口层时，Focus Owner 立即跟随窗口进入目标域，使下一次方向 chord 按新域分派。
 - `moveContainerToDisplay` 收窄为只迁移平铺容器；浮窗焦点返回 `requiresTilingContainer`，不产生任何状态或系统写入。
@@ -38,7 +38,7 @@
 15. 作为一个把浮窗推近屏幕边缘的用户，我想要窗口被安全限制在当前显示器可见区域内，以便它不会完全跑出可操作区域。
 16. 作为一个使用超大浮窗的用户，我想要至少保留 40pt 标题栏可见，以便仍能找到并拖回窗口。
 17. 作为一个脚本或自动化调用者，我想要通过 `FloatingMove { dx, dy }` 发送带符号像素位移，以便精确控制浮窗位置。
-18. 作为一个 CLI 用户，我想要运行 `spool floating move --dx N --dy M`，以便从命令行执行与 IPC 相同的移动。
+18. 作为一个 CLI 用户，我想要运行 `slat floating move --dx N --dy M`，以便从命令行执行与 IPC 相同的移动。
 19. 作为一个 CLI 用户，我想要缺失、非有限或非法 `dx` / `dy` 参数被明确拒绝，以便错误输入不会产生部分写入。
 20. 作为一个脚本调用者，我想要在 Tiling Domain 中调用 FloatingMove 时得到明确的“没有浮窗焦点”结果，以便知道命令没有目标。
 21. 作为一个用户，我想要不可移动的浮窗返回明确失败结果且不改 frame，以便系统拒绝不会伪装成成功。
@@ -57,7 +57,7 @@
 ### Focus Domain 与热键分派
 
 - `alt+shift+h/j/k/l` 仍对应原有四个配置 chord，不新增或重绑定按键。配置 action 名称仍表达 swap；分派发生在收到按键后的 daemon 命令解析阶段，而不是配置加载阶段。
-- 同一条热键请求必须读取当前 Focus Owner：`Tiling` 执行现有 directional swap；`Floating` 转成一次 `FloatingMove`；`None` 不发生写入。直接面向用户的 `spool layout swap` 语义不被这条热键分派暗中改写。
+- 同一条热键请求必须读取当前 Focus Owner：`Tiling` 执行现有 directional swap；`Floating` 转成一次 `FloatingMove`；`None` 不发生写入。直接面向用户的 `slat layout swap` 语义不被这条热键分派暗中改写。
 - 为做到这一点，热键路径使用一个聚焦域感知的请求/操作值；它复用现有 `EngineCommand::Swap` 与 Floating Move 实现，不新增第五个用户键位，也不让 daemon 的异步热键回调直接改引擎。
 - `Toggle Window Layer` 双向保持同一窗口为焦点；平铺转浮动后立即成为 `floating(windowID)`，反向立即成为 `tiling(windowID)`。现有行为与测试作为回归契约保留。
 
@@ -74,8 +74,8 @@
 - 新增 `FloatingMove` RPC method，wire 名称为 `floatingMove`，参数只有带符号数值 `dx`、`dy`。
 - `dx`、`dy` 必须是有限数；两者都必须提供。零值合法，`0/0` 是 no-op。非法输入在写入前整体拒绝，不允许只应用一个轴。
 - 没有 Floating Focus 时返回 `noFloatingFocus`；目标浮窗不可移动或平台拒绝写入时返回明确失败，且不修改布局真值。
-- CLI 入口固定为 `spool floating move --dx N --dy M`，两个选项都必须显式给出；退出码、帮助和输出遵循现有 CLI geometry command 约定。
-- `FloatingMove` RPC 与 generated Swift protocol 同步，保持 `spool-rpc-v1` 的现有 schema 标识。
+- CLI 入口固定为 `slat floating move --dx N --dy M`，两个选项都必须显式给出；退出码、帮助和输出遵循现有 CLI geometry command 约定。
+- `FloatingMove` RPC 与 generated Swift protocol 同步，保持 `slat-rpc-v1` 的现有 schema 标识。
 
 ### 几何与安全边界
 
@@ -155,7 +155,7 @@
 - 本规格继续使用 ADR-0004、ADR-0012、ADR-0014、ADR-0016 与 ADR-0017 的既有边界；新决策见 ADR-0019。
 - 当前工作机 preflight 为 `display_count = 1`，`multi_display` 与 `display_move_targets` 为 `BLOCKED`。显示器迁移相关 ticket 在真实双屏证据补齐前不得宣称完成。
 - 覆盖变化必须遵守 `.scratch/rust-core-rewrite/test-ledger.toml` 的同一提交更新规则。
-- 实现阶段必须遵守现有 verification 流程；特别是 `spool-platform`、窗口写入与真实热键路径所需的 real-machine regression 不得省略。
+- 实现阶段必须遵守现有 verification 流程；特别是 `slat-platform`、窗口写入与真实热键路径所需的 real-machine regression 不得省略。
 
 ## 实现 ticket
 

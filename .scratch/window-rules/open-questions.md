@@ -19,7 +19,7 @@
 - **Q11 min/max 尺寸覆盖**：本期不做、schema 不接收；还是本期支持 per-rule `minSize`/`maxSize`？→ **推荐：延后**。
 - **Q12 配置文件发现 / 热重载**：单文件按扩展名，多候选按 `init.lua` > `config.toml` > `config.yaml` > `config.yml` > `config.json` 并诊断，热重载另开票；还是多候选报错 / 本期做热重载？→ **推荐：优先级 + 诊断，热重载另开票**。
 - **Q13 默认文件与 `1/3`**：保留 `default.lua` 为唯一随包默认，Lua 算术只是前端糖，规范格式写十进制；还是把默认迁成 TOML/JSON？→ **推荐：保留 default.lua**。
-- **Q14 恢复入口**：新增 `spool rules undo <window-id>`（回可见 Space、清 Decision）；还是只靠 `rescue`/重启？→ **推荐：新增 undo**。
+- **Q14 恢复入口**：新增 `slat rules undo <window-id>`（回可见 Space、清 Decision）；还是只靠 `rescue`/重启？→ **推荐：新增 undo**。
 - **Q15 首窗定义**：该 pid 在本会话首个被观察到的窗口（被 Ignore 的也计数）；还是首个可布局且未被 Ignore 的窗口 / 匹配时唯一窗口？→ **推荐：首个被观察到的窗口**。
 - **Q16 全屏/最小化**：可匹配，写几何/移动的动作延后到可写（不退出全屏/不唤醒）；还是直接不匹配？→ **推荐：可匹配 + 延后**。
 - **Q17 「跟随焦点 Space」目标**：本期不支持，只支持固定 `space` + `follow`；还是支持 `space = "focused"`？→ **推荐：本期不支持**。

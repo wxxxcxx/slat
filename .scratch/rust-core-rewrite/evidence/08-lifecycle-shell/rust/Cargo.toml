@@ -1,10 +1,10 @@
 [package]
-name = "spool-lifecycle-prototype"
+name = "slat-lifecycle-prototype"
 version = "0.1.0"
 edition = "2024"
 
 [[bin]]
-name = "spool"
+name = "slat"
 path = "src/main.rs"
 
 [dependencies]

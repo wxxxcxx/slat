@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "2325797e",
   "profiles": {},
@@ -9,7 +9,7 @@
       "status": "PASS"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS"
     },
     {
@@ -32,11 +32,11 @@
   "runs": [],
   "manual_observations": [
     {
-      "check": "Test count unchanged: `cargo test -p spool-daemon -- --list` reports 692 test identities before and after the re-cut, and the 249 identities under the seven re-cut themes are byte-identical by name (commands 66, control 50, display 32, drag 33, floating 30, focus 26, fullscreen 12).",
+      "check": "Test count unchanged: `cargo test -p slat-daemon -- --list` reports 692 test identities before and after the re-cut, and the 249 identities under the seven re-cut themes are byte-identical by name (commands 66, control 50, display 32, drag 33, floating 30, focus 26, fullscreen 12).",
       "status": "PASS"
     },
     {
-      "check": "The 21 numbered chunks are gone: `rg 'commands_[0-9]|control_[0-9]|display_[0-9]|drag_[0-9]|floating_[0-9]|focus_[0-9]|fullscreen_[0-9]' crates/spool-daemon/src` returns nothing (exit 1), and 28 files were deleted: the 21 numbered chunks plus their 7 unsuffixed parents (commands.rs, control.rs, display.rs, drag.rs, floating.rs, focus.rs, fullscreen.rs).",
+      "check": "The 21 numbered chunks are gone: `rg 'commands_[0-9]|control_[0-9]|display_[0-9]|drag_[0-9]|floating_[0-9]|focus_[0-9]|fullscreen_[0-9]' crates/slat-daemon/src` returns nothing (exit 1), and 28 files were deleted: the 21 numbered chunks plus their 7 unsuffixed parents (commands.rs, control.rs, display.rs, drag.rs, floating.rs, focus.rs, fullscreen.rs).",
       "status": "PASS"
     },
     {
@@ -60,7 +60,7 @@
       "status": "PASS"
     },
     {
-      "check": ".scratch/rust-core-rewrite/test-ledger.toml records every moved Rust test identity in spoolostests-1's replacement array, grouped one array element per source file: one entry per moved test identity, 246 in all, so `scripts/check-ledger` matches each identity literally rather than through prose.",
+      "check": ".scratch/rust-core-rewrite/test-ledger.toml records every moved Rust test identity in slatostests-1's replacement array, grouped one array element per source file: one entry per moved test identity, 246 in all, so `scripts/check-ledger` matches each identity literally rather than through prose.",
       "status": "PASS"
     }
   ]

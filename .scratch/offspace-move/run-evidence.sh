@@ -5,14 +5,14 @@ set -u
 cd "$(dirname "$0")"
 OUT=evidence
 PROBE=/tmp/offspace-move/probe
-WORKER=/Users/W/.orca/workspaces/spool/rm-verify/.build/product/spool
+WORKER=/Users/W/.orca/workspaces/slat/rm-verify/.build/product/slat
 PID=72075
 WID=194731
 
 {
   echo "date: $(date '+%Y-%m-%d %H:%M:%S %Z')"
   echo "sw_vers:"; sw_vers
-  echo "daemon:"; pgrep -fl "spool run" || echo "none"
+  echo "daemon:"; pgrep -fl "slat run" || echo "none"
   echo "spaces:"; $PROBE spaces
   echo "helper state:"; cat /tmp/offspace-move/helper-state.json
 } > $OUT/00-environment.txt

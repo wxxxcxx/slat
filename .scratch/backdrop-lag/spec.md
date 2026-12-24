@@ -6,7 +6,7 @@ Status: implemented
 
 ## 现象
 
-切换焦点时，焦点气泡（Focus Backdrop）慢半拍才跳到新位置。用户按 Spool 的焦点命令（如 `alt+h/j/k/l`）或点击/激活另一个应用导致系统焦点变化时，气泡仍停留在旧 Focus Owner 的槽位，过一段时间才跟上。
+切换焦点时，焦点气泡（Focus Backdrop）慢半拍才跳到新位置。用户按 Slat 的焦点命令（如 `alt+h/j/k/l`）或点击/激活另一个应用导致系统焦点变化时，气泡仍停留在旧 Focus Owner 的槽位，过一段时间才跟上。
 
 ## 已核实成因
 
@@ -40,7 +40,7 @@ Status: implemented
   - AX `AXFocusedWindowChanged` 通知在后台观察线程中刷新 focused-window 事实，不触发一次全量窗口快照；刷新失败时保留上一次可用事实。
   - 未知（从未成功读取、或事实已明确过期到不可用）时：立即显示树几何；绝不以“未知即隐藏/阻塞”处理。
   - 已知且为整屏/覆盖时：按现有策略不画气泡或隐藏气泡；只在已知事实成立时隐藏。
-- **两条焦点路径都覆盖：** Spool 焦点命令，以及系统焦点变化（应用激活、点击）。
+- **两条焦点路径都覆盖：** Slat 焦点命令，以及系统焦点变化（应用激活、点击）。
 - **测试 seam。**
   - 主 seam：现有 `EngineHost` 行为 seam，通过 fake desktop/backdrop 观察焦点采纳和 backdrop 发布顺序，不新增 public platform seam。
   - 次 seam：`WindowSnapshotCacheState` 的状态测试，验证“最近事实在 invalidate 后仍可用 / 最新 publish 胜出 / 未知语义”。

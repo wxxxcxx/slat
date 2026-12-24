@@ -17,12 +17,12 @@
 ## 结论摘要
 
 1. **macOS 27.0.1 上 bridged move 的类、initializer、perform selector 和底层 C++ dispatcher 都仍然存在。** 本机只读探测找到 `SLSBridgedMoveWindowsToManagedSpaceOperation`，确认它响应 `initWithWindows:spaceID:` 与 `performWithWMBridgeDelegate`；同时从已加载的 SkyLight Mach-O symtab 中找到 yabai 使用的 mangled `SLSPerformAsynchronousBridgedWindowManagementOperation` 地址。[本机实测]
-2. **当前 Spool 通过 `dlsym` 查找该 C++ dispatcher 的方法是错误的失败点。** 本机 `dlsym` 对 mangled 符号返回 `NULL`，但 Mach-O symtab 中的条目类型为 `n_type=0xe`（`N_SECT`，非外部导出符号），地址真实存在。因此 yabai 使用 Mach-O symtab 扫描、而不是 `dlsym`。[本机实测 + yabai 源码事实]
+2. **当前 Slat 通过 `dlsym` 查找该 C++ dispatcher 的方法是错误的失败点。** 本机 `dlsym` 对 mangled 符号返回 `NULL`，但 Mach-O symtab 中的条目类型为 `n_type=0xe`（`N_SECT`，非外部导出符号），地址真实存在。因此 yabai 使用 Mach-O symtab 扫描、而不是 `dlsym`。[本机实测 + yabai 源码事实]
 3. **最可信的 macOS 27.0.1 下一步是：从已加载 SkyLight image 的 symtab 解析 C++ dispatcher，创建 `SLSBridgedMoveWindowsToManagedSpaceOperation`，调用 dispatcher，然后只以 `SLSCopySpacesForWindows` membership 读回判定成功。** yabai 7.1.25 和 Hammerspoon 尚未合并的 PR #3889 都用这条调用形态；后者在 issue 回复中被报告可在精确的 27.0.1 `26A434` 上移动窗口。[源码事实 + issue 报告]
-4. **`performWithWMBridgeDelegate` 不能被当作 macOS 27 的已证实首选路径。** 本机确认 selector 存在，WindowKit/DockDoor 当前源码也直接调用它；但 archived Spool 正是在 `alloc/init` 阶段 trap，而目前有 27.0.1 成功报告的 Hammerspoon PR 路线调用的是 C++ dispatcher，不是该 selector。应把 selector 路线降级为隔离子进程中的诊断实验，不能直接放回 daemon。[本机实测 + 源码事实 + 任务已有实测]
+4. **`performWithWMBridgeDelegate` 不能被当作 macOS 27 的已证实首选路径。** 本机确认 selector 存在，WindowKit/DockDoor 当前源码也直接调用它；但 archived Slat 正是在 `alloc/init` 阶段 trap，而目前有 27.0.1 成功报告的 Hammerspoon PR 路线调用的是 C++ dispatcher，不是该 selector。应把 selector 路线降级为隔离子进程中的诊断实验，不能直接放回 daemon。[本机实测 + 源码事实 + 任务已有实测]
 5. **Hammerspoon 官方 1.1.1 仍没有 macOS 27 bridged move 修复。** 其当前 `hs.spaces.moveWindowToSpace` 对 14.5+ 仍走 `SLSSpaceSetCompatID` + `SLSSetWindowListWorkspace`；open issue #3903 在 `27.0.1 (26A434)` 上报告返回 `true` 但窗口不动。PR #3889 已实现 Mach-O 符号查找与 bridged operation，但截至调研日仍未合并。[源码事实 + issue 报告]
 6. **yabai 在 7.1.25 后没有发布新的 bridged move 适配。** 最新 master 只增加了 Golden Gate/macOS 27 的版本与事件处理；window move 核心分支仍是 7.1.25 的 bridged → 旧 SLS → SA/compat-ID 顺序。另有一个 27.3 beta 2 的 open issue 报告 WindowManager 明确拒绝 bridged operation，说明后续 27.x 仍需运行时可降级，但不能据此判定 27.0.1 已不可用。[源码事实 + issue 报告]
-7. **旧 `SLSMoveWindowsToManagedSpace` 与 compat-ID 在 macOS 27/SIP-on 下都不是可靠主路径。** 本机旧 SLS 符号可解析，但现有 Spool probe 的 membership 读回仍然是 `bridge_noop`；Hammerspoon 的 compat-ID 路径也有精确 27.0.1 失效报告。保留它们只适合作为历史版本 fallback/诊断，不能把 dispatch 返回当成成功。[本机实测 + issue 报告]
+7. **旧 `SLSMoveWindowsToManagedSpace` 与 compat-ID 在 macOS 27/SIP-on 下都不是可靠主路径。** 本机旧 SLS 符号可解析，但现有 Slat probe 的 membership 读回仍然是 `bridge_noop`；Hammerspoon 的 compat-ID 路径也有精确 27.0.1 失效报告。保留它们只适合作为历史版本 fallback/诊断，不能把 dispatch 返回当成成功。[本机实测 + issue 报告]
 
 ## 逐项目证据
 
@@ -106,11 +106,11 @@
 
 | 路径 | macOS 27.0.1 / SIP-on 判断 | 证据边界 |
 |---|---|---|
-| Mach-O symtab + C++ dispatcher + `SLSBridgedMoveWindowsToManagedSpaceOperation` | **最可信的待验证路径**；入口存在，Hammerspoon PR 有精确 27.0.1 用户成功报告 | 仍需 Spool 自己的 helper 证明；没有 Apple 文档 |
-| `performWithWMBridgeDelegate` | class 和 selector 存在，但 archived Spool 在 initializer 阶段 trap；DockDoor/WindowKit 源码使用它不等于 Spool 可用 | 不能从 selector 存在推导出可安全调用 |
-| 旧 `SLSMoveWindowsToManagedSpace` | 本机 symbol 存在但现有 Spool 读回仍是 `bridge_noop`；27.3 beta issue 还报告 error 3 | 不能把符号存在当作能力存在 |
+| Mach-O symtab + C++ dispatcher + `SLSBridgedMoveWindowsToManagedSpaceOperation` | **最可信的待验证路径**；入口存在，Hammerspoon PR 有精确 27.0.1 用户成功报告 | 仍需 Slat 自己的 helper 证明；没有 Apple 文档 |
+| `performWithWMBridgeDelegate` | class 和 selector 存在，但 archived Slat 在 initializer 阶段 trap；DockDoor/WindowKit 源码使用它不等于 Slat 可用 | 不能从 selector 存在推导出可安全调用 |
+| 旧 `SLSMoveWindowsToManagedSpace` | 本机 symbol 存在但现有 Slat 读回仍是 `bridge_noop`；27.3 beta issue 还报告 error 3 | 不能把符号存在当作能力存在 |
 | `SLSSpaceSetCompatID` + `SLSSetWindowListWorkspace` | Hammerspoon 1.1.1 在精确 27.0.1 报告 `true` 但不动；不是 27 的可靠 fallback | 主要证据是 14.5–26 的 workaround，已被现代版本报告推翻 |
-| yabai scripting addition | 不属于 Spool 的 SIP-on 路径；yabai 自己在 macOS 27 SA/offset 仍需额外维护 | 不能用于 Spool 当前无 SA 架构 |
+| yabai scripting addition | 不属于 Slat 的 SIP-on 路径；yabai 自己在 macOS 27 SA/offset 仍需额外维护 | 不能用于 Slat 当前无 SA 架构 |
 | 27.3 beta WindowManager gate | #2853 报告 WindowManager 直接拒绝 bridged operation；Apple 27.3 release notes 同时改了 Device Control/Data Access 和 Accessibility 权限呈现 | 不能外推到 27.0.1；也没有证明两者存在因果关系 |
 | 私有 entitlement/TCC | `WindowManager.app` 自身持有 `com.apple.private.skylight.windowmanager`；没有 primary source 证明普通调用者需要它，或需要某个 Accessibility entitlement | 未证实；不要把系统 host 的 entitlement 当作调用前提 |
 
@@ -118,11 +118,11 @@
 
 1. **调用是否真的被 WindowManager 接受，以及接受后的延迟/失败语义。** bridged operation 是异步的；源码只能证明存在一种提交方式，不能证明目标 Space、窗口类型、当前 Space、应用进程状态都满足服务端条件。[本机源码检查 + issue 报告]
 2. **`class_createInstance` + direct IMP 是否能绕过 archived Rust 的 `realizeClassWithoutSwift` trap。** 这是 WindowKit 的源码事实，但本机没有完成 instance 级实验；必须当作候选假设。[推测]
-3. **Spool 的 caller identity、签名/TCC/entitlement 是否影响结果。** 目前没有 Apple 私有 API 文档或 Spool 实测证据。
+3. **Slat 的 caller identity、签名/TCC/entitlement 是否影响结果。** 目前没有 Apple 私有 API 文档或 Slat 实测证据。
 4. **27.0.1 成功是否适用于空 Space、隐藏/最小化窗口、非当前 display、multiple display 和窗口生命周期变化。** Hammerspoon PR 的成功报告主要覆盖普通 user Space；issue #2789 仍有空 Space 失败报告（26.4.1）。
 5. **未被捕获的 Objective-C exception/SIGTRAP 会直接杀死 daemon。** 不能在主 daemon 进程里以“试一下”方式验证，必须父子进程隔离。
 
-## 与 archived Rust 及当前 Spool 的差异
+## 与 archived Rust 及当前 Slat 的差异
 
 ### archived Rust
 
@@ -131,9 +131,9 @@
 - 调用方式：`[class alloc]`，`msg_send![allocated, initWithWindows:..., spaceID:...]`，随后 `msg_send![operation, performWithWMBridgeDelegate]`。
 - 已知风险：任务提供的本机实测在 `initWithWindows:spaceID:` 的 `realizeClassWithoutSwift` 处 `EXC_BREAKPOINT/SIGTRAP`。这说明“selector 存在”不等于“这条实例化路径安全”。[任务已有实测；本文未复现]
 
-### 当前 Spool
+### 当前 Slat
 
-当前 [`crates/spool-platform/src/skylight.rs`](../../crates/spool-platform/src/skylight.rs) 的顺序是：
+当前 [`crates/slat-platform/src/skylight.rs`](../../crates/slat-platform/src/skylight.rs) 的顺序是：
 
 1. `dlsym` 查找 mangled `SLSPerformAsynchronousBridgedWindowManagementOperation`；
 2. 仅当 dispatcher 非空且 `SLSBridgedMoveWindowsToManagedSpaceOperation` 可找到时，`alloc` + initializer + dispatcher；
@@ -142,7 +142,7 @@
 
 关键差异：
 
-| 项目 | archived Rust | 当前 Spool |
+| 项目 | archived Rust | 当前 Slat |
 |---|---|---|
 | 主执行入口 | operation 的 `performWithWMBridgeDelegate` selector | 私有 C++ dispatcher |
 | dispatcher 解析 | 没有 | `dlsym` mangled 符号 |
@@ -153,11 +153,11 @@
 
 因此当前 `bridge_noop` 不是 `move_windows_to_space()` 返回了某个名为 `bridge_noop` 的错误，而是 probe 在 `Dispatched` 后没有观察到 membership 变化。这个区分应保留。
 
-## 对 Spool 的最小可验证下一步
+## 对 Slat 的最小可验证下一步
 
 ### 推荐路径（先 spike，后 production）
 
-1. **隔离一个一次性 child probe，不要把实验直接放进 `spool-daemon`。** 目标是在出现 `EXC_BREAKPOINT/SIGTRAP` 时只杀死子进程，主 daemon 不受影响。
+1. **隔离一个一次性 child probe，不要把实验直接放进 `slat-daemon`。** 目标是在出现 `EXC_BREAKPOINT/SIGTRAP` 时只杀死子进程，主 daemon 不受影响。
 2. **先只读验证三个能力：**
    - 从已加载 SkyLight image 的 `LC_SYMTAB` 找到完整 mangled dispatcher；
    - 找到 class；
@@ -168,16 +168,16 @@
 4. **暂时不要以 `performWithWMBridgeDelegate` 作为生产首选。** 若要做 selector 诊断，必须再起一个独立 child process；只有 C++ dispatcher 路线失败且 selector 路线在本机稳定成功时，才讨论把它作为受控 fallback。
 5. **每次 dispatch 后只读 membership：** 用 `SLSCopySpacesForWindows(cid, 0x7, [windowID])` 轮询目标 Space；至少等待 2 秒。不能依赖 dispatcher 的返回值或 operation 释放后的瞬时状态。
 6. **保留旧 SLS fallback，但按版本/能力降级：** 仅在 bridged 入口不可用或明确的 legacy macOS 上尝试；macOS 27 上不要把 `SLSMoveWindowsToManagedSpace` 的“函数存在”当作“移动成功”。
-7. **不要重新引入 compat-ID/SA 作为 27 的默认 fallback：** compat-ID 在 Hammerspoon 27.0.1 已有返回 true 但不动的报告；SA 需要 Spool 不拥有的 Dock 注入体系，且会破坏 SIP-on 架构。
-8. **production 接线保持异步语义：** `Dispatched` 只表示已提交，只有全部窗口 membership 读回目标 Space 后才能提交 Spool 容器树；部分移动按现有 ADR 的 `partial`/对账策略处理。
+7. **不要重新引入 compat-ID/SA 作为 27 的默认 fallback：** compat-ID 在 Hammerspoon 27.0.1 已有返回 true 但不动的报告；SA 需要 Slat 不拥有的 Dock 注入体系，且会破坏 SIP-on 架构。
+8. **production 接线保持异步语义：** `Dispatched` 只表示已提交，只有全部窗口 membership 读回目标 Space 后才能提交 Slat 容器树；部分移动按现有 ADR 的 `partial`/对账策略处理。
 
 ### 推荐验证命令
 
-先跑 Spool 现有探测，确认环境有第二个普通 Space：
+先跑 Slat 现有探测，确认环境有第二个普通 Space：
 
 ```sh
 ./scripts/build-system-probe
-./.build/system-probes/spool-system-probe --case RM-SPACE-002 --json
+./.build/system-probes/slat-system-probe --case RM-SPACE-002 --json
 ./scripts/feature-preflight --deep --json
 ```
 
@@ -188,10 +188,10 @@ log stream --style compact --predicate \
   'process == "WindowManager" AND eventMessage CONTAINS[c] "bridged window management operation"'
 ```
 
-child probe 通过后，再跑 Spool 的真实系统与回归门槛：
+child probe 通过后，再跑 Slat 的真实系统与回归门槛：
 
 ```sh
-cargo test -p spool-platform
+cargo test -p slat-platform
 ./scripts/test-system
 ./scripts/real-machine-regression run --suite core --json
 ```
@@ -266,9 +266,9 @@ cargo test --workspace
 - 引入提交：[`dc25dbc`](https://github.com/cehbz/spacekit/commit/dc25dbc5627ee403c6ff3393a27f495bfa551463)（2026-06-12；commit message 明确写 verified on 26.5）
 - [`README.md`](https://github.com/cehbz/spacekit/blob/3da4aed73e922dfad3eced7888c3ad69b2c27845/README.md)
 
-### Spool 本地来源
+### Slat 本地来源
 
-- [`crates/spool-platform/src/skylight.rs`](../../crates/spool-platform/src/skylight.rs)（当前代码）
+- [`crates/slat-platform/src/skylight.rs`](../../crates/slat-platform/src/skylight.rs)（当前代码）
 - [`docs/adr/0013-window-space-moves-commit-after-membership-readback.md`](../../docs/adr/0013-window-space-moves-commit-after-membership-readback.md)
 - [`docs/reference/macos-window-management-api-capabilities.md`](macos-window-management-api-capabilities.md)
 - [`docs/agents/real-machine-regression.md`](../../docs/agents/real-machine-regression.md) 的 RM-SPACE-002
@@ -277,6 +277,6 @@ cargo test --workspace
 ## 相关但未证实的线索
 
 - **WindowManager.app 自身 entitlement：** 本机 `codesign` 显示它有 `com.apple.private.skylight.windowmanager` 等私有权限。这只是系统 host 的配置；没有证据表明第三方调用者需要复制该 entitlement。[本机实测 + 未证实]
-- **Accessibility/TCC：** Spool 仍可能需要 Accessibility 才能读窗口/做其他操作；但没有 primary source 证明本 bridged move 需要某个新的 Accessibility entitlement 或新的 27.3 `System & App Protection Override` 项目。[未证实]
+- **Accessibility/TCC：** Slat 仍可能需要 Accessibility 才能读窗口/做其他操作；但没有 primary source 证明本 bridged move 需要某个新的 Accessibility entitlement 或新的 27.3 `System & App Protection Override` 项目。[未证实]
 - **空 Space、多个 display、fullscreen/Split View：** yabai #2789 是 26.4.1 的空 Space 失败报告；WindowKit/spacekit 源码主要约束为 user Space；这些条件不应从当前 27.0.1 的单窗口 probe 外推。[issue 报告/源码事实]
-- **27.3 beta 的 WindowManager rejection：** 这是比 Spool 目标版本更晚的 OS 报告。它可能表示 Apple 后续收紧了调用者检查，也可能只是 beta regression；Apple release notes 没有直接说明该 bridge。[未证实]
+- **27.3 beta 的 WindowManager rejection：** 这是比 Slat 目标版本更晚的 OS 报告。它可能表示 Apple 后续收紧了调用者检查，也可能只是 beta regression；Apple release notes 没有直接说明该 bridge。[未证实]

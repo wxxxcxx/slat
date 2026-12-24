@@ -7,7 +7,7 @@
 ## 2. 视觉与行为规格
 
 ### 2.1 常驻平铺焦点边框（`BackdropState::Focused`）
-- **视觉样式（token 归属 `spool-domain::presentation::backdrop`）**：
+- **视觉样式（token 归属 `slat-domain::presentation::backdrop`）**：
   - 边框：`2.0pt` 柔和亮白细边（`PresentationColor::White @ 0.65`），极淡中性底托（`White @ 0.06`），**无外发光**；
   - 对比最大化态（`4.0pt` 强调色粗边 + 柔和发光 + 淡强调色底托），在颜色、线宽、发光三个维度清晰区分。
 - **渲染层级与焦点切换平移动画**：

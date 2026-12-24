@@ -5,10 +5,10 @@ HEAD: `314377ab` (4 commits: 0f226a7f impl, 638ed6fe fail-closed ordering, 109ea
 Diff: `git diff --stat eddf253a..HEAD` → 15 files changed, 1839 insertions(+), 1061 deletions(-)
 
 ## Tests (per the speed-up note: no ./scripts/check rerun after it)
-- `cargo test -p spool-platform`: lib 204 passed; probe/bin 91 passed
-- `cargo test -p spool-daemon`: 532 passed
-- `cargo test -p spool-domain`: 301 passed
-- direct downstream: `spool-cli` 57, `spool-testkit` 2, `cargo build --workspace` OK
+- `cargo test -p slat-platform`: lib 204 passed; probe/bin 91 passed
+- `cargo test -p slat-daemon`: 532 passed
+- `cargo test -p slat-domain`: 301 passed
+- direct downstream: `slat-cli` 57, `slat-testkit` 2, `cargo build --workspace` OK
 - `cargo fmt --all` clean
 - `./scripts/check` was already run before the speed-up note and exited 0; not rerun.
 

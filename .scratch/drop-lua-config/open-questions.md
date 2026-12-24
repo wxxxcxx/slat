@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | Q1 | 默认格式与文件名 | (a) TOML `config.toml` (b) JSON `config.json` (c) YAML `config.yaml` | **(a)** | TOML 支持注释与内联表，最接近 `default.lua` 的可读性；`config.toml` 已是最早的第二候选，迁移路径最短。JSON/YAML 保留为一等前端，`--format` 三种。 |
 | Q2 | 候选发现顺序 | (a) `config.toml` > `config.yaml` > `config.yml` > `config.json` (b) JSON 优先 (c) 多候选报错 | **(a)** | 沿用既有顺序去掉 `init.lua`，避免无谓改变现有 JSON/YAML 用户行为；诊断沿用 `report_discovery`。 |
-| Q3 | 旧 `init.lua` 兼容策略 | (a) 纯硬断 + 启动诊断 (b) 一次性「求值 + 渲染」迁移命令 + 诊断兜底 (c) 静默忽略 | **(b)** | owner 的 `~/.config/spool/init.lua` 是 2748 字节真实配置（另有多个 `.bak`），纯硬断会让 owner 自己失效。先交付过渡命令 `spool config migrate` 保住值，再删 Lua；未迁移者仍有启动诊断兜底。诊断文案见 spec「CLI 行为」。 |
+| Q3 | 旧 `init.lua` 兼容策略 | (a) 纯硬断 + 启动诊断 (b) 一次性「求值 + 渲染」迁移命令 + 诊断兜底 (c) 静默忽略 | **(b)** | owner 的 `~/.config/slat/init.lua` 是 2748 字节真实配置（另有多个 `.bak`），纯硬断会让 owner 自己失效。先交付过渡命令 `slat config migrate` 保住值，再删 Lua；未迁移者仍有启动诊断兜底。诊断文案见 spec「CLI 行为」。 |
 | Q4 | 迁移工具成本估计 | (a) AST 翻译 / 保留注释转换 (b) 复用 `lua_document` + `render(Toml)` | **(b)，成本极低** | 两个 seam 已存在：`lua_document(source, chunk)` 产出 `ConfigValue`，`render(&value, ConfigFormat::Toml)` 保证渲染结果能被同一前端解析回同一棵树，值无损（`1/3` → `0.3333333333333333`）。只有需要保留脚本语义或 Lua 注释的转换才不划算（须保留求值器/AST，等于留下要删的运行时）；本决定明确只搬值，注释与中间算式丢弃。 |
 | Q5 | `config show --format lua` | (a) 最终删除，报 unknown format；过渡版本保留 (b) 永久保留只读渲染（把默认 TOML 转成 Lua 文本） | **(a)** | 过渡版本保留 `lua` 输出便于用户对照迁移；删除 Lua 时一起移除，永久保留会留下 Lua 语法生成器，与「Lua 已移除」矛盾；用户迁移只需 TOML/JSON/YAML 三种起点。 |
 | Q6 | `schemaVersion` 是否随本次变化 | (a) 保持 `1` (b) 升 `2` | **(a)** | 前端集合不是 schema 字段形状；升版会让所有现存数据格式用户无谓失效。将来字段结构变了另开票。 |

@@ -1,4 +1,4 @@
-# Spool 容器 padding 规格（容器矩形、可用区域、气泡底板）
+# Slat 容器 padding 规格（容器矩形、可用区域、气泡底板）
 
 > **Status:** `resolved`（确定性实现与测试已落地；真机项见各 ticket 的 `待人工验收`）
 
@@ -41,7 +41,7 @@ owner 追加更正：既有的 `padding` 是 **Space Padding**，和这里说的
 ## 模型
 
 - **Space 内区**：`visibleFrame` 四边各向内收 `spacePadding`。
-  证据：`crates/spool-domain/src/tree.rs:783-790`（`padded()`）。
+  证据：`crates/slat-domain/src/tree.rs:783-790`（`padded()`）。
 - **容器矩形（container rect）**：布局树只负责算容器矩形。root 容器矩形就是 Space 内区；
   一个 split 把它自己的容器矩形按 `ratios` 切给子容器，**不再扣除任何间隙**。
   相邻容器矩形的边直接相接。
@@ -73,19 +73,19 @@ visibleFrame
 
 | 事实 | 证据 |
 | --- | --- |
-| `LayoutConfig` 同时有 `padding: LayoutPadding` 与 `gap: f64` | `crates/spool-domain/src/config.rs:64-77` |
-| `LayoutPadding` 是四边表，默认四边 12 | `crates/spool-domain/src/config.rs:5-22` |
-| `gap` 默认 12 | `crates/spool-domain/src/config.rs:79-95` |
-| Space 内区 = `visibleFrame − padding` | `crates/spool-domain/src/tree.rs:783-790`，用于 `crates/spool-domain/src/tree.rs:452` |
-| split 先从父矩形扣掉 `(n−1) × gap`，再按比例切分 | `crates/spool-domain/src/tree.rs:210-221` |
-| 每个子容器前进 `extent + gap`，所以相邻容器矩形之间恰好留 `gap` | `crates/spool-domain/src/tree.rs:226-244` |
-| 叶容器矩形被直接写成窗口 frame | `crates/spool-domain/src/layout.rs:1057-1080` |
-| 窗口四态判定读同一个矩形 | `crates/spool-domain/src/layout.rs:131-218` |
-| `interaction_rect` 就等于写入的窗口 frame | `crates/spool-domain/src/layout.rs:379-385` |
-| 分割把手中心 = 左窗右边缘 + `gap / 2` | `crates/spool-domain/src/overlay.rs:124-172` |
-| 气泡底板 = 容器矩形四边外扩 `backdropSpread` | `crates/spool-domain/src/focus.rs:148-160` |
-| `backdropSpread` 默认 `gap / 2` | `crates/spool-config/src/parse.rs:15-20` |
-| 默认配置 `padding` 12 与 `gap` 12 | `crates/spool-config/resources/default.lua:5-6` |
+| `LayoutConfig` 同时有 `padding: LayoutPadding` 与 `gap: f64` | `crates/slat-domain/src/config.rs:64-77` |
+| `LayoutPadding` 是四边表，默认四边 12 | `crates/slat-domain/src/config.rs:5-22` |
+| `gap` 默认 12 | `crates/slat-domain/src/config.rs:79-95` |
+| Space 内区 = `visibleFrame − padding` | `crates/slat-domain/src/tree.rs:783-790`，用于 `crates/slat-domain/src/tree.rs:452` |
+| split 先从父矩形扣掉 `(n−1) × gap`，再按比例切分 | `crates/slat-domain/src/tree.rs:210-221` |
+| 每个子容器前进 `extent + gap`，所以相邻容器矩形之间恰好留 `gap` | `crates/slat-domain/src/tree.rs:226-244` |
+| 叶容器矩形被直接写成窗口 frame | `crates/slat-domain/src/layout.rs:1057-1080` |
+| 窗口四态判定读同一个矩形 | `crates/slat-domain/src/layout.rs:131-218` |
+| `interaction_rect` 就等于写入的窗口 frame | `crates/slat-domain/src/layout.rs:379-385` |
+| 分割把手中心 = 左窗右边缘 + `gap / 2` | `crates/slat-domain/src/overlay.rs:124-172` |
+| 气泡底板 = 容器矩形四边外扩 `backdropSpread` | `crates/slat-domain/src/focus.rs:148-160` |
+| `backdropSpread` 默认 `gap / 2` | `crates/slat-config/src/parse.rs:15-20` |
+| 默认配置 `padding` 12 与 `gap` 12 | `crates/slat-config/resources/default.lua:5-6` |
 
 结论：`gap` 已经是「窗口之间的距离」（窗口矩形 = 容器矩形），所以
 **`containerPadding = gap / 2`**。
@@ -179,10 +179,10 @@ visibleFrame
 只跑受影响的 crate：
 
 ```shell
-cargo test -p spool-domain
-cargo test -p spool-config
-cargo test -p spool-daemon
-cargo test -p spool --test config_cli
+cargo test -p slat-domain
+cargo test -p slat-config
+cargo test -p slat-daemon
+cargo test -p slat --test config_cli
 ```
 
 真机项在各 ticket 中标记 `待人工验收`。

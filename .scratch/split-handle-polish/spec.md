@@ -10,7 +10,7 @@
 ## 2. 规格详情
 
 ### 2.1 分隔线新视觉（`SplitDividerPresentationSpec` + `overlay/split.rs`）
-- **结构**：每个可见分隔线由两层组成（均归属 Floating Overlay，视觉 token 定义在 `spool-domain::presentation::interaction`）：
+- **结构**：每个可见分隔线由两层组成（均归属 Floating Overlay，视觉 token 定义在 `slat-domain::presentation::interaction`）：
   1. **两端渐隐导轨线（`CAGradientLayer`）**：沿整条缝隙居中铺设，两端透明渐隐（`alpha: 0 -> 1 -> 1 -> 0`）；
      - `Hover`：线宽 `1.0pt`，柔和浅亮色（如 `White @ 0.45`）；
      - `Dragging`：线宽 `2.0pt`，强调色（`Accent @ 0.90`）+ 柔和微光阴影。

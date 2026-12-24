@@ -8,7 +8,7 @@
 
 ## 1. 结论先行
 
-### 1.1 对 Spool 的直接结论
+### 1.1 对 Slat 的直接结论
 
 1. **Paneru 没有 scripting addition、Dock 注入、root helper、关闭 SIP 或 arm64e 注入链。** 它直接链接 `SkyLight.framework`，用公开 Accessibility API 加少量未文档化 AX 属性、SkyLight/CGS 私有符号完成工作。源码和 README 只要求 Accessibility；配置文档明确写着 `Disabling System Integrity Protection (SIP) is not required`。
 2. **“无动画移动/缩放”的关键不是 SkyLight 写 frame，而是公开 AX setter 加应用级 `AXEnhancedUserInterface` 临时关闭。** Paneru 和 yabai 都采用这个组合；可写不等于不产生动画，也不保证所有应用支持该属性，最终仍应读回 `AXPosition`/`AXSize` 验证。
@@ -16,9 +16,9 @@
 4. **yabai 真正需要 SA 的核心是 Dock 的 universal-owner 权限和 Dock 内部 Space 数据模型。** 跨应用窗口的 opacity、shadow、sticky、layer、PiP 视觉变换、Space 创建/销毁/重排及部分 Space 聚焦路径，在源码结构中由注入 Dock 的 payload 执行。
 5. **“关闭 SIP”不是充分条件。** SA 还要安装 payload、以 root 执行 `yabai --load-sa`、通过 `task_for_pid` 注入 Dock；Apple Silicon 还要 `-arm64e_preview_abi`。窗口动画另需 Screen Recording。
 6. **当前 yabai HEAD 的 SA 明确不支持 macOS 27。** daemon 的版本表认识 macOS 27，但 SA 自己的 `verify_os_version()` 只接受到 26；Golden Gate 的 offset/patch 仍在 open issue 中，不应把上游 HEAD 的 SA 当作 macOS 27 可用。
-7. **2026-11-17 的 Spool 运行时复核补充：** macOS 27.0.1 build 26A434、SIP-on 下 `SLSBridgedMoveWindowsToManagedSpaceOperation` ObjC class 仍存在，但 `__ZL54SLSPerformAsynchronousBridgedWindowManagementOperationP47SLSAsynchronousBridgedWindowManagementOperation` 不可由 `dlsym` 解析；`SLSMoveWindowsToManagedSpace` 符号仍可解析。Spool 因此采用 bridged 优先、旧 SLS 符号 fallback 和 membership 读回提交，不把 dispatch 返回当成功。
+7. **2026-11-17 的 Slat 运行时复核补充：** macOS 27.0.1 build 26A434、SIP-on 下 `SLSBridgedMoveWindowsToManagedSpaceOperation` ObjC class 仍存在，但 `__ZL54SLSPerformAsynchronousBridgedWindowManagementOperationP47SLSAsynchronousBridgedWindowManagementOperation` 不可由 `dlsym` 解析；`SLSMoveWindowsToManagedSpace` 符号仍可解析。Slat 因此采用 bridged 优先、旧 SLS 符号 fallback 和 membership 读回提交，不把 dispatch 返回当成功。
 8. **当前 yabai 的“无 SA 能力”比旧 Wiki 清单更宽。** 7.1.19 起 `space --focus` 可用合成手势在 SIP-on 下工作；7.1.25 起 `window --space` 可用 `SLSBridgedMoveWindowsToManagedSpaceOperation` 在 SIP-on 下移动窗口。旧 Wiki 中“move/swap space 需要 SIP-off”的泛化结论已部分过期，但 create/destroy/reorder Space 仍是 SA 能力。
-9. **2026-12-18 Spool macOS 27.0.1（arm64, SIP-on）原型实测补充：** 不注入 Dock、不关闭 SIP 时，Space 生命周期可通过三条路径完成：`createSpace` 经 `CoreDockSendNotification("com.apple.expose.awake")` 打开 Mission Control 后在 `WindowManager` 的 AX 树按压 `AXIdentifier == "mc.spaces.add"` 按钮并以 `SLSCopyManagedDisplaySpaces` 读回；`destroySpace` 在同一 AX 树定位 `mc.spaces.list` 对应项并执行 `AXRemoveDesktop`（先按普通桌面与最后一个桌面护栏拒绝）；`moveSpace` 直接调用 SkyLight 私有 SPI `SLSMoveManagedSpaceToDisplayIndex` 后轮询读回。三项能力均为 **owner 明确要求** 落地：已知 Mission Control 弹窗闪烁、私有 SPI 与 AX 节点随 macOS 版本演进可能失效，后续若出现稳定公开接口或更低侵入机制应优先替换。
+9. **2026-12-18 Slat macOS 27.0.1（arm64, SIP-on）原型实测补充：** 不注入 Dock、不关闭 SIP 时，Space 生命周期可通过三条路径完成：`createSpace` 经 `CoreDockSendNotification("com.apple.expose.awake")` 打开 Mission Control 后在 `WindowManager` 的 AX 树按压 `AXIdentifier == "mc.spaces.add"` 按钮并以 `SLSCopyManagedDisplaySpaces` 读回；`destroySpace` 在同一 AX 树定位 `mc.spaces.list` 对应项并执行 `AXRemoveDesktop`（先按普通桌面与最后一个桌面护栏拒绝）；`moveSpace` 直接调用 SkyLight 私有 SPI `SLSMoveManagedSpaceToDisplayIndex` 后轮询读回。三项能力均为 **owner 明确要求** 落地：已知 Mission Control 弹窗闪烁、私有 SPI 与 AX 节点随 macOS 版本演进可能失效，后续若出现稳定公开接口或更低侵入机制应优先替换。
 
 ### 1.2 证据与权限边界
 
@@ -283,7 +283,7 @@ SA handshake 会检查 `OSAX_ATTRIB_ALL`，payload 只有在 Dock Spaces、DPPM�
 2. **Space focus**：旧文档只描述 SA；当前源码在 `space_manager_focus_space` 中先 SA、失败时合成 gesture（[`src/space_manager.c:985`](https://github.com/asmvik/yabai/blob/b2dc8b4c892d74738a6e865d73048ed2dc3c9ed1/src/space_manager.c#L985)），[`CHANGELOG.md:41`](https://github.com/asmvik/yabai/blob/b2dc8b4c892d74738a6e865d73048ed2dc3c9ed1/CHANGELOG.md#L41) 的 `7.1.19` 及 issue [#2780](https://github.com/asmvik/yabai/issues/2780) 记录 SIP-on 可用。但 `display --space` 和 `space --switch` 没有同一 fallback。
 3. **macOS 27 的 yabai SA**：daemon 的 `workspace.h` 认识 `goldengate=27`，但 payload 的 `verify_os_version()` 只接受 11–26，且 open issue #2802 说明上游尚未合入 27 offsets。不要把 daemon 支持 macOS 27 误读为 SA 支持 macOS 27。
 4. **Paneru 的 raw event**：当前源码在 macOS 14 上跳过 `SLPSPostEventRecordTo` 的 `make_key_window`，这是 [issue #123](https://github.com/karinushka/paneru/issues/123) 的直接修复；yabai 也有同类 raw event 代码，但当前源码没有相同的版本 guard，不能据此推断 yabai 在 Sonoma 安全。
-5. **历史 Spool 研究文件**：`archive/docs/research/sip-on-private-api-2026-09-17.md`、`macos-window-capability-matrix.md`、`macos-window-control-backends.md`、`macos-window-properties.md`、`MACOS_PRIVATE_SPACES_API_PROJECTS.md` 只用作查找线索。它们所测的 yabai 快照和本 HEAD 不同；本文以本文件顶部的两个 commit 为准。
+5. **历史 Slat 研究文件**：`archive/docs/research/sip-on-private-api-2026-09-17.md`、`macos-window-capability-matrix.md`、`macos-window-control-backends.md`、`macos-window-properties.md`、`MACOS_PRIVATE_SPACES_API_PROJECTS.md` 只用作查找线索。它们所测的 yabai 快照和本 HEAD 不同；本文以本文件顶部的两个 commit 为准。
 
 ### 7.2 必须标成“不确定/需实测”的项
 

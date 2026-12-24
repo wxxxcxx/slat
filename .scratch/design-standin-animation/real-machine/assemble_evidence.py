@@ -142,7 +142,7 @@ def main() -> int:
 
     runs = latest_runs()
     payload = {
-        "schema": "spool-feature-evidence-v1",
+        "schema": "slat-feature-evidence-v1",
         "ticket": ".scratch/design-standin-animation/issues/09-real-machine-acceptance.md",
         "outcome": "PASS"
         if scenarios and all(item.get("status") == "PASS" for item in scenarios.values())

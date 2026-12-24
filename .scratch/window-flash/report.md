@@ -1,7 +1,7 @@
 # 新窗口「先出现在默认位置、等一会才被平铺」的跳动
 
 > 2026-11-26。研究 + 一次性原型，**没有改任何产品代码**。
-> 基线：`main` `bf996774`（含多屏票 02 的新窗口 live-Space 归属）。测量用本 worktree 的 debug `spool`（`cargo build -p spool`）。
+> 基线：`main` `bf996774`（含多屏票 02 的新窗口 live-Space 归属）。测量用本 worktree 的 debug `slat`（`cargo build -p slat`）。
 > 方法：自建 scratch AppKit 宿主（`.scratch/window-flash/host.swift`）+ AX/CG 探针（`measure.swift`）+ 60 fps ScreenCaptureKit 抓帧（`capture.swift`）；四个参考管理器源码 shallow clone 到 `/tmp/wm-src` 后按 `file:line` 阅读。
 > 所有真机数字都来自本机（Apple Silicon，macOS 27 / Darwin 27.0.0，单显示器 1920×1080，60 Hz）。
 
@@ -26,16 +26,16 @@
 
 探针的 AX observer 与 daemon 的 observer 是同一种 `AXObserverCreate` + `AXObserverAddNotification` 注册，所以把探针的到达时间当作 daemon 检测延迟的代理（daemon 自己的 observer 还有一次 main-thread drain，已计入下一段的 ≤16.7 ms tick）。
 
-场景：Spool daemon 正在管理 4 个既有窗口（owner 的 4 个），第 5 个 scratch 窗口出现。**这个场景下第 5 个窗口会超出树的容量而被 park 到屏幕外**（见 1.4 的说明），但「离开默认位置」的那次写与「平铺到可见槽位」走的是同一条 `place` 路径，延迟数字不受目的地影响。
+场景：Slat daemon 正在管理 4 个既有窗口（owner 的 4 个），第 5 个 scratch 窗口出现。**这个场景下第 5 个窗口会超出树的容量而被 park 到屏幕外**（见 1.4 的说明），但「离开默认位置」的那次写与「平铺到可见槽位」走的是同一条 `place` 路径，延迟数字不受目的地影响。
 
-### 1.2 端到端分段（15 次，Spool 正常运行）
+### 1.2 端到端分段（15 次，Slat 正常运行）
 
 | 段 | 定义 | 中位 | p95 | min | max |
 | --- | --- | ---: | ---: | ---: | ---: |
 | **检测（通知）** | `orderFront` 返回 → 探针收到 `AXWindowCreated` | **5.5 ms** | 12.5 ms | 0.5 ms | 18.1 ms |
 | 首次可见 | → `CGWindowList` 第一次看到窗口（应用默认 frame） | 21.0 ms | 38.0 ms | 13.3 ms | 68.9 ms |
 | 应用自带的开窗动画结束 | → 默认 frame 停止自己缩放 | 164.0 ms | 234.3 ms | 138.6 ms | 260.3 ms |
-| **可看到被挪走** | → 第一次出现 >60 pt 的位移（即 Spool 的写生效） | **175.4 ms** | 245.8 ms | 140.3 ms | 269.0 ms |
+| **可看到被挪走** | → 第一次出现 >60 pt 的位移（即 Slat 的写生效） | **175.4 ms** | 245.8 ms | 140.3 ms | 269.0 ms |
 | **默认位置可见时长** | 首次可见 → 被挪走 | **145.4 ms** | 192.8 ms | 123.7 ms | 255.7 ms |
 | **决策（首趟 reconcile）** | 创建 → 日志里第一条 `engine loop reconcile` | **72.4 ms** | 124.0 ms | 50.7 ms | 164.2 ms |
 
@@ -44,12 +44,12 @@
 拆成任务要求的三段：
 
 - **检测延迟（通知 → 引擎知道）**：`AXWindowCreated` 投递到 AX observer **5.5 ms 中位**（同一份 survey 里 `AXWindowMoved/Resized` 的投递是 ~33 ms，`WindowCreated` 更快）；之后还要经过一次 main-thread drain 和下一趟 engine loop tick（≤16.7 ms）才进入 `on_window_fact` 并 mark dirty。这一段已经接近下限。
-- **决策延迟**：从 mark dirty 到 `prepare_window_snapshot()` 放行、真正跑 `sync_windows`，首趟 reconcile 中位 **72 ms**。主要成本是**整代 AX 窗口快照**（`AXWindows` 跨所有被观察应用）而不是这一次通知本身；`on_tick` 在快照未就绪时只是 requeue（`crates/spool-daemon/src/engine_host/reconcile.rs:250-274`、`crates/spool-platform/src/window_snapshot.rs:418-427`）。
+- **决策延迟**：从 mark dirty 到 `prepare_window_snapshot()` 放行、真正跑 `sync_windows`，首趟 reconcile 中位 **72 ms**。主要成本是**整代 AX 窗口快照**（`AXWindows` 跨所有被观察应用）而不是这一次通知本身；`on_tick` 在快照未就绪时只是 requeue（`crates/slat-daemon/src/engine_host/reconcile.rs:250-274`、`crates/slat-platform/src/window_snapshot.rs:418-427`）。
 - **写入延迟**：AX 写本身很便宜（既有实测 `place` 中位 161 µs，`.scratch/ax-api-survey/ax-api-survey.md`），WindowServer 提交约 1 帧。**真正的 100 ms 空档不在写，而在「首趟 reconcile 没有把新窗口写到位」**：首趟 reconcile 在 72 ms 就开始了，但窗口到 175 ms 才可见地移动；daemon 日志里这次写的 echo（`layout geometry echo did not match the write`）落在 200–320 ms，说明生效的是后续那一趟。
 
 ### 1.3 60 fps 抓帧：用户实际看到什么
 
-抓帧判定：默认 frame 中心像素为红 = 窗口在默认位置可见；目标位置中心为红 = 已到位。基线（Spool 正在运行，5 次）：
+抓帧判定：默认 frame 中心像素为红 = 窗口在默认位置可见；目标位置中心为红 = 已到位。基线（Slat 正在运行，5 次）：
 
 | trial | 抓到的帧 | 默认位置可见帧 | 默认位置可见时长 | 目标位置可见帧 |
 | ---: | ---: | ---: | ---: | ---: |
@@ -63,7 +63,7 @@ trial 2 的第一次 reconcile 被推迟到 **1115 ms**，窗口整个 1.2 s 生
 
 ### 1.4 两个必须说明的现象
 
-1. **应用自己的开窗动画占了大头**：窗口从 21 ms 起就可见，但它自己还在做约 140 ms 的缩放动画（bounds 从 710×544 变到 720×552）。Spool 的写正好落在动画尾部，所以「默认位置可见」≈ 动画时长 + 一两次写的往返。原型 A 证明：在动画开始前写，位置不会被动画覆盖，动画会围绕新 frame 继续缩放。
+1. **应用自己的开窗动画占了大头**：窗口从 21 ms 起就可见，但它自己还在做约 140 ms 的缩放动画（bounds 从 710×544 变到 720×552）。Slat 的写正好落在动画尾部，所以「默认位置可见」≈ 动画时长 + 一两次写的往返。原型 A 证明：在动画开始前写，位置不会被动画覆盖，动画会围绕新 frame 继续缩放。
 2. **满树时新窗口会被 park**：本机 owner 的 4 窗口树在 1920×1080 下已经没有第 5 个可见槽位（Telegram/Activity Monitor 已在做 stand-in 降级），所以第 5 个窗口的终点是屏外 `(1918,1048)`，用户看到的是「默认位置停一下 → 消失」，而不是「默认位置停一下 → 平铺」。这只影响终点，不影响本节测的检测/决策/写延迟；要复现「平铺到可见槽位」需要在只有 1–2 个窗口的 Space 上重跑（见 §5）。
 
 ### 1.5 「1.1 s 长尾」的归因：两件不同的事
@@ -84,8 +84,8 @@ trial 2 的第一次 reconcile 被推迟到 **1115 ms**，窗口整个 1.2 s 生
 1795659827.694 error  window write refused {'window':'200940','reason':'window #200940 no longer exists'}
 ```
 
-- 这 1.7 s 内没有一条 `engine loop reconcile`：`on_tick` 的 `prepare_window_snapshot()` 返回 false 时只 requeue（`crates/spool-daemon/src/engine_host/reconcile.rs:250-256`），窗口就停在默认位置。
-- 量级在源码里已经写明：`crates/spool-platform/src/window_snapshot.rs:264-268` ——「一个从不回答 `AXHidden`/`AXWindows` 的系统 XPC service 让每一代都花 1.1 s，其余 48 个应用合计约 35 ms」。
+- 这 1.7 s 内没有一条 `engine loop reconcile`：`on_tick` 的 `prepare_window_snapshot()` 返回 false 时只 requeue（`crates/slat-daemon/src/engine_host/reconcile.rs:250-256`），窗口就停在默认位置。
+- 量级在源码里已经写明：`crates/slat-platform/src/window_snapshot.rs:264-268` ——「一个从不回答 `AXHidden`/`AXWindows` 的系统 XPC service 让每一代都花 1.1 s，其余 48 个应用合计约 35 ms」。
 - 本机这个进程是 **pid 2690 = CursorUIViewService**（`TextInputUIMacHelper.framework/.../CursorUIViewService`，251 个 CG 窗口）。loaded run 的 19 s 里有 65 条它的记录，reason 为 `unresponsive_read`，另有 `AXObserverAddNotification(AXWindowCreated) failed with AXError(-25204)`（CannotComplete）。
 - 快照的冷却（`window_snapshot.rs:262-300`）要连续两次超时才生效（1 s、2 s、4 s…），到期后仍会重试一次；命中的那一代就付约 1.1 s。**所以这条长尾会周期性复发，不是一次性的。**
 - 60 fps 抓帧的 `capS-2` 就是这次：窗口从抓帧时间 469 ms 到 1684 ms 一直可见在默认位置（整个 1.2 s 生命周期），与 +1114 ms 的首次 reconcile 吻合。
@@ -140,7 +140,7 @@ yabai 唯一做过 alpha 隐藏的是**未合并**的 2022 分支 `animate_spawn
 - 动画线程把 alpha 从 0 lerp 到 1（`src/window_manager.c:567-568`），或者动画关闭时直接 `set_system_alpha(1.0)`（`:701-703`）；
 - 关键是 `scripting_addition_set_system_alpha` 通过 **`.osax`** 发消息（`src/sa.m:592-604`），payload 在**应用进程内**执行 `SLSSetWindowAlpha(SLSMainConnectionID(), wid, alpha)`（`src/osax/payload.m:670`）——用的是应用自己的 WindowServer connection，所以有效。
 
-**这条分支 4 年没有合并**，而且 Spool 要走这条路必须做代码注入（`.osax`/`DYLD_INSERT_LIBRARIES`），与 SIP、公证、崩溃归因都冲突。结论：**不作为候选**。
+**这条分支 4 年没有合并**，而且 Slat 要走这条路必须做代码注入（`.osax`/`DYLD_INSERT_LIBRARIES`），与 SIP、公证、崩溃归因都冲突。结论：**不作为候选**。
 
 ---
 
@@ -150,7 +150,7 @@ yabai 唯一做过 alpha 隐藏的是**未合并**的 2022 分支 `animate_spawn
 
 ### 3.1 原型 A：在 `AXWindowCreated` 回调里直接写
 
-实现：探针的 AX 回调里立刻 `_AXUIElementGetWindow` 拿 wid，读 `AXPosition/AXSize`，按 Spool 同样的协议写 `position → size → position`（并临时关 `AXEnhancedUserInterface`），目标是右半屏 `(960,31,960,1049)`；不经过任何 reconcile/快照。
+实现：探针的 AX 回调里立刻 `_AXUIElementGetWindow` 拿 wid，读 `AXPosition/AXSize`，按 Slat 同样的协议写 `position → size → position`（并临时关 `AXEnhancedUserInterface`），目标是右半屏 `(960,31,960,1049)`；不经过任何 reconcile/快照。
 
 10 + 5 = 15 次 CG 测量：
 
@@ -189,7 +189,7 @@ yabai 唯一做过 alpha 隐藏的是**未合并**的 2022 分支 `animate_spawn
 
 ### 建议 1（最高收益，中风险）：`Appeared` 快路径——在通知后的这一轮直接读单窗并写
 
-- 现在：`on_window_fact(Appeared)` 只 `mark_dirty`（`crates/spool-daemon/src/engine_host/reconcile.rs:19-112`），下一轮 `on_tick` 要等**整代** `AXWindowSnapshot`（所有被观察应用的 `AXWindows`）才放行（`reconcile.rs:250-274`、`window_snapshot.rs:418-427`）。
+- 现在：`on_window_fact(Appeared)` 只 `mark_dirty`（`crates/slat-daemon/src/engine_host/reconcile.rs:19-112`），下一轮 `on_tick` 要等**整代** `AXWindowSnapshot`（所有被观察应用的 `AXWindows`）才放行（`reconcile.rs:250-274`、`window_snapshot.rs:418-427`）。
 - 改法：仿 yabai 的 `WINDOW_CREATED` handler（`src/event_loop.c:553-600` + `src/space_manager.c:444-465`）——收到 `Appeared` 时，直接读这个窗口的 `AXPosition/AXSize`（~30 µs），用 `bf996774` 已经建立的「live window 的 Space 归属」把它插进当前 Visible Space，立刻 `writer.place`。整代快照仍然在后台跑，用来做后续对账。
 - 预期：默认位置可见 **145 ms → 0–1 帧**，31–63 ms（中位 49 ms）到位（原型 A 实测）。
 - 风险/注意：
@@ -215,7 +215,7 @@ yabai 唯一做过 alpha 隐藏的是**未合并**的 2022 分支 `animate_spawn
 
 ### 建议 4（结论性）：不要做跨进程 orderOut / alpha 隐藏
 
-- 实测无效（§2.3）；有效版本需要把代码注入目标应用（yabai 未合并分支），与 Spool 的边界（无注入、无 SIP 关闭）冲突。
+- 实测无效（§2.3）；有效版本需要把代码注入目标应用（yabai 未合并分支），与 Slat 的边界（无注入、无 SIP 关闭）冲突。
 - 收益上限只有 1 帧，代价是私有 API + 注入 + 崩溃归因，**不建议**。
 
 ### 建议 5（只在必须「绝对零帧」时考虑，不建议）：与应用协作
@@ -228,14 +228,14 @@ yabai 唯一做过 alpha 隐藏的是**未合并**的 2022 分支 `animate_spawn
 
 ```sh
 # 构建
-cargo build -p spool
+cargo build -p slat
 cd .scratch/window-flash && swiftc -O host.swift -o host && \
   swiftc -O -parse-as-library measure.swift -o measure && swiftc -O capture.swift -o capture
 
-# 基线（需要先停掉机器上已有的 Spool daemon；HOME 重定向保护 owner 的 profiles.json）
+# 基线（需要先停掉机器上已有的 Slat daemon；HOME 重定向保护 owner 的 profiles.json）
 CFFIXED_USER_HOME=/tmp/wf/home HOME=/tmp/wf/home \
-  SPOOL_SOCKET_PATH=/tmp/wf/spool.sock SPOOL_DAEMON_LOG=/tmp/wf/daemon.log \
-  ../../target/debug/spool run &
+  SLAT_SOCKET_PATH=/tmp/wf/slat.sock SLAT_DAEMON_LOG=/tmp/wf/daemon.log \
+  ../../target/debug/slat run &
 ./host /tmp/wf/host.jsonl /tmp/wf/cmd.txt &
 ./measure <host-pid> /tmp/wf/measure.jsonl &
 for i in $(seq 1 15); do echo new > /tmp/wf/cmd.txt; sleep 1.1; echo close-all > /tmp/wf/cmd.txt; sleep 0.9; done
@@ -248,7 +248,7 @@ echo new > /tmp/wf/cmd.txt
 
 证据文件在 `evidence/`：
 
-- `baseline-cg-summary.json` — 15 次 Spool 基线的逐 trial 分段
+- `baseline-cg-summary.json` — 15 次 Slat 基线的逐 trial 分段
 - `baseline-cg-raw.jsonl.gz` — 原始 AX/CG 事件
 - `baseline-60fps-summary.json` + `capS-*.jsonl` — 基线 60 fps 抓帧
 - `prototypeA-cg-summary.json` + `prototypeA-cg-raw.jsonl.gz` + `capA-*.jsonl` — 原型 A
@@ -259,7 +259,7 @@ echo new > /tmp/wf/cmd.txt
 ## 6. 局限
 
 - 宿主是自建 AppKit 窗口，不是 TextEdit/Finder；但 `AXWindowCreated` 的投递路径和 `place` 协议与真实应用一致，owner 的真实应用只会更慢（初始化更重）。
-- Spool 基线里第 5 个窗口落在 park/stand-in 路径（树已满），所以 60 fps 抓帧的「目标位置可见帧」为 0；「默认位置可见时长」这个核心量与终点无关。要测「平铺到可见槽位」，需要在只有 1–2 个窗口的 Space 上重跑同一套脚本。
-- 测量期间 owner 的 4 个窗口被 daemon 临时重新平铺过；测量结束后已 `spool quit`，并从 `/Users/W/Workspace/Personal/spool` 起回单实例 daemon，桌面已恢复（Zed 左 / Terminal 右 / Telegram、Activity Monitor park 在 `1919,*`）。
+- Slat 基线里第 5 个窗口落在 park/stand-in 路径（树已满），所以 60 fps 抓帧的「目标位置可见帧」为 0；「默认位置可见时长」这个核心量与终点无关。要测「平铺到可见槽位」，需要在只有 1–2 个窗口的 Space 上重跑同一套脚本。
+- 测量期间 owner 的 4 个窗口被 daemon 临时重新平铺过；测量结束后已 `slat quit`，并从 `/Users/W/Workspace/Personal/slat` 起回单实例 daemon，桌面已恢复（Zed 左 / Terminal 右 / Telegram、Activity Monitor park 在 `1919,*`）。
 - 60 fps 抓帧在引擎繁忙时会掉到 ~40 fps（同一 trial 抓到的帧数 82–116 不等），帧数按实际抓到的时间戳统计，不做补帧。
 - §1.5 的 pid（2690 = CursorUIViewService）与窗口号是本机这次会话的事实；换一台机器/重启后 pid 会变，但 `unresponsive_read` + 1.1 s 快照代的模式与 `window_snapshot.rs:264-268` 的注释一致。

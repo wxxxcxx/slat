@@ -1,6 +1,6 @@
 # i3wm 方向聚焦（focus left/right/up/down）判断逻辑详解
 
-本文档整理 i3wm 在按下方向键（`focus left` / `focus right` / `focus up` / `focus down`）时，**到底按什么规则选出下一个焦点容器**，并对照 Spool 当前实现指出差异。
+本文档整理 i3wm 在按下方向键（`focus left` / `focus right` / `focus up` / `focus down`）时，**到底按什么规则选出下一个焦点容器**，并对照 Slat 当前实现指出差异。
 
 - 上游代码版本：i3 `next` 分支，commit `8a97b0feaf1aefc1a3a9828c29df8d540344f741`（2026-11-01）。
 - 所有行号均指该 commit 下的文件。文中 `src/` 与 `include/` 都是 i3 源码目录，**不是**本仓库的 `Sources/`。
@@ -400,6 +400,6 @@ void tree_next(Con *con, direction_t direction) {
 
 ---
 
-> **本文用途：i3 上游参考，不是 Spool 的需求。**
-> Spool 要求的行为写在 `.scratch/focus-navigation/spec.md`。
+> **本文用途：i3 上游参考，不是 Slat 的需求。**
+> Slat 要求的行为写在 `.scratch/focus-navigation/spec.md`。
 > 本文引用的 `src/*.c` 行号指向 i3 `next` @ `8a97b0f`。

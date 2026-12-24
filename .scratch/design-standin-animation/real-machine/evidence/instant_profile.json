@@ -19,8 +19,8 @@
   "swapDirection": "right",
   "focusedIndex": 0,
   "screenshots": [
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/mid-animation.png",
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/after-landing.png"
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/mid-animation.png",
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/after-landing.png"
   ],
   "commands": [
     {
@@ -38,8 +38,8 @@
       "latencyMs": 86.6
     }
   ],
-  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/cg.jsonl",
-  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/daemon.log",
+  "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/daemon.log",
   "analysis": {
     "verdict": true,
     "violations": [],
@@ -244,5 +244,5 @@
     "mode": "instant"
   },
   "violations": [],
-  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47"
+  "fixtureRoot": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47"
 }

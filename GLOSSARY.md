@@ -1,4 +1,4 @@
-# Spool
+# Slat
 
 macOS 平铺窗口管理器：每个 Known Space 用 Window Chain + Slot Profile 决定槽位顺序与比例，每趟布局临时重建 Spine Tree；窗口装不下时降级为代理窗口。
 
@@ -7,11 +7,11 @@ macOS 平铺窗口管理器：每个 Known Space 用 Window Chain + Slot Profile
 ### 运行进程（Runtime Processes）
 
 **App（菜单栏 App）**：
-Spool 的 macOS 菜单栏 UI 进程。负责应用生命周期、展示菜单与状态、拉起 daemon，并通过 **Local IPC** 驱动 daemon；不持有平铺引擎。
+Slat 的 macOS 菜单栏 UI 进程。负责应用生命周期、展示菜单与状态、拉起 daemon，并通过 **Local IPC** 驱动 daemon；不持有平铺引擎。
 _避免_：菜单栏客户端、前端、UI 层（当它们与 daemon 的职责混在一起时）
 
-**Daemon（Spool daemon）**：
-长期运行、唯一持有平铺引擎并监听 **Local IPC** 的 Spool 进程。CLI 与 App 都只能通过 IPC 驱动它。
+**Daemon（Slat daemon）**：
+长期运行、唯一持有平铺引擎并监听 **Local IPC** 的 Slat 进程。CLI 与 App 都只能通过 IPC 驱动它。
 _避免_：服务端、后端（两者都没有说清引擎唯一宿主这一事实）
 
 **Lifecycle Shell（生命周期壳）**：
@@ -19,11 +19,11 @@ _避免_：服务端、后端（两者都没有说清引擎唯一宿主这一事
 _避免_：空 daemon、占位服务（两者没有说明它是可逐切片加深的迁移起点）
 
 **Rust Core（Rust 核心）**：
-`crates/` 中唯一的非 App production：domain、config、IPC server、platform adapters、daemon、CLI 与 testkit。`spool` 是唯一 daemon/CLI 可执行入口。
+`crates/` 中唯一的非 App production：domain、config、IPC server、platform adapters、daemon、CLI 与 testkit。`slat` 是唯一 daemon/CLI 可执行入口。
 _避免_：Rust backend、迁移实现（两者都暗示旁边还有一套 production）
 
 **Swift App Shell（Swift 菜单栏外壳）**：
-只包含 `SpoolApp`、`SpoolAppCore`、`SpoolIPCClient` 与 `SpoolAppCoreTests`。它展示菜单和状态、拉起 daemon，并经 Local IPC 发命令；不持有窗口引擎。
+只包含 `SlatApp`、`SlatAppCore`、`SlatIPCClient` 与 `SlatAppCoreTests`。它展示菜单和状态、拉起 daemon，并经 Local IPC 发命令；不持有窗口引擎。
 _避免_：Swift daemon、备用引擎宿主（两者都会造成第二个窗口所有者）
 
 **Final Cutover（最终切换，已完成）**：
@@ -69,7 +69,7 @@ _避免_：窗口 ID、MRU 排名（两者不能表达发现顺序）
 _避免_：布局树、窗口树、layout tree
 
 **Container（容器）**：
-Spool 管理窗口时的有身份操作单元。首期只有 Floating Container 使用稳定 Container 身份；平铺窗口以 Window Chain 的 Slot 为操作位置，临时 Spine Tree 节点不是容器身份。
+Slat 管理窗口时的有身份操作单元。首期只有 Floating Container 使用稳定 Container 身份；平铺窗口以 Window Chain 的 Slot 为操作位置，临时 Spine Tree 节点不是容器身份。
 _避免_：窗口槽位、Spine 节点（两者只是布局位置或派生结构）
 
 **ContainerID（容器标识）**：
@@ -160,7 +160,7 @@ _避免_：把成员读取失败只记一条 `reconcile read failed` 就继续�
 **Unconfirmed Retry（未确认重试）**：
 当 `lastApplied == effect`，但实时 frame 与 effect 不符或读不到时，布局记录一条 `error`，并在当前 pass 继续重写该 effect。不存在按连续失败次数停手的状态；每个后续 settled layout pass 都会重新核对并重试。effect 变化、记录清理或窗口离开管理集合后，旧重试自然失效。
 报 `error` 而不是 `fault`：系统永久夹住了一次写入，它给的是否定答复，我们的记录没错——措辞按"读不到"与"读到了却不符"分开，见 ADR-0006「修订三」。
-实时 frame 仍是每次跳过的必要条件，因此 "只看记录" 仍然被否决。代价是永久拒绝同一写入的应用可能让 Spool 随 dirty fact 重复尝试并重复报告；该取舍记录在 ADR-0006「修订五」。
+实时 frame 仍是每次跳过的必要条件，因此 "只看记录" 仍然被否决。代价是永久拒绝同一写入的应用可能让 Slat 随 dirty fact 重复尝试并重复报告；该取舍记录在 ADR-0006「修订五」。
 _避免_：放弃窗口、停止重试、Unconfirmed Give-Up（旧版会永久跳过同一 effect）
 
 ### 三态渲染（Three-State Rendering）
@@ -178,12 +178,12 @@ _避免_：放弃窗口、停止重试、Unconfirmed Give-Up（旧版会永久�
 容器小于窗口 min 约束，真实窗口离屏停放，原位显示同比例缩放的截图并持续刷新；容器再小也走这一态，不再有纯图标分支（ADR-0025）。
 
 **Overflow Proxy Window（超限代理窗口）**：
-为被停放的窗口立在场上的替身窗口，属于 Spool 自己的进程。它是 Snapshot Proxy 的唯一载体。
+为被停放的窗口立在场上的替身窗口，属于 Slat 自己的进程。它是 Snapshot Proxy 的唯一载体。
 属引擎层的三态渲染，不属系统能力层。
 _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 
 **Stand-In Badge（替身徽标）**：
-叠在每一个替身窗口截图之上的应用图标，位于替身正中，边长按容器短边的 0.4 定比且不超过 48pt。它标明「这是 Spool 的替身窗口」，与「有没有截图」无关；截图尚未就绪或抓取失败时，替身就是毛玻璃底板加这枚徽标，永远不出现全空白。
+叠在每一个替身窗口截图之上的应用图标，位于替身正中，边长按容器短边的 0.4 定比且不超过 48pt。它标明「这是 Slat 的替身窗口」，与「有没有截图」无关；截图尚未就绪或抓取失败时，替身就是毛玻璃底板加这枚徽标，永远不出现全空白。
 属引擎层的三态渲染，不属系统能力层。
 _避免_：占位图标、降级图标（两者会把徽标误读成「无截图的替代品」）
 
@@ -196,7 +196,7 @@ _避免_：占位图标、降级图标（两者会把徽标误读成「无截图
 _避免_：窗口替换、proxy swap（两者没有表达覆盖与撤离的次序）
 
 **Stand-In Space Reconcile（替身 Space 对账）**：
-在每趟消费 Dirty Mark 的 reconcile 末尾，把已呈现替身的实际 Space 与 engine 的 `window_space` 真值比较；不一致时优先用 `SLSMoveWindowsToManagedSpace` + 读回直接搬移复用，失败才销毁该替身并标记待重建，等目标 Space 成为 Visible Space 时重新呈现。它只查 Spool 自有替身窗口的事实，不写焦点，也不回读真实窗口几何。
+在每趟消费 Dirty Mark 的 reconcile 末尾，把已呈现替身的实际 Space 与 engine 的 `window_space` 真值比较；不一致时优先用 `SLSMoveWindowsToManagedSpace` + 读回直接搬移复用，失败才销毁该替身并标记待重建，等目标 Space 成为 Visible Space 时重新呈现。它只查 Slat 自有替身窗口的事实，不写焦点，也不回读真实窗口几何。
 _避免_：把错位替身留在错误 Space；把直接搬移等同于 `CanJoinAllSpaces` 或 `Managed`（单 Space 绑定不变）
 
 **StandInHost（替身宿主）**：
@@ -209,7 +209,7 @@ _避免_：标题栏按钮、窗口按钮（两者会把替身控件误读成真
 
 **Traffic Lights（红绿灯）**：
 macOS 原生窗口左上角的关闭 / 最小化 / 缩放三枚圆形按钮。本仓库只在描述真实窗口或截图内容时使用该词；替身自己的三枚控件一律称 Stand-In Controls。
-_避免_：用 Traffic Lights 指代 Spool 的替身控件（会混淆「截图里的像素」与「可点的控件」）
+_避免_：用 Traffic Lights 指代 Slat 的替身控件（会混淆「截图里的像素」与「可点的控件」）
 
 **Control Band（控件遮罩带）**：
 替身左上角常驻的模糊 + 渐变遮罩，用来盖住截图里原有的红绿灯，并向内容区渐清。它随截图刷新重新生成模糊副本，不随控件显隐；控件隐藏时它仍然在。
@@ -228,7 +228,7 @@ _避免_：窗口权限、窗口状态（两者混淆了能力探测与用户/�
 _避免_：重试窗口、动作锁（两者暗示会重发动作或阻塞其他窗口）、grace 集合推送（旧的推送副本方案，已删除）
 
 **Control Menu（控件菜单）**：
-悬停绿色控件后出现的小菜单，由 Spool 自有的非激活 borderless `NSPanel` 承载，至少包含「进入全屏」；它随替身 dismiss、Space 切换或指针离开「替身 ∪ 菜单」而关闭。
+悬停绿色控件后出现的小菜单，由 Slat 自有的非激活 borderless `NSPanel` 承载，至少包含「进入全屏」；它随替身 dismiss、Space 切换或指针离开「替身 ∪ 菜单」而关闭。
 _避免_：原生绿色菜单、popover（前者是 app 自己的菜单且出现在屏外，后者有激活/Space 包袱）
 
 **Accommodated（放得下）**：
@@ -236,7 +236,7 @@ _避免_：原生绿色菜单、popover（前者是 app 自己的菜单且出现
 _避免_：相交、目标位置未被占据（几何占据判定，owner 已修正为容纳性口径；相交是交换场景的转写误差，不是判定）、「当前是替身」只指在飞替身（常驻静态替身同属该起点）
 
 **Frame Animation（替身飞行时间线）**：
-布局过渡由 Spool 自有的替身窗口承载（ADR-0047 修订，取代 ADR-0046 的逐帧写实窗与自适应调频阶梯）：起飞时引擎在单一在飞表（`NativeAnim`）记下起飞时刻与目标，向 AppKit 派发一次 `NSAnimationContext` 替身动画（时长来自 `layoutTransitionDurationMs`，默认 700ms，0 = 不动画）；真实窗口只在端点做一次瞬时 `Park` 或 `Unpark`，中间帧不经 AX 写入也不再运行 `FrameClock` 调频。到期后引擎在 Loop Boundary 落地精确目标（每边界最多落地一窗，ADR-0044 §3）；在飞期间新目标从当前替身帧续飞；Slot / Split 拖拽、窗口消失 / 最小化 / 隐藏 / 终止 / 遗忘、tiling 关闭、离开可见 Space、替身控制动作、Maximize 进出均立即停止在飞时间线并按最新目标落位（ADR-0032，不回滚）。
+布局过渡由 Slat 自有的替身窗口承载（ADR-0047 修订，取代 ADR-0046 的逐帧写实窗与自适应调频阶梯）：起飞时引擎在单一在飞表（`NativeAnim`）记下起飞时刻与目标，向 AppKit 派发一次 `NSAnimationContext` 替身动画（时长来自 `layoutTransitionDurationMs`，默认 700ms，0 = 不动画）；真实窗口只在端点做一次瞬时 `Park` 或 `Unpark`，中间帧不经 AX 写入也不再运行 `FrameClock` 调频。到期后引擎在 Loop Boundary 落地精确目标（每边界最多落地一窗，ADR-0044 §3）；在飞期间新目标从当前替身帧续飞；Slot / Split 拖拽、窗口消失 / 最小化 / 隐藏 / 终止 / 遗忘、tiling 关闭、离开可见 Space、替身控制动作、Maximize 进出均立即停止在飞时间线并按最新目标落位（ADR-0032，不回滚）。
 _避免_：逐帧写实窗（ADR-0047 已退役）、`FrameClock` / 自适应调频阶梯（随逐帧 AX 写一并移除）、`AXEnhancedUserInterface` 当动画开关（本机恒 `-25208`）
 
 **Transition Kind（过渡形态）**：
@@ -276,10 +276,10 @@ _避免_：Window Activation（那是一次显式写入动作，不是事实通�
 _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一谈）
 
 **Backdrop（状态底板）**：
-表达「Spool 现在认为哪个窗口处于什么状态」的一圈 padding 带与边框。只在状态成立时出现，
+表达「Slat 现在认为哪个窗口处于什么状态」的一圈 padding 带与边框。只在状态成立时出现，
 不是每个窗口都有的装饰，只有当前聚焦的受管平铺窗口带常驻 **Focused Border**。五个状态
 （拖动源、拖动目标——含候选与悬停两种表现、调整比例、最大化、平铺焦点）共用一套几何与颜色配置；
-视觉常量（材质、层级、边框宽度、圆角）仍由 `spool-domain::presentation` 拥有。见 ADR-0029 与 ADR-0038。
+视觉常量（材质、层级、边框宽度、圆角）仍由 `slat-domain::presentation` 拥有。见 ADR-0029 与 ADR-0038。
 
 **Backdrop State（底板状态）**：
 `dragSource` / `dragTarget` / `dragTargetActive` / `splitResize` / `maximized` / `focused`。
@@ -314,7 +314,7 @@ BelowNormal Underlay 的 padding ring 内绘制（最大化窗口覆盖其内部
 无 Toast 时窗口保持 ordered-in 的透明空画板，播放只挂载图层并跑既有 Core Animation；跨屏**全局 latest-wins**——
 新提示先把其他显示器在途的那条撤掉，再落在目标显示器 `visibleFrame` 顶部居中。
 它**不再属于 Interaction Overlay**、不以 Space 为键、不走 SpaceAffinity、不参与 Input Shape，也不是新的事件源；
-触发与 reconcile 解耦：spool 快捷键在派发切换手势前就预发（连按保留最新目标、落地不重复、被拒回退），
+触发与 reconcile 解耦：slat 快捷键在派发切换手势前就预发（连按保留最新目标、落地不重复、被拒回退），
 系统原生 `SpaceChanged` 在事件入口即发。事件没有真正改变状态时（命令失败或被拒绝）不发。
 见 ADR-0038 的 2026-12-10 Amendment 与 ADR-0039。
 _避免_：OSD、HUD、通知（通用图形物，暗示常驻、可交互或属于系统通知中心）、Focus Ring（环描述焦点变化，
@@ -368,7 +368,7 @@ _避免_：Split Handle Bounds（旧名，暗示药丸边界而非整条接缝�
 分类只依赖的三个值：窗口层号、是否在屏、AX subrole。把它们从活窗口里抽出来，是为了让分类变成纯函数、无需真实窗口即可测试。
 
 **Native Window Drag（原生窗口拖动）**：
-由应用和 macOS 自己拥有的普通鼠标拖动，包括窗口移动、内容拖动、文本选择和 Chrome 标签转移。Spool 被动观察，不消费、不改写鼠标事件；它不是 **Slot Drag** 的入口。
+由应用和 macOS 自己拥有的普通鼠标拖动，包括窗口移动、内容拖动、文本选择和 Chrome 标签转移。Slat 被动观察，不消费、不改写鼠标事件；它不是 **Slot Drag** 的入口。
 
 **Swap Candidate（换位候选，历史概念）**：
 ADR-0015 的历史概念，已由 ADR-0020 废止。普通窗口拖动不会被解释为换位候选，真实拖动与内容拖动都保持应用和 macOS 原生行为。
@@ -384,11 +384,11 @@ _避免_：floating resize、display move（前者改变尺寸，后者改变显
 ADR-0015 的历史 UI 契约，已由 ADR-0020 废止。当前交互以 Slot 为目标，不显示以窗口矩形为中心的 Drop Zone。
 
 **Slot Drag（拖到槽位）**：
-由 Spool 自有的 **Slot Drag Handle** 发起、以另一个平铺 Slot 为目标的指针交互。松手时只交换源与目标 Slot 中的内容，Slot Profile 与槽位几何不变。按下即把源窗口**浮起**（Slot Drag Lift）：源窗切为 Transition 替身、以 0.95 比例与 `alpha = 0.92` 跟手移动，真实窗停车屏外；原槽位留 `dragSource` **Backdrop State** 淡色空槽占位。目标反馈走 Floating Overlay（方案 A）：`dragTarget`（未被悬停的候选）**不绘制**，指针悬停的那个显示 `dragTargetActive`——柔和暗色遮罩 + 2pt Accent 描边 + 居中 `⇄` 交换胶囊；划过目标**不**把目标窗切为替身（零延迟）。松手后源替身从跟手位置飞向落点并随真窗还原淡出；未命中或取消则飞回原槽位（`.scratch/window-drag-redesign/spec.md`）。
+由 Slat 自有的 **Slot Drag Handle** 发起、以另一个平铺 Slot 为目标的指针交互。松手时只交换源与目标 Slot 中的内容，Slot Profile 与槽位几何不变。按下即把源窗口**浮起**（Slot Drag Lift）：源窗切为 Transition 替身、以 0.95 比例与 `alpha = 0.92` 跟手移动，真实窗停车屏外；原槽位留 `dragSource` **Backdrop State** 淡色空槽占位。目标反馈走 Floating Overlay（方案 A）：`dragTarget`（未被悬停的候选）**不绘制**，指针悬停的那个显示 `dragTargetActive`——柔和暗色遮罩 + 2pt Accent 描边 + 居中 `⇄` 交换胶囊；划过目标**不**把目标窗切为替身（零延迟）。松手后源替身从跟手位置飞向落点并随真窗还原淡出；未命中或取消则飞回原槽位（`.scratch/window-drag-redesign/spec.md`）。
 _避免_：原生 drag-to-swap、拖拽移动、Drop Zone、drag-to-insert
 
 **Slot Drag Handle（槽位拖动把手）**：
-挂在指针悬停平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个常驻 layer，placement 随指针悬停的平铺 Slot 变化（不再绑定聚焦 Slot）——一枚悬浮**药丸**：48×14、深色半透明底板（`rgba(24, 26, 30, 0.72)`）+ 0.5pt 细亮边（白 @ 0.25）+ 内部居中的 3×2 极细圆点（Hover 提亮、Pressed 转 Accent），水平居中、底边贴着该 Slot 的顶边、整个落在**其上方的 Top Gap 里**，因此压入 Slot 内容的高度恒为 0；间隙不足 14pt 时高度压缩到间隙本身（默认 12pt 间隙下为 48×12，见 **Top Gap**、`.scratch/window-drag-redesign/spec.md` §2.1）。**Slot Drag 进行中原槽位把手隐藏**，不会僵在浮起替身旁边。可见性由 **Overlay Reveal** 裁决——指针进入把手的 **Visible Difference** 即刻显现（enter delay 0ms），离开过 150ms exit delay 后隐藏；完全被盖住时差集为空，把手保持隐藏（ADR-0043）。
+挂在指针悬停平铺 Slot 上的 Slat 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个常驻 layer，placement 随指针悬停的平铺 Slot 变化（不再绑定聚焦 Slot）——一枚悬浮**药丸**：48×14、深色半透明底板（`rgba(24, 26, 30, 0.72)`）+ 0.5pt 细亮边（白 @ 0.25）+ 内部居中的 3×2 极细圆点（Hover 提亮、Pressed 转 Accent），水平居中、底边贴着该 Slot 的顶边、整个落在**其上方的 Top Gap 里**，因此压入 Slot 内容的高度恒为 0；间隙不足 14pt 时高度压缩到间隙本身（默认 12pt 间隙下为 48×12，见 **Top Gap**、`.scratch/window-drag-redesign/spec.md` §2.1）。**Slot Drag 进行中原槽位把手隐藏**，不会僵在浮起替身旁边。可见性由 **Overlay Reveal** 裁决——指针进入把手的 **Visible Difference** 即刻显现（enter delay 0ms），离开过 150ms exit delay 后隐藏；完全被盖住时差集为空，把手保持隐藏（ADR-0043）。
 
 **Top Gap（顶部间隙）**：
 Slot 顶边到它所在 Space 顶边之间的空隙，默认 `space_padding.top + container_padding = 6 + 6 = 12pt`。**Slot Drag Handle** 就落在这条空隙里：底边贴 Slot 顶边、水平居中，因此既不压住窗口内容，也不跨到邻居的间隙里。空隙不足把手高度（药丸 14pt）时把手被压缩到空隙本身，上限由调用方传入的 `ceiling_y`（Space 顶边）决定。
@@ -447,14 +447,14 @@ macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告�
 `KnownSpaces` 持有的单一 canonical 表示：当前 Space（`current_space: Option<SpaceId>`）加一张 `SpaceID → KnownSpaceState` 映射，每个 `KnownSpaceState` 保存该 Space 的完整引擎状态（Window Chain、Slot Profile、Floating Layer、Focus Owner、`user_floating` 与 Layout Memory）。活动 Space 只是从这张映射中选中的一项，不再有第二套活动 Space 的 chain/profile/layer/focus 镜像，也不保证"活动 Space 的窗口链一定非空"：当前 Space 可以是空 Known Space，也可以暂时没有。见 ADR-0016。
 
 **Known Space（已知 Space）**：
-Spool 已经为它建立完整引擎状态的 Space。一个 Known Space 拥有自己的 Window Chain、Slot Profile、Floating Layer、Focus Owner、`user_floating` 集合与 Layout Memory；当前 Space 只是 Known Spaces 中当前选中的一项。未访问过的 Space 不是 Known Space；全局成员对账只遍历 Known Space。
-_避免_：Managed Space（会误解为其中所有窗口都受管）、Workspace（与 i3 workspace 和 macOS Space 混淆）、Tracked Space（没有说明 Spool 持有完整状态）
+Slat 已经为它建立完整引擎状态的 Space。一个 Known Space 拥有自己的 Window Chain、Slot Profile、Floating Layer、Focus Owner、`user_floating` 集合与 Layout Memory；当前 Space 只是 Known Spaces 中当前选中的一项。未访问过的 Space 不是 Known Space；全局成员对账只遍历 Known Space。
+_避免_：Managed Space（会误解为其中所有窗口都受管）、Workspace（与 i3 workspace 和 macOS Space 混淆）、Tracked Space（没有说明 Slat 持有完整状态）
 
 **Visible Space（可见 Space）**：
 某块活动显示器当前显示的 Space。多显示器时可能同时存在多个，不等于单一的"当前 Space"，也不等于 On-Screen Window Set。每个 Visible Space 只有一个 owner display，其几何取该屏的 `visibleFrame`；同一 Space 出现在多块屏时，活动显示器优先，否则取显示器列表中的第一块。
 
 **Owned Space（接管 Space）**：
-某块显示器**正在显示、且属于普通桌面**的 Space —— 也就是 Spool 在那个位置上真正接管的那一个。它同时是 Visible Space（在显示中）与可纳入布局的普通桌面；原生全屏 Space 是 Visible Space 但不是 Owned Space（Spool 不接管全屏，见多显示器 spec §6）。一块屏的 Owned Space 为空，只表示"这块屏此刻不接管"，其余屏照常对账与平铺。代码入口是 `spool_domain::display::owned_current_space`（单屏）与 `space_is_fullscreen`（按 `SpaceId` 判断）。
+某块显示器**正在显示、且属于普通桌面**的 Space —— 也就是 Slat 在那个位置上真正接管的那一个。它同时是 Visible Space（在显示中）与可纳入布局的普通桌面；原生全屏 Space 是 Visible Space 但不是 Owned Space（Slat 不接管全屏，见多显示器 spec §6）。一块屏的 Owned Space 为空，只表示"这块屏此刻不接管"，其余屏照常对账与平铺。代码入口是 `slat_domain::display::owned_current_space`（单屏）与 `space_is_fullscreen`（按 `SpaceId` 判断）。
 _避免_：Managed Space（与 Known Space 的既有反义冲突，会误解为其中所有窗口都受管）、Active Space（那是引擎当前选中的 Known Space，与屏无关）
 
 **Space Switch（Space 切换，`switch_space`）**：
@@ -477,7 +477,7 @@ _避免_：全局重排（它不重建 Window Chain 或 Slot Profile）
 一块物理或虚拟屏幕，带一个 `DisplayID` 与其拥有的 Space 列表。
 
 **Display Topology（显示器拓扑）**：
-某一时刻所有已连接显示器的集合，以及它们各自的全局坐标 frame 与 Space 列表。它是每次读取的 live 事实，不是持久对象：拔插、睡眠唤醒与显示器重排都会改变它，Spool 只重读、不保存。
+某一时刻所有已连接显示器的集合，以及它们各自的全局坐标 frame 与 Space 列表。它是每次读取的 live 事实，不是持久对象：拔插、睡眠唤醒与显示器重排都会改变它，Slat 只重读、不保存。
 _避免_：显示器配置（暗示用户设置里那份持久配置）、屏幕布局（与 Space 布局混淆）
 
 **Owner Display（归属显示器）**：
@@ -510,17 +510,17 @@ _避免_：ticker、0.3 秒 scheduler tick、每 Loop 强制全量 AX reconcile�
 _避免_：source callback、AX callback（它们只能提交事实，不能直接执行对账）
 
 **Managed Window（纳管窗口）**：
-被某个 Known Space 的 Window Chain 或 Floating Layer 持有、因而受 Spool 布局与生命周期管理的真实窗口。Alt+Enter 只在系统焦点窗口是 Managed Window 时由 Spool 消费，否则键事件下传。
+被某个 Known Space 的 Window Chain 或 Floating Layer 持有、因而受 Slat 布局与生命周期管理的真实窗口。Alt+Enter 只在系统焦点窗口是 Managed Window 时由 Slat 消费，否则键事件下传。
 
 **Reconcile（对账）**：
 把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。它保留现有 Window Chain、Slot Profile、焦点与 Layout Memory，在布局趟次从链和 profile 临时重建 Spine Tree，只修正成员、焦点与几何。
 什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实、系统事件、后台 snapshot 结果或 **Session Window Set Observer** 置脏后，下一次 **Engine Loop** 的 Loop Boundary 检查标记。reconcile 一旦开始，就在该 Loop 内完整执行。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口；**Layout Facts Retry** 与 **Reconcile Facts Retry** 是另外的置脏来源。
 
 **Manual Reconcile（手动对账）**：
-用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Window Chain 或 Slot Profile，也不绕过 Gate。结果为 `ran` / `queued` / `disabled`；所需事实不可读（成员清单不可读，或显示器清单读不到 / 没有显示器报告 current Space）时它在同一请求内有界重读，仍未读完则返回 `retrying` 且不计入完成数。
+用户通过 `slat reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Window Chain 或 Slot Profile，也不绕过 Gate。结果为 `ran` / `queued` / `disabled`；所需事实不可读（成员清单不可读，或显示器清单读不到 / 没有显示器报告 current Space）时它在同一请求内有界重读，仍未读完则返回 `retrying` 且不计入完成数。
 
 **Orphan Rescue（孤儿召回）**：
-启动时把上次异常中止遗留在屏幕外的窗口拉回屏幕内。通过 `spool rescue [--standalone]` 触发时：daemon 在运行则由 daemon 执行；daemon 未运行则 CLI 自动回退本地 standalone 救援（跨所有 Space，输出标注 `[standalone]`），`--standalone` 强制走本地。两者都只把离屏窗口拉回所属屏幕的可见区（daemon 模式限可见 Space 的标准窗，standalone 覆盖所有 Space），**不改变 Space 归属**；规则跨 Space 迁移的回滚由 `rules undo` 负责。
+启动时把上次异常中止遗留在屏幕外的窗口拉回屏幕内。通过 `slat rescue [--standalone]` 触发时：daemon 在运行则由 daemon 执行；daemon 未运行则 CLI 自动回退本地 standalone 救援（跨所有 Space，输出标注 `[standalone]`），`--standalone` 强制走本地。两者都只把离屏窗口拉回所属屏幕的可见区（daemon 模式限可见 Space 的标准窗，standalone 覆盖所有 Space），**不改变 Space 归属**；规则跨 Space 迁移的回滚由 `rules undo` 负责。
 
 **Graceful Restore（优雅复原）**：
 正常退出前把所有离屏停放的窗口移回可视区域。
@@ -533,11 +533,11 @@ _避免_：定时器、sync timer、ticker、0.3 秒节拍（这些属于旧模�
 **Dirty Mark（脏标记）**：
 "需要再跑一趟对账"这一个布尔事实。多数来源表达"世界变了"；**Layout Facts Retry** 与 **Reconcile Facts Retry** 是例外，它们表达的是"有一笔被推迟的写入或成员对账还没完成"。系统事件只置脏；Manual Reconcile 请求立即执行，但仍由 Layout Scheduler 决定能否执行。
 幂等：同一条事件重复到达与到达一次等价。
-**Layout Geometry Echo** 例外：Spool 自己的 settled 或 interactive 布局写入造成的短时 `WindowMoved` / `WindowResized` 不置脏，否则会反向触发一次阻塞输入的 settled reconcile；前提是事实与写入的期望 frame 一致，不一致就是真实变化。
+**Layout Geometry Echo** 例外：Slat 自己的 settled 或 interactive 布局写入造成的短时 `WindowMoved` / `WindowResized` 不置脏，否则会反向触发一次阻塞输入的 settled reconcile；前提是事实与写入的期望 frame 一致，不一致就是真实变化。
 _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗口集合与几何）
 
 **Layout Geometry Echo（布局几何回声）**：
-Spool 自己通过 settled layout、split-handle 的 interactive commit 或 Floating Move 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；只有在窗口、事实类型、短时窗以及**写入的期望 frame** 都匹配时才被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。比对的是 WindowServer frame 而不是 AX 回显；frame 与期望不一致说明应用没照办或用户改了窗口，按真实变化置脏。证据缺失或读不到时保守吸收，并在诊断里标明证据状态。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
+Slat 自己通过 settled layout、split-handle 的 interactive commit 或 Floating Move 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；只有在窗口、事实类型、短时窗以及**写入的期望 frame** 都匹配时才被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。比对的是 WindowServer frame 而不是 AX 回显；frame 与期望不一致说明应用没照办或用户改了窗口，按真实变化置脏。证据缺失或读不到时保守吸收，并在诊断里标明证据状态。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
 
 **EchoLedger（回声台账）**：
 持有全部 **Layout Geometry Echo** 轮次的模块，也是判断一个几何事实是不是回声的唯一入口：布防（从写入、浮动移动或新窗口出现）、裁决（比对 WindowServer frame）、过期清理都在它里面。EngineHost 只把裁决结果上报诊断，不直接操作台账内部。
@@ -562,7 +562,7 @@ _避免_：session timer（节奏判定在这里，但定时器属于 Engine Loo
 这是"该做的事不会丢失"的唯一保证；丢掉标记的表现是某次变化永久不被处理。
 
 **Local IPC（本地 IPC 套接字）**：
-CLI 与菜单栏 app 驱动 daemon 的 Unix domain socket（`/tmp/spool.sock`），载荷是 JSON-RPC 形状的请求与响应。
+CLI 与菜单栏 app 驱动 daemon 的 Unix domain socket（`/tmp/slat.sock`），载荷是 JSON-RPC 形状的请求与响应。
 _避免_：LPC（代码注释里沿用了这个未定义的缩写）
 
 ### 验证（Verification）
@@ -601,20 +601,20 @@ _避免_：测试通过、绿色（两者都会把未观察或证据缺失吞掉
 
 ### 系统能力层（System Capability Layer）
 
-**System Capability Layer / 系统能力层（`spool-platform`）**：
+**System Capability Layer / 系统能力层（`slat-platform`）**：
 Rust crate，只装操作系统能力 adapter 与这些能力返回的值类型。AX / CoreGraphics / SkyLight / AppKit /
-ScreenCaptureKit framework 类型只能留在这里；纯 domain port 在 `spool-domain`。不含配置解析、Local IPC
+ScreenCaptureKit framework 类型只能留在这里；纯 domain port 在 `slat-domain`。不含配置解析、Local IPC
 协议或产品视觉；私有 WindowSpace worker 的 one-shot wire contract 位于专用 internal
-`spool-window-space-worker-protocol` crate，`spool-platform` 只能消费该边界。
-_避免_：SpoolOS、基础库、SpoolKit、工具库（`SpoolOS` 是已删除的 Swift 历史实现）
+`slat-window-space-worker-protocol` crate，`slat-platform` 只能消费该边界。
+_避免_：SlatOS、基础库、SlatKit、工具库（`SlatOS` 是已删除的 Swift 历史实现）
 
 **Platform Adapter（平台 adapter）**：
-`spool-platform` 中实现领域 port 的具体 Apple 平台代码。AX、CG、SkyLight、AppKit、ScreenCaptureKit 等框架类型只能停留在这一层，domain 调用方只看见能力与纯值。
+`slat-platform` 中实现领域 port 的具体 Apple 平台代码。AX、CG、SkyLight、AppKit、ScreenCaptureKit 等框架类型只能停留在这一层，domain 调用方只看见能力与纯值。
 _避免_：系统工具、基础层（两者没有说明它实现 domain 的 port）
 
 **Desktop Reading（桌面读数）**：
 `DesktopReading`。回答系统事实的只读 port：窗口、窗口层序、限制、焦点、显示器、Space、指针位置。
-不含任何 Spool 判断。
+不含任何 Slat 判断。
 
 **Layout Memory（布局记忆）**：
 `LayoutMemory` 保存每个窗口最近一次标准布局得到的 effect，以及最近一次成功读取的 `WindowLimits` / live frame。交互快路径使用这些缓存重新选择窗口三态，避免 AX 读取，同时不自造第二套布局策略。
@@ -627,7 +627,7 @@ _避免_：预览布局（它会让人以为存在第二套布局策略）、替
 **Window Fact Change（窗口事实变化）**：
 系统主动报告的一条"某个窗口的事实变了"：出现了、移动了、改变了尺寸、最小化了、从最小化恢复、消失了。
 **只报事实，不报意图**——它不说"该重排"，那是引擎的判断。
-由 `WindowObserving` 推送，与拉取式的 `DesktopReading` 是同一族的两个方向。AX 快速路径排除 Spool 自身 PID，只跟踪可缩放的 Standard Window；输入法候选窗、菜单与辅助浮层由 **Session Window Set Observer** 兜底。它不保证覆盖所有应用或所有关闭方式。
+由 `WindowObserving` 推送，与拉取式的 `DesktopReading` 是同一族的两个方向。AX 快速路径排除 Slat 自身 PID，只跟踪可缩放的 Standard Window；输入法候选窗、菜单与辅助浮层由 **Session Window Set Observer** 兜底。它不保证覆盖所有应用或所有关闭方式。
 _避免_：窗口事件、AX 通知（那是实现手段）
 
 **Pointer Event（指针事件）**：
@@ -639,7 +639,7 @@ _避免_：当前鼠标位置、鼠标状态（混淆了事件事实与消费时
 _避免_：当前 Space 窗口列表、屏上窗口（容易读成某一块屏）
 
 **Session Window Set Observer（会话窗口集合观察器）**：
-`SessionWindowSetObserving`。每 1 秒读取整个用户会话的窗口元数据，只统计普通层、至少 50×50 且不属于 Spool 自身的窗口；把窗口出现、消失和 on-screen 变化以非空事实差推给 Core。快照不变不回调，查询失败保留上一份有效快照并留下诊断。
+`SessionWindowSetObserving`。每 1 秒读取整个用户会话的窗口元数据，只统计普通层、至少 50×50 且不属于 Slat 自身的窗口；把窗口出现、消失和 on-screen 变化以非空事实差推给 Core。快照不变不回调，查询失败保留上一份有效快照并留下诊断。
 它只回答窗口存在性与 on-screen 事实，不执行对账；`TilingCoordinator` 收到事实后只置 **Dirty Mark**。
 _避免_：窗口关闭事件（不存在这样的通用公开事件）、轮询对账器（那是 Layout Scheduler 的职责）
 
@@ -653,14 +653,14 @@ _避免_：place 变体、park 变体（折叠前的接口形状）、写入参�
 
 **Stand-In Presenter（替身呈现器）**：
 `StandInPresenter`。呈现与销毁替身窗口的 port，`StandIn` 是窗口标识，`StandInContent` 只有「有截图」与「无截图」两种内容（后者表现为底板加徽标，见 **Stand-In Badge**）。
-port 与产品策略属引擎层；`spool-platform` 的 AppKit adapter 只执行显式 `StandInPresentationSpec`。毛玻璃材质、层级、collection behavior、图标比例与最大尺寸都不得在 adapter 内硬编码。
+port 与产品策略属引擎层；`slat-platform` 的 AppKit adapter 只执行显式 `StandInPresentationSpec`。毛玻璃材质、层级、collection behavior、图标比例与最大尺寸都不得在 adapter 内硬编码。
 
 **Presentation Spec（呈现规格）**：
-`spool-domain::presentation` 中的纯值规格：材质、blending、effect state、window level、collection behavior、颜色与几何比例。**Backdrop**（五种底板状态）、替身和分割把手共享这一层；平台 adapter 只负责把枚举映射为 AppKit 类型，不得重新硬编码视觉常量。
+`slat-domain::presentation` 中的纯值规格：材质、blending、effect state、window level、collection behavior、颜色与几何比例。**Backdrop**（五种底板状态）、替身和分割把手共享这一层；平台 adapter 只负责把枚举映射为 AppKit 类型，不得重新硬编码视觉常量。
 
 **Diagnostics Reporting（诊断报告）**：
 `DiagnosticsReporting`。单一方法报告带级别的诊断事件，五档 fault/error/notice/info/debug。
-窗口标题与 bundle 标识走私有字段，不进日志正文。JSON/OSLog 事件统一 subsystem `com.spool`，并由实例 category 区分 `engine`、`desktop`、`capture`、`ipc`、`diagnostics`。
+窗口标题与 bundle 标识走私有字段，不进日志正文。JSON/OSLog 事件统一 subsystem `com.slat`，并由实例 category 区分 `engine`、`desktop`、`capture`、`ipc`、`diagnostics`。
 
 **Capture（窗口抓取）**：
 `Capture`。取指定窗口一帧。缺屏幕录制权限时返回可区分的错误，而不是空值。
@@ -716,11 +716,11 @@ _避免_：rule match cache、applied rule（前者暗示事实缓存，后者�
 _避免_：startup rules、rescan（前者暗示一套独立规则，后者暗示持续重跑）
 
 **Rule Source（裁决来源）**：
-`spool status --windows` 的 `ruleSource` 与 `spool rules explain` 的 `source`：`startup` 表示窗口在 daemon 启动时已存在（无论最终是收编还是 `notAdopted`），`new` 表示窗口在启动后才出现。规则关闭时没有来源可标。它只描述窗口的发现时机，不改变 Decision 的状态机。
+`slat status --windows` 的 `ruleSource` 与 `slat rules explain` 的 `source`：`startup` 表示窗口在 daemon 启动时已存在（无论最终是收编还是 `notAdopted`），`new` 表示窗口在启动后才出现。规则关闭时没有来源可标。它只描述窗口的发现时机，不改变 Decision 的状态机。
 _避免_：rule origin（与 Owner Display 的推导术语混淆）
 
 **Rule Undo（规则撤销）**：
-`spool rules undo <window-id>`：把被规则移到另一个 Space 的窗口移回它所属显示器的可见 Space，并把该窗口的会话内 Rule Decision 替换为终态 `undone`、清除 class override。它只依赖实时窗口与 Space 事实，因此 daemon 重启后仍然可用；`undone` 在本会话内阻止规则再次评估该窗口。它与 **Orphan Rescue（孤儿召回）** 分工不同：rescue（含 `--standalone`）把各 Space 的离屏窗口拉回所属屏幕的可见区，但不改变 Space 归属，不会把规则移到另一个 Space 的窗口迁回。
+`slat rules undo <window-id>`：把被规则移到另一个 Space 的窗口移回它所属显示器的可见 Space，并把该窗口的会话内 Rule Decision 替换为终态 `undone`、清除 class override。它只依赖实时窗口与 Space 事实，因此 daemon 重启后仍然可用；`undone` 在本会话内阻止规则再次评估该窗口。它与 **Orphan Rescue（孤儿召回）** 分工不同：rescue（含 `--standalone`）把各 Space 的离屏窗口拉回所属屏幕的可见区，但不改变 Space 归属，不会把规则移到另一个 Space 的窗口迁回。
 _避免_：rescue（那只处理离屏停放）、rule rollback（暗示重放规则的其他动作）
 
 **RuleLedgers（规则台账）**：
@@ -728,27 +728,27 @@ daemon 会话内规则状态的唯一持有者：每窗口的 Rule Decision、�
 _避免_：rule cache（这些是裁决状态，不是可丢弃缓存）、rule store（暗示持久化；台账仅存活于会话内）
 
 **Rule Diagnostics（规则诊断）**：
-Applied / Deferred / Failed 每次状态进入各发一条 `com.spool` / `engine` 诊断，带规则序号与 `name`、窗口 id、动作、结果与可读原因。重复 tick 不重复发同一 episode；窗口标题等私有字段不进正文。
+Applied / Deferred / Failed 每次状态进入各发一条 `com.slat` / `engine` 诊断，带规则序号与 `name`、窗口 id、动作、结果与可读原因。重复 tick 不重复发同一 episode；窗口标题等私有字段不进正文。
 _避免_：rule log flood（重复 tick 刷屏）、title in log
 
 ### 配置（Configuration）
 
 **config.toml（用户配置）**：
-`~/.config/spool/config.toml`。默认的用户配置：一份纯数据文档；`config.yaml` / `config.yml` / `config.json` 是等价的候选。旧的 `init.lua` 不再被读取。
+`~/.config/slat/config.toml`。默认的用户配置：一份纯数据文档；`config.yaml` / `config.yml` / `config.json` 是等价的候选。旧的 `init.lua` 不再被读取。
 _避免_：the config（暗示只有一份文件；三种数据格式都是受支持的前端）
 
 **Config File Discovery（配置文件发现）**：
-在 `~/.config/spool/` 下按 `config.toml` > `config.yaml` > `config.yml` > `config.json` 选择**第一个存在**的文件；其余存在但优先级低的候选只打印诊断并被忽略，多份配置不会合并。`init.lua` 不参与发现，只在存在时打印一次诊断。`spool config path` 打印选中的文件。
+在 `~/.config/slat/` 下按 `config.toml` > `config.yaml` > `config.yml` > `config.json` 选择**第一个存在**的文件；其余存在但优先级低的候选只打印诊断并被忽略，多份配置不会合并。`init.lua` 不参与发现，只在存在时打印一次诊断。`slat config path` 打印选中的文件。
 _避免_：config merge、config fallback chain（前者暗示合并，后者暗示逐级读取）
 
 **Bundled Default（随包默认）**：
-`crates/spool-config/resources/default.toml`。"整份回退"时使用的值，也是 `spool config show` 默认打印的内容；仓库只保留这一份 default，永不自动写入用户目录。
+`crates/slat-config/resources/default.toml`。"整份回退"时使用的值，也是 `slat config show` 默认打印的内容；仓库只保留这一份 default，永不自动写入用户目录。
 
 **All-or-Nothing Fallback（整份回退）**：
 配置里任何一处非法（语法、类型不符、非法 chord、重复 chord），都放弃整份配置改用内置默认，而不是只忽略出错的那个字段。
 
 **Unknown Config Key（未知配置键）**：
-配置文档里存在、但校验器不认识的键。任何层级的未知键都**只产生警告**（键路径 + 来源文件），配置照常加载并生效；已知键的**值与类型**错误仍然报错并整份回退。警告由 `spool config check` 打印（此时退出码仍为 0，只有值错误才非零），daemon 启动时打到 stderr。删除或改名一个配置键因此不需要迁移代码：旧键自然落到这条路径。
+配置文档里存在、但校验器不认识的键。任何层级的未知键都**只产生警告**（键路径 + 来源文件），配置照常加载并生效；已知键的**值与类型**错误仍然报错并整份回退。警告由 `slat config check` 打印（此时退出码仍为 0，只有值错误才非零），daemon 启动时打到 stderr。删除或改名一个配置键因此不需要迁移代码：旧键自然落到这条路径。
 _避免_：unknown key error（已经降级为警告）、schema violation（那是值或类型错误，不在本词条范围）
 
 **KeyChord（键位组合）**：

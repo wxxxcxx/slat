@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "FAIL",
   "runtime_commit": "f51fdb407caa0de883d1378ab1058cdf3cf61fcb",
   "profiles": {
@@ -219,8 +219,8 @@
     "outcome": "FAIL",
     "external_daemon": {
       "pid": 29421,
-      "command": ".build/product/spool run",
-      "cwd": "/Users/W/Workspace/Personal/spool",
+      "command": ".build/product/slat run",
+      "cwd": "/Users/W/Workspace/Personal/slat",
       "action": "quit via .quit RPC before the reruns (no SIGTERM); restarted afterwards with the original command",
       "managed_windows_before": 4,
       "managed_windows_after_restart": 4,
@@ -287,14 +287,14 @@
     "outcome": "FAIL",
     "external_daemon": {
       "pid": 36506,
-      "command": ".build/product/spool run",
-      "cwd": "/Users/W/Workspace/Personal/spool",
+      "command": ".build/product/slat run",
+      "cwd": "/Users/W/Workspace/Personal/slat",
       "action": "quit via .quit RPC before the runs (no SIGTERM); restarted afterwards with the original command as pid 57468",
       "managed_windows_before": 0,
       "managed_windows_after_restart": 4,
       "space_before": 3794,
       "space_after_restart": 1,
-      "quit_result": "clean: Spool daemon terminated (no unrestored warning)",
+      "quit_result": "clean: Slat daemon terminated (no unrestored warning)",
       "note": "The active Space changed from #3794 to #1 because the probe activated its helper app; the four windows adopted after restart are the owner's real windows 182650/156772/74/98."
     },
     "runs": [
@@ -347,8 +347,8 @@
     "outcome": "FAIL",
     "external_daemon": {
       "pid_before": 57468,
-      "command_before": ".build/product/spool run",
-      "cwd": "/Users/W/Workspace/Personal/spool",
+      "command_before": ".build/product/slat run",
+      "cwd": "/Users/W/Workspace/Personal/slat",
       "action": "quit via .quit RPC before the runs (clean, no unrestored warning); restarted afterwards with the original command as pid 90042",
       "managed_windows_before": 0,
       "managed_windows_after_restart": 5,
@@ -402,8 +402,8 @@
     "outcome": "FAIL",
     "external_daemon": {
       "pid_before": 65002,
-      "command_before": ".build/product/spool run",
-      "cwd": "/Users/W/Workspace/Personal/spool",
+      "command_before": ".build/product/slat run",
+      "cwd": "/Users/W/Workspace/Personal/slat",
       "action": "quit via .quit RPC before the runs (clean, no unrestored warning); restarted afterwards with the original command",
       "managed_windows_before": 0,
       "managed_windows_after_restart": 5,

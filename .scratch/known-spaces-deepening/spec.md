@@ -4,7 +4,7 @@
 
 ## 问题陈述
 
-Spool 当前把 Known Space 的状态分散在一个浅 facade 与多份并列存储中：活动 Space 的 Container Tree、Floating Layer 与 Focus Owner 有一套字段，非活动 Space 又有各自的映射；切换 Space 时通过 clone、take、put 在两组表示之间搬运。`Layout Memory` 和 `user_floating` 又没有完整跟随 Space 保存。结果是一个用户可见的 Space 切换或 Container 迁移是否正确，取决于多个 module 是否恰好按同一顺序更新所有字段。
+Slat 当前把 Known Space 的状态分散在一个浅 facade 与多份并列存储中：活动 Space 的 Container Tree、Floating Layer 与 Focus Owner 有一套字段，非活动 Space 又有各自的映射；切换 Space 时通过 clone、take、put 在两组表示之间搬运。`Layout Memory` 和 `user_floating` 又没有完整跟随 Space 保存。结果是一个用户可见的 Space 切换或 Container 迁移是否正确，取决于多个 module 是否恰好按同一顺序更新所有字段。
 
 维护者需要跨 `EngineState`、`WindowModel`、Container Tree、Floating Layer、Focus 与 Layout Memory 反复跳转，才能回答一个简单问题：这个 Known Space 现在到底拥有哪些窗口、哪棵树、哪个焦点和哪些布局事实。测试为了建立场景直接修改 root、focused node、layout memory 等内部状态，真正的用户行为 seam 反而没有被测试。
 
@@ -24,34 +24,34 @@ Spool 当前把 Known Space 的状态分散在一个浅 facade 与多份并列�
 
 ## 用户故事
 
-1. 作为 Spool 用户，我想在切换 Space 后恢复原来的 Container Tree 与比例，以便返回时布局保持原样。
-2. 作为 Spool 用户，我想在切换 Space 后恢复 Floating Layer 的顺序与 MRU，以便浮动窗口层级不漂移。
-3. 作为 Spool 用户，我想在切换 Space 后恢复 Tiling 或 Floating 焦点，以便键盘操作从正确位置继续。
-4. 作为 Spool 用户，我想让用户手动浮动的窗口在所属 Known Space 切换后仍保持浮动，以便 `user_floating` 不丢失或串 Space。
-5. 作为 Spool 用户，我想让 Layout Memory 跟随 Known Space 保存，以便返回后不会使用另一个 Space 的 effect 或 live-frame 事实。
-6. 作为 Spool 用户，我想让一个 Space 的成员变更只清理该 Space 的布局记忆，以便无关 Space 不被无谓重算。
-7. 作为 Spool 用户，我想把 Tiling Container 从一个 Known Space 移到另一个 Known Space，以便整棵子树和 ContainerID 保持稳定。
-8. 作为 Spool 用户，我想把 Floating Container 移到另一个 Known Space，以便窗口身份、浮动状态和焦点记忆正确迁移。
-9. 作为 Spool 用户，我想让跨 Space 迁移失败时不留下半迁移状态，以便源 Space 和目标 Space 都不会出现幽灵窗口。
-10. 作为 Spool 用户，我想让目标 Known Space 不存在时明确要求先创建它，以便普通查询不会静默产生空树。
-11. 作为 Spool 用户，我想让跨 Space Container 操作返回明确 outcome，以便 CLI、RPC 和测试能区分成功、not found、cross-tree unsupported 与部分失败。
-12. 作为 Spool 用户，我想让一个窗口只属于它在 Known Spaces 中的所有合法位置，以便全局成员查询不会漏掉不可见 Space 中的窗口。
-13. 作为 Spool 用户，我想让窗口关闭时从所有 Known Spaces 的 Tree、Floating Layer、Focus 和 Layout Memory 中清理，以便不会留下幽灵槽位。
-14. 作为 Spool 用户，我想让窗口从一个 Space 迁入另一个 Space 时同时清理源和目标中的旧记忆，以便布局不会使用过期的前后事实。
-15. 作为 Spool 用户，我想让 Known Space 的创建成为显式状态转换，以便系统报告的新 Space 不会仅因一次读取就改变引擎状态。
-16. 作为 Spool 用户，我想让当前 Space 可以是空 Known Space，也可以暂时没有 active Space，以便启动和生命周期边界有明确状态。
-17. 作为 Spool 维护者，我想让 Known Space 只有一份 canonical 表示，以便理解状态时不需要对照活动字段与 per-Space 映射。
-18. 作为 Spool 维护者，我想让 Focus Owner 的合法化发生在 Known Space implementation 内部，以便调用方不再手动同步 Focus 与 Tree。
-19. 作为 Spool 维护者，我想让 ContainerID 到 Known Space 的定位由同一个 module 提供，以便调用方不再扫描全部树猜测归属。
-20. 作为 Spool 维护者，我想让读操作返回不可变 projection，以便布局、tree payload 和测试可以读取状态但不能绕过 seam 修改。
-21. 作为 Spool 维护者，我想让全部写操作表达业务行为与 outcome，以便 Space 不变量集中在一处并可由测试穿过公开 interface 验证。
-22. 作为 Spool 维护者，我想让 `EngineState` 只作为命令入口/adapter，以便命令语义与状态所有权分开。
-23. 作为 Spool 维护者，我想让测试不再调用 `model_mut().tree.set_root()` 之类的内部 setup，以便行为变化不会轻易破坏测试结构。
-24. 作为 Spool 维护者，我想保留一个明确的 test-only fixture seam 来一次建立完整 Known Space 世界，以便复杂 EngineHost 场景仍可准备代表性树而不暴露 production 可变 interface。
-25. 作为 Spool 维护者，我想以扩张—收缩方式迁移，以便每一步都保持测试绿灯，而不是一次修改所有调用点。
-26. 作为 Spool 维护者，我想让旧的 `WindowModel` 与可变 facade 在迁移完成后彻底删除，以便不会保留第二套写入口。
-27. 作为 Spool 维护者，我想让 Known Space 的术语与 ADR 保持稳定，以便现有 specs、tickets 和诊断仍能准确导航。
-28. 作为 Spool 用户，我想让这次 deepening 不改变 Drag to Swap、split handle、Focus、Floating、Space 切换和 Manual Reconcile 的可见行为，以便架构重构不引入产品回归。
+1. 作为 Slat 用户，我想在切换 Space 后恢复原来的 Container Tree 与比例，以便返回时布局保持原样。
+2. 作为 Slat 用户，我想在切换 Space 后恢复 Floating Layer 的顺序与 MRU，以便浮动窗口层级不漂移。
+3. 作为 Slat 用户，我想在切换 Space 后恢复 Tiling 或 Floating 焦点，以便键盘操作从正确位置继续。
+4. 作为 Slat 用户，我想让用户手动浮动的窗口在所属 Known Space 切换后仍保持浮动，以便 `user_floating` 不丢失或串 Space。
+5. 作为 Slat 用户，我想让 Layout Memory 跟随 Known Space 保存，以便返回后不会使用另一个 Space 的 effect 或 live-frame 事实。
+6. 作为 Slat 用户，我想让一个 Space 的成员变更只清理该 Space 的布局记忆，以便无关 Space 不被无谓重算。
+7. 作为 Slat 用户，我想把 Tiling Container 从一个 Known Space 移到另一个 Known Space，以便整棵子树和 ContainerID 保持稳定。
+8. 作为 Slat 用户，我想把 Floating Container 移到另一个 Known Space，以便窗口身份、浮动状态和焦点记忆正确迁移。
+9. 作为 Slat 用户，我想让跨 Space 迁移失败时不留下半迁移状态，以便源 Space 和目标 Space 都不会出现幽灵窗口。
+10. 作为 Slat 用户，我想让目标 Known Space 不存在时明确要求先创建它，以便普通查询不会静默产生空树。
+11. 作为 Slat 用户，我想让跨 Space Container 操作返回明确 outcome，以便 CLI、RPC 和测试能区分成功、not found、cross-tree unsupported 与部分失败。
+12. 作为 Slat 用户，我想让一个窗口只属于它在 Known Spaces 中的所有合法位置，以便全局成员查询不会漏掉不可见 Space 中的窗口。
+13. 作为 Slat 用户，我想让窗口关闭时从所有 Known Spaces 的 Tree、Floating Layer、Focus 和 Layout Memory 中清理，以便不会留下幽灵槽位。
+14. 作为 Slat 用户，我想让窗口从一个 Space 迁入另一个 Space 时同时清理源和目标中的旧记忆，以便布局不会使用过期的前后事实。
+15. 作为 Slat 用户，我想让 Known Space 的创建成为显式状态转换，以便系统报告的新 Space 不会仅因一次读取就改变引擎状态。
+16. 作为 Slat 用户，我想让当前 Space 可以是空 Known Space，也可以暂时没有 active Space，以便启动和生命周期边界有明确状态。
+17. 作为 Slat 维护者，我想让 Known Space 只有一份 canonical 表示，以便理解状态时不需要对照活动字段与 per-Space 映射。
+18. 作为 Slat 维护者，我想让 Focus Owner 的合法化发生在 Known Space implementation 内部，以便调用方不再手动同步 Focus 与 Tree。
+19. 作为 Slat 维护者，我想让 ContainerID 到 Known Space 的定位由同一个 module 提供，以便调用方不再扫描全部树猜测归属。
+20. 作为 Slat 维护者，我想让读操作返回不可变 projection，以便布局、tree payload 和测试可以读取状态但不能绕过 seam 修改。
+21. 作为 Slat 维护者，我想让全部写操作表达业务行为与 outcome，以便 Space 不变量集中在一处并可由测试穿过公开 interface 验证。
+22. 作为 Slat 维护者，我想让 `EngineState` 只作为命令入口/adapter，以便命令语义与状态所有权分开。
+23. 作为 Slat 维护者，我想让测试不再调用 `model_mut().tree.set_root()` 之类的内部 setup，以便行为变化不会轻易破坏测试结构。
+24. 作为 Slat 维护者，我想保留一个明确的 test-only fixture seam 来一次建立完整 Known Space 世界，以便复杂 EngineHost 场景仍可准备代表性树而不暴露 production 可变 interface。
+25. 作为 Slat 维护者，我想以扩张—收缩方式迁移，以便每一步都保持测试绿灯，而不是一次修改所有调用点。
+26. 作为 Slat 维护者，我想让旧的 `WindowModel` 与可变 facade 在迁移完成后彻底删除，以便不会保留第二套写入口。
+27. 作为 Slat 维护者，我想让 Known Space 的术语与 ADR 保持稳定，以便现有 specs、tickets 和诊断仍能准确导航。
+28. 作为 Slat 用户，我想让这次 deepening 不改变 Drag to Swap、split handle、Focus、Floating、Space 切换和 Manual Reconcile 的可见行为，以便架构重构不引入产品回归。
 
 ## 实现决策
 
@@ -242,6 +242,6 @@ KnownSpaces
 
 ## 补充说明
 
-现有 `Known Space` 的定义强调“已经创建过 Container Tree”，但这次 deepening 让该概念承担更完整的领域职责：一个 Known Space 是 Spool 为某个 macOS Space 保存的全部引擎状态。这个范围必须在术语与 ADR 中写明，避免未来把 Tree、Floating、Focus 或 Layout Memory 再拆回分散 owner。
+现有 `Known Space` 的定义强调“已经创建过 Container Tree”，但这次 deepening 让该概念承担更完整的领域职责：一个 Known Space 是 Slat 为某个 macOS Space 保存的全部引擎状态。这个范围必须在术语与 ADR 中写明，避免未来把 Tree、Floating、Focus 或 Layout Memory 再拆回分散 owner。
 
 这次改动不应变成纯机械地给字段加 private。真正的验收标准是：调用方与测试不再需要知道活动 Space 与历史 Space 的双重表示，也不再需要手工补做 Focus、`user_floating` 或 Layout Memory 的同步。

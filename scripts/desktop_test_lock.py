@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-MARKER = "SPOOL_DESKTOP_TEST_LOCK_HELD"
+MARKER = "SLAT_DESKTOP_TEST_LOCK_HELD"
 
 
 def exec_locked(script: str) -> None:

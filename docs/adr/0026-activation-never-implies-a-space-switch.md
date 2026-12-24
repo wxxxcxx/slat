@@ -1,10 +1,10 @@
-# 窗口激活不隐含 Space 切换：Spool 只在可见 Space 上激活，只有显式指定目标的命令才切换
+# 窗口激活不隐含 Space 切换：Slat 只在可见 Space 上激活，只有显式指定目标的命令才切换
 
 macOS 的 `NSRunningApplication.activate` 会在系统设置
 "When switching to an application, switch to a Space with open windows"（默认开启）下，
-把用户带到被激活 App 的窗口所在的 Space。Spool 的 `WindowWriting::activate`
+把用户带到被激活 App 的窗口所在的 Space。Slat 的 `WindowWriting::activate`
 原本使用 `activateWithOptions(.ActivateAllWindows)`，于是"把焦点交给某个窗口"这个动作
-同时隐含了一次不受 Spool 控制的 Space 切换。Spool 的受管窗口通常集中在同一个 Space
+同时隐含了一次不受 Slat 控制的 Space 切换。Slat 的受管窗口通常集中在同一个 Space
 （本仓库真机观测中全部在 Space #1），因此任何一次激活都会把用户拉回那个 Space；
 在全屏 Space 上表现为"点一下就跳回第一个 Space"。
 
@@ -25,7 +25,7 @@ macOS 的 `NSRunningApplication.activate` 会在系统设置
 判据：`ActivateAllWindows` 对调用方的唯一必要效果是"目标窗口获得焦点"，
 而该效果已由后续 AX 动作完成；它额外带来的"抬升同 App 全部窗口"既无人消费，
 又会扩大跨 Space 副作用面。可见 Space 判据用 `DesktopReading`，不下沉进
-`spool-platform` 的 writer，保持平台 adapter 与 Space 策略解耦。
+`slat-platform` 的 writer，保持平台 adapter 与 Space 策略解耦。
 
 ## 考虑过的方案
 
@@ -41,7 +41,7 @@ macOS 的 `NSRunningApplication.activate` 会在系统设置
   "全屏 + 替身同时可见"并不存在；真实成因是替身命中缺少 Space 守卫
   （`stand_in_at` 按所有 Space 的 `presented_rects` 命中，命中即激活），引擎 adopt
   滞后只是加重条件。用可见 Space 判据 + fail closed 已覆盖，特判全屏只会掩盖真实条件。
-- **在 `spool-platform` 的 writer 内部做 Space 判断**：否决。writer 是 Space 无关的
+- **在 `slat-platform` 的 writer 内部做 Space 判断**：否决。writer 是 Space 无关的
   窗口写入 port；把 Space 策略放进去会让平台 adapter 依赖桌面读数，破坏分层。
 - **只在指针路径修，命令路径保持现状**：否决。命令路径（状态栏菜单/CLI/热键）
   同样会在别的 Space 触发跳转，且它是无竞态、最直接的一条。

@@ -8,7 +8,7 @@
 
 ADR-0015 把普通原生窗口拖动解释为换位候选，并以窗口矩形中的固定 Drop Zone 决定是否交换。ADR-0017 之后，平铺布局的真值已经是 Window Chain 与 Slot Profile：用户真正操作的是槽位，窗口只是槽位中的内容；交换后 Slot Profile 与槽位几何必须保持原位。ADR-0019 又明确 Floating Container 没有 Slot，面向槽位的操作只属于平铺域。
 
-因此旧方案既依赖应用拥有的原生拖动，又把目标错误地表达成窗口。用户需要一条独立、可预测的路径：从聚焦平铺 Slot 上的 Spool 自有把手开始拖动，落到另一个平铺 Slot 后交换两个 Slot 的内容；不消费原生鼠标事件，不显示旧 Drop Zone，不移动或重新切分槽位。
+因此旧方案既依赖应用拥有的原生拖动，又把目标错误地表达成窗口。用户需要一条独立、可预测的路径：从聚焦平铺 Slot 上的 Slat 自有把手开始拖动，落到另一个平铺 Slot 后交换两个 Slot 的内容；不消费原生鼠标事件，不显示旧 Drop Zone，不移动或重新切分槽位。
 
 ## 解决方案
 
@@ -17,13 +17,13 @@ ADR-0015 把普通原生窗口拖动解释为换位候选，并以窗口矩形�
 - 松手在有效目标 Slot 时，交换源与目标 Slot 中的窗口内容；其他链项不动，不做 insert，不让后续内容顺移。
 - Slot Profile、槽位边界、切分方向和其他布局几何保持不变。交换后两个窗口的 frame 会随内容占位互换，但布局本身不重算成另一组槽位。
 - 松手在源 Slot、空白、Floating Layer、无效或已失效目标时取消；取消不修改 Window Chain、Slot Profile、Focus Owner 或窗口 frame。
-- 普通原生窗口拖动、应用内容拖动、文本选择和 Chrome 标签拖动永远不 arm Slot Drag，不显示 Spool 目标反馈，不创建 Dirty Mark，也不关闭布局闸门。
-- Spool 不消费、不改写、不重放原生鼠标事件，不启动 `NSDraggingSession`，不通过读取实时鼠标位置补事件。
+- 普通原生窗口拖动、应用内容拖动、文本选择和 Chrome 标签拖动永远不 arm Slot Drag，不显示 Slat 目标反馈，不创建 Dirty Mark，也不关闭布局闸门。
+- Slat 不消费、不改写、不重放原生鼠标事件，不启动 `NSDraggingSession`，不通过读取实时鼠标位置补事件。
 - 首期只支持当前 Known Space；跨 Space、跨显示器、Tiling 与 Floating 互拖不在范围内。
 
 ## 用户故事
 
-1. 作为一个平铺用户，我想从聚焦槽位的 Spool 把手开始拖动，以便换位入口与应用标题栏拖动彻底分开。
+1. 作为一个平铺用户，我想从聚焦槽位的 Slat 把手开始拖动，以便换位入口与应用标题栏拖动彻底分开。
 2. 作为一个平铺用户，我想在拖动时看到其他平铺槽位作为目标，以便知道内容可以落到哪里。
 3. 作为一个平铺用户，我想把内容拖到目标槽位并松手，以便两个槽位交换内容。
 4. 作为一个平铺用户，我想只有源和目标浏览器窗口互换位置，以便其他窗口保持原有链序。
@@ -31,9 +31,9 @@ ADR-0015 把普通原生窗口拖动解释为换位候选，并以窗口矩形�
 6. 作为一个平铺用户，我想拖回源槽位或在空白处松手时取消，以便误操作没有副作用。
 7. 作为一个平铺用户，我想把指针移到浮窗上时看到“不可投放”，以便不会把平铺内容拖进没有 Slot 的层。
 8. 作为一个平铺用户，我想交换后焦点仍跟随被拖动的窗口，以便松手后可以继续操作它。
-9. 作为一个浏览器用户，我想原生标签拖动继续由 Chrome 处理，以便 Spool 不打断标签合并或转移。
+9. 作为一个浏览器用户，我想原生标签拖动继续由 Chrome 处理，以便 Slat 不打断标签合并或转移。
 10. 作为一个编辑内容的用户，我想文本选择和应用内拖动保持原生，以便 Slot Drag 不会把它们误判为换位。
-11. 作为一个拖动标题栏的用户，我想 macOS 和应用继续拥有窗口移动，以便 Spool 不消费、不改写或重放鼠标事件。
+11. 作为一个拖动标题栏的用户，我想 macOS 和应用继续拥有窗口移动，以便 Slat 不消费、不改写或重放鼠标事件。
 12. 作为一个切换 Space、显示器或 Stage Manager 的用户，我想进行中的 Slot Drag 被安全取消，以便不会用到过期槽位或写入隐藏桌面。
 13. 作为一个关闭源窗口的用户，我想手势立即取消并释放所有输入闸门，以便 daemon 不留下卡住的拖动状态。
 14. 作为一个验证者，我想交换成功后只发生一次交互布局，并且没有多余 settled reconcile，以便几何回声不会触发重复写入。
@@ -42,7 +42,7 @@ ADR-0015 把普通原生窗口拖动解释为换位候选，并以窗口矩形�
 
 ### 名称与边界
 
-**Slot Drag** 是 Spool 自有的指针交互，不是 **Native Window Drag**。前者只从 **Slot Drag Handle** 开始；后者包括窗口标题栏移动、应用内容拖动、文本选择和标签转移，继续完全归应用与 macOS 所有。
+**Slot Drag** 是 Slat 自有的指针交互，不是 **Native Window Drag**。前者只从 **Slot Drag Handle** 开始；后者包括窗口标题栏移动、应用内容拖动、文本选择和标签转移，继续完全归应用与 macOS 所有。
 
 首期源和目标都必须是当前 Known Space 的 Window Chain 项。Floating Container 没有 Slot，不能作为源或目标；其他 Known Space 的槽位也不能作为目标。
 
@@ -76,14 +76,14 @@ ADR-0015 把普通原生窗口拖动解释为换位候选，并以窗口矩形�
 
 - 在提交前，手势不修改 Window Chain、Slot Profile、Focus Owner、窗口 frame 或持久化状态。
 - 取消会清除目标反馈、恢复普通光标，并确保布局闸门处于可用状态。**取消不等于销毁**：Space 切换、显示器变化或应用隐藏只终止手势，Slot Drag Handle 窗口按 Space 常驻，由 macOS 的 Space affinity 管理显隐；daemon 不 `orderOut`、不 `take`（ADR-0028）。
-- 普通原生窗口/内容拖动不开始 Slot Drag、不关闭布局闸门、不创建 Spool 目标反馈、不修改链、不产生 Dirty Mark。
+- 普通原生窗口/内容拖动不开始 Slot Drag、不关闭布局闸门、不创建 Slat 目标反馈、不修改链、不产生 Dirty Mark。
 - Space 切换、显示器变化、Stage Manager 打开、daemon 停止或应用生命周期中断都必须取消进行中的 Slot Drag。
-- Spool 只观察原生事件；不得 consume、rewrite、replay，亦不得建立 `NSDraggingSession` 代替应用拖动。
+- Slat 只观察原生事件；不得 consume、rewrite、replay，亦不得建立 `NSDraggingSession` 代替应用拖动。
 
 ### 呈现
 
 - Slot Drag Handle 按 Space 持有窗口：每个 Known Space 一个常驻实例，`can_join_all_spaces = false`。其 placement 来自该 Space 当前的聚焦平铺 Slot；placement 变化只移动窗口，`None` 只隐藏当前 Space 的窗口。
-- Slot Drag Handle 的尺寸、材质、层级、hover/pressed 状态与目标反馈都由 `spool-domain::presentation` 的显式 `PresentationSpec` 定义；`spool-platform` 只映射 AppKit 原语。
+- Slot Drag Handle 的尺寸、材质、层级、hover/pressed 状态与目标反馈都由 `slat-domain::presentation` 的显式 `PresentationSpec` 定义；`slat-platform` 只映射 AppKit 原语。
 - 拖动开始时突出源 Slot；所有有效目标 Slot 显示非遮挡轮廓，当前 hover 目标使用更强提示。
 - 无效区域不显示可投放状态。反馈不能遮住窗口内容，不使用全窗口材质或模糊。
 - 目标反馈 overlay 不接收鼠标事件，不改变应用窗口的层级或焦点。
@@ -92,7 +92,7 @@ ADR-0015 把普通原生窗口拖动解释为换位候选，并以窗口矩形�
 
 **什么算好测试。** 只测调用方可观察的行为：手势是否从正确控件开始、目标是否是 Slot、链内容是否交换、Slot Profile/槽位几何是否保持、Focus Owner 是否跟随、窗口写入次数、Dirty Mark/Reconcile、原生拖动是否完全未参与。不要断言私有函数调用顺序，也不要为测试暴露 production 可变旁路。
 
-**最高且唯一的确定性 seam。** 复用 `EngineHost` + `spool-testkit` scripted desktop/writer/presentation 场景。它应同时观察 pointer 批次、链、profile、focus、layout writes、Dirty Mark 与 reconcile 计数；domain 只补 Slot 目标解析与交换的纯行为测试。presentation policy 只测 `PresentationSpec`，不把 AppKit 常量复制回测试。
+**最高且唯一的确定性 seam。** 复用 `EngineHost` + `slat-testkit` scripted desktop/writer/presentation 场景。它应同时观察 pointer 批次、链、profile、focus、layout writes、Dirty Mark 与 reconcile 计数；domain 只补 Slot 目标解析与交换的纯行为测试。presentation policy 只测 `PresentationSpec`，不把 AppKit 常量复制回测试。
 
 **必须覆盖的确定性行为：**
 
@@ -108,10 +108,10 @@ ADR-0015 把普通原生窗口拖动解释为换位候选，并以窗口矩形�
 
 **真机测试决策：**
 
-- `RM-INPUT-001` 继续作为原生标题栏与内容拖动 pass-through 的回归；其 PASS 必须保持“不显示 Spool drag target、不改 Window Chain”的断言。
+- `RM-INPUT-001` 继续作为原生标题栏与内容拖动 pass-through 的回归；其 PASS 必须保持“不显示 Slat drag target、不改 Window Chain”的断言。
 - 新增 desktop-disruptive 的 `RM-INPUT-002`，用真实 Slot Drag Handle 与临时 helper 窗口验证有效交换、焦点跟随、Slot Profile 不变和一次 interactive layout。
 - 新增 `RM-VISUAL-003`，由人类观察 Slot Drag Handle、源 Slot、有效/hover/无效目标与取消反馈；缺少 `visual-observation` 时保持 `BLOCKED`，不得把截图测试写成视觉 PASS。
-- 新增 `RM-VISUAL-004`，在真实 Chrome 标签转移中由人类确认没有 Spool Slot Drag 目标或旧 Drop Zone 反馈；该 case 使用 `chrome` 与 `visual-observation`，不能与 Slot Drag 成功路径混合。
+- 新增 `RM-VISUAL-004`，在真实 Chrome 标签转移中由人类确认没有 Slat Slot Drag 目标或旧 Drop Zone 反馈；该 case 使用 `chrome` 与 `visual-observation`，不能与 Slot Drag 成功路径混合。
 - 缺少 Accessibility、input-monitoring 或 visual-observation 时保持相应 ticket blocked，不以 deterministic 测试冒充真机通过。
 
 ## 不在范围内

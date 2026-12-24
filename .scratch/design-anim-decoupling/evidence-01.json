@@ -1,19 +1,19 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/design-anim-decoupling/issues/01-layout-presentation-strategy.md",
   "outcome": "PASS",
   "runtime_commit": "34ad37802f37cef7f86a1f17d03ebe8967670ae2",
   "note": "Behaviour-equivalent interface-shape refactor (ADR-0042). LayoutPresentation trait v1 with exactly two implementations chosen once at EngineHost construction; SettledTransitionDirective and the command: bool threading retired. No assertion content changed; no suite deleted, merged, or renamed (test-ledger untouched).",
   "commands": [
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS",
-      "detail": "344 passed (base 341 + 3 new: 2 InstantPresentation behaviour tests + 1 structural transition-free-module assertion); log /tmp/spool-domain.log"
+      "detail": "344 passed (base 341 + 3 new: 2 InstantPresentation behaviour tests + 1 structural transition-free-module assertion); log /tmp/slat-domain.log"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
-      "detail": "599 passed, unchanged count (includes a_closed_transition_switch_writes_the_swap_instantly equivalence test and all ticket 01-03 transition assertions unmodified); log /tmp/spool-daemon.log"
+      "detail": "599 passed, unchanged count (includes a_closed_transition_switch_writes_the_swap_instantly equivalence test and all ticket 01-03 transition assertions unmodified); log /tmp/slat-daemon.log"
     },
     {
       "command": "cargo check --workspace",
@@ -23,7 +23,7 @@
     {
       "command": "./scripts/check",
       "status": "PASS",
-      "detail": "structural guards green after syncing PUBLIC_FILE_ALLOWLIST + spool-domain façade for the new layout_presentation.rs (same commit)"
+      "detail": "structural guards green after syncing PUBLIC_FILE_ALLOWLIST + slat-domain façade for the new layout_presentation.rs (same commit)"
     },
     {
       "command": "cargo fmt --all",
@@ -36,10 +36,10 @@
     }
   ],
   "test_counts": {
-    "spool-domain_tests_base_b938e809": 341,
-    "spool-domain_tests_now": 344,
-    "spool-daemon_tests_base": 599,
-    "spool-daemon_tests_now": 599,
+    "slat-domain_tests_base_b938e809": 341,
+    "slat-domain_tests_now": 344,
+    "slat-daemon_tests_base": 599,
+    "slat-daemon_tests_now": 599,
     "explanation": "Counts are '#[test]' declarations under crates/<crate>/src (git grep -c at base b938e809 vs working tree, untracked layout_presentation.rs counted separately). Delta is +3 new tests; no existing test declaration was removed, renamed, or had its assertions changed."
   },
   "real_machine": "none: this ticket has Requires: none and no independent real-machine items; tickets 04-09 reopen on top of it."

@@ -20,7 +20,7 @@ owner 希望补回「拖拽过程中窗口实时平滑跟随把手」的直接�
 - 拖拽期间抑制 aspect-drift `ResizeRequest` 对被覆盖真实窗口的停车联动；落地后恢复。
 - 替身内容维持 ADR-0025 的静态截图 + 徽标形态，拖拽中不做实时重截。
 
-这不是推翻 ADR-0014，而是给它补一条视觉通道：ADR-0014 禁止的是**对被管理窗口的逐 tick 写入**；逐 tick 更新 Spool 自有替身窗口不在其列，且同样满足它「不读 live facts、不等 readback」的约束。
+这不是推翻 ADR-0014，而是给它补一条视觉通道：ADR-0014 禁止的是**对被管理窗口的逐 tick 写入**；逐 tick 更新 Slat 自有替身窗口不在其列，且同样满足它「不读 live facts、不等 readback」的约束。
 
 ## 考虑过的方案
 
@@ -52,9 +52,9 @@ owner 反馈：替身出现时原窗口必须**隐藏**，而不是仅被覆盖�
 
 ### 隐藏原语选型
 
-- **orderOut / AXHidden（否决）**：`LiveWindow::is_layout_writable_ignoring_on_screen`（`crates/spool-domain/src/window.rs:68`）把 `is_hidden` 视为不可布局写，成员对账（`reconcile_membership` 对 current Space 非 writable 窗口的移除）会在下一次 gate 开启后把隐藏窗口从树里剥掉；平台层只有 App 级 `set_application_hidden`（`crates/spool-platform/src/accessibility.rs:289`），窗口级 AXHidden 写不存在且各应用支持不一致；隐藏 key window 会转移焦点、改变菜单栏归属；崩溃残留无法对账——既有 rescue 只覆盖 parked frames（`LayoutMemory::parked_frames`），没有「隐藏窗口」的恢复路径。
+- **orderOut / AXHidden（否决）**：`LiveWindow::is_layout_writable_ignoring_on_screen`（`crates/slat-domain/src/window.rs:68`）把 `is_hidden` 视为不可布局写，成员对账（`reconcile_membership` 对 current Space 非 writable 窗口的移除）会在下一次 gate 开启后把隐藏窗口从树里剥掉；平台层只有 App 级 `set_application_hidden`（`crates/slat-platform/src/accessibility.rs:289`），窗口级 AXHidden 写不存在且各应用支持不一致；隐藏 key window 会转移焦点、改变菜单栏归属；崩溃残留无法对账——既有 rescue 只覆盖 parked frames（`LayoutMemory::parked_frames`），没有「隐藏窗口」的恢复路径。
 - **alpha 0（否决）**：外部窗口没有 AX alpha 属性，只能走私有 CGS 写，违反仓库的 AX 写基线契约（`.scratch/private-windowserver-fast-path`：私有写必须逐 API 先测试后准入，本特性不以此为前提）。
-- **离屏停放（采纳）**：既有原语——`WindowWriting::park`（`crates/spool-domain/src/ports.rs`）、`calculate_offscreen_rect` 锚点（`crates/spool-domain/src/layout.rs`）、parked-frame 对账与 rescue 全部现成。窗口只是 frame 移出可见区：`is_on_screen` 保持 true（成员对账存活）、key/focus 不变、屏外腿自带 enhanced-UI 抑制（`system_window_writer` 的 park 守卫）、恢复就是一次普通 instant place 写。
+- **离屏停放（采纳）**：既有原语——`WindowWriting::park`（`crates/slat-domain/src/ports.rs`）、`calculate_offscreen_rect` 锚点（`crates/slat-domain/src/layout.rs`）、parked-frame 对账与 rescue 全部现成。窗口只是 frame 移出可见区：`is_on_screen` 保持 true（成员对账存活）、key/focus 不变、屏外腿自带 enhanced-UI 抑制（`system_window_writer` 的 park 守卫）、恢复就是一次普通 instant place 写。
 
 ### 修订后的次序
 
@@ -70,9 +70,9 @@ owner 裁决：MouseUp 落位后原生移动/缩放动画不得播放，可见�
 1. **屏外改尺寸**：一次 park 写把真实窗口调整到 `calculate_offscreen_rect(新尺寸, visible_frame, offscreen_corner)`——窗口仍在屏外，写不可能产生可见动画；
 2. **单次放置**：一次 instant place 写携带最终 frame 把窗口带回目标位置——这是唯一可见的一步，可见状态下的第一帧几何即终值，不存在「先挪位置、还是旧尺寸」的中间态。
 
-根因（为什么单次 place 不够）：手势停放的窗口是 raw 写，不进 `LayoutMemory`，其记忆 frame 仍是拖拽前的屏内 rect；`OnScreenTransitionPolicy`（`crates/spool-domain/src/layout.rs`）按记忆端点判定动画意图，两端都在屏内 → `Animated` → 绕过 enhanced-UI 无动画守卫，应用对从屏外锚点飞回的写入播放原生动画。两段式把 resize 腿留在屏外、放置腿走 instant 守卫写，两个动画来源都被消除。
+根因（为什么单次 place 不够）：手势停放的窗口是 raw 写，不进 `LayoutMemory`，其记忆 frame 仍是拖拽前的屏内 rect；`OnScreenTransitionPolicy`（`crates/slat-domain/src/layout.rs`）按记忆端点判定动画意图，两端都在屏内 → `Animated` → 绕过 enhanced-UI 无动画守卫，应用对从屏外锚点飞回的写入播放原生动画。两段式把 resize 腿留在屏外、放置腿走 instant 守卫写，两个动画来源都被消除。
 
-实现位于落位调用的 writer 包装（`crates/spool-daemon/src/engine_host.rs` 的 `ParkedLandingWriter`）：只拦截本手势停放的窗口的 place 族写（含 `Animated` 变体，一律改走两段式 instant），其余窗口与 park 族写原样透传；不触碰 `WindowWriting` trait、`TransitionPolicy` 与 domain 写路径。resize 腿被拒时放置不执行，覆盖保留并经既有 write-refused 诊断路径可见，由后续 reconcile 收敛。
+实现位于落位调用的 writer 包装（`crates/slat-daemon/src/engine_host.rs` 的 `ParkedLandingWriter`）：只拦截本手势停放的窗口的 place 族写（含 `Animated` 变体，一律改走两段式 instant），其余窗口与 park 族写原样透传；不触碰 `WindowWriting` trait、`TransitionPolicy` 与 domain 写路径。resize 腿被拒时放置不执行，覆盖保留并经既有 write-refused 诊断路径可见，由后续 reconcile 收敛。
 
 与 #109 的边界不变：本节只覆盖拖拽落位这一步的动画屏蔽；#109 的「屏外瞬时 + 屏内保留」窗口移动语义（`TransitionPolicy` / `WindowWriting` 意图管线）不在本决策范围内，互不阻塞。
 

@@ -2,7 +2,7 @@
 
 ## 1. 背景与目标
 
-`spool` 现有的替身窗口（Snapshot Proxy）通过 CPU 三遍可分离 box blur（高斯近似）对整张截图做模糊来区分替身与真实窗口，带来两个问题：截图文字变糊影响可读性，且后台线程承担额外 CPU 模糊开销。
+`slat` 现有的替身窗口（Snapshot Proxy）通过 CPU 三遍可分离 box blur（高斯近似）对整张截图做模糊来区分替身与真实窗口，带来两个问题：截图文字变糊影响可读性，且后台线程承担额外 CPU 模糊开销。
 
 本次变更：
 1. **彻底移除整张截图的高斯模糊流水线与配置**（`snapshot_blur` 高斯核、`BlurredRgba`、`blur_radius_points`、`standinControls.blur` 半径配置）。
@@ -13,10 +13,10 @@
 
 - **仅作用于 `StandInMode::Resident`**：`StandInMode::Transition`（过渡动画飞行态）保持 100% 清晰原图、无压暗/无虚线框/无胶囊，避免动画闪烁。
 - **与淡出自然联动**：新增视觉元素全部作为 `effect_view` 的子视图/子图层（位于 `snapshot_view` 之上、`band_view` 与 `controls_view` 之下），`dismiss_with_fade` 动画整窗 `alphaValue` 时所有元素同步平滑淡出。
-- **视觉 Token 归属领域层（ADR-0031）**：颜色、透明度、线宽、虚线间隔、内边距、胶囊尺寸与最小显示阈值均定义在 `spool-domain::presentation::standin`，平台层不硬编码魔法值。
+- **视觉 Token 归属领域层（ADR-0031）**：颜色、透明度、线宽、虚线间隔、内边距、胶囊尺寸与最小显示阈值均定义在 `slat-domain::presentation::standin`，平台层不硬编码魔法值。
 - **向后兼容旧配置**：旧用户配置若仍含 `standinControls.blur`，按既有未知配置键策略降级为警告并照常加载（不阻断启动）。
 
-## 3. 视觉规格（方案 1，Token 定义于 `spool-domain`）
+## 3. 视觉规格（方案 1，Token 定义于 `slat-domain`）
 
 | 元素 | 层级 | 规格 |
 |---|---|---|
@@ -33,10 +33,10 @@
 
 ## 5. 清理范围
 
-- 移除 `crates/spool-platform/src/snapshot_blur/kernel.rs` 及整图模糊逻辑（保留 `image.rs` 中 PNG 解码与 sharp `RgbaPixels` 转换所需的最小公共工具，或重命名为语义化图像解码模块）。
-- 移除 `spool-domain` 中 `BlurredRgba`、`STANDIN_BLUR_RADIUS_DEFAULT`、`STANDIN_BLUR_RADIUS_MAX`、`CaptureRequest.blur_radius_points`、`WindowScreenshot.blur_radius`/`blurred_rgba`、`StandInControlsConfig.blur`/`blur_radius`、`StandInControlsPresentationSpec.blur`/`blur_radius`。
-- 移除 `spool-daemon` 中 `capture_blur_radius_points` 透传链路。
-- 更新 `crates/spool-config/resources/default.toml`（`standinControls = { enabled = true }`）与校验逻辑（旧 `blur` 键走未知键警告）。
+- 移除 `crates/slat-platform/src/snapshot_blur/kernel.rs` 及整图模糊逻辑（保留 `image.rs` 中 PNG 解码与 sharp `RgbaPixels` 转换所需的最小公共工具，或重命名为语义化图像解码模块）。
+- 移除 `slat-domain` 中 `BlurredRgba`、`STANDIN_BLUR_RADIUS_DEFAULT`、`STANDIN_BLUR_RADIUS_MAX`、`CaptureRequest.blur_radius_points`、`WindowScreenshot.blur_radius`/`blurred_rgba`、`StandInControlsConfig.blur`/`blur_radius`、`StandInControlsPresentationSpec.blur`/`blur_radius`。
+- 移除 `slat-daemon` 中 `capture_blur_radius_points` 透传链路。
+- 更新 `crates/slat-config/resources/default.toml`（`standinControls = { enabled = true }`）与校验逻辑（旧 `blur` 键走未知键警告）。
 - 更新 `docs/adr/0031-standin-controls-live-inside-the-standin-window.md` 备注与 `docs/agents/real-machine-regression.md` / `scripts/real-machine-regression` 真机验收项（标 `待人工验收`）。
 
 ## 5. 验证策略

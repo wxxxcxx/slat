@@ -24,7 +24,7 @@ owner 观察到：把手移出 Space 时消失，移入后要等一段时间才�
 
 把手窗口是**按 Space 常驻的 overlay**，其 Space 显隐由 macOS 通过窗口自身的 collection affinity 管理。
 
-- Split Handle 与 Slot Drag Handle 都是 Spool-owned、非激活的 overlay 窗口，`can_join_all_spaces = false`，保持 transient 单 Space affinity。窗口**一旦为某个 Space 创建，就常驻该 Space**。
+- Split Handle 与 Slot Drag Handle 都是 Slat-owned、非激活的 overlay 窗口，`can_join_all_spaces = false`，保持 transient 单 Space affinity。窗口**一旦为某个 Space 创建，就常驻该 Space**。
 - **取消不等于销毁**：Space 切换、应用隐藏、显示器变化、焦点变化只取消手势状态（Slot Drag state、Split Handle drag、Gate、cursor、target feedback），不 `orderOut`、不 `take`、不删除窗口记录。
 - 窗口只在三种情况下变化：
   1. **placement 变化** → 复用既有窗口，移动 frame 并更新 pill/tracking area；
@@ -56,7 +56,7 @@ Split Handle 已经按 `(Space, split, boundary)` 存在映射里，但每次 `u
 3. 作为在 Space A 拖动把手时切到 B 的用户，我想让手势立即中止，以便 B 不继承拖动状态。
 4. 作为只把焦点移到浮窗的用户，我想让当前 Space 的 Slot Drag Handle 隐藏，以便它只表达可拖动的平铺焦点。
 5. 作为关闭/移动窗口的用户，我想让失去边界的 Split Handle 被销毁，以便不残留不可命中的窗口。
-6. 作为退出 daemon 的用户，我想让所有 Spool-owned 把手窗口被销毁，以便不留下孤儿 overlay。
+6. 作为退出 daemon 的用户，我想让所有 Slat-owned 把手窗口被销毁，以便不留下孤儿 overlay。
 7. 作为维护者，我想让「取消手势」与「销毁 UI」是两个独立动作，以便未来事件路径不会再次误删窗口。
 
 ## 实现决策
@@ -64,7 +64,7 @@ Split Handle 已经按 `(Space, split, boundary)` 存在映射里，但每次 `u
 - **不新增领域类型**：`SlotDragHandlePlacement` 已经携带 `space_id`；trait 只新增按 Space 的更新入口 `update_slot_drag_handle_for_space(space, Option<placement>)`，默认实现委托给旧方法，保持其他 presenter 兼容。
 - **显隐所有权**：Space 显隐由窗口的 `can_join_all_spaces = false` + macOS Space affinity 决定；daemon 不再在 Space 事件中 `orderOut`。`orderOut` 只用于「该 Space 当前没有可呈现的 placement」和销毁前。
 - **销毁点收敛**：`retain_split_handle_spaces(known_spaces)` 是唯一的批量销毁入口（平台实现同时清理 Split Handle 与 Slot Drag Handle）；daemon 停止与 Stage Manager 暂停传空集合。
-- **不改变几何与外观**：不改 `spool-domain::presentation` 的尺寸、颜色、window level 或 collection behavior 常量；本规格只改变窗口生命周期。
+- **不改变几何与外观**：不改 `slat-domain::presentation` 的尺寸、颜色、window level 或 collection behavior 常量；本规格只改变窗口生命周期。
 - **重入安全**：窗口常驻后，`update_*` 对未变化的 placement 是幂等 no-op，避免每次 reconcile 都重新 `setFrame` 造成闪烁。
 
 ## 测试决策

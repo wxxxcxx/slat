@@ -1,11 +1,11 @@
-# Spool Split Divider 规格（调比分割线：全长覆盖、默认透明、hover 显形）
+# Slat Split Divider 规格（调比分割线：全长覆盖、默认透明、hover 显形）
 
-> **Status:** `ready-for-agent`（Ticket 01 已落地在 `spool-domain`；Ticket 02/03 已落地，但载体在 Ticket 04 从 Underlay 迁到 Overlay，见 `docs/adr/0045-split-divider-moves-to-overlay-with-visible-shape.md`）
+> **Status:** `ready-for-agent`（Ticket 01 已落地在 `slat-domain`；Ticket 02/03 已落地，但载体在 Ticket 04 从 Underlay 迁到 Overlay，见 `docs/adr/0045-split-divider-moves-to-overlay-with-visible-shape.md`）
 
 ## 问题陈述
 
 调比分割线（`Split Divider`，旧名 Split Handle）现在被画成接缝正中一小段药丸：
-几何来自 `crates/spool-domain/src/overlay.rs` 的 `handle_thumb_max_length = 64.0` 与
+几何来自 `crates/slat-domain/src/overlay.rs` 的 `handle_thumb_max_length = 64.0` 与
 `handle_thumb_fraction = 0.5`，也就是「共享边的一半，最多 64pt」。这带来三个问题：
 
 1. **命中率低**：整条接缝上只有中间那一小段能抓。窗口一高（比如 1440pt 的两列），
@@ -60,7 +60,7 @@ Underlay（`BelowNormal(1)`）、由真实窗口自然遮挡」，实测推翻�
 ## 实现决策
 
 1. **几何放在 domain，绘制留在 platform**。接缝矩形、热区厚度、线宽、遮挡差集与状态机
-   都是纯数据，放在 `crates/spool-domain/src/overlay/`；平台只把显式 `PresentationSpec`
+   都是纯数据，放在 `crates/slat-domain/src/overlay/`；平台只把显式 `PresentationSpec`
    映射成 AppKit 原语，不重新硬编码视觉常量（`AGENTS.md` 的分层约束）。
 2. **热区厚度由 `Container Padding` 推出，不读旧的 `gap` 配置**。父容器里两个子容器矩形
    密铺、叶窗口各自内收 `container_padding`，所以相邻窗口的可见距离恒为
@@ -69,15 +69,15 @@ Underlay（`BelowNormal(1)`）、由真实窗口自然遮挡」，实测推翻�
    高度可能不同，公共边是两者的交集，中点才是真正的缝。
 4. **状态机是纯函数式的**，每个方法都接收事件时间 `now`，不读 `Instant::now()`。
    这样 0ms / 120ms 的节奏可以单测锁定，不用 sleep。
-5. **遮挡差集复用 `visible_rect_difference`**（`crates/spool-domain/src/slot_drag/occlusion.rs`），
+5. **遮挡差集复用 `visible_rect_difference`**（`crates/slat-domain/src/slot_drag/occlusion.rs`），
    与 Slot Drag Handle 的显形裁决同源，避免两套遮挡语义。
-6. **旧的 `handle_thumb_*` 字段已经删除**（Ticket 02 完成）：`crates/spool-platform/src/underlay/plan.rs`
+6. **旧的 `handle_thumb_*` 字段已经删除**（Ticket 02 完成）：`crates/slat-platform/src/underlay/plan.rs`
    的 `split_handle_pill_rect` 一并删除，线的矩形与状态全部来自 `SplitHandlePlacement`
    （`handle_rect`、`seam_gap`、`state`）。Ticket 03 只把 `state` 从几何默认的
    `Idle` 覆写成 daemon 的 hover/drag 裁决，平台不再自己推导状态。
-   Ticket 04 之后 `crates/spool-platform/src/underlay/plan.rs` 只剩 `UnderlayPlan` 与
+   Ticket 04 之后 `crates/slat-platform/src/underlay/plan.rs` 只剩 `UnderlayPlan` 与
    `panel_frame`（纯 band 并集），`HandlePlan` 与 `handle_z` 已删除；线几何在
-   `crates/spool-platform/src/overlay/divider.rs`。
+   `crates/slat-platform/src/overlay/divider.rs`。
 7. **光标方向按拖动轴取，不按接缝轴取**。`SplitOrientation::Horizontal` 表示沿宽度切分
    （两列并排），接缝是一条**竖线**，指针要左右移动，所以是 `HorizontalResize`（左右缩放，
    窄形）；`Vertical` 反之。票 #113 的教训是「光标跟拖动轴」而不是「跟接缝的朝向」，
@@ -96,11 +96,11 @@ Underlay（`BelowNormal(1)`）、由真实窗口自然遮挡」，实测推翻�
 
 ## 拆票计划
 
-1. **Ticket 01（`spool-domain` + 文档/tracker）**：全长几何、三态与 hover 状态机（0ms 进 /
+1. **Ticket 01（`slat-domain` + 文档/tracker）**：全长几何、三态与 hover 状态机（0ms 进 /
    120ms 出）、遮挡差集与光标方向核实、`GLOSSARY.md` 与 `.scratch/split-divider/` 落盘。
-2. **Ticket 02（`spool-platform` Underlay）**：Underlay 画廊改成画全长分割线（不再画药丸），
+2. **Ticket 02（`slat-platform` Underlay）**：Underlay 画廊改成画全长分割线（不再画药丸），
    并把默认透明 / hover 显形 / drag 高亮三态接上 `SplitDividerPresentationSpec`。
-3. **Ticket 03（`spool-daemon` 串联 + 门禁）**：daemon 侧 hover 轮询、遮挡后的光标与显形、
+3. **Ticket 03（`slat-daemon` 串联 + 门禁）**：daemon 侧 hover 轮询、遮挡后的光标与显形、
    drag 高亮串联，全量测试与构建门禁。
 4. **Ticket 04（载体迁移，ADR-0045）**：Split Divider 从 Underlay 迁到 Floating Overlay，
    与 Slot Drag Handle 共用一块面板与一个并集 `input_shape`；Underlay 回归纯 backdrop band
@@ -108,8 +108,8 @@ Underlay（`BelowNormal(1)`）、由真实窗口自然遮挡」，实测推翻�
 
 ## 不做
 
-- 不改 `crates/spool-platform` 的绘制与动画（Ticket 02）。
-- 不改 `crates/spool-daemon` 的 hover 串联（Ticket 03）。
+- 不改 `crates/slat-platform` 的绘制与动画（Ticket 02）。
+- 不改 `crates/slat-daemon` 的 hover 串联（Ticket 03）。
 - ~~不把控件搬到 Overlay~~：**Ticket 04 反转了这条**，理由与判据见 ADR-0045；
   backdrop band 仍留在 Underlay，ADR-0038 §2 对它继续成立。
 - 不改 ADR-0044 的拖拽动画路径（拖动中仍然零窗口写、零替身写）。

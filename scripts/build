@@ -9,12 +9,12 @@ if [ "$#" -ne 0 ]; then
     exit 1
 fi
 
-swift build --product SpoolApp
-cargo build -p spool --bin spool
+swift build --product SlatApp
+cargo build -p slat --bin slat
 
 stage=.build/product
 rm -rf "$stage"
 mkdir -p "$stage"
-install -m 755 .build/debug/SpoolApp "$stage/SpoolApp"
-install -m 755 target/debug/spool "$stage/spool"
+install -m 755 .build/debug/SlatApp "$stage/SlatApp"
+install -m 755 target/debug/slat "$stage/slat"
 echo "Staged Swift App and Rust daemon at $stage"

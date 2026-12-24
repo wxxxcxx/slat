@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "runtime_commit": "1e883ddabb4553dce36257a06cd599902ba4f817",
   "outcome": "PASS",
   "profiles": {
@@ -11,7 +11,7 @@
   },
   "commands": [
     {
-      "command": "cargo test -p spool-daemon -p spool-domain -p spool-config -p spool-cli -p spool-ipc",
+      "command": "cargo test -p slat-daemon -p slat-domain -p slat-config -p slat-cli -p slat-ipc",
       "status": "PASS"
     },
     {

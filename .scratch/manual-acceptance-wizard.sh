@@ -200,18 +200,18 @@ finish() {
 
 
 # ──────────────────────────────────────────────────────────────────────────
-# STAGES: Spool manual acceptance — multi-Space / Chrome / dual-display.
+# STAGES: Slat manual acceptance — multi-Space / Chrome / dual-display.
 # Owner-driven. This wizard never starts or stops the owner's daemon and never
-# writes to ~/.config/spool. Screenshots/logs stay under .build/ (gitignored);
+# writes to ~/.config/slat. Screenshots/logs stay under .build/ (gitignored);
 # the results Markdown goes to the tracked .scratch/manual-acceptance/.
 # ──────────────────────────────────────────────────────────────────────────
 
 REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-SPOOL_BIN="${SPOOL_BIN:-$REPO_ROOT/.build/product/spool}"
-# Spool 的诊断由 daemon 自己写成文件日志（JSON 行，subsystem 恒为 com.spool），
-# 不经过 os_log：log show 一条都抓不到。路径来自 daemon 的 SPOOL_DAEMON_LOG，
-# 默认 /tmp/spool-daemon.log（App 拉起的 daemon 也用这个默认值）。
-DAEMON_LOG="${SPOOL_DAEMON_LOG:-/tmp/spool-daemon.log}"
+SLAT_BIN="${SLAT_BIN:-$REPO_ROOT/.build/product/slat}"
+# Slat 的诊断由 daemon 自己写成文件日志（JSON 行，subsystem 恒为 com.slat），
+# 不经过 os_log：log show 一条都抓不到。路径来自 daemon 的 SLAT_DAEMON_LOG，
+# 默认 /tmp/slat-daemon.log（App 拉起的 daemon 也用这个默认值）。
+DAEMON_LOG="${SLAT_DAEMON_LOG:-/tmp/slat-daemon.log}"
 LOG_OFFSET=0
 RM_RUNNER="$REPO_ROOT/scripts/real-machine-regression"
 RUN_TS=$(date +%Y%m%dT%H%M%S)
@@ -219,15 +219,15 @@ EVIDENCE_DIR="${EVIDENCE_DIR:-$REPO_ROOT/.build/manual-acceptance-$RUN_TS}"
 RESULTS_FILE="${RESULTS_FILE:-$REPO_ROOT/.scratch/manual-acceptance/$RUN_TS-results.md}"
 
 ensure_tools() {
-  if [[ ! -x "$SPOOL_BIN" ]]; then
-    warn "找不到可执行的 $SPOOL_BIN"
+  if [[ ! -x "$SLAT_BIN" ]]; then
+    warn "找不到可执行的 $SLAT_BIN"
     say "请先在仓库根目录运行：./scripts/build"
     pause "构建完成后按 Enter 继续（或 Ctrl-C 退出）"
   fi
   mkdir -p "$EVIDENCE_DIR" "$(dirname -- "$RESULTS_FILE")"
   if [[ ! -f "$RESULTS_FILE" ]]; then
     {
-      printf '# Spool manual acceptance — %s\n\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+      printf '# Slat manual acceptance — %s\n\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
       printf -- '- repo: `%s`\n' "$REPO_ROOT"
       printf -- '- commit: `%s`\n' "$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
       printf -- '- evidence dir: `%s` (gitignored; not committed)\n\n' "$EVIDENCE_DIR"
@@ -238,9 +238,9 @@ ensure_tools() {
 
 snapshot() { # snapshot NAME — capture daemon status/tree next to the evidence.
   local name="$1"
-  if [[ -x "$SPOOL_BIN" ]]; then
-    "$SPOOL_BIN" status > "$EVIDENCE_DIR/${name}-status.txt" 2>&1 || true
-    "$SPOOL_BIN" tree > "$EVIDENCE_DIR/${name}-tree.txt" 2>&1 || true
+  if [[ -x "$SLAT_BIN" ]]; then
+    "$SLAT_BIN" status > "$EVIDENCE_DIR/${name}-status.txt" 2>&1 || true
+    "$SLAT_BIN" tree > "$EVIDENCE_DIR/${name}-tree.txt" 2>&1 || true
     say "已保存 ${name}-status.txt / ${name}-tree.txt 到 $EVIDENCE_DIR"
   fi
 }
@@ -257,7 +257,7 @@ capture_log() { # capture_log NAME CATEGORY [CATEGORY...] — 抓 log_mark 之�
     pattern+="${pattern:+|}\"category\":\"$category\""
   done
   if [[ ! -f "$DAEMON_LOG" ]]; then
-    warn "找不到 daemon 文件日志 $DAEMON_LOG；用 SPOOL_DAEMON_LOG=<路径> 重跑本向导"
+    warn "找不到 daemon 文件日志 $DAEMON_LOG；用 SLAT_DAEMON_LOG=<路径> 重跑本向导"
     : > "$out"
   else
     tail -c +$((LOG_OFFSET + 1)) "$DAEMON_LOG" | grep -E "$pattern" > "$out" || true
@@ -302,7 +302,7 @@ run_wizard() {
 TOTAL_STAGES=13
 BLOCKED_CASES=()
 
-banner "Spool 手工验收：多 Space / Chrome / 双屏"
+banner "Slat 手工验收：多 Space / Chrome / 双屏"
 
 ensure_tools
 
@@ -310,22 +310,22 @@ ensure_tools
 stage "环境、权限与基线"
 say "本向导带着你逐项完成 owner 手工验收；每一步只显示当前这一屏。"
 say "截图/录像请存到：$EVIDENCE_DIR"
-note "本向导里的 spool 都指：$SPOOL_BIN（可直接复制该路径运行）"
+note "本向导里的 slat 都指：$SLAT_BIN（可直接复制该路径运行）"
 note "合成键盘事件（脚本模拟热键）要求：down/up 间隔至少 40ms；测完必须逐个发 key-up 清空修饰键：58 61 55 54 56 60 59 62。"
-note "orca computer hotkey 不经过全局事件 tap，不能用来验证 Spool 的全局热键（它只能测到 App/AX 层）。"
-step "确认 Spool daemon 正在运行（本向导不会启动或停止它）。"
-if [[ -x "$SPOOL_BIN" ]]; then
-  "$SPOOL_BIN" status 2>&1 | sed 's/^/    /' || true
+note "orca computer hotkey 不经过全局事件 tap，不能用来验证 Slat 的全局热键（它只能测到 App/AX 层）。"
+step "确认 Slat daemon 正在运行（本向导不会启动或停止它）。"
+if [[ -x "$SLAT_BIN" ]]; then
+  "$SLAT_BIN" status 2>&1 | sed 's/^/    /' || true
 fi
-note "Spool 诊断是 daemon 自己写的文件日志（JSON 行），log show 抓不到；本向导直接从文件读。"
+note "Slat 诊断是 daemon 自己写的文件日志（JSON 行），log show 抓不到；本向导直接从文件读。"
 printf '  %sdaemon 文件日志路径 [%s] %s' "$BOLD" "$DAEMON_LOG" "$RESET"; read -r LOG_INPUT || true
 if [[ -n "${LOG_INPUT:-}" ]]; then DAEMON_LOG="$LOG_INPUT"; fi
 say "看什么：Daemon State、Accessibility、Screen Recording、Managed Windows、Spaces。"
 say "判定标准：两项权限都是 granted，daemon 为 Active。任一不满足就记 BLOCKED，不要继续。"
-note "daemon 未运行时：请你自己用 .build/product/spool run 启动，或让 App 拉起。"
+note "daemon 未运行时：请你自己用 .build/product/slat run 启动，或让 App 拉起。"
 snapshot "00-baseline"
 printf '  %s显示了几块显示器？[1/2+] %s' "$BOLD" "$RESET"; read -r DISPLAY_COUNT || true
-printf '  %s当前 Space ID（spool status 的 Current: #N）%s ' "$BOLD" "$RESET"; read -r SPACE_A || true
+printf '  %s当前 Space ID（slat status 的 Current: #N）%s ' "$BOLD" "$RESET"; read -r SPACE_A || true
 pause "记录完成后按 Enter 继续"
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
@@ -334,9 +334,9 @@ say "多 Space 场景需要活动显示器上至少两个普通 Space（全屏 S
 step "按 F3（或 Control+↑）打开 Mission Control。"
 step "把指针移到屏幕顶部中央，点出现的 + 添加一个 Space；若没有 +，用 System Settings → 桌面与程序坞 → Mission Control，或三指上滑后再添加。"
 step "退出 Mission Control，切到新 Space。"
-step "在终端运行 spool status，记下 Spaces 与 Current。"
-if [[ -x "$SPOOL_BIN" ]]; then
-  "$SPOOL_BIN" status 2>&1 | grep -E "Spaces:|Current" | sed 's/^/    /' || true
+step "在终端运行 slat status，记下 Spaces 与 Current。"
+if [[ -x "$SLAT_BIN" ]]; then
+  "$SLAT_BIN" status 2>&1 | grep -E "Spaces:|Current" | sed 's/^/    /' || true
 fi
 say "看什么：Spaces 列表里是否至少两个普通 Space；Current 是否指向你切到的那个。"
 say "判定标准：普通 Space ≥2。达不到就把后续多 Space 项全部记 BLOCKED。"
@@ -362,7 +362,7 @@ verify_hint "RM-VISUAL-002"
 
 # ── 4 ─────────────────────────────────────────────────────────────────────
 stage "RM-VISUAL-003 · Slot Drag 源/目标/hover/取消反馈"
-step "在 Space A 放至少两个同 Space 的平铺 Slot，并打开一个 Floating 窗口（spool toggleFloating 或菜单）。"
+step "在 Space A 放至少两个同 Space 的平铺 Slot，并打开一个 Floating 窗口（slat toggleFloating 或菜单）。"
 step "聚焦一个平铺 Slot，从它左上角的 24×18 Slot Drag Handle 按住拖动。"
 step "依次把指针移到：另一个有效 Slot 中心 → 空白处 → Floating 窗口上 → 其他 Space 的窗口区域。"
 step "在无效区域（空白/Floating/其他 Space）松手；再拖一次，在有效目标中心松手。"
@@ -375,11 +375,11 @@ verify_hint "RM-VISUAL-003"
 # ── 5 ─────────────────────────────────────────────────────────────────────
 stage "RM-VISUAL-004 · Chrome 标签转移保持原生"
 step "打开两个 Chrome 窗口，每个窗口至少两个标签。"
-step "把一个标签从窗口 1 拖到窗口 2（中途经过另一个 Spool Slot）。"
+step "把一个标签从窗口 1 拖到窗口 2（中途经过另一个 Slat Slot）。"
 step "再普通拖动一次 Chrome 标题栏，越过一个不同 Slot 后松手。"
-say "看什么：Chrome 是否按原生 detach/merge 完成；拖动期间是否出现 Spool 的 Slot Drag Handle、源高亮、目标轮廓、ClosedHand 光标；前台应用是否被隐藏。"
-say "判定标准：标签原生命中；全程无 Spool 反馈；松手后无残留；Window Chain/Slot Profile/focus 不变；无 stuck Drag Gate。"
-record_case "RM-VISUAL-004" "标签原生命中且全程无 Spool Slot Drag 反馈；无 stuck Drag Gate"
+say "看什么：Chrome 是否按原生 detach/merge 完成；拖动期间是否出现 Slat 的 Slot Drag Handle、源高亮、目标轮廓、ClosedHand 光标；前台应用是否被隐藏。"
+say "判定标准：标签原生命中；全程无 Slat 反馈；松手后无残留；Window Chain/Slot Profile/focus 不变；无 stuck Drag Gate。"
+record_case "RM-VISUAL-004" "标签原生命中且全程无 Slat Slot Drag 反馈；无 stuck Drag Gate"
 verify_hint "RM-VISUAL-004"
 
 # ── 6 ─────────────────────────────────────────────────────────────────────
@@ -391,7 +391,7 @@ else
   step "在 Space A 让一个窗口进入替身态（缩小容器到装不下真实窗口），确认替身可见。"
   step "切到 Space B，停留至少 3–5 秒（覆盖两个后台抓图周期）。"
   step "切回 Space A，观察替身是否立即显示切走前的上一帧，随后新截图回来后就地替换。"
-  step "分别触发：关闭真实窗口 / Cmd+M 最小化 / 把容器放宽还原真实窗口 / spool toggleFloating / 关闭平铺。"
+  step "分别触发：关闭真实窗口 / Cmd+M 最小化 / 把容器放宽还原真实窗口 / slat toggleFloating / 关闭平铺。"
   say "看什么：Space B 是否出现 Space A 的替身；替身是否被销毁重建；dismiss 的时机。"
   say "判定标准：B 全程不出现替身；回 A 立即显示上一帧且无空帧；只在上述五个时机 dismiss 并还原真实窗口。"
   snapshot "03-standin-lifecycle"
@@ -408,23 +408,23 @@ else
   say "所以「最大化后切走」这条自然触发方式已经作废，不能再用来制造错位替身。"
   say "本项改用一次性注入式 fixture：用产品自己的 WindowServer worker，把已经呈现的替身移入另一个 Space，"
   say "制造与线上事故相同的条件——替身实际所在 Space ≠ engine 记录的 window_space。"
-  warn "worker（__spool-window-space-worker-v1）是产品内部的私有 wire 契约，不是支持的 API；只在验收时手工用一次。"
-  step "在 Space A 让一个受管平铺窗口进入替身态（把容器缩小到装不下真实窗口），确认替身可见；用 spool status --windows 找到它，记下真实窗口号（standin=yes>#N）。"
+  warn "worker（__slat-window-space-worker-v1）是产品内部的私有 wire 契约，不是支持的 API；只在验收时手工用一次。"
+  step "在 Space A 让一个受管平铺窗口进入替身态（把容器缩小到装不下真实窗口），确认替身可见；用 slat status --windows 找到它，记下真实窗口号（standin=yes>#N）。"
   step "确认当前 Space 是 Space A；Space B 的 ID 用第 2 阶段记下的那个。"
   log_mark
   step "在另一个终端粘贴下面的片段，把 SPACE_B 换成 Space B 的 ID。"
-  note "片段列出属于 daemon（pgrep -x spool）的可见 layer-0 窗口——也就是已呈现的替身——把它们的窗口号拼成请求，交给 worker 移入 Space B。"
+  note "片段列出属于 daemon（pgrep -x slat）的可见 layer-0 窗口——也就是已呈现的替身——把它们的窗口号拼成请求，交给 worker 移入 Space B。"
   note "替身没有 CLI 暴露的窗口号，所以这里按「daemon 拥有的可见 layer-0 窗口」整体取；若同时有其他替身，它们会一起被移动和重建，判定只看你记录的那个窗口。"
-  note "  DAEMON_PID=\$(pgrep -x spool | head -1)"
+  note "  DAEMON_PID=\$(pgrep -x slat | head -1)"
   note "  swift -e 'import CoreGraphics; import Foundation; let pid = Int(CommandLine.arguments[1])!; let space = CommandLine.arguments[2]; let ids = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []).filter { (\$0[kCGWindowOwnerPID as String] as? Int) == pid && (\$0[kCGWindowLayer as String] as? Int) == 0 && (\$0[kCGWindowIsOnscreen as String] as? Bool) == true }.compactMap { \$0[kCGWindowNumber as String] as? Int }; print(\"{\\\"version\\\":1,\\\"space\\\":\\(space),\\\"windows\\\":\\(ids)}\")' \"\$DAEMON_PID\" SPACE_B \\"
-  note "    | $SPOOL_BIN __spool-window-space-worker-v1"
+  note "    | $SLAT_BIN __slat-window-space-worker-v1"
   note "第一次跑 swift 要几秒编译。成功的回执只有两行事件：{\"version\":1,\"event\":\"started\"} 与 {\"version\":1,\"event\":\"dispatched\"}；窗口列表为空（当前 Space 没有已呈现的替身）时 worker 会回 failed: window batch is empty。"
   note "不要留在 Space A 就 reconcile：替身的目标 Space 可见时，对账会当场销毁并立即重建（同样 rebuildCount=1），但这样就观察不到它在 B 的样子。"
-  step "切到 Space B，确认该替身出现在 B（截图），然后执行一次 spool reconcile。"
+  step "切到 Space B，确认该替身出现在 B（截图），然后执行一次 slat reconcile。"
   step "在另一个终端确认日志里出现 detected 和 dismissed 两条 Notice，字段含 window/expectedSpace/actualSpaces/standinWindow/rebuildCount/abandoned："
   note "  grep '\"category\":\"standin-space\"' $DAEMON_LOG | tail -n 6"
-  step "在 Space B 停留 6 秒并再执行一次 spool reconcile：不应出现重建（日志无 rebuilt，B 也没有新替身）。"
-  step "切回 Space A：等 2–3 秒（space switch 自身有 2 秒确认）；应只重建一次，spool tree 里该窗口仍属 Space A。没出现就再执行一次 spool reconcile。"
+  step "在 Space B 停留 6 秒并再执行一次 slat reconcile：不应出现重建（日志无 rebuilt，B 也没有新替身）。"
+  step "切回 Space A：等 2–3 秒（space switch 自身有 2 秒确认）；应只重建一次，slat tree 里该窗口仍属 Space A。没出现就再执行一次 slat reconcile。"
   note "rebuilt 行里的 standinWindow 是刚被销毁的旧替身；新替身的窗口号出现在紧随其后的 stand-in Space membership unreadable（Info）行里，这是已知的首读失败。"
   pause "确认日志里已经出现 detected / dismissed / rebuilt 三条 Notice 后按 Enter（向导随后抓日志）"
   say "看什么：日志里 window/expectedSpace/actualSpaces/standinWindow/rebuildCount/abandoned；替身 level 0、非 all-Spaces；tree 的 Space 归属。"
@@ -442,13 +442,13 @@ if ! multispace_ready; then
   warn "没有两个普通 Space；本项记 BLOCKED。"
   record_case "space-activation/05" "需要两个普通 Space"
 else
-  step "起点：spool tree 显示 Space A 有受管窗口；spool status 显示当前在 Space A。"
+  step "起点：slat tree 显示 Space A 有受管窗口；slat status 显示当前在 Space A。"
   step "手动切到 Space B（或一个全屏 Space），在 B 的 App 窗口里点一下。"
-  step "路径 A（方向导航）：在 Space B 上执行 5 次 spool focus left，再执行 5 次 spool focus right；每次记录 spool status 的 Current。"
+  step "路径 A（方向导航）：在 Space B 上执行 5 次 slat focus left，再执行 5 次 slat focus right；每次记录 slat status 的 Current。"
   step "路径 B（点击）：在 Space B 屏幕任意位置点击 5 次（包括覆盖过 Space A 替身矩形的坐标）。"
-  step "显式切换对照：执行一次 spool space switch <Space A 的 ID>，确认只有这条命令会切 Space；再手动切回 B。"
+  step "显式切换对照：执行一次 slat space switch <Space A 的 ID>，确认只有这条命令会切 Space；再手动切回 B。"
   say "看什么：是否出现“先跳 Space A、再自己切回、再被弹走”的 2–10 秒往返；方向导航在 B 的链内是否原地移动焦点；点击是否把用户弹到 A。"
-  say "判定标准：方向导航永不切 Space——目标在当前 Space 时只在当前 Space 链内移动焦点；目标在别的 Space 时视为找不到窗口（no-op，不切也不激活）；点击不切换 Space、不激活 A 的替身；只有显式 spool space switch <id> 才允许切 Space；同 Space focus 仍即时。"
+  say "判定标准：方向导航永不切 Space——目标在当前 Space 时只在当前 Space 链内移动焦点；目标在别的 Space 时视为找不到窗口（no-op，不切也不激活）；点击不切换 Space、不激活 A 的替身；只有显式 slat space switch <id> 才允许切 Space；同 Space focus 仍即时。"
   snapshot "05-space-activation"
   record_case "space-activation/05" "方向导航永不切 Space；点击不弹回；只有显式 space switch 才切；同 Space 不回退"
 fi
@@ -477,7 +477,7 @@ step "准备三个受管平铺窗口（Chrome/TextEdit 等）。"
 step "打开 TextEdit 新建未命名文档（Cmd+N），输入一点内容。"
 step "按 Cmd+S 或 Cmd+W 打开保存面板（sheet），停留 2 秒后点 Cancel；再关掉 TextEdit 主窗口。"
 step "立刻观察其他两个窗口是否连续移动/换位。"
-step "在终端连续运行 spool reconcile 两次，记录每次之后 spool status 的 completedReconciles。"
+step "在终端连续运行 slat reconcile 两次，记录每次之后 slat status 的 completedReconciles。"
 say "看什么：关闭 sheet/主窗口时其他窗口是否重复移动；reconcile 次数是否只增加成员收敛所需的一次；第二次 reconcile 是否零写入。"
 say "判定标准：关闭动作只造成一次成员收敛；未关闭窗口不重复写入；第二次 Manual Reconcile 零写入且 Window Chain/Slot Profile/Focus 不变。"
 capture_log "engine-loop" engine desktop
@@ -508,7 +508,7 @@ if [[ "${DISPLAY_COUNT:-1}" == "1" ]]; then
   record_case "write-protocol/02" "需要第二块显示器"
 else
   step "接上第二块显示器，让两块屏分别显示不同 Space。"
-  step "在非活动屏上关闭一个窗口、切换 Space，并执行一次 spool reconcile。"
+  step "在非活动屏上关闭一个窗口、切换 Space，并执行一次 slat reconcile。"
   step "拔掉第二块显示器，再重新接上。"
   step "在另一块屏上点一个窗口，观察焦点是否被抢。"
   say "看什么：两块屏是否各自按 visible frame 布局；非活动屏是否被错误写入/抢焦点；拔插后归属是否恢复；是否出现空槽或错屏布局。"
@@ -528,9 +528,9 @@ if ! confirm "确认现在可以临时修改系统权限？"; then
 else
   log_mark
   step "打开 System Settings → 隐私与安全性 → 辅助功能。"
-  step "只撤销 Spool（或探针所用 App）的 Accessibility，其他保持不变。"
-  step "回到 Spool，执行一次 spool status 和一次 spool reconcile，记录返回与日志。"
-  step "恢复 Accessibility；再对 Screen Recording 重复一次（撤销 → spool status → 恢复）。"
+  step "只撤销 Slat（或探针所用 App）的 Accessibility，其他保持不变。"
+  step "回到 Slat，执行一次 slat status 和一次 slat reconcile，记录返回与日志。"
+  step "恢复 Accessibility；再对 Screen Recording 重复一次（撤销 → slat status → 恢复）。"
   say "看什么：能力是否返回 BLOCKED/文档化的降级结果；是否把空快照当成全部窗口消失；恢复权限后是否自动恢复。"
   say "判定标准：只降级对应能力；不误删窗口；恢复后工作正常。"
   capture_log "fail-001" engine desktop capture ipc diagnostics

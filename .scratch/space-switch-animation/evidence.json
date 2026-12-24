@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "f01228b88fd3a8885e0d2a4969dd72af9e138250",
   "profiles": {
@@ -11,7 +11,7 @@
   },
   "commands": [
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS"
     },
     {
@@ -307,7 +307,7 @@
     },
     "case_corrections_needed_to_run": [
       "Pick a source user Space whose managed neighbours at delta -1/+1/+2 are ordinary instead of the canonical first user Space (which has no predecessor and can be followed by a fullscreen Space).",
-      "The no-config `system` scenario proves the bundled default with `spool config show`; `config effective` legitimately errors when no config file exists.",
+      "The no-config `system` scenario proves the bundled default with `slat config show`; `config effective` legitimately errors when no config file exists.",
       "Reap the temporary daemon with `try_wait`'s `Ok(Some(status))`; `Ok(None)` means still running.",
       "Sample the ~24 pt layer-24 WindowServer menu bar with an unfiltered on-screen window read; `window_rects` drops it under its 50 pt filter, which made the double-bar check vacuous.",
       "Judge ADR-0033's no-double-bar criterion on the landed composite only; two menu bars during the transition are expected.",
@@ -337,7 +337,7 @@
       {
         "run_id": "20261127T094020-175",
         "status": "FAIL",
-        "reason": "spool config effective has no file for the no-config system scenario"
+        "reason": "slat config effective has no file for the no-config system scenario"
       },
       {
         "run_id": "20261127T094306-1655",

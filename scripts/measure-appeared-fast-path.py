@@ -11,11 +11,11 @@ Measures, for a freshly created scratch window:
 Two scenarios:
 
   normal   The daemon runs normally.
-  stalled  The daemon runs with `SPOOL_SYSTEM_PROBE_SNAPSHOT_CAPTURE_STALL_MS`
+  stalled  The daemon runs with `SLAT_SYSTEM_PROBE_SNAPSHOT_CAPTURE_STALL_MS`
            set, which holds every snapshot generation for that long. This is
            the "one unresponsive application blocks the capture" state: the
            ordinary reconcile is gated, and only the fast path can place the
-           window. Requires a debug build of `spool`.
+           window. Requires a debug build of `slat`.
 
 Acceptance, against `.scratch/window-flash/evidence/` (the pre-fast-path
 baseline of 15 CG trials and 5 capture trials):
@@ -29,12 +29,12 @@ Everything is read from the JSONL the bundled Swift tools already write, so the
 numbers are directly comparable with the baseline evidence.
 
 usage:
-  measure-appeared-fast-path.py <spool-binary> <out-dir> [--trials N] [--scenario normal|stalled|both]
+  measure-appeared-fast-path.py <slat-binary> <out-dir> [--trials N] [--scenario normal|stalled|both]
 
 Live runs take the repository-wide desktop test lock (`scripts/desktop-test-lock`)
 so they cannot interleave with another desktop-disruptive entry; `--dry-run` and
 re-invocations under the lock skip it. The script never touches the user's real
-configuration: it points CFFIXED_USER_HOME/HOME and SPOOL_SOCKET_PATH at a
+configuration: it points CFFIXED_USER_HOME/HOME and SLAT_SOCKET_PATH at a
 temporary directory, and stops only the daemon it started.
 """
 
@@ -62,7 +62,7 @@ DEFAULT_FRAME = (250, 380, 720, 520)
 CAPTURE_SECONDS = 2.6
 
 # Acceptance thresholds from the baseline evidence.
-LOCK_MARKER = "SPOOL_DESKTOP_TEST_LOCK_HELD"
+LOCK_MARKER = "SLAT_DESKTOP_TEST_LOCK_HELD"
 
 BASELINE_DEFAULT_SPAN_MS = 145.0
 BASELINE_DEFAULT_FRAMES = (9, 12)
@@ -71,7 +71,7 @@ STALLED_TARGET_MS = (31.0, 63.0)
 # What counts as "the window left its default frame".
 #
 # The application's own open animation resizes the frame by a few points for
-# ~150 ms, so a small threshold measures the animation, not Spool's write. The
+# ~150 ms, so a small threshold measures the animation, not Slat's write. The
 # published baseline uses a displacement larger than 60 pt, which only the
 # layout write produces; `MOVE_EPSILON` must match or the numbers are not
 # comparable with it.
@@ -148,12 +148,12 @@ def spawn_daemon(
 ) -> tuple[subprocess.Popen, Path]:
     home = root / "home"
     home.mkdir(parents=True, exist_ok=True)
-    socket = root / "spool.sock"
+    socket = root / "slat.sock"
     env = os.environ.copy()
     env["CFFIXED_USER_HOME"] = str(home)
     env["HOME"] = str(home)
-    env["SPOOL_SOCKET_PATH"] = str(socket)
-    env["SPOOL_DAEMON_LOG"] = str(root / "daemon.log")
+    env["SLAT_SOCKET_PATH"] = str(socket)
+    env["SLAT_DAEMON_LOG"] = str(root / "daemon.log")
     env.update(env_extra)
     log_path = root / "daemon.stdout"
     stdout = open(log_path, "w")
@@ -174,7 +174,7 @@ def wait_for_socket(socket: Path, timeout: float = 15.0) -> None:
 
 def quit_daemon(binary: Path, socket: Path, root: Path) -> None:
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket)
+    env["SLAT_SOCKET_PATH"] = str(socket)
     env["CFFIXED_USER_HOME"] = str(root / "home")
     env["HOME"] = str(root / "home")
     subprocess.run(
@@ -541,8 +541,8 @@ def run_scenario(
             daemon.kill()
 
     summary = summarize(results)
-    if "SPOOL_SYSTEM_PROBE_SNAPSHOT_CAPTURE_STALL_MS" in env_extra:
-        summary["stall_ms"] = int(env_extra["SPOOL_SYSTEM_PROBE_SNAPSHOT_CAPTURE_STALL_MS"])
+    if "SLAT_SYSTEM_PROBE_SNAPSHOT_CAPTURE_STALL_MS" in env_extra:
+        summary["stall_ms"] = int(env_extra["SLAT_SYSTEM_PROBE_SNAPSHOT_CAPTURE_STALL_MS"])
     summary["unserved_trials"] = [
         trial["trial"] for trial in results if trial["first_move_ms"] is None
     ]
@@ -684,7 +684,7 @@ def self_check() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("binary", type=Path, help="path to the spool binary")
+    parser.add_argument("binary", type=Path, help="path to the slat binary")
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--trials", type=int, default=10)
     parser.add_argument(
@@ -722,7 +722,7 @@ def main() -> int:
 
     binary = arguments.binary.resolve()
     if not binary.exists():
-        log(f"no spool binary at {binary}")
+        log(f"no slat binary at {binary}")
         return 2
 
     # Every live run is desktop-disruptive: it creates and moves real windows.
@@ -768,7 +768,7 @@ def main() -> int:
             binaries,
             arguments.out_dir,
             arguments.trials,
-            {"SPOOL_SYSTEM_PROBE_SNAPSHOT_CAPTURE_STALL_MS": str(arguments.stall_ms)},
+            {"SLAT_SYSTEM_PROBE_SNAPSHOT_CAPTURE_STALL_MS": str(arguments.stall_ms)},
             arguments.land_in_visible_slot,
         )
 

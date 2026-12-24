@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "UNVERIFIED",
   "runtime_commit": "57db6a1b",
   "profiles": {
@@ -8,12 +8,12 @@
   },
   "commands": [
     {
-      "command": "cargo test -p spool-daemon -p spool-domain",
+      "command": "cargo test -p slat-daemon -p slat-domain",
       "status": "PASS",
       "detail": "657 daemon + 360 domain tests green after rebase on main c0df2214"
     },
     {
-      "command": "cargo clippy -p spool-daemon",
+      "command": "cargo clippy -p slat-daemon",
       "status": "PASS",
       "detail": "0 warnings"
     },

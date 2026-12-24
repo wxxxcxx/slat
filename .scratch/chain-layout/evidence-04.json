@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "8f8255f0c73db9fe838aa31549e19f86bf685a1d",
   "profiles": {
@@ -61,7 +61,7 @@
       "status": "PASS"
     },
     {
-      "check": "CLI unit/fake-UDS contract and real temporary-UDS E2E cover spool layout profile set/reset/undoReset output, strict local ratio rejection, invalid RPC zero side effects, profile persistence across daemon restart, and noResetSnapshot after restart or later successful profile set.",
+      "check": "CLI unit/fake-UDS contract and real temporary-UDS E2E cover slat layout profile set/reset/undoReset output, strict local ratio rejection, invalid RPC zero side effects, profile persistence across daemon restart, and noResetSnapshot after restart or later successful profile set.",
       "status": "PASS"
     },
     {

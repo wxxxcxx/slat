@@ -3,7 +3,7 @@
 > 2026-11-25。只读研究，不改代码、不碰桌面。
 > 方法：把 8 个开源项目的源码 shallow clone 到本地，按 `file:line` 读实现；Rectangle Pro 为闭源，只引用官方文档并明确标注不可验证。
 > 结论强度：每条都附源码位置；`Rectangle Pro` 一行只有文档级证据。
-> 基线：Spool main `0d36ba0c`（2026-11-25）。
+> 基线：Slat main `0d36ba0c`（2026-11-25）。
 
 ## 0. 一句话结论
 
@@ -11,12 +11,12 @@
 
 ## 1. 我们现在的做法（对照基线）
 
-| 维度 | Spool 现状 | 位置 |
+| 维度 | Slat 现状 | 位置 |
 | --- | --- | --- |
-| 写序 | `AXPosition → AXSize → AXPosition`，一次调用完成，写完不读回 | `crates/spool-platform/src/system_window_writer.rs:45-52` |
+| 写序 | `AXPosition → AXSize → AXPosition`，一次调用完成，写完不读回 | `crates/slat-platform/src/system_window_writer.rs:45-52` |
 | 钳位 | 写前用 `size_limits()` 钳；AX min/max 在本机恒为 `-25205`，SkyLight `SLSWindowIteratorGetConstraints` 是唯一来源，读失败就当"无约束" | `system_window_writer.rs:72-84`、`skylight.rs:119`、`system_desktop.rs:450` |
-| 回声 | 只按「窗口 + 事实类型」吸收，窗口 100ms，**不比较 frame** | `crates/spool-daemon/src/engine_host.rs:42,113-144` |
-| 写后确认 | 不读回；由下一趟布局比较 live frame（原 1pt / 尺寸 2pt）后重写，重写次数无上限 | `crates/spool-domain/src/layout.rs:11-12,842` |
+| 回声 | 只按「窗口 + 事实类型」吸收，窗口 100ms，**不比较 frame** | `crates/slat-daemon/src/engine_host.rs:42,113-144` |
+| 写后确认 | 不读回；由下一趟布局比较 live frame（原 1pt / 尺寸 2pt）后重写，重写次数无上限 | `crates/slat-domain/src/layout.rs:11-12,842` |
 | 动画抑制 | 写时把 `AXEnhancedUserInterface` 置 false，再置回 true 并**读回确认** | `accessibility.rs:179-220`、`system_window_writer.rs:86` |
 | 拖拽 | 只画 overlay，松手才写真实窗口 | ADR-0014 §4、ADR-0020 |
 | 跨 Space | 私有 bridge worker + membership 读回后才提交 | ADR-0013 |

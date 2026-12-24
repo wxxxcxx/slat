@@ -3,7 +3,7 @@
 > 2026-11-25 21:30–22:05 CST。分支 `wxxxcxx/offspace-move-research`（基 main `66f574d1`）。
 > 机器：macOS 27.0.1（26A434），arm64，单显示器 1920×1080，Space `#1`（当前）/`#3987`/`#3794`。
 > 目标：自建 scratch 窗口 `OffspaceProbeHelper`（pid 72075，CGWindowID 194731），放到 Space `#3987`，
-> 当前 Space 保持 `#1`。全程只操作这个窗口；测试期间 owner 停掉了 `spool` daemon，桌面无引擎参与。
+> 当前 Space 保持 `#1`。全程只操作这个窗口；测试期间 owner 停掉了 `slat` daemon，桌面无引擎参与。
 > 证据：本目录 `evidence/`（原始 JSON/文本）、`tools/`（一次性探针源码）、`primary-sources.md`（源码调研）。
 
 ## 0. 结论
@@ -44,7 +44,7 @@ remote token    scan 18.2 ms -> role=AXWindow, subrole=AXStandardWindow,
 
 证据：`evidence/02-offspace-baseline.txt`、`evidence/16-helper-events.log`。
 
-注意：产品的 `locate_window`（`crates/spool-platform/src/accessibility.rs:273`）在 `AXWindows` 为空时
+注意：产品的 `locate_window`（`crates/slat-platform/src/accessibility.rs:273`）在 `AXWindows` 为空时
 **已经**会回退到 `AXFocusedWindow`/`AXMainWindow`（`single_window_fallback`，同文件 `:320`）。
 所以「完全不可达」在今天也不准确；真正的缺口是**只能拿一个窗口**，以及 quit 策略主动跳过别的 Space。
 
@@ -57,7 +57,7 @@ remote token    scan 18.2 ms -> role=AXWindow, subrole=AXStandardWindow,
   `CGWindowListCopyWindowInfo(.optionAll)` 读；AX 只作为「元素是否可用」的对照，**不作为验收依据**
   （源码侧同结论：yabai/Hammerspoon 都丢弃 `AXUIElementSetAttributeValue` 的返回码）。
 - 把窗口放到 Space `#3987` 用的是产品自己的私有 bridge：
-  `spool __spool-window-space-worker-v1`（bridged 路径，`started` + `dispatched`）。
+  `slat __slat-window-space-worker-v1`（bridged 路径，`started` + `dispatched`）。
   这是一次性 worker 进程，不是 daemon；daemon 全程未启动。
 - 当前 Space 全程保持 `#1`（每条时间线都打印 `current`），没有切 Space。
   合成 `Ctrl+←/→` 与 `Ctrl+数字` 在本机都不触发切换（与仓库既有结论一致：macOS 27 只认 Dock 手势），
@@ -200,7 +200,7 @@ CGSSetWindowTransform (translate/scale) err=0   bounds 不变
 
 `evidence/08`、`09`、`10`、`13`。符号清单见 `evidence/14`：所有 SLS 符号都能 `dlsym`，
 但 `SLSPerformAsynchronousBridgedWindowManagementOperation` 未导出（产品用 Mach-O 符号表按
-mangled name 解析，`crates/spool-platform/src/window_space_worker/macho.rs`），
+mangled name 解析，`crates/slat-platform/src/window_space_worker/macho.rs`），
 `SLSBridgedMoveWindowsToManagedSpaceOperation` 类存在，`_AXUIElementSetWindowFrame` 不存在。
 
 与源码调研一致：`SLSMoveWindow` 在 yabai 里**声明但零调用**；transform/order/tags 只在 Dock 注入的
@@ -248,11 +248,11 @@ position of window 1 -> error -1719 (Invalid index)
 
 今天的行为（main `66f574d1`）：
 
-- `crates/spool-domain/src/restore.rs:368-384` 对 `SpaceScope::Elsewhere` **直接 `continue`**，
+- `crates/slat-domain/src/restore.rs:368-384` 对 `SpaceScope::Elsewhere` **直接 `continue`**，
   既不完全搬回，也不计入 `unrestored`；策略理由写在注释里：不想把窗口迁移到别的 Space。
 - 即使放开这条策略，`restore.rs:478 place()` → `writer.place` → `locate_window`（`accessibility.rs:273`）
   也只会走 `AXWindows`（加单窗口回退）。多窗口应用里非 focused/main 的窗口仍然 `WindowNotFound`。
-- shutdown 的 `unrestored`（`crates/spool-daemon/src/engine_host/shutdown.rs`）因此只在
+- shutdown 的 `unrestored`（`crates/slat-daemon/src/engine_host/shutdown.rs`）因此只在
   Space 不可读等情况下增加，非当前 Space 的 parked 窗口是「静默跳过」。
 
 建议的实现顺序（不改本次代码，仅结论）：
@@ -312,7 +312,7 @@ open /tmp/offspace-move/ProbeHelper.app
 
 # 3. 把它放到另一个 Space（需要产品构建产物；这里用的是现成的 worker 二进制）
 echo '{"version":1,"space":3987,"windows":[<WID>]}' \
-  | /path/to/.build/product/spool __spool-window-space-worker-v1
+  | /path/to/.build/product/slat __slat-window-space-worker-v1
 
 # 4. 逐条验证
 /tmp/offspace-move/probe ax <PID>                       # AXWindows=0 / AXFocusedWindow 仍可读
@@ -371,7 +371,7 @@ echo '{"version":1,"space":3987,"windows":[<WID>]}' \
 
 ### 11.1 平台定位能力
 
-- `crates/spool-platform/src/accessibility.rs:450` `locate_window_remotely(pid, window_id)`：
+- `crates/slat-platform/src/accessibility.rs:450` `locate_window_remotely(pid, window_id)`：
   用 `_AXUIElementCreateWithRemoteToken`（`dlsym(RTLD_DEFAULT)`，同 §4.2 的 20 字节 token：
   pid@0 / `0x636f636f`@8 / element id@0x0c）扫描 element id，`_AXUIElementGetWindow` 匹配身份，
   命中后再用 `AXRole == AXWindow` 校验。
@@ -383,13 +383,13 @@ echo '{"version":1,"space":3987,"windows":[<WID>]}' \
   `element_for_pid_anywhere(pid, wid, allow_off_space)` 先走 `locate_window`，仅在允许时
   才回退到 remote token。两种定位都失败时返回 `WindowWriteError::Platform`（不是
   `WindowNotFound`）——不能把“定位不到”写成“窗口已消失”。
-- 端口（`crates/spool-domain/src/ports.rs:437`）：`WindowWriting::place_off_space`，默认实现
+- 端口（`crates/slat-domain/src/ports.rs:437`）：`WindowWriting::place_off_space`，默认实现
   就是 `place`；`SystemWindowWriter` 在 `system_window_writer.rs:91` 实现，普通 `place` 与
   `place_interactive` **不**启用扫描（布局/指针路径不付这个代价）。
 
 ### 11.2 restore 的改变
 
-- `space_scope`（`crates/spool-domain/src/restore.rs:509`）把 `Visible`/`Elsewhere` 合并为
+- `space_scope`（`crates/slat-domain/src/restore.rs:509`）把 `Visible`/`Elsewhere` 合并为
   “可读的成员事实”：`Readable { spaces, visible }`。可读就搬；只有真正读不到 Space 才保守
   （`Unreadable` 仍诊断并按 `unrestored` 计）。这取代了 `9321b491` 的“别的 Space 直接跳过”：
   §4 已证明 AX frame 写入不改变 `SLSCopySpacesForWindows` 的归属，所以不会把窗口迁移进当前 Space。
@@ -428,17 +428,17 @@ echo '{"version":1,"space":3987,"windows":[<WID>]}' \
   `rescue_counts_an_orphan_neither_locator_can_find`：rescue 同样语义。
 - 平台侧 `the_remote_token_carries_pid_marker_and_element_id`、
   `the_off_space_scan_is_bounded`。
-- 运行范围：`cargo test -p spool-daemon --lib`（419 passed）、
-  `cargo test -p spool-domain -p spool-platform -p spool-testkit`（234 + 149 + 72 + 2 passed）。
+- 运行范围：`cargo test -p slat-daemon --lib`（419 passed）、
+  `cargo test -p slat-domain -p slat-platform -p slat-testkit`（234 + 149 + 72 + 2 passed）。
   未跑真机、未跑全量 suite/护栏。
 
 ### 11.5 真机复验要看什么
 
-1. 把窗口停在非当前 Space（用产品自己的 bridge 或手动切 Space 后 park），`spool quit` 后
+1. 把窗口停在非当前 Space（用产品自己的 bridge 或手动切 Space 后 park），`slat quit` 后
    用 `CGWindowListCopyWindowInfo(.optionAll)` 读回该窗口 bounds，确认已回到它所属 Space 的
    显示器内；**不要**信 AX 返回码。
 2. 同时用 `SLSCopySpacesForWindows` 确认归属 Space 没有变化，且当前 Space 在 quit 前后不变。
-3. 观察 daemon 日志 `subsystem == "com.spool"`：成功时不应有 `window write refused`；
+3. 观察 daemon 日志 `subsystem == "com.slat"`：成功时不应有 `window write refused`；
    失败时该事件必须带 `window` 与 `spaces`，且 `reason` 指向 off-Space token。
 4. 计时：quit RPC 总时长、单窗口定位耗时（命中约 40–60 ms；未命中应在 250 ms 量级，
    而不是旧报告的 0.5–1.8 s）。

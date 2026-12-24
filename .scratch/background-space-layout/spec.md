@@ -2,13 +2,13 @@
 
 ## Background & Goal
 
-Currently, `spool` only runs real-window layout writes on **Visible Spaces** (the active Space of each display). When the user launches apps or starts `spool`, windows on non-active `UserDesktop` Spaces remain un-tiled until the user switches to those Spaces, at which point they visibly jump into place.
+Currently, `slat` only runs real-window layout writes on **Visible Spaces** (the active Space of each display). When the user launches apps or starts `slat`, windows on non-active `UserDesktop` Spaces remain un-tiled until the user switches to those Spaces, at which point they visibly jump into place.
 
 In addition, ADR-0024 previously assumed stand-in `NSWindow`s (`Transient | IgnoresCycle`, non-`Managed`, `can_join_all_spaces = false`) could not be moved to another Space and had to be destroyed and rebuilt whenever a window changed Spaces.
 
 Real-machine prototyping on macOS 27.0.1 (`/tmp/proto-standin-space-move-report.md` & `.scratch/offspace-move/report.md`) proved two key capabilities:
 1. **Off-Space real-window geometry writes work**: locating a background-Space window via `Reach::OffSpace` (`_AXUIElementCreateWithRemoteToken`, ~18–37ms hit, cached by `(pid, CGWindowID)`) and writing `AXPosition`/`AXSize` updates the window in place without switching Spaces or changing its Space ownership.
-2. **Own-process stand-in Space moves work with zero flash**: for Spool's own `Transient | IgnoresCycle` (`!Managed`, `!CanJoinAllSpaces`) `NSWindow`, creating it invisibly at off-screen `(-10000, -10000)` with `alphaValue = 0.0` → `orderFrontRegardless()` → `SLSMoveWindowsToManagedSpace(cid, [wid], targetSpace)` (verified by `SLSCopySpacesForWindows` readback) → `setFrame(targetRect)` → `alphaValue = 1.0` cleanly places the stand-in on `targetSpace` with zero current-Space flash; subsequent `orderFrontRegardless()` keeps it on `targetSpace`. (Moving an unordered/hidden window before `orderFrontRegardless()` does NOT work because `orderFrontRegardless()` pulls it back to the current Space.)
+2. **Own-process stand-in Space moves work with zero flash**: for Slat's own `Transient | IgnoresCycle` (`!Managed`, `!CanJoinAllSpaces`) `NSWindow`, creating it invisibly at off-screen `(-10000, -10000)` with `alphaValue = 0.0` → `orderFrontRegardless()` → `SLSMoveWindowsToManagedSpace(cid, [wid], targetSpace)` (verified by `SLSCopySpacesForWindows` readback) → `setFrame(targetRect)` → `alphaValue = 1.0` cleanly places the stand-in on `targetSpace` with zero current-Space flash; subsequent `orderFrontRegardless()` keeps it on `targetSpace`. (Moving an unordered/hidden window before `orderFrontRegardless()` does NOT work because `orderFrontRegardless()` pulls it back to the current Space.)
 
 ## Scope
 

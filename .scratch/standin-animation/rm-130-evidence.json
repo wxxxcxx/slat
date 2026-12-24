@@ -5,8 +5,8 @@
  "fix_under_test": "c3b74da9 (merged in c4537520): deferred resize yields one old-ratio capture",
  "discipline": "w-diagnosing-bugs RED/GREEN: phase1 feedback loop = programmatic scenarios; phase2 reproduction on baseline binary; verdicts computed, never human-read",
  "binaries": {
-  "green": "/Users/W/Workspace/Personal/spool/.build/product/spool (main c4537520, symbol-address diff vs baseline confirms fix present)",
-  "red": "/tmp/rm130/target-base/debug/spool (git worktree /tmp/rm130/base-worktree @ 1ee6a987, isolated target-dir)"
+  "green": "/Users/W/Workspace/Personal/slat/.build/product/slat (main c4537520, symbol-address diff vs baseline confirms fix present)",
+  "red": "/tmp/rm130/target-base/debug/slat (git worktree /tmp/rm130/base-worktree @ 1ee6a987, isolated target-dir)"
  },
  "items": {
   "1_red_baseline": {
@@ -130,7 +130,7 @@
   },
   "5_drag_deferred_path": {
    "verdict": "UNVERIFIED",
-   "reason": "The synthetic HID drag on the split handle did not engage Spool's split-handle takeover in 2 attempts (RM-PERF-003 known-flaky class): resize_parking_suppressed was never populated, so the splitHandleDrag-reason diagnostic never fired. With a concurrent profileSet the suppression DID fire during the drag window (3 events, reason=layoutTransition because the command's transition claimed it) and produced zero events after mouse-up \u2014 the suppress-then-resume substance was observed, but through the transition owner, not the drag owner.",
+   "reason": "The synthetic HID drag on the split handle did not engage Slat's split-handle takeover in 2 attempts (RM-PERF-003 known-flaky class): resize_parking_suppressed was never populated, so the splitHandleDrag-reason diagnostic never fired. With a concurrent profileSet the suppression DID fire during the drag window (3 events, reason=layoutTransition because the command's transition claimed it) and produced zero events after mouse-up \u2014 the suppress-then-resume substance was observed, but through the transition owner, not the drag owner.",
    "evidence": ".scratch/standin-animation/rm-130-evidence-green.json (scenario drag, verdicts)",
    "follow_up": "\u771f\u673a\u9a8c\u6536\u9700\u4eba\u5de5\u6301\u62d6\u62fd\u6216\u4fee\u590d\u5408\u6210\u62d6\u62fd\u4e0e handle takeover \u7684\u547d\u4e2d\uff08RM-PERF-003 \u540c\u7c7b\uff09\u3002"
   }

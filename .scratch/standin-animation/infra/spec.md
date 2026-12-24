@@ -9,7 +9,7 @@ Evidence: none（本票为开发基础设施，验收为下方确定性用例表
 
 ## 目标
 
-任何 Claude 会话（worker 或人）进 spool 仓库时：serena MCP 必然可用（仓库自带 `.mcp.json`）；`sed` / 裸 `grep` 作为检索命令被结构拦截——但仅当 ast-grep 真实存在时（ast-grep 不在才允许降级）。
+任何 Claude 会话（worker 或人）进 slat 仓库时：serena MCP 必然可用（仓库自带 `.mcp.json`）；`sed` / 裸 `grep` 作为检索命令被结构拦截——但仅当 ast-grep 真实存在时（ast-grep 不在才允许降级）。
 
 ## 交付物
 
@@ -66,7 +66,7 @@ rg 是 sed/grep 之后最后一个未设闸的检索路径：worker 用 `rg "Som
 
 - 命令第一个有效词是 `rg`（含 cd 链、env 前缀之后；rg 领衔管道仍判定，管道下游 rg 仍放行）→ 提取 pattern（第一个非 flag 参数，`-e`/`--regexp` 的值或裸参数）。
 - pattern 为裸标识符（`[A-Za-z_][A-Za-z0-9_]*`）、`::` 路径（`EngineCommand::Insert`、`Foo::Bar::Baz`、`::Foo`）、或 `|` 连接的同类形态 → deny（exit 2，stderr 指引 ast-grep/serena 与 `rg -F "<字面量>"`）。
-- pattern 含空格/内部引号、显式 `-F`（含 `-nF` 类组合）、`-t md`/`--type=md`/`-g '*.md'` 类文档限定、或目标为日志/文档文件（`.log/.md/.txt/...`，使 `rg "deferred|refused" /tmp/spool.log` 这类日志字面量扫描合法）→ allow。
+- pattern 含空格/内部引号、显式 `-F`（含 `-nF` 类组合）、`-t md`/`--type=md`/`-g '*.md'` 类文档限定、或目标为日志/文档文件（`.log/.md/.txt/...`，使 `rg "deferred|refused" /tmp/slat.log` 这类日志字面量扫描合法）→ allow。
 - `|` 连接的全纯标识符、无日志/文档目标 → deny（`Foo|Bar` 对源码是符号定位）；有 → allow。
 - 其余拿不准的形态 → allow（宁漏拦不误拦）。
 - 实现注记：connector 归一化从 `s/[;&|]/ ; /g` 收窄为 `s/[;&]/ ; /g`——引号内的 `|` 必须完整到达 pattern 判定；独立 `|` token 由 is_connector 处理，sed/grep 第一有效词逻辑不变（回归 C1–C14 全过）。
@@ -81,7 +81,7 @@ rg 是 sed/grep 之后最后一个未设闸的检索路径：worker 用 `rg "Som
 | `rg -l "TransitionScheduler" crates/ --type rust` | deny | ✅ exit=2 |
 | `rg -n "stand-in resize deferred" crates/` | allow（带空格字面量） | ✅ exit=0 |
 | `rg -F "layoutTransitionAnimation" .` | allow | ✅ exit=0 |
-| `rg -n "deferred\|refused" /tmp/spool.log` | allow（日志目标） | ✅ exit=0 |
+| `rg -n "deferred\|refused" /tmp/slat.log` | allow（日志目标） | ✅ exit=0 |
 | `rg -t md "Slot" docs/` | allow（文档限定） | ✅ exit=0 |
 | `cargo test \| rg failing`（管道下游） | allow | ✅ exit=0 |
 | ast-grep 不存在 + 任一 rg | allow（降级模式） | ✅ exit=0 |

@@ -14,7 +14,7 @@ LOCK = ROOT / "scripts" / "desktop-test-lock"
 
 def locked(command: list[str], lock: Path) -> subprocess.Popen:
     env = os.environ.copy()
-    env["SPOOL_DESKTOP_TEST_LOCK_PATH"] = str(lock)
+    env["SLAT_DESKTOP_TEST_LOCK_PATH"] = str(lock)
     return subprocess.Popen(
         [str(LOCK), *command],
         cwd=ROOT,
@@ -55,7 +55,7 @@ def test_child_receives_lock_marker() -> None:
     with tempfile.TemporaryDirectory() as directory:
         lock = Path(directory) / "desktop.lock"
         result = locked(
-            ["/bin/sh", "-c", 'test "$SPOOL_DESKTOP_TEST_LOCK_HELD" = 1'],
+            ["/bin/sh", "-c", 'test "$SLAT_DESKTOP_TEST_LOCK_HELD" = 1'],
             lock,
         )
         stdout, stderr = result.communicate(timeout=5)

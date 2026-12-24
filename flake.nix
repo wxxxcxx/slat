@@ -1,5 +1,5 @@
 {
-  description = "Spool dev environment: pinned Rust toolchain, Apple SDK from Xcode, and the repo's search/tooling";
+  description = "Slat dev environment: pinned Rust toolchain, Apple SDK from Xcode, and the repo's search/tooling";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -74,12 +74,12 @@
               if sdk="$(/usr/bin/xcrun --show-sdk-path 2>/dev/null)" && [ -n "$sdk" ]; then
                 export SDKROOT="$sdk"
               else
-                echo "spool devshell: no Xcode SDK found; Swift builds will fail. Run 'xcode-select --install'." >&2
+                echo "slat devshell: no Xcode SDK found; Swift builds will fail. Run 'xcode-select --install'." >&2
               fi
 
               export RUST_SRC_PATH="${rust}/lib/rustlib/src/rust/library"
 
-              echo "spool devshell: rust $(rustc --version | cut -d' ' -f2), ast-grep $(ast-grep --version), typeshare $(typeshare --version | cut -d' ' -f2)"
+              echo "slat devshell: rust $(rustc --version | cut -d' ' -f2), ast-grep $(ast-grep --version), typeshare $(typeshare --version | cut -d' ' -f2)"
             '';
           };
         }

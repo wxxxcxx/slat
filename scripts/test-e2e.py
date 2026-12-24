@@ -46,7 +46,7 @@ def isolated_home_env(root: Path) -> dict[str, str]:
     """Give CLI subprocesses a clean config home.
 
     The legacy init.lua diagnostic is emitted for any CLI command when the
-    operator's real ~/.config/spool/init.lua exists; tests that assert empty
+    operator's real ~/.config/slat/init.lua exists; tests that assert empty
     stderr must not inherit it (ticket 03 harness isolation gap).
     """
     env = os.environ.copy()
@@ -165,16 +165,16 @@ def assert_log_stages(path: Path) -> None:
 
 
 def lifecycle_round_trip(binary: Path, root: Path) -> None:
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
-    env["SPOOL_E2E_QUIT_RESPONSE_DELAY_MS"] = "400"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_E2E_QUIT_RESPONSE_DELAY_MS"] = "400"
     no_daemon = run([str(binary), "status"], env=env)
-    assert "Spool System & Daemon Status" in no_daemon.stdout
+    assert "Slat System & Daemon Status" in no_daemon.stdout
     assert "Daemon State (via Local IPC):      ⚪️ Not Running" in no_daemon.stdout
     assert "Active System Windows:" in no_daemon.stdout
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
@@ -183,7 +183,7 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         status = rpc(socket_path, "status", "e2e-status")
         assert status["success"] is True
         assert status["data"]["daemon"] == "running"
-        assert status["data"]["schema"] == "spool-rpc-v1"
+        assert status["data"]["schema"] == "slat-rpc-v1"
         assert status["data"]["managedWindows"] == "0"
         assert status["data"]["tilingEnabled"] is True
         # A missing config is a supported state: the daemon runs on the bundled
@@ -229,7 +229,7 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         status_cli = run([str(binary), "status"], env=env)
         assert "Daemon State (via Local IPC):      🟢 Active" in status_cli.stdout
         assert "Managed Windows: 0" in status_cli.stdout
-        assert "Schema:          spool-rpc-v1" in status_cli.stdout
+        assert "Schema:          slat-rpc-v1" in status_cli.stdout
         assert "Displays and Spaces:" in status_cli.stdout
         assert "Active System Windows:" in status_cli.stdout
 
@@ -263,13 +263,13 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
 
 def quit_survives_client_disconnect(binary: Path, root: Path) -> None:
     """The quit cleanup is command-driven even when the response cannot be delivered."""
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "daemon for disconnected quit")
@@ -290,13 +290,13 @@ def quit_survives_client_disconnect(binary: Path, root: Path) -> None:
 
 
 def sigkill_recovery(binary: Path, root: Path) -> None:
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
     first = spawn([str(binary), "run"], env, root / "sigkill-first.out")
     wait_until(lambda: is_live(socket_path), "daemon before SIGKILL")
     first.kill()
@@ -308,20 +308,20 @@ def sigkill_recovery(binary: Path, root: Path) -> None:
         wait_until(lambda: is_live(socket_path), "daemon after stale-socket recovery")
         assert rpc(socket_path, "status", "recovery-status")["success"] is True
         quit_cli = run([str(binary), "daemon", "quit"], env=env)
-        assert "Spool daemon terminated" in quit_cli.stdout
+        assert "Slat daemon terminated" in quit_cli.stdout
         wait_exit(recovered, 0)
     finally:
         terminate(recovered)
 
 
 def signal_shutdown(binary: Path, root: Path) -> None:
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "daemon before SIGTERM")
@@ -346,13 +346,13 @@ def signal_shutdown(binary: Path, root: Path) -> None:
 
 
 def instance_lock(binary: Path, root: Path) -> None:
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
 
     lock_path = Path(str(socket_path) + ".lock")
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -374,19 +374,19 @@ def instance_lock(binary: Path, root: Path) -> None:
 
 
 def real_app_autolaunch(root: Path) -> None:
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
-    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
+    app = spawn([str(STAGE / "SlatApp")], env, root / "SlatApp.out")
     try:
-        wait_until(lambda: is_live(socket_path), "real SpoolApp to launch its sibling Rust daemon")
+        wait_until(lambda: is_live(socket_path), "real SlatApp to launch its sibling Rust daemon")
         wait_until(
             lambda: '"method":"status"' in read_log(log_path),
-            "real SpoolApp to request status",
+            "real SlatApp to request status",
         )
         assert rpc(socket_path, "status", "app-status")["success"] is True
         assert rpc(socket_path, "quit", "app-quit")["success"] is True
@@ -398,17 +398,17 @@ def real_app_autolaunch(root: Path) -> None:
 
 def real_app_exit_owned_daemon_over_ipc(root: Path) -> None:
     """App ownership means termination sends one IPC quit and waits up to 30s."""
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     report_path = root / "app-report.jsonl"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
-    env["SPOOL_E2E_APP_SCENARIO"] = "app-exit"
-    env["SPOOL_E2E_APP_REPORT"] = str(report_path)
-    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_E2E_APP_SCENARIO"] = "app-exit"
+    env["SLAT_E2E_APP_REPORT"] = str(report_path)
+    app = spawn([str(STAGE / "SlatApp")], env, root / "SlatApp.out")
     try:
         wait_until(lambda: is_live(socket_path), "App-owned daemon launch")
         wait_exit(app, expected=0)
@@ -428,26 +428,26 @@ def real_app_exit_owned_daemon_over_ipc(root: Path) -> None:
 
 def real_app_exit_preserves_external_daemon(root: Path) -> None:
     """An App that discovered an external daemon exits without owning or stopping it."""
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     report_path = root / "app-report.jsonl"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
-    daemon = spawn([str(STAGE / "spool"), "run"], env, root / "daemon.out")
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
+    daemon = spawn([str(STAGE / "slat"), "run"], env, root / "daemon.out")
     app = None
     try:
         wait_until(lambda: is_live(socket_path), "external daemon")
         app = spawn(
-            [str(STAGE / "SpoolApp")],
+            [str(STAGE / "SlatApp")],
             {
                 **env,
-                "SPOOL_E2E_APP_SCENARIO": "app-exit",
-                "SPOOL_E2E_APP_REPORT": str(report_path),
+                "SLAT_E2E_APP_SCENARIO": "app-exit",
+                "SLAT_E2E_APP_REPORT": str(report_path),
             },
-            root / "SpoolApp.out",
+            root / "SlatApp.out",
         )
         wait_exit(app, expected=0)
         assert is_live(socket_path), "App exit must not terminate an external daemon"
@@ -471,25 +471,25 @@ def read_json_lines(path: Path) -> list[dict]:
 
 def real_app_menu_all_actions(root: Path) -> None:
     """Drive every real App menu action and the App-visible RPC surface over the staged Rust UDS."""
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     report_path = root / "app-report.jsonl"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_FLOATING_TREE"] = "1"
-    env["SPOOL_E2E_APP_SCENARIO"] = "menu-all"
-    env["SPOOL_E2E_APP_REPORT"] = str(report_path)
-    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_FLOATING_TREE"] = "1"
+    env["SLAT_E2E_APP_SCENARIO"] = "menu-all"
+    env["SLAT_E2E_APP_REPORT"] = str(report_path)
+    app = spawn([str(STAGE / "SlatApp")], env, root / "SlatApp.out")
     try:
         try:
             status = app.wait(timeout=35)
         except subprocess.TimeoutExpired:
             app.kill()
             app.wait(timeout=2)
-            raise AssertionError("real SpoolApp menu automation did not finish")
-        assert status == 0, f"SpoolApp menu automation exited {status}"
+            raise AssertionError("real SlatApp menu automation did not finish")
+        assert status == 0, f"SlatApp menu automation exited {status}"
         wait_until(lambda: not is_live(socket_path), "menu automation daemon shutdown")
         assert not socket_path.exists()
 
@@ -564,7 +564,7 @@ def real_app_menu_all_actions(root: Path) -> None:
 
 def real_app_status_timeout(root: Path) -> None:
     """Prove the App's real 3-second UDS timeout flips the menu to not running."""
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     report_path = root / "app-report.jsonl"
     stop = threading.Event()
 
@@ -617,18 +617,18 @@ def real_app_status_timeout(root: Path) -> None:
     wait_until(lambda: is_live(socket_path), "timeout fake UDS")
 
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_E2E_APP_SCENARIO"] = "status-timeout"
-    env["SPOOL_E2E_APP_REPORT"] = str(report_path)
-    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_E2E_APP_SCENARIO"] = "status-timeout"
+    env["SLAT_E2E_APP_REPORT"] = str(report_path)
+    app = spawn([str(STAGE / "SlatApp")], env, root / "SlatApp.out")
     try:
         try:
             status = app.wait(timeout=15)
         except subprocess.TimeoutExpired:
             app.kill()
             app.wait(timeout=2)
-            raise AssertionError("real SpoolApp timeout scenario did not finish")
-        assert status == 0, f"SpoolApp timeout scenario exited {status}"
+            raise AssertionError("real SlatApp timeout scenario did not finish")
+        assert status == 0, f"SlatApp timeout scenario exited {status}"
         report = read_json_lines(report_path)
         assert any(
             entry.get("event") == "rpc"
@@ -651,7 +651,7 @@ def real_app_status_timeout(root: Path) -> None:
 
 def real_app_stage_manager_status(root: Path) -> None:
     """Prove the staged App reads Stage Manager pause facts repeatedly over Local IPC."""
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     report_path = root / "app-report.jsonl"
     stop = threading.Event()
     active_after: dict[str, float] = {}
@@ -698,7 +698,7 @@ def real_app_stage_manager_status(root: Path) -> None:
                             "success": True,
                             "data": {
                                 "version": "0.3.0",
-                                "schema": "spool-rpc-v1",
+                                "schema": "slat-rpc-v1",
                                 "tilingEnabled": True,
                                 "effectiveTilingEnabled": not paused,
                                 "pauseReason": "stageManager" if paused else "none",
@@ -716,18 +716,18 @@ def real_app_stage_manager_status(root: Path) -> None:
     active_after["at"] = time.monotonic() + 1.0
 
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_E2E_APP_SCENARIO"] = "stage-manager-status"
-    env["SPOOL_E2E_APP_REPORT"] = str(report_path)
-    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_E2E_APP_SCENARIO"] = "stage-manager-status"
+    env["SLAT_E2E_APP_REPORT"] = str(report_path)
+    app = spawn([str(STAGE / "SlatApp")], env, root / "SlatApp.out")
     try:
         try:
             status = app.wait(timeout=15)
         except subprocess.TimeoutExpired:
             app.kill()
             app.wait(timeout=2)
-            raise AssertionError("real SpoolApp Stage Manager scenario did not finish")
-        assert status == 0, f"SpoolApp Stage Manager scenario exited {status}"
+            raise AssertionError("real SlatApp Stage Manager scenario did not finish")
+        assert status == 0, f"SlatApp Stage Manager scenario exited {status}"
         states = [
             entry
             for entry in read_json_lines(report_path)
@@ -747,14 +747,14 @@ def real_app_stage_manager_status(root: Path) -> None:
 
 def rust_stage_manager_pause(binary: Path, root: Path) -> None:
     """Exercise the real daemon/CLI pause fields and RPC rejection through UDS."""
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
-    env["SPOOL_E2E_STAGE_MANAGER"] = "on"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_E2E_STAGE_MANAGER"] = "on"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "Stage Manager daemon")
@@ -801,7 +801,7 @@ def fake_rpc_error_round_trip(
     error: str,
 ) -> tuple[tuple[int, str, str], dict]:
     """Like `fake_rpc_round_trip`, but the fake daemon answers `success: false`."""
-    socket_path = Path(env["SPOOL_SOCKET_PATH"])
+    socket_path = Path(env["SLAT_SOCKET_PATH"])
     try:
         socket_path.unlink()
     except FileNotFoundError:
@@ -845,7 +845,7 @@ def fake_rpc_round_trip(
     env: dict[str, str],
     response_data: dict,
 ) -> tuple[tuple[int, str, str], dict]:
-    socket_path = Path(env["SPOOL_SOCKET_PATH"])
+    socket_path = Path(env["SLAT_SOCKET_PATH"])
     try:
         socket_path.unlink()
     except FileNotFoundError:
@@ -901,15 +901,15 @@ def _run_fake_server(
     thread.join(timeout=TIMEOUT)
     if thread.is_alive():
         raise AssertionError("fake UDS server did not finish")
-    Path(env["SPOOL_SOCKET_PATH"]).unlink(missing_ok=True)
+    Path(env["SLAT_SOCKET_PATH"]).unlink(missing_ok=True)
     return result, captured
 
 
 def command_surface(binary: Path, root: Path) -> None:
     env = isolated_home_env(root)
-    env["SPOOL_SOCKET_PATH"] = str(root / "fake.sock")
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_SOCKET_PATH"] = str(root / "fake.sock")
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
 
     def check(
         label: str,
@@ -973,7 +973,7 @@ def command_surface(binary: Path, root: Path) -> None:
         "quit enumeration failure",
         ["daemon", "quit"],
         {"status": "shutting_down", "unrestored": 8},
-        stdout="⚠️  Spool daemon terminated, but 8 window(s) could not be moved back on screen.",
+        stdout="⚠️  Slat daemon terminated, but 8 window(s) could not be moved back on screen.",
         expected_code=1,
     )
     check("reconcile ran", ["action", "reconcile"], {"status": "ran"}, stdout="Reconcile ran")
@@ -1244,7 +1244,7 @@ def command_surface(binary: Path, root: Path) -> None:
         raise AssertionError(f"rescue missing payload did not fail explicitly: {missing!r}")
 
     dead_env = env.copy()
-    dead_env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
+    dead_env["SLAT_SOCKET_PATH"] = str(root / "not-running.sock")
     for args in (
         ["action", "reconcile"],
         ["daemon", "toggle"],
@@ -1274,8 +1274,8 @@ def command_surface(binary: Path, root: Path) -> None:
         # Ticket 149/02: every daemon command shares one diagnostic, on stderr,
         # and exits 1 so a `set -e` script sees the failure.
         expected = (
-            f"Could not reach the Spool daemon at {dead_env['SPOOL_SOCKET_PATH']}. "
-            "Start it with `spool run`."
+            f"Could not reach the Slat daemon at {dead_env['SLAT_SOCKET_PATH']}. "
+            "Start it with `slat run`."
         )
         if code != 1:
             raise AssertionError(f"daemon-missing exit for {args}: {code}, expected 1")
@@ -1292,9 +1292,9 @@ def command_surface(binary: Path, root: Path) -> None:
         code, output, error = capture([str(binary), *args], dead_env)
         if code != 0 or error or "[standalone]" not in output or "Nothing to rescue" not in output:
             raise AssertionError(f"standalone rescue failed for {args}: {(code, output, error)!r}")
-        if args == ["rescue"] and "Spool daemon is not running" not in output:
+        if args == ["rescue"] and "Slat daemon is not running" not in output:
             raise AssertionError(f"offline fallback notice missing for {args}: {output!r}")
-        if args == ["rescue", "--standalone"] and "Spool daemon is not running" in output:
+        if args == ["rescue", "--standalone"] and "Slat daemon is not running" in output:
             raise AssertionError(f"--standalone must skip the daemon: {output!r}")
     code, output, error = capture([str(binary), "rescue", "--unknown"], dead_env)
     if code != 1 or output or "unexpected argument '--unknown'" not in error:
@@ -1306,9 +1306,9 @@ def command_surface(binary: Path, root: Path) -> None:
 
 def cli_surface(binary: Path, root: Path) -> None:
     env = isolated_home_env(root)
-    env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_SOCKET_PATH"] = str(root / "not-running.sock")
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
 
     for args in (["--help"], ["-h"], ["help"]):
         code, output, error = capture([str(binary), *args], env)
@@ -1316,7 +1316,7 @@ def cli_surface(binary: Path, root: Path) -> None:
             raise AssertionError(f"help surface failed for {args}: {(code, output, error)!r}")
     for args in (["--version"], ["-v"], ["version"]):
         code, output, error = capture([str(binary), *args], env)
-        if code != 0 or error or not output.startswith("Spool (i3wm-style Tiling Window Manager for macOS)"):
+        if code != 0 or error or not output.startswith("Slat (i3wm-style Tiling Window Manager for macOS)"):
             raise AssertionError(f"version surface failed for {args}: {(code, output, error)!r}")
     # Usage errors: clap prints them on stderr and the CLI exits 1. This covers
     # the removed top-level spellings (now unknown commands), missing
@@ -1371,7 +1371,7 @@ def cli_surface(binary: Path, root: Path) -> None:
         ["-h"],
     ):
         code, output, error = capture([str(binary), *args], env)
-        if code != 0 or error or "Usage: spool" not in output:
+        if code != 0 or error or "Usage: slat" not in output:
             raise AssertionError(f"layered help failed for {args}: {(code, output, error)!r}")
 
     response_data = {"nested": [1, True, "value", None], "object": {"ok": True, "count": 2}}
@@ -1392,18 +1392,18 @@ def cli_surface(binary: Path, root: Path) -> None:
     if code != 0 or error or "Not Running" not in output:
         raise AssertionError(f"daemon-missing status surface failed: {(code, output, error)!r}")
     code, output, error = capture([str(binary), "action", "rpc", "status"], env)
-    if code != 1 or output or "Could not reach the Spool daemon" not in error:
+    if code != 1 or output or "Could not reach the Slat daemon" not in error:
         raise AssertionError(f"daemon-missing rpc surface failed: {(code, output, error)!r}")
 
 
 def rpc_matrix(binary: Path, root: Path) -> None:
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "RPC matrix daemon")
@@ -1468,13 +1468,13 @@ def rpc_matrix(binary: Path, root: Path) -> None:
 
 
 def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "Rust engine daemon")
@@ -1597,14 +1597,14 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
 
 
 def rust_queued_reconcile(binary: Path, root: Path) -> None:
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
-    env["SPOOL_E2E_QUEUE_RECONCILE"] = "1"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_E2E_QUEUE_RECONCILE"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "queued-reconcile daemon")
@@ -1623,16 +1623,16 @@ def rust_queued_reconcile(binary: Path, root: Path) -> None:
 
 
 def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     profile_path = root / "profiles.json"
     env = isolated_home_env(root)
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_PROFILE_PATH"] = str(profile_path)
-    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
-    env["SPOOL_E2E_FOCUS_TREE"] = "1"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_PROFILE_PATH"] = str(profile_path)
+    env["SLAT_E2E_EMPTY_DESKTOP"] = "1"
+    env["SLAT_E2E_FOCUS_TREE"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "Rust focus daemon")
@@ -1878,14 +1878,14 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
 
 
 def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
-    socket_path = root / "spool.sock"
+    socket_path = root / "slat.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
-    env["SPOOL_SOCKET_PATH"] = str(socket_path)
-    env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
-    env["SPOOL_E2E_FLOATING_TREE"] = "1"
-    env["SPOOL_E2E_FLOATING_GEOMETRY"] = "applied,refused,applied,applied,applied,applied"
+    env["SLAT_SOCKET_PATH"] = str(socket_path)
+    env["SLAT_DAEMON_LOG"] = str(log_path)
+    env["SLAT_CONFIG_PATH"] = str(root / "config.toml")
+    env["SLAT_E2E_FLOATING_TREE"] = "1"
+    env["SLAT_E2E_FLOATING_GEOMETRY"] = "applied,refused,applied,applied,applied,applied"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "Rust floating daemon")
@@ -1989,13 +1989,13 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
 def config_surface(binary: Path, root: Path) -> None:
     home = root / "config-home"
     home.mkdir()
-    config_path = home / ".config/spool/config.toml"
+    config_path = home / ".config/slat/config.toml"
     dead_socket = root / "daemon-not-running.sock"
     env = os.environ.copy()
     env["HOME"] = str(home)
     env["CFFIXED_USER_HOME"] = str(home)
-    env["SPOOL_SOCKET_PATH"] = str(dead_socket)
-    default_path = ROOT / "crates/spool-config/resources/default.toml"
+    env["SLAT_SOCKET_PATH"] = str(dead_socket)
+    default_path = ROOT / "crates/slat-config/resources/default.toml"
 
     def check(args: list[str], expected_code: int, stdout: str | None = None) -> tuple[int, str, str]:
         result = capture([str(binary), *args], env)
@@ -2041,7 +2041,7 @@ def config_surface(binary: Path, root: Path) -> None:
     ):
         config_path.write_text(source)
         result = check(["config", "check"], 1)
-        if "spool:" not in result[2]:
+        if "slat:" not in result[2]:
             raise AssertionError(f"config {label} did not report a diagnostic: {result!r}")
         if config_path.read_text() != source:
             raise AssertionError(f"config check rewrote an invalid file during {label}")
@@ -2073,27 +2073,27 @@ def deterministic_standin_slices() -> None:
     Real ScreenCaptureKit and NSWindow evidence belongs to `./scripts/test-system`;
     these commands are deterministic and therefore allowed in the default E2E lane.
     """
-    run(["cargo", "test", "-p", "spool-domain", "layout::tests"])
-    run(["cargo", "test", "-p", "spool-daemon", "snapshot_worker::tests"])
-    run(["cargo", "test", "-p", "spool-daemon", "standin_host::tests"])
-    run(["cargo", "test", "-p", "spool-domain", "drag::tests"])
-    run(["cargo", "test", "-p", "spool-domain", "overlay::tests"])
+    run(["cargo", "test", "-p", "slat-domain", "layout::tests"])
+    run(["cargo", "test", "-p", "slat-daemon", "snapshot_worker::tests"])
+    run(["cargo", "test", "-p", "slat-daemon", "standin_host::tests"])
+    run(["cargo", "test", "-p", "slat-domain", "drag::tests"])
+    run(["cargo", "test", "-p", "slat-domain", "overlay::tests"])
     run([
         "cargo",
         "test",
         "-p",
-        "spool-daemon",
+        "slat-daemon",
         "engine_host::tests::layer_order_drives_real_drag_source_and_success_swaps_once",
     ])
     run([
         "cargo",
         "test",
         "-p",
-        "spool-daemon",
+        "slat-daemon",
         "engine_host::tests::split_handle_drag_changes_only_the_adjacent_ratio",
     ])
-    run(["cargo", "test", "-p", "spool-domain", "restore::tests"])
-    run(["cargo", "test", "-p", "spool-daemon", "engine_host::tests"])
+    run(["cargo", "test", "-p", "slat-domain", "restore::tests"])
+    run(["cargo", "test", "-p", "slat-daemon", "engine_host::tests"])
 
 
 def deterministic_hotkey_slices() -> None:
@@ -2102,21 +2102,21 @@ def deterministic_hotkey_slices() -> None:
     Real CGEventTap creation, event consumption, re-enable, and daemon-only
     operation belong to `./scripts/test-system`.
     """
-    run(["cargo", "test", "-p", "spool-daemon", "hotkey_router::tests"])
-    run(["cargo", "test", "-p", "spool-platform", "hotkeys::tests"])
+    run(["cargo", "test", "-p", "slat-daemon", "hotkey_router::tests"])
+    run(["cargo", "test", "-p", "slat-platform", "hotkeys::tests"])
 
 
 def main() -> int:
-    print("Building final Swift App and Rust spool product pair...")
+    print("Building final Swift App and Rust slat product pair...")
     run(["./scripts/build"])
-    binary = STAGE / "spool"
-    app_binary = STAGE / "SpoolApp"
+    binary = STAGE / "slat"
+    app_binary = STAGE / "SlatApp"
     if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise AssertionError("scripts/build did not stage the Rust spool executable")
+        raise AssertionError("scripts/build did not stage the Rust slat executable")
     if not app_binary.is_file() or not os.access(app_binary, os.X_OK):
-        raise AssertionError("scripts/build did not stage the Swift SpoolApp executable")
+        raise AssertionError("scripts/build did not stage the Swift SlatApp executable")
 
-    with tempfile.TemporaryDirectory(prefix="spool-e2e-", dir="/tmp") as temp:
+    with tempfile.TemporaryDirectory(prefix="slat-e2e-", dir="/tmp") as temp:
         root = Path(temp)
         directories = {
             name: root / name
@@ -2155,17 +2155,17 @@ def main() -> int:
         signal_shutdown(binary, directories["signal"])
         print("Rust daemon instance lock: ok")
         instance_lock(binary, directories["lock"])
-        print("Real SpoolApp auto-launch/status/quit: ok")
+        print("Real SlatApp auto-launch/status/quit: ok")
         real_app_autolaunch(directories["app"])
-        print("Real SpoolApp exit IPC-quits only its owned daemon: ok")
+        print("Real SlatApp exit IPC-quits only its owned daemon: ok")
         real_app_exit_owned_daemon_over_ipc(directories["app-exit-owned"])
-        print("Real SpoolApp exit preserves an external daemon: ok")
+        print("Real SlatApp exit preserves an external daemon: ok")
         real_app_exit_preserves_external_daemon(directories["app-exit-external"])
-        print("Real SpoolApp menu actions and App-visible RPC methods: ok")
+        print("Real SlatApp menu actions and App-visible RPC methods: ok")
         real_app_menu_all_actions(directories["app-menu"])
-        print("Real SpoolApp three-second status timeout: ok")
+        print("Real SlatApp three-second status timeout: ok")
         real_app_status_timeout(directories["app-timeout"])
-        print("Real SpoolApp Stage Manager pause/status recovery over IPC: ok")
+        print("Real SlatApp Stage Manager pause/status recovery over IPC: ok")
         real_app_stage_manager_status(directories["app-stage-manager"])
         print("Rust CLI command text and UDS request shapes: ok")
         command_surface(binary, directories["commands"])

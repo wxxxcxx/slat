@@ -1,6 +1,6 @@
 # 把手窗口常驻，Space 显隐归 macOS
 
-Spool 的 Split Handle 与 Slot Drag Handle 是按 Space 绑定的非激活 overlay（`can_join_all_spaces = false`）。macOS 已经根据窗口的 Space collection affinity 在切换 Space 时隐藏和显示这些窗口；daemon 不需要、也不应该再通过 `orderOut` 模拟同一件事。
+Slat 的 Split Handle 与 Slot Drag Handle 是按 Space 绑定的非激活 overlay（`can_join_all_spaces = false`）。macOS 已经根据窗口的 Space collection affinity 在切换 Space 时隐藏和显示这些窗口；daemon 不需要、也不应该再通过 `orderOut` 模拟同一件事。
 
 决定把「取消手势」和「撤下把手 UI」拆开：
 

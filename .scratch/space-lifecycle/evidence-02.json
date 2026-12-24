@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/space-lifecycle/issues/02-ipc-cli-hotkey-space-lifecycle.md",
   "outcome": "PASS",
   "runtime_commit": "f12ca612d223c2f0f1d396b5c94a6bcb90bda367",
@@ -49,27 +49,27 @@
     {
       "check": "RPCMethod creates createSpace, destroySpace and moveSpace and the generated Swift protocol stays in sync.",
       "status": "PASS",
-      "detail": "crates/spool-ipc/src/protocol/rpc.rs, Sources/SpoolIPCClient/Generated/SpoolProtocol.generated.swift and ./scripts/check-ipc-schema passed."
+      "detail": "crates/slat-ipc/src/protocol/rpc.rs, Sources/SlatIPCClient/Generated/SlatProtocol.generated.swift and ./scripts/check-ipc-schema passed."
     },
     {
       "check": "HotkeyAction/HotkeyCommand parse createSpace, destroySpace and moveSpace with field validation, and default.toml ships four new bindings (57 total).",
       "status": "PASS",
-      "detail": "crates/spool-domain/src/keybinding/*, crates/spool-config/resources/default.toml, default assertions in spool-config/spool-daemon tests and contract docs updated."
+      "detail": "crates/slat-domain/src/keybinding/*, crates/slat-config/resources/default.toml, default assertions in slat-config/slat-daemon tests and contract docs updated."
     },
     {
       "check": "Daemon RPC admission uses the 30s timeout and rejects lifecycle mutations while Stage Manager pauses, matching SwitchSpace.",
       "status": "PASS",
-      "detail": "crates/spool-daemon/src/rpc/admission.rs and daemon admission tests."
+      "detail": "crates/slat-daemon/src/rpc/admission.rs and daemon admission tests."
     },
     {
       "check": "RPC dispatch and hotkey routing expose documented JSON outcomes for createSpace, destroySpace and moveSpace.",
       "status": "PASS",
-      "detail": "crates/spool-daemon/src/rpc/space_lifecycle.rs, rpc/parse.rs, hotkey_router/route.rs and unit tests."
+      "detail": "crates/slat-daemon/src/rpc/space_lifecycle.rs, rpc/parse.rs, hotkey_router/route.rs and unit tests."
     },
     {
-      "check": "CLI adds spool action space create, destroy [current|space-id|index:<n>] and reorder <prev|next|index> with 30s timeout.",
+      "check": "CLI adds slat action space create, destroy [current|space-id|index:<n>] and reorder <prev|next|index> with 30s timeout.",
       "status": "PASS",
-      "detail": "crates/spool-cli/src/cli.rs, commands/navigation.rs and CLI positive/negative parsing tests."
+      "detail": "crates/slat-cli/src/cli.rs, commands/navigation.rs and CLI positive/negative parsing tests."
     },
     {
       "check": "RM-SPACE-LIFECYCLE-001 is registered in both docs/agents/real-machine-regression.md and scripts/real-machine-regression as pending human acceptance and remains unchecked.",

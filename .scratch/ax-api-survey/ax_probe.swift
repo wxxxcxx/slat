@@ -1,7 +1,7 @@
-// One-off measurement harness for the AX API survey (spool, branch
+// One-off measurement harness for the AX API survey (slat, branch
 // wxxxcxx/ax-survey). Not product code, not part of any crate.
 //
-// Every measured call is one of the AX calls the Rust `spool-platform` crate
+// Every measured call is one of the AX calls the Rust `slat-platform` crate
 // actually makes, executed through the public C API with the same 500 ms
 // messaging timeout the daemon sets on every element. Reads run against a
 // throwaway helper process (`ax_probe_target`) so nothing touches a window the
@@ -57,7 +57,7 @@ struct Meta: Codable {
     var all_windows: Int
     var displays: Int
     var primary_display: String
-    var other_spool_daemon: String
+    var other_slat_daemon: String
     var window_sample_us: Double
     var window_sample_p95_us: Double
     var window_sample_iterations: Int
@@ -1004,7 +1004,7 @@ func finish() -> Never {
         all_windows: cgWindowCount([.optionAll]),
         displays: activeDisplayCount(),
         primary_display: "\(CGDisplayPixelsWide(CGMainDisplayID()))x\(CGDisplayPixelsHigh(CGMainDisplayID()))",
-        other_spool_daemon: daemonStatus,
+        other_slat_daemon: daemonStatus,
         window_sample_us: windowSampleMean,
         window_sample_p95_us: windowSampleP95,
         window_sample_iterations: windowSampleIterations,

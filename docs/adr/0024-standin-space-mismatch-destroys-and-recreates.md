@@ -23,7 +23,7 @@
 
 ## Amendment（2026-12-10：替身直接跨 Space 搬移与后台零闪现创建，Item 213 Ticket 01）
 
-macOS 27.0.1 (26A434) 实测修订：Spool 本进程自有的已上屏 `NSWindow`（`Borderless`、`hasShadow = true`、`level = normal`、`collectionBehavior = [.transient, .ignoresCycle]`，raw = 72）支持 `SLSMoveWindowsToManagedSpace(SLSMainConnectionID(), [wid], targetSpace)`，并可通过 `SLSCopySpacesForWindows(cid, 0x7, [wid])` 读回校验归属等于 `[targetSpace]`。仍然保持 `can_join_all_spaces = false`、`managed = false` 的单 Space 绑定不变量不变。
+macOS 27.0.1 (26A434) 实测修订：Slat 本进程自有的已上屏 `NSWindow`（`Borderless`、`hasShadow = true`、`level = normal`、`collectionBehavior = [.transient, .ignoresCycle]`，raw = 72）支持 `SLSMoveWindowsToManagedSpace(SLSMainConnectionID(), [wid], targetSpace)`，并可通过 `SLSCopySpacesForWindows(cid, 0x7, [wid])` 读回校验归属等于 `[targetSpace]`。仍然保持 `can_join_all_spaces = false`、`managed = false` 的单 Space 绑定不变量不变。
 
 - 已上屏（`is_shown`）的替身窗口：`move_to_space` 直接调用 `SLSMoveWindowsToManagedSpace`（按 void 调用），并用 `SLSCopySpacesForWindows` 读回；读回精确等于 `[targetSpace]` 才返回 `true`，否则记录可见错误并返回 `false`。
 - 后台 Space 零闪现新建序列（目标 Space 非当前活动 Space）：在屏外 `(-10000, -10000)` 创建替身并设 `alphaValue = 0.0` → 应用内容/chrome → `orderFrontRegardless()` → `SLSMoveWindowsToManagedSpace` + 读回校验 → `setFrame(targetRect)` → `alphaValue = 1.0`。禁止对未 `orderFront` 的隐藏窗口先搬后显：AppKit 在该窗口首次上屏时会把它拉回当前活动 Space。

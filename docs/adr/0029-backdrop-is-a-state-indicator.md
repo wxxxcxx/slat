@@ -2,11 +2,11 @@
 
 > Status: Accepted. 2026-11-24.
 
-「backdrop」原本只有一个语义：聚焦气泡底板（决策前位于 `spool-domain/src/focus.rs` 与
-`spool-platform/src/focus_backdrop.rs`，本变更把两者迁到 `backdrop.rs`）。
+「backdrop」原本只有一个语义：聚焦气泡底板（决策前位于 `slat-domain/src/focus.rs` 与
+`slat-platform/src/focus_backdrop.rs`，本变更把两者迁到 `backdrop.rs`）。
 拖动反馈走的是另一套窗口与另一套矩形（`SlotDragFeedback`，用窗口可用区域，
-`crates/spool-domain/src/slot_drag.rs:156-178`），拖动 Split Handle 与 Maximize 则完全没有
-常驻提示。同一种「Spool 认为现在重要的是什么」被拆成了三套表达。
+`crates/slat-domain/src/slot_drag.rs:156-178`），拖动 Split Handle 与 Maximize 则完全没有
+常驻提示。同一种「Slat 认为现在重要的是什么」被拆成了三套表达。
 
 决定把 backdrop 升级成**状态指示器**：
 
@@ -47,7 +47,7 @@ owner 逐条确认了 `.scratch/backdrop-states/spec.md` 的开放问题：
 ## 为什么最大化是唯一例外
 
 `apply_maximize_layout` 把目标窗口直接写到 `display.visible_frame`
-（`crates/spool-domain/src/layout.rs:879`），它会完整盖住自己那圈的容器矩形。
+（`crates/slat-domain/src/layout.rs:879`），它会完整盖住自己那圈的容器矩形。
 一块 `BelowNormal` 的底板放在容器矩形上会被这扇窗口**完全遮住**，用户什么也看不到。
 所以 `maximized` 面画在窗口**之上**：Floating、纯边框、`ignoresMouseEvents`、矩形取窗口
 实际 frame、圆角取 `windowCornerRadius`（没有 padding 带可借）。
@@ -67,7 +67,7 @@ owner 逐条确认了 `.scratch/backdrop-states/spec.md` 的开放问题：
 - **用 `NodeId` 作为底板面的 key**：否决。Spine Tree 每趟布局重建，`NodeId` 不稳定，
   逐帧销毁/创建 AppKit 窗口是 ADR-0028 明确要消除的那类抖动。
 - **给边框宽度/圆角也开配置**：否决。owner 已定「每状态两个颜色字段」；颜色以外的常量
-  留在 `spool-domain::presentation`，避免配置面膨胀成主题系统。
+  留在 `slat-domain::presentation`，避免配置面膨胀成主题系统。
 - **把最大化面也放在 `BelowNormal`**：否决。见上，会被最大化窗口完全遮住。
 - **把浮动焦点的窗口 frame 外扩 padding 当底板**：否决。浮动窗口的 frame 不是容器矩形，
   外扩等于新造一套几何，违反 ADR-0027。
@@ -111,7 +111,7 @@ item #150（owner 三轮拍板，决策正文 `.scratch/focus-truth-monocle/spec
 
 `.scratch/window-maximize/spec.md` §2.3 与 Ticket 02 强化了 `maximized` 状态的视觉与几何，取代本文 2026-11-24 的「`maximized` 1pt」取值：
 
-1. **边框与发光 token**：`spool-domain::presentation` 的 `BackdropStateStyle` / `BackdropStyle` 新增 `glow_radius` / `glow_opacity`；`maximized` 默认使用 `Accent` 颜色、`0.95` 不透明度、`4.0pt` 边框宽度、`12.0pt` 发光半径与 `0.6` 发光不透明度，`background` 仍为 `none`。平台 Underlay 将 token 映射为 `CALayer` 边框与 `shadowColor`/`shadowOpacity`/`shadowRadius`，并把面板 frame 按发光半径外扩以免裁掉光晕；发光参数即后续升级为流光环动画的扩展点。
+1. **边框与发光 token**：`slat-domain::presentation` 的 `BackdropStateStyle` / `BackdropStyle` 新增 `glow_radius` / `glow_opacity`；`maximized` 默认使用 `Accent` 颜色、`0.95` 不透明度、`4.0pt` 边框宽度、`12.0pt` 发光半径与 `0.6` 发光不透明度，`background` 仍为 `none`。平台 Underlay 将 token 映射为 `CALayer` 边框与 `shadowColor`/`shadowOpacity`/`shadowRadius`，并把面板 frame 按发光半径外扩以免裁掉光晕；发光参数即后续升级为流光环动画的扩展点。
 2. **最大化几何**：`maximize_target_rect` 不再用 `space_padding.largest_inset()` 四边等距内缩，而是严格复用单窗口平铺几何：先按四边各自的 `space_padding` 内缩，再按 `container_padding` 内缩；受限窗口的居中区域也基于该 inset 矩形。边框 band 矩形为最大化目标外扩最多 `border_width`（不越过 `visible_frame`），使描边贴合目标窗口并完整落在 padding 环内。
 3. **配置面不变**：宽度、发光与圆角仍不是配置项；`backdrop.maximized` 仍只有 `background` / `border` 两个颜色字段。
 

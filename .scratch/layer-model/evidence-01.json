@@ -1,22 +1,22 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/layer-model/issues/01-generic-proxy-window.md",
   "outcome": "PASS",
   "runtime_commit": "bd0599b5d0c32d8366e3005a144b496f130212a2",
   "note": "Behaviour-unchanged refactor. Residency (dismiss -> hide) deliberately deferred to ticket 07: the daemon's Space rebuild and the system probe both depend on dismiss destroying the platform window.",
   "commands": [
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "lib 187 passed, probe tests 91 passed, standin_first_present_band harness PASS"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "527 passed"
     },
     {
-      "command": "cargo test -p spool-domain -p spool-cli -p spool",
+      "command": "cargo test -p slat-domain -p slat-cli -p slat",
       "status": "PASS",
       "detail": "10 + 4 + 1 + 57 + 295 passed (downstream smoke)"
     },
@@ -26,11 +26,11 @@
     }
   ],
   "test_counts": {
-    "spool-platform_tests_base_0839795b": 272,
-    "spool-platform_tests_now": 278,
-    "spool-platform_now_detail": "lib 187 + probe/bin 91; the harness=false band test runs separately and reports PASS",
-    "spool-daemon_tests_base": 527,
-    "spool-daemon_tests_now": 527,
+    "slat-platform_tests_base_0839795b": 272,
+    "slat-platform_tests_now": 278,
+    "slat-platform_now_detail": "lib 187 + probe/bin 91; the harness=false band test runs separately and reports PASS",
+    "slat-daemon_tests_base": 527,
+    "slat-daemon_tests_now": 527,
     "explanation": "Counts are `#[test]` declarations under crates/<crate>/src (`git grep -c '#[test]' 0839795b -- ...` vs working tree). The only delta is +6 new pure ProxyRegistry state-machine tests. No existing test declaration was removed or renamed; only one band-harness failure message was reworded from 'destroys' to 'stops reporting' because dismiss now retires through the proxy registry."
   },
   "real_machine": "none: this ticket has no independent real-machine items; proxy residency and Space rebinding are accepted together in ticket 07."

@@ -19,8 +19,8 @@
   "swapDirection": "right",
   "focusedIndex": 0,
   "screenshots": [
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/mid-animation.png",
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/after-landing.png"
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/mid-animation.png",
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/after-landing.png"
   ],
   "commands": [
     {
@@ -63,8 +63,8 @@
       "latencyMs": 606.0
     }
   ],
-  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/cg.jsonl",
-  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/daemon.log",
+  "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/daemon.log",
   "analysis": {
     "verdict": true,
     "violations": [],
@@ -128,5 +128,5 @@
     "trigger": 1518109270262125
   },
   "violations": [],
-  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591"
+  "fixtureRoot": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591"
 }

@@ -20,9 +20,9 @@ restore ran per application candidates:1 elapsed_ms:162 groups:1 max_parallel:8 
 
 ```shell
 ./scripts/build-system-probe
-SPOOL_RUST_DAEMON_PATH=$PWD/target/debug/spool \
+SLAT_RUST_DAEMON_PATH=$PWD/target/debug/slat \
   ./scripts/desktop-test-lock \
-  $PWD/target/debug/spool-system-probe --case RM-RESTORE-001 --json
+  $PWD/target/debug/slat-system-probe --case RM-RESTORE-001 --json
 ```
 
 修复前连续两次 FAIL，失败点固定为 `assert_restored_visible(.., "quit")`；
@@ -79,7 +79,7 @@ restore 的目标不是「保存的 frame」，而是 `centered(RESTORE_SIZE=700
 
 ## 4. 修法
 
-`crates/spool-domain/src/restore.rs` 的 `is_worth_restoring`：
+`crates/slat-domain/src/restore.rs` 的 `is_worth_restoring`：
 
 ```rust
 !window.is_minimized
@@ -111,7 +111,7 @@ system_probe=passed
 
 ## 5. 确定性回归测试
 
-`crates/spool-daemon/src/engine_host/tests.rs`（先红后绿）：
+`crates/slat-daemon/src/engine_host/tests.rs`（先红后绿）：
 
 - `graceful_restore_restores_a_managed_offscreen_window_without_ax_facts`
   —— 未 park、CG 屏外、AX 事实全缺的 managed 窗口必须被写回可见区，
@@ -131,7 +131,7 @@ system_probe=passed
   居中目标为 700x500（第三窗被系统 clamp 到 550 高）。最小化与隐藏窗口不被移动。
 - **FAIL**：daemon 报 `unrestored: 0` 而 CG 读回仍在停泊帧。
   这不接受「AX 会滞后」作为解释——判据只认 CG。
-- **BLOCKED**：无 accessibility/skylight 权限、外部 Spool daemon 占用桌面、fixture 无法 park。
+- **BLOCKED**：无 accessibility/skylight 权限、外部 Slat daemon 占用桌面、fixture 无法 park。
 
 ## 7. 本轮其它观察（不在本票范围）
 

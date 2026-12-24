@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/space-lifecycle/issues/01-platform-domain-space-lifecycle.md",
   "outcome": "PASS",
   "runtime_commit": "cc0eee63172df7599d89222ceb11e09fa1274b4b",
@@ -9,22 +9,22 @@
   },
   "commands": [
     {
-      "command": "cargo test -p spool-domain -p spool-platform -p spool-daemon",
+      "command": "cargo test -p slat-domain -p slat-platform -p slat-daemon",
       "status": "PASS",
-      "detail": "1917 passed (spool-domain 546, spool-platform 461, spool-daemon 910)"
+      "detail": "1917 passed (slat-domain 546, slat-platform 461, slat-daemon 910)"
     },
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS",
       "detail": "546 passed; space_lifecycle unit tests cover all outcomes, destroy/move guards and 1-based index resolution"
     },
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "461 passed; skylight::space_lifecycle tests cover readback predicates, ordered button x sorting, API error mapping and Mission Control notify guard closure"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "910 passed; engine host lifecycle tests cover focused display forwarding, desktop_io gating, Refused/NotFound/NoChange/OutOfRange guards and bounded failure diagnostics"
     },
@@ -39,27 +39,27 @@
     {
       "check": "Domain space_lifecycle provides CreateSpaceOutcome, DestroySpaceOutcome, MoveSpaceOutcome, DestroySpaceTarget and MoveSpaceTarget with outcome strings matching spec section 4.",
       "status": "PASS",
-      "detail": "crates/spool-domain/src/space_lifecycle.rs plus space_lifecycle/tests.rs assert every as_str value and guard branch."
+      "detail": "crates/slat-domain/src/space_lifecycle.rs plus space_lifecycle/tests.rs assert every as_str value and guard branch."
     },
     {
       "check": "WindowWriting adds create_space_on_display, destroy_space_on_display and move_space_on_display with default Unsupported and forwarding through &W, RegistryWriter, InteractiveWindowWriter and ControlGraceWriter.",
       "status": "PASS",
-      "detail": "Default methods in crates/spool-domain/src/ports/write.rs; forwarding in domain &W and daemon registry_ports/writers/standins controls."
+      "detail": "Default methods in crates/slat-domain/src/ports/write.rs; forwarding in domain &W and daemon registry_ports/writers/standins controls."
     },
     {
       "check": "Platform Space lifecycle dynamically loads SLSMoveManagedSpaceToDisplayIndex and CoreDockSendNotification, confirms every mutation by SLSCopyManagedDisplaySpaces readback, and closes Mission Control through a Drop guard.",
       "status": "PASS",
-      "detail": "crates/spool-platform/src/skylight/space_lifecycle/{api,mod,mission_control,readback,tests}.rs; missing symbols and missing AX controls map to Unsupported, readback timeouts map to Failed."
+      "detail": "crates/slat-platform/src/skylight/space_lifecycle/{api,mod,mission_control,readback,tests}.rs; missing symbols and missing AX controls map to Unsupported, readback timeouts map to Failed."
     },
     {
       "check": "EngineHost exposes create_space, destroy_space(target) and move_space(target) over the focused display live Space strip with domain guards and bounded diagnostics.",
       "status": "PASS",
-      "detail": "crates/spool-daemon/src/engine_host/space/lifecycle.rs and engine_host tests in tests/space/lifecycle.rs."
+      "detail": "crates/slat-daemon/src/engine_host/space/lifecycle.rs and engine_host tests in tests/space/lifecycle.rs."
     },
     {
       "check": "SystemWindowWriter delegates the three lifecycle writes to skylight::space_lifecycle and invalidates Inventory snapshot scope after a successful outcome.",
       "status": "PASS",
-      "detail": "crates/spool-platform/src/system_window_writer/write_impl.rs; mod.rs was split to keep the production file under 500 lines."
+      "detail": "crates/slat-platform/src/system_window_writer/write_impl.rs; mod.rs was split to keep the production file under 500 lines."
     }
   ],
   "needs_real_machine": [
@@ -67,7 +67,7 @@
     "Mission Control close leaves no ExposeShieldWindow/Spaces Bar residue on a live desktop."
   ],
   "remaining_boundaries": [
-    "spool-ipc, Sources/SpoolIPCClient, spool-cli, spool-config, HotkeyAction, rpc dispatch/admission, hotkey router, README.md and docs/ are intentionally untouched (ticket 02).",
+    "slat-ipc, Sources/SlatIPCClient, slat-cli, slat-config, HotkeyAction, rpc dispatch/admission, hotkey router, README.md and docs/ are intentionally untouched (ticket 02).",
     "spec.md and ticket 01 body were not modified per dispatch constraint."
   ]
 }

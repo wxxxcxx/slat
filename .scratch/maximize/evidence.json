@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "ee881c7181cbd5566b5f2fcccf2f0bdbe9c4376e",
   "profiles": {
@@ -40,7 +40,7 @@
   "runs": [],
   "manual_observations": [
     {
-      "check": "Alt+Enter is a typed maximize hotkey action with the bundled alt+return binding and a typed maximize RPC routed through the existing spool-rpc-v1 surface.",
+      "check": "Alt+Enter is a typed maximize hotkey action with the bundled alt+return binding and a typed maximize RPC routed through the existing slat-rpc-v1 surface.",
       "status": "PASS",
       "detail": "HotkeyCommand::Maximize routes to RPCMethod::Maximize; the generated Swift protocol and IPC contract count include the new method; the bundled default Lua file has the alt+enter binding."
     },

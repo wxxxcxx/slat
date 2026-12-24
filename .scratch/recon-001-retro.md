@@ -85,7 +85,7 @@
 
 1. **红测试紧跟机制结论，而不是紧跟实现阅读。** 有了"链长中途从 4 变 3"这个结论，
    复现测试就是那一个断言；读完实现再写，只是把结论又确认了一遍。
-2. **`cargo build --release` 提前跑一次。** 我在收尾才发现 `spool-daemon` 在
+2. **`cargo build --release` 提前跑一次。** 我在收尾才发现 `slat-daemon` 在
    release 下编译不过（`lib.rs` 无条件调用 `#[cfg(debug_assertions)]` 方法）。
    这是**既有**问题，在 `91868534` 上同样失败，`scripts/build` 只构建 debug 所以
    没暴露。它不是本票的范围，但"仓库没有任何 release 编译检查"是一个真实的
@@ -97,7 +97,7 @@
    只构建 debug，`cargo test --workspace` 也是 debug。结果
    `cfg(debug_assertions)` 边界写错（本次的 `lib.rs` 就是）在本地和 CI 全绿的状态下
    一直藏着。最便宜的兜法：在 `scripts/check` 里加一次
-   `cargo check -p spool-daemon --release`。成本约一次增量 check，能确定性拦住
+   `cargo check -p slat-daemon --release`。成本约一次增量 check，能确定性拦住
    一整类错误。
 2. **诊断报告的「建议下一步」需要一条验证门槛。** 报告的定位结论很硬
    （几何复算 + profile 长度），但"修复位置"是推测。在

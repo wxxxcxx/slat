@@ -23,8 +23,8 @@
     "output": "{\"ok\":true,\"pid\":3350,\"position\":\"0\",\"size\":\"0\",\"requested\":[-108.0,46.0,484.0,898.0],\"readback\":[-108.0,46.0,484.0,898.0]}"
   },
   "screenshots": [
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/mid-animation.png",
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/after-landing.png"
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/mid-animation.png",
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/after-landing.png"
   ],
   "commands": [
     {
@@ -38,8 +38,8 @@
       "latencyMs": 55.6
     }
   ],
-  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/cg.jsonl",
-  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/daemon.log",
+  "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/daemon.log",
   "analysis": {
     "verdict": false,
     "violations": [
@@ -114,5 +114,5 @@
   "violations": [
     "no helper window changed geometry; the scenario triggered nothing"
   ],
-  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e"
+  "fixtureRoot": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e"
 }

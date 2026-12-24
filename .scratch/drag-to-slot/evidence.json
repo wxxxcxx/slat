@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "d72ba42600a490fef7cc995e758397ee3951005e",
   "profiles": {
@@ -11,7 +11,7 @@
   },
   "commands": [
     {
-      "command": "cargo test -p spool-domain -p spool-daemon -p spool-platform",
+      "command": "cargo test -p slat-domain -p slat-daemon -p slat-platform",
       "status": "PASS"
     },
     {
@@ -54,7 +54,7 @@
     {
       "check": "Deterministic suites that cover the input boundary and overlay removal pass on the recorded runtime commit.",
       "status": "PASS",
-      "detail": "cargo test -p spool-domain -p spool-daemon -p spool-platform, swift test, ./scripts/check, test-fast, test-contract, test-e2e, and build all passed with logs retained under /tmp/spool-final-*.log."
+      "detail": "cargo test -p slat-domain -p slat-daemon -p slat-platform, swift test, ./scripts/check, test-fast, test-contract, test-e2e, and build all passed with logs retained under /tmp/slat-final-*.log."
     },
     {
       "check": "Legacy test removal is mapped to executable replacements in the coverage ledger.",
@@ -69,7 +69,7 @@
   ],
   "environment_blocked": [
     "./scripts/feature-preflight --deep --json reports accessibility/input-monitoring(chrome,visual-observation proxies), active_multi_space, window_space_write BLOCKED with display_count 0; the real-machine probe, test-system, and RM-INPUT-001/RM-INPUT-002/RM-VISUAL-004 were intentionally not run.",
-    "A prior spool-system-probe execution hung for 1h13m waiting on a real desktop and was interrupted; no PASS is claimed for any real-machine case."
+    "A prior slat-system-probe execution hung for 1h13m waiting on a real desktop and was interrupted; no PASS is claimed for any real-machine case."
   ],
   "scope_note": "Runtime commit d72ba426 covers the deterministic implementation of ticket 03. Real-machine acceptance for native pass-through, Slot Drag swap/isolation, and Chrome tab transfer remains UNVERIFIED/environment-blocked and is recorded as unchecked acceptance boxes after the Answer.",
   "remaining_boundaries": [

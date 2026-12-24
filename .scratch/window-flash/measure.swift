@@ -1,4 +1,4 @@
-// Scratch measurement for "new window shows its default frame before Spool
+// Scratch measurement for "new window shows its default frame before Slat
 // tiles it".
 //
 // Records, for every window the host process creates:
@@ -254,7 +254,7 @@ func placeDirectly(_ element: AXUIElement, _ wid: CGWindowID) {
         gLog.write(["event": "alpha", "wid": Int(wid), "value": 0.0, "result": Int(result)])
     }
     let application = AXUIElementCreateApplication(gHostPid)
-    // Spool's protocol: disable app animation, position -> size -> position,
+    // Slat's protocol: disable app animation, position -> size -> position,
     // restore. Kept for a like-for-like comparison.
     _ = AXUIElementSetAttributeValue(application, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse)
     _ = setPoint(element, target.origin)

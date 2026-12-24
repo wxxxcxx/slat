@@ -17,7 +17,7 @@ EXT ── 01 ── 02 ─┬─ 03 ─┐
 
 | # | 状态 | 阻塞于 | 一句话 |
 | --- | --- | --- | --- |
-| 01 | ready-for-agent | EXT（可并行开发，合入在其后） | 在 `spool-platform` 内建立私有输入形状的能力探测与安全封装，并提供窗口局部坐标与矩形并集的纯函数。 |
+| 01 | ready-for-agent | EXT（可并行开发，合入在其后） | 在 `slat-platform` 内建立私有输入形状的能力探测与安全封装，并提供窗口局部坐标与矩形并集的纯函数。 |
 | 02 | ready-for-agent | 01、EXT | 每个 Space 一个 Floating 全屏 overlay，先把 Slot Drag Handle 迁进去，用 input shape 做到把手可点、其余穿透。 |
 | 03 | ready-for-agent | 02、EXT | 把所有 Split Handle 迁入 overlay，input shape 扩展为全部可交互把手的并集，布局变化只增删 layer。 |
 | 04 | ready-for-agent | 02、EXT | 把拖动源/目标轮廓与最大化边框作为纯绘制 layer 迁入 T 层，且永不进入 input shape。 |

@@ -3,14 +3,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "SpoolLifecycleAppPrototype",
+    name: "SlatLifecycleAppPrototype",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "SpoolApp", targets: ["SpoolApp"])
+        .executable(name: "SlatApp", targets: ["SlatApp"])
     ],
     targets: [
-        .target(name: "SpoolIPC"),
-        .target(name: "SpoolAppCore", dependencies: ["SpoolIPC"]),
-        .executableTarget(name: "SpoolApp", dependencies: ["SpoolAppCore"]),
+        .target(name: "SlatIPC"),
+        .target(name: "SlatAppCore", dependencies: ["SlatIPC"]),
+        .executableTarget(name: "SlatApp", dependencies: ["SlatAppCore"]),
     ]
 )

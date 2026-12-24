@@ -12,13 +12,13 @@
 
 | 时点 | Managed Windows | Current Space | Focused |
 | --- | --- | --- | --- |
-| 停之前（pid 29421，cwd `/Users/W/Workspace/Personal/spool`） | 4 | #1 | #156772 |
+| 停之前（pid 29421，cwd `/Users/W/Workspace/Personal/slat`） | 4 | #1 | #156772 |
 | `.quit` RPC 之后 | daemon 停止 | — | — |
 | 重跑结束、按原命令重启后（pid 36506） | 4 | #1 | #156772 |
 
-- 只用 `.quit` RPC（`spool quit`），没有 SIGTERM/kill。
+- 只用 `.quit` RPC（`slat quit`），没有 SIGTERM/kill。
 - quit 时打印警告：`2 window(s) could not be moved back on screen`；重启后 daemon 重新管理窗口，状态与停之前一致。
-- 重启命令未加 `SPOOL_DEBUG_POINTER`，未启动 SpoolApp。
+- 重启命令未加 `SLAT_DEBUG_POINTER`，未启动 SlatApp。
 - owner 之前说 Managed Windows 应为 5，但停之前实测就是 4；重启后仍是 4。
 
 ## 逐 case 结果
@@ -48,5 +48,5 @@
 ## 清理确认
 
 - 每个 case 后执行 `./scripts/real-machine-regression cleanup`：全部 PASS，无孤儿 daemon/helper/临时 bundle，无 run lock 残留。
-- 额外按 `pgrep -f 'SpoolSystemProbe|window-helper|\./helper'` 复核并清杀：最终无任何 probe/helper 进程。
-- 最终 `spool status`：Active，`Managed Windows: 4`，`Current Space: #1`。
+- 额外按 `pgrep -f 'SlatSystemProbe|window-helper|\./helper'` 复核并清杀：最终无任何 probe/helper 进程。
+- 最终 `slat status`：Active，`Managed Windows: 4`，`Current Space: #1`。

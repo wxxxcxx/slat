@@ -11,7 +11,7 @@
 
 ## 守护进程说明
 
-`.build/product/spool run` 未能启动：`/tmp/spool.sock.lock` 已被另一个 worktree 的 `target/debug/spool`（pid 61182）占用。按其约束，没有终止该 daemon；`spool status` / `spool tree` 读取的是这个既有 daemon（Version 0.3.0，Managed Windows 4，Engine Loop 60.0 Hz target / 59.7 Hz actual）。所有 RM case 使用 runner 自己的临时 socket/config，不受影响。
+`.build/product/slat run` 未能启动：`/tmp/slat.sock.lock` 已被另一个 worktree 的 `target/debug/slat`（pid 61182）占用。按其约束，没有终止该 daemon；`slat status` / `slat tree` 读取的是这个既有 daemon（Version 0.3.0，Managed Windows 4，Engine Loop 60.0 Hz target / 59.7 Hz actual）。所有 RM case 使用 runner 自己的临时 socket/config，不受影响。
 
 ## 逐票状态
 
@@ -86,7 +86,7 @@
 
 - `space-handles/03`：需要两个 ordinary Space + AX 恢复；按票内清单观察 A→B→A 无把手残留、拖动中切 Space 中止、点击不改 frontmost。
 - `known-spaces/07`：按 `RM-VISUAL-001/002/003/004` 与 `RM-DISPLAY-002` 的 prepare 目录逐项执行；`RM-FAIL-001` 需先在 runner 里补 human fixture。
-- `native-window-drag-swap/04`：用真实 Chrome 拖标签，确认原生命中且无 Spool Slot 反馈（`RM-VISUAL-004`，prepare `20261123T222544-81403`）。
+- `native-window-drag-swap/04`：用真实 Chrome 拖标签，确认原生命中且无 Slat Slot 反馈（`RM-VISUAL-004`，prepare `20261123T222544-81403`）。
 
 ### 7. `global-reconcile/04` / `write-protocol/01/02`
 
@@ -108,4 +108,4 @@
 ## 清理
 
 - 每次 run 后均执行 `./scripts/real-machine-regression cleanup`：`PASS`，无孤儿 daemon/helper/临时 bundle，无 run lock 残留。
-- 未启动 SpoolApp；未终止任何非本次拉起的 daemon；未修改 TCC、显示器配置或系统设置。
+- 未启动 SlatApp；未终止任何非本次拉起的 daemon；未修改 TCC、显示器配置或系统设置。

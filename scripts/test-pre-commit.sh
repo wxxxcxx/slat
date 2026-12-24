@@ -6,7 +6,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 hook_path="$repo_root/.githooks/pre-commit"
 ledger_checker="$repo_root/scripts/check-ledger"
-tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/spool-migration-hook-tests.XXXXXX")
+tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/slat-migration-hook-tests.XXXXXX")
 trap 'rm -rf "$tmp_root"' EXIT HUP INT TERM
 passes=0
 
@@ -217,7 +217,7 @@ id = "sample"
 legacy_paths = ["Tests/SampleTests.swift"]
 legacy_declaration_count = 1
 contracts = ["sample.contract"]
-owner = "spool-domain"
+owner = "slat-domain"
 disposition = "R"
 replacement = ["rust:crates/sample/src/lib.rs::rust_contract"]
 evidence = ["cargo test -p sample"]
@@ -294,10 +294,10 @@ id = "sample"
 legacy_paths = ["Tests/SampleTests.swift"]
 legacy_declaration_count = 2
 contracts = ["sample.contract"]
-owner = "spool-domain"
+owner = "slat-domain"
 disposition = "R"
 replacement = ["rust: sample.contract"]
-evidence = ["cargo test -p spool-domain sample_contract"]
+evidence = ["cargo test -p slat-domain sample_contract"]
 coverage_retained = true
 LEDGER
     git -C "$repo" add Tests/SampleTests.swift .scratch/rust-core-rewrite/test-ledger.toml
@@ -365,7 +365,7 @@ id = "sample"
 legacy_paths = ["Tests/SampleTests.swift"]
 legacy_declaration_count = 1
 contracts = ["sample.contract"]
-owner = "spool-domain"
+owner = "slat-domain"
 disposition = "R"
 replacement = ["rust: sample.contract"]
 evidence = ["scripts/does-not-exist"]
@@ -394,7 +394,7 @@ id = "sample"
 legacy_paths = ["Tests/SampleTests.swift"]
 legacy_declaration_count = 1
 contracts = ["sample.contract"]
-owner = "spool-domain"
+owner = "slat-domain"
 disposition = "R"
 replacement = ["rust: sample.contract"]
 evidence = []

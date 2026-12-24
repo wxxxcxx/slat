@@ -6,12 +6,12 @@
 
 真实火焰图和 `sample` 暴露出三个会让 daemon 自我激化、并直接破坏输入延迟的问题：
 
-- AX observer 的初始应用集合包含 Spool daemon 自身。handle、backdrop、stand-in 的透明窗口会持续产生 `AXWindowCreated` / `AXUIElementDestroyed`，又被 daemon 当成用户窗口变化，触发下一轮全量对账。
+- AX observer 的初始应用集合包含 Slat daemon 自身。handle、backdrop、stand-in 的透明窗口会持续产生 `AXWindowCreated` / `AXUIElementDestroyed`，又被 daemon 当成用户窗口变化，触发下一轮全量对账。
 - AX observer 注册了每个应用的任意 AX 窗口，包括中文输入法候选窗、菜单和浮层。候选窗随每次按键出现/消失时，会产生 `WindowAppeared` / `WindowVanished`，把布局调度器持续置脏。
 - `PointerEvent` 只携带事件类型，没有携带事件时刻的坐标。daemon 处理排队事件时重新读取当前鼠标位置，导致 down/drag/up 都可能读到最后一个位置，split handle 的 down 因此无法命中。
 - split handle 的 mouse-up 路径调用完整 `apply_layout`，包括逐窗口 AX readback 和重试。它虽然只发生在松手后，却会阻塞主线程，并让下一次拖动的事件排队。
 
-性能判断还必须区分 Spool 与系统其他负载。实测中完全停止 Spool 后，WindowServer 仍可能在约 50% CPU，因此“WindowServer 很高”不能单独证明是 Spool 的回归。
+性能判断还必须区分 Slat 与系统其他负载。实测中完全停止 Slat 后，WindowServer 仍可能在约 50% CPU，因此“WindowServer 很高”不能单独证明是 Slat 的回归。
 
 ## Decision
 
@@ -19,7 +19,7 @@
 
 - `WindowObserving` 不观察 daemon 自身 PID。
 - AX fast path 只注册 `AXStandardWindow` 且可缩放的窗口。输入法候选窗、菜单、对话框和其他辅助 AX 窗口不得触发快速路径的 Dirty Mark。
-- 非标准窗口仍可由每秒一次的 Session Window Set Observer 作为事实兜底发现；该 observer 只统计普通层且至少 50×50 的窗口，并排除 Spool 自身进程。
+- 非标准窗口仍可由每秒一次的 Session Window Set Observer 作为事实兜底发现；该 observer 只统计普通层且至少 50×50 的窗口，并排除 Slat 自身进程。
 
 ### 2. Pointer event 必须保存事件时刻的坐标
 
@@ -40,7 +40,7 @@
 
 不得为 drag-to-swap 激活目标应用、调用 application unhide 或写入 `AXHidden`。普通原生拖动由应用和 macOS 持有；`Option` 不再是换位修饰键。相关产品边界见 ADR 0015。
 
-Spool 自身 settled layout 或 interactive commit 产生的短时 `WindowMoved` / `WindowResized` 是 **Layout Geometry Echo**，must be suppressed before它们进入 Dirty Mark。否则一次布局写入会反向触发下一轮 settled reconcile，重新读 AX 并阻塞主线程，让同一把手或窗口在数秒内无法继续操作。抑制只针对刚由布局路径写入的窗口和短暂时间窗；无关窗口或过期后的几何事实仍正常置脏。（2026-11-25 修订：抑制条件除窗口与时间窗外，还要求 WindowServer frame 与写入的期望 frame 一致，见下方「修订一」。）
+Slat 自身 settled layout 或 interactive commit 产生的短时 `WindowMoved` / `WindowResized` 是 **Layout Geometry Echo**，must be suppressed before它们进入 Dirty Mark。否则一次布局写入会反向触发下一轮 settled reconcile，重新读 AX 并阻塞主线程，让同一把手或窗口在数秒内无法继续操作。抑制只针对刚由布局路径写入的窗口和短暂时间窗；无关窗口或过期后的几何事实仍正常置脏。（2026-11-25 修订：抑制条件除窗口与时间窗外，还要求 WindowServer frame 与写入的期望 frame 一致，见下方「修订一」。）
 
 这是一项有意的延迟优先策略：交互帧优先保证输入跟手，最终一致性由无关事件、Session Window Set Observer 或 Manual Reconcile 保证。
 
@@ -52,7 +52,7 @@ Spool 自身 settled layout 或 interactive commit 产生的短时 `WindowMoved`
 
 **残余风险与诊断。** 写入被拒绝后，引擎内部的布局认知（`LayoutMemory` 记录的已应用 frame）可能与真实 frame 不一致，直到下一次事实变化把它标脏。回声事实被 `absorb` 时现在会留下一条 `Info` 诊断 `layout geometry echo absorbed`，字段为窗口、被吸收的事实类型（`fact`）与抑制窗口剩余时间（`suppression_remaining_ms`），同一窗口同一轮抑制最多一条，因此「某个几何事实被当作回声吞掉」可以从日志查出来。这条诊断不比较真实 frame，只证明事实被吸收，所以仍然不能把「写入已记录」当作「写入已落地」；纠正只来自下一次无关事实、Manual Reconcile 或用户再次操作时读回的真实 frame。
 
-**重新考虑的触发条件。** 出现用户报告「窗口停住不动，但 Spool 认为写入成功」的高频案例，或真机证据显示被夹取的 frame 在没有任何后续事实时长期停在错位状态。届时先按 V3 的建议在回声窗结束后做一次 bounds 读回并报诊断，再决定是否置脏。
+**重新考虑的触发条件。** 出现用户报告「窗口停住不动，但 Slat 认为写入成功」的高频案例，或真机证据显示被夹取的 frame 在没有任何后续事实时长期停在错位状态。届时先按 V3 的建议在回声窗结束后做一次 bounds 读回并报诊断，再决定是否置脏。
 
 #### 修订一：回声吸收改为「按期望 frame 比对」（2026-11-25）
 

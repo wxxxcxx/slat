@@ -1,22 +1,22 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/layer-model/issues/06-idle-invariants-and-diagnostics.md",
   "outcome": "PASS",
   "runtime_commit": "960cc00f",,
   "note": "Deterministic only; no desktop run and no ./scripts/check (this dispatch restricted the gate to cargo test on the affected crates plus cargo fmt). No product behaviour changed: ticket 06 turns the already-landed layering into presenter facts plus one pure invariant checker, adds deterministic coverage, and rewrites the probe's stale per-window/overlay-handle wording. The real-machine item stays 待人工验收 for ticket 07.",
   "commands": [
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "lib 219 passed (base 205; +7 layers::tests, +3 underlay, +4 overlay), probe/bin 91 passed, standin_first_present_band harness PASS"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "534 passed (base 533; +1 standin_host::a_hidden_proxy_is_resident_but_present_nowhere_else)"
     },
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS",
       "detail": "305 passed, unchanged (only ProxyFacts/ProxyInventory data + a defaulted trait method)"
     },
@@ -32,14 +32,14 @@
     }
   ],
   "test_counts": {
-    "spool-domain_tests_base_78a54b8f": 305,
-    "spool-domain_tests_now": 305,
-    "spool-platform_tests_base_78a54b8f": 296,
-    "spool-platform_tests_now": 310,
-    "spool-daemon_tests_base_78a54b8f": 533,
-    "spool-daemon_tests_now": 534,
-    "explanation": "spool-platform 296/310 = lib + 91 probe/bin. The 14 new platform tests are 7 in the new layers module, 3 underlay (idle zero layer/shape, band-set identity, maximized-border disappearance) and 4 overlay (empty surfaces, resident band states never reach the overlay, drag outline appears/disappears, structural no-input-shape guard). No test was deleted, merged or renamed.",
-    "spool-platform_note": "310 = 219 lib + 91 probe/bin"
+    "slat-domain_tests_base_78a54b8f": 305,
+    "slat-domain_tests_now": 305,
+    "slat-platform_tests_base_78a54b8f": 296,
+    "slat-platform_tests_now": 310,
+    "slat-daemon_tests_base_78a54b8f": 533,
+    "slat-daemon_tests_now": 534,
+    "explanation": "slat-platform 296/310 = lib + 91 probe/bin. The 14 new platform tests are 7 in the new layers module, 3 underlay (idle zero layer/shape, band-set identity, maximized-border disappearance) and 4 overlay (empty surfaces, resident band states never reach the overlay, drag outline appears/disappears, structural no-input-shape guard). No test was deleted, merged or renamed.",
+    "slat-platform_note": "310 = 219 lib + 91 probe/bin"
   },
   "observable_facts": [
     "UnderlayPanelAttributes gains layers: Vec<UnderlayLayerFacts{key,state,rect,hidden,z_position}> and visible_layer_count; window number, level, collection behaviour, frame, is_visible, handle_layer_count and input_shape_rects were already present per resident Space panel (underlay::panel_attributes)",
@@ -61,7 +61,7 @@
     "interaction::verify_idle_layer_contract drives an empty presentation pass through the production SystemInteraction, asserts one resident Overlay panel with zero visible layers, an empty shape and ignores_mouse_events, then retires the panel",
     "verify_slot_drag_backdrop_contract asserts the still-resident Underlay panel is idle after cancellation (zero layers, empty shape) through layer_violations",
     "assert_proxy_inventory asserts resident/shown counts agree with per-proxy states and with presented_count at production, dismissed and recreated stages",
-    "stale wording calling the Slot Drag Handle an overlay layer and asserting an 'overlay' panel contract was rewritten to the Underlay panel and Floating Overlay; the native pass-through hit test now says no resident Spool board may win outside a handle"
+    "stale wording calling the Slot Drag Handle an overlay layer and asserting an 'overlay' panel contract was rewritten to the Underlay panel and Floating Overlay; the native pass-through hit test now says no resident Slat board may win outside a handle"
   ],
   "needs_real_machine": [
     "run the updated interaction probe on a live desktop: at rest no residual visible layer and no swallowed click (the WindowServer hit test outside handles still reaches the app)",

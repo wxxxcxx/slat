@@ -1,4 +1,4 @@
-# Spool Window Chain 与 Slot Profile 布局规格
+# Slat Window Chain 与 Slot Profile 布局规格
 
 > **Status:** `resolved`
 
@@ -6,9 +6,9 @@
 
 ## 问题陈述
 
-Spool 当前把可编辑的 Container Tree 当作布局真值。窗口顺序、split 结构、比例和焦点都由同一棵树承载，导致关闭、恢复、交换与比例调整互相牵连：比例容易跟随内容而不是槽位移动，树操作也会暴露远超产品需要的表达力。
+Slat 当前把可编辑的 Container Tree 当作布局真值。窗口顺序、split 结构、比例和焦点都由同一棵树承载，导致关闭、恢复、交换与比例调整互相牵连：比例容易跟随内容而不是槽位移动，树操作也会暴露远超产品需要的表达力。
 
-用户需要的是一套可预测的链式布局：窗口按顺序占槽，槽位比例稳定且跨重启保留，新窗口插到焦点之后，关闭窗口后后继内容前移并重塑，交换只换内容不改几何。与此同时，Stage Manager 这类会接管窗口可见性与几何的系统模式必须与 Spool 明确互斥，不能让两套布局器反复争夺同一批窗口。
+用户需要的是一套可预测的链式布局：窗口按顺序占槽，槽位比例稳定且跨重启保留，新窗口插到焦点之后，关闭窗口后后继内容前移并重塑，交换只换内容不改几何。与此同时，Stage Manager 这类会接管窗口可见性与几何的系统模式必须与 Slat 明确互斥，不能让两套布局器反复争夺同一批窗口。
 
 ## 解决方案
 
@@ -16,7 +16,7 @@ Spool 当前把可编辑的 Container Tree 当作布局真值。窗口顺序、s
 
 用户通过 40 条已定稿快捷键进行焦点、交换、Space、显示器和生命周期操作；首期鼠标只保留 Split Handle 调整全链比例。高精度调整、任意插槽移动、reset 与 undoReset 通过 CLI 暴露。原生窗口 drag-to-swap 移出首期，等 CLI 的 swap/insert 稳定后按“内容换槽、几何不变”重新设计。
 
-Stage Manager 开启时，Spool 进入全局暂停：不写窗口、不执行布局命令、不落地 reconcile，隐藏替身/把手/焦点气泡，但保留链与 profile。Stage Manager 关闭后，下一次 reconcile 自动恢复。
+Stage Manager 开启时，Slat 进入全局暂停：不写窗口、不执行布局命令、不落地 reconcile，隐藏替身/把手/焦点气泡，但保留链与 profile。Stage Manager 关闭后，下一次 reconcile 自动恢复。
 
 ## 用户故事
 
@@ -27,7 +27,7 @@ Stage Manager 开启时，Spool 进入全局暂停：不写窗口、不执行布
 5. 作为一个关闭中间窗口的用户，我想要后面的窗口前移并占用释放出的槽位，以便屏幕自动收紧而不留空洞。
 6. 作为一个关闭窗口后又恢复它的用户，我想要窗口回到原来的槽位，以便临时隐藏或最小化不会破坏布局记忆。
 7. 作为一个恢复窗口时原槽位已不存在的用户，我想要它追加到链尾并获得焦点，以便恢复动作总有确定结果。
-8. 作为一个最小化、隐藏应用或进入全屏的用户，我想要这些窗口都按离开屏幕处理，以便 Spool 不把系统不可见状态当成可写窗口。
+8. 作为一个最小化、隐藏应用或进入全屏的用户，我想要这些窗口都按离开屏幕处理，以便 Slat 不把系统不可见状态当成可写窗口。
 9. 作为一个交换窗口的用户，我想要只交换两个槽位里的内容而保持几何不变，以便分割比例留在原地。
 10. 作为一个高级用户，我想要通过 CLI 把窗口插入任意槽位，以便自动化脚本能精确编排链顺序。
 11. 作为一个高级用户，我想要插入首位和末位是普通 insert 的特例，以便所有顺序操作共享同一语义。
@@ -44,7 +44,7 @@ Stage Manager 开启时，Spool 进入全局暂停：不写窗口、不执行布
 22. 作为一个重启 daemon 的用户，我想要 profile 自动恢复，以便我调好的槽位比例不会在重启后丢失。
 23. 作为一个重启 daemon 的用户，我想要窗口顺序不被恢复，以便不会把跨重启不稳定的 WindowID 当成身份真值。
 24. 作为一个管理多个 Space 的用户，我想要每个 Known Space 拥有独立 profile，以便不同 Space 可以保留不同布局。
-25. 作为一个自动化脚本，我想要通过 `spool layout profile set <slot> <ratio>` 精确设置比例，以便无需鼠标即可验证和配置布局。
+25. 作为一个自动化脚本，我想要通过 `slat layout profile set <slot> <ratio>` 精确设置比例，以便无需鼠标即可验证和配置布局。
 26. 作为一个只想日常操作的用户，我想要首期不出现 resize mode 或键盘比例微调，以便 40 条已定稿键位不被扩张。
 27. 作为一个使用原生窗口拖动的用户，我想要首期不把普通拖动解释成 swap/insert，以便应用自己的拖动行为不被抢占。
 28. 作为一个关注性能的用户，我想要对账只在目标 frame 与当前事实不同的时候写窗口，以便重复对账不会造成无意义的写入。
@@ -52,10 +52,10 @@ Stage Manager 开启时，Spool 进入全局暂停：不写窗口、不执行布
 30. 作为一个需要排障的用户，我想要 Manual Reconcile 继续存在但只作为运维命令，以便它可以强制收敛而不被当成日常布局动作。
 31. 作为一个未来要加动画的用户，我想要布局产物包含 from/to 帧对和 TransitionPolicy，以便当前 instant 策略可以以后替换。
 32. 作为一个没有开启动画的用户，我想要首期不出现布局过渡动画，以便行为稳定且写入延迟可预测。
-33. 作为一个开启 Stage Manager 的用户，我想要 Spool 全局暂停写窗口、对账落地和布局命令，以便两个布局器不互相争抢。
-34. 作为一个开启 Stage Manager 的用户，我想要替身、把手和焦点气泡全部隐藏，以便系统舞台上不残留过期的 Spool 视觉。
+33. 作为一个开启 Stage Manager 的用户，我想要 Slat 全局暂停写窗口、对账落地和布局命令，以便两个布局器不互相争抢。
+34. 作为一个开启 Stage Manager 的用户，我想要替身、把手和焦点气泡全部隐藏，以便系统舞台上不残留过期的 Slat 视觉。
 35. 作为一个开启 Stage Manager 的用户，我想要菜单栏和状态输出显示「暂停（Stage Manager）」，以便知道为什么布局没有响应。
-36. 作为一个关闭 Stage Manager 的用户，我想要 Spool 自动恢复并触发下一次 reconcile，以便无需重启 daemon。
+36. 作为一个关闭 Stage Manager 的用户，我想要 Slat 自动恢复并触发下一次 reconcile，以便无需重启 daemon。
 37. 作为一个在 Stage Manager 期间切换窗口的用户，我想要链和 profile 保持不变，以便恢复后仍能回到原来的布局。
 38. 作为一个使用已定稿键位的用户，我想要那 40 条快捷键按新链语义工作，以便布局模型变化不会改变我熟悉的手势。
 39. 作为一个旧快捷键用户，我想要 alt+p、alt+c、alt+v、alt+t 被删除，以便焦点父/子、旧浮动切换和全局 tiling 键不会与新模型混杂。
@@ -109,8 +109,8 @@ Stage Manager 开启时，Spool 进入全局暂停：不写窗口、不执行布
 - 首期鼠标布局手势只保留 Split Handle 拖动。相邻边界 k 调整 `profile[k]`；拖动使用剩余可用区域中的相对位置计算比例，后续槽位自动重新布局。
 - 比例不会因为窗口最小尺寸而写回。若某窗口的最小尺寸使目标 frame 无法容纳，只裁剪本次实际 frame；profile 保持用户输入值。
 - 不实现第 41/42 条快捷键、resize mode、双击修饰键模式或键盘比例微调。
-- CLI 提供精确比例端口：`spool layout profile set <slot> <ratio>`。ratio 必须满足 `0 < ratio < 1`；非法输入不得修改 profile。
-- `spool layout reset` 重置当前 Known Space 的完整 Slot Profile 到默认填充状态。reset 前保存完整 profile 快照；`spool layout undoReset` 只能在尚未发生下一次成功 profile 修改时恢复该快照。
+- CLI 提供精确比例端口：`slat layout profile set <slot> <ratio>`。ratio 必须满足 `0 < ratio < 1`；非法输入不得修改 profile。
+- `slat layout reset` 重置当前 Known Space 的完整 Slot Profile 到默认填充状态。reset 前保存完整 profile 快照；`slat layout undoReset` 只能在尚未发生下一次成功 profile 修改时恢复该快照。
 - undoReset 快照仅存在 daemon 内存中。任何成功的 handle 拖动、`profile set` 或再次 reset 都清除旧快照；daemon 重启也使其失效。swap、insert 和窗口成员变化不修改 profile，因此不单独清除它。
 
 ### Profile 持久化
@@ -125,26 +125,26 @@ Stage Manager 开启时，Spool 进入全局暂停：不写窗口、不执行布
 ### 对账、Dirty Mark 与 Transition
 
 - 对账先计算整条链的目标帧，再逐窗口比对；只对目标 frame 与当前事实不同的窗口执行写入，不能因为一次布局趟次而重写全部窗口。
-- 脏标记由外部窗口移动、成员变化、系统事件和桌面快照事实产生，不由 Spool 自己刚执行的布局写入反向产生。
+- 脏标记由外部窗口移动、成员变化、系统事件和桌面快照事实产生，不由 Slat 自己刚执行的布局写入反向产生。
 - Manual Reconcile 保留 CLI 和 `alt+r`，但降级为运维收敛入口；它不重建链、不清空 profile，也不代替日常事件路径。
 - 布局产物包含每个窗口的 `(from, to)` frame pair 与 `TransitionPolicy` 接口；当前实现是 instant 策略，不添加动画。
 
 ### 命令面与键位
 
 - Window Chain 的底层命令至少包括：按方向聚焦、链序 prev/next、首尾聚焦、swap、insert(k)、profile set/reset/undoReset。
-- CLI 至少提供 `spool layout swap <direction>`、`spool layout insert <window-id> <slot>`、`spool layout profile set <slot> <ratio>`、`spool layout reset` 与 `spool layout undoReset`。swap 只交换焦点窗口与请求方向上的链内相邻内容；swap/insert 首期不设计鼠标 drop target。
+- CLI 至少提供 `slat layout swap <direction>`、`slat layout insert <window-id> <slot>`、`slat layout profile set <slot> <ratio>`、`slat layout reset` 与 `slat layout undoReset`。swap 只交换焦点窗口与请求方向上的链内相邻内容；swap/insert 首期不设计鼠标 drop target。
 - 已定稿 40 条键位保持不变：alt+h/l/k/j、alt+Home/End、alt+f、alt+g、alt+shift+h/l/k/j、alt+shift+Home/End、alt+[、alt+]、alt+shift+[、alt+shift+]、alt+1..6、alt+shift+1..6、ctrl+alt+h/l/k/j、ctrl+alt+shift+h/l/k/j、alt+r、ctrl+alt+shift+cmd+q。
 - 删除 alt+p、alt+c、alt+v、alt+t。不得为新链模型恢复 focus parent/child、旧 toggleFloating 或旧方向翻转动作。
 - keybinding 解析表补 `home=115`、`end=119`，以及 `[` 到 `leftbracket`、`]` 到 `rightbracket` 的别名。Home/End 的 shift 变体映射到 insert 首位/末位能力。
 
 ### 原生拖拽与首期范围
 
-- ADR-0015 的原生窗口 drag-to-swap 移出首期。普通窗口拖动不得被 Spool 解释为 swap 或 insert，也不显示 Drop Zone。
+- ADR-0015 的原生窗口 drag-to-swap 移出首期。普通窗口拖动不得被 Slat 解释为 swap 或 insert，也不显示 Drop Zone。
 - 首期只有 Split Handle 接受布局拖动。等 CLI 的 swap/insert 语义稳定后，再按“内容换槽、几何不变”重新设计原生 drop target。
 
 ### Stage Manager 硬互斥
 
-- Stage Manager 被建模为与 Spool 平铺能力硬互斥的系统模式，而不是普通的窗口离开/恢复事件。
+- Stage Manager 被建模为与 Slat 平铺能力硬互斥的系统模式，而不是普通的窗口离开/恢复事件。
 - 平台 adapter 读取 `com.apple.WindowManager` 的 `GloballyEnabled`，并订阅对应的 NSWorkspace 变化通知；domain 只接收布尔事实与变化事件，不直接读取 defaults 或 AppKit 类型。
 - 开启时进入全局暂停：停止窗口写入、停止 reconcile 落地、拒绝布局类命令、取消活动 pointer gesture，并隐藏替身、Split Handle 和焦点气泡。
 - 暂停期间保留 Window Chain、Slot Profile、Focus、浮动层与 Dirty Mark；用户 tiling 开关的独立意图不能被系统暂停覆盖。
@@ -183,7 +183,7 @@ Stage Manager 开启时，Spool 进入全局暂停：不写窗口、不执行布
 
 #### 切片 5 — 幂等 diff 与 Manual Reconcile 降级
 
-- 对账改为逐窗口 frame diff，只写差异；外部移动产生 Dirty Mark，Spool 自身写入不反向置脏。
+- 对账改为逐窗口 frame diff，只写差异；外部移动产生 Dirty Mark，Slat 自身写入不反向置脏。
 - Manual Reconcile 保留为 CLI/运维收敛入口，不重建链、不清 profile；交付 `(from, to)` frame pair 与 instant TransitionPolicy。
 - 验收：重复对账无重复写入；只有变化窗口被写；Manual Reconcile 不改变顺序/profile；无动画。
 
@@ -201,7 +201,7 @@ Stage Manager 开启时，Spool 进入全局暂停：不写窗口、不执行布
 
 - **Window Chain 纯几何 seam**：输入链、profile、配置与可用矩形，输出每窗口目标 frame、Spine Tree 结构投影与边界 handles。覆盖 `1/φ`、方向交替、槽位比例、swap 几何不变、关闭前移、最小尺寸裁剪不写 profile。
 - **KnownSpaces per-Space 行为 seam**：通过公开行为操作建立多 Space 世界，验证插入、离开、恢复、swap、profile、Focus Owner 和 Floating Layer 不串 Space。复用 ADR-0016 已有的 owner 边界，不恢复可变 Tree facade。
-- **EngineHost + `spool-testkit` scripted desktop seam**：这是首选的最高行为 seam。用脚本桌面、fake writer 与 fake presenters 验证真实命令路径、reconcile diff、Dirty Mark、Stage Manager 暂停和恢复。所有切片必须有该层的端到端测试，而不是只测 domain helper。
+- **EngineHost + `slat-testkit` scripted desktop seam**：这是首选的最高行为 seam。用脚本桌面、fake writer 与 fake presenters 验证真实命令路径、reconcile diff、Dirty Mark、Stage Manager 暂停和恢复。所有切片必须有该层的端到端测试，而不是只测 domain helper。
 - **Local IPC / CLI / staged App seam**：复用现有 RPC/CLI contract、`scripts/test-e2e` 与 staged Swift App。覆盖新命令、profile 持久化、status pause fields、菜单显示和 App 只通过 IPC 驱动 daemon 的边界。
 - **Stage Manager platform seam**：新增或扩展现有系统观察 port，使 `GloballyEnabled` 读取与 NSWorkspace 通知可注入。生产 adapter 的 defaults/AppKit 事实只在平台 crate；deterministic tests 使用 fake，不得在 domain 直接读取 defaults。
 
@@ -211,7 +211,7 @@ Stage Manager 开启时，Spool 进入全局暂停：不写窗口、不执行布
 - 链成员：焦点之后插入、同轮 firstSeenSeq 排序、同序号快照顺序、恢复到原槽、越界追加、焦点回退、离开与恢复不跨 Space。
 - 命令：方向焦点、prev/next、Home/End、方向 swap、insert(0)/insert(len)/insert(k)、CLI ratio 边界、reset/undoReset 清除条件。
 - 持久化：初次写入、读取、原子替换、损坏文件回退、重启恢复、链顺序不存在于持久化内容、不同 Space 隔离。
-- 对账：只写差异窗口、重复趟次零写入、外部移动置脏、Spool 写入回声不置脏、Manual Reconcile 保留链/profile、instant transition 产物。
+- 对账：只写差异窗口、重复趟次零写入、外部移动置脏、Slat 写入回声不置脏、Manual Reconcile 保留链/profile、instant transition 产物。
 - Stage Manager：detect on/off、重复通知去重、暂停期间所有写入与布局命令被拒绝/排空、UI 隐藏、Dirty Mark 保留、恢复后一次 reconcile、用户 tiling off 不被自动打开、检测失败不锁死。
 - 真实回归：Split Handle 与 focus 走既有 `RM-INPUT-001`/`RM-FOCUS-001` 或后继 case；reconcile 走 `RM-RECON-001`；多 Space/Display 走 core suite。新增 Stage Manager 的 human-required case（建议稳定 ID `RM-STAGE-001`，profile `stage_manager`）必须真实切换系统设置并验证菜单状态、暂停、恢复和链/profile 保留；profile 不可用时保持 `BLOCKED`，不得写成 PASS。
 
@@ -229,7 +229,7 @@ Stage Manager 开启时，Spool 进入全局暂停：不写窗口、不执行布
 - 过渡动画；只预留 `(from, to)` 对与 TransitionPolicy 接口，当前策略是 instant。
 - Window Chain 顺序、焦点、WindowID 或浮动层跨 daemon 重启持久化。
 - profile schema 版本与迁移。
-- 与 Stage Manager 共存或让 Spool 在背景舞台中继续布局。
+- 与 Stage Manager 共存或让 Slat 在背景舞台中继续布局。
 
 ## 补充说明
 

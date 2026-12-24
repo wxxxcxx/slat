@@ -28,7 +28,7 @@ Host: Darwin 27.0.0（macOS 27），单显示器 `E92F715F-CCDC-44E8-9CFF-F80F7B
 /tmp/space-lab/space_lab gesture -1 session      # 现产品路径（yabai 裸手势）
 /tmp/space-lab/space_lab27 +1                    # macOS 27 payload 手势
 /tmp/space-lab/space_lab chord -1 hid            # 公开按键 Ctrl+Fn+←
-/Users/W/Workspace/Personal/spool/.build/product/spool space switch 5133   # 产品命令
+/Users/W/Workspace/Personal/slat/.build/product/slat space switch 5133   # 产品命令
 ```
 
 判定标准：`Current Space.id64` 在 2s 内变成目标；切换后 2s 再读一次，屏上必须只有**一条**属于当前 Space 的菜单栏窗口（双 Space 合成的硬信号，见 `.scratch/space-restore-bug/diagnosis.md`）。
@@ -52,7 +52,7 @@ Host: Darwin 27.0.0（macOS 27），单显示器 `E92F715F-CCDC-44E8-9CFF-F80F7B
 
 ### 1. 现产品手势：字段全对，但 macOS 27 需要额外 payload
 
-我们的 `post_native_space_gesture`（`crates/spool-platform/src/skylight.rs:339`）与 yabai `src/space_manager.c:927-988` **逐项一致**：
+我们的 `post_native_space_gesture`（`crates/slat-platform/src/skylight.rs:339`）与 yabai `src/space_manager.c:927-988` **逐项一致**：
 
 | 项 | 我们 | yabai master | 结论 |
 | --- | --- | --- | --- |
@@ -126,7 +126,7 @@ macOS 27 上 Mission Control 的 AX 树整体从 **Dock** 挪到了 **WindowMana
 ### 权限事实
 
 - 实验进程：`CGPreflightPostEventAccess() = true`、`AXIsProcessTrusted() = true`；没有触发任何 Input Monitoring 授权请求。
-- 产品 daemon：`spool status` 报 Accessibility ✅ / Screen Recording ✅；`accessibility_granted()` 就是 `AXIsProcessTrusted()`（`crates/spool-platform/src/accessibility.rs:39-41`），失败信息是「手势没落地」而不是 `Unsupported`，说明它确实拿到了授权并把事件发了出去。
+- 产品 daemon：`slat status` 报 Accessibility ✅ / Screen Recording ✅；`accessibility_granted()` 就是 `AXIsProcessTrusted()`（`crates/slat-platform/src/accessibility.rs:39-41`），失败信息是「手势没落地」而不是 `Unsupported`，说明它确实拿到了授权并把事件发了出去。
 - 结论：macOS 27 上这几条路径都不需要 Input Monitoring；合成输入只受 Accessibility（PostEvent）约束。
 
 ### 环境变化（如实记录）
@@ -151,7 +151,7 @@ macOS 27 上 Mission Control 的 AX 树整体从 **Dock** 挪到了 **WindowMana
 
 ```shell
 # 1) 现产品路径（失败，2.06s）
-/Users/W/Workspace/Personal/spool/.build/product/spool space switch 5133
+/Users/W/Workspace/Personal/slat/.build/product/slat space switch 5133
 
 # 2) 裸手势（失败）
 /tmp/space-lab/space_lab gesture -1 session

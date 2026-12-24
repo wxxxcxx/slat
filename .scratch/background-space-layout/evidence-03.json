@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/background-space-layout/issues/03-bg-space-instant-prelayout.md",
   "outcome": "PASS",
   "runtime_commit": "96939c6a6c28ea6531e55e7b23655b1a2703b4c6",
@@ -11,7 +11,7 @@
     {
       "command": "cargo test --workspace",
       "status": "PASS",
-      "detail": "workspace tests passed, 0 failed (spool-daemon 942 passed incl. 6 new background pre-layout tests; spool-domain 546 passed; spool-platform 363 passed)"
+      "detail": "workspace tests passed, 0 failed (slat-daemon 942 passed incl. 6 new background pre-layout tests; slat-domain 546 passed; slat-platform 363 passed)"
     },
     {
       "command": "swift test --package-path .",

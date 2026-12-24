@@ -1,5 +1,5 @@
 #!/bin/sh
-# Package SpoolApp + spool daemon into a standalone, distributable macOS .app
+# Package SlatApp + slat daemon into a standalone, distributable macOS .app
 # bundle and .zip archive under .build/dist/.
 set -eu
 
@@ -23,15 +23,15 @@ if [ -z "$version" ]; then
 fi
 
 if [ "$config" = "release" ]; then
-    swift build -c release --product SpoolApp
-    cargo build --release -p spool --bin spool
-    swift_bin=.build/release/SpoolApp
-    rust_bin=target/release/spool
+    swift build -c release --product SlatApp
+    cargo build --release -p slat --bin slat
+    swift_bin=.build/release/SlatApp
+    rust_bin=target/release/slat
 else
-    swift build --product SpoolApp
-    cargo build -p spool --bin spool
-    swift_bin=.build/debug/SpoolApp
-    rust_bin=target/debug/spool
+    swift build --product SlatApp
+    cargo build -p slat --bin slat
+    swift_bin=.build/debug/SlatApp
+    rust_bin=target/debug/slat
 fi
 
 for bin in "$swift_bin" "$rust_bin"; do
@@ -43,17 +43,17 @@ for bin in "$swift_bin" "$rust_bin"; do
 done
 
 dist_dir=.build/dist
-app_bundle="$dist_dir/Spool.app"
+app_bundle="$dist_dir/Slat.app"
 contents_dir="$app_bundle/Contents"
 macos_dir="$contents_dir/MacOS"
 resources_dir="$contents_dir/Resources"
-zip_path="$dist_dir/Spool-$version.zip"
+zip_path="$dist_dir/Slat-$version.zip"
 
 rm -rf "$app_bundle" "$zip_path"
 mkdir -p "$macos_dir" "$resources_dir"
 
-install -m 755 "$swift_bin" "$macos_dir/SpoolApp"
-install -m 755 "$rust_bin" "$macos_dir/spool"
+install -m 755 "$swift_bin" "$macos_dir/SlatApp"
+install -m 755 "$rust_bin" "$macos_dir/slat"
 printf 'APPL????' > "$contents_dir/PkgInfo"
 
 cat > "$contents_dir/Info.plist" <<EOF
@@ -64,15 +64,15 @@ cat > "$contents_dir/Info.plist" <<EOF
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
-    <string>Spool</string>
+    <string>Slat</string>
     <key>CFBundleExecutable</key>
-    <string>SpoolApp</string>
+    <string>SlatApp</string>
     <key>CFBundleIdentifier</key>
-    <string>com.spool.SpoolApp</string>
+    <string>com.slat.SlatApp</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Spool</string>
+    <string>Slat</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -86,17 +86,17 @@ cat > "$contents_dir/Info.plist" <<EOF
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAccessibilityUsageDescription</key>
-    <string>Spool 需要辅助功能权限来管理与排列窗口。</string>
+    <string>Slat 需要辅助功能权限来管理与排列窗口。</string>
 </dict>
 </plist>
 EOF
 
 sign_identity="${SIGN_IDENTITY:--}"
 if [ "$sign_identity" = "-" ]; then
-    codesign --force --sign - "$macos_dir/spool"
+    codesign --force --sign - "$macos_dir/slat"
     codesign --force --sign - "$app_bundle"
 else
-    codesign --force --options runtime --timestamp --sign "$sign_identity" "$macos_dir/spool"
+    codesign --force --options runtime --timestamp --sign "$sign_identity" "$macos_dir/slat"
     codesign --force --options runtime --timestamp --sign "$sign_identity" "$app_bundle"
 fi
 

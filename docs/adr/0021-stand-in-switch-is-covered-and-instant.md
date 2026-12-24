@@ -4,7 +4,7 @@
 
 当前过渡策略是 `InstantTransition`，不执行渐隐渐现。未来动画只能扩展 `TransitionPolicy` / `TransitionKind` 并复用同一覆盖/撤离次序，不能重新发明第二条切换路径。
 
-AppKit 的 `NSWindowAnimationBehavior::None` 只作用于 Spool 自己创建的替身窗口。其他应用的窗口由跨进程 AX 写入控制，现有 `AXEnhancedUserInterface` 作用域 guard 是仓库确认的无动画路径；不能把 `NSAnimationContext` 或 `NSWindow` 属性误认为能控制外部窗口。
+AppKit 的 `NSWindowAnimationBehavior::None` 只作用于 Slat 自己创建的替身窗口。其他应用的窗口由跨进程 AX 写入控制，现有 `AXEnhancedUserInterface` 作用域 guard 是仓库确认的无动画路径；不能把 `NSAnimationContext` 或 `NSWindow` 属性误认为能控制外部窗口。
 
 ## 考虑过的方案
 

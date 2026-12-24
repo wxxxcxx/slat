@@ -6,9 +6,9 @@ Diff: `git diff --stat 681cf2e7..6dca9d69` → 13 files changed, 447 insertions(
 
 ## Tests (affected crates only, per dispatch)
 
-- `cargo test -p spool-domain`: **305 passed** (base 301)
-- `cargo test -p spool-platform`: lib **205 passed** (base 204), probe/bin **91 passed**
-- `cargo test -p spool-daemon`: **533 passed** (base 532)
+- `cargo test -p slat-domain`: **305 passed** (base 301)
+- `cargo test -p slat-platform`: lib **205 passed** (base 204), probe/bin **91 passed**
+- `cargo test -p slat-daemon`: **533 passed** (base 532)
 - `cargo fmt --all`: clean
 - `./scripts/check`: **not run** (dispatch hard constraint). The pre-commit hook independently ran the workspace-boundary, migration-ledger, IPC-schema, doc-contract, real-machine-preflight and desktop-lock guards; all passed. Coordinator runs the full gate at merge.
 
@@ -75,5 +75,5 @@ visibleFrame (0,25,1000,750), ring 6
 
 1. Read the ticket, ADR-0038 §6, the model doc, `command-flow.md` and the ticket-03/05 Underlay code.
 2. Sliced vertically: pure ring geometry → layout target → presentation level/routing → Underlay layer assertion → daemon end-to-end; each slice has its own deterministic test.
-3. Ran only `spool-domain`, `spool-platform` and `spool-daemon` tests plus `cargo fmt --all`; did not touch the desktop or run the full gate.
+3. Ran only `slat-domain`, `slat-platform` and `slat-daemon` tests plus `cargo fmt --all`; did not touch the desktop or run the full gate.
 4. Recorded the design answer, evidence JSON and this report; left real-machine items unchecked for ticket 07.

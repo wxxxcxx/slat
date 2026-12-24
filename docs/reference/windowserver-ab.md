@@ -5,7 +5,7 @@
 ## 强制公开路径
 
 ```sh
-SPOOL_WINDOWSERVER_PRIVATE_READS=off spool run
+SLAT_WINDOWSERVER_PRIVATE_READS=off slat run
 ```
 
 默认或 `auto` 使用新的 WindowServer frame 快路径。`off` 是控制组：跳过新的 frame/readback 与 window→display 快路径，继续使用原来的 AX/CG frame fallback。Space membership、display topology 与尺寸约束读取在两组中保持同一套既有实现，避免控制组本身因 Space 信息缺失而失真。
@@ -13,10 +13,10 @@ SPOOL_WINDOWSERVER_PRIVATE_READS=off spool run
 ## 指标导出
 
 ```sh
-SPOOL_WINDOWSERVER_METRICS_PATH=/tmp/spool-auto.json spool run
+SLAT_WINDOWSERVER_METRICS_PATH=/tmp/slat-auto.json slat run
 # quit
-SPOOL_WINDOWSERVER_PRIVATE_READS=off \
-SPOOL_WINDOWSERVER_METRICS_PATH=/tmp/spool-public.json spool run
+SLAT_WINDOWSERVER_PRIVATE_READS=off \
+SLAT_WINDOWSERVER_METRICS_PATH=/tmp/slat-public.json slat run
 # quit
 ```
 
@@ -36,7 +36,7 @@ SPOOL_WINDOWSERVER_METRICS_PATH=/tmp/spool-public.json spool run
 ## 只读 read benchmark
 
 ```sh
-swift run spool-windowserver-lab \
+swift run slat-windowserver-lab \
   --benchmark-reads <CGWindowID,CGWindowID,...> \
   --iterations 50
 ```
@@ -90,14 +90,14 @@ swift run spool-windowserver-lab \
 
 ## 真机功能 A/B（多显示器 + stand-in）
 
-> **历史记录（superseded）：** 本节保留当时 `⌘⌥` 拖动换位的观测事实。当前契约是 Spool 自有的 Slot Drag：从 Slot Drag Handle 拖到另一个平铺 Slot，交换内容且保持槽位几何；普通原生窗口与内容拖动不参与换位。见 [ADR 0020](../adr/0020-drag-to-slot-replaces-native-drag-drop.md)。
+> **历史记录（superseded）：** 本节保留当时 `⌘⌥` 拖动换位的观测事实。当前契约是 Slat 自有的 Slot Drag：从 Slot Drag Handle 拖到另一个平铺 Slot，交换内容且保持槽位几何；普通原生窗口与内容拖动不参与换位。见 [ADR 0020](../adr/0020-drag-to-slot-replaces-native-drag-drop.md)。
 
 2026-11-14 在 Built-in Retina + Mi Monitor 上，用 3+3 个 TextEdit 窗口验证：
 
 - 当时 auto 与 forced-public 都通过屏内 `⌘⌥` 拖动换位；该触发方式现已废止；
 - 无修饰拖动后立即 Manual Reconcile，2ms 采样均只有被拖走位置与目标容器两个 frame；
 - 最小化、应用隐藏、非当前 Space、固定尺寸 Calculator 均按预期释放/恢复成员；
-- Chrome 最小宽 626pt，在 465×507 容器中生成 Spool stand-in；真实窗口仅保留 1×46px 屏外交叠，关闭 Chrome 后 stand-in 被清理。
+- Chrome 最小宽 626pt，在 465×507 容器中生成 Slat stand-in；真实窗口仅保留 1×46px 屏外交叠，关闭 Chrome 后 stand-in 被清理。
 
 一次受控启动指标：
 

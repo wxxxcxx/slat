@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "4ea7bec4eec40e61e46db302eee290fb47b6235e",
   "profiles": {},
@@ -9,7 +9,7 @@
       "status": "PASS"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS"
     },
     {
@@ -28,7 +28,7 @@
       "status": "PASS"
     },
     {
-      "check": "cargo test -p spool-daemon reports 692 passed, 0 failed after the split, identical to the 692 passed, 0 failed baseline recorded before any file moved.",
+      "check": "cargo test -p slat-daemon reports 692 passed, 0 failed after the split, identical to the 692 passed, 0 failed baseline recorded before any file moved.",
       "status": "PASS"
     },
     {

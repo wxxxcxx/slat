@@ -52,7 +52,7 @@ input_shape = slot_handle 显形时的 visible_rects
 
 - 并集为空 → `setIgnoresMouseEvents(true)`，整窗穿透。
 - 并集非空 → 装这个并集，`setIgnoresMouseEvents(false)`。
-- 只有一条安装路径：`OverlayWindow::install_input_shape`。它是唯一同时写 `set_handles` 与 `setIgnoresMouseEvents` 的地方，`crates/spool-platform/src/overlay/tests.rs` 的结构断言锁定 `set_handles(` 的出现次数（安装 + 撤回两处）与 `setIgnoresMouseEvents(` 的四处，防止未来有人绕过并集单独装某个成员的形状。
+- 只有一条安装路径：`OverlayWindow::install_input_shape`。它是唯一同时写 `set_handles` 与 `setIgnoresMouseEvents` 的地方，`crates/slat-platform/src/overlay/tests.rs` 的结构断言锁定 `set_handles(` 的出现次数（安装 + 撤回两处）与 `setIgnoresMouseEvents(` 的四处，防止未来有人绕过并集单独装某个成员的形状。
 
 **为什么必须是并集而不是「谁的形状新谁装」**：两个成员的显形互相独立，但形状只有一个。若按「最近一次事件」装形状，指针停在分割线上时 Slot Drag Handle 的显现会被下一次 divider 呈现覆盖掉，反之亦然——表现是其中一个控件在另一个控件显形期间突然点不动。并集让两者共存，也让 `ShapeState` 的冻结语义（mouse down 冻结、mouse up 重算）对两个成员一致。
 
@@ -62,7 +62,7 @@ input_shape = slot_handle 显形时的 visible_rects
 
 规则：**一条接缝只画可达段。** 可达段 = 该接缝的 `visible_rects`（搭建时按窗口前后栈算出的差集）与线的几何矩形的交集，逐段一个 strip layer：
 
-- 一条接缝最多 N 段（N = 可达段数），每段一个 `CALayer`，由 `crates/spool-platform/src/overlay/divider.rs::visible_segments` 算出，纯函数、可单测。
+- 一条接缝最多 N 段（N = 可达段数），每段一个 `CALayer`，由 `crates/slat-platform/src/overlay/divider.rs::visible_segments` 算出，纯函数、可单测。
 - 完全被盖住 → 零段 → 该接缝不建任何图层（不是建一层再隐藏），因此不存在「画上去但看不见」的中间态。
 - 段集合不变时复用已有图层（只改 frame、颜色、不透明度），段数变化时增删，接缝消失时移除——与 Overlay 其他成员同一套复用规则。
 
@@ -94,8 +94,8 @@ Split Divider 迁出后，Underlay 不再承载任何交互入口：
 
 - `UnderlayPanel::attributes` 恒报 `handle_layer_count = 0`、`input_shape_rects` 为空；
 - `UnderlayPanel::apply` 不再安装形状、不再把 `setIgnoresMouseEvents` 置回 `false`；
-- `HandlePlan` 与 `handle_z` 从 `crates/spool-platform/src/underlay/plan.rs` 删除，`panel_frame` 回归纯 band 并集（不再为「画在 band 外的把手」撑大面板）；
-- `crates/spool-platform/src/layers/checks.rs` 把这两条变成硬规则：Underlay 报出任何 handle 层或非空形状即 `UnderlayHandleMembers` / `UnderlayInputShape` 违规。
+- `HandlePlan` 与 `handle_z` 从 `crates/slat-platform/src/underlay/plan.rs` 删除，`panel_frame` 回归纯 band 并集（不再为「画在 band 外的把手」撑大面板）；
+- `crates/slat-platform/src/layers/checks.rs` 把这两条变成硬规则：Underlay 报出任何 handle 层或非空形状即 `UnderlayHandleMembers` / `UnderlayInputShape` 违规。
 
 ## 与既有 ADR / 术语的关系
 
@@ -108,18 +108,18 @@ Split Divider 迁出后，Underlay 不再承载任何交互入口：
 | ADR-0038 §2（常驻 → 下面） | 继续成立，但豁免范围按 §1 判据开放；backdrop band 明确不在豁免内。 |
 | ADR-0022（Split Handle 跟随 Visible Space） | **保留**，Space 归属与 `visible_rects` 的「非当前 Space 一律 Idle」同源。 |
 | ADR-0029（私有 input shape 语义） | **原样沿用**，只是 Split Divider 也进这块形状。 |
-| `crates/spool-domain::presentation` | `SplitDividerPresentationSpec` 仍是三态与几何的唯一来源；`SplitHandlePlacement.visible_rects` 是新增的承载字段。 |
+| `crates/slat-domain::presentation` | `SplitDividerPresentationSpec` 仍是三态与几何的唯一来源；`SplitHandlePlacement.visible_rects` 是新增的承载字段。 |
 
 ## 后果
 
 ### 代码接缝
 
-- `crates/spool-domain/src/overlay/` —— `SplitHandlePlacement` 增加 `visible_rects`；`visible_rects_against` 成为差集的唯一实现；`reveals_at` 读承载字段而不是重算，保证「画哪里」与「点哪里」同源。
-- `crates/spool-daemon/src/engine_host/hover/divider.rs` —— `visible_rects_for` 是差集的唯一调用点；`crates/spool-daemon/src/engine_host/presentation.rs::stamp_divider_states` 同时刻 `state` 与 `visible_rects`。
-- `crates/spool-platform/src/overlay/split.rs` —— 图层注册表、绘制、可见段、成员并集。
-- `crates/spool-platform/src/overlay/divider.rs` —— 线几何、状态→`(alpha, visible)`、`visible_segments`。
-- `crates/spool-platform/src/overlay/window.rs::install_input_shape` —— 唯一的形状安装点。
-- `crates/spool-daemon/src/level_dispatch.rs` —— `update_split_handles_for_space` 路由到 Overlay；`PointerOrigin::Local` 门语义不变（Overlay 面板上的点击就是 Local）。
+- `crates/slat-domain/src/overlay/` —— `SplitHandlePlacement` 增加 `visible_rects`；`visible_rects_against` 成为差集的唯一实现；`reveals_at` 读承载字段而不是重算，保证「画哪里」与「点哪里」同源。
+- `crates/slat-daemon/src/engine_host/hover/divider.rs` —— `visible_rects_for` 是差集的唯一调用点；`crates/slat-daemon/src/engine_host/presentation.rs::stamp_divider_states` 同时刻 `state` 与 `visible_rects`。
+- `crates/slat-platform/src/overlay/split.rs` —— 图层注册表、绘制、可见段、成员并集。
+- `crates/slat-platform/src/overlay/divider.rs` —— 线几何、状态→`(alpha, visible)`、`visible_segments`。
+- `crates/slat-platform/src/overlay/window.rs::install_input_shape` —— 唯一的形状安装点。
+- `crates/slat-daemon/src/level_dispatch.rs` —— `update_split_handles_for_space` 路由到 Overlay；`PointerOrigin::Local` 门语义不变（Overlay 面板上的点击就是 Local）。
 - 探针：`underlay_contract` 换成「band only、零 handle 层、零形状、band 像素穿透」；`overlay_contract` 增加 `split_dividers` 事实与合并形状。
 
 ### 不做

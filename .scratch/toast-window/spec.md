@@ -10,7 +10,7 @@
 1. **载体冗余与脆弱**：每增加一个 Known Space 就多维护一份 Toast 呈现槽位；首次切到尚未建面板的 Space 时要懒建 Overlay 并等待 Space affinity 回读，若过渡期间面板被系统绑定到错误 Space 触发重建，已在途的 Toast 会直接被丢弃。
 2. **切换 Space 显示延迟明显**：
    - Space 切换的 Toast 目前挂在整趟 reconcile 的末尾；`SpaceChanged` 会立刻失效后台 AX 窗口快照，使事件后的第一趟 tick 必然延迟重排等待快照采集，再叠加布局同步与面板准备，用户切完 Space 后要等很久才看到 `3 / 4`。
-   - 通过 spool 自身快捷键切 Space 时，主线程在合成手势后还要同步轮询等待系统过渡完成，Toast 被卡在整段过渡读回之后才出现。
+   - 通过 slat 自身快捷键切 Space 时，主线程在合成手势后还要同步轮询等待系统过渡完成，Toast 被卡在整段过渡读回之后才出现。
 
 ## 解决方案
 
@@ -20,12 +20,12 @@
    - 无 Toast 播放时保持常驻空画板（零子图层），发 Toast 时只做图层挂载与 Core Animation 播放，消除窗口 order-in 延迟与抖动。
    - 多显示器下保持全局 latest-wins：新 Toast 落在目标显示器的 `visibleFrame` 顶部居中，并立即撤掉其他显示器仍在途的旧 Toast。
 2. **将 Space 切换 Toast 的触发点从 reconcile 末尾彻底解耦**：
-   - **spool 快捷键切 Space**：在目标 Space 与所属显示器解析完成、派发系统切换之前立即预发 `3 / 4`，使过渡动画期间即可看到提示；连按多次靠 latest-wins 自动替换为最新目标；随后系统落地通知到达同一 Space 时不重复弹出；若切换被拒绝或未生效，则回退去重状态以免影响下次切换。
+   - **slat 快捷键切 Space**：在目标 Space 与所属显示器解析完成、派发系统切换之前立即预发 `3 / 4`，使过渡动画期间即可看到提示；连按多次靠 latest-wins 自动替换为最新目标；随后系统落地通知到达同一 Space 时不重复弹出；若切换被拒绝或未生效，则回退去重状态以免影响下次切换。
    - **系统原生手势/快捷键切 Space**：在 `SpaceChanged` 系统事件入口立即按目标显示器的 Space 条发出 Toast，绕开 AX 快照失效门、reconcile 布局同步与拖拽/稳定门。
 
 ## 用户故事
 
-1. 作为一名 macOS 平铺窗口管理器用户，我想在按下 spool 切 Space 快捷键的瞬间就看到目标序号提示（如 `3 / 4`），以便在系统过渡动画期间就确认自己切到了哪一屏，而不必等过渡和布局同步全部结束。
+1. 作为一名 macOS 平铺窗口管理器用户，我想在按下 slat 切 Space 快捷键的瞬间就看到目标序号提示（如 `3 / 4`），以便在系统过渡动画期间就确认自己切到了哪一屏，而不必等过渡和布局同步全部结束。
 2. 作为一名频繁连按快捷键连续切多个 Space 的用户，我想每次按键都立即把前一条 Toast 替换成最新目标序号，且切完落地后不再重复弹第二遍，以便视觉反馈干脆利落。
 3. 作为一名通过系统原生手势或系统快捷键切 Space 的用户，我想在系统通知到达后立即看到 `3 / 4`，不再被后台 AX 窗口快照重新采集或布局重排拖慢。
 4. 作为一名同时在多个 Space 工作的用户，我想 Toast 独立于每个 Space 的 Interaction Overlay 运行，不再因为某个 Space 首次访问懒建面板或 affinity 重建而延迟或丢失提示。
@@ -50,10 +50,10 @@
 - **跨层交互契约与可观测事实**：
   - 引擎交互端口的 Toast 呈现契约以目标显示器标识、显示器整屏矩形与可用区矩形为锚点，不再以 `SpaceId` 作为窗口键；同步提供显示器集合变更的同步入口以维护常驻窗口生命周期。
   - 将 `active_toast_count` 从 `OverlayPanelFacts` 中移除，为独立 Toast 窗口建立专属事实快照 `ToastWindowFacts`（覆盖 `window_level`、collection behavior 全部四个位、`ignores_mouse_events`、`active_toast_count` 与 frame），并在确定性测试中显式断言 `collectionBehavior` 防止重演缺失位导致窗口进入 Mission Control 的历史事故。
-  - 诊断继续沿用既有 `desktop` 分类与失败日志，不新增诊断分类枚举，也不强制接入 `spool status`。
+  - 诊断继续沿用既有 `desktop` 分类与失败日志，不新增诊断分类枚举，也不强制接入 `slat status`。
 - **Space 切换触发与去重机制**：
   - 移除 reconcile 末尾的 Space Toast 触发点。
-  - spool 快捷键触发切 Space 时，在解析完目标 Space 与所属显示器后、派发切换手势之前立即预发 `3 / 4` Toast，并将去重状态机推进到目标 Space；若切换最终失败、被拒或未发生变化，将去重状态机回退至实际当前 Space。
+  - slat 快捷键触发切 Space 时，在解析完目标 Space 与所属显示器后、派发切换手势之前立即预发 `3 / 4` Toast，并将去重状态机推进到目标 Space；若切换最终失败、被拒或未发生变化，将去重状态机回退至实际当前 Space。
   - 系统原生切换触发 `SpaceChanged` 时，在事件处理入口（AX 重注册、shape 刷新、backdrop 提交与 `mark_dirty` 之前）直接读取轻量显示器 Space 清单判定落地并立即发 Toast；若当前 Space 与已预发目标相同则跳过不重复发；首次启动观察与单 Space 显示器仍保持静默。
   - 原生切换暂不引入私有通知 SPI（`SLSRegisterConnectionNotifyProc`）。
 - **文档与 ADR 修订**：
@@ -67,7 +67,7 @@
   1. **领域呈现层**：验证 `ToastWindowPresentationSpec` 默认策略（层级、collection behavior 四位与点击穿透）及既有 `ToastPresentationSpec` / `ToastText` 六场景行为不变。
   2. **平台 Toast 窗口层**：通过 `ToastWindowFacts` 显式断言 AppKit 窗口层级、四个 collection behavior 位与无条件点击穿透；验证每显示器常驻窗口增删与尺寸变更、跨屏全局 latest-wins、全局清理保留常驻窗口，以及 `OverlayPanelFacts` 已完全解耦 Toast。
   3. **Daemon 引擎宿主层（最高确定性 seam）**：复用既有 fake desktop + fake interaction 宿主测试，验证：
-     - spool 快捷键切 Space 在切换执行前即发出 Toast，且随后同一目标的 `SpaceChanged` 不重复发；
+     - slat 快捷键切 Space 在切换执行前即发出 Toast，且随后同一目标的 `SpaceChanged` 不重复发；
      - 切换失败/被拒时去重状态回退，后续重切同一目标仍正常弹出；
      - 系统原生 `SpaceChanged` 在 AX 快照失效/预热中且 reconcile 未运行时即刻发出 Toast；
      - 启动首次观察不发、单 Space 不发、其余五类场景（Monocle、平铺开关、Stage Manager 暂停、窗口层级、比例预设、显示器聚焦/迁移）全部正常路由到目标显示器。
@@ -77,7 +77,7 @@
 
 - 不引入私有 `SLSRegisterConnectionNotifyProc` 订阅更早的系统原生 Space 切换事件（保留为真机实测后的后续独立议题）。
 - 不修改 Toast 视觉样式、动画曲线、文案内容与 `toast` 配置项 schema。
-- 不将 `ToastWindowFacts` 暴露到 `spool status` 或 IPC 协议。
+- 不将 `ToastWindowFacts` 暴露到 `slat status` 或 IPC 协议。
 - 不改动其他三类屏幕对象（Interaction Overlay、Underlay、Proxy）的 per-Space 模型与 `can_join_all_spaces = false` 约束。
 
 ## 补充说明

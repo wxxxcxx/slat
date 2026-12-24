@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/underlay-focus-border/issues/01-replace-focus-ring-with-underlay-focus-border.md",
   "outcome": "PASS",
   "runtime_commit": "2463eebca2d7cd2f92d23c7c57ff209f0fa01748",
@@ -45,12 +45,12 @@
     }
   ],
   "deterministic_assertions": [
-    "BackdropState::Focused is a resident Underlay band with White@0.65 2.0pt border, White@0.06 tint, no glow, BelowNormal(1) level, overlay_paint None, and a 200ms transition token (crates/spool-domain/src/presentation/tests.rs::the_focused_border_is_a_quiet_resident_underlay_hairline).",
-    "BackdropSurfaceKey::Focused is a Space-level singleton key; BackdropCandidates.focused emits it only below Drag*/Maximized/SplitResize and yields to drag states and maximize (crates/spool-domain/src/backdrop/tests.rs::focused_border_uses_the_singleton_key_and_yields_to_drag_and_maximize).",
-    "present_backdrop passes only a live focus event naming a window in the current Space's window_chain, never view.focus_owner fallback; focus changes and Space landings call present_backdrop (crates/spool-daemon/src/engine_host/standins/floating.rs; crates/spool-daemon/src/engine_host/focus/change.rs).",
-    "A live-focused tiled window paints BackdropSurfaceKey::Focused; unmanaged focus and no focus hide it; focus switches reuse the singleton key with a new container rect (crates/spool-daemon/src/engine_host/tests/focus/focused_border.rs).",
-    "Same-Space Focused layer moves and resizes via a CATransaction with 200ms ease-out and setDisableActions(false), using a union transition panel and old-rect placement so position actually moves; a new Focused layer never animates, and hidden Spaces clear layers so cross-Space return lands directly (crates/spool-platform/src/underlay/panel.rs; crates/spool-platform/src/underlay/lifecycle.rs; structural test focused_layer_animates_only_when_reused_and_moved_within_a_space).",
-    "The flashing focus ring pipeline and focusRing config are removed (presentation/focus_ring.rs, overlay/focus_ring.rs, FocusRingRegistry, play_focus_ring, focusRing parsing/defaults); legacy focusRing keys load with an unknown-key warning and siblings intact (crates/spool-config/src/parse/tests/unknown_keys.rs::a_legacy_focus_ring_key_only_warns_and_keeps_its_siblings; crates/spool-config/src/files/tests.rs).",
+    "BackdropState::Focused is a resident Underlay band with White@0.65 2.0pt border, White@0.06 tint, no glow, BelowNormal(1) level, overlay_paint None, and a 200ms transition token (crates/slat-domain/src/presentation/tests.rs::the_focused_border_is_a_quiet_resident_underlay_hairline).",
+    "BackdropSurfaceKey::Focused is a Space-level singleton key; BackdropCandidates.focused emits it only below Drag*/Maximized/SplitResize and yields to drag states and maximize (crates/slat-domain/src/backdrop/tests.rs::focused_border_uses_the_singleton_key_and_yields_to_drag_and_maximize).",
+    "present_backdrop passes only a live focus event naming a window in the current Space's window_chain, never view.focus_owner fallback; focus changes and Space landings call present_backdrop (crates/slat-daemon/src/engine_host/standins/floating.rs; crates/slat-daemon/src/engine_host/focus/change.rs).",
+    "A live-focused tiled window paints BackdropSurfaceKey::Focused; unmanaged focus and no focus hide it; focus switches reuse the singleton key with a new container rect (crates/slat-daemon/src/engine_host/tests/focus/focused_border.rs).",
+    "Same-Space Focused layer moves and resizes via a CATransaction with 200ms ease-out and setDisableActions(false), using a union transition panel and old-rect placement so position actually moves; a new Focused layer never animates, and hidden Spaces clear layers so cross-Space return lands directly (crates/slat-platform/src/underlay/panel.rs; crates/slat-platform/src/underlay/lifecycle.rs; structural test focused_layer_animates_only_when_reused_and_moved_within_a_space).",
+    "The flashing focus ring pipeline and focusRing config are removed (presentation/focus_ring.rs, overlay/focus_ring.rs, FocusRingRegistry, play_focus_ring, focusRing parsing/defaults); legacy focusRing keys load with an unknown-key warning and siblings intact (crates/slat-config/src/parse/tests/unknown_keys.rs::a_legacy_focus_ring_key_only_warns_and_keeps_its_siblings; crates/slat-config/src/files/tests.rs).",
     "RM-UNDERLAY-FOCUS-001 is registered bidirectionally in docs/agents/real-machine-regression.md and scripts/real-machine-regression as human-required, marked 待人工验收 and unchecked; ADR-0029, ADR-0038 and GLOSSARY are updated."
   ],
   "review_reports": {

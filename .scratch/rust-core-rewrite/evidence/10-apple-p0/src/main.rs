@@ -30,10 +30,10 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const TITLE_MAIN: &str = "Spool P0 A Main";
-const TITLE_HELPER: &str = "Spool P0 A Helper";
-const TITLE_AX: &str = "Spool P0 AX Helper";
-const TITLE_HANG: &str = "Spool P0 AX Hung";
+const TITLE_MAIN: &str = "Slat P0 A Main";
+const TITLE_HELPER: &str = "Slat P0 A Helper";
+const TITLE_AX: &str = "Slat P0 AX Helper";
+const TITLE_HANG: &str = "Slat P0 AX Hung";
 const MAIN_X: f64 = 620.0;
 const HELPER_X: f64 = 120.0;
 const WIN_Y: f64 = 300.0;
@@ -85,7 +85,7 @@ fn main() {
         Some("skylight") => run_skylight_probe(),
         Some("all") => run_all(),
         _ => {
-            eprintln!("usage: spool-p0-probes <all|appkit|ax|skylight|appkit-helper|ax-helper PATH|ax-hang PATH>");
+            eprintln!("usage: slat-p0-probes <all|appkit|ax|skylight|appkit-helper|ax-helper PATH|ax-hang PATH>");
             std::process::exit(2);
         }
     };
@@ -318,9 +318,9 @@ fn run_ax_probe() -> Result<(), String> {
         if !trusted { return Err("Accessibility permission is not granted to the probe process".into()); }
     }
 
-    let temp = std::env::temp_dir().join(format!("spool-p0-ax-{}.id", std::process::id()));
-    let ready = std::env::temp_dir().join(format!("spool-p0-ax-{}.ready", std::process::id()));
-    let trigger = std::env::temp_dir().join(format!("spool-p0-ax-{}.trigger", std::process::id()));
+    let temp = std::env::temp_dir().join(format!("slat-p0-ax-{}.id", std::process::id()));
+    let ready = std::env::temp_dir().join(format!("slat-p0-ax-{}.ready", std::process::id()));
+    let trigger = std::env::temp_dir().join(format!("slat-p0-ax-{}.trigger", std::process::id()));
     let _ = fs::remove_file(&temp);
     let _ = fs::remove_file(&ready);
     let _ = fs::remove_file(&trigger);
@@ -439,7 +439,7 @@ fn run_ax_probe() -> Result<(), String> {
     let _ = child.kill(); let _ = child.wait(); let _ = fs::remove_file(&temp); let _ = fs::remove_file(&ready); let _ = fs::remove_file(&trigger);
     result?;
 
-    let hang_path = std::env::temp_dir().join(format!("spool-p0-hang-{}.id", std::process::id()));
+    let hang_path = std::env::temp_dir().join(format!("slat-p0-hang-{}.id", std::process::id()));
     let _ = fs::remove_file(&hang_path);
     let mut hang = Command::new(std::env::current_exe().unwrap())
         .arg("ax-hang").arg(&hang_path)
@@ -630,7 +630,7 @@ fn run_skylight_probe() -> Result<(), String> {
     let app = NSApplication::sharedApplication(mtm);
     _ = app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     app.finishLaunching();
-    let window = make_window(mtm, "Spool P0 SkyLight", 1000.0, 250.0, 480.0, 320.0);
+    let window = make_window(mtm, "Slat P0 SkyLight", 1000.0, 250.0, 480.0, 320.0);
     window.setMinSize(NSSize::new(320.0, 200.0));
     window.setMaxSize(NSSize::new(900.0, 700.0));
     window.setContentMinSize(NSSize::new(320.0, 200.0));

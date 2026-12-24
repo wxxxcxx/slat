@@ -344,7 +344,7 @@ print("afterBars: \(afterBars)")
 print("samples=\(samples.count)")
 
 struct Output: Encodable {
-    let schema = "spool-space-animation-proto-v1"
+    let schema = "slat-space-animation-proto-v1"
     let recordedAt: String
     let label: String
     let T: Int

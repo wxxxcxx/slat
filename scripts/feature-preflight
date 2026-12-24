@@ -106,7 +106,7 @@ def main() -> int:
 
     blocked = sorted(name for name, status in profiles.items() if status == "BLOCKED")
     payload = {
-        "schema": "spool-feature-preflight-v1",
+        "schema": "slat-feature-preflight-v1",
         "profiles": profiles,
         "blocked": blocked,
         "display_count": display_count,

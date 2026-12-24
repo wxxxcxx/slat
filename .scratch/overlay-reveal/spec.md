@@ -17,7 +17,7 @@
 
 ## 设计决策（Q1–Q9 全部定稿）
 
-1. **Seam 位置（Q1）**：新建纯进程内深模块 `OverlayReveal`（`crates/spool-daemon/src/engine_host/overlay_reveal/mod.rs`），接收读取接口 `HandleFrameReading`、注入时钟 `Instant`、当前 Space、placements 与手势冻结状态，**不持有 `InteractionOverlay` adapter**，返回结构化的声明式结果由 `EngineHost` 下发。**零平台层改动**：`input_shape` 并集继续唯一留在 `spool-platform/src/overlay/window.rs` 的 `OverlayWindow::install_input_shape`（ADR-0045 §2 契约原样保留）。
+1. **Seam 位置（Q1）**：新建纯进程内深模块 `OverlayReveal`（`crates/slat-daemon/src/engine_host/overlay_reveal/mod.rs`），接收读取接口 `HandleFrameReading`、注入时钟 `Instant`、当前 Space、placements 与手势冻结状态，**不持有 `InteractionOverlay` adapter**，返回结构化的声明式结果由 `EngineHost` 下发。**零平台层改动**：`input_shape` 并集继续唯一留在 `slat-platform/src/overlay/window.rs` 的 `OverlayWindow::install_input_shape`（ADR-0045 §2 契约原样保留）。
 2. **成员建模（Q2）**：显式建模 Slot Drag Handle 与 Split Divider 两类具体成员，内部共享遮挡快照、dirty 生命周期与纯计时显现机制，不引入泛化 `dyn OverlayMember` 插件注册表。
 3. **领域命名与校准（Q3 + Q9）**：在 `GLOSSARY.md` 中用 **Overlay Reveal** 取代单边旧词条 `Slot Handle Presenter`，补齐 **Visible Difference** 词条，校准 `Slot Drag Handle` 为「指针悬停的平铺 Slot」，校准 ADR-0043 §5 过期 `≈80ms` 为 `0ms`。
 4. **状态机与延迟常量（Q6）**：保留现有体感——入延迟均为 `0ms`，出延迟 Slot `150ms`（`SLOT_DRAG_HANDLE_EXIT_DELAY`）、Divider `120ms`（`SPLIT_DIVIDER_EXIT_DELAY`）；删除零引用死常量 `SPLIT_DIVIDER_ENTER_DELAY`。模块内部收拢为共用退出滞后计时原语（Divider 另持 `Dragging` 覆盖态），**保持 Slot 与 Divider 两类成员的显现裁决互不覆盖**（满足 ADR-0045 约束）。
@@ -31,7 +31,7 @@
 
 ## 非目标
 
-- 不修改 `crates/spool-platform`（不触碰 `OverlayWindow::install_input_shape` 及其源码结构断言）。
+- 不修改 `crates/slat-platform`（不触碰 `OverlayWindow::install_input_shape` 及其源码结构断言）。
 - 不改变两类控件的视觉样式、热区尺寸、指针归属规则（`hovered_tiled_window`）或退出防抖时长（150ms / 120ms）。
 - 不涉及替身控件的 `Hover Reveal`。
 

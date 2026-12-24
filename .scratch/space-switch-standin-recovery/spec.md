@@ -23,7 +23,7 @@
 3. **`capture_failed` 状态一致**：
    - `standin_host/engine.rs` 处理截屏失败显示空白占位时，确保与 `ManagedStandIns` 内部状态一致（不出现日志声称展示占位但实际未呈现的分裂）。
 4. **可观测性（`dump`）**：
-   - `spool status --windows --json` 反映代理窗口实际是否已呈现（避免把仅存在 `LayoutMemory` 但未呈现的替身误报为正常在屏）。
+   - `slat status --windows --json` 反映代理窗口实际是否已呈现（避免把仅存在 `LayoutMemory` 但未呈现的替身误报为正常在屏）。
 
 ## 4. 验证策略
 

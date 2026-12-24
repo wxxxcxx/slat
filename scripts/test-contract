@@ -5,12 +5,12 @@ repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
 ./scripts/check-ipc-schema
-cargo test -p spool-ipc
-swift_binary=$(mktemp "${TMPDIR:-/tmp}/spool-ipc-contract.XXXXXX")
+cargo test -p slat-ipc
+swift_binary=$(mktemp "${TMPDIR:-/tmp}/slat-ipc-contract.XXXXXX")
 trap 'rm -f "$swift_binary"' EXIT HUP INT TERM
 swiftc -o "$swift_binary" \
-    Sources/SpoolIPCClient/Generated/SpoolProtocol.generated.swift \
-    Sources/SpoolIPCClient/RPCValue.swift \
+    Sources/SlatIPCClient/Generated/SlatProtocol.generated.swift \
+    Sources/SlatIPCClient/RPCValue.swift \
     fixtures/ipc/ContractCheck.swift
 "$swift_binary" fixtures/ipc
 echo "IPC contract checks passed."

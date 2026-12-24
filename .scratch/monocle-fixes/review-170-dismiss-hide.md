@@ -4,8 +4,8 @@ Base: `af118f96`. Commits: `efa50d27` (hide + explicit retire), `27c80916` (revi
 Reviews run as two parallel `reviewer` subagents against `git diff af118f96...HEAD`.
 
 Raw reports:
-- Standards axis: `/Users/W/.pi/agent/sessions/--Users-W-.orca-workspaces-spool-impl-170-dismiss-hide--/subagent-artifacts/c87b5bbf-d8a4-4ad4-bf01-67982f2c2e51_reviewer_output.md`
-- Spec axis: `/Users/W/.pi/agent/sessions/--Users-W-.orca-workspaces-spool-impl-170-dismiss-hide--/subagent-artifacts/f5d6f821-556a-423c-88a0-0236261693e1_reviewer_output.md`
+- Standards axis: `/Users/W/.pi/agent/sessions/--Users-W-.orca-workspaces-slat-impl-170-dismiss-hide--/subagent-artifacts/c87b5bbf-d8a4-4ad4-bf01-67982f2c2e51_reviewer_output.md`
+- Spec axis: `/Users/W/.pi/agent/sessions/--Users-W-.orca-workspaces-slat-impl-170-dismiss-hide--/subagent-artifacts/f5d6f821-556a-423c-88a0-0236261693e1_reviewer_output.md`
 - The exact diff both reviewed: `/tmp/review-170-diff.txt` (regenerated before the follow-up commits, so the second commit's hunks were reviewed by reading the tree).
 
 ## 规范 (standards axis, raw)
@@ -34,14 +34,14 @@ Raw reports:
 
 | Finding | Fix | Where |
 | --- | --- | --- |
-| Standards (1), spec (d): stale "ticket 07" / "dismiss clears the cache" docs | rewritten to the resident-proxy rule | `spool-platform/src/proxy.rs`, `spool-platform/src/system_standin/presenter.rs`, `spool-daemon/src/standin_host/traits.rs`, `spool-domain/src/standin/presenter.rs` |
-| Standards (2)(3): two retire names, one hiding by default | dropped `EngineStandIns::retire_standin`; `StandInPresenter::retire` is the single destroy API and `ManagedStandIns` overrides it explicitly; the default remains only for presenters without resident proxies | `spool-daemon/src/standin_host/{traits,presenter,engine}.rs`, eight call sites |
+| Standards (1), spec (d): stale "ticket 07" / "dismiss clears the cache" docs | rewritten to the resident-proxy rule | `slat-platform/src/proxy.rs`, `slat-platform/src/system_standin/presenter.rs`, `slat-daemon/src/standin_host/traits.rs`, `slat-domain/src/standin/presenter.rs` |
+| Standards (2)(3): two retire names, one hiding by default | dropped `EngineStandIns::retire_standin`; `StandInPresenter::retire` is the single destroy API and `ManagedStandIns` overrides it explicitly; the default remains only for presenters without resident proxies | `slat-daemon/src/standin_host/{traits,presenter,engine}.rs`, eight call sites |
 | Standards (4): repeated ADR-0024 comments | one-line comments at the sites, full rationale in `retire`'s doc and `dismiss_misplaced_proxy` | eight `engine_host` call sites |
-| Standards (5): `retain_presented` duplication | `self.retire(id)` + explicit `last_screenshots.remove(id)`; `forget_managed_window` deleted | `spool-daemon/src/standin_host/engine.rs`, `managed.rs` |
+| Standards (5): `retain_presented` duplication | `self.retire(id)` + explicit `last_screenshots.remove(id)`; `forget_managed_window` deleted | `slat-daemon/src/standin_host/engine.rs`, `managed.rs` |
 | Standards (6): routing unasserted | engine fake records `retire:N`; nine `engine_host` tests now assert `retire:N` on Space-change paths (rules moves, container/Space membership, pending rebuild, display-change rebuild, settled-pass budget, misplaced stand-in ×2, transition Space mismatch), while `a_second_rect_mismatch_dismisses_and_rebuilds_from_the_cached_rect` still asserts `dismiss:N` | `engine_host/tests/support/standins.rs` + nine test files |
 | Standards (7): stale test name | renamed to `dismiss_invalidates_inflight_work_and_hides_the_stand_in_exactly_once`; ledger records the rename and its replacement evidence | `standin_host/tests/lifecycle.rs`, `.scratch/rust-core-rewrite/test-ledger.toml` |
-| Standards (8): misplaced doc | `ensure_standin`'s paragraph moved onto `ensure_standin` | `spool-platform/src/system_standin/presenter.rs` |
-| Spec (a): `debug_assert` panic risk | assert removed; `hide` of a never-created proxy is a no-op and the doc says why | `spool-platform/src/system_standin/presenter.rs` |
+| Standards (8): misplaced doc | `ensure_standin`'s paragraph moved onto `ensure_standin` | `slat-platform/src/system_standin/presenter.rs` |
+| Spec (a): `debug_assert` panic risk | assert removed; `hide` of a never-created proxy is a no-op and the doc says why | `slat-platform/src/system_standin/presenter.rs` |
 | Spec (b): over-retire on a rect mismatch | `dismiss_misplaced_proxy` retires only for `StandInMismatch::Space`; a `::Rect` mismatch hides (same Space) | `engine_host/standins/space.rs`, `space_rebuild.rs` |
 | Spec (c): transition branch asymmetry | the cover-only interruption hides (its Space did not change, it only left the visible set); both branches now hide | `engine_host/transition/host.rs` |
 

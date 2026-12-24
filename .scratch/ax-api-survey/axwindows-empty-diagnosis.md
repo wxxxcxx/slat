@@ -1,10 +1,10 @@
 # AXWindows 对 Orca / Ghostty 返回空数组：诊断
 
-> **2026-11-26 注：** CLI 入口已合并为 `spool status --windows`；RPC 方法 `dump` 保留。下文命令拼写为当时记录。
+> **2026-11-26 注：** CLI 入口已合并为 `slat status --windows`；RPC 方法 `dump` 保留。下文命令拼写为当时记录。
 
 > 2026-11-25 13:38–13:58 CST。分支 `wxxxcxx/axwindows-empty`，基 main `55f8c0d2`。
 > 机器：macOS 27.0.1（26A434），arm64，单显示器 1920×1080（Mi Monitor）。
-> 方法：只读。只用 AX 读、`CGWindowListCopyWindowInfo`、SkyLight 的 Space 查询与 `spool dump/tree/status`；
+> 方法：只读。只用 AX 读、`CGWindowListCopyWindowInfo`、SkyLight 的 Space 查询与 `slat dump/tree/status`；
 > 没有点按、没有移动 / 最小化 / 关闭任何窗口、没有切 Space、没有重启或停止 daemon。
 > 测量期间另一个验证 worker 在桌面与 daemon 上活动（见 §6 的环境噪声）。
 
@@ -18,7 +18,7 @@
    为空时照样返回该窗口的 `AXUIElement`，`_AXUIElementGetWindow` 能解析出 CGWindowID，
    `AXRole/AXSubrole/AXTitle/AXPosition/AXSize/AXCloseButton/IsAttributeSettable` 全部正常。
    所以空的只是**枚举**这一个属性，窗口本身没有坏。
-3. **对 Spool 的实际影响是「facts 缺失 + 写入找不到元素 + 观察者注册不到窗口」，不是窗口消失。**
+3. **对 Slat 的实际影响是「facts 缺失 + 写入找不到元素 + 观察者注册不到窗口」，不是窗口消失。**
    CG 仍是 inventory，窗口不会从快照或树里掉出去（ADR-0032 也明确保护已有链成员）；
    但整代快照没有这些窗口的 facts、`locate_window` 返回 `None`、observer 不会为它们注册通知，
    而 `AXWindows` 的空结果**不产生任何错误记录**，所以诊断上无从区分「没有窗口」和「这次读不到」。
@@ -146,7 +146,7 @@ PASS: AXWindows emptiness tracks the active Space for every app
 
 ### 3.1 `window_snapshot`：窗口不会消失，但整代没有 facts
 
-`capture()`（`crates/spool-platform/src/window_snapshot.rs:585`）的 inventory 来自
+`capture()`（`crates/slat-platform/src/window_snapshot.rs:585`）的 inventory 来自
 `cg::enumerate_all()`，不是 AX。窗口按 CG 事实保留在 `WindowSnapshot.windows` 里；
 AX 只用于 enrichment：
 
@@ -165,7 +165,7 @@ for element in elements {
 ### 3.2 dump / 保留事实：显示的是旧值
 
 `publish()`（`window_snapshot.rs:273-300`）只对**这一代读到了 facts** 的窗口刷新
-`recent_window_facts`；读不到的窗口保留上一代。`spool dump` 的 title / pid / onscreen
+`recent_window_facts`；读不到的窗口保留上一代。`slat dump` 的 title / pid / onscreen
 全部来自 `recent_window_snapshot`（`engine_host.rs:2352`），所以：
 
 - Space #1 活动时（旧 daemon 59102），dump 里 Space #3987 的 3 个 Ghostty 窗口仍然显示
@@ -181,7 +181,7 @@ for element in elements {
 `title/subrole/frame` 填 `None`。这些是 `LiveWindow` 的合法值，不是 Option，
 所以下游看到的是「这个窗口没有标题栏、不能移动、不能缩放、没有最小化」。
 
-`LiveWindow::has_accessibility_facts()`（`spool-domain/src/window.rs`）能识别这种形态，
+`LiveWindow::has_accessibility_facts()`（`slat-domain/src/window.rs`）能识别这种形态，
 ADR-0032 因此规定：
 
 - **已在链里的窗口**：`classified == Floating && already_in_chain && !has_accessibility_facts()`
@@ -197,7 +197,7 @@ ADR-0032 因此规定：
 `control_capabilities`（`accessibility.rs:247`）。
 
 日常布局不会去写别的 Space 的窗口：写入前有 `LiveWindow::is_layout_writable()`
-（`spool-domain/src/window.rs:60`）把关，它要求 `is_on_screen`；非当前 Space 的窗口在 CG 里
+（`slat-domain/src/window.rs:60`）把关，它要求 `is_on_screen`；非当前 Space 的窗口在 CG 里
 `is_on_screen=false`（`window.rs` 的注释明确把这条当作 off-Space 的事实）。风险集中在
 **Space 切换/启动的过渡窗口**：CG 已经报告 on-screen、而 `AXWindows` 还没恢复的那一代，
 写入会得到假的「窗口不存在」。ADR-0032「失败向前」+ 现有的 settled-mismatch 重试是
@@ -229,7 +229,7 @@ survey 的结论 9 说「成功但空数组必须先当作读不到」——现�
 
 ### 3.7 一个容易误读的旁证
 
-`spool status` 的 `Active System Windows` 显示
+`slat status` 的 `Active System Windows` 显示
 `(Window list unavailable: AX window snapshot is warming is unavailable)`。这是
 `SnapshotCacheState::valid_snapshot`（`window_snapshot.rs:190-205`）的**快照代次**
 状态（warming / invalidated），不是本问题的空 `AXWindows`；不要把它当成证据。
@@ -245,7 +245,7 @@ survey 的结论 9 说「成功但空数组必须先当作读不到」——现�
 对第二种记一条 per-PID 的 `Unavailable("no window on the active Space")`
 （或专门的 `enumeration_unavailable`），不要记成成功。
 
-- 收益：`dump` / 日志 / 未来的 `spool status` 终于能回答「为什么这个应用没有 facts」。
+- 收益：`dump` / 日志 / 未来的 `slat status` 终于能回答「为什么这个应用没有 facts」。
 - 风险：菜单栏型 agent（AutoFill、loginwindow 等）本来就没有窗口，会产生噪声——
   只在 CG 确实列出该 pid 的真实窗口（layer 0、>50×50）时记。
 - 权限：无。
@@ -312,7 +312,7 @@ Orca 的该属性存在且为 false。设为 true 可以让 Chromium 构建渲�
 - 它是对**别的进程**的写，会改变该应用的 a11y 行为与 CPU，且每次启动都要重设；
 - 需要用户/产品层面的同意，不能作为快照的隐式副作用。
 
-如果将来 Spool 需要 Electron 应用的**窗口内容**（而不只是几何），再单独设计。
+如果将来 Slat 需要 Electron 应用的**窗口内容**（而不只是几何），再单独设计。
 
 ### 4.8 建议
 
@@ -422,7 +422,7 @@ Orca（wid 179858）、Ghostty（wid 183472）全部返回 code 0 且 subrole = 
 - **Space 不是我切的。** 13:47 左右另一个 worker 把当前 Space 从 #1 切到 #3987，正好形成
   §1.1 的前后对照。我全程只读；没有点按、没有移动 / 最小化 / 关闭窗口、没有切 Space
   或重启 daemon。
-- **daemon 重启了几次。** 观察期间 `spool run` 的 pid 从 59102 → 74007（13:53:43）→ 74857
+- **daemon 重启了几次。** 观察期间 `slat run` 的 pid 从 59102 → 74007（13:53:43）→ 74857
   （13:55:48），不是我发起的（我只跑了 `dump/tree/status`）。因此 §3.2 的 dump 截取带 pid
   与时刻；`tree` 里 Space 数量变化是「新 daemon 只在启动时的当前 Space 上建树」，
   **不是** Space 被 prune，也不是本问题。

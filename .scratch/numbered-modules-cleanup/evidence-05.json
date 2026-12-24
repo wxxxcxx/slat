@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "PASS",
   "runtime_commit": "6fbb46241391877730d59420e5a437a81c9919d7",
   "profiles": {},
@@ -52,7 +52,7 @@
       "status": "PASS"
     },
     {
-      "check": "Test count unchanged: the 22 source files held 619 `#[test]` identities at HEAD and the four new theme directories hold the same 619-name set (set difference empty both ways, measured with the ledger's Rust test-identity regex). `cargo test -p spool-daemon` reports 699 passed / 0 failed, identical to the Ticket 04 baseline.",
+      "check": "Test count unchanged: the 22 source files held 619 `#[test]` identities at HEAD and the four new theme directories hold the same 619-name set (set difference empty both ways, measured with the ledger's Rust test-identity regex). `cargo test -p slat-daemon` reports 699 passed / 0 failed, identical to the Ticket 04 baseline.",
       "status": "PASS"
     },
     {
@@ -72,7 +72,7 @@
       "status": "PASS"
     },
     {
-      "check": ".scratch/rust-core-rewrite/test-ledger.toml's spoolostests-1 replacement array gained one element per deleted source file (22), each listing that file's old identity strings, so `./scripts/check-ledger --worktree` finds all 619 removed identities recorded and exits 0.",
+      "check": ".scratch/rust-core-rewrite/test-ledger.toml's slatostests-1 replacement array gained one element per deleted source file (22), each listing that file's old identity strings, so `./scripts/check-ledger --worktree` finds all 619 removed identities recorded and exits 0.",
       "status": "PASS"
     }
   ]

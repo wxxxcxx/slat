@@ -8,7 +8,7 @@
 
 ## 问题陈述
 
-Spool 有若干「用户刚做了一个操作、状态确实变了、但屏幕上没有任何提示」的瞬间：切换 Space 后不知道落到了第几个；Monocle、平铺开关、暂停只有布局后果；比例预设循环时看不出当前值；窗口切到浮动层后只在下一次拖动时才发现；多显示器下聚焦/移动容器后不知道到了哪块屏。其他窗口管理器的通行解法是 OSD/HUD，安卓叫 Toast。
+Slat 有若干「用户刚做了一个操作、状态确实变了、但屏幕上没有任何提示」的瞬间：切换 Space 后不知道落到了第几个；Monocle、平铺开关、暂停只有布局后果；比例预设循环时看不出当前值；窗口切到浮动层后只在下一次拖动时才发现；多显示器下聚焦/移动容器后不知道到了哪块屏。其他窗口管理器的通行解法是 OSD/HUD，安卓叫 Toast。
 
 ## 解决方案
 
@@ -44,7 +44,7 @@ Spool 有若干「用户刚做了一个操作、状态确实变了、但屏幕�
 ## 实现决策
 
 - **载体**：所属 Space 的 Interaction Overlay 面板上一个独立 `CALayer`（文本用 `CATextLayer`），出现 → 停留 → 淡出 → 自删；永不进入 `input_shape`；不是新的事件源（ADR-0014）；Space 显隐随面板。
-- **节拍**：进入 0ms、停留 `durationMs`（默认 800）、淡出 300ms（与 `focusRing.durationMs` 同族的常量，归 `spool-domain::presentation` 的 `ToastPresentationSpec`）。同一 Space 同一时刻只有一条：新 Toast 直接替换在途 Toast（latest wins，不排队）。
+- **节拍**：进入 0ms、停留 `durationMs`（默认 800）、淡出 300ms（与 `focusRing.durationMs` 同族的常量，归 `slat-domain::presentation` 的 `ToastPresentationSpec`）。同一 Space 同一时刻只有一条：新 Toast 直接替换在途 Toast（latest wins，不排队）。
 - **位置与尺寸**：默认在 owner display 的 `visibleFrame` 上方居中（离顶边留固定 inset），字号随 `visibleFrame` 高度成比例（常量在 domain）；多显示器时 Toast 落在**事件目标所在显示器**的 Space 面板上（显示器切换 = 目标屏；Space 切换 = 新 Space 的 owner display）。
 - **文本契约**：文本由 daemon 侧的纯函数产出（`ToastText`：一行主文本，可选一行副文本），平台只做映射；所有字面常量（`MONOCLE ON` 等）集中在 domain。
 - **触发点**：六类事件各自在**状态已实际改变之后**发 Toast（Space 切换落地后、Monocle 开关成功后、tiling 状态与暂停原因变化时、比例循环生效后、层级切换后、显示器聚焦/移动成功后）；失败或被拒绝的操作不发。

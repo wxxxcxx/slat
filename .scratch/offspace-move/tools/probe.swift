@@ -120,12 +120,12 @@ func axSingleWindow(_ pid: Int32) -> (String, AXUIElement?)? {
     return nil
 }
 
-let workerBinary = "/Users/W/.orca/workspaces/spool/rm-verify/.build/product/spool"
+let workerBinary = "/Users/W/.orca/workspaces/slat/rm-verify/.build/product/slat"
 @discardableResult
 func moveToSpace(_ space: UInt64, _ windows: [UInt32]) -> (Int32, String, String) {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: workerBinary)
-    p.arguments = ["__spool-window-space-worker-v1"]
+    p.arguments = ["__slat-window-space-worker-v1"]
     let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
     p.standardInput = stdin; p.standardOutput = stdout; p.standardError = stderr
     do { try p.run() } catch { return (-1, "", "spawn failed: \(error)") }

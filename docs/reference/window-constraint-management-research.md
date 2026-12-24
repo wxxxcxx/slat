@@ -1,10 +1,10 @@
 # 其他窗口管理器的窗口尺寸约束处理调研
 
-> 调研日期：2026-11-14。只记录 primary source：项目源码、项目自己的 changelog / issue。本文不提出 Spool 实现方案。
+> 调研日期：2026-11-14。只记录 primary source：项目源码、项目自己的 changelog / issue。本文不提出 Slat 实现方案。
 
 ## 结论摘要
 
-- 被调研的 macOS 平铺器中，没有一个实现像 Spool 这样主动把 AX min/max 与 WindowServer constraints 合并成完整的四值约束模型。
+- 被调研的 macOS 平铺器中，没有一个实现像 Slat 这样主动把 AX min/max 与 WindowServer constraints 合并成完整的四值约束模型。
 - yabai、Amethyst、AeroSpace、Paneru 的 tiled layout 都不预先读取 min/max；它们直接写 frame，并以应用真实 frame、邻居重排和后续事件作为反馈。
 - Rectangle 是例外：新的 MultiWindow grid tiling 会读 AX `AXMinSize` / `AXMinimumSize`，再通过 request→actual frame 观测学习 clamp；但它没有依赖 AX max，也没有显式 unknown 状态。
 - i3 读取 ICCCM `WM_NORMAL_HINTS` 的 min/max/aspect，但 tiled split 的 leaf minimum 是固定 `75×50`；固定尺寸窗口会被转为 floating。

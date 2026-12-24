@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "BLOCKED",
   "runtime_commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
   "profiles": {
@@ -44,6 +44,6 @@
       "screen_recording": "granted"
     },
     "outcome": "BLOCKED",
-    "note": "BLOCKED: active_ordinary_spaces = 1, so active_multi_space is BLOCKED; tickets 02, 03 and 04 are still ready-for-agent, so the code path is not fully landed either. No path A/B was executed and no spool-system-probe result is used as product verification."
+    "note": "BLOCKED: active_ordinary_spaces = 1, so active_multi_space is BLOCKED; tickets 02, 03 and 04 are still ready-for-agent, so the code path is not fully landed either. No path A/B was executed and no slat-system-probe result is used as product verification."
   }
 }

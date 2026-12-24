@@ -4,7 +4,7 @@
 
 ## 问题陈述
 
-当前调整布局比例只有两条路径：拖动某条边界上的 **Split Handle**，或显式执行 `spool layout profile set <slot> <ratio>`。两条路径都要求用户知道「第几个槽位」或精确命中边界，键盘用户无法在不碰指针的情况下调比例。
+当前调整布局比例只有两条路径：拖动某条边界上的 **Split Handle**，或显式执行 `slat layout profile set <slot> <ratio>`。两条路径都要求用户知道「第几个槽位」或精确命中边界，键盘用户无法在不碰指针的情况下调比例。
 
 用户要的是三个作用于**焦点窗口**的快捷键：
 
@@ -18,10 +18,10 @@
 
 ### 1. 运行时 Split 总是二元，比例与子节点一一对应
 
-- `ContainerNode::Split` 在通用层允许 `Vec<ContainerNode>` 与等长 `ratios`（`crates/spool-domain/src/tree.rs:36-41`），`ratios()` 直接返回该向量（`tree.rs:99-104`）。
-- 但**运行时布局投影固定是二元的 Spine Tree**：`spine_tree()` 从 Window Chain 最后一个窗口开始，对 `slot = len-2 ..= 0` 逐层包成 `Split { children: [leaf(slot), 其余子树], ratios: profile.tree_weights(slot) }`（`crates/spool-domain/src/chain.rs:173-204`）。父节点永远只有两个子节点。
+- `ContainerNode::Split` 在通用层允许 `Vec<ContainerNode>` 与等长 `ratios`（`crates/slat-domain/src/tree.rs:36-41`），`ratios()` 直接返回该向量（`tree.rs:99-104`）。
+- 但**运行时布局投影固定是二元的 Spine Tree**：`spine_tree()` 从 Window Chain 最后一个窗口开始，对 `slot = len-2 ..= 0` 逐层包成 `Split { children: [leaf(slot), 其余子树], ratios: profile.tree_weights(slot) }`（`crates/slat-domain/src/chain.rs:173-204`）。父节点永远只有两个子节点。
 - `tree_weights(slot)` 返回归一化权重 `[r, 1-r]`，即**第一个（左/上）子节点占 `profile[slot]`**（`chain.rs:166-170`）。
-- 多子 Split 只存在于通用 `ContainerNode` 的测试/构造 API，不会出现在 Known Space 的运行时布局里（`KnownSpaceView::spine_tree` 直接调用上面的 `spine_tree`，`crates/spool-domain/src/known_spaces.rs:426-428, 469-471`）。
+- 多子 Split 只存在于通用 `ContainerNode` 的测试/构造 API，不会出现在 Known Space 的运行时布局里（`KnownSpaceView::spine_tree` 直接调用上面的 `spine_tree`，`crates/slat-domain/src/known_spaces.rs:426-428, 469-471`）。
 
 ### 2. 焦点窗口最内层 Split 与槽位索引
 
@@ -37,18 +37,18 @@ spine([w0, w1, w2, w3])
   - `f == len-1`（最后一个窗口）：焦点是 **slot `len-2` 这个 Split 的第二个子节点**，直接邻居 = 前一个窗口 `len-2`。
   - `len == 1`：没有 Split，无直接邻居。
 - 因此焦点窗口对应的 **Slot Profile 槽位 = `min(f, len-2)`**；`ratio` 永远是**第一个子节点**的份额。若焦点是第二个子节点，焦点份额 = `1 - ratio`。
-- Split Handle 的路径给出同一映射：`spine_slot_for_split_id(split_id)` 把 Spine Split 节点还原成槽位深度（`chain.rs:210-219`），`KnownSpaces::adjust_ratio` 只接受槽位 `< chain.len()-1`（`known_spaces.rs:1413-1438`）；`split_handle_placements` 对每个 Split 的相邻子节点对产出把手（`crates/spool-domain/src/overlay.rs:111-199`）。
+- Split Handle 的路径给出同一映射：`spine_slot_for_split_id(split_id)` 把 Spine Split 节点还原成槽位深度（`chain.rs:210-219`），`KnownSpaces::adjust_ratio` 只接受槽位 `< chain.len()-1`（`known_spaces.rs:1413-1438`）；`split_handle_placements` 对每个 Split 的相邻子节点对产出把手（`crates/slat-domain/src/overlay.rs:111-199`）。
 
 ### 3. `SetSlotProfileRatio` 语义与边界
 
-- `EngineCommand::SetSlotProfileRatio { slot, ratio }`（`crates/spool-domain/src/engine.rs:32-35`）→ `KnownSpaces::set_current_slot_ratio`（`known_spaces.rs:652-673`）。
+- `EngineCommand::SetSlotProfileRatio { slot, ratio }`（`crates/slat-domain/src/engine.rs:32-35`）→ `KnownSpaces::set_current_slot_ratio`（`known_spaces.rs:652-673`）。
 - `ratio` 必须满足 `0 < ratio < 1` 且有限（`SlotProfile::is_valid_ratio`，`chain.rs:107-110`），否则 `InvalidRatio`。
 - `slot` 必须小于 `max(chain.len()-1, profile.ratios().len())`，否则 `InvalidSlot`（`known_spaces.rs:661-668`）。
-- 写入成功后 EngineHost 立即执行一趟 settled layout 并持久化 Slot Profile（`crates/spool-daemon/src/engine_host.rs:514-519`）；布局趟次若遇到不可读窗口，会以 `LayoutFactsUnreadable` 置脏并在下一趟 reconcile 重试（`engine_host.rs:2766-2804`）。比例快捷键沿用这条路径，不新增写入机制。
+- 写入成功后 EngineHost 立即执行一趟 settled layout 并持久化 Slot Profile（`crates/slat-daemon/src/engine_host.rs:514-519`）；布局趟次若遇到不可读窗口，会以 `LayoutFactsUnreadable` 置脏并在下一趟 reconcile 重试（`engine_host.rs:2766-2804`）。比例快捷键沿用这条路径，不新增写入机制。
 
 ### 4. 现有动作与落点
 
-- 热键：`HotkeyCommand` → `hotkey_router::request_for_binding` → `RPCMethod::Layout` + `operation=…`（`crates/spool-daemon/src/hotkey_router.rs:8-70`）→ `parse_layout_request`（`crates/spool-daemon/src/lib.rs:1122-1155`）→ `EngineCommand`。
+- 热键：`HotkeyCommand` → `hotkey_router::request_for_binding` → `RPCMethod::Layout` + `operation=…`（`crates/slat-daemon/src/hotkey_router.rs:8-70`）→ `parse_layout_request`（`crates/slat-daemon/src/lib.rs:1122-1155`）→ `EngineCommand`。
 - 既有 `operation=profileSet` 需要显式 `slot` 与 `ratio`，**没有**作用于焦点窗口的动作；`EngineCommand::SetSlotProfileRatio` 目前只能从 CLI/RPC 带显式槽位调用。
 - 结论：新增三个 hotkey action，复用 `SlotProfileEdited` 结果与既有布局/持久化路径；不新增 CLI 子命令。
 
@@ -89,7 +89,7 @@ spine([w0, w1, w2, w3])
 | 平铺链只有一个窗口（没有相邻边界） | `noRatioNeighbour` |
 | Stage Manager 暂停 / floating geometry settling | 既有 `Paused` / `busy` 路径 |
 
-daemon 对比例快捷键的上述 no-op 记一条 `com.spool` engine Notice 诊断（`reason`、`action` 字段），RPC 结果同时返回 `outcome`。
+daemon 对比例快捷键的上述 no-op 记一条 `com.slat` engine Notice 诊断（`reason`、`action` 字段），RPC 结果同时返回 `outcome`。
 
 ## 配置
 
@@ -122,8 +122,8 @@ ratioStep = 0.05
 
 ## 边界与非目标
 
-- 不改 `spool-platform` 的窗口写入语义、`place`/`park` 或 collection behavior。
-- 不新增 CLI 子命令；`spool layout profile set` 仍是显式槽位入口。
+- 不改 `slat-platform` 的窗口写入语义、`place`/`park` 或 collection behavior。
+- 不新增 CLI 子命令；`slat layout profile set` 仍是显式槽位入口。
 - 不引入新的指针交互；Split Handle 行为不变。
 - 不持久化「焦点份额」：唯一持久事实仍是 Slot Profile 的槽位比例。
 - 不处理 tiling 关闭/Stage Manager 暂停下的比例调节（沿用既有 `Paused`）。
@@ -143,7 +143,7 @@ ratioStep = 0.05
 ## 真机验证步骤（交给 owner）
 
 1. 构建：`./scripts/build`。
-2. 重启 daemon（App 或 `spool run`），确保新默认配置生效（`spool config check` 不需要；若用户配置文件存在但没有新字段，会取内置默认值）。
+2. 重启 daemon（App 或 `slat run`），确保新默认配置生效（`slat config check` 不需要；若用户配置文件存在但没有新字段，会取内置默认值）。
 3. 在一个 Space 放 3 个平铺窗口，聚焦第 1 个窗口：反复按 `alt+0`，观察它与第 2 个窗口之间的边界在 `0.2 → 1/3 → 0.382 → 0.5 → 0.618 → 2/3 → 0.8 → 0.2` 间变化；第 3 个窗口不应改变与第 1 个窗口共享边界的方向。
 4. 聚焦最后一个窗口（`alt+end`），按 `alt+0`：它应得到预设份额（例如 0.382），左侧邻居得到 `0.618`。
 5. 连续 `alt+=` / `alt+-`：每次 5%，到 90% / 10% 停止。

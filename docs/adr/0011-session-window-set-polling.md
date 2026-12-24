@@ -16,10 +16,10 @@ ADR-0010 否决自动轮询的前提是：事件驱动足够覆盖窗口生命�
 
 ## Decision
 
-`SpoolOS` 提供一个小的 Session Window Set observer port，由生产 adapter 每 **1 秒**读取一次整个用户会话的窗口元数据：
+`SlatOS` 提供一个小的 Session Window Set observer port，由生产 adapter 每 **1 秒**读取一次整个用户会话的窗口元数据：
 
 1. 使用 `.optionAll`，不是只查 on-screen；同时排除桌面元素。
-2. 排除 Spool 自身进程，以及低于现有 50×50 最小尺寸阈值的辅助窗口。
+2. 排除 Slat 自身进程，以及低于现有 50×50 最小尺寸阈值的辅助窗口。
 3. 把每次成功读取压成 `WindowID → isOnScreen` 快照；合法空集合也是成功快照。
 4. 快照不变时不回调；出现、消失与 on-screen 变化只在事实差非空时交给 Core。
 5. 查询失败时保留上一份有效快照、不回调、不产生空集合，并报告一条可诊断错误；连续失败不刷屏。

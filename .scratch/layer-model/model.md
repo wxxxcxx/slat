@@ -2,9 +2,9 @@
 
 这份短文只回答一个问题：**屏幕上有哪几类东西、各自是什么、放在哪。** 它是后续分层工作的共同基准，不写实现方案、不写票、不写测试与迁移步骤。
 
-一切以「普通窗口」为参照。普通窗口（真实应用窗口）不属于 Spool 的三类对象，但 Spool 的所有画板与替身都相对它定位。
+一切以「普通窗口」为参照。普通窗口（真实应用窗口）不属于 Slat 的三类对象，但 Slat 的所有画板与替身都相对它定位。
 
-层级映射见 `crates/spool-platform/src/presentation.rs:63-69`：`Normal = NSNormalWindowLevel`，`Floating = NSFloatingWindowLevel`，`BelowNormal(n) = NSNormalWindowLevel - n`。枚举定义在 `crates/spool-domain/src/presentation.rs:48-51`。
+层级映射见 `crates/slat-platform/src/presentation.rs:63-69`：`Normal = NSNormalWindowLevel`，`Floating = NSFloatingWindowLevel`，`BelowNormal(n) = NSNormalWindowLevel - n`。枚举定义在 `crates/slat-domain/src/presentation.rs:48-51`。
 
 ---
 
@@ -18,8 +18,8 @@
 
 **现在 vs 目标**：
 
-- 现在：**N 个独立 NSWindow**。每个 `(SpaceId, BackdropSurfaceKey)` 一个 `BackdropWindow`，键与集合见 `crates/spool-platform/src/backdrop.rs:29-40`，模块注释写明 “One borderless window per `(Space, surface key)`”（`backdrop.rs:3-5`）。band 的层级由 `BackdropStateStyle` 决定，默认 `BelowNormal(1)`（`crates/spool-domain/src/presentation.rs:357-359`）。
-- 现在：上面四个成员并**不全**在这 N 个窗口里。分割把手与 slot 拖拽把手是 Floating overlay 里的 layer（`crates/spool-platform/src/overlay.rs:458-552`）；maximized 边框也被标成 `Floating` 并由 overlay 绘制（`crates/spool-domain/src/presentation.rs:416-423`、`overlay.rs:554-612`）。
+- 现在：**N 个独立 NSWindow**。每个 `(SpaceId, BackdropSurfaceKey)` 一个 `BackdropWindow`，键与集合见 `crates/slat-platform/src/backdrop.rs:29-40`，模块注释写明 “One borderless window per `(Space, surface key)`”（`backdrop.rs:3-5`）。band 的层级由 `BackdropStateStyle` 决定，默认 `BelowNormal(1)`（`crates/slat-domain/src/presentation.rs:357-359`）。
+- 现在：上面四个成员并**不全**在这 N 个窗口里。分割把手与 slot 拖拽把手是 Floating overlay 里的 layer（`crates/slat-platform/src/overlay.rs:458-552`）；maximized 边框也被标成 `Floating` 并由 overlay 绘制（`crates/slat-domain/src/presentation.rs:416-423`、`overlay.rs:554-612`）。
 - 目标：**一块 per-Space 面板**。四个成员都成为这块面板里的 CALayer。现在是「N 个 band 窗口 + 1 个 Floating overlay 窗口」承载这些内容，目标是「1 块 Underlay 面板」。本文只说这个目标，不展开怎么做。
 
 > 模型层面的后果：`GLOSSARY.md:256-262` 现在把 Backdrop Surface 定义成「平台侧映射成一个 AppKit 窗口」；分层后它应是 Underlay 面板里的一个 layer。术语表那句实现描述需要同步，但不在本文改。
@@ -42,7 +42,7 @@
 
 ## 3. Proxy 窗口
 
-**是什么**：每个受管理窗口对应一个 Spool 自有的真实 `NSWindow`，懒创建后**常驻**。它就是现有替身（Stand-In）窗口：`StandInWindow` 定义在 `crates/spool-platform/src/system_standin.rs:92`，由 `SystemStandInPresenter` 持有（`system_standin.rs:231-240`）；`StandIn` 只是 `WindowId` 的别名（`crates/spool-domain/src/standin.rs:5`）。
+**是什么**：每个受管理窗口对应一个 Slat 自有的真实 `NSWindow`，懒创建后**常驻**。它就是现有替身（Stand-In）窗口：`StandInWindow` 定义在 `crates/slat-platform/src/system_standin.rs:92`，由 `SystemStandInPresenter` 持有（`system_standin.rs:231-240`）；`StandIn` 只是 `WindowId` 的别名（`crates/slat-domain/src/standin.rs:5`）。
 
 **现在 vs 目标**：
 - 现在：窗口在 `proxy()` 里懒创建（`system_standin.rs:406`），`dismiss()` 里 `windows.remove` 并 `orderOut`（`system_standin.rs:571-579`），即「创建—销毁」。
@@ -57,9 +57,9 @@
 
 **`Shown` 的属性（不是状态）**：
 
-- **是否显示控件**：traffic lights / blur band（Stand-In Controls）。现有落点是 `StandInControlsPresentationSpec.enabled`（`crates/spool-domain/src/presentation.rs:109-111`）与 `set_controls_visible`（`system_standin.rs:582-590`）。
+- **是否显示控件**：traffic lights / blur band（Stand-In Controls）。现有落点是 `StandInControlsPresentationSpec.enabled`（`crates/slat-domain/src/presentation.rs:109-111`）与 `set_controls_visible`（`system_standin.rs:582-590`）。
 - **位置与尺寸**：可以是动画中的**中间 frame**，不必是终点 frame。
-- **层级**：`Normal`（当前 `StandInPresentationSpec` 默认，`crates/spool-domain/src/presentation.rs:74-80`）或按下面的 open question 决定。
+- **层级**：`Normal`（当前 `StandInPresentationSpec` 默认，`crates/slat-domain/src/presentation.rs:74-80`）或按下面的 open question 决定。
 - **内容**：截图（`StandInContent::Snapshot`，`standin.rs:11-14`）；无截图时是毛玻璃底板加徽标。
 
 **“动画中”不是第三个状态**，而是 `Shown` 的一种属性组合：**控件关闭 + frame 跟随中间帧**。
@@ -85,9 +85,9 @@
 
 判定“能显示”需要的事实：
 
-1. **目标 Space 是否可见**：`spaces_of_window` 的 live 读数与 Visible Space 集合相交（`crates/spool-domain/src/ports.rs:434`；术语见 `GLOSSARY.md:362-363`）。
-2. **frame 是否在屏内**：目标矩形是否落在 owner display 的 `visible_frame` 内（`crates/spool-domain/src/display.rs:12-16`；现有同判据见 `layout.rs:77-80` 调用的 `frame_is_visible`）。屏外（含离屏停放）一律不算。
-3. **窗口是否最小化 / 隐藏**：`is_minimized`、`is_hidden`（`crates/spool-domain/src/ports.rs:81-91`；动作确认用的 `WindowControlState` 见 `:29-33`）。
+1. **目标 Space 是否可见**：`spaces_of_window` 的 live 读数与 Visible Space 集合相交（`crates/slat-domain/src/ports.rs:434`；术语见 `GLOSSARY.md:362-363`）。
+2. **frame 是否在屏内**：目标矩形是否落在 owner display 的 `visible_frame` 内（`crates/slat-domain/src/display.rs:12-16`；现有同判据见 `layout.rs:77-80` 调用的 `frame_is_visible`）。屏外（含离屏停放）一律不算。
+3. **窗口是否最小化 / 隐藏**：`is_minimized`、`is_hidden`（`crates/slat-domain/src/ports.rs:81-91`；动作确认用的 `WindowControlState` 见 `:29-33`）。
 4. **写入是否落地**：写入本身是「发出即返回、不读回」，所以要看结果与回读：`WindowWriteError`（`ports.rs:118-123`）、被应用夹住/量化的 `ApplicationClamped`（`layout.rs:99-102`）、以及下一次读到的 live frame 是否等于目标（`GLOSSARY.md:526-528` 的 Window Writer 与 Unconfirmed Retry）。窗口不存在记 `WindowNotFound`。
 
 任何一项说“不能”，就留在 `Shown`；全部说“能”，才 `Hidden`。读不到事实不等于能显示：按仓库规则应视为不能（保守留在 `Shown`），不静默当作成功。
@@ -108,7 +108,7 @@
 
 **我的判断（供协调者/owner 定，不替他们决定）**：在**模型**里写成 `Shown` 的属性组合，值得；在**代码**里实现动画，现在不值得。
 
-理由：这组属性本身没有新的状态机，只是 `Shown` 已有的 frame 与控件两个属性的取值，写进模型不会增加复杂度。但它是否会被用到，完全取决于 #109 是否选路线 A（Spool 自己用替身做 overlay 动画，真实窗口瞬时到位；见 `.scratch/window-move-animation/wm-research.md:160-210`）。若 #109 选路线 B（Spool 逐帧写真实窗口的 AX，真实窗口自己动），替身从不参与移动，这组属性就永远用不到——那时它就是**未使用的复杂度**，不该进入实现。因此：模型里保留为能力描述，实现前等 #109 的路线决定。这属于「接口预留」还是「未使用复杂度」，取决于那个决定，而不是现在能单独回答的。
+理由：这组属性本身没有新的状态机，只是 `Shown` 已有的 frame 与控件两个属性的取值，写进模型不会增加复杂度。但它是否会被用到，完全取决于 #109 是否选路线 A（Slat 自己用替身做 overlay 动画，真实窗口瞬时到位；见 `.scratch/window-move-animation/wm-research.md:160-210`）。若 #109 选路线 B（Slat 逐帧写真实窗口的 AX，真实窗口自己动），替身从不参与移动，这组属性就永远用不到——那时它就是**未使用的复杂度**，不该进入实现。因此：模型里保留为能力描述，实现前等 #109 的路线决定。这属于「接口预留」还是「未使用复杂度」，取决于那个决定，而不是现在能单独回答的。
 
 **层级仍是 open question（不由本模型定）**：`Shown` 在动画中应处于哪一层？
 

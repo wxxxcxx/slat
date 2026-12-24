@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "runtime_commit": "77590f863fed5c162daef7db928831f760bebc85",
   "outcome": "PASS",
   "profiles": {

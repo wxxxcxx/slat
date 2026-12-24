@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
-ROOT=/tmp/spool-p0-probes-v1
-BIN="$ROOT/target/debug/spool-p0-probes"
+ROOT=/tmp/slat-p0-probes-v1
+BIN="$ROOT/target/debug/slat-p0-probes"
 ART="$ROOT/artifacts"
 mkdir -p "$ART"
 cargo build --manifest-path "$ROOT/Cargo.toml"
@@ -16,8 +16,8 @@ NSUnbufferedIO=YES "$BIN" skylight 2>&1 | tee "$ART/p0-c-final.log"
 NSUnbufferedIO=YES "$BIN" appkit 2>&1 | tee "$ART/p0-a-final.log"
 NSUnbufferedIO=YES "$BIN" ax 2>&1 | tee "$ART/p0-b-core-final.log"
 
-tmp="/tmp/spool-p0-textedit-$(date +%s).txt"
-printf 'Spool P0 AX external probe\n' > "$tmp"
+tmp="/tmp/slat-p0-textedit-$(date +%s).txt"
+printf 'Slat P0 AX external probe\n' > "$tmp"
 open -n -a TextEdit "$tmp"
 sleep 2
 pid="$(pgrep -n -x TextEdit)"

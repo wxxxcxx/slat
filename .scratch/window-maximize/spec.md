@@ -24,7 +24,7 @@
 - `Toggle` 关闭平铺、`DisplaysChanged`、Stage Manager 启用时仍退出全部最大化并恢复停车窗口。
 
 ### 2.3 Underlay 最大化醒目边框
-- 在最大化窗口与显示器 `visibleFrame` 之间的 padding 环区（已有 `maximize_target_rect(visible_frame, ring)` 预留）的 Underlay 上绘制**高辨识度醒目边框**（清晰加粗高亮描边 + 柔和外发光效果，视觉 token 定义在 `spool-domain::presentation`，保留未来升级为流光环动画的清晰边界）。
+- 在最大化窗口与显示器 `visibleFrame` 之间的 padding 环区（已有 `maximize_target_rect(visible_frame, ring)` 预留）的 Underlay 上绘制**高辨识度醒目边框**（清晰加粗高亮描边 + 柔和外发光效果，视觉 token 定义在 `slat-domain::presentation`，保留未来升级为流光环动画的清晰边界）。
 - 仅在窗口处于最大化态时显示；退出最大化（还原/关闭/自动退出）时立即隐藏。
 
 ## 3. 边界与文档

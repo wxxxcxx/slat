@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/space-switch-standin-recovery/issues/01-fix-interrupted-resident-standin-recovery.md",
   "outcome": "PASS",
   "runtime_commit": "2b3c22890adfb3876d4b4714c85bb577852d6c7e",
@@ -56,7 +56,7 @@
   "needs_real_machine": [
     "system Space shortcut switching away from and back to Space 1 keeps every resident stand-in visible in its slot with no silent hole after repeated fast switches",
     "AppKit mid-flight animation interruption and macOS single-Space native hide/show behavior of the resident proxy window",
-    "spool status --windows --json reflects the real presented cover state on a live desktop"
+    "slat status --windows --json reflects the real presented cover state on a live desktop"
   ],
   "real_machine": "pending: RM-STANDIN-SPACE-RECOVERY-001 stays 待人工验收 (unchecked) in docs/agents/real-machine-regression.md and scripts/real-machine-regression; no real-machine test was run."
 }

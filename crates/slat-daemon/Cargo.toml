@@ -1,0 +1,20 @@
+[package]
+name = "slat-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+slat-config = { path = "../slat-config" }
+slat-domain = { path = "../slat-domain" }
+slat-ipc = { path = "../slat-ipc" }
+slat-platform = { path = "../slat-platform" }
+
+[dev-dependencies]
+slat-testkit = { path = "../slat-testkit" }
+
+[lints]
+workspace = true

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run Spool's agent-facing real-machine regression cases with durable evidence."""
+"""Run Slat's agent-facing real-machine regression cases with durable evidence."""
 from __future__ import annotations
 
 import argparse
@@ -28,7 +28,7 @@ CLEANUP = REPO_ROOT / "scripts" / "cleanup-system-probes"
 DOC = REPO_ROOT / "docs" / "agents" / "real-machine-regression.md"
 DOC_CONTRACTS = REPO_ROOT / "scripts" / "check-doc-contracts"
 AGENTS = REPO_ROOT / "AGENTS.md"
-SCHEMA = "spool-real-machine-v1"
+SCHEMA = "slat-real-machine-v1"
 
 STATUS_ORDER = {
     "PASS": 0,
@@ -39,7 +39,7 @@ STATUS_ORDER = {
     "FAIL": 5,
 }
 
-DEFAULT_SOCKET_PATH = "/tmp/spool.sock"
+DEFAULT_SOCKET_PATH = "/tmp/slat.sock"
 EXIT_NO_CASES = 2
 SPACE_KIND_USER = "user"
 
@@ -244,9 +244,9 @@ CASES: Tuple[RegressionCase, ...] = (
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "input-monitoring"),
-        "Exercise the real event tap and spoofed hardware path for exact hotkeys, while native titlebar/content drags pass through without Spool swap UI.",
-        ("Verify exact hotkey matching and downstream event consumption.", "Drive an unmodified real titlebar drag through the coordinate conversion and SessionEventTap path; verify it remains native input and does not change Window Chain order.", "Drag helper content across windows; verify it does not change the chain or show Spool target UI."),
-        ("Exact hotkeys are consumed and non-matches pass downstream.", "The ordinary unmodified titlebar drag leaves Window Chain order unchanged and produces no Spool drop-zone overlay.", "Content drag leaves the source window and chain unchanged and shows no Spool target UI."),
+        "Exercise the real event tap and spoofed hardware path for exact hotkeys, while native titlebar/content drags pass through without Slat swap UI.",
+        ("Verify exact hotkey matching and downstream event consumption.", "Drive an unmodified real titlebar drag through the coordinate conversion and SessionEventTap path; verify it remains native input and does not change Window Chain order.", "Drag helper content across windows; verify it does not change the chain or show Slat target UI."),
+        ("Exact hotkeys are consumed and non-matches pass downstream.", "The ordinary unmodified titlebar drag leaves Window Chain order unchanged and produces no Slat drop-zone overlay.", "Content drag leaves the source window and chain unchanged and shows no Slat target UI."),
         ("Close overlays and clear handles.", "Kill the helper app."),
         exclusive_global_hotkeys=True,
         areas=("input", "engine"),
@@ -258,7 +258,7 @@ CASES: Tuple[RegressionCase, ...] = (
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "input-monitoring"),
-        "Prove a real Slot Drag from the Spool-owned handle swaps exactly the source and target Slot contents, keeps focus on the source WindowID and the Slot Profile intact, and performs exactly one interactive layout, while a native drag that crosses another Slot never arms, commits, or cancels Slot Drag.",
+        "Prove a real Slot Drag from the Slat-owned handle swaps exactly the source and target Slot contents, keeps focus on the source WindowID and the Slot Profile intact, and performs exactly one interactive layout, while a native drag that crosses another Slot never arms, commits, or cancels Slot Drag.",
         ("Launch a temporary production daemon over three helper windows and seed a non-default Slot Profile.", "Drag from the focused Slot's 24x18 Slot Drag Handle to another Slot and release.", "Drag a native titlebar and a content point across another Slot without starting from the handle."),
         ("The source and target Slots exchange contents only; the other Window Chain entries, Slot Profile, and Slot geometry stay unchanged.", "Focus stays on the dragged source WindowID and the daemon remains responsive.", "The Slot Drag commit performs exactly one interactive layout that writes only the source and target windows and leaves no stale overlay.", "Native titlebar/content drags across a Slot perform zero interactive layouts, leave the chain and profile unchanged, and never report an armed Slot Drag or Split Handle."),
         ("Quit the temporary daemon through Local IPC.", "Restore helper windows and Space.", "Run cleanup check."),
@@ -354,8 +354,8 @@ CASES: Tuple[RegressionCase, ...] = (
         "probe",
         ("macos-27", "accessibility", "multi-space", "skylight"),
         "Prove all three configured Space Switch modes reach the target with a clean composite, and sample the WindowServer menu bar at ~16 ms to distinguish a continuous transition from a one-frame instant switch.",
-        ("Start one temporary daemon per scenario with a config in a temp directory, recording spool config effective.", "Sample layer-24 menu-bar x, current Space id64 and menu-bar Space ownership while switching between two managed Spaces.", "Exercise system, stretch T=120/250/400 (both delta signs), stretch T=250/delta=2 three times, and instant.", "Assert the production switch outcome, current/active readback and ADR-0033's two criteria; preserve raw frames as evidence."),
-        ("Every scenario reports Switched with the target current/active Space and no double menu bar.", "Continuous intermediate frames appear for system and stretch; instant has no continuous intermediate frames; stretch durations are distinguishable.", "spool config effective shows the mode and duration used by each scenario; the three repeated delta=2 runs do not double their duration."),
+        ("Start one temporary daemon per scenario with a config in a temp directory, recording slat config effective.", "Sample layer-24 menu-bar x, current Space id64 and menu-bar Space ownership while switching between two managed Spaces.", "Exercise system, stretch T=120/250/400 (both delta signs), stretch T=250/delta=2 three times, and instant.", "Assert the production switch outcome, current/active readback and ADR-0033's two criteria; preserve raw frames as evidence."),
+        ("Every scenario reports Switched with the target current/active Space and no double menu bar.", "Continuous intermediate frames appear for system and stretch; instant has no continuous intermediate frames; stretch durations are distinguishable.", "slat config effective shows the mode and duration used by each scenario; the three repeated delta=2 runs do not double their duration."),
         ("Quit each temporary daemon through Local IPC, restore the starting Space, and verify no helper or socket remains."),
         300,
         granularity_rationale="All modes and durations share one fixture and one observable transition: the menu-bar frame series, readback and composite verdict must be read together to tell a system transition, a stretched swipe and an instant switch apart; separate daemons per scenario would not prove the same configured-mode boundary.",
@@ -510,7 +510,7 @@ CASES: Tuple[RegressionCase, ...] = (
         "unverified",
         ("macos-27", "textedit", "chrome-or-electron"),
         "Exercise hide, unhide, minimize, restore, red-button close, quit, and cross-Space movement on representative real applications.",
-        ("Open TextEdit and a Chromium/Electron app.", "Run each lifecycle action in a named order.", "Read Spool status and AX facts after each action."),
+        ("Open TextEdit and a Chromium/Electron app.", "Run each lifecycle action in a named order.", "Read Slat status and AX facts after each action."),
         ("Only genuinely absent windows release slots.", "Hidden or minimized windows follow the documented membership rule.", "Cross-Space windows remain in the correct Known Space."),
         ("Restore all applications to their initial windows.", "Close only fixture documents created by the case."),
         areas=("app", "engine"),
@@ -522,9 +522,9 @@ CASES: Tuple[RegressionCase, ...] = (
         "desktop-disruptive",
         "unverified",
         ("macos-27", "accessibility", "fault-fixture"),
-        "Prove rescue brings deliberately orphaned windows back on-screen and does not rescue Spool's own parked windows.",
-        ("Create or identify a safe orphaned helper window.", "Run rescue.", "Repeat with a Spool-parked helper and a write-refusal fixture."),
-        ("Orphaned helper returns on-screen.", "Spool-parked helper is not mistaken for an orphan.", "Unrestored counts and diagnostics are truthful."),
+        "Prove rescue brings deliberately orphaned windows back on-screen and does not rescue Slat's own parked windows.",
+        ("Create or identify a safe orphaned helper window.", "Run rescue.", "Repeat with a Slat-parked helper and a write-refusal fixture."),
+        ("Orphaned helper returns on-screen.", "Slat-parked helper is not mistaken for an orphan.", "Unrestored counts and diagnostics are truthful."),
         ("Return the helper to a safe frame.", "Kill all fixture processes."),
         areas=("restore", "engine"),
     ),
@@ -577,7 +577,7 @@ CASES: Tuple[RegressionCase, ...] = (
         "human-required",
         "human",
         ("macos-27", "physical-input", "visual-observation"),
-        "Verify the visible cursor, absence of unintended animation/flicker, and the final material/color/layering of Spool overlays.",
+        "Verify the visible cursor, absence of unintended animation/flicker, and the final material/color/layering of Slat overlays.",
         ("Run prepare and arrange a controlled fixture.", "A human moves the pointer over handles and observes proxy/restore transitions.", "Capture representative screenshots or a short recording and run verify."),
         ("The physical cursor matches the split-handle direction.", "No unintended movement animation, flicker, or layering artifact is observed.", "Presentation matches the domain presentation spec."),
         ("Move the pointer away.", "Restore fixture windows and Space."),
@@ -611,9 +611,9 @@ CASES: Tuple[RegressionCase, ...] = (
         "human-required",
         "human",
         ("macos-27", "chrome", "visual-observation"),
-        "Verify a real Chrome tab transfer stays application-owned: no Spool Slot Drag handle target, source/target outline, cursor change, or legacy Drop Zone feedback appears during the native tab drag.",
-        ("Run prepare and let the Agent arrange at least two tiled Slots with Chrome open in both.", "A human drags a Chrome tab out of one window and drops it into the other Chrome window, passing across another Spool Slot.", "A human confirms no Slot Drag handle, Slot target outline, closed-hand cursor, or old Drop Zone frame appears, then captures a representative screenshot or short recording and runs verify."),
-        ("The tab transfer completes in Chrome with native tab-detach and merge behavior.", "Spool shows no Slot Drag handle, source highlight, target outline, active hover state, closed-hand cursor, or legacy Drop Zone frame at any point.", "No Spool feedback lingers after the drop and the Window Chain, Slot Profile, and focus are unchanged.", "Missing chrome or visual-observation records BLOCKED rather than PASS."),
+        "Verify a real Chrome tab transfer stays application-owned: no Slat Slot Drag handle target, source/target outline, cursor change, or legacy Drop Zone feedback appears during the native tab drag.",
+        ("Run prepare and let the Agent arrange at least two tiled Slots with Chrome open in both.", "A human drags a Chrome tab out of one window and drops it into the other Chrome window, passing across another Slat Slot.", "A human confirms no Slot Drag handle, Slot target outline, closed-hand cursor, or old Drop Zone frame appears, then captures a representative screenshot or short recording and runs verify."),
+        ("The tab transfer completes in Chrome with native tab-detach and merge behavior.", "Slat shows no Slot Drag handle, source highlight, target outline, active hover state, closed-hand cursor, or legacy Drop Zone frame at any point.", "No Slat feedback lingers after the drop and the Window Chain, Slot Profile, and focus are unchanged.", "Missing chrome or visual-observation records BLOCKED rather than PASS."),
         ("Restore the Chrome windows and tabs.", "Restore fixture windows, Space, and daemon state.", "Run cleanup check."),
         300,
         areas=("presentation", "input"),
@@ -626,8 +626,8 @@ CASES: Tuple[RegressionCase, ...] = (
         "human",
         ("macos-27", "multi-space", "stage_manager", "physical-input", "visual-observation"),
         "Verify the six Toast scenes say what just changed, that a later Toast replaces the one in flight, that the hint never swallows a click, and that nothing remains once it fades.",
-        ("Run prepare and let the Agent start a temporary daemon with two user Spaces and a two-window Window Chain in each, using the default Toast configuration.", "A human switches a Space, toggles Monocle, turns tiling off and on, enables Stage Manager to trigger the pause scene, cycles a ratio preset, and toggles the focused window's layer.", "A human switches Spaces twice in quick succession with the spool shortcut to produce a replacement, then switches once with the native shortcut or a three-finger gesture, enters a native full-screen app, and opens Mission Control.", "A human clicks the window content the Toast is covering while it is visible; capture representative screenshots or a short recording and run verify."),
-        ("The Space scene shows the current Space's position and length in its own display's Space strip and stays silent when the strip has one entry.", "MONOCLE ON/OFF, TILING ON/OFF, TILING PAUSED with the Stage Manager reason line, the current share, and FLOATING/TILING each match the action just performed.", "Each Toast lands top-centred on the target display's own resident cross-Space Toast window, stays for roughly 0.8s, fades out within 300ms, and the text scales with the display height.", "A spool-shortcut switch shows the hint during the transition animation, the native switch shows it as soon as the notification lands, and a landing on the announced target does not show it twice.", "The hint stays above a native full-screen app and hides on its own in Mission Control instead of being spread out as an ordinary window.", "A quick second Toast replaces the one in flight instead of queueing or overlapping.", "A click during the Toast reaches the window underneath and changes neither focus nor window state; a refused or failed command produces no Toast.", "Missing multi-space, stage_manager, or visual-observation records BLOCKED rather than PASS."),
+        ("Run prepare and let the Agent start a temporary daemon with two user Spaces and a two-window Window Chain in each, using the default Toast configuration.", "A human switches a Space, toggles Monocle, turns tiling off and on, enables Stage Manager to trigger the pause scene, cycles a ratio preset, and toggles the focused window's layer.", "A human switches Spaces twice in quick succession with the slat shortcut to produce a replacement, then switches once with the native shortcut or a three-finger gesture, enters a native full-screen app, and opens Mission Control.", "A human clicks the window content the Toast is covering while it is visible; capture representative screenshots or a short recording and run verify."),
+        ("The Space scene shows the current Space's position and length in its own display's Space strip and stays silent when the strip has one entry.", "MONOCLE ON/OFF, TILING ON/OFF, TILING PAUSED with the Stage Manager reason line, the current share, and FLOATING/TILING each match the action just performed.", "Each Toast lands top-centred on the target display's own resident cross-Space Toast window, stays for roughly 0.8s, fades out within 300ms, and the text scales with the display height.", "A slat-shortcut switch shows the hint during the transition animation, the native switch shows it as soon as the notification lands, and a landing on the announced target does not show it twice.", "The hint stays above a native full-screen app and hides on its own in Mission Control instead of being spread out as an ordinary window.", "A quick second Toast replaces the one in flight instead of queueing or overlapping.", "A click during the Toast reaches the window underneath and changes neither focus nor window state; a refused or failed command produces no Toast.", "Missing multi-space, stage_manager, or visual-observation records BLOCKED rather than PASS."),
         ("Turn Stage Manager off and restore the prior System Settings state.", "Restore the two Spaces to their starting landing and focus.", "Quit the temporary daemon through Local IPC and run cleanup check."),
         300,
         granularity_rationale="The six Toast scenes, the latest-wins replacement, the click pass-through and the post-fade empty Overlay are ordered triggers of one transient-hint capability on the same temporary daemon and two-Space fixture; each scene is the same funnel with a different fact, so splitting them would repeat the fixture without isolating any independent setup or recovery.",
@@ -641,7 +641,7 @@ CASES: Tuple[RegressionCase, ...] = (
         "human",
         ("macos-27", "multi-display", "physical-input", "visual-observation"),
         "Verify a display-focus or container display-move Toast appears on the target display's own resident cross-Space Toast window, the Space-switch Toast on the new Space's owner display, that a later Toast across screens replaces the one in flight, and that neither swallows a click.",
-        ("Run prepare and let the Agent start a temporary daemon with a different Space on each display.", "A human drives focus display and one container display move back and forth between both screens while the Agent issues the commands.", "A human observes where the Toast lands, switches a Space on each display with the spool shortcut and once with the native shortcut, then unplugs one display and repeats a display focus.", "A human clicks both screens while the Toast is visible; capture representative screenshots or a short recording and run verify."),
+        ("Run prepare and let the Agent start a temporary daemon with a different Space on each display.", "A human drives focus display and one container display move back and forth between both screens while the Agent issues the commands.", "A human observes where the Toast lands, switches a Space on each display with the slat shortcut and once with the native shortcut, then unplugs one display and repeats a display focus.", "A human clicks both screens while the Toast is visible; capture representative screenshots or a short recording and run verify."),
         ("The display-focus and container-move Toast names the target display and appears top-centred on the target display's own resident cross-Space Toast window, not the source screen and not on the Space's Interaction Overlay.", "The Space-switch Toast appears on the new Space's owner display.", "A Toast on a second display immediately clears the one still in flight on the first, so at most one hint exists across both screens.", "Clicks on both screens during the Toast reach the real windows underneath.", "With only one display connected the display scenes produce no Toast, the removed display's in-flight Toast disappears with its resident window, and the remaining display keeps its own resident window.", "Missing multi-display or visual-observation records BLOCKED rather than PASS."),
         ("Restore both displays to their original Space and focus order.", "Quit the temporary daemon through Local IPC and run cleanup check."),
         300,
@@ -682,8 +682,8 @@ CASES: Tuple[RegressionCase, ...] = (
         "human-required",
         "human",
         ("macos-27", "accessibility", "screen-recording", "stage_manager", "system-settings"),
-        "Verify real Stage Manager transitions pause every Spool write path and visual surface, report the pause through status and the App menu, then resume exactly once without losing chain/profile/focus facts.",
-        ("Run prepare and let the Agent start a temporary daemon with a non-default Window Chain, Slot Profile, and focus.", "A human opens System Settings and turns Stage Manager on while the Agent records status, menu state, tree facts, reconcile counts, and write activity.", "Switch between staged windows and verify no Spool overlays remain and no window write/reconcile lands.", "A human turns Stage Manager off and the Agent records the single recovery reconcile, menu recovery, and preserved chain/profile/focus facts."),
+        "Verify real Stage Manager transitions pause every Slat write path and visual surface, report the pause through status and the App menu, then resume exactly once without losing chain/profile/focus facts.",
+        ("Run prepare and let the Agent start a temporary daemon with a non-default Window Chain, Slot Profile, and focus.", "A human opens System Settings and turns Stage Manager on while the Agent records status, menu state, tree facts, reconcile counts, and write activity.", "Switch between staged windows and verify no Slat overlays remain and no window write/reconcile lands.", "A human turns Stage Manager off and the Agent records the single recovery reconcile, menu recovery, and preserved chain/profile/focus facts."),
         ("Status shows tilingEnabled=true, effectiveTilingEnabled=false, pauseReason=stageManager while paused; layout commands are rejected explicitly.", "Stand-ins, Split Handles, drag feedback, and the focus bubble are absent; no real window write occurs while paused.", "Turning Stage Manager off triggers exactly one reconcile when the user tiling intent remains enabled; Window Chain, Slot Profile, and focus survive.", "Turning off Stage Manager never changes the user tiling intent, and a profile-unavailable host records BLOCKED rather than PASS."),
         ("Turn Stage Manager off and restore the prior System Settings state.", "Quit the temporary daemon through Local IPC.", "Run cleanup check and verify no fixture, socket, helper, or daemon remains."),
         300,
@@ -706,7 +706,7 @@ CASES: Tuple[RegressionCase, ...] = (
         "Verify native fullscreen enter/exit/toggle, the Alt+Shift+Enter default chord, reveal-first for parked stand-ins, and fullscreen-Space escape across tiling-off and Stage Manager pause.",
         (
             "Run prepare and let the Agent start a temporary daemon with the default bindings and tiled, stand-in, floating, and fullscreen fixtures.",
-            "A human runs spool action fullscreen enter/exit/toggle on a tiled window, then presses Alt+Shift+Enter to enter and leave fullscreen.",
+            "A human runs slat action fullscreen enter/exit/toggle on a tiled window, then presses Alt+Shift+Enter to enter and leave fullscreen.",
             "A human repeats enter/exit on a parked stand-in, a floating window, and an already-fullscreen window, then with tiling off and Stage Manager paused.",
             "A human triggers the chord with no focused window and captures screenshots or a short recording for verify.",
         ),
@@ -736,17 +736,17 @@ CASES: Tuple[RegressionCase, ...] = (
             "physical-input",
             "visual-observation",
         ),
-        "Verify closeWindow (alt+w) through the native AXCloseButton and quitApp (alt+q) through NSRunningApplication.terminate, including stand-in reveal-first, windowless apps, Finder/SpoolApp protection, and tiling-off / Stage Manager pause admission.",
+        "Verify closeWindow (alt+w) through the native AXCloseButton and quitApp (alt+q) through NSRunningApplication.terminate, including stand-in reveal-first, windowless apps, Finder/SlatApp protection, and tiling-off / Stage Manager pause admission.",
         (
-            "Run prepare and let the Agent start a temporary daemon with the default bindings and tiled, stand-in, fullscreen, ordinary-app, windowless menu-bar-app, Finder, and SpoolApp fixtures.",
-            "A human presses Alt+W (or runs spool action close-window) on a tiled window, a parked stand-in, and a fullscreen window.",
-            "A human presses Alt+Q (or runs spool action quit-app) on an ordinary app, a windowless menu-bar app, Finder, and SpoolApp, then repeats both chords with tiling off and Stage Manager paused.",
+            "Run prepare and let the Agent start a temporary daemon with the default bindings and tiled, stand-in, fullscreen, ordinary-app, windowless menu-bar-app, Finder, and SlatApp fixtures.",
+            "A human presses Alt+W (or runs slat action close-window) on a tiled window, a parked stand-in, and a fullscreen window.",
+            "A human presses Alt+Q (or runs slat action quit-app) on an ordinary app, a windowless menu-bar app, Finder, and SlatApp, then repeats both chords with tiling off and Stage Manager paused.",
             "A human triggers both chords with no focused window and no frontmost app, and captures screenshots or a short recording for verify.",
         ),
         (
             "closeWindow closes the live focused window through its native AXCloseButton, revealing a parked stand-in first; no focus returns noFocusedWindow and passes the chord through, and a missing close button or failed write returns unsupported.",
             "quitApp terminates the frontmost application gracefully even without visible windows; no frontmost app returns noFrontmostApp and passes the chord through.",
-            "Finder (com.apple.finder), the daemon pid, and any bundle id containing spool return protected and are not terminated; tiling off and Stage Manager pause still admit both commands and chords.",
+            "Finder (com.apple.finder), the daemon pid, and any bundle id containing slat return protected and are not terminated; tiling off and Stage Manager pause still admit both commands and chords.",
             "No CGEvent Cmd+W/Cmd+Q synthesis is used; missing physical-input or visual-observation records BLOCKED rather than PASS, and the item remains pending human acceptance.",
         ),
         (
@@ -754,7 +754,7 @@ CASES: Tuple[RegressionCase, ...] = (
             "Quit the temporary daemon through Local IPC and run cleanup check.",
         ),
         300,
-        granularity_rationale="Closing tiled, stand-in, and fullscreen windows and quitting ordinary, windowless, Finder, and SpoolApp targets are ordered phases of one system focus-action capability; splitting them would not prove the same chords and protection rules end to end.",
+        granularity_rationale="Closing tiled, stand-in, and fullscreen windows and quitting ordinary, windowless, Finder, and SlatApp targets are ordered phases of one system focus-action capability; splitting them would not prove the same chords and protection rules end to end.",
         areas=("engine", "focus", "input"),
     ),
     RegressionCase(
@@ -765,8 +765,8 @@ CASES: Tuple[RegressionCase, ...] = (
         "human",
         ("macos-27", "multi-display", "physical-input"),
         "Verify real display hot-plug, cross-display focus transfer, window ownership, and recovery from display disappearance.",
-        ("Prepare two displays and distinct Spaces.", "A human unplugs and replugs a display while the Agent records Spool facts.", "Verify focus and window visibility after each transition."),
-        ("No window is stranded off-screen.", "The remaining display does not absorb another display's windows.", "After replug Spool switches no Space, changes no focus, and reorders no window; any re-anchored parked window keeps its landing and no window is left outside every display."),
+        ("Prepare two displays and distinct Spaces.", "A human unplugs and replugs a display while the Agent records Slat facts.", "Verify focus and window visibility after each transition."),
+        ("No window is stranded off-screen.", "The remaining display does not absorb another display's windows.", "After replug Slat switches no Space, changes no focus, and reorders no window; any re-anchored parked window keeps its landing and no window is left outside every display."),
         ("Reconnect the display.", "Run Manual Reconcile only after recording pre-reconcile facts."),
         300,
         areas=("display",),
@@ -808,9 +808,9 @@ CASES: Tuple[RegressionCase, ...] = (
         "Verify createSpace, destroySpace, and moveSpace through the default chords and CLI on a real desktop, including Mission Control close, desktop guards, pointer stillness, and readback.",
         (
             "Run prepare and let the Agent start a temporary daemon with the default bindings on a display with at least two ordinary desktop Spaces.",
-            "A human triggers createSpace with ctrl+alt+n and spool action space create, and confirms a new ordinary desktop Space appears with Mission Control closed afterward.",
-            "A human triggers moveSpace with ctrl+alt+[ / ctrl+alt+], spool action space reorder prev|next|<index>, and confirms order readback while the pointer never moves.",
-            "A human triggers destroySpace with ctrl+alt+backspace, spool action space destroy current|index:<n>|<space-id>, and verifies the last-desktop and fullscreen-Space refusals.",
+            "A human triggers createSpace with ctrl+alt+n and slat action space create, and confirms a new ordinary desktop Space appears with Mission Control closed afterward.",
+            "A human triggers moveSpace with ctrl+alt+[ / ctrl+alt+], slat action space reorder prev|next|<index>, and confirms order readback while the pointer never moves.",
+            "A human triggers destroySpace with ctrl+alt+backspace, slat action space destroy current|index:<n>|<space-id>, and verifies the last-desktop and fullscreen-Space refusals.",
             "Capture screenshots or a short recording and run verify.",
         ),
         (
@@ -906,7 +906,7 @@ CASES: Tuple[RegressionCase, ...] = (
         (
             "The interrupted resident cover is not dismissed or unregistered and stays pinned to its newest target slot rect.",
             "Returning to Space 1 shows every resident proxy in its target slot; repeated fast switches leave no visible SnapshotProxy slot without a presented cover.",
-            "Stand-ins stay bound to their single Space (no cross-Space presentation); spool status --windows --json does not report an absent proxy as onscreen.",
+            "Stand-ins stay bound to their single Space (no cross-Space presentation); slat status --windows --json does not report an absent proxy as onscreen.",
             "Missing accessibility, multi-space, or visual-observation records BLOCKED rather than PASS; the item remains pending human acceptance and is not checked off.",
         ),
         (
@@ -956,7 +956,7 @@ CASES: Tuple[RegressionCase, ...] = (
         "Verify on a real desktop that a resident SnapshotProxy stand-in is not withdrawn when the application clamps the real window away from its target slot, so returning to the Space shows the stand-in already in place instead of an empty slot followed by a late pop-in.",
         (
             "Run prepare and let the Agent start a temporary daemon on Space 1 with a window whose minimum size causes an application-side clamp at the target slot, parked behind a resident stand-in.",
-            "A human observes the slot while spool attempts the real-window placement and confirms the resident stand-in never disappears into an empty slot during the repeated clamp retries.",
+            "A human observes the slot while slat attempts the real-window placement and confirms the resident stand-in never disappears into an empty slot during the repeated clamp retries.",
             "A human switches to another Space and back to Space 1, confirms the resident stand-in is already visible in its slot without a delayed pop-in, saves screenshots or a short recording, and runs verify.",
         ),
         (
@@ -1090,49 +1090,49 @@ CASES: Tuple[RegressionCase, ...] = (
 # consumer, because under-selecting is the failure this mode must avoid.
 PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     # Domain modules.
-    PathAreaRule("crates/spool-domain/src/engine/", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/known_spaces/", ("engine", "space")),
-    PathAreaRule("crates/spool-domain/src/layout/", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/chain/", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/tree/", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/geometry.rs", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/reconcile.rs", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/observation.rs", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/floating/", ("engine", "focus")),
-    PathAreaRule("crates/spool-domain/src/floating_geometry.rs", ("engine", "focus")),
-    PathAreaRule("crates/spool-domain/src/focus.rs", ("focus", "engine")),
+    PathAreaRule("crates/slat-domain/src/engine/", ("engine",)),
+    PathAreaRule("crates/slat-domain/src/known_spaces/", ("engine", "space")),
+    PathAreaRule("crates/slat-domain/src/layout/", ("engine",)),
+    PathAreaRule("crates/slat-domain/src/chain/", ("engine",)),
+    PathAreaRule("crates/slat-domain/src/tree/", ("engine",)),
+    PathAreaRule("crates/slat-domain/src/geometry.rs", ("engine",)),
+    PathAreaRule("crates/slat-domain/src/reconcile.rs", ("engine",)),
+    PathAreaRule("crates/slat-domain/src/observation.rs", ("engine",)),
+    PathAreaRule("crates/slat-domain/src/floating/", ("engine", "focus")),
+    PathAreaRule("crates/slat-domain/src/floating_geometry.rs", ("engine", "focus")),
+    PathAreaRule("crates/slat-domain/src/focus.rs", ("focus", "engine")),
     PathAreaRule(
-        "crates/spool-domain/src/navigation/", ("focus", "display", "space")
+        "crates/slat-domain/src/navigation/", ("focus", "display", "space")
     ),
-    PathAreaRule("crates/spool-domain/src/restore/", ("restore", "engine")),
-    PathAreaRule("crates/spool-domain/src/rules/", ("rules", "engine")),
-    PathAreaRule("crates/spool-domain/src/config.rs", ("config", "engine")),
-    PathAreaRule("crates/spool-domain/src/keybinding/", ("input", "config")),
-    PathAreaRule("crates/spool-domain/src/pointer.rs", ("input", "engine")),
+    PathAreaRule("crates/slat-domain/src/restore/", ("restore", "engine")),
+    PathAreaRule("crates/slat-domain/src/rules/", ("rules", "engine")),
+    PathAreaRule("crates/slat-domain/src/config.rs", ("config", "engine")),
+    PathAreaRule("crates/slat-domain/src/keybinding/", ("input", "config")),
+    PathAreaRule("crates/slat-domain/src/pointer.rs", ("input", "engine")),
     PathAreaRule(
-        "crates/spool-domain/src/slot_drag/", ("input", "engine", "presentation")
+        "crates/slat-domain/src/slot_drag/", ("input", "engine", "presentation")
     ),
-    PathAreaRule("crates/spool-domain/src/overlay/", ("presentation", "input")),
-    PathAreaRule("crates/spool-domain/src/backdrop/", ("presentation",)),
-    PathAreaRule("crates/spool-domain/src/display/", ("display", "space", "engine")),
-    PathAreaRule("crates/spool-domain/src/capture.rs", ("capture",)),
-    PathAreaRule("crates/spool-domain/src/standin/", ("capture", "presentation")),
+    PathAreaRule("crates/slat-domain/src/overlay/", ("presentation", "input")),
+    PathAreaRule("crates/slat-domain/src/backdrop/", ("presentation",)),
+    PathAreaRule("crates/slat-domain/src/display/", ("display", "space", "engine")),
+    PathAreaRule("crates/slat-domain/src/capture.rs", ("capture",)),
+    PathAreaRule("crates/slat-domain/src/standin/", ("capture", "presentation")),
     PathAreaRule(
-        "crates/spool-domain/src/standin_controls/", ("capture", "presentation")
+        "crates/slat-domain/src/standin_controls/", ("capture", "presentation")
     ),
     PathAreaRule(
-        "crates/spool-domain/src/presentation/", ("presentation", "capture", "focus")
+        "crates/slat-domain/src/presentation/", ("presentation", "capture", "focus")
     ),
-    PathAreaRule("crates/spool-domain/src/window/", ("engine", "space")),
-    PathAreaRule("crates/spool-domain/src/ids.rs", DOMAIN_AREAS),
-    PathAreaRule("crates/spool-domain/src/ports/", PLATFORM_AREAS),
-    PathAreaRule("crates/spool-domain/src/lib.rs", DOMAIN_AREAS),
-    PathAreaRule("crates/spool-domain/", DOMAIN_AREAS),
+    PathAreaRule("crates/slat-domain/src/window/", ("engine", "space")),
+    PathAreaRule("crates/slat-domain/src/ids.rs", DOMAIN_AREAS),
+    PathAreaRule("crates/slat-domain/src/ports/", PLATFORM_AREAS),
+    PathAreaRule("crates/slat-domain/src/lib.rs", DOMAIN_AREAS),
+    PathAreaRule("crates/slat-domain/", DOMAIN_AREAS),
     # Platform adapters.
-    PathAreaRule("crates/spool-platform/src/bin/spool-system-probe.rs", ("probe",)),
-    PathAreaRule("crates/spool-platform/src/bin/", ("probe",)),
+    PathAreaRule("crates/slat-platform/src/bin/slat-system-probe.rs", ("probe",)),
+    PathAreaRule("crates/slat-platform/src/bin/", ("probe",)),
     PathAreaRule(
-        "crates/spool-platform/src/accessibility/",
+        "crates/slat-platform/src/accessibility/",
         (
             "engine",
             "restore",
@@ -1145,15 +1145,15 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         ),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/appkit.rs",
+        "crates/slat-platform/src/appkit.rs",
         ("input", "focus", "capture", "display", "presentation", "probe"),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/skylight/",
+        "crates/slat-platform/src/skylight/",
         ("space", "display", "engine", "capture", "restore", "probe"),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/window_snapshot/",
+        "crates/slat-platform/src/window_snapshot/",
         (
             "engine",
             "restore",
@@ -1167,96 +1167,96 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         ),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_desktop/",
+        "crates/slat-platform/src/system_desktop/",
         ("space", "display", "engine", "restore", "probe"),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_capture.rs", ("capture", "presentation")
+        "crates/slat-platform/src/system_capture.rs", ("capture", "presentation")
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_standin/", ("capture", "presentation")
+        "crates/slat-platform/src/system_standin/", ("capture", "presentation")
     ),
     PathAreaRule(
-        "crates/spool-platform/src/standin_controls/",
+        "crates/slat-platform/src/standin_controls/",
         ("capture", "presentation", "input"),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_window_writer/",
+        "crates/slat-platform/src/system_window_writer/",
         ("engine", "restore", "focus", "space"),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_observation/", ("engine", "probe")
+        "crates/slat-platform/src/system_observation/", ("engine", "probe")
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_event_sources.rs", ("input", "engine")
+        "crates/slat-platform/src/system_event_sources.rs", ("input", "engine")
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_interaction/",
+        "crates/slat-platform/src/system_interaction/",
         ("input", "focus", "engine"),
     ),
-    PathAreaRule("crates/spool-platform/src/hotkeys/", ("input",)),
+    PathAreaRule("crates/slat-platform/src/hotkeys/", ("input",)),
     PathAreaRule(
-        "crates/spool-platform/src/input_shape/", ("input", "presentation")
+        "crates/slat-platform/src/input_shape/", ("input", "presentation")
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_stage_manager.rs",
+        "crates/slat-platform/src/system_stage_manager.rs",
         ("engine", "presentation"),
     ),
-    PathAreaRule("crates/spool-platform/src/overlay/", ("presentation", "input")),
+    PathAreaRule("crates/slat-platform/src/overlay/", ("presentation", "input")),
     PathAreaRule(
-        "crates/spool-platform/src/underlay/", ("presentation", "capture", "input")
+        "crates/slat-platform/src/underlay/", ("presentation", "capture", "input")
     ),
-    PathAreaRule("crates/spool-platform/src/presentation.rs", ("presentation",)),
+    PathAreaRule("crates/slat-platform/src/presentation.rs", ("presentation",)),
     PathAreaRule(
-        "crates/spool-platform/src/cg.rs", ("engine", "capture", "display", "input")
+        "crates/slat-platform/src/cg.rs", ("engine", "capture", "display", "input")
     ),
     PathAreaRule(
-        "crates/spool-platform/src/window_space_worker.rs",
+        "crates/slat-platform/src/window_space_worker.rs",
         ("space", "engine", "probe"),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/window_space_worker/",
+        "crates/slat-platform/src/window_space_worker/",
         ("space", "engine", "probe"),
     ),
-    PathAreaRule("crates/spool-platform/src/lib.rs", PLATFORM_AREAS),
-    PathAreaRule("crates/spool-platform/", PLATFORM_AREAS),
+    PathAreaRule("crates/slat-platform/src/lib.rs", PLATFORM_AREAS),
+    PathAreaRule("crates/slat-platform/", PLATFORM_AREAS),
     # Daemon.
-    PathAreaRule("crates/spool-daemon/src/engine_host.rs", ("engine",)),
+    PathAreaRule("crates/slat-daemon/src/engine_host.rs", ("engine",)),
     PathAreaRule(
-        "crates/spool-daemon/src/engine_host/standins/",
+        "crates/slat-daemon/src/engine_host/standins/",
         ("engine", "space", "capture", "presentation"),
     ),
     PathAreaRule(
-        "crates/spool-daemon/src/engine_host/transition/",
+        "crates/slat-daemon/src/engine_host/transition/",
         ("engine", "space", "capture"),
     ),
     PathAreaRule(
-        "crates/spool-daemon/src/engine_host/dump/",
+        "crates/slat-daemon/src/engine_host/dump/",
         ("engine", "space"),
     ),
-    PathAreaRule("crates/spool-daemon/src/engine_host/", ("engine",)),
-    PathAreaRule("crates/spool-daemon/src/engine_loop.rs", ("engine", "perf")),
-    PathAreaRule("crates/spool-daemon/src/snapshot_worker/", ("engine", "capture", "space")),
-    PathAreaRule("crates/spool-daemon/src/hotkey_router/", ("input",)),
-    PathAreaRule("crates/spool-daemon/src/profile_store.rs", ("config", "engine")),
-    PathAreaRule("crates/spool-daemon/src/standin_host/", ("capture", "presentation")),
-    PathAreaRule("crates/spool-daemon/src/level_dispatch.rs", ("engine", "focus")),
-    PathAreaRule("crates/spool-daemon/src/debug_seam.rs", ("engine", "perf")),
-    PathAreaRule("crates/spool-daemon/src/lib.rs", DAEMON_AREAS),
-    PathAreaRule("crates/spool-daemon/", DAEMON_AREAS),
+    PathAreaRule("crates/slat-daemon/src/engine_host/", ("engine",)),
+    PathAreaRule("crates/slat-daemon/src/engine_loop.rs", ("engine", "perf")),
+    PathAreaRule("crates/slat-daemon/src/snapshot_worker/", ("engine", "capture", "space")),
+    PathAreaRule("crates/slat-daemon/src/hotkey_router/", ("input",)),
+    PathAreaRule("crates/slat-daemon/src/profile_store.rs", ("config", "engine")),
+    PathAreaRule("crates/slat-daemon/src/standin_host/", ("capture", "presentation")),
+    PathAreaRule("crates/slat-daemon/src/level_dispatch.rs", ("engine", "focus")),
+    PathAreaRule("crates/slat-daemon/src/debug_seam.rs", ("engine", "perf")),
+    PathAreaRule("crates/slat-daemon/src/lib.rs", DAEMON_AREAS),
+    PathAreaRule("crates/slat-daemon/", DAEMON_AREAS),
     # Protocol, CLI, config, entry point, testkit.
-    PathAreaRule("crates/spool-ipc/", AREAS),
+    PathAreaRule("crates/slat-ipc/", AREAS),
     PathAreaRule(
-        "crates/spool-cli/",
+        "crates/slat-cli/",
         ("ipc", "rules", "config", "space", "engine", "display"),
     ),
-    PathAreaRule("crates/spool-config/", ("config", "rules", "ipc", "engine")),
-    PathAreaRule("crates/spool/src/", ("ipc", "config", "engine")),
-    PathAreaRule("crates/spool/", ("ipc", "config", "engine")),
-    PathAreaRule("crates/spool-testkit/", ("engine", "probe")),
+    PathAreaRule("crates/slat-config/", ("config", "rules", "ipc", "engine")),
+    PathAreaRule("crates/slat/src/", ("ipc", "config", "engine")),
+    PathAreaRule("crates/slat/", ("ipc", "config", "engine")),
+    PathAreaRule("crates/slat-testkit/", ("engine", "probe")),
     PathAreaRule("crates/", AREAS),
     # Swift App.
-    PathAreaRule("Sources/SpoolIPCClient/", ("app", "ipc")),
+    PathAreaRule("Sources/SlatIPCClient/", ("app", "ipc")),
     PathAreaRule("Sources/", ("app",)),
     PathAreaRule("Tests/", ("app",)),
     PathAreaRule("Package.swift", ("app",)),
@@ -1448,9 +1448,9 @@ def daemon_conflict_message(conflict: Dict[str, Any]) -> str:
     pid = conflict.get("pid")
     pid_text = f"pid {pid}" if pid is not None else "pid unknown"
     return (
-        f"an external Spool daemon ({pid_text}) is already serving "
+        f"an external Slat daemon ({pid_text}) is already serving "
         f"{conflict['socket']}; the whole run is BLOCKED before any case so two "
-        "daemons cannot share the desktop. Stop it with `spool daemon quit`, then rerun."
+        "daemons cannot share the desktop. Stop it with `slat daemon quit`, then rerun."
     )
 
 
@@ -1517,7 +1517,7 @@ def changed_paths(base_ref: str) -> List[str]:
 
 
 def configured_socket_path() -> Path:
-    return Path(os.environ.get("SPOOL_SOCKET_PATH", DEFAULT_SOCKET_PATH))
+    return Path(os.environ.get("SLAT_SOCKET_PATH", DEFAULT_SOCKET_PATH))
 
 
 def host_state() -> Dict[str, Any]:
@@ -1614,7 +1614,7 @@ def cleanup_probes(check_only: bool = False) -> Tuple[bool, str]:
     return code == 0, (stdout + stderr).strip()
 
 
-def external_spool_daemons() -> List[Dict[str, Any]]:
+def external_slat_daemons() -> List[Dict[str, Any]]:
     """Find user-owned daemons that may already consume global hotkeys."""
     try:
         result = subprocess.run(
@@ -1635,21 +1635,21 @@ def external_spool_daemons() -> List[Dict[str, Any]]:
         pid_text, _, command = stripped.partition(" ")
         if not pid_text.isdigit():
             continue
-        if re.search(r"(?:^|/)spool\s+run(?:\s|$)", command) is None:
+        if re.search(r"(?:^|/)slat\s+run(?:\s|$)", command) is None:
             continue
-        if "real-machine-regression" in command or "spool-system-probe" in command:
+        if "real-machine-regression" in command or "slat-system-probe" in command:
             continue
         daemons.append({"pid": int(pid_text), "command": command})
     return daemons
 
 
 def daemon_conflict_reason() -> Optional[str]:
-    daemons = external_spool_daemons()
+    daemons = external_slat_daemons()
     if not daemons:
         return None
     rendered = ", ".join(f"pid {entry['pid']}: {entry['command']}" for entry in daemons)
     return (
-        "an external Spool daemon may already own global hotkeys; "
+        "an external Slat daemon may already own global hotkeys; "
         f"quit it before running hotkey-sensitive cases ({rendered})"
     )
 
@@ -1670,13 +1670,13 @@ def socket_is_live(socket_path: Path, timeout: float = 0.5) -> bool:
 
 
 def socket_owner_pid(socket_path: Path) -> Optional[int]:
-    """Best-effort pid of the `spool run` process holding the socket.
+    """Best-effort pid of the `slat run` process holding the socket.
 
     `lsof -a` is required: without it the `-U` selection is OR-ed with the
     path, so lsof lists every Unix socket in the system and the first pid is
     unrelated (for example `loginwindow`). Multiple processes can hold the
     path (a parent that inherited the fd), so prefer one that is actually a
-    `spool run` process. An unknown pid never weakens the block.
+    `slat run` process. An unknown pid never weakens the block.
     """
     lsof_pids: List[int] = []
     try:
@@ -1694,7 +1694,7 @@ def socket_owner_pid(socket_path: Path) -> Optional[int]:
         for line in result.stdout.splitlines():
             if line.startswith("p") and line[1:].isdigit():
                 lsof_pids.append(int(line[1:]))
-    daemons = external_spool_daemons()
+    daemons = external_slat_daemons()
     daemon_pids = {int(entry["pid"]) for entry in daemons}
     for pid in lsof_pids:
         if pid in daemon_pids:
@@ -1713,7 +1713,7 @@ def external_daemon_conflict(
 
     The runner never starts a daemon before its cases, so anything answering
     here belongs to someone else (for example the App-owned or main-checkout
-    daemon). It is never killed; the operator stops it with `spool daemon quit`.
+    daemon). It is never killed; the operator stops it with `slat daemon quit`.
     """
     path = socket_path or configured_socket_path()
     if not socket_is_live(path):
@@ -1721,8 +1721,8 @@ def external_daemon_conflict(
     return {
         "socket": str(path),
         "pid": socket_owner_pid(path),
-        "processes": external_spool_daemons(),
-        "suggestion": f"spool daemon quit  # stop the daemon serving {path}",
+        "processes": external_slat_daemons(),
+        "suggestion": f"slat daemon quit  # stop the daemon serving {path}",
     }
 
 
@@ -1748,7 +1748,7 @@ def run_probe_case(
     timeout_seconds: Optional[int] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], str, str]:
     environment = probe_environment()
-    environment["SPOOL_SYSTEM_PROBE_EVIDENCE_DIR"] = str(evidence_dir)
+    environment["SLAT_SYSTEM_PROBE_EVIDENCE_DIR"] = str(evidence_dir)
     command = [str(PROBE), "--case", case.case_id, "--json"]
     timeout = timeout_seconds or case.timeout_seconds
     started_at = time.time()
@@ -2002,14 +2002,14 @@ def run_config_fallback_case(
     environment = probe_environment()
     environment.update(
         {
-            "SPOOL_SOCKET_PATH": str(socket_path),
-            "SPOOL_CONFIG_PATH": str(config_path),
-            "SPOOL_DAEMON_LOG": str(daemon_log_path),
-            "SPOOL_PROFILE_PATH": str(profile_path),
+            "SLAT_SOCKET_PATH": str(socket_path),
+            "SLAT_CONFIG_PATH": str(config_path),
+            "SLAT_DAEMON_LOG": str(daemon_log_path),
+            "SLAT_PROFILE_PATH": str(profile_path),
             # Keep this daemon off every real window: it only proves config
             # loading, so its probe filter names an impossible window/pid.
-            "SPOOL_SYSTEM_PROBE_WINDOW_IDS": "4294967295",
-            "SPOOL_SYSTEM_PROBE_HELPER_PID": "2147483647",
+            "SLAT_SYSTEM_PROBE_WINDOW_IDS": "4294967295",
+            "SLAT_SYSTEM_PROBE_HELPER_PID": "2147483647",
         }
     )
     record: Dict[str, Any] = {
@@ -2329,7 +2329,7 @@ def command_preflight(args: argparse.Namespace) -> int:
         "socket": str(socket_path),
         "space": space,
         "startSpace": space.get("startSpace") if space else None,
-        "daemonConflicts": external_spool_daemons(),
+        "daemonConflicts": external_slat_daemons(),
         "warning": daemon_conflict_reason(),
     }
     # A BLOCKED preflight must leave durable evidence, not only stdout: the
@@ -2541,7 +2541,7 @@ def command_run(args: argparse.Namespace) -> int:
             "startSpace": space.get("startSpace") if space else None,
             "environment": artifacts.get("environment"),
             "permissions": artifacts.get("permissions"),
-            "daemonConflicts": external_spool_daemons(),
+            "daemonConflicts": external_slat_daemons(),
             "warning": hotkey_conflict,
         }
         for case in cases:
@@ -2644,7 +2644,7 @@ def command_run(args: argparse.Namespace) -> int:
                 "startSpace": space.get("startSpace") if space else None,
                 "environment": artifacts.get("environment"),
                 "permissions": artifacts.get("permissions"),
-                "daemonConflicts": external_spool_daemons(),
+                "daemonConflicts": external_slat_daemons(),
                 "warning": hotkey_conflict,
             }
         environment_record = next(
@@ -2963,7 +2963,7 @@ def command_check(args: argparse.Namespace) -> int:
         encoding="utf-8"
     ):
         errors.append("AGENTS.md does not point at docs/agents/real-machine-regression.md")
-    # A stale target/debug/spool-system-probe is a stale artefact, not a code
+    # A stale target/debug/slat-system-probe is a stale artefact, not a code
     # gap. Always let cargo refresh it before comparing its --list answer with
     # the runner cases; cargo skips the work when nothing changed.
     try:
@@ -2974,10 +2974,10 @@ def command_check(args: argparse.Namespace) -> int:
         try:
             code, stdout, stderr = command_result([str(PROBE), "--list"], timeout=180)
         except OSError as error:
-            errors.append(f"spool-system-probe --list failed: {error}")
+            errors.append(f"slat-system-probe --list failed: {error}")
             code, stderr = 1, ""
         if code != 0:
-            errors.append(f"spool-system-probe --list failed: {stderr.strip()}")
+            errors.append(f"slat-system-probe --list failed: {stderr.strip()}")
         else:
             try:
                 probe_ids = {
@@ -2986,7 +2986,7 @@ def command_check(args: argparse.Namespace) -> int:
                     if entry.get("backed") is True
                 }
             except (json.JSONDecodeError, KeyError, TypeError) as error:
-                errors.append(f"cannot parse spool-system-probe --list: {error}")
+                errors.append(f"cannot parse slat-system-probe --list: {error}")
             else:
                 runner_probe_ids = {case.case_id for case in CASES if case.runner == "probe"}
                 if probe_ids != runner_probe_ids:

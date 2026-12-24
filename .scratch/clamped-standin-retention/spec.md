@@ -2,7 +2,7 @@
 
 ## 1. 背景与根因
 
-当窗口（如 Telegram，最小尺寸 `380×584`）被应用自身 clamp（拒落目标 slot 坐标）时，`spool` 的 `PlaceRealWindow` 写入在 AX 层返回成功，触发 `finish_effect`（`crates/spool-domain/src/layout/effect.rs`）立即对替身执行 `dismiss_with_fade`（标记 hidden 并在 500ms 后 `orderOut`），但 `LayoutMemory.last_applied` 仍保留为 `SnapshotProxy`。结果导致窗口还停留在 Space 1 时替身已被悄悄撤掉，切走再切回 Space 1 时先出现空白、直到 ~30ms 后由 `recover_missing_visible_standins` 兜底重建才延迟显现。
+当窗口（如 Telegram，最小尺寸 `380×584`）被应用自身 clamp（拒落目标 slot 坐标）时，`slat` 的 `PlaceRealWindow` 写入在 AX 层返回成功，触发 `finish_effect`（`crates/slat-domain/src/layout/effect.rs`）立即对替身执行 `dismiss_with_fade`（标记 hidden 并在 500ms 后 `orderOut`），但 `LayoutMemory.last_applied` 仍保留为 `SnapshotProxy`。结果导致窗口还停留在 Space 1 时替身已被悄悄撤掉，切走再切回 Space 1 时先出现空白、直到 ~30ms 后由 `recover_missing_visible_standins` 兜底重建才延迟显现。
 
 ## 2. 修复规格
 

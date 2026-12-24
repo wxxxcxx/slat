@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "runtime_commit": "cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29",
   "outcome": "PASS",
   "scope_note": "This document carries the recorded runs that closed container-commands tickets 03-07. Those tickets and the container-commands-hardening tickets used to point at .scratch/container-commands-hardening/evidence.json, so refreshing either feature forced an edit of the other feature's file. Nothing here was re-run: every run ID, duration and window ID is the core suite and standalone cases already recorded at cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29, re-homed to the feature that points at it.",

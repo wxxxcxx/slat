@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/window-maximize/issues/01-per-window-maximize-semantics.md",
   "outcome": "PASS",
   "runtime_commit": "56d69270af5d0d9474553fe9cbfb98493913723f",
@@ -9,9 +9,9 @@
   },
   "commands": [
     {
-      "command": "cargo test -p spool-domain -p spool-daemon",
+      "command": "cargo test -p slat-domain -p slat-daemon",
       "status": "PASS",
-      "detail": "spool-daemon 911 passed; spool-domain 547 passed; 0 failed"
+      "detail": "slat-daemon 911 passed; slat-domain 547 passed; 0 failed"
     },
     {
       "command": "./scripts/check",
@@ -25,7 +25,7 @@
     "Activating a parked managed window or adding a new standard window to the maximizing Space auto-exits Maximize; sheets/panels/dialogs stay visible and do not exit; focusing another Space or unreadable facts keeps Maximize (monocle::monocle_freezes_while_the_focus_names_another_space, monocle::monocle_freezes_on_an_open_panel_that_sits_in_the_floating_layer, parking_new_windows::new_standard_window_exits_maximize_but_sheets_and_file_panels_keep_their_frames, exit_and_restore::maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_dialog)",
     "Tiling navigation, swap, insert and ratio edits are no-ops while maximizing (monocle::tiling_navigation_and_layout_commands_are_noops_during_maximize)",
     "hotkey_should_consume(Maximize) consumes for managed focus or an active maximizing Space; toast copy is MAXIMIZE ON/OFF (entry_and_press::maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise, toast_scenes::the_maximize_toggle_announces_which_way_the_mode_went)",
-    "Domain focus rule keeps Maximize for target/non-standard/unmanaged/other-Space/unknown and restores for another managed window or unmaximizable window; removing the target keeps the transient record until the engine exits (crates/spool-domain/src/known_spaces/tests/monocle.rs)"
+    "Domain focus rule keeps Maximize for target/non-standard/unmanaged/other-Space/unknown and restores for another managed window or unmaximizable window; removing the target keeps the transient record until the engine exits (crates/slat-domain/src/known_spaces/tests/monocle.rs)"
   ],
   "review_reports": {
     "normative": "/tmp/w-code-review-normative.md",

@@ -17,14 +17,14 @@
 
 ## 关键实现
 
-- **能力 seam**：`spool-platform/src/input_shape.rs` 一次性 dlsym
+- **能力 seam**：`slat-platform/src/input_shape.rs` 一次性 dlsym
   `SLSSetWindowEventShape`（或 `CGSSetWindowEventShape` 同地址别名）、
   `CGSNewRegionWithRect`、`CGSUnionRegionWithRect`；任一缺失返回 `Unsupported`。
   自检用一个**不透明** 8×8 窗口先确认命中、再确认空形状穿透；失败只记录 `desktop`
   诊断并禁用 overlay，不 panic、不做第二套 presenter。
 - **空形状**：逻辑并集为空时安装窗口外的哨兵矩形。研究只验证了
   `CGSNewRegionWithRect` 的 ABI；`CGRegionCreateEmptyRegion` 只验证存在，因此不调用未知签名。
-- **overlay**：`spool-platform/src/overlay.rs` 每 Space 一个 borderless nonactivating panel，
+- **overlay**：`slat-platform/src/overlay.rs` 每 Space 一个 borderless nonactivating panel，
   frame = owner display 的 `display.frame`，`Transient | IgnoresCycle`、非
   `CanJoinAllSpaces`；content view 支持 first mouse，mouse down 冻结形状、mouse up
   立即按刚呈现的布局重算（失败则落回空形状）。
@@ -32,7 +32,7 @@
   region（约 12–19 µs），不因“逻辑矩形没变”而跳过——macOS 在 Space 显隐时可能丢弃 region。
   纯绘制层（拖动轮廓、最大化边框）永不进入形状。
 - **分派**：domain 的 `band_style` / `overlay_paint` / `route_backdrop_surfaces` 决定
-  BelowNormal 与 Floating 的归属；`spool-daemon/src/level_dispatch.rs` 让 daemon 继续只调用
+  BelowNormal 与 Floating 的归属；`slat-daemon/src/level_dispatch.rs` 让 daemon 继续只调用
   `present(space, surfaces)`。`band_style` 永远剥掉拖动边框，避免双轮廓。
 - **生命周期**：新增 `InteractionPresenting::clear_interaction_presentation`；暂停 /
   tiling off / Stage Manager 只清 layer 与 shape，窗口保持 ordered-in。
@@ -47,13 +47,13 @@
 
 ```shell
 cargo fmt --all
-cargo test -p spool-domain --lib        # 207 passed
-cargo test -p spool-platform --lib      # 80 passed
-cargo test -p spool-daemon --lib        # 281 passed
-cargo test -p spool-config              # 0 tests（该 crate 无 lib 测试）
-cargo check -p spool-platform --bins    # pass
+cargo test -p slat-domain --lib        # 207 passed
+cargo test -p slat-platform --lib      # 80 passed
+cargo test -p slat-daemon --lib        # 281 passed
+cargo test -p slat-config              # 0 tests（该 crate 无 lib 测试）
+cargo check -p slat-platform --bins    # pass
 cargo check --workspace --all-targets   # pass
-cargo clippy -p spool-domain -p spool-platform -p spool-daemon --all-targets -- -D warnings  # pass
+cargo clippy -p slat-domain -p slat-platform -p slat-daemon --all-targets -- -D warnings  # pass
 ```
 
 未运行（按任务要求）：`cargo test --workspace`、`./scripts/check`、`test-fast`、
@@ -68,7 +68,7 @@ cargo clippy -p spool-domain -p spool-platform -p spool-daemon --all-targets -- 
 - 平台：pill 几何逐值对齐已删除的 per-handle 窗口（含纵向边界历史居中方式）。
 - daemon：覆盖窗口仍保留拖动轮廓面、不可见 Space 取消拖动时清空该 Space、
   Stage Manager 暂停保留常驻窗口但清空 presentation、shutdown 退休、空间切换复用。
-- 能力自检/真实穿透：`spool-system-probe` 的 `verify_interaction_overlay_contract`
+- 能力自检/真实穿透：`slat-system-probe` 的 `verify_interaction_overlay_contract`
   与 `verify_slot_drag_backdrop_contract`（真机入口，未运行）。
 
 ## 不可确定性测试的部分（理由）
@@ -99,8 +99,8 @@ cargo clippy -p spool-domain -p spool-platform -p spool-daemon --all-targets -- 
 
 ## 已知边界 / caveat
 
-- `./scripts/check-workspace` 在基线 `851ac8fb` 就已经红：`crates/spool-domain/src/backdrop.rs`
-  与 `crates/spool-platform/src/backdrop.rs` 不在 `PUBLIC_FILE_ALLOWLIST`，且期望 façade 仍写
+- `./scripts/check-workspace` 在基线 `851ac8fb` 就已经红：`crates/slat-domain/src/backdrop.rs`
+  与 `crates/slat-platform/src/backdrop.rs` 不在 `PUBLIC_FILE_ALLOWLIST`，且期望 façade 仍写
   `pub use focus_backdrop::SystemFocusBackdrop;`。本分支按任务要求未跑/未修这组既有 drift；
   新增/删除的 façade 行已同步。若在最终验收前跑 `./scripts/check`，需要先补这两处基线问题。
 - 票 06 的 `RM-INPUT-003` / `RM-VISUAL-006` 未登记、未执行：真机结论不能由本报告替代。
@@ -108,14 +108,14 @@ cargo clippy -p spool-domain -p spool-platform -p spool-daemon --all-targets -- 
 
 ## 给 owner 的真机验证步骤
 
-前置：干净构建 `./scripts/build`；临时 profile/config（不改 `~/.config/spool/init.lua`）；
+前置：干净构建 `./scripts/build`；临时 profile/config（不改 `~/.config/slat/init.lua`）；
 Accessibility + Input Monitoring + Screen Recording 已授权；至少两个普通 Space；
-建议 TextEdit + 两个可选 Chrome 窗口。每步失败都记录日志（`com.spool` `engine`/`desktop`）。
+建议 TextEdit + 两个可选 Chrome 窗口。每步失败都记录日志（`com.slat` `engine`/`desktop`）。
 
 1. **基本把手与穿透**
    - 平铺 2–3 个窗口；确认 Slot Drag Handle 与 Split Handle 可见。
    - 在 TextEdit 正文上点击/拖选：必须由 TextEdit 接收，overlay 不得拦截。
-   - 点击 Slot Drag Handle / Split Handle：Spool 仍按原路径开始拖动。
+   - 点击 Slot Drag Handle / Split Handle：Slat 仍按原路径开始拖动。
 2. **切 Space（A→B→A）**
    - 在 A 记住把手位置与形状；切到 B（B 的把手属于 B）、再切回 A。
    - A 的把手仍在原位置、仍可点击；A 的非把手区域仍穿透；不出现一帧“整屏吃点击”

@@ -1,4 +1,4 @@
-# AX 接口实测：Spool 实际调用的每一个 AX 接口的用途、成功率与耗时
+# AX 接口实测：Slat 实际调用的每一个 AX 接口的用途、成功率与耗时
 
 > 测量日期 2026-11-25（01:11–01:14 UTC）。分支 `wxxxcxx/ax-survey`，基于 main `ffd6ddde`。
 > 机器：macOS 27.0.1（build 26A434），arm64，单外接屏 1920×1080，被测时 25 个在屏窗口 / 1524 个 CoreGraphics 窗口。
@@ -23,7 +23,7 @@
 
 ## 1. 清单：项目里实际调用的每一个 AX 接口
 
-全部调用都集中在 `crates/spool-platform/src/` 的五个文件：`accessibility.rs`（唯一直接接触 `objc2_application_services` 的模块）、`window_snapshot.rs`、`system_desktop.rs`、`system_observation.rs`、`system_window_writer.rs`。`Sources/`（Swift App）与 `crates/spool-platform/src/bin/`（probe）不直接调用 AX：probe 走 `SystemDesktop` 端口，间接覆盖同一条路径。
+全部调用都集中在 `crates/slat-platform/src/` 的五个文件：`accessibility.rs`（唯一直接接触 `objc2_application_services` 的模块）、`window_snapshot.rs`、`system_desktop.rs`、`system_observation.rs`、`system_window_writer.rs`。`Sources/`（Swift App）与 `crates/slat-platform/src/bin/`（probe）不直接调用 AX：probe 走 `SystemDesktop` 端口，间接覆盖同一条路径。
 
 ### 1.1 进程与元素
 
@@ -125,7 +125,7 @@
 
 - macOS 27.0.1（26A434），arm64，单外接屏 1920×1080。
 - 25 个在屏窗口、1524 个 CG 窗口（`optionAll`）、12 个有在屏窗口的 pid；被测目标 `ax_probe_target` 是其中一个 pid、一个窗口。
-- 测量期间用户 daemon 仍在运行（`spool run`，pid 29310）。它会周期性读取全部窗口，是本次测量里唯一无法排除的并发 AX 负载；没有运行 probe 或测试套件。
+- 测量期间用户 daemon 仍在运行（`slat run`，pid 29310）。它会周期性读取全部窗口，是本次测量里唯一无法排除的并发 AX 负载；没有运行 probe 或测试套件。
 - 目标应用是空闲的 accessory AppKit 应用（无 Dock 图标），窗口 `AX Probe 0` 为 `AXStandardWindow`。写 / 动作只在它自己的窗口上执行，结束即关闭进程。
 
 ### 2.2 读
@@ -236,7 +236,7 @@
 | Terminal | AXStandardWindow | 0 / 1 | -25205 | -25205 | 0 | 0 | false | 29 |
 | 微信 | AXStandardWindow | 0 / 1 | -25205 | -25205 | -25212 | 0 | true | 28 |
 | Notification Center | AXUnknown | 0 / 4 | -25205 | -25205 | -25212 | -25212 | false | 28 |
-| spool（自己的 overlay） | AXSystemDialog | 0 / 5 | -25205 | -25205 | -25212 | -25212 | false | 28 |
+| slat（自己的 overlay） | AXSystemDialog | 0 / 5 | -25205 | -25205 | -25212 | -25212 | false | 28 |
 | Window Server | — | -25204 | — | — | — | — | -25204 | 0 |
 | Ghostty | — | 0 / 0（CG 有 3 个在屏窗口） | — | — | — | — | 0 / false | 0 |
 | Orca | — | 0 / 0（CG 有 2 个在屏窗口） | — | — | — | — | 0 / true | 0 |
@@ -307,7 +307,7 @@ swiftc -O -swift-version 5 .scratch/ax-api-survey/ax_probe_enhanced_ui.swift -o 
 # 主表（约 65 s；会短暂抢焦点、最小化 / 全屏一个临时窗口，结束时还原前台应用）
 /tmp/ax-survey/ax_probe --target /tmp/ax-survey/ax_probe_target \
   --out .scratch/ax-api-survey/results/ax-probe-2026-11-25.json \
-  --daemon "spool run pid 29310 running during the run"
+  --daemon "slat run pid 29310 running during the run"
 
 # 只读的跨应用属性矩阵
 /tmp/ax-survey/ax_probe_support --out .scratch/ax-api-survey/results/ax-support-matrix-2026-11-25.json

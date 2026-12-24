@@ -9,8 +9,8 @@
 ## Notes
 
 - 作用域：单仓库、当前源码工作流、最低支持 macOS 27；不新增发行工程。macOS 14–26 不在验收范围。
-- App 边界：只有负责菜单栏 UI、应用生命周期、拉起 daemon 的 Swift 进程属于 App。保留 `SpoolApp`、`SpoolAppCore` 与最小生成的 Swift IPC 客户端；其余生产路径最终不得依赖 Swift 业务库。
-- Rust 边界：`SpoolOS`、`SpoolCore`、`SpoolSettings`、`SpoolLuaConfig`、CLI、daemon 与协议服务端最终全部由 Rust 实现。
+- App 边界：只有负责菜单栏 UI、应用生命周期、拉起 daemon 的 Swift 进程属于 App。保留 `SlatApp`、`SlatAppCore` 与最小生成的 Swift IPC 客户端；其余生产路径最终不得依赖 Swift 业务库。
+- Rust 边界：`SlatOS`、`SlatCore`、`SlatSettings`、`SlatLuaConfig`、CLI、daemon 与协议服务端最终全部由 Rust 实现。
 - Apple 平台策略：使用 Rust bindings、薄 C/Objective-C FFI shim 或两者组合；shim 不含产品策略，非 App 生产路径最终不链接 Swift 业务库。
 - 迁移策略：渐进式 strangler。迁移期使用临时 Swift/Rust 构建变体，同一时刻只运行一个 daemon；Rust 完整 parity 后在同一集成分支切换为唯一实现并删除 Swift 非 App target，不长期双维护。
 - 兼容契约：CLI 命令、`init.lua`、RPC 方法/载荷、每 Space 容器树、四态代理、焦点/浮动行为、优雅退出均不得随语言迁移改变。
@@ -24,8 +24,8 @@
 - 验证：采用 Coverage Ledger 记录每个现有 suite 的终态 owner 与替代证据；测试数量只作诊断快照。
 - 命令分层：`scripts/check`、`test-fast`、`test-contract`、`test-e2e`、`test`、`test-system`、`build` 各自负责不同证据层。
 - pre-commit：只检查账本完整性、同提交替代说明、IPC generated drift 与 hook 自测；完整 E2E/真机 probes 留给 `scripts/test`/CI。
-- Rust crate 图：`spool-domain` 纯领域；`spool-config` Lua；`spool-ipc` 协议/传输；`spool-platform` Apple adapters；`spool-daemon`/`spool-cli` 为库；`spool-testkit` 仅测试；`spool` 为薄二进制。
-- 模块纪律：每个 crate 一个窄 façade，依赖 DAG 固定，所有 crate `publish = false`；Apple framework 类型不得越过 `spool-platform`。
+- Rust crate 图：`slat-domain` 纯领域；`slat-config` Lua；`slat-ipc` 协议/传输；`slat-platform` Apple adapters；`slat-daemon`/`slat-cli` 为库；`slat-testkit` 仅测试；`slat` 为薄二进制。
+- 模块纪律：每个 crate 一个窄 façade，依赖 DAG 固定，所有 crate `publish = false`；Apple framework 类型不得越过 `slat-platform`。
 - Apple 平台生产化 Gate：当前 macOS 27 的 P0 AppKit/AX/SkyLight 真机探针已通过；最低支持版本固定为 macOS 27，不要求 macOS 14–26 兼容。
 - 每次推进前先读本地图、`GLOSSARY.md` 与相关 ADR；ticket 名称是主要引用方式。
 - Spec handoff：`ready-for-agent` 规格已发布到本 effort 目录的 `spec.md`。
@@ -41,7 +41,7 @@
 - [原型验证 Rust daemon 生命周期壳](issues/08-lifecycle-shell-prototype.md): Rust AppKit 主循环、UDS `status`/`quit`、单实例、stale socket 恢复、typeshare 契约与 Swift App 启停/超时均通过；可靠退出采用响应后 cleanup + `exit(0)`。
 - [锁定最低 macOS 版本](issues/12-minimum-macos-version.md): 最低支持 macOS 27；后续实现将 `Package.swift` 从 `.v14` 提到 `.v27`，并同步更新 architecture-reset spec 中旧的最低版本事实。
 - [确定迁移切片、切换与回滚](issues/05-migration-slices-cutover-rollback.md): 按生命周期 → 配置 → 只读平台/领域 → 写入命令 → 恢复 → UI/系统副作用 → 最终 cutover 推进；迁移期临时双变体共享 `flock`，完整 parity 后同集成批次切换并删除 Swift 非 App target，无运行时自动 fallback。
-- [确定 Rust workspace 与平台接口边界](issues/06-rust-workspace-boundaries.md): domain/config/ipc/platform/daemon/cli/testkit/thin-spool 八 crate；主线程独占 EngineState；能力型 ports；Apple 类型限于 platform；全部 crate 不发布。
+- [确定 Rust workspace 与平台接口边界](issues/06-rust-workspace-boundaries.md): domain/config/ipc/platform/daemon/cli/testkit/thin-slat 八 crate；主线程独占 EngineState；能力型 ports；Apple 类型限于 platform；全部 crate 不发布。
 - [锁定最终切换与完成判据](issues/09-final-cutover-completion.md): 最终只保留 Swift App/AppCore/IPCClient；完整 parity、脚本、真机 smoke 与账本审计后，在同一集成分支切 Rust 并删除所有 Swift 非 App production target。
 
 ## Not yet specified
@@ -57,7 +57,7 @@
 - 让菜单栏 App 直接链接 Rust 库并绕过 Local IPC。
 - 支持或验证 macOS 14–26；最低支持版本固定为 macOS 27。相关 ticket 为 [在 macOS 14 复验 Apple P0 兼容门](issues/11-macos14-apple-p0-recheck.md)。
 - 在最终 cutover 后长期维护 Swift/Rust 两套 daemon 或保留生产 backend selector。
-- 向 crates.io 发布任何 Spool Rust crate；所有 crate 均 `publish = false`，本迁移不承担外部 API 兼容性。
+- 向 crates.io 发布任何 Slat Rust crate；所有 crate 均 `publish = false`，本迁移不承担外部 API 兼容性。
 
 - [Ticket 22 — Stand-in、截图与四态代理](issues/22-standins-capture-four-state.md): Rust 复用单一四态与 per-Space 生命周期，新增 AppKit stand-in、后台 ScreenCaptureKit worker、generation 失效保护与真实系统证据；实际 Space 切换与 F3 保留为明确证据边界。
 - [Ticket 24 — 全局热键](issues/24-global-hotkeys.md): Rust 使用配置驱动的 session `CGEventTap`、精确 chord 匹配、消费与 local-monitor fallback；所有 action 复用 canonical RPC 命令入口，真机 probe 覆盖下游消费、恢复及无 App 的 daemon-only 操作。

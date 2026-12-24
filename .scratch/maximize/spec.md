@@ -5,16 +5,16 @@
 
 ## 问题陈述
 
-用户需要一个随时把焦点窗口铺满当前显示器可用区域的快捷路径，同时继续看见菜单栏与 Dock、继续用 Spool 的 Space/Focus/Window Chain 模型工作。现有的 tile、floating 与原生 macOS fullscreen 都不能表达这个需求：原生全屏会隐藏或改变系统界面，且不参与 Spool 的 Focus Owner 与窗口生命周期；普通平铺仍保留其他窗口与槽位分割。
+用户需要一个随时把焦点窗口铺满当前显示器可用区域的快捷路径，同时继续看见菜单栏与 Dock、继续用 Slat 的 Space/Focus/Window Chain 模型工作。现有的 tile、floating 与原生 macOS fullscreen 都不能表达这个需求：原生全屏会隐藏或改变系统界面，且不参与 Slat 的 Focus Owner 与窗口生命周期；普通平铺仍保留其他窗口与槽位分割。
 
 用户还要求最大化是可逆的：再次触发、窗口被关闭、daemon 重启或显示器拓扑变化时，窗口必须回到原来的布局关系，而不是停在任意 frame 或变成第二份手工布局。
 
 ## 解决方案
 
-- 用户按 Alt+Enter 时，如果 macOS 当前焦点窗口是 Spool 的 Managed Window，则进入或退出 **Maximize**；否则该 key event 必须完整下传给前台应用。
+- 用户按 Alt+Enter 时，如果 macOS 当前焦点窗口是 Slat 的 Managed Window，则进入或退出 **Maximize**；否则该 key event 必须完整下传给前台应用。
 - 进入 Maximize 时，被放大的窗口铺满其当前显示器的 `visibleFrame`，不进入原生 fullscreen，因此菜单栏与 Dock 保留。
 - 平铺窗口与浮动窗口都受支持。被放大窗口仍留在原 Window Chain slot 或 Floating Layer；Focus Owner 与两层顺序不变。
-- 其他 Managed Window 在该模式下使用现有 `park_interactive` 与 `offscreenCorner` 机制临时移至屏外器；它们仍由 Spool 管理与对账，但不是被移出管理集合。
+- 其他 Managed Window 在该模式下使用现有 `park_interactive` 与 `offscreenCorner` 机制临时移至屏外器；它们仍由 Slat 管理与对账，但不是被移出管理集合。
 - 窗口的原始 frame 只在进入时记录为 **Maximize Return Frame**。对平铺窗口，退出后由当前 Window Chain 与 Slot Profile 重建槽位几何；对浮动窗口，退出后回到记录的 frame。原 frame 不进入链、不持久化，也不成为第二份布局真值。
 - 退出时，先用真实窗口写入覆盖被放大窗口，再按当前链重建其他窗口并拉回临时停放的窗口。若该窗口原本处于 Snapshot/Icon 代理态，则还原后继续呈现代理态，而不是错误地显示真实窗口。
 - 放大期间新出现的标准窗口立即被 park；sheet、dialog 与保存面板放行，不 park，也不替换当前被放大窗口。
@@ -32,12 +32,12 @@
 6. 作为一个调整过 Slot Profile 的用户，我想要退出后按当前 Slot Profile 重建几何，以便不会丢掉我调整过的比例。
 7. 作为一个浮动窗口用户，我想要退出后回到进入 Maximize 前的 frame，以便浮窗不会因为放大而永久变形。
 8. 作为一个正在最大化窗口的用户，我想要其他 Managed Window 被暂时移开，以便它们不会遮挡放大窗口。
-9. 作为一个用户，我想要其他窗口仍被 Spool 管理，以便它们不会因为暂时移开而失去焦点、对账或 Space 归属。
+9. 作为一个用户，我想要其他窗口仍被 Slat 管理，以便它们不会因为暂时移开而失去焦点、对账或 Space 归属。
 10. 作为一个用户，我想要临时移开的窗口使用现有 offscreen corner 配置，以便保持与代理态一致的停放位置语义。
 11. 作为一个用户，我想要在最大化期间新出现的标准窗口也被移开，以便放大窗口保持无遮挡。
 12. 作为一个用户，我想要 sheet、dialog 与保存面板不被移开，以便完成保存、确认或权限操作。
 13. 作为一个用户，我想要密码或打开文件等系统保存面板不被移走，以便它们不会被错误当作普通标准窗口。
-14. 作为一个用户，我想要 Alt+Enter 只在焦点属于 Spool 管理窗口时被消费，以便在不受管理应用中仍能正常使用该快捷键。
+14. 作为一个用户，我想要 Alt+Enter 只在焦点属于 Slat 管理窗口时被消费，以便在不受管理应用中仍能正常使用该快捷键。
 15. 作为一个用户，我想要焦点属于未纳管的应用或窗口时 Alt+Enter 透传，以便前台应用自己决定这个按键的含义。
 16. 作为一个用户，我想要放大窗口被关闭时自动退出 Maximize，以便其他窗口立即回到正常布局。
 17. 作为一个用户，我想要 daemon 重启后窗口回到可用布局，以便不会留下屏外的窗口或陈旧的放大状态。
@@ -65,7 +65,7 @@
 - **唯一布局真值不变。** 不建立第二棵布局树或“最大化窗口列表”。平铺窗口仍在 Window Chain 中，浮动窗口仍在 Floating Layer 中；临时停放由 Layout Memory 的 offscreen effect 投影表达。
 - **焦点语义。** 进入 Maximize 时 Focus Owner 仍指向被放大窗口；退出仍指向同一窗口。若窗口关闭，按现有 removal 规则回退焦点。其他窗口的临时停放不改 Focus Owner。Maximize 期间若系统焦点短暂落到非目标窗口（通常来自新出现的 sheet/dialog/panel），FocusCheck 仍保留放大目标为 Focus Owner，避免下一轮对账把停放窗口拉回或替换目标。
 - **键位与消费。** Alt+Enter 使用现有 `KeyChord` / `KeyBindingTable` / `HotkeyAction` / `HotkeyCommand` 路径，新增 `maximize` 动作与 `alt+return` bundled binding。平台 tap 的精确匹配仍负责识别 chord；是否消费由 daemon 在系统焦点窗口是否受管这一点上决定。未受管时事件保持原样下传；受管时消费并发送一次 maximize toggle。
-- **RPC 与命令入口。** 新增 typed `maximize` Local IPC 方法与 RPC 路由；全局 hotkey 只生成这一命令请求。CLI 不新增用户入口。`spool-rpc-v1` schema 保持不变，generated Swift DTO 同步生成。
+- **RPC 与命令入口。** 新增 typed `maximize` Local IPC 方法与 RPC 路由；全局 hotkey 只生成这一命令请求。CLI 不新增用户入口。`slat-rpc-v1` schema 保持不变，generated Swift DTO 同步生成。
 - **进入写入次序。** 若目标窗口当前由替身覆盖，先召回真实窗口 `orderFront`（不激活、不抢焦点），下一帧发出当前最大化 frame 写入，写入成功发起后再 dismiss 替身。若真实窗口已被 park，则先把目标窗口放回可见区，再按同一次序恢复代态。写入失败保留替身，下一次 dirty reconcile 幂等重写。
 - **非目标窗口 parking。** 不同时对每个窗口做逐次 `park_interactive`；一次布局趟次把当前 Space 中不属于放大目标、且属于 Managed Window 的窗口投影为 offscreen effect，并调用现有 `park_interactive`。sheet/dialog/保存面板是例外：它们允许保持原 frame 并视为放行窗口。
 - **parking 的坐标。** offscreen frame 由现有 `calculate_offscreen_rect` + `offscreenCorner` 计算；不新增第二个 corner 规则，也不新增“最大化专用”几何常量。
@@ -78,21 +78,21 @@
 - **退出触发。** Alt+Enter toggle、放大目标关闭、daemon 重启、display topology 变化。daemon 重启后 `EngineState::new` 不包含 maximize 状态，启动 layout 与 graceful restore 将窗口拉回；显示器变化先记 pending 意图，在下一次 dirty reconcile 的 membership/layout 之前退出所有 Known Space 的 Maximize，然后按各自新 visibleFrame 重建。display inventory 不可读时保留意图并让下一轮重试，不留下“已退出但未恢复”的半状态。`tiling off` 与 Stage Manager pause 同样在全局清理 Layout Memory 或暂停前退出每个 `maximizing_spaces()`；普通 Space 切换保留该 Space 的瞬时状态。
 - **不做动画。** 继续使用 `InstantTransition` / `TransitionKind::Instant`；不新增 `MaximizeTransitionPolicy`。
 - **不做 native fullscreen。** 不调用 `AXFullScreen`，不改变 menu bar / Dock behavior，不使用 `NSWindow` fullscreen style。
-- **不做 CLI 入口。** `spool` CLI 与 App 菜单都不新增 `maximize` 用户命令；hotkey 是本轮唯一入口，RPC 只为现有 hotkey router 与后续自动化保留 typed 边界。
+- **不做 CLI 入口。** `slat` CLI 与 App 菜单都不新增 `maximize` 用户命令；hotkey 是本轮唯一入口，RPC 只为现有 hotkey router 与后续自动化保留 typed 边界。
 
 ### Seam 决策
 
 - **最高 seam：EngineHost / MainThreadInput。** 测试从“焦点窗口是否为 Managed Window、Alt+Enter 命令、writer/presenter 次序、park 目标、退出触发”这些用户可观察外部行为进入，不测试私有布局函数。优先复用：
-  - `spool-domain` 的 `EngineCommand` + `KnownSpaceView` + Layout Memory / Writer port；
-  - `spool-daemon` 的 `EngineHost` scripted desktop/writer 与 Recording stand-in；
-  - `spool-platform` 的 `GlobalHotkeyManager` 消费/透传决策 seam；
-  - `spool-ipc` / `spool-daemon` 的 typed RPC 路由 seam；
+  - `slat-domain` 的 `EngineCommand` + `KnownSpaceView` + Layout Memory / Writer port；
+  - `slat-daemon` 的 `EngineHost` scripted desktop/writer 与 Recording stand-in；
+  - `slat-platform` 的 `GlobalHotkeyManager` 消费/透传决策 seam；
+  - `slat-ipc` / `slat-daemon` 的 typed RPC 路由 seam；
   - 不新增一套 fake，也不新增第二个 maximize-only host。
 
 ## 测试决策
 
 - **什么算好测试。** 只测外部行为：按键是否被消费、当前 Space 的哪些窗口被 park、目标窗口的 frame effect 是否铺满 `visibleFrame`、focus/layer 真值是否不变、退出时先写后 dismiss 的次序、以及同一失败后的下一轮 reconcile 是否再次写。不要测私有 `MaximizeState` 字段布局或具体函数调用链的内部细节。
-- **domain seam。** 在 `spool-domain` 覆盖：
+- **domain seam。** 在 `slat-domain` 覆盖：
   - 平铺/浮动目标的进入与退出；
   - Window Chain、Slot Profile、Focus Owner、Floating Layer 顺序与 `user_floating` 不变；
   - 退出时按当前链/profile 重建而非旧 frame；
@@ -109,13 +109,13 @@
   - 显示器变化与 daemon restart 清掉瞬时状态；
   - 空闲第二次 settled reconcile 不重复写已就位窗口。
 - **platform seam。** `GlobalHotkeyManager` 覆盖 exact chord 的消费与 non-match 的下传；Alt+Enter 只在 daemon 判定受管后消费，不能把现有“任何 exact chord 全消费”契约误解为“未受管也消费”。使用现有 fake backends，不测 AppKit 窗口渲染。
-- **RPC/CLI seam。** `spool-ipc` 与 daemon 路由覆盖 `maximize` typed method、hotkey router 的 request shape 和 generated Swift DTO；不新增 CLI 参数测试。
+- **RPC/CLI seam。** `slat-ipc` 与 daemon 路由覆盖 `maximize` typed method、hotkey router 的 request shape 和 generated Swift DTO；不新增 CLI 参数测试。
 - **先例。** 复用：
-  - `crates/spool-domain/src/known_spaces.rs` 的 per-Space chain/focus 测试；
-  - `crates/spool-domain/src/layout.rs` 的 Layout Effect / parked / stand-in 次序测试；
-  - `crates/spool-daemon/src/engine_host/tests.rs` 的 Recording stand-in、scripted writer、Space/display 生命周期测试；
-  - `crates/spool-platform/src/hotkeys.rs` 的 tap/local-monitor fake tests；
-  - `crates/spool-daemon/src/hotkey_router.rs` 的 bundled binding 路由测试。
+  - `crates/slat-domain/src/known_spaces.rs` 的 per-Space chain/focus 测试；
+  - `crates/slat-domain/src/layout.rs` 的 Layout Effect / parked / stand-in 次序测试；
+  - `crates/slat-daemon/src/engine_host/tests.rs` 的 Recording stand-in、scripted writer、Space/display 生命周期测试；
+  - `crates/slat-platform/src/hotkeys.rs` 的 tap/local-monitor fake tests；
+  - `crates/slat-daemon/src/hotkey_router.rs` 的 bundled binding 路由测试。
 - **真机边界。** 本轮按用户要求不运行真机；所有必需项在 ticket 标 `待人工验收`，不写成 PASS。覆盖变化若删除/改名测试，同一提交更新 `.scratch/rust-core-rewrite/test-ledger.toml`。
 
 ## 不在范围内

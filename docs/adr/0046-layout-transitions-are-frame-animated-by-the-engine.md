@@ -4,13 +4,13 @@
 > 修订：ADR-0044 的双路径中「直写路径由应用插值」这半边——插值改由引擎自持时间线逐帧驱动（§1 的直写分支、§4 的对账豁免口径、§5 的 `layoutTransitionDurationMs` / `windowFrameAnimation` 语义随之修订），并取代它的两条 2026-12-06 Amendment（双轴 Animated 写入拆两段串行、直写路径在飞 retarget 等这一段落地再起）。ADR-0032（状态一致性）保留并收紧为：在飞 retarget 以当前视觉帧续飞、打断按最新目标落位且不回滚。
 > 修订：2026-12-06 第二段 Amendment（实现落地后的对齐修正）——预算计账单位、窗口数上限、三个配置键的实际语义、调频落定参数、视觉帧不可读的兜底、末帧核对的读数路径与次数上限、失败分类与去重节奏、EUI 的诊断边界，逐条以合入的实现为准改订，见文末 Amendment 节。
 > 保留：ADR-0044 §1 的双路径判据与四支谓词、§2 的替身 AppKit 原生动画、ADR-0021 的进入/撤离次序、ADR-0041 的骨架、ADR-0042 的策略点与 `decide` 契约、ADR-0014（不阻塞输入、不新增事件源）、ADR-0038（图层）。
-> 起点：`.scratch/anim-per-frame/spec.md`（owner 2026-12-06 拍板：照搬 Rectangle 形态，spool 自己插值、逐帧写真实窗口；观感已用一次性原型确认可接受；自适应调频放到真正实现时做）。
+> 起点：`.scratch/anim-per-frame/spec.md`（owner 2026-12-06 拍板：照搬 Rectangle 形态，slat 自己插值、逐帧写真实窗口；观感已用一次性原型确认可接受；自适应调频放到真正实现时做）。
 
 ## 背景
 
 ADR-0044 把直写路径的插值交给应用：`Animated` 意图下保持 `AXEnhancedUserInterface` 开启，让 AppKit 自己播 tween。Item #145 探针与 Item #152 原型（`/tmp/facts-145-probe.md`、`/tmp/facts-152-perframe.md`，原型 `/tmp/proto-152-perframe/animator.swift`，独立进程、只借 AX）暴露四个不可修的结构问题：
 
-1. **时长与缓动不可控**：应用自播 tween 实测 0.1–0.27s、逐 App 不同，spool 无法统一观感。
+1. **时长与缓动不可控**：应用自播 tween 实测 0.1–0.27s、逐 App 不同，slat 无法统一观感。
 2. **`AXEnhancedUserInterface` 关不掉**：本机 5 个 App 上读得到且 `settable=true`，但写入一律 `-25208 NotImplemented`；现有 `Instant` 路径依赖的「关 EUI」一直静默失败——返回值被丢弃，恢复同样失败却因读回仍是 true 而误判成功。
 3. **一次性大跳 position 写被吞**：`err=0` 但窗口不动、只有 size 生效（size 触发的 relayout 覆盖了 position），这正是 #145「位置没动、只有尺寸变」的直接成因。
 4. **在飞改目标无从表达**：应用不会为 retarget 重启 tween，第二段只能等第一段走完再瞬跳；而七个主流实现（Hyprland / picom / komorebi / Seelen / SwayFX / Hammerspoon / yabai）的一致语义是「取消时不落位 + 从当前视觉位置续飞」。
@@ -103,7 +103,7 @@ ADR-0044 把直写路径的插值交给应用：`Animated` 意图下保持 `AXEn
 
 item #155 真机（owner：拖分割线时同一接缝两侧有真实窗口与替身窗口，两者过渡节奏完全不一致——真实窗口走本文的逐帧时间线、替身窗口仍走 ADR-0044 §2 的 AppKit 原生动画）。裁决：**替身过渡并入本文的时间线**。
 
-1. **替身不再用 AppKit 动画**：替身窗口是 spool 自己进程里的 `NSWindow`，同一时间线内直接写 frame（不走 AX），因此它比真实窗口更便宜、也更易对齐；`NSAnimationContext` / `animator()` / `setAnimationDuration` 这条替身动画路径退役。
+1. **替身不再用 AppKit 动画**：替身窗口是 slat 自己进程里的 `NSWindow`，同一时间线内直接写 frame（不走 AX），因此它比真实窗口更便宜、也更易对齐；`NSAnimationContext` / `animator()` / `setAnimationDuration` 这条替身动画路径退役。
 2. **同一 tick、同一 spec**：真实窗口的逐帧 AX 写与替身的直接 frame 写由同一个 tick `now` 驱动，共用同一 `FrameAnimationSpec`（时长、缓动、档位、每 tick 写预算）、同一个结束核对与同一套打断；预算按写入次数计，替身写入计入同一预算。
 3. **身份换手语义不变**：`ParkedRealWindow` / `SnapshotProxy` / 端点换身份仍按 ADR-0038 §3 与 ADR-0044 §3 的队列；本修订只改「过渡怎么动」，不改「谁替谁、何时换」。
 4. **打断同时收两侧**：手势开始等打断会同时停止真实窗口与替身的在飞时间线，并让被停下的替身在其最新目标上**精确落位**（不是靠容差跳过末帧）。

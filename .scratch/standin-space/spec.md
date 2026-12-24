@@ -26,16 +26,16 @@
 ## 用户故事
 
 1. 作为一个使用两个 Space 的 Chrome 用户，我想让替身只出现在原窗口所属的 Space，以便在第二个 Space 上看到的是第二个 Space 自己的内容。
-2. 作为一个刚从 Space 1 切到 Space 2 的用户，我想让 Spool 自己发现替身贴错了 Space，以便不需要手动重启 daemon 或重开窗口。
-3. 作为一个看到错位替身的用户，我想让 Spool 销毁那个贴错的替身，以便错误窗口立刻从场上消失。
-4. 作为一个暂时离开目标 Space 的用户，我想让 Spool 记住「这个替身待重建」，以便目标 Space 再次前台时自动补上。
-5. 作为一个停留在其他 Space 的用户，我不想看到 Spool 在后台提前重建替身，以便它不会在后台再贴错一次。
+2. 作为一个刚从 Space 1 切到 Space 2 的用户，我想让 Slat 自己发现替身贴错了 Space，以便不需要手动重启 daemon 或重开窗口。
+3. 作为一个看到错位替身的用户，我想让 Slat 销毁那个贴错的替身，以便错误窗口立刻从场上消失。
+4. 作为一个暂时离开目标 Space 的用户，我想让 Slat 记住「这个替身待重建」，以便目标 Space 再次前台时自动补上。
+5. 作为一个停留在其他 Space 的用户，我不想看到 Slat 在后台提前重建替身，以便它不会在后台再贴错一次。
 6. 作为一个切回原 Space 的用户，我想让待重建的替身在目标 Space 前台时重建一次且只重建一次，以便不闪烁、不重复创建窗口。
-7. 作为一个替身被 AppKit 夹到相邻屏的用户，我想让 Spool 先重写一次 frame，以便小的夹紧偏差能当场收敛而不销毁窗口。
-8. 作为一个替身尺寸反复被系统拒绝的用户，我想让 Spool 在第二次矩形不一致时才销毁重建，以便不会陷入「销毁—重建—再夹紧」的抖动环。
+7. 作为一个替身被 AppKit 夹到相邻屏的用户，我想让 Slat 先重写一次 frame，以便小的夹紧偏差能当场收敛而不销毁窗口。
+8. 作为一个替身尺寸反复被系统拒绝的用户，我想让 Slat 在第二次矩形不一致时才销毁重建，以便不会陷入「销毁—重建—再夹紧」的抖动环。
 9. 作为一个使用多显示器的用户，我想让重建使用目标 Visible Space 的 owner display，以便替身不会被摆到另一块屏的 Space。
 10. 作为一个在同一 Space 有多块屏的用户，我想让重建使用 owner display 的 frame，以便替身几何与现有 `visibleFrame` 规则一致。
-11. 作为一个遇到连续重建失败的用户，我想让 Spool 在达到上限后停止尝试并记日志，以便不会让 daemon 在同一个窗口上空转。
+11. 作为一个遇到连续重建失败的用户，我想让 Slat 在达到上限后停止尝试并记日志，以便不会让 daemon 在同一个窗口上空转。
 12. 作为一个看到放弃重建的用户，我想让容器至少留下占位图标而不是完全空白，以便我知道那个窗口仍然存在。
 13. 作为一个排查问题的维护者，我想在日志里看到 window id、期望 Space、实际 Space、重建次数与放弃标志，以便从日志直接定位是哪一个替身出错。
 14. 作为一个使用 Stage Manager 或关闭平铺的用户，我想让所有待重建标记随 `dismiss_all` 一起清空，以便暂停后不会凭旧标记复活替身。
@@ -50,7 +50,7 @@
 
 - **触发点**：挂在一趟「已消费 Dirty Mark 且 Gate 开放」的 reconcile 末尾，与现有成员/布局收敛同一拍；`SpaceChanged` 已经 mark dirty，因此下一次 tick 自然覆盖「Space 变化后」。手动 reconcile 同样执行本次对账。不新增节流定时器，也不在事件回调里同步执行。
 - **对账对象**：只对「当前已呈现」的替身窗口，不遍历全部受管窗口，也不对从未 present 过的窗口查询 Space。
-- **读取内容**：每个已呈现替身需要三件事——engine 的 window id、它对应的 Spool 自有 NSWindow number、以及这个 NSWindow 实际所在的 Space 集合。Space 查询复用平台层既有的 SkyLight 能力；不读 AX。
+- **读取内容**：每个已呈现替身需要三件事——engine 的 window id、它对应的 Slat 自有 NSWindow number、以及这个 NSWindow 实际所在的 Space 集合。Space 查询复用平台层既有的 SkyLight 能力；不读 AX。
 - **读取失败**：SkyLight 读不到或返回空集合时**不算不一致**，不销毁、不重建，只记一条信息级诊断。瞬时读取失败不得触发破坏性动作。
 
 ### 「应属 Space」的唯一真值
@@ -63,7 +63,7 @@
 
 - Space 不一致：`dismiss` 该替身，销毁窗口并清掉 present 缓存（矩形、截图缓存、snapshot 注册），**不做移动**，也不写真实窗口；随后把该 window id 标记为待重建。
 - 矩形不一致分两级：第一次观测到替身 frame 与 `LayoutMemory.interaction_rect` 超出既有容差（原点 1pt、尺寸 2pt）时，只重写一次替身 frame；同一窗口在重写后再次被观测到矩形不一致，才按 Space 错位同样的路径销毁并标记待重建。矩形偏差触发的销毁复用 01 的连续失败计数，持续被夹紧的窗口同样在 3 次后放弃，避免无限重写—销毁—重建。
-- 矩形比较的双方都是 Spool 自己的事实：期望值来自布局记忆，实际值来自 Spool 自有 NSWindow 的 frame。它不读真实应用窗口的 live frame，因此不违反无回读协议。
+- 矩形比较的双方都是 Slat 自己的事实：期望值来自布局记忆，实际值来自 Slat 自有 NSWindow 的 frame。它不读真实应用窗口的 live frame，因此不违反无回读协议。
 - 每次销毁都走同一条 `dismiss` 语义，保证 presented 缓存、截图缓存与 worker 注册一起清掉；不允许只 `orderOut` 而留下缓存。
 
 ### 待重建与重建
@@ -86,7 +86,7 @@
 ### 诊断
 
 - 既有诊断级别固定为 `fault / error / notice / info / debug`，**不新增第六档**。用户口中的 `warn` 落为 `Notice`：错位发现、销毁、重建成功都记 Notice；放弃本轮记 `Error`。理由是 `DiagnosticLevel` 参与 `is_enabled` 阈值比较，新增档位会改变所有既有 sink 的语义，而 Notice 恰好表达「值得看一眼、系统仍在工作」。
-- 新增诊断 category `standin-space`：它既不是「系统事实读取」（Desktop），也不是布局引擎自身的写入结果，而是「Spool 自有呈现事实与 engine 真值对账」的结论。ADR-0011 增加一条修订，把类别表从五类扩为六类；daemon 为这一层装配独立的 reporting 实例。
+- 新增诊断 category `standin-space`：它既不是「系统事实读取」（Desktop），也不是布局引擎自身的写入结果，而是「Slat 自有呈现事实与 engine 真值对账」的结论。ADR-0011 增加一条修订，把类别表从五类扩为六类；daemon 为这一层装配独立的 reporting 实例。
 - 字段固定为：`window`（engine window id）、`expectedSpace`、`actualSpaces`（数组）、`standinWindow`（NSWindow number）、`rebuildCount`、`abandoned`。读取失败另记 `reason`。
 - 一致且无动作的检测不打日志，避免每个 tick 刷屏；需要时由 Debug 级单独打开。
 
@@ -96,7 +96,7 @@
 - `EngineStandIns` 增加两个只读能力：枚举已呈现替身的 `(window id, NSWindow number)`，以及查询单个替身自有窗口的 frame。两者都从 presenter 已有的 `window_attributes` 与自有 NSWindow frame 读取，**不新开 SkyLight 直调**，也不让 `EngineHost` 直接持有 AppKit 细节。
 - Space 读取通过既有 `DisplayAndSpaceReading::spaces_of_window`，传入的是替身的 NSWindow number；这正是现有 SkyLight 查询能接受的窗口身份。读取由 daemon 侧完成（呈现宿主从「已呈现替身」拿到 NSWindow number，再向 `DisplayAndSpaceReading` 查询），因此不需要让平台 presenter 自己依赖 desktop 端口，也不需要在域层新增端口方法。
 - 唯一的确定性 seam 是既有的 `EngineHost` + scripted desktop/fake `EngineStandIns`：fake 可以注入「替身被钉在错误 Space」「目标 Space 转为前台」「读取失败」三种事实，并记录 present/dismiss 次序。domain 只补 `LayoutMemory` 的矩形期望读取，不新增第二套状态。
-- `spool-platform` 只把 Spool 自有 NSWindow 的 number/frame 暴露给上层；产品视觉与 collection behavior 不变，**维持 `Transient | IgnoresCycle`、非 `CanJoinAllSpaces`、非 Managed**。
+- `slat-platform` 只把 Slat 自有 NSWindow 的 number/frame 暴露给上层；产品视觉与 collection behavior 不变，**维持 `Transient | IgnoresCycle`、非 `CanJoinAllSpaces`、非 Managed**。
 
 ### 生命周期交互
 

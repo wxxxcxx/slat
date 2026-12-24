@@ -19,7 +19,7 @@
   "swapDirection": "right",
   "focusedIndex": 0,
   "screenshots": [
-    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70/after-landing.png"
+    "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70/after-landing.png"
   ],
   "commands": [
     {
@@ -51,8 +51,8 @@
       "latencyMs": 1.7
     }
   ],
-  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70/cg.jsonl",
-  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70/daemon.log",
+  "rawCg": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70/daemon.log",
   "analysis": {
     "verdict": false,
     "violations": [
@@ -528,5 +528,5 @@
     "stand-in 242038 (helper 242026) reversed direction during the transition",
     "stand-in 242038 (helper 242026) did not end on the target rect"
   ],
-  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70"
+  "fixtureRoot": "/Users/W/.orca/workspaces/slat/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70"
 }

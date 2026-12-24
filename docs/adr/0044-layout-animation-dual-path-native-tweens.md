@@ -9,20 +9,20 @@
 
 ## 背景
 
-ADR-0041/0042 建成的统一层用自有时间线承载一切布局动画：`TransitionScheduler`（`crates/spool-daemon/src/engine_host/transition.rs`）持有 per-window `TransitionTimeline`（`crates/spool-domain/src/transition_timeline.rs`，`ease_out` 纯函数），引擎 loop 以 60fps tick 推进、逐 tick present 替身；真实窗口全程屏外停放，替身飞完两段式落位。该机制已通过全部命令入口的真机验收（`.scratch/design-standin-animation/issues/09`）。
+ADR-0041/0042 建成的统一层用自有时间线承载一切布局动画：`TransitionScheduler`（`crates/slat-daemon/src/engine_host/transition.rs`）持有 per-window `TransitionTimeline`（`crates/slat-domain/src/transition_timeline.rs`，`ease_out` 纯函数），引擎 loop 以 60fps tick 推进、逐 tick present 替身；真实窗口全程屏外停放，替身飞完两段式落位。该机制已通过全部命令入口的真机验收（`.scratch/design-standin-animation/issues/09`）。
 
 item #133 的 spike 用实测否定了这条路线的前提，并给出更便宜的机制：
 
-- **真实窗口自己会动**：`AXEnhancedUserInterface` 开启时，对真实窗口的一次 frame 写（spool 同款 size→pos→size 协议）让 Ghostty/Chrome/Safari/Finder 全部播出 0.1–0.27s 的原生 tween，单调、中途 retarget 平滑重启。spool 自绘时间线是在重复系统已有的能力。
-- **echo 窗真实存在但有界**：AX 读回在写入后立即返回目标帧，WindowServer 要 40–270ms 才 settle。只要 spool 在 tween 在飞期间不重写、对账豁免窗 ≥ tween 时长，就没有 echo 战争。
-- **替身动画有更便宜的原语**：spool 自有 NSWindow 走 AppKit 原生动画（`NSAnimationContext`/`animator()`，`setFrame:display:animate:YES` 兜底）即可获得可控时长与缓动的平滑 tween；AX 打自己窗口是死路（`AXEnhancedUserInterface` 写自己 app 元素 -25208，AX size 写 -25200，仅 position 生效且瞬时）。逐 tick present、#120 类替身 rect 收敛竞争、落位时序竞争都随之消失。
+- **真实窗口自己会动**：`AXEnhancedUserInterface` 开启时，对真实窗口的一次 frame 写（slat 同款 size→pos→size 协议）让 Ghostty/Chrome/Safari/Finder 全部播出 0.1–0.27s 的原生 tween，单调、中途 retarget 平滑重启。slat 自绘时间线是在重复系统已有的能力。
+- **echo 窗真实存在但有界**：AX 读回在写入后立即返回目标帧，WindowServer 要 40–270ms 才 settle。只要 slat 在 tween 在飞期间不重写、对账豁免窗 ≥ tween 时长，就没有 echo 战争。
+- **替身动画有更便宜的原语**：slat 自有 NSWindow 走 AppKit 原生动画（`NSAnimationContext`/`animator()`，`setFrame:display:animate:YES` 兜底）即可获得可控时长与缓动的平滑 tween；AX 打自己窗口是死路（`AXEnhancedUserInterface` 写自己 app 元素 -25208，AX size 写 -25200，仅 position 生效且瞬时）。逐 tick present、#120 类替身 rect 收敛竞争、落位时序竞争都随之消失。
 - **组合写有坑**：Chrome/Ghostty 对 size+位置组合写的位置分量有选择性忽略（偏差 30–70pt，行为跨 run 不一致）；单写位置无此问题。
 
 owner 据此拍板本模型，并裁定拖拽跟随（ADR-0040）移除。
 
 ## 决策
 
-**布局动画按「目标容器能否容纳真实窗口」分两条路径：放得下 → 直写路径，真实窗口一次普通写入、系统自己补间；放不下 → park 编排路径，替身换出承载运动（AppKit 原生动画），身份切换只发生在尺寸吻合的端点。spool 不再自绘任何帧。**
+**布局动画按「目标容器能否容纳真实窗口」分两条路径：放得下 → 直写路径，真实窗口一次普通写入、系统自己补间；放不下 → park 编排路径，替身换出承载运动（AppKit 原生动画），身份切换只发生在尺寸吻合的端点。slat 不再自绘任何帧。**
 
 ### 1. 双路径判据
 
@@ -55,7 +55,7 @@ park 编排路径的次序（ADR-0021 进入/撤离次序不变）：
 
 展开（owner 口径的结构化解读，以引文为准）：
 
-- **放得下 = 容纳性判定**：该窗口自身的 size limits（min/max 约束）能否在目标位置内满足。它不问「目标位置此刻被谁占着」——交换中另一个窗口的 frame 覆盖着目标位置，不是「放不下」。容纳性的现成机件在 containment / size limits（`crates/spool-domain/src/layout/containment.rs`）；实现映射：`PresentFrames::accommodates`（`crates/spool-domain/src/layout_presentation/routing.rs:113`）现行按几何相交判定，实现票需改为容纳性判定。containment unknown-min 时用 live frame 投影的既有行为（`containment.rs:56-63`）如何参与该判定，留给实现票决策，本 ADR 不预支结论。
+- **放得下 = 容纳性判定**：该窗口自身的 size limits（min/max 约束）能否在目标位置内满足。它不问「目标位置此刻被谁占着」——交换中另一个窗口的 frame 覆盖着目标位置，不是「放不下」。容纳性的现成机件在 containment / size limits（`crates/slat-domain/src/layout/containment.rs`）；实现映射：`PresentFrames::accommodates`（`crates/slat-domain/src/layout_presentation/routing.rs:113`）现行按几何相交判定，实现票需改为容纳性判定。containment unknown-min 时用 live frame 投影的既有行为（`containment.rs:56-63`）如何参与该判定，留给实现票决策，本 ADR 不预支结论。
 - **需造替身（park 编排路径）** = 放不下 且 当前是真实窗口。放不下时真实窗口仍走现行 park 编排不变：替身盖上、真实窗口 park、替身承载飞行、端点替换。
 - **直写真实窗口（直写路径）** = 放得下 且 当前是真实窗口：一次普通写入，系统自己补间。
 - **当前已是替身** → 它自己继续承载飞行，不造新替身、也不直写真实窗口（四支判据中的下两支不变：放不下直接设置替身位置+尺寸；放得下替身动画到位后端点切换成真实窗口）。替身身份含常驻静态替身（2026-12-04 Amendment，见下）；对常驻替身，「放得下」的容纳性判定（`accommodates`）仍用**真实窗口**的 size limits，但判定的目标是**容器/proxy rect**（可见面），不是真实窗口的屏外 park rect——屏外矩形无容纳性可言。
@@ -83,10 +83,10 @@ park 编排路径的每次替身↔真实窗口身份切换是一个队列条目
 
 ### 4. 对账豁免（直写路径）
 
-直写路径的系统 tween 期间（40–270ms），spool 对账不得把中间帧当写失败：
+直写路径的系统 tween 期间（40–270ms），slat 对账不得把中间帧当写失败：
 
 - **echo 抑制延长**：直写路径的窗口（普通写入，不进 enhanced-UI 抑制 scope），`LayoutGeometryEcho` 抑制窗从固定 100ms burst 延长为覆盖 tween 上界的有界豁免窗（具体值实现票钉定，≥ 实测 270ms 加余量；不配置——它是对账正确性包络，不是用户偏好）；
-- **与 Fix A 共存**：`compositor_check_due` 的 compositor 交叉核对（`crates/spool-domain/src/layout.rs:1531` 区，diag-131b Fix A）对豁免窗内的窗口**延迟**——豁免到期后核对恢复，届时仍未 settle 的窗口进入既有有界 mismatch 重试；
+- **与 Fix A 共存**：`compositor_check_due` 的 compositor 交叉核对（`crates/slat-domain/src/layout.rs:1531` 区，diag-131b Fix A）对豁免窗内的窗口**延迟**——豁免到期后核对恢复，届时仍未 settle 的窗口进入既有有界 mismatch 重试；
 - **组合写位置残差**：Chrome/Ghostty 类应用可能忽略组合写的位置分量。写入协议保持 size→pos→size 不变（永不去序）；位置残差靠豁免到期后的交叉核对 + 有界重试重申收敛。豁免窗必须有限、到期必核对——失败可见（工程规则 5），不允许无限豁免。
 
 park 路径的替身沿用既有豁免：#120 的替身 rect 收敛豁免与 aspect-drift `ResizeRequest` 停车联动抑制保留，适用范围从「timeline 推进中」改为「AppKit 动画在飞」。
@@ -111,14 +111,14 @@ park 路径的替身沿用既有豁免：#120 的替身 rect 收敛豁免与 asp
 - **ADR-0040（拖拽跟随）**：修订核心裁决。Split Handle 拖拽回归 ADR-0014 原型——拖拽中只更新 ratio、把手 overlay 与 Focus Backdrop，零窗口写、零替身写；松手后布局变更按双路径动画。其停放原语论证（离屏停放 vs orderOut/alpha 0）与两段式落位增补保留，由 park 编排路径继续使用；`RM-INPUT-002` 一次落地契约不变。
 - **ADR-0038（screen object layers）**：保留。「动画中不是第三个状态」的属性形式改为「AppKit 动画在飞」（替代逐 tick frame 跟随）。
 - **ADR-0021（先覆盖后撤离）**：保留。park 编排路径的进入/撤离次序原样适用。
-- **ADR-0014（事件路径不自察、不阻塞输入）**：强化。拖拽逐 tick 替身写退役后，spool 在任何手势/动画中的逐帧工作为零——两条路径的帧都由 AppKit/应用自己播。
+- **ADR-0014（事件路径不自察、不阻塞输入）**：强化。拖拽逐 tick 替身写退役后，slat 在任何手势/动画中的逐帧工作为零——两条路径的帧都由 AppKit/应用自己播。
 - **ADR-0032（latest-wins）**：保留。retarget = 显式取消 + 朝最新目标重起新动画；取消按最新目标立即落位。
 - **ADR-0033（Space 切换走系统过渡）**：不触碰。
 
 ## 为什么不是别的方案
 
-- **保留 tick 时间线（ADR-0041 现状）**：spool 自绘 tween 重复系统已有能力（四 App 实测 0.1–0.27s 原生 tween），且逐 tick present 是 #120 类 rect 收敛竞争与落位时序竞争的根源；AppKit 原生动画用完成回调替换轮询，机制成本严格更低。owner 裁决。
-- **替身也保留逐 tick present、只把直写路径换成系统补间**：半途方案。替身飞行的帧驱动仍是 spool 的，tick 管线与它的失败面继续存在；AppKit 原生一次调用获得同等观感。
+- **保留 tick 时间线（ADR-0041 现状）**：slat 自绘 tween 重复系统已有能力（四 App 实测 0.1–0.27s 原生 tween），且逐 tick present 是 #120 类 rect 收敛竞争与落位时序竞争的根源；AppKit 原生动画用完成回调替换轮询，机制成本严格更低。owner 裁决。
+- **替身也保留逐 tick present、只把直写路径换成系统补间**：半途方案。替身飞行的帧驱动仍是 slat 的，tick 管线与它的失败面继续存在；AppKit 原生一次调用获得同等观感。
 - **真实窗口直接飞、端点硬切尺寸（或替身先端点切换成真实窗口再调尺寸）**：身份切换 × 尺寸不匹配的冲突下，两条直觉路径都突兀（§1 第一性理由）——端点尺寸硬切无解，唯一平滑解是替身承载飞行并途中同步缩放。
 - **AX 打自己窗口（spike 路线 b）**：死路。-25208/-25200 实测，无动画可用。
 - **豁免窗 = `layoutTransitionDurationMs`**：把对账正确性包络耦合到用户偏好上。应用的 tween 时长（0.1–0.27s）不归我们配置，豁免窗必须覆盖它——固定有界常量，理由随实现票记录。
@@ -127,8 +127,8 @@ park 路径的替身沿用既有豁免：#120 的替身 rect 收敛豁免与 asp
 ## 后果
 
 - 实现票见 `.scratch/native-anim-model/issues/`（01 AppKit 替身动画 + park 编排 tracer、02 直写路径 + 对账豁免、03 拖拽跟随移除、04 收缩退役、05 真机验收）。扩张—收缩：01–03 期间新旧机制并存（按入口分批改道），04 统一删除——旧机制的全部消费者改道完成之前，任何一段都不删。
-- spool 在动画期间的逐帧工作降为零：无逐 tick AX 写/读、无逐 tick 进程内 present；每窗口每趟布局的跨进程写突发不超过一次（直写）或两次（park + 落位）。
-- 配置语义变化（`layoutTransitionDurationMs`、`windowFrameAnimation`）随实现票同步 `default.toml` 注释、`spool config effective` 与 ADR-0036 纯数据管线文案。
+- slat 在动画期间的逐帧工作降为零：无逐 tick AX 写/读、无逐 tick 进程内 present；每窗口每趟布局的跨进程写突发不超过一次（直写）或两次（park + 落位）。
+- 配置语义变化（`layoutTransitionDurationMs`、`windowFrameAnimation`）随实现票同步 `default.toml` 注释、`slat config effective` 与 ADR-0036 纯数据管线文案。
 - GLOSSARY 的 Transition Policy 词条（「未来动画必须扩展同一策略」）在实现落地票中同步。
 - 真机验收口径：直写路径可见系统 tween（Chrome/Ghostty 的位置残差在 settle 后收敛）；park 路径替身飞行平滑、同步缩放、端点无跳变；拖拽中窗口不再跟随、松手后动画；无桌面裸露；retarget 无回弹。真机项全部 `待人工验收`（票 05）。
 
@@ -167,13 +167,13 @@ item #145 票 2（代码提交 `96f43f67`）修订 §1 直写路径「对真实�
 
 裁决：
 
-1. **轴分类**由纯函数 `classify_animated_write_axes(from, to) -> AnimatedWritePlan`（`crates/spool-domain/src/layout/effect.rs`，自 `spool-domain` 重导出）单点判定，容差沿用 `ORIGIN_TOLERANCE` / `SIZE_TOLERANCE`：
+1. **轴分类**由纯函数 `classify_animated_write_axes(from, to) -> AnimatedWritePlan`（`crates/slat-domain/src/layout/effect.rs`，自 `slat-domain` 重导出）单点判定，容差沿用 `ORIGIN_TOLERANCE` / `SIZE_TOLERANCE`：
    - 只位置变 → `WriteAxes::PositionOnly`，直接写，不进队列；
    - 只尺寸变 → `WriteAxes::SizeOnly`，直接写，不进队列；
    - 两者都变 → `initial_axes = PositionOnly`、`needs_size_stage = true`（见下）；
    - 都没变或 `from` 未知 → `WriteAxes::Full`，与原来一致。
    `WriteNote` 携带 `from`，`LayoutEffect::PlaceRealWindow` + `TransitionKind::Animated` 分支据此决定写入轴；`Instant` 写入、`SnapshotProxy` / `ParkedRealWindow`（park 写入）与 `ParkedLandingWriter` 保持 `WriteAxes::Full` 不变。
-2. **双轴写入两段串行**（`crates/spool-daemon/src/engine_host/staged_animated.rs`）：第 1 段在布局趟内只写 AXPosition（`PositionOnly`，仍带 `Animated` 意图）；第 2 段（AXSize，`SizeOnly`，仍带 `Animated` 意图）由引擎 loop 的 60 Hz `on_tick` 推进：WindowServer 廉价帧读数报告原点连续 2 个 tick 落在 `ORIGIN_TOLERANCE` 内即发；到期仍无落位事实时由 320 ms 截止（`ANIMATED_SIZE_STAGE_DEADLINE`，实测最慢应用 tween 0.27 s 加调度余量）兜底直接写——截止有界，落位失败可见（工程规则 5）。第 2 段写成功后重挂 `echo_ledger` 与 `LayoutMemory` 的 400 ms tween 豁免（`rearm_tween_exemption`，清 `compositor_confirmed`）。
+2. **双轴写入两段串行**（`crates/slat-daemon/src/engine_host/staged_animated.rs`）：第 1 段在布局趟内只写 AXPosition（`PositionOnly`，仍带 `Animated` 意图）；第 2 段（AXSize，`SizeOnly`，仍带 `Animated` 意图）由引擎 loop 的 60 Hz `on_tick` 推进：WindowServer 廉价帧读数报告原点连续 2 个 tick 落在 `ORIGIN_TOLERANCE` 内即发；到期仍无落位事实时由 320 ms 截止（`ANIMATED_SIZE_STAGE_DEADLINE`，实测最慢应用 tween 0.27 s 加调度余量）兜底直接写——截止有界，落位失败可见（工程规则 5）。第 2 段写成功后重挂 `echo_ledger` 与 `LayoutMemory` 的 400 ms tween 豁免（`rearm_tween_exemption`，清 `compositor_confirmed`）。
 3. **单轴写入不进队列**：只变一条轴的 Animated 写入在布局趟内直接发该轴，不经第 2 段状态机。Floating Move / Resize 同样只发变化的那条轴。
 4. **7 类打断取消待发的第 2 段**（整表经 `EngineHost::cancel_staged_animated(reason)` 清空并出诊断，或按窗口 `remove`）：新写入覆盖（新布局趟 / swap / maximize / floating 写入）、slot 拖拽或 Split Handle 拖拽开始、窗口消失 / 最小化 / 隐藏 / 终止 / 遗忘、分发给 stand-in 的控制动作、进入 `ControlGrace`、tiling 关闭或 `cancel_running_transitions`、离开可见 Space（`SpaceChanged` 后只保留可见 Space 内的条目；可见 Space 读失败则整表清空）。取消后按最新目标落位，不回滚（ADR-0032）。
 5. **登记点**：四支 Animated 写入口（interactive 布局、directed 布局、maximize 进入、exit-maximize）在 `arm_tween_exemptions` 之后调用 `register_staged_animated_writes`；同目标的 `Skipped(AlreadyAtTarget)` 不取消在途第 2 段，`Rejected` 取消。
@@ -182,7 +182,7 @@ item #145 票 2（代码提交 `96f43f67`）修订 §1 直写路径「对真实�
 
 ## Amendment（2026-12-06：tween 豁免到期后的落位核对）
 
-§4 的 400 ms tween 豁免让 compositor 交叉核对在应用补间期间不判中途帧；但豁免到期本身此前不触发任何事——只有下一次外来事件（窗口移动、手动 reconcile）才会让 settled pass 再读到该窗口，应用若在补间末端把帧留在偏离目标处，引擎就一直等不到核对。本节记录 Item #145 票 3 补上的这条链（实现在 `crates/spool-daemon/src/engine_host/tween_settle.rs` 与 `crates/spool-domain/src/layout/settled/preview.rs`）。
+§4 的 400 ms tween 豁免让 compositor 交叉核对在应用补间期间不判中途帧；但豁免到期本身此前不触发任何事——只有下一次外来事件（窗口移动、手动 reconcile）才会让 settled pass 再读到该窗口，应用若在补间末端把帧留在偏离目标处，引擎就一直等不到核对。本节记录 Item #145 票 3 补上的这条链（实现在 `crates/slat-daemon/src/engine_host/tween_settle.rs` 与 `crates/slat-domain/src/layout/settled/preview.rs`）。
 
 裁决：
 

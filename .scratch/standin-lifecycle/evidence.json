@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "outcome": "BLOCKED",
   "runtime_commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
   "profiles": {
@@ -45,6 +45,6 @@
       "screen_recording": "granted"
     },
     "outcome": "BLOCKED",
-    "note": "BLOCKED: only one ordinary Space exists, so the cross-Space stand-in lifecycle cannot be constructed. Spool tree shows Space #1 (current, 4 managed windows) and empty Space #3794. No user Space was created or deleted. Visual observation remains human-only."
+    "note": "BLOCKED: only one ordinary Space exists, so the cross-Space stand-in lifecycle cannot be constructed. Slat tree shows Space #1 (current, 4 managed windows) and empty Space #3794. No user Space was created or deleted. Visual observation remains human-only."
   }
 }

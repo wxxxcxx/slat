@@ -10,11 +10,11 @@
    **超过 750ms**，`ensure_window_snapshot()` 的有界等待（750ms）等不到新一代 generation。
    结果：按下把手确实进入 handler，但死在 `slot drag window inventory unreadable`，
    Slot Drag 永远 arming 不了。
-2. **overlay 命中链路本身没坏（已实测证明）**：把手是一个真实的 Spool `NSPanel`，
+2. **overlay 命中链路本身没坏（已实测证明）**：把手是一个真实的 Slat `NSPanel`，
    `CGWindowListCopyWindowInfo` 显示它 `layer=3`、`24x18`、位置与引擎计算的 handle rect
    像素级一致、且 z 序最前；`AXUIElementCopyElementAtPosition` 在蓝条中心返回
-   `pid=spool / role=AXWindow / subrole=AXSystemDialog`。
-3. **重启后“按下到不了 handler”的最可能机制（已加固）**：Spool 是后台 accessory app。
+   `pid=slat / role=AXWindow / subrole=AXSystemDialog`。
+3. **重启后“按下到不了 handler”的最可能机制（已加固）**：Slat 是后台 accessory app。
    把手 panel 的 content 是 `FirstMouseInteractionView`（`acceptsFirstMouse:` 返回 YES），
    但可见的蓝色 pill 是一个**覆盖整个 content 的普通 `NSView` 子视图**（默认返回 NO）。
    后台 app 的首次点击由 hit view 决定是否接受 → 命中 pill → 被拒 → 不进 handler；
@@ -42,12 +42,12 @@
 `origin == Local` 且 `handle_handle_rect.contains(point)` 之后才会打印，
 所以旧构建上「按下确实命中把手、进入了 slot drag 分支」。
 
-- `crates/spool-platform/src/window_snapshot.rs:134` `valid_snapshot()`：
+- `crates/slat-platform/src/window_snapshot.rs:134` `valid_snapshot()`：
   `completed_invalidation < latest_invalidation` 时返回
   `Unavailable("AX window snapshot was invalidated")`。
-- `crates/spool-platform/src/window_snapshot.rs:12` `INITIAL_SNAPSHOT_WAIT = 750ms`；
+- `crates/slat-platform/src/window_snapshot.rs:12` `INITIAL_SNAPSHOT_WAIT = 750ms`；
   `:324` `ensure_ready()` 只在 750ms 内等一代「未被 invalidated」的 generation。
-- 本机一次全量抓取 >750ms 的直接证据：`spool status` 稳定 0.82s 返回，且每次都是
+- 本机一次全量抓取 >750ms 的直接证据：`slat status` 稳定 0.82s 返回，且每次都是
   `(Window list unavailable: AX window snapshot is warming is unavailable)`——
   CLI 进程自己新建的 cache 在 750ms 内没有 publish 出任何 generation。
 - 写窗口本身会 `invalidate()`（`system_window_writer.rs:54`），AX observer 的每次
@@ -61,7 +61,7 @@
 - `CGWindowList`：`layer=3 win=182822 bounds=1039,391 24x18 onscreen=true`，z 序除菜单栏外最前。
   引擎同一时刻算出的 handle rect 是 `1039.64,390.95,24x18`。
 - `AXUIElementCopyElementAtPosition(1051,400)` → `pid=15108 role=AXWindow subrole=AXSystemDialog`。
-- 诊断构建（`SPOOL_DEBUG_POINTER=1`）：global + local monitor 都安装成功；
+- 诊断构建（`SLAT_DEBUG_POINTER=1`）：global + local monitor 都安装成功；
   合成 move/down/drag/up 全部到达 daemon（origin 分别为 Local/Global）；
   在蓝条中心 `1051,400` 合成 down 得到 `origin=Local`。
 
@@ -73,24 +73,24 @@
 
 `expectedFrame=1469,955,740,1889` 里的 `1469,955` = 屏幕 `1470x956` 各减 1，
 是 `calculate_offscreen_rect` 的 `BottomRight` 停车位
-（`crates/spool-domain/src/layout.rs:221`）。窗口因为槽位小于最小尺寸而被 park，
+（`crates/slat-domain/src/layout.rs:221`）。窗口因为槽位小于最小尺寸而被 park，
 不是布局比例/坐标翻转错误。`layout reset` 也无法消除它（5 个窗口在这块屏幕上本来就
 满足不了各自最小尺寸）。它与本 bug 无关。
 
 ## 修复
 
-1. `crates/spool-domain/src/ports.rs:166` 新增 `WindowReading::window_rects`
+1. `crates/slat-domain/src/ports.rs:166` 新增 `WindowReading::window_rects`
    （默认退回 `windows(on_screen_any_window)`，不影响 fake/testkit）。
-2. `crates/spool-platform/src/system_desktop.rs:148` 实现 `window_rects`：
+2. `crates/slat-platform/src/system_desktop.rs:148` 实现 `window_rects`：
    直接 `cg::enumerate_all()`（WindowServer 扫描），完全不依赖 AX generation。
-3. `crates/spool-daemon/src/engine_host/interaction.rs:361`
+3. `crates/slat-daemon/src/engine_host/interaction.rs:361`
    `slot_drag_windows_front_to_back` 改用 `window_rects`；只有在适配器仍失败时
    才退回一次 ensure/retry。
-4. `crates/spool-platform/src/system_interaction.rs`：把 split handle 与 slot handle 的
+4. `crates/slat-platform/src/system_interaction.rs`：把 split handle 与 slot handle 的
    装饰 pill 从 `NSView` 子视图改为 `CALayer` 子层（不再抢占 hit-test /
    `acceptsFirstMouse:`）；`FirstMouseInteractionView` 新增
    `cursorUpdate:` / `mouseEntered:`（后台 app 的 hover 光标）。
-5. 新增 debug seam `SPOOL_DEBUG_POINTER`（`debug_seam.rs`）：打开后结构化日志会记录
+5. 新增 debug seam `SLAT_DEBUG_POINTER`（`debug_seam.rs`）：打开后结构化日志会记录
    `pointer_event`（monitor 层）、`pointer engine event`（进入 handler 层）、
    `pointer slot drag stage`（origin/space/handle/inventory 哪一步拒绝）、
    `pointer slot drag inventory`、`pointer slot drag release`（current/target）。
@@ -102,8 +102,8 @@
   且 `snapshot_ensures == 0`（不再等 AX generation）。
 - 既有 `slot_drag_does_not_arm_when_occlusion_inventory_is_unreadable` 仍然通过：
   两种 inventory 都读不到时依旧拒绝 arming（产品语义未变）。
-- `cargo test -p spool-daemon` → 269 passed；`cargo test -p spool-platform` → 61+16 passed；
-  `cargo test -p spool-domain` → 188 passed。
+- `cargo test -p slat-daemon` → 269 passed；`cargo test -p slat-platform` → 61+16 passed；
+  `cargo test -p slat-domain` → 188 passed。
 
 ## 明早验收步骤（owner）
 
@@ -111,17 +111,17 @@
 
 ```shell
 ./scripts/build
-.build/product/spool quit        # 这只停 App-owned / 本机 daemon
-SPOOL_DEBUG_POINTER=1 .build/product/spool run > /tmp/spool-run.log 2>&1 &
+.build/product/slat quit        # 这只停 App-owned / 本机 daemon
+SLAT_DEBUG_POINTER=1 .build/product/slat run > /tmp/slat-run.log 2>&1 &
 ```
 
-1. 切到有 5 个窗口的那个 Space（`spool tree --json` 里 tree 非 null 的 Space 1）。
+1. 切到有 5 个窗口的那个 Space（`slat tree --json` 里 tree 非 null 的 Space 1）。
 2. **悬停**蓝色把手：现在应出现张开手掌光标（新行为，确认你已对准）。
 3. 在蓝条中心按下并按住：应出现 Source 白色轮廓，**窗口本身不应移动**。
 4. 拖到另一个槽位：其他槽位出现 accent 轮廓；松手应完成 swap（焦点跟随内容）。
 5. 若仍失败，把这几类日志发我即可定位到具体一步：
    ```shell
-   grep -E 'pointer engine event|pointer slot drag stage|slot drag window inventory' /tmp/spool-daemon.log | tail -20
+   grep -E 'pointer engine event|pointer slot drag stage|slot drag window inventory' /tmp/slat-daemon.log | tail -20
    ```
    - 只有 `pointer_event`、没有 `pointer engine event`：事件在 monitor→engine 之间丢了。
    - `pointer engine event` 有 but `stage=origin-not-local`：点击落在了真实窗口而不是 panel。
@@ -134,9 +134,9 @@ SPOOL_DEBUG_POINTER=1 .build/product/spool run > /tmp/spool-run.log 2>&1 &
 ## 当前机器状态（2026-11-24 00:2x）
 
 - 屏幕在 00:12 左右自动锁屏（`loginwindow` layer 2000/2004 覆盖全屏），无法继续真机点击。
-- 我启动的诊断 daemon 已 `spool quit`，**现在没有 daemon 在跑**；明早解锁后按上面
+- 我启动的诊断 daemon 已 `slat quit`，**现在没有 daemon 在跑**；明早解锁后按上面
   “明早验收步骤”重新构建并启动即可（先解锁、再启动，避免锁屏期间的 AX 失败把窗口判成 floating）。
-- 我临时使用的窗口采样器/点击器都在 `/tmp/spool-observe/`，不属于仓库，可随时删。
+- 我临时使用的窗口采样器/点击器都在 `/tmp/slat-observe/`，不属于仓库，可随时删。
 - 提交：`811855dd fix(daemon): arm Slot Drag from a WindowServer bounds inventory`。
 
 ## 残留风险 / 待人工验收

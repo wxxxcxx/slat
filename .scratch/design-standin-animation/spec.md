@@ -1,4 +1,4 @@
-# Spool 布局驱动的替身动画系统（统一过渡）规格
+# Slat 布局驱动的替身动画系统（统一过渡）规格
 
 > **Status:** `needs-info`（owner 问题清单 `open-questions.md` 待答复；答复并入后转 `ready-for-agent`）
 >
@@ -16,7 +16,7 @@ owner 原话：「我想做的其实是一套自动的替身动画系统，由�
 
 ## 解决方案
 
-**核心不变量：真实窗口永远 instant 写，动画全部由 Spool 自有替身承载。**
+**核心不变量：真实窗口永远 instant 写，动画全部由 Slat 自有替身承载。**
 
 从用户视角：
 
@@ -103,7 +103,7 @@ owner 原话：「我想做的其实是一套自动的替身动画系统，由�
 9. 作为一个在动画进行中拖动把手的用户，我想拖拽立即接管、替身 1:1 跟手，以便统一的动画层从不跟手（拖拽是直接操纵，不是补间）。
 10. 作为一个在动画进行中切 Space 的用户，我想手势立即生效、原 Space 落位收敛无残留，以便误触没有代价。
 11. 作为一个窗口拒绝 resize 场景的观察者，我想在落位失败时看到替身继续覆盖该容器并留下诊断，以便失败可见、可恢复（票 04 语义）。
-12. 作为一个外部关闭了动画中窗口的用户，我想替身干净消失、不残留，以便外部事实永远赢过 Spool 的动画意图。
+12. 作为一个外部关闭了动画中窗口的用户，我想替身干净消失、不残留，以便外部事实永远赢过 Slat 的动画意图。
 13. 作为一个性能敏感用户，我想动画期间真实窗口零 AX 写、零 AX 读、零 live 读，以便动画不拖慢任何应用（ADR-0014 延迟优先策略保持）。
 14. 作为一个替身视觉的观察者，我想动画中的替身与其它替身长得完全一样（截图 + 徽标，ADR-0025），以便统一层不发明第二种替身外观。
 15. 作为一个无替身场景的用户（浮动层、Space 切换、启动恢复），我想这些路径保持今天的即时行为，以便统一层不越界改动画归属明确的场景。
@@ -128,7 +128,7 @@ owner 原话：「我想做的其实是一套自动的替身动画系统，由�
 
 - **好测试只断言外部行为**：writer 收到的写入序列、presenter 收到的 rect 序列、timeline 终值与落位一致性；不断言内部推进顺序。
 - **domain 层（纯值，秒级）**：timeline 插值数学（ease-out 曲线端点与单调性、`frame_at(0)==from`、`frame_at(duration)==to`）；settled 路径 diff 与 interactive diff 同构（同一窗口同一变更产出同一 changed 集合与同一目标 rect——「两个 sink 一个几何」的既有测试形态推广）。
-- **daemon 层（fake ports，spool-testkit）**：
+- **daemon 层（fake ports，slat-testkit）**：
   - 各入口（swap / insert / ratio / profile set / Slot Drag 落点 / manual reconcile）触发 transition：changed 集合每窗口先 present 后恰好一次 park、动画 tick 的 present 序列单调趋向目标、结束时恰好一次两段式落位、先写后撤。
   - retarget：动画中途新命令 → timeline 重定向、落位 rect == 最新目标；同键连按只收敛一次。
   - 中断：动画中拖把手 → follow 接管（每 tick present，零窗口写）；动画中切 Space → 取消、按最新目标落位、无替身残留。
@@ -140,7 +140,7 @@ owner 原话：「我想做的其实是一套自动的替身动画系统，由�
   - **无裸露**：动画全程与撤离帧无桌面裸露、无全空白（ADR-0021 真机表达）。
   - **retarget 无回弹**：连按两次交换，CGWindow 轨迹单调趋向第二目标，无向第一目标的完整回退段。
   - **跟手不受损**：动画进行中开始拖把手，把手跟随无 >1 tick 滞后（RM-INPUT 系列契约保持）。
-  - 性能对照按 `docs/agents/performance-profiling.md`：Spool profile、daemon CPU、停止 daemon 后 WindowServer 基线三者齐备。
+  - 性能对照按 `docs/agents/performance-profiling.md`：Slat profile、daemon CPU、停止 daemon 后 WindowServer 基线三者齐备。
 
 ## 不在范围内
 

@@ -29,8 +29,8 @@
 3. 作为一个偏好轻快但仍有动画的用户，我想写 `spaceSwitchAnimation = "stretch"` 并把时长设成 120 ms，以便动画不拖慢我的连续切换。
 4. 作为一个做演示的用户，我想把 `spaceStretchDurationMs` 设为 400，以便观众看得清每个 Space 的来去。
 5. 作为一个用 JSON / TOML / YAML 写配置的用户，我想这两个键像其它配置项一样被同一校验器接受，以便四种格式的语义完全一致。
-6. 作为一个写了非法值的用户，我想 `spool config check` 报出字段路径与位置并让整份配置回退到随包默认，以便我不会在半生效的配置下困惑。
-7. 作为一个从旧版本升级的用户，我想在 `spool config effective` / `config show` 里看到新的默认枚举与时长，以便知道系统动画是默认的、以及我用的是哪种模式。
+6. 作为一个写了非法值的用户，我想 `slat config check` 报出字段路径与位置并让整份配置回退到随包默认，以便我不会在半生效的配置下困惑。
+7. 作为一个从旧版本升级的用户，我想在 `slat config effective` / `config show` 里看到新的默认枚举与时长，以便知道系统动画是默认的、以及我用的是哪种模式。
 8. 作为一个 Space 切换失败的用户，我想得到明确的失败诊断，而不是被降级到私有 set 后看见两个 Space 叠在一起。
 9. 作为一个跨两个 Space 连续切换的用户，我想一次命令里的 delta=2 不叠成两段动画或两倍等待，以便切换耗时可预期。
 10. 作为一个关心无障碍的用户，我想三种模式在未授权 Accessibility 时一致地报告不可用，以便我知道该去系统设置里授权而不是以为动画坏了。
@@ -76,7 +76,7 @@ spaceStretchDurationMs: 250
 
 ### 校验与失败行为
 
-- **一个校验器**：只扩展 `spool-config` 的 `validate.rs`，让四种前端得到同一个 `LayoutConfig`；`spool-domain` 定义枚举与范围常量，不新增第二份运行时默认。
+- **一个校验器**：只扩展 `slat-config` 的 `validate.rs`，让四种前端得到同一个 `LayoutConfig`；`slat-domain` 定义枚举与范围常量，不新增第二份运行时默认。
 - **未知字段**：沿用 windows-rules 票 01/02 的约定——**顶层未知字段忽略**，对象/条目子树内的未知字段报错。本功能的两个键都是顶层标量，因此拼错的顶层键（如 `spaceSwitchAnimaton`）按「忽略」处理，落到默认 `"system"`；这一点要写进 `config check` 的诊断提示或文档，避免用户以为已生效。
 - **错误格式**：沿用现有 `ConfigError`，规范格式给 `file:line:col`，Lua 给 `config.lua:<line>`，都带字段路径（如 `spaceSwitchAnimation`、`spaceStretchDurationMs`）。
 - **整份回退**：任一错误（非法枚举、非整数、超范围）导致整份配置回退到随包默认，而不是只把出错字段用默认值填回去。
@@ -119,7 +119,7 @@ ended.velocity_x = direction * 9999.0      // 改成 1e-4 会黑屏落地
 
 ## 实现决策
 
-- **配置键落在 `LayoutConfig`**：`spool-domain` 增加显式枚举（建议名 `SpaceSwitchAnimation`，字符串形式 `system`/`stretch`/`instant`）与时长字段；`spool-config` 的 `validate.rs` 解析并校验，默认值由 `LayoutConfig::default()` 单点定义；`default.lua` 显式写出 `spaceSwitchAnimation = "system"` 与 `spaceStretchDurationMs = 250` 作为随包默认的可见文档（仍是唯一运行时默认）。
+- **配置键落在 `LayoutConfig`**：`slat-domain` 增加显式枚举（建议名 `SpaceSwitchAnimation`，字符串形式 `system`/`stretch`/`instant`）与时长字段；`slat-config` 的 `validate.rs` 解析并校验，默认值由 `LayoutConfig::default()` 单点定义；`default.lua` 显式写出 `spaceSwitchAnimation = "system"` 与 `spaceStretchDurationMs = 250` 作为随包默认的可见文档（仍是唯一运行时默认）。
 - **传输 seam 尽量少、尽量高**：现有 `SpaceSwitching::switch_space(space, display)` 是唯一的平台入口；实现票只把它后面的私有函数从布尔 `animate` 改为明确的模式参数，不新增第二个 trait、第二个 RPC 或第二份读回逻辑。daemon 侧 `EngineHost::switch_display_to_space` 从 `LayoutConfig` 取模式并传给 `SystemDesktop`，fake `TestDesktop` 继续用 `space_switch_requests` 断言，不记录模式以外的实现细节。
 - **`skylight` 的改动范围**：`dock_swipe_steps` 接受时长并生成递增 progress 的步骤；`post_native_space_gesture` 保持「先构建后投递」；`post_animated_space_shortcut` / `space_shortcut` 作为 `system` 通道原样复用；`switch_space_with_transport` 的布尔 `animate` 换成模式枚举，其它分支不动。不引入降级路径，不改 `SWITCH_DEADLINE`。
 - **默认值变更**：`switch_space` 的调用方从今天的「总是非动画 swipe」变为「按配置选择，缺省 system」。这是有意的行为变更，不需要兼容开关；`instant` 就是兼容出口。
@@ -137,12 +137,12 @@ ended.velocity_x = direction * 9999.0      // 改成 1e-4 会黑屏落地
 
 **Seam（复用优先，理想是单一 seam）**：
 
-1. **配置归一 seam（复用 `spool-config` + `spool-domain`）**：四种前端写同一份语义 → `LayoutConfig` 逐字段相等；非法值 → 整份回退、错误带位置/路径；默认值断言。windows-rules 票 01/02 的 parity 与回退测试是先例。
+1. **配置归一 seam（复用 `slat-config` + `slat-domain`）**：四种前端写同一份语义 → `LayoutConfig` 逐字段相等；非法值 → 整份回退、错误带位置/路径；默认值断言。windows-rules 票 01/02 的 parity 与回退测试是先例。
 2. **平台事件 seam（复用 `dock_swipe_steps` 的纯函数性质）**：表驱动断言不同时长下的步数、progress 单调递增、末值 ≈0.9×direction、ended 的 velocity 与 progress；flat/常量 progress 必须有测试钉住「不允许回退」。不需要新 seam。
 3. **daemon 集成 seam（复用 `TestDesktop` / `space_switch_requests`）**：写不同模式配置 → 触发 `switchSpace` → 断言 fake 收到切换请求、引擎 Space/Focus 更新、失败时不变；不拉真实 WindowServer。
-4. **真机 seam（复用 `RM-SPACE-001`，由票 04 扩展或新增 case）**：三种模式各自的中间帧（菜单栏 x 的 distinctX / frames）、读回、双菜单栏判据；配置读回用 `spool config effective`。
+4. **真机 seam（复用 `RM-SPACE-001`，由票 04 扩展或新增 case）**：三种模式各自的中间帧（菜单栏 x 的 distinctX / frames）、读回、双菜单栏判据；配置读回用 `slat config effective`。
 
-**测试范围**：`cargo test -p spool-domain -p spool-config -p spool-platform -p spool-daemon`（票内按受影响 crate 分别跑）；`cargo fmt --all`；提交前 `./scripts/check`。不跑 cargo/swift 全量（本次只写文档），不跑真机（原型数据已足够，缺失事实进开放问题）。
+**测试范围**：`cargo test -p slat-domain -p slat-config -p slat-platform -p slat-daemon`（票内按受影响 crate 分别跑）；`cargo fmt --all`；提交前 `./scripts/check`。不跑 cargo/swift 全量（本次只写文档），不跑真机（原型数据已足够，缺失事实进开放问题）。
 
 **真机判据底线**：ADR-0033 的两条判据必须进入 case；只看 current/active Space 会在部分写入的坏实现上继续通过。`system` 模式的中间帧应 ≈70 distinctX / 25 帧 / ~500 ms；`stretch` T=250 应 ≈33 distinctX / 11 帧 / ~200 ms；`instant` 只有 1 帧瞬态。读不到或环境不满足时记 `BLOCKED` / `UNVERIFIED`，不写 PASS。
 
@@ -157,7 +157,7 @@ ended.velocity_x = direction * 9999.0      // 改成 1e-4 会黑屏落地
 - **不改读回判据、不引入降级路径**：ADR-0033 的判据与「失败向前」原样保留；私有 set 仍禁止。
 - **不实现**：本轮只产出 spec / ADR / 票；任何 `crates/`、`scripts/`、Swift 改动留给实现票。
 - **不跑真机**：原型数据为唯一权威真机来源；缺失事实写进开放问题，不由本轮补跑。
-- **不做快捷键映射、RPC 命令、新 UI**：只用现有 `switchSpace` 热键与 `space switch` 命令；`spool config show/effective/path/check` 只补新键的显示。
+- **不做快捷键映射、RPC 命令、新 UI**：只用现有 `switchSpace` 热键与 `space switch` 命令；`slat config show/effective/path/check` 只补新键的显示。
 - **不做配置热重载**：与 ADR-0036 一致，配置仍在启动时读一次。
 - **不改 `default.lua` 以外的运行时默认来源**：不新增第二份默认文件，不自动创建用户配置。
 - **不处理其它 item**（#101 / #86 / #82 等）。

@@ -45,7 +45,7 @@ fn main() {
         "quit" => cli_call("quit", 30),
         "slow" => run_slow_server(),
         _ => {
-            eprintln!("usage: spool [run|status|quit|slow]");
+            eprintln!("usage: slat [run|status|quit|slow]");
             std::process::exit(2);
         }
     };
@@ -56,11 +56,11 @@ fn main() {
 }
 
 fn socket_path() -> PathBuf {
-    PathBuf::from(env::var("SPOOL_PROTO_SOCKET").unwrap_or_else(|_| "/tmp/spool.sock".into()))
+    PathBuf::from(env::var("SLAT_PROTO_SOCKET").unwrap_or_else(|_| "/tmp/slat.sock".into()))
 }
 
 fn log_path() -> PathBuf {
-    PathBuf::from(env::var("SPOOL_PROTO_LOG").unwrap_or_else(|_| "/tmp/spool-lifecycle-prototype.log".into()))
+    PathBuf::from(env::var("SLAT_PROTO_LOG").unwrap_or_else(|_| "/tmp/slat-lifecycle-prototype.log".into()))
 }
 
 fn log_event(stage: &str, fields: Value) {

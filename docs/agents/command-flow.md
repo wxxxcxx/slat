@@ -4,17 +4,17 @@ Use this as a navigation index before changing keybindings, RPC commands, swap/m
 
 ## CLI layers and exit codes
 
-`spool-cli` parses every invocation with one clap v4 derive tree in `crates/spool-cli/src/cli.rs`; `pub fn run(args: &[String]) -> i32` is still the only public facade (`crates/spool/src/main.rs` truncates the code with `as u8`). The tree has three layers:
+`slat-cli` parses every invocation with one clap v4 derive tree in `crates/slat-cli/src/cli.rs`; `pub fn run(args: &[String]) -> i32` is still the only public facade (`crates/slat/src/main.rs` truncates the code with `as u8`). The tree has three layers:
 
 - native commands work without a daemon by default: `run`, `status [--windows] [--json]`, `rescue [--standalone]`, `config <path|check|effective|reset|show>`, `rules list`, `help`/`--help`/`-h`, `version`/`--version`/`-v`;
-- `spool action <command>` is every daemon interaction: `focus`, `swap`, `tree`, `space`, `display`, `floating`, `move`, `resize`, `layout`, `reconcile`, `toggleFloating`, `fullscreen enter|exit|toggle`, `close-window`, `quit-app`, `rules explain|undo`, `rpc`;
-- `spool daemon <quit|toggle>` is daemon lifecycle and control.
+- `slat action <command>` is every daemon interaction: `focus`, `swap`, `tree`, `space`, `display`, `floating`, `move`, `resize`, `layout`, `reconcile`, `toggleFloating`, `fullscreen enter|exit|toggle`, `close-window`, `quit-app`, `rules explain|undo`, `rpc`;
+- `slat daemon <quit|toggle>` is daemon lifecycle and control.
 
-Old top-level spellings (`spool focus`, `spool quit`, `spool rpc`, ...) are unknown commands and exit `1`; there are no aliases.
+Old top-level spellings (`slat focus`, `slat quit`, `slat rpc`, ...) are unknown commands and exit `1`; there are no aliases.
 
 | outcome | exit code |
 | --- | --- |
-| help or version at any depth (`spool action space move next --follow --help`) | `0` |
+| help or version at any depth (`slat action space move next --follow --help`) | `0` |
 | successful command | `0` |
 | usage error: missing argument, extra argument, invalid value, unknown or old-style command | `1` |
 | `action`/`daemon` command with no daemon listening | `1` |
@@ -24,21 +24,21 @@ clap would exit `2` on a usage error. `run()` maps `ErrorKind::DisplayHelp` and 
 Every `action` and `daemon` command goes through the one shell `rpc_helpers::call_daemon`. On a transport failure it prints exactly one diagnostic on stderr and returns `1`:
 
 ```text
-❌ Could not reach the Spool daemon at <socket>. Start it with `spool run`.
+❌ Could not reach the Slat daemon at <socket>. Start it with `slat run`.
 ```
 
 Help and version never open the socket:
 
 ```text
-spool --help | -h | help
+slat --help | -h | help
   -> clap DisplayHelp: the top-level help on stdout, exit 0
-spool action space move next --follow --help
+slat action space move next --follow --help
   -> the deepest parsed layer prints its own help on stdout, exit 0
-spool --version | -v | version
+slat --version | -v | version
   -> the single version line on stdout, exit 0
 ```
 
-The socket is `SPOOL_SOCKET_PATH` when set and `/tmp/spool.sock` otherwise. `rescue` is the one dual-mode exception: it treats only an unreachable daemon as a reason to fall back to a local standalone rescue (see [Rescue command](#rescue-command)); `Timeout`, `Protocol` and `PermissionDenied` still exit `1` without falling back.
+The socket is `SLAT_SOCKET_PATH` when set and `/tmp/slat.sock` otherwise. `rescue` is the one dual-mode exception: it treats only an unreachable daemon as a reason to fall back to a local standalone rescue (see [Rescue command](#rescue-command)); `Timeout`, `Protocol` and `PermissionDenied` still exit `1` without falling back.
 
 ## Engine Loop input path
 
@@ -52,7 +52,7 @@ Snapshot worker ──────┤
 Exit signals ─────────┘
                               │
                               ▼
-crates/spool-daemon/src/engine_loop.rs
+crates/slat-daemon/src/engine_loop.rs
   scheduled on AppKit main thread at loopHz (default 60, range 1–120)
   -> drain the current input batch
   -> coalesce contiguous MouseMoved/MouseDragged to the last event-time point
@@ -60,7 +60,7 @@ crates/spool-daemon/src/engine_loop.rs
   -> append one LoopBoundary
                               │
                               ▼
-crates/spool-daemon/src/engine_host.rs
+crates/slat-daemon/src/engine_host.rs
   LoopBoundary:
     expire interaction state
     poll Session Window Set if due
@@ -85,17 +85,17 @@ Important distinctions:
 ## Keybinding and RPC command flow
 
 ```text
-crates/spool-config/resources/default.toml
-  -> crates/spool-config/src/parse.rs
-  -> crates/spool-domain/src/keybinding.rs        # action validation + typed HotkeyCommand
-  -> crates/spool-daemon/src/hotkey_router/       # HotkeyCommand -> internal RPCRequest
+crates/slat-config/resources/default.toml
+  -> crates/slat-config/src/parse.rs
+  -> crates/slat-domain/src/keybinding.rs        # action validation + typed HotkeyCommand
+  -> crates/slat-daemon/src/hotkey_router/       # HotkeyCommand -> internal RPCRequest
   -> async MainThreadInput::Hotkey / MainThreadInput::Rpc
   -> Engine Loop drain
-  -> crates/spool-daemon/src/lib.rs               # internal directionalHotkey request
-  -> crates/spool-domain/src/engine.rs            # command semantics
-  -> crates/spool-domain/src/chain.rs             # Window Chain / Slot Profile mutation
-  -> crates/spool-domain/src/tree.rs              # temporary Spine Tree projection
-  -> crates/spool-daemon/src/engine_host.rs       # Focus Domain dispatch / apply layout / activate / raise
+  -> crates/slat-daemon/src/lib.rs               # internal directionalHotkey request
+  -> crates/slat-domain/src/engine.rs            # command semantics
+  -> crates/slat-domain/src/chain.rs             # Window Chain / Slot Profile mutation
+  -> crates/slat-domain/src/tree.rs              # temporary Spine Tree projection
+  -> crates/slat-daemon/src/engine_host.rs       # Focus Domain dispatch / apply layout / activate / raise
   -> LoopBoundary dirty check / later reconcile
 ```
 
@@ -105,10 +105,10 @@ crates/spool-config/resources/default.toml
 - The default `alt+shift+h/j/k/l` bindings still use the `swap` action. Their internal `layout` request uses `operation=directionalHotkey`; daemon parsing classifies it, then `EngineHost` dispatch reads the current Focus Owner to swap tiling content or submit one configured-step Floating Move. Each repeated `KeyDown` is an independent command with no acceleration or accumulated step.
 - `alt+f` updates Focus Owner as part of the layer toggle, so the next directional chord immediately dispatches in the destination domain.
 - `alt+0` / `alt+equal` / `alt+minus` are `layoutRatioCycle` / `layoutRatioGrow` / `layoutRatioShrink`. They resolve the focused tiled window's innermost Split (`min(chain_index, len - 2)`), treat the configured values as the focused window's own share, invert them for a second-child (last) focus, and write through `EngineCommand::AdjustLayoutRatio` → the same Slot Profile apply/persist path as `layout profile set`. Floating focus, no focus, and a one-window chain are diagnosed no-ops. The `Layout` RPC operations are `ratioCycle`, `ratioGrow`, and `ratioShrink`.
-- `spool action layout insert <window-id> <slot>` and `alt+shift+Home/End` move an existing chain entry via the same `EngineCommand::Insert` path; unknown windows and out-of-range slots are rejected before mutation.
-- Legacy `spool action swap ...` and RPC `swap` retain explicit ContainerID compatibility. `spool action layout swap` and `operation=swap` remain the explicit Window Chain command and do not inherit hotkey Focus Domain dispatch; a floating focus therefore keeps the existing swap no-op.
-- `spool config show` prints the bundled default; `spool config effective` prints the active user configuration after parsing and defaulting.
-- Space lifecycle actions route through the same hotkey and RPC path: `ctrl+alt+n` / `createSpace`, `ctrl+alt+backspace` / `destroySpace` (default current desktop Space), `ctrl+alt+[` / `ctrl+alt+]` / `moveSpace` (`direction=prev|next`), matching CLI `spool action space create`, `destroy [current|space-id|index:<n>]`, and `reorder <prev|next|index>`. These RPCs use the 30s main-thread timeout and are rejected while Stage Manager pauses the engine, the same admission policy as `switchSpace` / `moveContainerToSpace`. Lifecycle outcomes are `created|destroyed|moved|noChange|refused|notFound|outOfRange|unsupported|failed`; see `.scratch/space-lifecycle/spec.md` §4.
+- `slat action layout insert <window-id> <slot>` and `alt+shift+Home/End` move an existing chain entry via the same `EngineCommand::Insert` path; unknown windows and out-of-range slots are rejected before mutation.
+- Legacy `slat action swap ...` and RPC `swap` retain explicit ContainerID compatibility. `slat action layout swap` and `operation=swap` remain the explicit Window Chain command and do not inherit hotkey Focus Domain dispatch; a floating focus therefore keeps the existing swap no-op.
+- `slat config show` prints the bundled default; `slat config effective` prints the active user configuration after parsing and defaulting.
+- Space lifecycle actions route through the same hotkey and RPC path: `ctrl+alt+n` / `createSpace`, `ctrl+alt+backspace` / `destroySpace` (default current desktop Space), `ctrl+alt+[` / `ctrl+alt+]` / `moveSpace` (`direction=prev|next`), matching CLI `slat action space create`, `destroy [current|space-id|index:<n>]`, and `reorder <prev|next|index>`. These RPCs use the 30s main-thread timeout and are rejected while Stage Manager pauses the engine, the same admission policy as `switchSpace` / `moveContainerToSpace`. Lifecycle outcomes are `created|destroyed|moved|noChange|refused|notFound|outOfRange|unsupported|failed`; see `.scratch/space-lifecycle/spec.md` §4.
 
 ### Floating Move command path
 
@@ -118,7 +118,7 @@ alt+shift+h/j/k/l while Focus Owner is floating
   -> EngineHost::execute_directional_hotkey
   -> configured floatingMoveStep -> signed dx/dy
 
-spool action floating move --dx N --dy M
+slat action floating move --dx N --dy M
   -> RPCMethod::FloatingMove with params { dx, dy }
   -> EngineHost::move_floating_by
   -> current Floating Focus + live frame + owning display visibleFrame
@@ -139,7 +139,7 @@ ctrl+alt+shift+h/j/k/l
   -> hotkey_router operation=moveContainerToDisplay
   -> EngineHost::move_focused_container_to_display
 
-spool action display move <direction|display-id> [--follow]
+slat action display move <direction|display-id> [--follow]
   -> RPCMethod::MoveContainerToDisplay
   -> EngineHost reads the current Focus Domain before any target or frame facts
   -> Tiling: resolve adjacent/current target display Space and move the focused tiled container
@@ -164,7 +164,7 @@ alt+enter (default maximize binding)
   -> maximized target matches the single-window tiling rect exactly:
      visibleFrame inset by space_padding per side, then container_padding
   -> Underlay maximized band hugs that target in the padding ring and draws the
-     prominent border and soft glow (tokens in spool-domain::presentation)
+     prominent border and soft glow (tokens in slat-domain::presentation)
 
 press again / target closes or hides / another managed window is activated
   -> exit Maximize and restore the target plus parked windows in their original
@@ -182,7 +182,7 @@ band is click-through and enters/exits with the mode; its border and glow tokens
 alt+shift+enter (default toggleFullscreen binding)
   -> hotkey_router request_for_binding -> RPCMethod::ToggleFullscreen
 
-spool action fullscreen enter|exit|toggle
+slat action fullscreen enter|exit|toggle
   -> RPCMethod::EnterFullscreen | ExitFullscreen | ToggleFullscreen
   -> rpc_admission: MAIN_THREAD_RPC_TIMEOUT (3s), admitted while Stage Manager
      pauses tiling and while floating geometry settles
@@ -201,23 +201,23 @@ Native fullscreen is a system window action, not a layout command: the three RPC
 alt+w (default closeWindow binding)          alt+q (default quitApp binding)
   -> RPCMethod::CloseWindow                    -> RPCMethod::QuitApp
 
-spool action close-window                    spool action quit-app
+slat action close-window                    slat action quit-app
   -> RPCMethod::CloseWindow                    -> RPCMethod::QuitApp
   -> rpc_admission: 3s timeout, admitted while Stage Manager pauses tiling
      and while floating geometry settles; absent from rpc_blocked_while_paused
   -> EngineHost::execute(CloseWindow)          -> EngineHost::execute(QuitApp)
   -> live focused window, no managed check     -> NSWorkspace frontmost application
-  -> parked/stand-in target revealed first     -> Finder / daemon pid / bundle id containing spool -> protected
+  -> parked/stand-in target revealed first     -> Finder / daemon pid / bundle id containing slat -> protected
   -> writer.close (AXCloseButton)              -> NSRunningApplication.terminate()
   -> {"outcome": "closed" |                    -> {"outcome": "terminated" | "noFrontmostApp" |
       "noFocusedWindow" | "unsupported"}           "protected" | "unsupported"}
 ```
 
-Both are system actions, not layout commands: they run with tiling off, Stage Manager paused, and floating geometry settling. `hotkey_should_consume` keeps `CloseWindow` whenever `live_focused_window_id()` names a window and `QuitApp` whenever `frontmost_application()` names an application (including a menu-bar-only app with no window); a missing focus/app returns `noFocusedWindow`/`noFrontmostApp` and lets the chord pass through. `closeWindow` never synthesizes `Cmd+W` and `quitApp` never synthesizes `Cmd+Q`; `quitApp` is isolated from `spool daemon quit`, `RPCMethod::Quit`, and `HotkeyAction::Quit`.
+Both are system actions, not layout commands: they run with tiling off, Stage Manager paused, and floating geometry settling. `hotkey_should_consume` keeps `CloseWindow` whenever `live_focused_window_id()` names a window and `QuitApp` whenever `frontmost_application()` names an application (including a menu-bar-only app with no window); a missing focus/app returns `noFocusedWindow`/`noFrontmostApp` and lets the chord pass through. `closeWindow` never synthesizes `Cmd+W` and `quitApp` never synthesizes `Cmd+Q`; `quitApp` is isolated from `slat daemon quit`, `RPCMethod::Quit`, and `HotkeyAction::Quit`.
 
 ### Native fullscreen Space
 
-A display showing a native fullscreen Space is Visible but not **Owned**: Spool does not take that Space over (multi-display spec §6.1–§6.2, Q8). The distinction is `spool_domain::display::owned_current_space` / `current_space_is_fullscreen`, and every display-level action honours it per display rather than pausing the engine:
+A display showing a native fullscreen Space is Visible but not **Owned**: Slat does not take that Space over (multi-display spec §6.1–§6.2, Q8). The distinction is `slat_domain::display::owned_current_space` / `current_space_is_fullscreen`, and every display-level action honours it per display rather than pausing the engine:
 
 - reconcile still visits the fullscreen Space so a window entering or leaving full screen is unbound and rebound, but never adopts, lays out, or publishes split handles for it;
 - a sibling display keeps adopting, laying out, and presenting handles exactly as before;
@@ -228,9 +228,9 @@ A display showing a native fullscreen Space is Visible but not **Owned**: Spool 
 Minimum verification for a new action or scope:
 
 ```shell
-cargo test -p spool-config -p spool-domain -p spool-daemon
-.build/product/spool config check
-.build/product/spool config effective
+cargo test -p slat-config -p slat-domain -p slat-daemon
+.build/product/slat config check
+.build/product/slat config effective
 ```
 
 Use the repository verification commands from `AGENTS.md` for the actual gate.
@@ -240,16 +240,16 @@ Use the repository verification commands from `AGENTS.md` for the actual gate.
 There is one CLI entry for both the status summary and the layout view:
 
 ```text
-spool status
+slat status
   -> local reads (permissions, display/Space inventory, visible windows)
   -> RPCMethod::Status
   -> text summary
 
-spool status --windows
+slat status --windows
   -> RPCMethod::Dump
   -> dump::render_dump (display -> Space -> window, ownership fields included)
 
-spool status --json
+slat status --json
   -> RPCMethod::Status payload keys unchanged at the top level
   -> with --windows: the same DumpSnapshot under the "windows" key
 ```
@@ -259,16 +259,16 @@ spool status --json
 ## Window rules commands
 
 ```text
-spool rules list
-  -> spool-config discover + load_startup_document (no daemon)
+slat rules list
+  -> slat-config discover + load_startup_document (no daemon)
   -> canonical match/action order and windowRules.enabled
 
-spool action rules explain <window-id>
+slat action rules explain <window-id>
   -> RPCMethod::RulesExplain { windowId }
   -> EngineHost::explain_rule_window: current RuleFacts + session Decision
   -> read-only; the daemon never records a first-window observation here
 
-spool action rules undo <window-id>
+slat action rules undo <window-id>
   -> RPCMethod::RulesUndo { windowId }
   -> EngineHost::undo_rule_window
      -> visible Space of the window's Owner Display
@@ -278,10 +278,10 @@ spool action rules undo <window-id>
      -> replace the Decision with terminal `undone`, clear the class override
 ```
 
-`spool action rules undo` is the recovery path for a window a rule moved to another Space.
-`spool rescue [--standalone]` recalls off-screen standard windows back to their
+`slat action rules undo` is the recovery path for a window a rule moved to another Space.
+`slat rescue [--standalone]` recalls off-screen standard windows back to their
 display without changing Space membership: when the daemon is running (including
-while paused) it asks the daemon so Spool-parked windows stay skipped; when no
+while paused) it asks the daemon so Slat-parked windows stay skipped; when no
 daemon is listening (or with `--standalone`) it runs a local standalone rescue
 across all Spaces. Undo depends on live
 window/Space facts, not on the session Decision ledger, so it still works after
@@ -291,16 +291,16 @@ the user's action wins). `status --windows` and `rules explain` read that same
 Decision, so baseline (`notAdopted`) and undone windows are not misreported as
 an evaluated `noMatch`.
 
-`rules list` is the only offline part of this group. `spool action rules explain` and `spool action rules undo` both go through `call_daemon`, so a missing daemon exits `1` with the shared diagnostic.
+`rules list` is the only offline part of this group. `slat action rules explain` and `slat action rules undo` both go through `call_daemon`, so a missing daemon exits `1` with the shared diagnostic.
 
 ## Rescue command
 
 ```text
-spool rescue [--standalone]
-  -> spool-cli/src/commands/rescue.rs::execute_rescue
+slat rescue [--standalone]
+  -> slat-cli/src/commands/rescue.rs::execute_rescue
   -> default: RPCMethod::Rescue
      -> EngineHost rescue: visible Space of each standard window's Owner Display,
-        Spool-parked windows skipped
+        Slat-parked windows skipped
   -> Err(is_daemon_unreachable) or --standalone: local standalone rescue
      -> cross every Space, never changes Space membership, output prefixed [standalone]
   -> any other error (Timeout / Protocol / PermissionDenied): exit 1, no fallback
@@ -311,11 +311,11 @@ spool rescue [--standalone]
 ## Config commands
 
 ```text
-spool config path        -> spool-config discovery: selected file + format (no daemon)
-spool config check       -> parse + validate; prints `ok`, or the file:line:col diagnostic (no daemon)
-spool config effective   -> parse + default; prints the resolved keybindings and windowRules summary (no daemon)
-spool config reset       -> back up the current file, then write the bundled default (no daemon)
-spool config show [--format json|toml|yaml]
+slat config path        -> slat-config discovery: selected file + format (no daemon)
+slat config check       -> parse + validate; prints `ok`, or the file:line:col diagnostic (no daemon)
+slat config effective   -> parse + default; prints the resolved keybindings and windowRules summary (no daemon)
+slat config reset       -> back up the current file, then write the bundled default (no daemon)
+slat config show [--format json|toml|yaml]
                          -> render the bundled default (no daemon)
 ```
 
@@ -324,13 +324,13 @@ None of these open the socket, so they stay available while the daemon is down. 
 ## Daemon control commands
 
 ```text
-spool daemon quit
+slat daemon quit
   -> RPCMethod::Quit (30 s timeout)
   -> daemon restore-before-exit: parked windows are moved back, then the socket is removed
-  -> stdout `✅ Spool daemon terminated.` and exit 0
+  -> stdout `✅ Slat daemon terminated.` and exit 0
   -> an incomplete restore prints the unrestored count and exits 1
 
-spool daemon toggle
+slat daemon toggle
   -> RPCMethod::Toggle (3 s timeout)
   -> user tiling on/off: `✅ Tiling state toggled: Enabled|Paused`
 ```
@@ -340,7 +340,7 @@ spool daemon toggle
 ## Custom RPC escape hatch
 
 ```text
-spool action rpc <method> [key:value ...]
+slat action rpc <method> [key:value ...]
   -> pairs are split on the first `:` and sent as the RPC params map
   -> one RPCRequest on the local socket, response envelope printed as JSON
   -> an unreachable daemon exits 1 with the shared diagnostic
@@ -374,24 +374,24 @@ Important invariants:
 
 - Pointer events carry their event-time coordinate; daemon code never rereads the current global pointer while draining a queued event.
 - Pointer motion coalescing is contiguous only. `MouseDown` and `MouseUp` are control boundaries and are never merged or crossed by non-pointer inputs.
-- Native mouse events remain owned by the application and macOS; Spool observes them without consuming, rewriting, or replaying them.
-- Slot Drag begins only from a local MouseDown on a Spool-owned Slot Drag Handle. The handle follows the pointer: the Slot under the pointer (not the focused one) owns the handle, so a press on a non-focused window's bar arms that window and leaves Focus Owner where it was (ADR-0043 §2/§5, ticket 142). MouseDown freezes the source WindowID/Slot, current Known Space, Slot Profile, Window Chain, candidate Slot/Window interaction rects, and the front-to-back on-screen window rects that can occlude them; motion resolves only those frozen targets with event-time coordinates.
+- Native mouse events remain owned by the application and macOS; Slat observes them without consuming, rewriting, or replaying them.
+- Slot Drag begins only from a local MouseDown on a Slat-owned Slot Drag Handle. The handle follows the pointer: the Slot under the pointer (not the focused one) owns the handle, so a press on a non-focused window's bar arms that window and leaves Focus Owner where it was (ADR-0043 §2/§5, ticket 142). MouseDown freezes the source WindowID/Slot, current Known Space, Slot Profile, Window Chain, candidate Slot/Window interaction rects, and the front-to-back on-screen window rects that can occlude them; motion resolves only those frozen targets with event-time coordinates.
 - MouseDown lifts the source window: it is covered by a Transition stand-in at 95% of its Slot and `alpha = 0.92`, its real window is parked once, and each drag tick writes only the cover's frame. Every layout pass defers while the lift is live.
 - A valid MouseUp swaps exactly the source and target Window Chain contents, leaves Focus Owner on the source WindowID, and performs one interactive layout against cached facts with the lifted source written through; the cover then flies from where the pointer let go to its landing Slot. A MouseUp on no target, a cancel, and the existing Space/display/Stage Manager interruption paths swap nothing and enqueue no drag Dirty Mark; they write the parked real window back to its own Slot and fly the cover home.
-- Ordinary window drags and content drags remain native application/macOS input. They must not begin Slot Drag, arm swap/insert, show Drop Zone or Slot backdrop surfaces, alter Window Chain order, or create a drag Dirty Mark. Spool never starts an `NSDraggingSession`, consumes, rewrites, or replays native mouse events, or rewrites event coordinates from a live global pointer read.
-- Slot Drag presents one `dragSource` backdrop surface on the source Slot (a pale rounded empty-slot placeholder) and a `dragTargetActive` surface for the hovered target (a soft dark veil, a 2pt accent hairline and a centred `⇄` swap capsule). An unhovered valid target's `dragTarget` state paints nothing. The surfaces are mouse-ignoring, drawn by the Floating Overlay above real windows, and derived from `spool-domain::presentation`; crossing a target never turns the target window into a stand-in, and the surfaces do not activate or raise either window.
+- Ordinary window drags and content drags remain native application/macOS input. They must not begin Slot Drag, arm swap/insert, show Drop Zone or Slot backdrop surfaces, alter Window Chain order, or create a drag Dirty Mark. Slat never starts an `NSDraggingSession`, consumes, rewrites, or replays native mouse events, or rewrites event coordinates from a live global pointer read.
+- Slot Drag presents one `dragSource` backdrop surface on the source Slot (a pale rounded empty-slot placeholder) and a `dragTargetActive` surface for the hovered target (a soft dark veil, a 2pt accent hairline and a centred `⇄` swap capsule). An unhovered valid target's `dragTarget` state paints nothing. The surfaces are mouse-ignoring, drawn by the Floating Overlay above real windows, and derived from `slat-domain::presentation`; crossing a target never turns the target window into a stand-in, and the surfaces do not activate or raise either window.
 - Native drags never arm, commit, or cancel Slot Drag. A titlebar, content, or text drag that starts outside the Slot Drag Handle and crosses another Slot produces no Slot Drag state, no backdrop surface, no Split Handle gesture, no interactive layout, and no drag Dirty Mark.
 - Source/candidate disappearance, candidate-slot appearance, Space or display changes, Stage Manager transitions, application hide/termination, and daemon shutdown cancel Slot Drag before the frozen snapshot can commit. Cancellation swaps nothing, lands any lifted source by writing its parked real window back to its own Slot, clears every drag backdrop surface, restores the cursor, and reopens the layout gate.
 - Split Handle interaction never performs live AX reads, readback waits, or settled retries.
 - Interactive layout still re-evaluates Normal / Centered / SnapshotProxy from cached constraints.
-- AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can schedule another settled reconcile, but only when the WindowServer frame matches the frame the write asked for (origin 1pt, size 2pt); a contradicting frame stays a real change and marks dirty with a `Notice`.
+- AX geometry facts caused by Slat's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can schedule another settled reconcile, but only when the WindowServer frame matches the frame the write asked for (origin 1pt, size 2pt); a contradicting frame stays a real change and marks dirty with a `Notice`.
 - Application termination and Space/display changes cancel a pending split-handle gesture, restore the cursor, and release the drag gate.
 - If an interaction leaves an unrelated geometry fact dirty, the LoopBoundary after that pointer batch schedules the settled reconcile; sources never reconcile directly.
 
 Minimum verification for pointer changes:
 
 ```shell
-cargo test -p spool-domain -p spool-daemon
+cargo test -p slat-domain -p slat-daemon
 ./scripts/real-machine-regression run --case RM-INPUT-001 --json
 ./scripts/real-machine-regression run --case RM-INPUT-002 --json
 ```

@@ -2,7 +2,7 @@
 
 > Status: Accepted. 2026-11-25.
 
-Spool 的每一次自动 pass（reconcile、重建、纠偏、重试）都在和用户抢同一个世界：用户刚点了窗口、
+Slat 的每一次自动 pass（reconcile、重建、纠偏、重试）都在和用户抢同一个世界：用户刚点了窗口、
 拖了把手、按下 Maximize，而后台还在用一两秒前捕获的快照推进它自己的判断。真实事故已经出现过：
 `ApplicationActivated` 时实时读到的焦点在 ~40ms 内被采纳，随后 engine loop 用**保留的**焦点事实
 把它翻回上一个应用（`637437f6`）。这不是某一条路径的 bug，而是缺少一条成文的状态排序原则，于是
@@ -49,7 +49,7 @@ Spool 的每一次自动 pass（reconcile、重建、纠偏、重试）都在和
   `maximize_exits` 的待办意图。它可以在更新一代事实发布前被读取，因此必须能说出自己是哪一代。
 - **Freshness（新鲜度）**：允许一个事实覆盖另一个事实的依据 = 来源优先级 + 取得时刻。本仓库已有
   一个成文的来源优先级先例：过滤窗口尺寸时 CG bounds 优先于 AX frame
-  （`crates/spool-domain/src/window.rs:379`）。
+  （`crates/slat-domain/src/window.rs:379`）。
 
 ## 考虑过的方案
 
@@ -61,7 +61,7 @@ Spool 的每一次自动 pass（reconcile、重建、纠偏、重试）都在和
 - **失败后回滚到上一个快照**：否决。回滚需要一份"上一个正确状态"，而这份状态同样可能比真实世界旧；
   它会掩盖失败，并把用户已经完成的操作结果一起带走。
 - **读不到就冻结、什么都不做**：部分采纳。焦点读不到时保留上一个 Focus Owner 并有界重试
-  （`crates/spool-daemon/src/engine_host.rs:3363`），但"冻结"不能变成"永远不重试"——那正是
+  （`crates/slat-daemon/src/engine_host.rs:3363`），但"冻结"不能变成"永远不重试"——那正是
   ADR-0006 修订五移除重试上限时给出的理由。
 
 ## 后果

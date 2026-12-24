@@ -39,7 +39,7 @@ order-in，`is_visible()` 为 false。产物侧行为正确。
   `RM-FOCUS-001`；`docs/agents/desktop-testing.md` 记录新的 evidence 字段。
 
 确定性测试：`active_display_space` 4 条、`canonical_user_space` /
-`user_space_ids` 4 条；`cargo test -p spool-platform`（176 + 91）通过，
+`user_space_ids` 4 条；`cargo test -p slat-platform`（176 + 91）通过，
 `./scripts/check` 通过。
 
 ## RM-FOCUS-001 证据（修复后，`0dfa3d0c`）

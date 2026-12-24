@@ -1,12 +1,12 @@
-# Agent Instructions: Spool
+# Agent Instructions: Slat
 
-本文档为参与 Spool 项目的 AI Agent 提供开发规范与指引。`CLAUDE.md` 被 `.gitignore` 忽略、不随仓库分发；本地需要时创建一行 `@AGENTS.md` 即可让 Claude Code 读到本文件。
+本文档为参与 Slat 项目的 AI Agent 提供开发规范与指引。`CLAUDE.md` 被 `.gitignore` 忽略、不随仓库分发；本地需要时创建一行 `@AGENTS.md` 即可让 Claude Code 读到本文件。
 
 ## 代码检索与分析
 
 **先看工具的自我描述再动手**：`ast-grep` 有配套的 skill（结构查询、规则语法），serena 有 MCP 工具描述（语义查询、编辑）。按它们的说明选工具，比套用固定流程更准；下文的示例只是起点，不是必须遵守的顺序。
 
-**不要整读大文件。** 这个仓库没有剩下哪个单独的大文件值得警惕，但没有哪个目录可以整读：`crates/` 现在有 680 个 `.rs` 文件、共 143,982 行，最大的单文件是 `crates/spool-daemon/src/engine_host/standins/space.rs`（499 行）；而 `crates/spool-daemon/src/engine_host/tests/` 一个目录就有 95 个文件、34,598 行（`crates/spool-daemon/src/engine_host` 整棵子树 158 个文件、49,439 行）。整读任何一个目录都会把上下文窗口吃光。先看骨架，再只读相关的那几个文件。
+**不要整读大文件。** 这个仓库没有剩下哪个单独的大文件值得警惕，但没有哪个目录可以整读：`crates/` 现在有 680 个 `.rs` 文件、共 143,982 行，最大的单文件是 `crates/slat-daemon/src/engine_host/standins/space.rs`（499 行）；而 `crates/slat-daemon/src/engine_host/tests/` 一个目录就有 95 个文件、34,598 行（`crates/slat-daemon/src/engine_host` 整棵子树 158 个文件、49,439 行）。整读任何一个目录都会把上下文窗口吃光。先看骨架，再只读相关的那几个文件。
 
 ### 优先顺序（指引非禁令）
 
@@ -17,7 +17,7 @@
   - trait 有多个实现时，用 `find_implementations` 找某 trait / trait 方法的所有实现；
   - 改名用 `rename_symbol`（引用感知）——纯文本替换会误伤同名局部变量、别的结构体同名字段和字符串里的同名字样（这个仓库 14.5 万行 Rust，撞名很常见）。
 
-  具体示例：改 `apply_settled_preview_with_transitions` 的签名前，先对它跑引用查询——生产侧唯一调用方是 `crates/spool-domain/src/layout/settled/pass.rs:32` 里 `apply_settled_layout_with_transitions` 的末尾调用（`crates/spool-domain/src/layout.rs` 已拆为 `crates/spool-domain/src/layout/` 目录），影响面确认后再改。
+  具体示例：改 `apply_settled_preview_with_transitions` 的签名前，先对它跑引用查询——生产侧唯一调用方是 `crates/slat-domain/src/layout/settled/pass.rs:32` 里 `apply_settled_layout_with_transitions` 的末尾调用（`crates/slat-domain/src/layout.rs` 已拆为 `crates/slat-domain/src/layout/` 目录），影响面确认后再改。
 - **纯文本**（字符串字面量、配置键、日志、文档）→ `rg`。
 
 ### ast-grep 用法示例（2026-11-29 在本仓 `crates/` 实测命中）
@@ -64,7 +64,7 @@ serena 启动 `rust-analyzer` 时优先走 rustup，其次才看 `PATH`（`solid
 
 两档 clippy 规则定义在根 `Cargo.toml` 的 `[workspace.lints.clippy]`（各 crate 经 `[lints] workspace = true` 继承），阈值在根 `clippy.toml`。
 
-- **deny（阻止合入）**：`unwrap_used`、`expect_used`、`panic`、`todo`、`unimplemented`、`dbg_macro`、`print_stdout`、`print_stderr`、`lossy_float_literal`、`rest_pat_in_fully_bound_structs`。测试目标由 crate 根 `#![cfg_attr(test, allow(...))]` 放宽；个别生产豁免必须是带理由注释的 targeted allow（如 `spool-platform` 的 Apple 框架契约 expect、`spool-system-probe` 诊断工具、`spool-cli` 的 `String` 渲染 sink）。
+- **deny（阻止合入）**：`unwrap_used`、`expect_used`、`panic`、`todo`、`unimplemented`、`dbg_macro`、`print_stdout`、`print_stderr`、`lossy_float_literal`、`rest_pat_in_fully_bound_structs`。测试目标由 crate 根 `#![cfg_attr(test, allow(...))]` 放宽；个别生产豁免必须是带理由注释的 targeted allow（如 `slat-platform` 的 Apple 框架契约 expect、`slat-system-probe` 诊断工具、`slat-cli` 的 `String` 渲染 sink）。
 - **warn（advisory，不阻塞门禁）**：`cognitive_complexity`、`too_many_lines`、`too_many_arguments`、`type_complexity`、`struct_excessive_bools`、`similar_names`、`shadow_unrelated`。`scripts/check` 对这一组用 `-A` 豁免以保持门禁确定性；裸 `cargo clippy --workspace --all-targets` 仍会全部显示。命中就评估，能顺手修就修。
 
 文件形状护栏在 `scripts/check-file-policy`（由 `scripts/check` 第一步调用），分三层：
@@ -84,8 +84,8 @@ serena 启动 `rust-analyzer` 时优先走 rustup，其次才看 `PATH`（`solid
 迭代中只运行与改动直接相关的 crate / 模块测试，目标是秒级到十几秒反馈。例如：
 
 ```shell
-cargo test -p spool-domain
-cargo test -p spool-platform
+cargo test -p slat-domain
+cargo test -p slat-platform
 swift test --package-path . --filter <相关测试>
 ```
 
@@ -105,7 +105,7 @@ swift test --package-path .
 
 ## Engineering rules
 
-1. 探针与测试的配置走临时目录或显式传入路径，不依赖 `~/.config/spool/profiles.json`、`config.toml`。配置永不自动创建，依赖真实用户目录的测试在干净机器上必红（`RM-INPUT-001`）。
+1. 探针与测试的配置走临时目录或显式传入路径，不依赖 `~/.config/slat/profiles.json`、`config.toml`。配置永不自动创建，依赖真实用户目录的测试在干净机器上必红（`RM-INPUT-001`）。
 2. 单窗断言读 WindowServer bounds 与 live facts，不等共享快照发布。读不到记 `UNVERIFIED`（exit 2），不假 FAIL 也不静默通过；共享快照会因通知风暴整代丢弃（`warming`），拿它当单窗事实来源必然抖动。
 3. 提交前 `cargo fmt --all`；票内提交只跑相关 crate，可用 `--no-verify`。本条收窄 `## Verification` 的提交门禁：全量（workspace / swift / `./scripts/check`）只在 spec 收尾提交时跑一次——护栏在合并点跑一次就够，票内全量既慢又贵。
 4. 合并前 agent 自己 `git rebase main` 并重跑相关 crate 测试，把 rebase 结果与测试计数写进汇报；合入 main 由编排者做——冲突由写代码的人解决最便宜。
@@ -119,17 +119,17 @@ swift test --package-path .
 
 ## 真机
 
-启动产品用 `.build/product/spool run`（后台运行，日志重定向到 `/tmp`），不要启动 `SpoolApp`。
+启动产品用 `.build/product/slat run`（后台运行，日志重定向到 `/tmp`），不要启动 `SlatApp`。
 
 桌面是独占资源：同一时刻只有一个 agent 做真机，其余只跑确定性测试。`./scripts/real-machine-regression run` 起跑前会 preflight——外部 daemon 占用 socket 时整轮 `BLOCKED`（exit 3）并落盘证据；Space 切换只由探针 case 级完成，runner 只记录不切换。只改少数模块时先 `run --dry-run --changed <base>` 看会选中哪些 case。细节见 `docs/agents/real-machine-regression.md`。
 
 真机测试（`./scripts/test-system`、`./scripts/real-machine-regression`）只在用户显式要求时运行。Ticket 中的真机项标记为 `待人工验收` 并保持未勾选，不得写成通过；未运行的真实系统行为不能由 deterministic tests 替代。
 
-修改 `spool-platform`、display/Space、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 或 `spool-domain::presentation` 后，读取 `docs/agents/real-machine-regression.md` 确认受影响 case，并将必需的真机项登记为 `待人工验收`。用户显式要求执行时，`desktop-disruptive` case 默认允许执行，`human-required` case 必须走 prepare/verify 并附证据。
+修改 `slat-platform`、display/Space、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 或 `slat-domain::presentation` 后，读取 `docs/agents/real-machine-regression.md` 确认受影响 case，并将必需的真机项登记为 `待人工验收`。用户显式要求执行时，`desktop-disruptive` case 默认允许执行，`human-required` case 必须走 prepare/verify 并附证据。
 
 修改桌面测试入口或 evidence 契约后，读取 `docs/agents/desktop-testing.md`；所有 desktop-disruptive 入口必须通过共享测试锁串行执行。
 
-性能回归、输入延迟或持续 Dirty Mark 问题，先读 `docs/agents/performance-profiling.md`；必须同时记录 Spool profile、daemon CPU 和停止 daemon 后的 WindowServer 基线。
+性能回归、输入延迟或持续 Dirty Mark 问题，先读 `docs/agents/performance-profiling.md`；必须同时记录 Slat profile、daemon CPU 和停止 daemon 后的 WindowServer 基线。
 
 覆盖变化由 `.scratch/rust-core-rewrite/test-ledger.toml` 记录。当前账本 `phase = "complete"`，49 个 suite 全部 terminal；删除、合并或改名测试时，必须在同一提交更新账本并写明可执行替代 evidence。Swift 与 Rust 测试数量只作诊断，不是质量 KPI。pre-commit 由 `./scripts/install-pre-commit.sh` 安装；不要使用 `--no-verify` 绕过。
 
@@ -137,7 +137,7 @@ swift test --package-path .
 
 ## Build
 
-`swift build`、`swift test`、`cargo build --workspace` 与 `cargo test --workspace` 都在仓库根目录执行。完整产品构建使用 `./scripts/build`，它只构建 Swift `SpoolApp` 与 Rust `spool`，并把最终一对外置于 `.build/product/`。`./scripts/test` 聚合 `test-fast`、`test-contract` 与 `test-e2e`；完整提交前验证以 Verification 节列出的不带真机的命令为准，真机系统 probes 使用 `./scripts/test-system`。
+`swift build`、`swift test`、`cargo build --workspace` 与 `cargo test --workspace` 都在仓库根目录执行。完整产品构建使用 `./scripts/build`，它只构建 Swift `SlatApp` 与 Rust `slat`，并把最终一对外置于 `.build/product/`。`./scripts/test` 聚合 `test-fast`、`test-contract` 与 `test-e2e`；完整提交前验证以 Verification 节列出的不带真机的命令为准，真机系统 probes 使用 `./scripts/test-system`。
 
 不要用 `swift build -c release` 验证改动，它比 debug 慢一个数量级且不增加证据。当前最低支持版本是 macOS 27，记录在 `Package.swift` 的 `platforms` 里；改动它必须同时更新 `.scratch/architecture-reset/spec.md` 中记录的事实。
 
@@ -178,7 +178,7 @@ $ nix develop           # 或依赖 direnv 自动进入；两者等价
 
 `.envrc` 只有一行 `use flake`。进入 shell 时会打印 rust / ast-grep / typeshare 版本，并导出 `SDKROOT`（Swift 编译用 Xcode 的 SDK）。Swift 编译器本身**不来自 Nix**：Nix 只提供 Rust 与命令行工具，`swift` / `swiftc` 仍要求本机装了 Xcode 命令行工具（shell 会检测并提示）。
 
-shellHook 还做了一件容易被忽略的事：把 `/usr/bin` 提到 `PATH` 最前、清掉 `NIX_LDFLAGS` 等变量。不这么做，rustc 会用 Nix 的 clang 包装器和 `-L/nix/store/...`（libiconv 等）去链接，产物就会依赖 nix store 的哈希路径——换机器或 `nix-collect-garbage` 后直接跑不起来。验证方法是 `otool -L target/debug/spool | grep -c "/nix/store"`，**必须是 0**。
+shellHook 还做了一件容易被忽略的事：把 `/usr/bin` 提到 `PATH` 最前、清掉 `NIX_LDFLAGS` 等变量。不这么做，rustc 会用 Nix 的 clang 包装器和 `-L/nix/store/...`（libiconv 等）去链接，产物就会依赖 nix store 的哈希路径——换机器或 `nix-collect-garbage` 后直接跑不起来。验证方法是 `otool -L target/debug/slat | grep -c "/nix/store"`，**必须是 0**。
 
 | 工具 | 来源 | 版本锚点 |
 | --- | --- | --- |
@@ -192,14 +192,14 @@ shellHook 还做了一件容易被忽略的事：把 `/usr/bin` 提到 `PATH` �
 
 ## Architecture（背景）
 
-Rust 是唯一的非 App production 实现：`spool` 同时是 daemon 与 CLI 入口，窗口引擎、Local IPC server、纯数据配置（JSON/TOML/YAML）、Apple platform adapters、全局热键、对账和恢复全部位于 `crates/`。
+Rust 是唯一的非 App production 实现：`slat` 同时是 daemon 与 CLI 入口，窗口引擎、Local IPC server、纯数据配置（JSON/TOML/YAML）、Apple platform adapters、全局热键、对账和恢复全部位于 `crates/`。
 
-产品视觉与策略（替身、焦点气泡、拖拽光圈、分割把手的材质、层级、颜色、尺寸与 collection behavior）定义在 `spool-domain::presentation`；`spool-platform` 只把显式 `PresentationSpec` 映射成 AppKit 原语，不得重新硬编码视觉常量。诊断按 `com.spool` subsystem 的 `engine` / `desktop` / `capture` / `ipc` / `diagnostics` / `standin-space` category 分层。
+产品视觉与策略（替身、焦点气泡、拖拽光圈、分割把手的材质、层级、颜色、尺寸与 collection behavior）定义在 `slat-domain::presentation`；`slat-platform` 只把显式 `PresentationSpec` 映射成 AppKit 原语，不得重新硬编码视觉常量。诊断按 `com.slat` subsystem 的 `engine` / `desktop` / `capture` / `ipc` / `diagnostics` / `standin-space` category 分层。
 
-Swift Package 只允许四个 target：`SpoolApp`、`SpoolAppCore`、`SpoolIPCClient`、`SpoolAppCoreTests`。App 只能通过 Local IPC 驱动 Rust daemon；`SpoolIPCClient` 只保留 typeshare DTO、`RPCValue`、socket helper 与 client。不要恢复 Swift daemon、CLI、server、业务引擎、旧业务 DTO、Swift/Rust backend selector 或运行时 fallback。
+Swift Package 只允许四个 target：`SlatApp`、`SlatAppCore`、`SlatIPCClient`、`SlatAppCoreTests`。App 只能通过 Local IPC 驱动 Rust daemon；`SlatIPCClient` 只保留 typeshare DTO、`RPCValue`、socket helper 与 client。不要恢复 Swift daemon、CLI、server、业务引擎、旧业务 DTO、Swift/Rust backend selector 或运行时 fallback。
 
 App 退出时只能对本 App 拉起的 daemon 发送带 30 秒 timeout 的 `.quit` RPC；发现的外部 daemon 必须继续运行。禁止用 `Process.terminate()`/SIGTERM 代替 Local IPC 停止 App-owned daemon。
 
 `scripts/check-workspace` 是这套边界的机械 guard：Cargo DAG、`publish = false`、Apple token/`unsafe` 隔离、Swift target/product/source-root 集合与已删除目录都会检查。改动边界时必须在同一提交同步 guard。
 
-`spool-testkit` 提供共享 fake ports、scripted desktop 与 parity harness，只允许作为 dev-dependency。`spool-status` 同时暴露 `version` 与 `schema = spool-rpc-v1`，CLI `spool status` 合并显示显示器、Space、权限与窗口事实。
+`slat-testkit` 提供共享 fake ports、scripted desktop 与 parity harness，只允许作为 dev-dependency。`slat-status` 同时暴露 `version` 与 `schema = slat-rpc-v1`，CLI `slat status` 合并显示显示器、Space、权限与窗口事实。

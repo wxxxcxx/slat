@@ -2,7 +2,7 @@
 """Deterministic tests for the real-machine runner's check-path probe build.
 
 The check command compares the probe's `--list` output with the runner's case
-table. A stale `target/debug/spool-system-probe` must never be mistaken for a
+table. A stale `target/debug/slat-system-probe` must never be mistaken for a
 code gap: check has to rebuild the probe before comparing. These tests stub the
 binary and the command runner, so they need neither a desktop nor cargo.
 
@@ -36,7 +36,7 @@ ARGS = argparse.Namespace(json=True)
 
 
 def load_runner():
-    name = "spool_real_machine_check_probe"
+    name = "slat_real_machine_check_probe"
     sys.path.insert(0, str(ROOT / "scripts"))
     loader = SourceFileLoader(name, str(RUNNER))
     spec = importlib.util.spec_from_loader(name, loader)
@@ -55,8 +55,8 @@ def stub_probe_paths(module, *, executable: bool = True, create_probe: bool = Tr
     """Point the runner at temporary probe/daemon paths and restore them."""
     originals = (module.PROBE, module.DAEMON, module.command_result)
     with tempfile.TemporaryDirectory() as directory:
-        probe = Path(directory) / "spool-system-probe"
-        daemon = Path(directory) / "spool"
+        probe = Path(directory) / "slat-system-probe"
+        daemon = Path(directory) / "slat"
         if create_probe:
             probe.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             if executable:
@@ -79,7 +79,7 @@ def run_check(module) -> tuple[int, dict]:
 def probe_list(ids: List[str]) -> str:
     return json.dumps(
         {
-            "schema": "spool-real-machine-v1",
+            "schema": "slat-real-machine-v1",
             "cases": [{"id": case_id, "backed": True} for case_id in ids],
         }
     )
@@ -207,7 +207,7 @@ def test_check_reports_list_failure_instead_of_crashing_on_a_bad_probe() -> None
 
     assert code == 1
     assert payload["status"] == "FAIL"
-    assert any("spool-system-probe --list failed" in error for error in payload["errors"]), payload
+    assert any("slat-system-probe --list failed" in error for error in payload["errors"]), payload
     assert not any("case mismatch" in error for error in payload["errors"]), payload
     assert calls[0] == [str(MODULE.BUILD_PROBE)], calls
 

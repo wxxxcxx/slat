@@ -1,32 +1,32 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/layer-model/issues/03-underlay-panel.md",
   "outcome": "PASS",
   "runtime_commit": "57fa9c8a8d95dbfdf5fe927a418ad2fb1ecb2e78",
   "note": "外观不变的合并：每 Space 一块 BelowNormal(1) 透明面板，band 全部是 CALayer；焦点 band 继续用同一个 NSVisualEffectView(HudWindow) 作为面板内唯一可移动子 view，不做 (b) 方案的纯 layer 重绘。真机视觉对照与「窗口列表里每 Space 一块底板」两项按票面保持待人工验收。",
   "commands": [
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS",
       "detail": "lib 194 passed（含 7 个新 underlay 纯规划测试），system probe bin 91 passed，standin_first_present_band harness PASS"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS",
       "detail": "527 passed（调用点只换类型，无测试改动）"
     },
     {
       "command": "./scripts/check",
       "status": "PASS",
-      "detail": "workspace / ledger / IPC schema / doc contracts / real-machine preflight / desktop lock 全绿；同步更新了 PUBLIC_FILE_ALLOWLIST、spool-platform façade 与 real-machine 路径规则"
+      "detail": "workspace / ledger / IPC schema / doc contracts / real-machine preflight / desktop lock 全绿；同步更新了 PUBLIC_FILE_ALLOWLIST、slat-platform façade 与 real-machine 路径规则"
     }
   ],
   "test_counts": {
-    "spool-platform_tests_base_07859ff1": 278,
-    "spool-platform_tests_now": 285,
-    "spool-daemon_tests_base": 527,
-    "spool-daemon_tests_now": 527,
-    "explanation": "spool-platform 新增 7 个 underlay 纯规划测试（key 去重、无 band 绘制状态、空集合、union 几何、layer 坐标翻转、band 共享 level/behavior）。删除的 backdrop.rs 没有测试声明，未删除或改名任何既有测试。"
+    "slat-platform_tests_base_07859ff1": 278,
+    "slat-platform_tests_now": 285,
+    "slat-daemon_tests_base": 527,
+    "slat-daemon_tests_now": 527,
+    "explanation": "slat-platform 新增 7 个 underlay 纯规划测试（key 去重、无 band 绘制状态、空集合、union 几何、layer 坐标翻转、band 共享 level/behavior）。删除的 backdrop.rs 没有测试声明，未删除或改名任何既有测试。"
   },
-  "real_machine": "pending: 票面两项真机验收（band 外观与 Space 切换无抖动；窗口列表/诊断里每 Space 只有一块 Spool 底板）保持待人工验收。本票执行约束明确不跑真机、不起 daemon。"
+  "real_machine": "pending: 票面两项真机验收（band 外观与 Space 切换无抖动；窗口列表/诊断里每 Space 只有一块 Slat 底板）保持待人工验收。本票执行约束明确不跑真机、不起 daemon。"
 }

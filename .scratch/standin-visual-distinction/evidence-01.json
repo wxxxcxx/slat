@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "ticket": ".scratch/standin-visual-distinction/issues/01-remove-blur-and-add-resident-chrome.md",
   "outcome": "PASS",
   "runtime_commit": "f50ee4df714a08254cfc0ea1777b1d8f6c594e6b",
@@ -54,7 +54,7 @@
     {
       "check": "Resident chrome tokens, layout, Transition hiding and fade synchronization implemented.",
       "status": "PASS",
-      "detail": "StandInResidentChromeSpec and standin_resident_chrome_layout in spool-domain; ResidentChromeLayers on resident_chrome_view between snapshot and band/controls; Transition hides it; tests cover tokens, badge thresholds, dim/border/badge layers and mode switching."
+      "detail": "StandInResidentChromeSpec and standin_resident_chrome_layout in slat-domain; ResidentChromeLayers on resident_chrome_view between snapshot and band/controls; Transition hides it; tests cover tokens, badge thresholds, dim/border/badge layers and mode switching."
     },
     {
       "check": "Height-change traffic-light anchoring fixed across present/set_stand_in_frame/animate/end_timeline/set_mode.",

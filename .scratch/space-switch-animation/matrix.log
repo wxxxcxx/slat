@@ -8,7 +8,7 @@ switched=true switchMs=69 readback=Optional(space_gesture_proto.DisplayState(id:
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=17
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/baseline-t0-d1.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/baseline-t0-d1.json
 
 === baseline-t0-dm1 T=0 delta=-1 curve=flat ===
 postEventAccess=true
@@ -20,7 +20,7 @@ switched=true switchMs=77 readback=Optional(space_gesture_proto.DisplayState(id:
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 207439, spaces: [6627], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=19
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/baseline-t0-dm1.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/baseline-t0-dm1.json
 
 === t120-d1 T=120 delta=1 curve=flat ===
 postEventAccess=true
@@ -32,7 +32,7 @@ switched=true switchMs=154 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=21
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t120-d1.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t120-d1.json
 
 === t120-dm1 T=120 delta=-1 curve=flat ===
 postEventAccess=true
@@ -44,7 +44,7 @@ switched=true switchMs=158 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 207439, spaces: [6627], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=23
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t120-dm1.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t120-dm1.json
 
 === t250-d1 T=250 delta=1 curve=flat ===
 postEventAccess=true
@@ -56,7 +56,7 @@ switched=true switchMs=295 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=28
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t250-d1.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t250-d1.json
 
 === t250-dm1 T=250 delta=-1 curve=flat ===
 postEventAccess=true
@@ -68,7 +68,7 @@ switched=true switchMs=295 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 207439, spaces: [6627], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=28
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t250-dm1.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t250-dm1.json
 
 === t400-d1 T=400 delta=1 curve=flat ===
 postEventAccess=true
@@ -80,7 +80,7 @@ switched=true switchMs=448 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=33
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t400-d1.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t400-d1.json
 
 === t400-dm1 T=400 delta=-1 curve=flat ===
 postEventAccess=true
@@ -92,7 +92,7 @@ switched=true switchMs=443 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 207439, spaces: [6627], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=35
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t400-dm1.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t400-dm1.json
 
 === t0-d2 T=0 delta=2 curve=flat ===
 postEventAccess=true
@@ -104,7 +104,7 @@ switched=true switchMs=79 readback=Optional(space_gesture_proto.DisplayState(id:
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=17
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t0-d2.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t0-d2.json
 
 === t0-dm2 T=0 delta=-2 curve=flat ===
 postEventAccess=true
@@ -116,7 +116,7 @@ switched=true switchMs=141 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 187392, spaces: [1], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=18
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t0-dm2.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t0-dm2.json
 
 === t120-d2 T=120 delta=2 curve=flat ===
 postEventAccess=true
@@ -128,7 +128,7 @@ switched=true switchMs=266 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=25
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t120-d2.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t120-d2.json
 
 === t120-dm2 T=120 delta=-2 curve=flat ===
 postEventAccess=true
@@ -140,7 +140,7 @@ switched=true switchMs=260 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 187392, spaces: [1], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=23
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t120-dm2.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t120-dm2.json
 
 === t250-d2 T=250 delta=2 curve=flat ===
 postEventAccess=true
@@ -152,7 +152,7 @@ switched=true switchMs=375 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=30
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t250-d2.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t250-d2.json
 
 === t250-dm2 T=250 delta=-2 curve=flat ===
 postEventAccess=true
@@ -164,7 +164,7 @@ switched=true switchMs=381 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 187392, spaces: [1], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=28
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t250-dm2.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t250-dm2.json
 
 === t400-d2 T=400 delta=2 curve=flat ===
 postEventAccess=true
@@ -176,7 +176,7 @@ switched=true switchMs=520 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=36
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t400-d2.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t400-d2.json
 
 === t400-dm2 T=400 delta=-2 curve=flat ===
 postEventAccess=true
@@ -188,6 +188,6 @@ switched=true switchMs=552 readback=Optional(space_gesture_proto.DisplayState(id
 after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241])]
 afterBars: [space_gesture_proto.MenuBar(id: 187392, spaces: [1], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
 samples=36
-wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/t400-dm2.json
+wrote /Users/W/.orca/workspaces/slat/proto-108-space-anim/.scratch/space-switch-animation/evidence/t400-dm2.json
 
 MATRIX DONE

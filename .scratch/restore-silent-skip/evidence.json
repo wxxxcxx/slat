@@ -1,5 +1,5 @@
 {
-  "schema": "spool-feature-evidence-v1",
+  "schema": "slat-feature-evidence-v1",
   "runtime_commit": "28f32f5f42a5115ac2b0c184871fe47af17548c2",
   "outcome": "PENDING",
   "profiles": {
@@ -10,15 +10,15 @@
   "notes": "Deterministic verification commands were executed by the review worker on the runtime_commit code (worktree clean of code changes; this evidence/ticket commit adds .scratch files only). Outcome and profiles stay PENDING until the RM-RESTORE-001 desktop run is accepted by a human; per AGENTS.md the real-machine case is 待人工验收 and must not be replaced by deterministic tests.",
   "commands": [
     {
-      "command": "cargo test -p spool-domain",
+      "command": "cargo test -p slat-domain",
       "status": "PASS"
     },
     {
-      "command": "cargo test -p spool-platform",
+      "command": "cargo test -p slat-platform",
       "status": "PASS"
     },
     {
-      "command": "cargo test -p spool-daemon",
+      "command": "cargo test -p slat-daemon",
       "status": "PASS"
     },
     {
