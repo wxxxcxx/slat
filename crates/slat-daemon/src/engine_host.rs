@@ -5,6 +5,7 @@ mod activation;
 mod appeared;
 mod candidates;
 mod construct;
+mod desired;
 mod diagnostics;
 mod diagnostics_report;
 mod drag_gate;
@@ -277,6 +278,12 @@ where
     /// echo/ledger.rs). The suppression round itself is a
     /// `LayoutGeometryEcho`.
     echo_ledger: EchoLedger,
+    /// Platform-layer tick-driven batch write settlement confirmer.
+    write_confirmer: slat_platform::WriteSettlementConfirmer,
+    /// Semantic adapter layer's desired-state ledger for managed windows.
+    desired_ledger: desired::DesiredStateLedger,
+    /// Shadow-run counters comparing polling diff against `EchoLedger`.
+    shadow_stats: desired::ShadowDiffStats,
     appeared_write_confirmations: BTreeMap<WindowId, AppearedWriteConfirmation>,
     /// The e2e fake desktop's answer to "which window holds the system focus",
     /// once a fixture provides one. `Some(None)` is the fixture reporting no

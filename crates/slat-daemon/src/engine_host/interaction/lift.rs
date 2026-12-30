@@ -181,6 +181,13 @@ where
                         },
                     )],
                 );
+                self.submit_desired_writes(&[(
+                    surface,
+                    Some(slot_rect),
+                    park_at,
+                    super::super::desired::DesiredWindowKind::Parked,
+                    false,
+                )]);
             }
             Err(error) => {
                 self.report_error("slot drag lift park write refused", error.to_string());

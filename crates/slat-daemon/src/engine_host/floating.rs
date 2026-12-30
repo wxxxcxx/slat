@@ -158,6 +158,13 @@ where
         }
         self.echo_ledger
             .arm_floating_move(Instant::now(), surface, requested);
+        self.submit_desired_writes(&[(
+            surface,
+            Some(before),
+            requested,
+            super::desired::DesiredWindowKind::Floating,
+            false,
+        )]);
         let observed = match observed {
             FloatingMoveObservation::Observed(observed) => observed,
             FloatingMoveObservation::Unchanged => return FloatingMoveOutcome::Refused,

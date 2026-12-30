@@ -151,6 +151,7 @@ impl WindowReading for TestDesktop {
                     .window_server_frames
                     .get(window_id)
                     .copied()
+                    .or_else(|| world.frames.get(window_id).copied())
                     .or(live.cg_bounds),
                 ..live
             });

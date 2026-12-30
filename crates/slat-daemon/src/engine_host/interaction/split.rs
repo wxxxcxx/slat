@@ -149,6 +149,13 @@ where
                                 },
                             )],
                         );
+                        self.submit_desired_writes(&[(
+                            surface,
+                            Some(entry.original_rect),
+                            park_at,
+                            super::super::desired::DesiredWindowKind::Parked,
+                            false,
+                        )]);
                     }
                     Err(error) => {
                         self.report_error(

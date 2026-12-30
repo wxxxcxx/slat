@@ -105,6 +105,11 @@ where
             vanished_surfaces: BTreeMap::new(),
             snapshot_gate_deferrals: 0,
             echo_ledger: EchoLedger::new(),
+            write_confirmer: slat_platform::WriteSettlementConfirmer::new(),
+            desired_ledger: desired::DesiredStateLedger::new(slat_domain::ProcessId(
+                std::process::id() as i32,
+            )),
+            shadow_stats: desired::ShadowDiffStats::default(),
             appeared_write_confirmations: BTreeMap::new(),
             #[cfg(debug_assertions)]
             e2e_live_focused_window: None,

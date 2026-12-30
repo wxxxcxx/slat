@@ -37,6 +37,7 @@ where
                 .mark_dirty(slat_domain::DirtyReason::WindowVanished);
         }
         self.echo_ledger.retain_expired(now);
+        self.advance_write_settlement();
         // AppKit completion callbacks land on the main run loop between
         // engine iterations; their mailbox is drained on the same boundary
         // (ADR-0014): landings serialize by completion order, and no tick

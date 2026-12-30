@@ -79,10 +79,18 @@ where
                 !alive.contains(&surface)
             })
             .collect::<Vec<_>>();
+        // Reuse the same batched `CGWindowList` read (`alive_windows` already
+        // carries `cg_bounds`) for desired-state geometry diff — zero extra IPC.
+        // Step 1 runs in shadow mode alongside EchoLedger.
+        self.diff_managed_window_bounds(&alive_windows, true);
         if dead.is_empty() {
             return;
         }
         for window_id in &dead {
+            if let Some(surface) = self.active_surface(*window_id) {
+                self.write_confirmer.forget(surface);
+                self.desired_ledger.forget(surface);
+            }
             self.evict_dead_window(*window_id);
         }
         // Covers and frame timelines for a window the tree no longer holds

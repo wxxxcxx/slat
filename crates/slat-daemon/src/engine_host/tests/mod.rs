@@ -44,6 +44,7 @@ use support::*;
 mod adopt;
 mod commands;
 mod control;
+mod desired_ledger;
 mod display;
 mod drag;
 mod dump;

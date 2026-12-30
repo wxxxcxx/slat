@@ -54,6 +54,8 @@ where
                 }
                 // The window is gone: its frame timeline must not write it.
                 self.forget_frame_animation(window_id);
+                self.write_confirmer.forget(window_id);
+                self.desired_ledger.forget(window_id);
             }
             WindowFactChange::Appeared(window_id) | WindowFactChange::Restored(window_id) => {
                 self.vanished_surfaces.remove(&window_id);
@@ -95,6 +97,8 @@ where
                 .judge(change, now, || self.desktop.window_server_frame(window_id));
             match verdict {
                 super::EchoVerdict::Absorbed { notice } => {
+                    self.shadow_stats.echo_absorbed =
+                        self.shadow_stats.echo_absorbed.saturating_add(1);
                     // The first absorbed fact of a suppression round is
                     // reported with the time the round has left; later facts in
                     // the same round are folded into that line so one layout
@@ -116,6 +120,8 @@ where
                     expected,
                     observed,
                 } => {
+                    self.shadow_stats.echo_mismatched =
+                        self.shadow_stats.echo_mismatched.saturating_add(1);
                     self.report_layout_echo_mismatch(
                         window,
                         generation,
@@ -124,7 +130,10 @@ where
                         observed,
                     );
                 }
-                super::EchoVerdict::NotAnEcho => {}
+                super::EchoVerdict::NotAnEcho => {
+                    self.shadow_stats.echo_not_an_echo =
+                        self.shadow_stats.echo_not_an_echo.saturating_add(1);
+                }
             }
         }
         if let WindowFactChange::Appeared(window_id) = change {

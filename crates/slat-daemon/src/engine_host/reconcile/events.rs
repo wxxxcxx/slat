@@ -215,6 +215,18 @@ where
                         Some(observed),
                         confirmation.target,
                     );
+                    let kind = if confirmation.is_park {
+                        super::super::desired::DesiredWindowKind::Parked
+                    } else {
+                        super::super::desired::DesiredWindowKind::Tiled
+                    };
+                    self.submit_desired_writes(&[(
+                        window_id,
+                        Some(observed),
+                        confirmation.target,
+                        kind,
+                        false,
+                    )]);
                     let mut fields = BTreeMap::new();
                     fields.insert("window".into(), window_id.0.to_string());
                     fields.insert(

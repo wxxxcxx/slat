@@ -217,6 +217,12 @@ impl EchoLedger {
         }
     }
 
+    /// Whether an active (unexpired) echo round is armed for `window_id`.
+    /// Used during Step 1 shadow comparison between polling diff and EchoLedger.
+    pub(in crate::engine_host) fn has_active_round(&self, window_id: WindowId) -> bool {
+        self.rounds.contains_key(&window_id)
+    }
+
     /// Drop one surface's armed round because that surface was retired.
     pub(in crate::engine_host) fn forget_surface(&mut self, window_id: WindowId) {
         self.rounds.remove(&window_id);

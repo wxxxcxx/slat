@@ -112,6 +112,7 @@ where
             })
             .collect::<Vec<_>>();
         self.echo_ledger.arm_pass_writes(pass_now, &writes);
+        self.submit_pass_writes_for_settlement(report);
     }
 
     /// Enqueue the cover flights a Maximize pass handed over without starting
