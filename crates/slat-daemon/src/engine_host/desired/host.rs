@@ -113,6 +113,72 @@ where
         }
     }
 
+    /// Pre-snapshot reconcile fast path (Step 4): when a dirty mark carries
+    /// only geometry reasons (`WindowMoved` / `WindowResized`), check whether
+    /// every managed window's WindowServer `cg_bounds` already matches its
+    /// confirmed desired-state entry. If all match (and no writes are pending
+    /// or unstable), the engine can skip both `prepare_window_snapshot()` and
+    /// `sync_windows()` completely.
+    ///
+    /// Fail-closed: any missing window, unreadable bounds, untracked managed
+    /// window, pending write, or unstable entry returns `false` so the full
+    /// reconcile runs.
+    pub(in crate::engine_host) fn can_short_circuit_geometry_reconcile(
+        &self,
+        mark: &slat_domain::DirtyMark,
+    ) -> bool {
+        let geometry_only = mark.reasons().all(|reason| {
+            matches!(
+                reason,
+                slat_domain::DirtyReason::WindowMoved | slat_domain::DirtyReason::WindowResized
+            )
+        });
+        if !geometry_only
+            || !self.desktop_io_enabled
+            || !self.facts.effective_tiling_enabled()
+            || !self.write_confirmer.is_empty()
+        {
+            return false;
+        }
+        #[cfg(debug_assertions)]
+        if self.e2e_fake_desktop() {
+            return false;
+        }
+        let managed = self.spaces.managed_window_ids();
+        if managed.is_empty() {
+            return false;
+        }
+        let mut managed_surfaces = Vec::with_capacity(managed.len());
+        for logical in managed {
+            let Some(surface) = self.active_surface(logical) else {
+                return false;
+            };
+            managed_surfaces.push(surface);
+        }
+        let Ok(alive_windows) = self.desktop.window_server_windows(&managed_surfaces) else {
+            return false;
+        };
+        let observed_by_id = alive_windows
+            .into_iter()
+            .filter_map(|w| w.cg_bounds.map(|b| (w.id, b)))
+            .collect::<BTreeMap<WindowId, Rect>>();
+        for surface in managed_surfaces {
+            let Some(&observed) = observed_by_id.get(&surface) else {
+                return false;
+            };
+            let Some(entry) = self.desired_ledger.entry(surface) else {
+                return false;
+            };
+            if entry.suspended_unstable.is_some() {
+                return false;
+            }
+            if !slat_domain::rectangles_within_tolerance(entry.frame, observed) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Trigger an immediate batched WindowServer bounds read and desired-state
     /// diff outside the 200 ms cadence (used on `MouseUp`, focus change, app
     /// activation, Space switch, and command completion).

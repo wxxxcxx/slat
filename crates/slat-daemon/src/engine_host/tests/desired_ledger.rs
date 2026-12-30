@@ -258,3 +258,106 @@ fn consecutive_layout_commands_produce_zero_geometry_dirty_marks() {
         "diagnostic drift count must be zero across consecutive layout commands"
     );
 }
+
+#[test]
+fn geometry_reconcile_fast_path_short_circuits_before_ax_snapshot_when_aligned() {
+    let (mut host, world, _diagnostics) = started_liveness_host();
+    // Settle startup writes into the desired-state ledger.
+    host.on_tick();
+    assert!(host.write_confirmer.is_empty());
+
+    // Mark the AX snapshot pending so a full reconcile would defer/fail at the
+    // snapshot gate; the pre-snapshot fast path must short-circuit before it.
+    world.borrow_mut().snapshot_pending = true;
+    let reads_before = world.borrow().reads;
+    let reconciles_before = host.completed_reconciles;
+
+    host.scheduler
+        .mark_dirty(slat_domain::DirtyReason::WindowMoved);
+    host.on_tick();
+
+    assert_eq!(
+        host.shadow_stats.fast_path_skips, 1,
+        "aligned pure-geometry dirty mark must short-circuit before prepare_window_snapshot"
+    );
+    assert_eq!(
+        world.borrow().reads,
+        reads_before,
+        "fast path must not perform any AX inventory read"
+    );
+    assert_eq!(host.completed_reconciles, reconciles_before);
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "short-circuited mark must not be requeued"
+    );
+}
+
+#[test]
+fn geometry_reconcile_fast_path_does_not_skip_on_drift_or_structural_reason() {
+    let (mut host, world, _diagnostics) = started_liveness_host();
+    host.on_tick();
+    let reconciles_before = host.completed_reconciles;
+
+    // 1. Structural reason (WindowAppeared) must NOT short-circuit even when frames match.
+    host.scheduler
+        .mark_dirty(slat_domain::DirtyReason::WindowAppeared);
+    host.on_tick();
+    assert_eq!(host.shadow_stats.fast_path_skips, 0);
+    assert_eq!(host.completed_reconciles, reconciles_before + 1);
+
+    // 2. Actual geometry drift must NOT short-circuit.
+    let drifted = rect(280.0, 150.0, 400.0, 500.0);
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(1), drifted);
+    host.scheduler
+        .mark_dirty(slat_domain::DirtyReason::WindowMoved);
+    host.on_tick();
+    assert_eq!(host.shadow_stats.fast_path_skips, 0);
+    assert_eq!(host.completed_reconciles, reconciles_before + 2);
+}
+
+#[test]
+fn mouse_up_and_floating_move_mark_overlay_stack_dirty() {
+    let (mut host, world, _diagnostics) = started_liveness_host();
+    host.on_tick();
+    host.overlay_reveal_probe_dirty = false;
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: Point::new(200.0, 200.0),
+    });
+    assert!(
+        host.overlay_reveal_probe_dirty,
+        "MouseUp must mark overlay stack dirty so non-managed window occlusion refreshes"
+    );
+
+    // Floating window move via desired-state diff also marks overlay stack dirty
+    // without scheduling a tiling reconcile.
+    host.overlay_reveal_probe_dirty = false;
+    let _ = host.scheduler.take_for_tick();
+    let float_rect = rect(120.0, 120.0, 300.0, 300.0);
+    host.desired_ledger
+        .note_pending_kind(WindowId(1), None, DesiredWindowKind::Floating);
+    host.desired_ledger.record_settled(
+        WindowId(1),
+        WriteOutcome::Landed(float_rect),
+        DesiredWindowKind::Floating,
+    );
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(1), rect(320.0, 240.0, 300.0, 300.0));
+    let _ = host.poll_geometry_diff_now();
+    assert!(
+        host.overlay_reveal_probe_dirty,
+        "floating window move must mark overlay stack dirty"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_none_or(|m| !m.contains(slat_domain::DirtyReason::WindowMoved)),
+        "floating window move must not schedule a tiling pullback"
+    );
+}

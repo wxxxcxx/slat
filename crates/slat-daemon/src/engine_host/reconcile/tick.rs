@@ -132,6 +132,12 @@ where
             // most parked windows come back on screen. What is left parked
             // afterwards is what the new display set has to be judged against.
             self.finish_parked_rescue();
+            if self.can_short_circuit_geometry_reconcile(&mark) {
+                self.snapshot_gate_deferrals = 0;
+                self.shadow_stats.fast_path_skips =
+                    self.shadow_stats.fast_path_skips.saturating_add(1);
+                return;
+            }
             if !self.desktop.prepare_window_snapshot() {
                 self.adopt_focus_from_background_fact();
                 self.scheduler.requeue_for_tick(mark);

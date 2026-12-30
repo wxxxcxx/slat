@@ -250,6 +250,7 @@ pub(in crate::engine_host) struct ShadowDiffStats {
     pub(in crate::engine_host) poll_drifts_by_outcome: BTreeMap<&'static str, u64>,
     pub(in crate::engine_host) settlements_by_outcome: BTreeMap<&'static str, u64>,
     pub(in crate::engine_host) max_settle_rounds: u32,
+    pub(in crate::engine_host) fast_path_skips: u64,
 }
 
 impl ShadowDiffStats {
