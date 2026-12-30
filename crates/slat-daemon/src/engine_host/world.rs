@@ -230,6 +230,8 @@ where
                 constrain: false,
                 fullscreen: None,
                 desktop: None,
+                write: slat_engine::DesiredWrite::default(),
+                write_legs: Vec::new(),
             });
         }
         let focus = self
@@ -267,8 +269,10 @@ where
             let Some(surface) = self.active_surface(logical) else {
                 continue;
             };
-            let captured_write = captured.get(&surface).copied();
-            let lifecycle_write = captured_write.filter(|write| write.override_memory);
+            let captured_write = captured.get(&surface).cloned();
+            let lifecycle_write = captured_write
+                .as_ref()
+                .filter(|write| write.override_memory);
             // Foreign Spaces are excluded from the convergence set: their
             // windows stay with the background Space pipeline until a visible
             // Space pass owns them again. An explicit park/unpark lifecycle
@@ -295,9 +299,9 @@ where
                 .layout_memory_for_space(space)
                 .and_then(|memory| memory.applied_effect(logical))
                 .map(slat_domain::LayoutEffect::frame);
-            let (frame, constrain) = if floating {
-                match captured_write.map(|write| (write.frame, write.clamping)) {
-                    Some(found) => found,
+            let (frame, constrain, write_source) = if floating {
+                match captured_write.as_ref() {
+                    Some(found) => (found.frame, found.clamping, Some(found)),
                     None => {
                         let Some(frame) = live
                             .and_then(|live| live.frame)
@@ -313,20 +317,28 @@ where
                                 frame,
                                 clamping: false,
                                 override_memory: false,
+                                background: false,
+                                write: slat_engine::DesiredWrite::default(),
+                                write_legs: Vec::new(),
                             },
                         ));
-                        (frame, false)
+                        (frame, false, None)
                     }
                 }
             } else if let Some(write) = lifecycle_write {
-                (write.frame, write.clamping)
+                (write.frame, write.clamping, Some(write))
             } else if let Some(frame) = memory_frame {
-                (frame, false)
-            } else if let Some(write) = captured_write {
-                (write.frame, write.clamping)
+                let source = captured_write.as_ref().filter(|write| write.frame == frame);
+                (frame, false, source)
+            } else if let Some(write) = captured_write.as_ref() {
+                (write.frame, write.clamping, Some(write))
             } else {
                 continue;
             };
+            let write = write_source.map(|source| source.write).unwrap_or_default();
+            let write_legs = write_source
+                .map(|source| source.write_legs.clone())
+                .unwrap_or_default();
             let kind = if floating {
                 DesiredWindowKind::Floating
             } else {
@@ -346,6 +358,8 @@ where
                     constrain,
                     fullscreen: None,
                     desktop: None,
+                    write,
+                    write_legs,
                 },
             );
         }

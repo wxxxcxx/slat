@@ -5,7 +5,7 @@
 //! window or a Slat-owned stand-in) currently presents it.
 
 use slat_core::{Rect, SizeConstraints};
-use slat_platform_api::{Phase, PlatformWindow};
+use slat_platform_api::{Phase, PlaceKind, PlatformWindow};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,7 +16,7 @@ pub(crate) enum CarrierState {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct TrackedWindow {
-    last_request: Option<(Rect, Phase)>,
+    last_request: Option<(Rect, Phase, PlaceKind)>,
     carrier: CarrierState,
     hidden: bool,
 }
@@ -55,18 +55,20 @@ pub(crate) struct PlacementCarrier {
 
 impl PlacementCarrier {
     /// Decide one placement from the request and the window's binding
-    /// constraints. `place` is declarative: a repeated target and phase is a
-    /// no-op until an observed drift clears the cache.
+    /// constraints. `place` is declarative: a repeated target, phase and
+    /// write kind is a no-op until an observed drift clears the cache; a park
+    /// or unpark leg at the same frame still writes with its own contract.
     pub(crate) fn place(
         &mut self,
         window: PlatformWindow,
         frame: Rect,
         phase: Phase,
+        kind: PlaceKind,
         constraints: SizeConstraints,
     ) -> PlaceDisposition {
         let entry = self.windows.entry(window).or_default();
         entry.hidden = false;
-        let request = (frame, phase);
+        let request = (frame, phase, kind);
         if entry.last_request == Some(request) {
             return PlaceDisposition::NoOp;
         }
@@ -88,7 +90,7 @@ impl PlacementCarrier {
     pub(crate) fn fallback_real(&mut self, window: PlatformWindow, frame: Rect) {
         let entry = self.windows.entry(window).or_default();
         entry.carrier = CarrierState::Real;
-        entry.last_request = Some((frame, Phase::Arrived));
+        entry.last_request = Some((frame, Phase::Arrived, PlaceKind::Place));
     }
 
     /// The actual visible frame for one handle: the stand-in frame while a
@@ -107,7 +109,7 @@ impl PlacementCarrier {
         if let CarrierState::Proxy(frame) = entry.carrier {
             return Some(frame);
         }
-        if let (Some(observed), Some((requested, _))) = (real, entry.last_request)
+        if let (Some(observed), Some((requested, _, _))) = (real, entry.last_request)
             && !frames_close(observed, requested)
         {
             entry.last_request = None;
@@ -142,7 +144,7 @@ impl PlacementCarrier {
         self.windows
             .get(&window)
             .and_then(|entry| entry.last_request)
-            .map(|(frame, _)| frame)
+            .map(|(frame, _, _)| frame)
     }
 }
 
@@ -164,7 +166,7 @@ fn frames_close(lhs: Rect, rhs: Rect) -> bool {
 mod tests {
     use super::{CarrierState, PlaceDisposition, PlacementCarrier};
     use slat_core::{Rect, Size, SizeConstraints};
-    use slat_platform_api::{Phase, PlatformWindow};
+    use slat_platform_api::{Phase, PlaceKind, PlatformWindow};
 
     fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
         Rect::new(x, y, w, h)
@@ -187,11 +189,23 @@ mod tests {
         let handle = win(1);
         let frame = rect(10.0, 20.0, 300.0, 200.0);
         assert_eq!(
-            carrier.place(handle, frame, Phase::Arrived, SizeConstraints::default()),
+            carrier.place(
+                handle,
+                frame,
+                Phase::Arrived,
+                PlaceKind::Place,
+                SizeConstraints::default()
+            ),
             PlaceDisposition::WriteReal(frame)
         );
         assert_eq!(
-            carrier.place(handle, frame, Phase::Arrived, SizeConstraints::default()),
+            carrier.place(
+                handle,
+                frame,
+                Phase::Arrived,
+                PlaceKind::Place,
+                SizeConstraints::default()
+            ),
             PlaceDisposition::NoOp
         );
         assert_eq!(
@@ -200,8 +214,42 @@ mod tests {
         );
         // The observed drift invalidated idempotence: the same request writes.
         assert_eq!(
-            carrier.place(handle, frame, Phase::Arrived, SizeConstraints::default()),
+            carrier.place(
+                handle,
+                frame,
+                Phase::Arrived,
+                PlaceKind::Place,
+                SizeConstraints::default()
+            ),
             PlaceDisposition::WriteReal(frame)
+        );
+    }
+
+    #[test]
+    fn park_and_place_at_the_same_frame_are_distinct_writes() {
+        let mut carrier = PlacementCarrier::default();
+        let handle = win(4);
+        let frame = rect(10.0, 20.0, 300.0, 200.0);
+        assert_eq!(
+            carrier.place(
+                handle,
+                frame,
+                Phase::Arrived,
+                PlaceKind::Park,
+                SizeConstraints::default()
+            ),
+            PlaceDisposition::WriteReal(frame)
+        );
+        assert_eq!(
+            carrier.place(
+                handle,
+                frame,
+                Phase::Arrived,
+                PlaceKind::Unpark,
+                SizeConstraints::default()
+            ),
+            PlaceDisposition::WriteReal(frame),
+            "a change of write contract writes even at the same frame"
         );
     }
 
@@ -211,7 +259,13 @@ mod tests {
         let handle = win(2);
         let slot = rect(100.0, 100.0, 120.0, 120.0);
         assert_eq!(
-            carrier.place(handle, slot, Phase::Arrived, min(400.0, 300.0)),
+            carrier.place(
+                handle,
+                slot,
+                Phase::Arrived,
+                PlaceKind::Place,
+                min(400.0, 300.0)
+            ),
             PlaceDisposition::PresentProxy {
                 frame: slot,
                 already_presented: false,
@@ -227,7 +281,13 @@ mod tests {
         // A retarget still below the minimum updates the proxy frame.
         let moved = rect(140.0, 100.0, 120.0, 120.0);
         assert_eq!(
-            carrier.place(handle, moved, Phase::Moving, min(400.0, 300.0)),
+            carrier.place(
+                handle,
+                moved,
+                Phase::Moving,
+                PlaceKind::Place,
+                min(400.0, 300.0)
+            ),
             PlaceDisposition::PresentProxy {
                 frame: moved,
                 already_presented: true,
@@ -244,7 +304,13 @@ mod tests {
         let mut carrier = PlacementCarrier::default();
         let handle = win(3);
         let frame = rect(0.0, 0.0, 300.0, 200.0);
-        carrier.place(handle, frame, Phase::Arrived, min(400.0, 300.0));
+        carrier.place(
+            handle,
+            frame,
+            Phase::Arrived,
+            PlaceKind::Place,
+            min(400.0, 300.0),
+        );
         assert!(carrier.hide(handle), "a stand-in was presented");
         assert_eq!(carrier.visible_frame(handle, Some(frame)), None);
         assert!(!carrier.show(handle, frame));

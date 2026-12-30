@@ -16,7 +16,7 @@ use slat_core::{
 };
 use slat_platform_api::{
     Capabilities, DesktopCapabilities, DisplayAndSpaceReading, FrameSample, HotkeyBinding,
-    HotkeyConfigureReport, InputEvent, MoveWindowsOutcome, PermissionState, Permissions,
+    HotkeyConfigureReport, InputEvent, MoveWindowsOutcome, PermissionState, Permissions, PlaceKind,
     PlaceRequest, Platform, PlatformError, PlatformWindow, SnapshotReadiness, SwitchMode,
     WriteIntent,
 };
@@ -146,21 +146,27 @@ impl Platform for MacosPlatform {
             .size_limits(surface)
             .map(|limits| limits.to_core_constraints())
             .unwrap_or_default();
-        match self
-            .carrier
-            .place(window, request.frame, request.phase, constraints)
-        {
+        // The request's kind restores the legacy write contract exactly: a
+        // park keeps the park frame order and `AXEnhancedUserInterface`
+        // suppression, an unpark keeps its placement order with suppression,
+        // and an ordinary place keeps its narrowed axes, off-Space reach,
+        // clamping, pid hint and interactive route.
+        let intent = WriteIntent::from_place_request(&request);
+        match self.carrier.place(
+            window,
+            request.frame,
+            request.phase,
+            request.kind,
+            constraints,
+        ) {
             PlaceDisposition::NoOp => {}
             PlaceDisposition::WriteReal(frame) => {
-                let _ = self.writer.write(
-                    surface,
-                    WriteIntent::place(frame, request.constrain).with_axes(request.axes),
-                );
+                let _ = self.writer.write(surface, WriteIntent { frame, ..intent });
             }
             PlaceDisposition::PresentProxy {
                 frame,
                 already_presented,
-            } => {
+            } if request.kind == PlaceKind::Place && !request.interactive => {
                 let presented = self
                     .proxy
                     .as_mut()
@@ -171,11 +177,16 @@ impl Platform for MacosPlatform {
                         .write(surface, WriteIntent::park(self.park_frame(frame)));
                 } else {
                     self.carrier.fallback_real(window, frame);
-                    let _ = self.writer.write(
-                        surface,
-                        WriteIntent::place(frame, request.constrain).with_axes(request.axes),
-                    );
+                    let _ = self.writer.write(surface, WriteIntent { frame, ..intent });
                 }
+            }
+            PlaceDisposition::PresentProxy { frame, .. } => {
+                // Park, unpark and interactive legs write the real window with
+                // their own contract even when the frame falls below a binding
+                // minimum: the pointer path and the park/unpark arms never
+                // hand off to a stand-in carrier.
+                self.carrier.fallback_real(window, frame);
+                let _ = self.writer.write(surface, WriteIntent { frame, ..intent });
             }
         }
     }
@@ -401,18 +412,25 @@ mod tests {
     fn a_handle_without_a_surface_is_a_no_op_for_every_window_primitive() {
         let mut platform = MacosPlatform::new();
         let handle = PlatformWindow::from_raw_parts(u64::from(u32::MAX) + 1, 1);
-        platform.place(
-            handle,
-            slat_platform_api::PlaceRequest {
-                frame: slat_core::Rect::new(0.0, 0.0, 100.0, 100.0),
-                axes: slat_platform_api::WriteAxes::Full,
-                reach: slat_platform_api::Reach::Visible,
-                constrain: false,
-                interactive: false,
-                phase: slat_platform_api::Phase::Arrived,
-                pid: None,
-            },
-        );
+        for kind in [
+            slat_platform_api::PlaceKind::Place,
+            slat_platform_api::PlaceKind::Park,
+            slat_platform_api::PlaceKind::Unpark,
+        ] {
+            platform.place(
+                handle,
+                slat_platform_api::PlaceRequest {
+                    frame: slat_core::Rect::new(0.0, 0.0, 100.0, 100.0),
+                    axes: slat_platform_api::WriteAxes::Full,
+                    reach: slat_platform_api::Reach::Visible,
+                    constrain: false,
+                    interactive: false,
+                    phase: slat_platform_api::Phase::Arrived,
+                    pid: None,
+                    kind,
+                },
+            );
+        }
         platform.hide(handle);
         platform.show(handle, slat_core::Rect::new(0.0, 0.0, 100.0, 100.0));
         platform.raise(handle);

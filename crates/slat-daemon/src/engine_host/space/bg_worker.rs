@@ -1,8 +1,11 @@
-//! Background thread executing off-Space AX hydration reads and background
-//! pre-layout off-Space writes plus their compositor frame readbacks.
+//! Background thread executing off-Space AX hydration reads and compositor
+//! frame readbacks for background Space pre-layout.
 //!
 //! The engine loop owns the state machine and consumes [`BgSpaceEvent`]s on
 //! its tick boundary; the thread only performs the blocking platform calls.
+//! Live background pre-layout writes are issued by Engine convergence
+//! ([`BgLayoutWriteRequest::engine_owned`]); the in-worker write stays only as
+//! the deterministic legacy test seam.
 
 use crate::engine_loop::LoopWake;
 use slat_domain::{
@@ -37,6 +40,10 @@ pub(crate) struct BgLayoutWriteRequest {
     pub space: SpaceId,
     pub writes: Vec<BgPlannedWrite>,
     pub place_targets: BTreeMap<WindowId, Rect>,
+    /// The live daemon already issued these writes through Engine
+    /// convergence; the worker only reads back the compositor frames. The
+    /// legacy in-worker write remains the deterministic test seam.
+    pub engine_owned: bool,
 }
 
 /// Result event the background worker returns to the engine loop.
@@ -274,11 +281,19 @@ fn run_layout<D: WindowReading, W: WindowWriting>(
     writer: &W,
     request: BgLayoutWriteRequest,
 ) -> BgSpaceEvent {
-    let write_results = request
-        .writes
-        .iter()
-        .map(|write| (write.window, writer.write(write.window, write.intent)))
-        .collect();
+    let write_results = if request.engine_owned {
+        request
+            .writes
+            .iter()
+            .map(|write| (write.window, Ok(())))
+            .collect()
+    } else {
+        request
+            .writes
+            .iter()
+            .map(|write| (write.window, writer.write(write.window, write.intent)))
+            .collect()
+    };
     let server_frames = request
         .place_targets
         .keys()

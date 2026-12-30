@@ -3,8 +3,8 @@
 //! deviation suppression and Tiled/Floating drift rules.
 
 use crate::{
-    DesiredState, DesiredVisibility, DesiredWindow, DesiredWindowKind, Engine, EngineConfig,
-    WakeReason, WriteOutcome,
+    DesiredState, DesiredVisibility, DesiredWindow, DesiredWindowKind, DesiredWrite, Engine,
+    EngineConfig, WakeReason, WriteOutcome,
 };
 use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
@@ -203,6 +203,8 @@ fn desired_kind(handle: PlatformWindow, frame: Rect, kind: DesiredWindowKind) ->
             constrain: false,
             fullscreen: None,
             desktop: None,
+            write: DesiredWrite::default(),
+            write_legs: Vec::new(),
         }],
         focus: None,
         intents: Vec::new(),

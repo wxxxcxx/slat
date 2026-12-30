@@ -30,6 +30,7 @@ where
         let desired = self.derive_desired_state();
         let report = self.engine.converge(now, &desired);
         self.converged = report.converged;
+        self.clear_desired_write_legs();
     }
 
     fn tick_inner(&mut self, now: Instant) {

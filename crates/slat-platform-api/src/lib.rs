@@ -128,12 +128,27 @@ pub struct PlaceRequest {
     pub interactive: bool,
     pub phase: Phase,
     pub pid: Option<ProcessId>,
+    pub kind: PlaceKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Moving,
     Arrived,
+}
+
+/// Which legacy write contract one placement request carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlaceKind {
+    /// An ordinary placement; never suppresses `AXEnhancedUserInterface`.
+    #[default]
+    Place,
+    /// A park leg: the park frame order and `AXEnhancedUserInterface`
+    /// suppression, with geometry always written as one whole frame.
+    Park,
+    /// An unpark leg: the placement order with the park's suppression
+    /// contract for the changing write.
+    Unpark,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

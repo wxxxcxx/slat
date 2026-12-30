@@ -207,6 +207,11 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
         Some(Arc::clone(&switch_pending)),
     );
     let engine_platform = assembly.platform()?;
+    // The background worker never writes the platform directly: live
+    // pre-layout writes are issued by Engine convergence, and this capture
+    // adapter keeps any stray worker write from becoming a legacy direct
+    // write.
+    let bg_worker_writer = EngineWindowWriter::new(assembly.writer(), Arc::clone(&desired_writes));
     let mut engine = EngineHost::new_with_platform_and_writes(
         engine_config,
         EngineHostDependencies {
@@ -237,7 +242,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
     engine.set_pending_switch_slot(Rc::clone(&switch_override));
     engine = engine.with_bg_worker(Box::new(ThreadedBgSpaceWorker::new_with_wake(
         assembly.desktop(None, None),
-        assembly.writer(),
+        bg_worker_writer,
         Arc::clone(&wake),
     )));
     // Shutdown restore moves different applications concurrently: each

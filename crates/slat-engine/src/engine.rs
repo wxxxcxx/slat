@@ -19,12 +19,11 @@ use crate::write_settlement::{
 };
 use crate::{
     DesiredState, DesiredStateLedger, DesiredVisibility, DesiredWindow, DesiredWindowKind,
-    LedgerWindowKind,
+    DesiredWrite, DesiredWriteLeg, LedgerWindowKind,
 };
 use slat_core::{ProcessId, Rect};
 use slat_platform_api::{
-    FrameSample, InputEvent, Phase, PlaceRequest, Platform, PlatformWindow, Reach,
-    SnapshotReadiness, WriteAxes,
+    FrameSample, InputEvent, Phase, PlaceRequest, Platform, PlatformWindow, SnapshotReadiness,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -82,9 +81,12 @@ pub struct Engine<P: Platform> {
     timeline: FrameTimeline,
     last_observed: BTreeMap<PlatformWindow, Rect>,
     placed_targets: BTreeMap<PlatformWindow, Rect>,
+    /// The write contract of the last placement issued for a window.
+    placed_writes: BTreeMap<PlatformWindow, DesiredWrite>,
     /// Last desired target handed in for a window, so a Floating external
     /// move can be told apart from a fresh desired change.
     last_desired_targets: BTreeMap<PlatformWindow, Rect>,
+    last_desired_writes: BTreeMap<PlatformWindow, DesiredWrite>,
     /// Windows whose current desired visibility is Hidden: `hide` is issued
     /// once on the shown→hidden edge, and `show` once on the reverse edge.
     hidden_windows: BTreeSet<PlatformWindow>,
@@ -97,6 +99,7 @@ pub struct Engine<P: Platform> {
     force_recheck: bool,
     timeline_before: BTreeMap<PlatformWindow, Rect>,
     timeline_kinds: BTreeMap<PlatformWindow, LedgerWindowKind>,
+    timeline_writes: BTreeMap<PlatformWindow, DesiredWrite>,
     unreported_settled: Vec<WriteSettlement>,
     last_now: Option<Instant>,
     woken: bool,
@@ -116,12 +119,15 @@ impl<P: Platform> Engine<P> {
             timeline: FrameTimeline::new(config.timeline),
             last_observed: BTreeMap::new(),
             placed_targets: BTreeMap::new(),
+            placed_writes: BTreeMap::new(),
             last_desired_targets: BTreeMap::new(),
+            last_desired_writes: BTreeMap::new(),
             hidden_windows: BTreeSet::new(),
             invisible_windows: BTreeSet::new(),
             force_recheck: false,
             timeline_before: BTreeMap::new(),
             timeline_kinds: BTreeMap::new(),
+            timeline_writes: BTreeMap::new(),
             unreported_settled: Vec::new(),
             last_now: None,
             woken: false,
@@ -228,26 +234,22 @@ impl<P: Platform> Engine<P> {
         for step in steps {
             match step {
                 TimelineFrame::Moving { window, frame, .. } => {
-                    self.platform.place(
-                        window,
-                        PlaceRequest {
-                            frame,
-                            axes: WriteAxes::Full,
-                            reach: Reach::Visible,
-                            constrain: false,
-                            interactive: false,
-                            phase: Phase::Moving,
-                            pid: None,
-                        },
-                    );
+                    let write = self
+                        .timeline_writes
+                        .get(&window)
+                        .copied()
+                        .unwrap_or_default();
+                    self.platform
+                        .place(window, place_request(frame, Phase::Moving, false, write));
                 }
                 TimelineFrame::Arrived { window, frame, .. } => {
                     let before = self.timeline_before.remove(&window);
+                    let write = self.timeline_writes.remove(&window).unwrap_or_default();
                     let kind = self
                         .timeline_kinds
                         .remove(&window)
                         .unwrap_or_else(|| desired_ledger_kind(self.ledger.entry(window), None));
-                    self.place(window, frame, Phase::Arrived, false, before, kind);
+                    self.place(window, frame, Phase::Arrived, false, before, kind, write);
                 }
             }
         }
@@ -266,6 +268,7 @@ impl<P: Platform> Engine<P> {
         self.ledger.note_pending_kind(window, None, kind);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn place(
         &mut self,
         window: PlatformWindow,
@@ -274,19 +277,11 @@ impl<P: Platform> Engine<P> {
         constrain: bool,
         before: Option<Rect>,
         kind: LedgerWindowKind,
+        write: DesiredWrite,
     ) {
-        self.platform.place(
-            window,
-            PlaceRequest {
-                frame,
-                axes: WriteAxes::Full,
-                reach: Reach::Visible,
-                constrain,
-                interactive: false,
-                phase,
-                pid: None,
-            },
-        );
+        self.platform
+            .place(window, place_request(frame, phase, constrain, write));
+        self.placed_writes.insert(window, write);
         self.invisible_windows.remove(&window);
         self.ledger.note_pending_kind(window, None, kind);
         self.confirmer.submit([PendingWrite {
@@ -295,6 +290,37 @@ impl<P: Platform> Engine<P> {
             target: frame,
             constrained: constrain,
         }]);
+    }
+
+    /// Issue the ordered prelude legs captured before `frame` lands (for
+    /// example the park arm of an unpark write) through the same platform
+    /// seam, keeping the ledger and settlement confirmer on the final write.
+    #[allow(clippy::too_many_arguments)]
+    fn issue_write_legs(
+        &mut self,
+        window: PlatformWindow,
+        frame: Rect,
+        phase: Phase,
+        constrain: bool,
+        before: Option<Rect>,
+        kind: LedgerWindowKind,
+        write: DesiredWrite,
+        legs: &[DesiredWriteLeg],
+    ) {
+        let prelude = if legs.last().is_some_and(|leg| {
+            leg.frame == frame && leg.write == write && leg.constrain == constrain
+        }) {
+            &legs[..legs.len() - 1]
+        } else {
+            legs
+        };
+        for leg in prelude {
+            self.platform.place(
+                window,
+                place_request(leg.frame, phase, leg.constrain, leg.write),
+            );
+        }
+        self.place(window, frame, phase, constrain, before, kind, write);
     }
 
     fn is_converged(&self, desired: &DesiredState) -> bool {
@@ -353,6 +379,19 @@ impl<P: Platform> Engine<P> {
             (Some(left), Some(right)) => Some(left.min(right)),
             (left, right) => left.or(right),
         }
+    }
+}
+
+fn place_request(frame: Rect, phase: Phase, constrain: bool, write: DesiredWrite) -> PlaceRequest {
+    PlaceRequest {
+        frame,
+        axes: write.axes,
+        reach: write.reach,
+        constrain,
+        interactive: write.interactive,
+        phase,
+        pid: write.pid,
+        kind: write.kind,
     }
 }
 

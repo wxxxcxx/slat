@@ -7,7 +7,7 @@ mod candidates;
 mod construct;
 mod desired;
 
-use desired::DesiredWindowWrite;
+use desired::{DesiredWindowWrite, captured_window_write};
 pub(crate) use desired::{DesiredWriteBuffer, EngineWindowWriter};
 mod diagnostics;
 mod diagnostics_report;

@@ -2,8 +2,8 @@
 //! suppression, and deterministic timeline interpolation.
 
 use crate::{
-    DesiredState, DesiredVisibility, DesiredWindow, DesiredWindowKind, Engine, EngineConfig,
-    FrameTimelineSpec, WakeReason, WriteOutcome,
+    DesiredState, DesiredVisibility, DesiredWindow, DesiredWindowKind, DesiredWrite,
+    DesiredWriteLeg, Engine, EngineConfig, FrameTimelineSpec, WakeReason, WriteOutcome,
 };
 use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
@@ -11,8 +11,8 @@ use slat_core::{
 };
 use slat_platform_api::{
     Capabilities, DesktopCapabilities, FrameSample, HotkeyBinding, HotkeyConfigureReport,
-    InputEvent, MoveWindowsOutcome, PermissionState, Permissions, Phase, PlaceRequest, Platform,
-    PlatformError, PlatformWindow, SnapshotReadiness, SwitchMode,
+    InputEvent, MoveWindowsOutcome, PermissionState, Permissions, Phase, PlaceKind, PlaceRequest,
+    Platform, PlatformError, PlatformWindow, Reach, SnapshotReadiness, SwitchMode, WriteAxes,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -200,10 +200,105 @@ fn desired(handle: PlatformWindow, frame: Rect) -> DesiredState {
             constrain: false,
             fullscreen: None,
             desktop: None,
+            write: DesiredWrite::default(),
+            write_legs: Vec::new(),
         }],
         focus: None,
         intents: Vec::new(),
     }
+}
+
+fn desired_with_write(
+    handle: PlatformWindow,
+    frame: Rect,
+    write: DesiredWrite,
+    write_legs: Vec<DesiredWriteLeg>,
+) -> DesiredState {
+    DesiredState {
+        windows: vec![DesiredWindow {
+            id: handle,
+            frame,
+            visibility: DesiredVisibility::Shown,
+            kind: DesiredWindowKind::Tiled,
+            constrain: false,
+            fullscreen: None,
+            desktop: None,
+            write,
+            write_legs,
+        }],
+        focus: None,
+        intents: Vec::new(),
+    }
+}
+
+#[test]
+fn place_request_carries_the_desired_write_intent() {
+    let (mut engine, state) = engine(5);
+    let handle = win(1);
+    let target = rect(40.0, 50.0, 600.0, 400.0);
+    let write = DesiredWrite {
+        kind: PlaceKind::Place,
+        axes: WriteAxes::PositionOnly,
+        reach: Reach::OffSpace,
+        interactive: true,
+        pid: Some(ProcessId(42)),
+    };
+    let desired = desired_with_write(handle, target, write, Vec::new());
+    let now = Instant::now();
+    engine.converge(now, &desired);
+    let recorded = state.borrow().places.last().copied().expect("place issued");
+    assert_eq!(recorded.0, handle);
+    assert_eq!(recorded.1.frame, target);
+    assert_eq!(recorded.1.axes, WriteAxes::PositionOnly);
+    assert_eq!(recorded.1.reach, Reach::OffSpace);
+    assert!(recorded.1.interactive);
+    assert_eq!(recorded.1.pid, Some(ProcessId(42)));
+    assert_eq!(recorded.1.kind, PlaceKind::Place);
+}
+
+#[test]
+fn write_legs_are_issued_in_order_before_the_final_placement() {
+    let (mut engine, state) = engine(5);
+    let handle = win(1);
+    let target = rect(100.0, 100.0, 400.0, 300.0);
+    let park_at = rect(1500.0, 900.0, 400.0, 300.0);
+    let park = DesiredWrite {
+        kind: PlaceKind::Park,
+        ..DesiredWrite::default()
+    };
+    let unpark = DesiredWrite {
+        kind: PlaceKind::Unpark,
+        ..DesiredWrite::default()
+    };
+    let desired = desired_with_write(
+        handle,
+        target,
+        unpark,
+        vec![
+            DesiredWriteLeg {
+                frame: park_at,
+                constrain: false,
+                write: park,
+            },
+            DesiredWriteLeg {
+                frame: target,
+                constrain: false,
+                write: unpark,
+            },
+        ],
+    );
+    engine.converge(Instant::now(), &desired);
+    let places = state.borrow().places.clone();
+    let recorded: Vec<(Rect, PlaceKind)> = places
+        .iter()
+        .filter(|(window, _)| *window == handle)
+        .map(|(_, request)| (request.frame, request.kind))
+        .collect();
+    assert_eq!(
+        recorded,
+        vec![(park_at, PlaceKind::Park), (target, PlaceKind::Unpark)],
+        "the park arm is issued before the unpark landing, not collapsed"
+    );
 }
 
 fn engine(max_rounds: u32) -> (Engine<TestPlatform>, Rc<RefCell<FakePlatformState>>) {

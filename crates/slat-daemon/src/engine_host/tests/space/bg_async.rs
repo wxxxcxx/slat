@@ -619,6 +619,7 @@ fn threaded_bg_worker_prioritizes_layout_writes_over_queued_hydrates() {
             intent: WriteIntent::place(target, false),
         }],
         place_targets: BTreeMap::from([(WindowId(1), target)]),
+        engine_owned: false,
     }));
     let mut order = Vec::new();
     while order.len() < 2 {

@@ -6,5 +6,5 @@
 mod host;
 mod writer;
 
-pub(in crate::engine_host) use writer::DesiredWindowWrite;
+pub(in crate::engine_host) use writer::{DesiredWindowWrite, captured_window_write};
 pub(crate) use writer::{DesiredWriteBuffer, EngineWindowWriter};

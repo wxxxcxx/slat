@@ -13,7 +13,7 @@ use slat_core::{
 };
 use slat_domain::{LiveWindow, WindowId, WindowLimits};
 #[cfg(test)]
-use slat_domain::{SpaceSwitchAnimation, WriteAxes as DomainWriteAxes, WriteIntent};
+use slat_domain::{SpaceSwitchAnimation, WriteIntent};
 use slat_platform_api::{
     Capabilities, FrameSample, HotkeyBinding, HotkeyConfigureReport, InputEvent,
     MoveWindowsOutcome, Permissions, PlaceRequest, Platform, PlatformError, PlatformWindow,
@@ -256,15 +256,9 @@ where
         let Some(surface) = Self::surface(window) else {
             return;
         };
-        let axes = match request.axes {
-            slat_platform_api::WriteAxes::Full => DomainWriteAxes::Full,
-            slat_platform_api::WriteAxes::PositionOnly => DomainWriteAxes::PositionOnly,
-            slat_platform_api::WriteAxes::SizeOnly => DomainWriteAxes::SizeOnly,
-        };
-        let _ = self.writer.write(
-            surface,
-            WriteIntent::place(request.frame, false).with_axes(axes),
-        );
+        let _ = self
+            .writer
+            .write(surface, WriteIntent::from_place_request(&request));
     }
 
     fn hide(&mut self, _window: PlatformWindow) {}

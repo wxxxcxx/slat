@@ -48,13 +48,17 @@ impl<P: Platform> Engine<P> {
             .retain(|id| desired_ids.contains(id) || self.confirmer.is_pending(*id));
         self.last_desired_targets
             .retain(|id, _| desired_ids.contains(id));
+        self.last_desired_writes
+            .retain(|id, _| desired_ids.contains(id));
         self.placed_targets.retain(|id, _| desired_ids.contains(id));
+        self.placed_writes.retain(|id, _| desired_ids.contains(id));
         self.last_observed.retain(|id, _| desired_ids.contains(id));
         for window in self.timeline.active_windows() {
             if !desired_ids.contains(&window) {
                 self.timeline.forget(window);
                 self.timeline_before.remove(&window);
                 self.timeline_kinds.remove(&window);
+                self.timeline_writes.remove(&window);
             }
         }
         for window in self.confirmer.pending_window_ids() {
@@ -79,11 +83,16 @@ impl<P: Platform> Engine<P> {
                 .unwrap_or(window.frame);
             self.platform.show(handle, current);
             self.last_desired_targets.remove(&handle);
+            self.last_desired_writes.remove(&handle);
         }
         let kind = ledger_kind_for(window);
         let target = window.frame;
-        let desired_changed = self.last_desired_targets.insert(handle, target) != Some(target);
-        if desired_changed {
+        let write = window.write;
+        let legs_pending = !window.write_legs.is_empty();
+        let target_changed = self.last_desired_targets.insert(handle, target) != Some(target);
+        let write_changed = self.last_desired_writes.insert(handle, write) != Some(write);
+        let desired_changed = target_changed || write_changed || legs_pending;
+        if target_changed || write_changed {
             self.ledger.clear_drift_suppression(handle);
         }
         if self.timeline.is_active(handle) {
@@ -91,10 +100,16 @@ impl<P: Platform> Engine<P> {
                 let from = self.timeline.frame_at(handle, now).unwrap_or(target);
                 self.timeline.begin(handle, from, target, now);
                 self.placed_targets.insert(handle, target);
+                self.placed_writes.insert(handle, write);
             }
+            self.timeline_writes.insert(handle, write);
             return;
         }
-        if self.placed_targets.get(&handle) == Some(&target) && self.confirmer.is_pending(handle) {
+        if !legs_pending
+            && self.placed_targets.get(&handle) == Some(&target)
+            && self.placed_writes.get(&handle) == Some(&write)
+            && self.confirmer.is_pending(handle)
+        {
             return;
         }
         let observed = self
@@ -107,17 +122,21 @@ impl<P: Platform> Engine<P> {
         // the settled entry without issuing a redundant place (for example a
         // window that was already aligned before the daemon started managing
         // it, or a Space rebuilt at an unchanged frame).
-        if self.ledger.entry(handle).is_none()
+        if !legs_pending
+            && self.ledger.entry(handle).is_none()
             && observed.is_some_and(|sample| frames_close(sample, target))
         {
             let ledger_kind = ledger_kind_for(window);
             self.ledger
                 .seed_if_absent(handle, ProcessId(0), target, ledger_kind);
             self.placed_targets.insert(handle, target);
+            self.placed_writes.insert(handle, write);
             return;
         }
         let mut stable_reissue_before = None;
-        if let Some(entry) = self.ledger.entry(handle).copied() {
+        if let Some(entry) = self.ledger.entry(handle).copied()
+            && !legs_pending
+        {
             if entry.last_outcome == "stable"
                 && self.placed_targets.get(&handle) == Some(&target)
                 && !frames_close(entry.frame, target)
@@ -160,20 +179,37 @@ impl<P: Platform> Engine<P> {
         }
         let from = stable_reissue_before.or(observed).unwrap_or(target);
         if self.config.timeline.duration.is_zero() {
-            self.place(
-                handle,
-                target,
-                Phase::Arrived,
-                window.constrain,
-                Some(from),
-                kind,
-            );
+            if legs_pending {
+                self.issue_write_legs(
+                    handle,
+                    target,
+                    Phase::Arrived,
+                    window.constrain,
+                    Some(from),
+                    kind,
+                    write,
+                    &window.write_legs,
+                );
+            } else {
+                self.place(
+                    handle,
+                    target,
+                    Phase::Arrived,
+                    window.constrain,
+                    Some(from),
+                    kind,
+                    write,
+                );
+            }
             self.placed_targets.insert(handle, target);
+            self.placed_writes.insert(handle, write);
         } else {
             self.timeline_before.insert(handle, from);
             self.timeline_kinds.insert(handle, kind);
+            self.timeline_writes.insert(handle, write);
             self.timeline.begin(handle, from, target, now);
             self.placed_targets.insert(handle, target);
+            self.placed_writes.insert(handle, write);
             self.confirmer_note(handle, kind);
         }
     }
@@ -185,9 +221,12 @@ impl<P: Platform> Engine<P> {
         self.timeline.forget(handle);
         self.timeline_before.remove(&handle);
         self.timeline_kinds.remove(&handle);
+        self.timeline_writes.remove(&handle);
         self.confirmer.forget(handle);
         self.placed_targets.remove(&handle);
+        self.placed_writes.remove(&handle);
         self.last_desired_targets.remove(&handle);
+        self.last_desired_writes.remove(&handle);
         self.invisible_windows.remove(&handle);
         self.platform.hide(handle);
     }

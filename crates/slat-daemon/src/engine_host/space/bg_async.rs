@@ -85,6 +85,12 @@ where
                         classify_background_user_desktop_space(&displays, space),
                         BackgroundSpaceLookup::Target(_)
                     ) {
+                        self.clear_background_desired_writes(
+                            write_results
+                                .iter()
+                                .map(|(window, _)| *window)
+                                .chain(place_targets.keys().copied()),
+                        );
                         let mut fields = BTreeMap::new();
                         fields.insert("space".into(), space.0.to_string());
                         self.desktop_diagnostics.report(DiagnosticEvent::new(
@@ -236,19 +242,63 @@ where
             );
             return;
         }
+        let engine_owned = self.engine_writes_geometry;
+        let surfaces: Vec<WindowId> = layout
+            .deferred_writes
+            .iter()
+            .map(|write| write.window)
+            .chain(layout.place_targets.keys().copied())
+            .collect();
+        if engine_owned {
+            // Background Space pre-layout writes join the Engine convergence
+            // set (ledger, settlement confirmer and budget) instead of the
+            // worker writing the platform directly.
+            self.seed_background_desired_writes(&layout.deferred_writes);
+            self.converge_desired_geometry_at(now);
+        }
         let request = BgLayoutWriteRequest {
             space,
             writes: layout.deferred_writes,
             place_targets: layout.place_targets,
+            engine_owned,
         };
         if !self
             .bg_pipeline
             .submit_layout(request, candidate.unwrap_or(0))
         {
+            if engine_owned {
+                self.clear_background_desired_writes(surfaces);
+            }
             self.report_error(
                 "background Space layout worker unavailable",
                 format!("Space {}", space.0),
             );
+        }
+    }
+
+    /// Seed the background Space's ordered planned writes into the shared
+    /// desired buffer so the next Engine convergence issues them as OffSpace
+    /// placements and records them through the ledger/confirmer.
+    fn seed_background_desired_writes(&mut self, writes: &[super::bg_worker::BgPlannedWrite]) {
+        let mut buffer = self
+            .desired_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for planned in writes {
+            let captured = captured_window_write(&planned.intent, true);
+            match buffer.get_mut(&planned.window) {
+                Some(entry) => {
+                    entry.frame = captured.frame;
+                    entry.clamping = captured.clamping;
+                    entry.override_memory = true;
+                    entry.background = true;
+                    entry.write = captured.write;
+                    entry.write_legs.push(captured.leg());
+                }
+                None => {
+                    buffer.insert(planned.window, captured);
+                }
+            }
         }
     }
 
@@ -261,6 +311,12 @@ where
         candidate: Option<usize>,
         now: Instant,
     ) {
+        self.clear_background_desired_writes(
+            write_results
+                .iter()
+                .map(|(window, _)| *window)
+                .chain(place_targets.keys().copied()),
+        );
         let mut write_ok = BTreeMap::new();
         let mut has_write_failure = false;
         for (window, result) in &write_results {

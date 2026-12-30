@@ -19,7 +19,9 @@ fn read_failures_have_distinguishable_messages() {
 }
 
 mod write_axes {
-    use super::super::super::{Rect, WriteAxes, WriteIntent, WriteKind};
+    use super::super::super::{
+        Phase, PlaceKind, PlaceRequest, Reach, Rect, WriteAxes, WriteIntent, WriteKind,
+    };
 
     fn frame() -> Rect {
         Rect::new(10.0, 20.0, 300.0, 200.0)
@@ -57,6 +59,47 @@ mod write_axes {
             WriteAxes::Full,
             "parking geometry is always one whole frame"
         );
+    }
+
+    #[test]
+    fn place_request_round_trips_into_the_equivalent_write_intent() {
+        let request = PlaceRequest {
+            frame: frame(),
+            axes: WriteAxes::PositionOnly,
+            reach: Reach::OffSpace,
+            constrain: true,
+            interactive: true,
+            phase: Phase::Arrived,
+            pid: Some(slat_core::ProcessId(77)),
+            kind: PlaceKind::Place,
+        };
+        let intent = WriteIntent::from_place_request(&request);
+        assert_eq!(intent.frame, frame());
+        assert_eq!(
+            intent.kind,
+            WriteKind::Place {
+                reach: Reach::OffSpace,
+                clamping: true,
+                pid: Some(slat_core::ProcessId(77)),
+                interactive: true,
+                axes: WriteAxes::PositionOnly,
+            },
+            "an ordinary placement keeps every field the legacy writer reads"
+        );
+
+        let park = WriteIntent::from_place_request(&PlaceRequest {
+            kind: PlaceKind::Park,
+            ..request
+        });
+        assert_eq!(park.kind, WriteKind::Park { interactive: true });
+        assert_eq!(park.frame, frame());
+
+        let unpark = WriteIntent::from_place_request(&PlaceRequest {
+            kind: PlaceKind::Unpark,
+            interactive: false,
+            ..request
+        });
+        assert_eq!(unpark.kind, WriteKind::Unpark { interactive: false });
     }
 }
 

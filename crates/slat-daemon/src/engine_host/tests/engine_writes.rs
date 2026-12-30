@@ -3,8 +3,52 @@
 //! time.
 
 use super::*;
+use crate::engine_host::space::bg_worker::{
+    BackgroundSpaceWorker, BgHydrateRequest, BgLayoutWriteRequest, BgSpaceEvent,
+};
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_domain::{LogicalWindowId, OffSpaceWindowFacts, WriteAxes};
+
+#[derive(Default)]
+struct RecordingBgState {
+    layout_requests: Vec<BgLayoutWriteRequest>,
+    events: Vec<BgSpaceEvent>,
+}
+
+#[derive(Clone, Default)]
+struct RecordingBgWorker {
+    state: Rc<RefCell<RecordingBgState>>,
+}
+
+impl BackgroundSpaceWorker for RecordingBgWorker {
+    fn submit_hydrate(&mut self, _request: BgHydrateRequest) -> bool {
+        true
+    }
+
+    fn submit_layout_writes(&mut self, request: BgLayoutWriteRequest) -> bool {
+        self.state.borrow_mut().layout_requests.push(request);
+        true
+    }
+
+    fn drain_events(&mut self) -> Vec<BgSpaceEvent> {
+        std::mem::take(&mut self.state.borrow_mut().events)
+    }
+}
+
+fn background_facts() -> OffSpaceWindowFacts {
+    OffSpaceWindowFacts {
+        role: Some("AXWindow".into()),
+        subrole: Some("AXStandardWindow".into()),
+        min_size: None,
+        max_size: None,
+        title: Some("Background".into()),
+        frame: Some(Rect::new(40.0, 40.0, 500.0, 400.0)),
+        has_titlebar: true,
+        is_resizable: true,
+        is_minimized: false,
+        is_full_screen: false,
+    }
+}
 
 fn assert_rect_close(actual: Rect, expected: Rect, label: &str) {
     assert!(
@@ -306,4 +350,384 @@ fn engine_converge_covers_visible_space_rebuilds() {
         expected,
         "the rebuilt Space lays the new member out",
     );
+}
+
+#[test]
+fn engine_converge_preserves_park_unpark_order_and_eui_suppression() {
+    let (mut host, world, _) = host_with_engine_writes();
+    world.borrow_mut().cg_inventory_readable = true;
+    host.start();
+    let t0 = Instant::now();
+    host.on_tick_at(t0);
+    let target = expected_tree_layout(&host, WindowId(1));
+    let park_at = Rect::new(1600.0, 1000.0, target.size.width, target.size.height);
+    world.borrow_mut().write_intents.clear();
+    world.borrow_mut().events.borrow_mut().clear();
+    {
+        let writer = host.writer.clone();
+        writer
+            .write(WindowId(1), WriteIntent::park(park_at))
+            .expect("park captured");
+        writer
+            .write(WindowId(1), WriteIntent::unpark(target))
+            .expect("unpark captured");
+    }
+
+    host.on_tick_at(t0 + Duration::from_millis(16));
+
+    let state = world.borrow();
+    let intents: Vec<WriteIntent> = state
+        .write_intents
+        .iter()
+        .filter(|(id, _)| *id == WindowId(1))
+        .map(|(_, intent)| *intent)
+        .collect();
+    assert!(
+        matches!(
+            intents.first().map(|intent| intent.kind),
+            Some(WriteKind::Park { .. })
+        ),
+        "the park arm runs first with EUI suppression: {intents:?}"
+    );
+    assert!(
+        matches!(
+            intents.last().map(|intent| intent.kind),
+            Some(WriteKind::Unpark { .. })
+        ),
+        "the unpark landing follows the park arm: {intents:?}"
+    );
+    let events = state.events.borrow().clone();
+    let park_event = events
+        .iter()
+        .position(|event| event == "park:1")
+        .expect("park write reached the platform writer");
+    let unpark_event = events
+        .iter()
+        .position(|event| event == "unpark:1")
+        .expect("unpark write reached the platform writer");
+    assert!(
+        park_event < unpark_event,
+        "park precedes unpark: {events:?}"
+    );
+    assert_rect_close(state.frames[&WindowId(1)], target, "final landing frame");
+}
+
+#[test]
+fn engine_converge_preserves_narrowed_axes_and_interactive_route() {
+    let (mut host, world, _) = host_with_engine_writes();
+    world.borrow_mut().cg_inventory_readable = true;
+    host.start();
+    let t0 = Instant::now();
+    host.on_tick_at(t0);
+    let target = expected_tree_layout(&host, WindowId(1));
+    world.borrow_mut().write_intents.clear();
+    world.borrow_mut().write_axes.clear();
+    world.borrow_mut().interactive_writes = 0;
+    {
+        let writer = host.writer.clone();
+        writer
+            .write(
+                WindowId(1),
+                WriteIntent {
+                    frame: target,
+                    kind: WriteKind::Place {
+                        reach: Reach::Visible,
+                        clamping: false,
+                        pid: None,
+                        interactive: true,
+                        axes: WriteAxes::PositionOnly,
+                    },
+                },
+            )
+            .expect("interactive narrowed write captured");
+    }
+
+    host.on_tick_at(t0 + Duration::from_millis(16));
+
+    let state = world.borrow();
+    assert!(
+        state
+            .write_axes
+            .contains(&(WindowId(1), WriteAxes::PositionOnly)),
+        "the narrowed axes survive Engine convergence: {:?}",
+        state.write_axes
+    );
+    let intent = state
+        .write_intents
+        .iter()
+        .rev()
+        .find(|(id, _)| *id == WindowId(1))
+        .map(|(_, intent)| *intent)
+        .expect("platform write recorded");
+    assert!(
+        matches!(
+            intent.kind,
+            WriteKind::Place {
+                interactive: true,
+                axes: WriteAxes::PositionOnly,
+                ..
+            }
+        ),
+        "interactive and narrowed axes reached the platform: {intent:?}"
+    );
+    assert!(state.interactive_writes > 0, "interactive route taken");
+}
+
+#[test]
+fn engine_converge_preserves_off_space_reach_for_captured_writes() {
+    let (mut host, world, _) = host_with_engine_writes();
+    world.borrow_mut().cg_inventory_readable = true;
+    host.start();
+    let t0 = Instant::now();
+    host.on_tick_at(t0);
+    let target = expected_tree_layout(&host, WindowId(1));
+    world.borrow_mut().write_intents.clear();
+    world.borrow_mut().off_space_writes.clear();
+    {
+        let writer = host.writer.clone();
+        writer
+            .write(
+                WindowId(1),
+                WriteIntent {
+                    frame: target,
+                    kind: WriteKind::Place {
+                        reach: Reach::OffSpace,
+                        clamping: false,
+                        pid: None,
+                        interactive: false,
+                        axes: WriteAxes::Full,
+                    },
+                },
+            )
+            .expect("off-Space write captured");
+    }
+
+    host.on_tick_at(t0 + Duration::from_millis(16));
+
+    let state = world.borrow();
+    assert!(
+        state.off_space_writes.contains(&WindowId(1)),
+        "the off-Space locator ran: {:?}",
+        state.off_space_writes
+    );
+    let intent = state
+        .write_intents
+        .iter()
+        .rev()
+        .find(|(id, _)| *id == WindowId(1))
+        .map(|(_, intent)| *intent)
+        .expect("platform write recorded");
+    assert!(
+        matches!(
+            intent.kind,
+            WriteKind::Place {
+                reach: Reach::OffSpace,
+                ..
+            }
+        ),
+        "off-Space reach reached the platform: {intent:?}"
+    );
+}
+
+#[test]
+fn background_prelayout_writes_through_engine_convergence_and_ledger() {
+    let (host, world, _) = host_with_engine_writes();
+    {
+        let mut state = world.borrow_mut();
+        state.cg_inventory_readable = true;
+        state.displays = vec![single_display_with_spaces(7, 8)];
+        let mut window = live_window(WindowId(3));
+        window.window.is_on_screen = false;
+        state.windows.push(window);
+        state.spaces.insert(WindowId(3), vec![SpaceId(8)]);
+        state
+            .off_space_facts
+            .insert((ProcessId(9), WindowId(3)), background_facts());
+    }
+    let worker = RecordingBgWorker::default();
+    let mut host = host.with_bg_worker(Box::new(worker.clone()));
+    host.start();
+    let display = host.target_display().expect("display");
+    host.spaces.ensure_space(SpaceId(8));
+    assert!(host.spaces.insert_into_space(
+        SpaceId(8),
+        LogicalWindowId(3),
+        display.visible_frame,
+        FocusOwner::None,
+    ));
+    host.bg_pipeline
+        .seed_hydrated_facts(SpaceId(8), WindowId(3), background_facts());
+    host.bg_pipeline.mark_dirty_for_test(SpaceId(8));
+
+    let now = Instant::now();
+    world.borrow_mut().events.borrow_mut().clear();
+    world.borrow_mut().off_space_writes.clear();
+    host.drain_background_space_layout_at(now);
+
+    let request = worker
+        .state
+        .borrow()
+        .layout_requests
+        .first()
+        .cloned()
+        .expect("background layout request submitted");
+    assert!(
+        request.engine_owned,
+        "live background pre-layout writes belong to Engine convergence"
+    );
+    {
+        let state = world.borrow();
+        assert!(
+            state.off_space_writes.contains(&WindowId(3)),
+            "Engine wrote the background window off-Space: {:?}",
+            state.off_space_writes
+        );
+        let intent = state
+            .write_intents
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == WindowId(3))
+            .map(|(_, intent)| *intent)
+            .expect("background platform write recorded");
+        assert!(
+            matches!(
+                intent.kind,
+                WriteKind::Place {
+                    reach: Reach::OffSpace,
+                    interactive: false,
+                    ..
+                }
+            ),
+            "background placement keeps the off-Space non-interactive contract: {intent:?}"
+        );
+    }
+    assert!(
+        host.write_is_pending(WindowId(3)),
+        "the background write is tracked by the settlement confirmer"
+    );
+
+    let target = request.place_targets[&WindowId(3)];
+    if let Some(window) = world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == WindowId(3))
+    {
+        window.window.cg_bounds = Some(target);
+    }
+    let _ = host.engine.observe(now);
+    assert!(
+        host.desired_entry(WindowId(3)).is_some(),
+        "the background write settled into the engine desired ledger"
+    );
+    worker
+        .state
+        .borrow_mut()
+        .events
+        .push(BgSpaceEvent::LayoutApplied {
+            space: SpaceId(8),
+            place_targets: request.place_targets.clone(),
+            write_results: vec![(WindowId(3), Ok(()))],
+            server_frames: BTreeMap::from([(WindowId(3), Some(target))]),
+        });
+    host.drain_background_space_events(now);
+    assert!(!host.bg_pipeline.is_dirty(SpaceId(8)));
+    let desired = host.derive_desired_state();
+    assert!(
+        desired
+            .windows
+            .iter()
+            .all(|window| window.id != host.platform_window(WindowId(3))),
+        "the finalized background target leaves the convergence set"
+    );
+}
+
+#[test]
+fn background_prelayout_retry_reconverges_through_engine_within_budget() {
+    use crate::engine_host::space::bg_settle::BG_LAYOUT_SETTLE_RETRY_DELAY;
+    let (host, world, _) = host_with_engine_writes();
+    {
+        let mut state = world.borrow_mut();
+        state.cg_inventory_readable = true;
+        state.displays = vec![single_display_with_spaces(7, 8)];
+        let mut window = live_window(WindowId(3));
+        window.window.is_on_screen = false;
+        state.windows.push(window);
+        state.spaces.insert(WindowId(3), vec![SpaceId(8)]);
+        state
+            .off_space_facts
+            .insert((ProcessId(9), WindowId(3)), background_facts());
+    }
+    let worker = RecordingBgWorker::default();
+    let mut host = host.with_bg_worker(Box::new(worker.clone()));
+    host.start();
+    let display = host.target_display().expect("display");
+    host.spaces.ensure_space(SpaceId(8));
+    assert!(host.spaces.insert_into_space(
+        SpaceId(8),
+        LogicalWindowId(3),
+        display.visible_frame,
+        FocusOwner::None,
+    ));
+    host.bg_pipeline
+        .seed_hydrated_facts(SpaceId(8), WindowId(3), background_facts());
+    host.bg_pipeline.mark_dirty_for_test(SpaceId(8));
+
+    let now = Instant::now();
+    host.drain_background_space_layout_at(now);
+    let first = worker
+        .state
+        .borrow()
+        .layout_requests
+        .first()
+        .cloned()
+        .expect("first background layout request");
+    let target = first.place_targets[&WindowId(3)];
+    let stale = Rect::new(
+        target.origin.x + 10.0,
+        target.origin.y + 10.0,
+        target.size.width,
+        target.size.height,
+    );
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(3), stale);
+    let writes_after_first = world.borrow().off_space_writes.len();
+    worker
+        .state
+        .borrow_mut()
+        .events
+        .push(BgSpaceEvent::LayoutApplied {
+            space: SpaceId(8),
+            place_targets: first.place_targets.clone(),
+            write_results: vec![(WindowId(3), Ok(()))],
+            server_frames: BTreeMap::from([(WindowId(3), Some(stale))]),
+        });
+    host.drain_background_space_events(now);
+    assert!(host.bg_pipeline.is_dirty(SpaceId(8)));
+    assert_eq!(host.bg_pipeline.settle_retries_used(SpaceId(8)), 1);
+
+    host.drain_background_space_layout_at(now + Duration::from_millis(50));
+    assert_eq!(
+        worker.state.borrow().layout_requests.len(),
+        1,
+        "the retry respects the settle cooldown budget"
+    );
+    host.drain_background_space_layout_at(now + BG_LAYOUT_SETTLE_RETRY_DELAY);
+    assert_eq!(worker.state.borrow().layout_requests.len(), 2);
+    {
+        let state = world.borrow();
+        assert!(
+            state.off_space_writes.len() > writes_after_first,
+            "the due retry re-issues its background write through Engine convergence"
+        );
+        assert!(
+            state
+                .write_axes
+                .contains(&(WindowId(3), WriteAxes::PositionOnly)),
+            "the narrowed retry axes reach the platform: {:?}",
+            state.write_axes
+        );
+    }
 }

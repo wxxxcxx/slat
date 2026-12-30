@@ -4,8 +4,10 @@
 //! One dirty background Space is laid out per tick after background AX
 //! hydration, always yielding to any foreground transition or drag. The pass
 //! addresses the named Space directly, never touches `current_space()` or
-//! focus, writes through the off-Space instant path and never raises or
-//! activates a window.
+//! focus, plans the off-Space instant writes and never raises or activates a
+//! window. The live path hands those plans to Engine convergence, which owns
+//! the platform write, ledger, confirmer and budget; only the deterministic
+//! legacy test seam executes them inline through the injected worker.
 
 use super::bg_discovery::BackgroundSpaceLookup;
 use super::bg_reader::BackgroundReader;

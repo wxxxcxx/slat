@@ -18,7 +18,7 @@ mod write_settlement;
 mod tests;
 
 use slat_core::{DisplayId, Point, ProcessId, Rect, Size, SpaceId};
-use slat_platform_api::PlatformWindow;
+use slat_platform_api::{PlaceKind, PlatformWindow, Reach, WriteAxes};
 
 pub use animation::{
     STANDIN_FLIGHT_EASING_CONTROL_POINTS, ease_out_cubic, ease_standin_flight, interpolate_frame,
@@ -57,6 +57,43 @@ pub struct DesiredWindow {
     pub constrain: bool,
     pub fullscreen: Option<bool>,
     pub desktop: Option<DesktopTarget>,
+    /// The write contract the next placement of this window carries.
+    pub write: DesiredWrite,
+    /// Ordered prelude writes captured before `frame` landed (for example
+    /// the park arm of an unpark sequence). Empty when one placement is
+    /// enough; when present the engine issues them in order before the
+    /// final placement.
+    pub write_legs: Vec<DesiredWriteLeg>,
+}
+
+/// The write-intent fields one desired placement carries to the platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesiredWrite {
+    pub kind: PlaceKind,
+    pub axes: WriteAxes,
+    pub reach: Reach,
+    pub interactive: bool,
+    pub pid: Option<ProcessId>,
+}
+
+impl Default for DesiredWrite {
+    fn default() -> Self {
+        Self {
+            kind: PlaceKind::Place,
+            axes: WriteAxes::Full,
+            reach: Reach::Visible,
+            interactive: false,
+            pid: None,
+        }
+    }
+}
+
+/// One ordered write of a multi-leg sequence captured for a window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DesiredWriteLeg {
+    pub frame: Rect,
+    pub constrain: bool,
+    pub write: DesiredWrite,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

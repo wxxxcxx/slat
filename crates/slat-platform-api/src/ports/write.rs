@@ -1,6 +1,6 @@
 use super::types::{ReadError, WindowWriteError};
 use crate::space_switch::SpaceSwitchAnimation;
-use crate::{Reach, WriteAxes};
+use crate::{PlaceKind, PlaceRequest, Reach, WriteAxes};
 use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
     SpaceId, SpaceSwitchOutcome, WindowId,
@@ -144,6 +144,33 @@ impl WriteIntent {
         Self {
             frame,
             kind: WriteKind::Unpark { interactive: false },
+        }
+    }
+
+    /// Translate a platform placement request back into the write contract
+    /// it carries: ordinary placements keep their axes, reach, clamping,
+    /// process hint and interactive flag; park/unpark legs keep only their
+    /// interactive flag because their order and suppression are fixed by the
+    /// kind.
+    pub fn from_place_request(request: &PlaceRequest) -> Self {
+        let kind = match request.kind {
+            PlaceKind::Place => WriteKind::Place {
+                reach: request.reach,
+                clamping: request.constrain,
+                pid: request.pid,
+                interactive: request.interactive,
+                axes: request.axes,
+            },
+            PlaceKind::Park => WriteKind::Park {
+                interactive: request.interactive,
+            },
+            PlaceKind::Unpark => WriteKind::Unpark {
+                interactive: request.interactive,
+            },
+        };
+        Self {
+            frame: request.frame,
+            kind,
         }
     }
 }

@@ -121,6 +121,36 @@ where
             .remove(&surface);
     }
 
+    /// Drop the ordered prelude legs every captured target carried once the
+    /// engine convergence phase has issued them. The current target stays so
+    /// floating and memory fallbacks keep their latest desired frame.
+    pub(in crate::engine_host) fn clear_desired_write_legs(&self) {
+        let mut buffer = self
+            .desired_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for write in buffer.values_mut() {
+            write.write_legs.clear();
+        }
+    }
+
+    /// Remove background Space pre-layout targets once their compositor
+    /// readback finalized; a visible or lifecycle target is left alone.
+    pub(in crate::engine_host) fn clear_background_desired_writes(
+        &self,
+        surfaces: impl IntoIterator<Item = WindowId>,
+    ) {
+        let mut buffer = self
+            .desired_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for surface in surfaces {
+            if buffer.get(&surface).is_some_and(|write| write.background) {
+                buffer.remove(&surface);
+            }
+        }
+    }
+
     /// Issue every captured geometry target through the engine's convergence
     /// phase at `now`. Used by command and pointer entry points so their
     /// writes (and the live readback that judges them) still land inside the
@@ -132,6 +162,7 @@ where
         let desired = self.derive_desired_state();
         let report = self.engine.converge(now, &desired);
         self.converged = report.converged;
+        self.clear_desired_write_legs();
     }
 
     #[cfg(test)]
