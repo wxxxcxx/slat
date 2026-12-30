@@ -13,10 +13,10 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-struct RecordingStandIns {
-    presented: BTreeMap<LogicalWindowId, Rect>,
-    dismissed: Vec<LogicalWindowId>,
-    retired: Vec<LogicalWindowId>,
+pub(super) struct RecordingStandIns {
+    pub(super) presented: BTreeMap<LogicalWindowId, Rect>,
+    pub(super) dismissed: Vec<LogicalWindowId>,
+    pub(super) retired: Vec<LogicalWindowId>,
 }
 
 impl StandInPresenter for RecordingStandIns {
@@ -35,7 +35,7 @@ impl StandInPresenter for RecordingStandIns {
     }
 }
 
-fn display_info(space: SpaceId, width: f64, height: f64) -> DisplayInfo {
+pub(super) fn display_info(space: SpaceId, width: f64, height: f64) -> DisplayInfo {
     DisplayInfo {
         id: DisplayId("main".into()),
         frame: Rect::new(0.0, 0.0, width, height),
@@ -51,7 +51,7 @@ fn display_info(space: SpaceId, width: f64, height: f64) -> DisplayInfo {
     }
 }
 
-fn live_window(id: u32, pid: i32, frame: Rect, title: &str) -> LiveWindow {
+pub(super) fn live_window(id: u32, pid: i32, frame: Rect, title: &str) -> LiveWindow {
     LiveWindow {
         window: Window {
             id: WindowId(id),
@@ -96,7 +96,7 @@ fn set_focused(desktop: &ScriptedDesktop, id: Option<WindowId>) {
     state.focused = id.and_then(|target| state.windows.iter().find(|w| w.id() == target).cloned());
 }
 
-fn zero_padding_config() -> LayoutConfig {
+pub(super) fn zero_padding_config() -> LayoutConfig {
     LayoutConfig {
         space_padding: slat_core::LayoutPadding {
             top: 0.0,
@@ -152,7 +152,6 @@ fn single_space_vertical_slice_open_swap_ratio_and_close_via_semantic_pipeline()
     set_limits(&desktop, WindowId(10), WindowLimits::unconstrained());
     let summary = pipeline.ingest_window(1, &w1, space, Some("com.example.one".into()), &mut ctx);
     assert!(!summary.skipped_unchanged);
-    assert_eq!(summary.unsupported_effects, 0);
     assert_eq!(summary.deferred_effects, 0);
     assert!(summary.report.is_some());
     {

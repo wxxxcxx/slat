@@ -68,6 +68,14 @@ impl PlatformEventConverger {
         self.identity.logical_id_for_surface(surface)
     }
 
+    pub(crate) fn resolve_or_register_surface(
+        &mut self,
+        surface: SurfaceId,
+        pid: slat_core::ProcessId,
+    ) -> LogicalWindowId {
+        self.identity.resolve_or_register(surface, pid)
+    }
+
     /// Arm echo suppression for a window whose frame was just written by the
     /// platform effect executor.
     pub(crate) fn arm_geometry_echo(&mut self, id: LogicalWindowId, target: Rect, now: Instant) {

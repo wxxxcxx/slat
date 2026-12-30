@@ -411,7 +411,12 @@ fn focus_dependent_commands_fail_closed_when_focus_snapshot_is_empty() {
             outcome,
             CommandOutcome::Rejected(CommandRejection::NoFocusedWindow)
         );
-        assert!(effects.is_empty());
+        assert!(
+            effects
+                .iter()
+                .all(|effect| matches!(effect, Effect::Notify(_))),
+            "missing focus must never emit non-notification effects"
+        );
     }
 }
 
@@ -427,7 +432,10 @@ fn toggle_tiling_disables_layout_commands_until_reenabled() {
         FocusSnapshot::default(),
     ));
     assert_eq!(outcome, CommandOutcome::Applied { changed: true });
-    assert!(effects.is_empty());
+    assert_eq!(
+        effects,
+        vec![Effect::Notify(Notification::info("TILING OFF"))]
+    );
     assert!(!core.is_tiling_enabled());
 
     let (outcome, effects) = core.handle_command(CoreCommand::new(

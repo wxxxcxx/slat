@@ -30,7 +30,8 @@ pub(super) struct SpaceTilingState {
 /// protocol (`handle_event` and `handle_command`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoreMachine {
-    tiling_enabled: bool,
+    pub(super) tiling_enabled: bool,
+    pub(super) protected_pid: Option<ProcessId>,
     pub(super) layout_params: CoreLayoutParams,
     pub(super) rules: RuleSet,
     pub(super) rule_decisions: RuleDecisionLedger,
@@ -62,6 +63,7 @@ impl CoreMachine {
     pub fn with_layout_params(layout_params: CoreLayoutParams) -> Self {
         Self {
             tiling_enabled: true,
+            protected_pid: None,
             layout_params,
             rules: RuleSet::empty(),
             rule_decisions: RuleDecisionLedger::new(),
@@ -84,6 +86,15 @@ impl CoreMachine {
 
     pub fn set_rules(&mut self, rules: RuleSet) {
         self.rules = rules;
+    }
+
+    pub const fn with_protected_pid(mut self, pid: ProcessId) -> Self {
+        self.protected_pid = Some(pid);
+        self
+    }
+
+    pub const fn set_protected_pid(&mut self, pid: Option<ProcessId>) {
+        self.protected_pid = pid;
     }
 
     pub fn rules(&self) -> &RuleSet {
@@ -185,26 +196,7 @@ impl CoreMachine {
     /// `command.focus.window` is `None`.
     pub fn handle_command(&mut self, command: CoreCommand) -> (CommandOutcome, Vec<Effect>) {
         if matches!(command.kind, CommandKind::ToggleTiling) {
-            let mut exit_effects = Vec::new();
-            if self.tiling_enabled {
-                let max_spaces: Vec<SpaceId> = self
-                    .spaces
-                    .iter()
-                    .filter_map(|(&space, state)| state.maximized.is_some().then_some(space))
-                    .collect();
-                for space in max_spaces {
-                    exit_effects.extend(self.exit_maximize_in_space(space));
-                }
-            }
-            self.tiling_enabled = !self.tiling_enabled;
-            let effects = if self.tiling_enabled {
-                self.active_space
-                    .map(|space| self.layout_effects_for_space(space))
-                    .unwrap_or_default()
-            } else {
-                exit_effects
-            };
-            return (CommandOutcome::Applied { changed: true }, effects);
+            return self.cmd_toggle_tiling();
         }
 
         if !self.tiling_enabled && command.kind.requires_tiling_enabled() {
@@ -232,9 +224,17 @@ impl CoreMachine {
                     .active_space
                     .is_some_and(|space| self.is_maximizing(space)))
         {
+            let effects = match command.kind {
+                CommandKind::CloseWindow | CommandKind::Fullscreen(_) | CommandKind::Minimize => {
+                    vec![Effect::Notify(super::Notification::warning(
+                        super::action_commands::NOTIFY_NO_FOCUSED_WINDOW,
+                    ))]
+                }
+                _ => Vec::new(),
+            };
             return (
                 CommandOutcome::Rejected(CommandRejection::NoFocusedWindow),
-                Vec::new(),
+                effects,
             );
         }
 
@@ -253,6 +253,10 @@ impl CoreMachine {
             CommandKind::FocusDisplay(target) => self.cmd_focus_display(&target, &command.focus),
             CommandKind::ToggleFloating => self.cmd_toggle_floating(command.focus.window),
             CommandKind::Maximize => self.cmd_maximize(command.focus.window),
+            CommandKind::CloseWindow => self.cmd_close_window(&command.focus),
+            CommandKind::QuitApp => self.cmd_quit_app(&command.focus),
+            CommandKind::Fullscreen(action) => self.cmd_fullscreen(action, &command.focus),
+            CommandKind::Minimize => self.cmd_minimize(&command.focus),
             CommandKind::SwitchSpace(ref target) => self.cmd_switch_space(target, &command.focus),
             CommandKind::MoveToSpace { ref target, follow } => {
                 self.cmd_move_to_space(target, follow, &command.focus)

@@ -21,6 +21,24 @@ pub struct Notification {
     pub detail: Option<String>,
 }
 
+impl Notification {
+    pub fn info(title: impl Into<String>) -> Self {
+        Self {
+            level: NotificationLevel::Info,
+            title: title.into(),
+            detail: None,
+        }
+    }
+
+    pub fn warning(title: impl Into<String>) -> Self {
+        Self {
+            level: NotificationLevel::Warning,
+            title: title.into(),
+            detail: None,
+        }
+    }
+}
+
 /// Declarative intent emitted by the pure core for the platform layer to
 /// execute.
 ///

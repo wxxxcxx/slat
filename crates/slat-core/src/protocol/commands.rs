@@ -19,6 +19,11 @@ pub struct FocusSnapshot {
     pub frontmost_pid: Option<ProcessId>,
     /// Frontmost application bundle ID, if readable.
     pub frontmost_bundle_id: Option<String>,
+    /// Frontmost application executable name, if readable.
+    pub frontmost_executable_name: Option<String>,
+    /// Live fullscreen state of `window` when refreshed directly at command
+    /// entry (covers unmanaged windows absent from `CoreMachine::windows`).
+    pub focused_is_full_screen: Option<bool>,
     /// Active display reported by the system, if readable.
     pub active_display: Option<DisplayId>,
 }
@@ -203,6 +208,10 @@ pub enum CommandRejection {
     Unsupported,
     /// Target is already in the requested state.
     AlreadyInState,
+    /// No frontmost application is active to receive the command.
+    NoFrontmostApp,
+    /// Target application is protected from termination (Finder or Slat).
+    Protected,
     /// Space lifecycle prevents destroying the last remaining Space.
     CannotDestroyLastSpace,
     /// Command slice is not yet migrated to the semantic core.
@@ -221,6 +230,8 @@ impl CommandRejection {
             Self::BlockedByMaximize => "blockedByMaximize",
             Self::Unsupported => "unsupported",
             Self::AlreadyInState => "alreadyInState",
+            Self::NoFrontmostApp => "noFrontmostApp",
+            Self::Protected => "protected",
             Self::CannotDestroyLastSpace => "cannotDestroyLastSpace",
             Self::NotImplemented => "notImplemented",
         }

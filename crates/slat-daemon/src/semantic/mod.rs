@@ -2,6 +2,9 @@
 //! `slat-core::CoreMachine`, and full-target `Effect::Place` execution over
 //! ADR-0047 stand-in flights and three-state rendering.
 
+mod action_effects;
+#[cfg(test)]
+mod action_tests;
 mod converger;
 mod executor;
 mod identity_adapters;

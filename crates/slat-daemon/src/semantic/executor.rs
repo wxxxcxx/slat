@@ -4,10 +4,13 @@
 //! `slat_domain::apply_settled_targets_with_transitions`.
 
 use super::SemanticExecutionContext;
+use super::action_effects::{ActionEffectBatch, execute_action_effects};
 use super::identity_adapters::{IdentityWindowReader, IdentityWindowWriter};
 use super::space_effects::{SpaceEffectBatch, execute_space_effects};
 use crate::identity::WindowIdentityRegistry;
-use slat_core::{DisplayId, DisplayTopology, Effect, LogicalWindowId, Rect, SpaceId};
+use slat_core::{
+    DisplayId, DisplayTopology, Effect, LogicalWindowId, Notification, ProcessId, Rect, SpaceId,
+};
 use slat_domain::{
     DiagnosticEvent, DiagnosticLevel, LayoutConfig, LayoutMemory, LayoutPassReport,
     LayoutWindowStatus, OffscreenCorner, PassFacts, PassOrigin, Point, PresentationBegin,
@@ -30,7 +33,6 @@ pub(crate) struct EffectPassParams<'a> {
 #[derive(Debug, Default)]
 pub(crate) struct EffectExecutionSummary {
     pub(crate) skipped_unchanged: bool,
-    pub(crate) unsupported_effects: usize,
     pub(crate) deferred_effects: usize,
     pub(crate) report: Option<LayoutPassReport>,
     pub(crate) begins: Vec<PresentationBegin>,
@@ -45,6 +47,13 @@ pub(crate) struct EffectExecutionSummary {
     pub(crate) superseded_space_target: Option<SpaceId>,
     pub(crate) moved_to_space: Vec<(LogicalWindowId, SpaceId)>,
     pub(crate) indeterminate_space_moves: Vec<(LogicalWindowId, SpaceId)>,
+    pub(crate) closed_windows: Vec<LogicalWindowId>,
+    pub(crate) terminated_apps: Vec<ProcessId>,
+    pub(crate) minimized_windows: Vec<LogicalWindowId>,
+    pub(crate) fullscreen_transitions: Vec<(LogicalWindowId, bool)>,
+    pub(crate) fallback_button_presses: Vec<LogicalWindowId>,
+    pub(crate) restored_windows: Vec<(LogicalWindowId, Rect)>,
+    pub(crate) notifications: Vec<Notification>,
 }
 
 /// Executes declarative [`Effect::Place`] targets with full-target diffing,
@@ -53,9 +62,10 @@ pub(crate) struct EffectExecutionSummary {
 #[derive(Debug, Default)]
 pub(crate) struct PlatformEffectExecutor {
     config: LayoutConfig,
-    last_targets: BTreeMap<LogicalWindowId, Rect>,
-    hidden_return_frames: BTreeMap<LogicalWindowId, Rect>,
-    memory: LayoutMemory,
+    pub(super) last_targets: BTreeMap<LogicalWindowId, Rect>,
+    pub(super) original_frames: BTreeMap<LogicalWindowId, Rect>,
+    pub(super) hidden_return_frames: BTreeMap<LogicalWindowId, Rect>,
+    pub(super) memory: LayoutMemory,
 }
 
 impl PlatformEffectExecutor {
@@ -63,6 +73,7 @@ impl PlatformEffectExecutor {
         Self {
             config,
             last_targets: BTreeMap::new(),
+            original_frames: BTreeMap::new(),
             hidden_return_frames: BTreeMap::new(),
             memory: LayoutMemory::default(),
         }
@@ -70,6 +81,7 @@ impl PlatformEffectExecutor {
 
     pub(crate) fn forget_window(&mut self, id: LogicalWindowId) {
         self.last_targets.remove(&id);
+        self.original_frames.remove(&id);
         self.hidden_return_frames.remove(&id);
         self.memory.forget(id);
     }
@@ -153,7 +165,13 @@ impl PlatformEffectExecutor {
             destroy_space: Vec::new(),
             move_space: Vec::new(),
         };
-        let mut unsupported_effects = 0usize;
+        let mut action_batch = ActionEffectBatch {
+            close: Vec::new(),
+            quit_app: Vec::new(),
+            minimize: Vec::new(),
+            fullscreen: Vec::new(),
+            notifications: Vec::new(),
+        };
         for effect in effects {
             match effect {
                 Effect::Place { id, frame } => targets.push((*id, *frame)),
@@ -175,24 +193,17 @@ impl PlatformEffectExecutor {
                     space,
                     target_index,
                 } => space_batch.move_space.push((*space, *target_index)),
-                other => {
-                    unsupported_effects += 1;
-                    let mut fields = BTreeMap::new();
-                    fields.insert("effect".into(), format!("{other:?}"));
-                    ctx.diagnostics.report(DiagnosticEvent::new(
-                        DiagnosticLevel::Notice,
-                        "semantic effect not yet handled by executor",
-                        fields,
-                        BTreeMap::new(),
-                    ));
+                Effect::Close { id } => action_batch.close.push(*id),
+                Effect::QuitApp { pid } => action_batch.quit_app.push(*pid),
+                Effect::Minimize { id } => action_batch.minimize.push(*id),
+                Effect::Fullscreen { id, enter } => action_batch.fullscreen.push((*id, *enter)),
+                Effect::Notify(notification) => {
+                    action_batch.notifications.push(notification.clone())
                 }
             }
         }
 
-        let mut summary = EffectExecutionSummary {
-            unsupported_effects,
-            ..EffectExecutionSummary::default()
-        };
+        let mut summary = EffectExecutionSummary::default();
 
         for id in hide_targets {
             let Some(surface) = identity.active_surface(id) else {
@@ -321,7 +332,7 @@ impl PlatformEffectExecutor {
             && raise_targets.is_empty()
             && warp_targets.is_empty()
             && space_batch.is_empty()
-            && unsupported_effects == 0
+            && action_batch.is_empty()
         {
             summary.skipped_unchanged = true;
         }
@@ -414,6 +425,17 @@ impl PlatformEffectExecutor {
             );
         }
 
+        if !action_batch.is_empty() {
+            execute_action_effects(
+                self,
+                action_batch,
+                screen_bounds,
+                identity,
+                ctx,
+                &mut summary,
+            );
+        }
+
         summary
     }
 }
@@ -454,7 +476,7 @@ pub(super) fn report_missing_surface(
     ));
 }
 
-fn report_window_effect_error(
+pub(super) fn report_window_effect_error(
     diagnostics: &dyn slat_domain::DiagnosticsReporting,
     message: &str,
     surface: WindowId,

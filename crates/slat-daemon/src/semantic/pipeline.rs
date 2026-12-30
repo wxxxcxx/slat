@@ -5,7 +5,7 @@ use super::executor::EffectPassParams;
 use super::{EchoCheck, EffectExecutionSummary, PlatformEffectExecutor, PlatformEventConverger};
 use slat_core::{
     CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams, CoreMachine,
-    DisplayId, FocusSnapshot, Rect, SpaceId, SpaceTarget,
+    DisplayId, FocusSnapshot, ProcessId, Rect, SpaceId, SpaceTarget,
 };
 use slat_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, LayoutConfig,
@@ -39,19 +39,12 @@ pub(crate) struct SemanticTilingPipeline {
 
 impl SemanticTilingPipeline {
     pub(crate) fn new(config: LayoutConfig) -> Self {
-        let params = CoreLayoutParams {
-            space_padding: config.space_padding,
-            container_padding: config.container_padding,
-            ratio_presets: config.ratio_presets.clone(),
-            ratio_step: config.ratio_step,
-            focus_wrapping: config.focus_wrapping,
-            warp_pointer_on_focus: false,
-        };
-        Self {
-            converger: PlatformEventConverger::new(),
-            core: CoreMachine::with_layout_params(params),
-            executor: PlatformEffectExecutor::new(config),
-        }
+        Self::with_warp_pointer_on_focus(config, false)
+    }
+
+    pub(crate) fn with_protected_pid(mut self, pid: ProcessId) -> Self {
+        self.core.set_protected_pid(Some(pid));
+        self
     }
 
     pub(crate) fn with_warp_pointer_on_focus(config: LayoutConfig, warp: bool) -> Self {
@@ -65,25 +58,16 @@ impl SemanticTilingPipeline {
         };
         Self {
             converger: PlatformEventConverger::new(),
-            core: CoreMachine::with_layout_params(params),
+            core: CoreMachine::with_layout_params(params)
+                .with_protected_pid(ProcessId(std::process::id() as i32)),
             executor: PlatformEffectExecutor::new(config),
         }
     }
 
     pub(crate) fn with_rules(config: LayoutConfig, rules: slat_core::RuleSet) -> Self {
-        let params = CoreLayoutParams {
-            space_padding: config.space_padding,
-            container_padding: config.container_padding,
-            ratio_presets: config.ratio_presets.clone(),
-            ratio_step: config.ratio_step,
-            focus_wrapping: config.focus_wrapping,
-            warp_pointer_on_focus: false,
-        };
-        Self {
-            converger: PlatformEventConverger::new(),
-            core: CoreMachine::with_layout_params(params).with_rules(rules),
-            executor: PlatformEffectExecutor::new(config),
-        }
+        let mut pipeline = Self::new(config);
+        pipeline.core.set_rules(rules);
+        pipeline
     }
 
     pub(crate) fn core(&self) -> &CoreMachine {
@@ -160,6 +144,12 @@ impl SemanticTilingPipeline {
                 ..EffectExecutionSummary::default()
             };
         };
+        if let slat_core::CoreEvent::WindowAppeared { ref facts } = event
+            && let Some(frame) = live.frame
+        {
+            self.executor
+                .record_original_frame_if_absent(facts.id, frame);
+        }
         let effects = self.core.handle_event(event);
         self.run_effects(&effects, PassOrigin::Reconcile, ctx)
     }
@@ -193,9 +183,44 @@ impl SemanticTilingPipeline {
         kind: CommandKind,
         ctx: &mut SemanticExecutionContext<'_>,
     ) -> (CommandOutcome, EffectExecutionSummary) {
-        let live_focus = match ctx.desktop.focused_window() {
-            Ok(Some(live)) => self.converger.logical_id_for_surface(live.id()),
-            Ok(None) => None,
+        let is_system_window_action = matches!(
+            kind,
+            CommandKind::CloseWindow | CommandKind::Fullscreen(_) | CommandKind::Minimize
+        );
+        let (live_focus, focused_is_full_screen) = match ctx.desktop.focused_window() {
+            Ok(Some(live)) => {
+                let logical = if is_system_window_action {
+                    Some(
+                        self.converger
+                            .resolve_or_register_surface(live.id(), live.window.pid),
+                    )
+                } else {
+                    self.converger.logical_id_for_surface(live.id())
+                };
+                let is_fs = if matches!(kind, CommandKind::Fullscreen(_)) {
+                    let from_control = match ctx.desktop.control_state(live.id()) {
+                        Ok(Some(state)) => state.is_full_screen,
+                        Ok(None) => false,
+                        Err(error) => {
+                            let mut fields = BTreeMap::new();
+                            fields.insert("window".into(), live.id().0.to_string());
+                            fields.insert("error".into(), error.to_string());
+                            ctx.diagnostics.report(DiagnosticEvent::new(
+                                DiagnosticLevel::Notice,
+                                "semantic fullscreen control state read failed",
+                                fields,
+                                BTreeMap::new(),
+                            ));
+                            false
+                        }
+                    };
+                    Some(live.is_full_screen || from_control)
+                } else {
+                    None
+                };
+                (logical, is_fs)
+            }
+            Ok(None) => (None, None),
             Err(error) => {
                 let mut fields = BTreeMap::new();
                 fields.insert("error".into(), error.to_string());
@@ -205,15 +230,39 @@ impl SemanticTilingPipeline {
                     fields,
                     BTreeMap::new(),
                 ));
-                if matches!(kind, CommandKind::Focus(_)) || kind.requires_focused_window() {
+                if matches!(kind, CommandKind::Focus(_)) {
                     return (
                         CommandOutcome::Rejected(CommandRejection::NoFocusedWindow),
                         EffectExecutionSummary::default(),
                     );
                 }
-                None
+                (None, None)
             }
         };
+        let (frontmost_pid, frontmost_bundle_id, frontmost_executable_name) =
+            if matches!(kind, CommandKind::QuitApp) {
+                match ctx.desktop.frontmost_application() {
+                    Ok(Some(app)) => (
+                        Some(ProcessId(app.pid)),
+                        app.bundle_identifier,
+                        app.executable_name,
+                    ),
+                    Ok(None) => (None, None, None),
+                    Err(error) => {
+                        let mut fields = BTreeMap::new();
+                        fields.insert("error".into(), error.to_string());
+                        ctx.diagnostics.report(DiagnosticEvent::new(
+                            DiagnosticLevel::Notice,
+                            "semantic frontmost application read failed",
+                            fields,
+                            BTreeMap::new(),
+                        ));
+                        (None, None, None)
+                    }
+                }
+            } else {
+                (None, None, None)
+            };
         // ADR-0039: accumulate rapid relative SwitchSpace steps from the
         // platform's in-flight transition target below the semantic boundary.
         let kind = self.chain_in_flight_space_step(kind);
@@ -222,12 +271,17 @@ impl SemanticTilingPipeline {
             _ => PassOrigin::Command,
         };
         let is_toggle_floating = matches!(kind, CommandKind::ToggleFloating);
+        let was_tiling_enabled = self.core.is_tiling_enabled();
+        let is_toggle_tiling = matches!(kind, CommandKind::ToggleTiling);
         let command = CoreCommand::new(
             kind,
             FocusSnapshot {
                 window: live_focus,
+                frontmost_pid,
+                frontmost_bundle_id,
+                frontmost_executable_name,
+                focused_is_full_screen,
                 active_display: self.core.active_display().cloned(),
-                ..FocusSnapshot::default()
             },
         );
         let (outcome, effects) = self.core.handle_command(command);
@@ -252,6 +306,15 @@ impl SemanticTilingPipeline {
             pre_released.push(toggled_id);
         }
         let mut summary = self.run_effects(&effects, origin, ctx);
+        if is_toggle_tiling && was_tiling_enabled && !self.core.is_tiling_enabled() {
+            let bounds = self.active_screen_bounds().unwrap_or_default();
+            self.executor.restore_all_on_toggle_off(
+                bounds,
+                self.converger.identity(),
+                ctx,
+                &mut summary,
+            );
+        }
         summary.released_proxies.extend(pre_released);
         (outcome, summary)
     }

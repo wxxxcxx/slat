@@ -4,6 +4,7 @@
 //! See ADR-0048 for the core hard invariants, the five platform event
 //! guarantees, and full-target effect diff semantics.
 
+mod action_commands;
 mod commands;
 mod effects;
 mod events;
@@ -16,6 +17,8 @@ mod space_commands;
 mod tiling_commands;
 mod window_events;
 
+#[cfg(test)]
+mod action_tests;
 #[cfg(test)]
 mod floating_tests;
 #[cfg(test)]
