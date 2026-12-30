@@ -233,3 +233,107 @@ pub(crate) struct TestObserver {
     pub(crate) event_calls: Rc<RefCell<Vec<ProcessId>>>,
     pub(crate) event_failures: Rc<RefCell<BTreeMap<ProcessId, String>>>,
 }
+
+/// Adapts the two legacy test presentation ports to the daemon's single
+/// `Presentation` seam. Every sync forwards in the same order the daemon used
+/// to call them, so the recorded events stay comparable.
+pub(crate) struct DualPresentation {
+    backdrop: Box<dyn BackdropPresenting>,
+    interaction: Box<dyn InteractionPresenting>,
+}
+
+impl DualPresentation {
+    pub(crate) fn new(
+        backdrop: Box<dyn BackdropPresenting>,
+        interaction: Box<dyn InteractionPresenting>,
+    ) -> Self {
+        Self {
+            backdrop,
+            interaction,
+        }
+    }
+
+    fn domain_text(text: &slat_platform_api::ToastText) -> slat_domain::ToastText {
+        let level = match text.level {
+            slat_platform_api::ToastLevel::Info => slat_domain::ToastLevel::Info,
+            slat_platform_api::ToastLevel::Success => slat_domain::ToastLevel::Success,
+            slat_platform_api::ToastLevel::Warning => slat_domain::ToastLevel::Warning,
+            slat_platform_api::ToastLevel::Error => slat_domain::ToastLevel::Error,
+        };
+        slat_domain::ToastText {
+            primary: text.primary.clone(),
+            secondary: text.secondary.clone(),
+            level,
+            duration_ms: text.duration_ms,
+        }
+    }
+}
+
+impl slat_platform_api::Presentation for DualPresentation {
+    fn sync_backdrop(&mut self, space: Option<SpaceId>, surfaces: &[BackdropSurface]) {
+        self.backdrop.present(space, surfaces);
+    }
+
+    fn sync_slot_drag_handle(
+        &mut self,
+        space: SpaceId,
+        placement: Option<slat_platform_api::SlotDragHandlePlacement>,
+    ) {
+        self.interaction
+            .update_slot_drag_handle_for_space(space, placement);
+    }
+
+    fn sync_split_handles(
+        &mut self,
+        space: SpaceId,
+        placements: &[slat_platform_api::SplitHandlePlacement],
+    ) {
+        self.interaction
+            .update_split_handles_for_space(space, placements);
+    }
+
+    fn sync_toast_displays(&mut self, displays: &[slat_platform_api::ToastDisplayAnchor]) {
+        let anchors: Vec<(DisplayId, Rect)> = displays
+            .iter()
+            .map(|anchor| (anchor.display.clone(), anchor.display_frame))
+            .collect();
+        self.interaction.sync_toast_displays(&anchors);
+    }
+
+    fn clear_interaction(&mut self) {
+        self.interaction.clear_interaction_presentation();
+    }
+
+    fn retain_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
+        self.backdrop.retain_spaces(spaces);
+        self.interaction.retain_split_handle_spaces(spaces);
+    }
+
+    fn set_cursor(&mut self, cursor: PointerCursor) {
+        self.interaction.set_cursor(cursor);
+    }
+
+    fn present_toast(
+        &mut self,
+        display: &DisplayId,
+        frame: slat_platform_api::ToastFrame,
+        text: &slat_platform_api::ToastText,
+        spec: &slat_platform_api::ToastSpec,
+    ) {
+        let text = Self::domain_text(text);
+        let spec = slat_domain::ToastPresentationSpec {
+            duration_ms: spec.duration_ms,
+            fade_ms: spec.fade_ms,
+            ..slat_domain::ToastPresentationSpec::default()
+        };
+        self.interaction.present_toast(
+            display,
+            frame.display_frame,
+            frame.visible_frame,
+            &text,
+            &spec,
+        );
+    }
+
+    fn set_standin_controls_enabled(&mut self, _enabled: bool) {}
+}

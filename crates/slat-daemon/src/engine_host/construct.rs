@@ -3,11 +3,27 @@ use slat_domain::FrameAnimationSpec;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
-    D: super::EngineDesktop + Clone,
-    W: WindowWriting + Clone,
+    D: super::EngineDesktop + Clone + 'static,
+    W: WindowWriting + Clone + 'static,
     G: DiagnosticsReporting,
 {
+    #[cfg(test)]
     pub(crate) fn new(config: LayoutConfig, dependencies: EngineHostDependencies<D, W, G>) -> Self {
+        let platform = super::platform::HostPlatform {
+            desktop: dependencies.desktop.clone(),
+            writer: dependencies.writer.clone(),
+        };
+        Self::new_with_platform(config, dependencies, Box::new(platform))
+    }
+
+    /// Construct the host over the injected `Platform` seam. Production passes
+    /// the implementation package's `MacosPlatform`; `new` keeps the legacy
+    /// adapter for unit tests and probes.
+    pub(crate) fn new_with_platform(
+        config: LayoutConfig,
+        dependencies: EngineHostDependencies<D, W, G>,
+        platform: Box<dyn slat_platform_api::Platform>,
+    ) -> Self {
         let space_switch_animation = config.space_switch_animation;
         let space_stretch_duration_ms = config.space_stretch_duration_ms;
         // The one presentation decision point (ADR-0042): which strategy
@@ -58,17 +74,13 @@ where
             ));
         }
         let own_pid = slat_domain::ProcessId(std::process::id() as i32);
-        let platform = super::platform::HostPlatform {
-            desktop: desktop.clone(),
-            writer: writer.clone(),
-            advanced: Vec::new(),
-        };
         let mut engine_config = slat_engine::EngineConfig::new(own_pid);
-        // Ticket 03 keeps the legacy WindowWriting chain as the live write
-        // path; the engine owns ledger/confirmation while `write_desired` is
-        // enabled once the real primitive seam lands.
+        // Ticket 07a keeps the legacy WindowWriting chain as the live write
+        // path until the core-owned desired state covers the full feature set;
+        // the engine still observes through the implementation platform.
         engine_config.write_desired = false;
-        let engine = slat_engine::Engine::with_config(platform, engine_config);
+        let engine =
+            slat_engine::Engine::with_config(platform::LivePlatform::new(platform), engine_config);
         let core_layout_params = slat_core::CoreLayoutParams {
             space_padding: config.space_padding,
             container_padding: config.container_padding,
@@ -96,9 +108,12 @@ where
             scheduler: ReconcileScheduler::new(),
             completed_reconciles: 0,
             managed_processes: Vec::new(),
-            backdrop: ui.backdrop,
+            presentation_port: {
+                let mut presentation = ui.presentation;
+                presentation.set_standin_controls_enabled(controls_presentation.enabled);
+                presentation
+            },
             backdrop_presentation,
-            interaction: ui.interaction,
             profile_store: profile_store.clone(),
             split_handle_drag: SplitHandleDrag::default(),
             split_handle_profile_changed: false,

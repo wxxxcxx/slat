@@ -33,6 +33,24 @@
 use super::*;
 use slat_domain::{ToastPresentationSpec, ToastText, WindowClass};
 
+/// Translate a domain Toast scene into the platform-neutral semantic text of
+/// the `Presentation` seam. The copy, level and duration override cross
+/// unchanged; only the vocabulary changes crate.
+fn api_toast_text(text: &ToastText) -> slat_platform_api::ToastText {
+    let level = match text.level {
+        slat_domain::ToastLevel::Info => slat_platform_api::ToastLevel::Info,
+        slat_domain::ToastLevel::Success => slat_platform_api::ToastLevel::Success,
+        slat_domain::ToastLevel::Warning => slat_platform_api::ToastLevel::Warning,
+        slat_domain::ToastLevel::Error => slat_platform_api::ToastLevel::Error,
+    };
+    slat_platform_api::ToastText {
+        primary: text.primary.clone(),
+        secondary: text.secondary.clone(),
+        level,
+        duration_ms: text.duration_ms,
+    }
+}
+
 /// The daemon's Space-Toast state: the last Space the engine presented.
 ///
 /// A `None` means no Space has been observed yet; the first observation is the
@@ -181,11 +199,15 @@ where
     /// refresh paths that already read the display inventory, so this adds no
     /// system call of its own.
     pub(in crate::engine_host) fn sync_toast_windows(&mut self, displays: &[DisplayInfo]) {
-        let anchors: Vec<_> = displays
+        let anchors: Vec<slat_platform_api::ToastDisplayAnchor> = displays
             .iter()
-            .map(|display| (display.id.clone(), display.frame))
+            .map(|display| slat_platform_api::ToastDisplayAnchor {
+                display: display.id.clone(),
+                display_frame: display.frame,
+                visible_frame: display.visible_frame,
+            })
             .collect();
-        self.interaction.sync_toast_displays(&anchors);
+        self.presentation_port.sync_toast_displays(&anchors);
     }
 
     /// The one funnel every scene presents through: the config switch and the
@@ -200,12 +222,17 @@ where
         let Some(spec) = ToastPresentationSpec::from_config(&self.spaces.config().toast) else {
             return;
         };
-        self.interaction.present_toast(
+        self.presentation_port.present_toast(
             &display.id,
-            display.frame,
-            display.visible_frame,
-            text,
-            &spec,
+            slat_platform_api::ToastFrame {
+                display_frame: display.frame,
+                visible_frame: display.visible_frame,
+            },
+            &api_toast_text(text),
+            &slat_platform_api::ToastSpec {
+                duration_ms: spec.duration_ms,
+                fade_ms: spec.fade_ms,
+            },
         );
     }
 

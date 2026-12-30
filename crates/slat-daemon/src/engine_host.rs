@@ -70,23 +70,23 @@ use crate::standin_host::{StandInHost, StandInTeardown};
 use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
 use slat_domain::{
-    BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, CloseWindowOutcome,
-    ContainerId, ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection,
-    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
-    DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue,
-    FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner, FrameAnimationSpec,
-    FullscreenOutcome, GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding,
-    KnownSpaces, LayoutConfig, LayoutPassReport, LayoutRatioAction, LayoutWindowStatus,
-    LogicalWindowId, MaximizeOutcome, PauseReason, PointerEventObserving, PointerReading,
-    PointerWriting, ProcessId, QuitAppOutcome, Rect, RuleAction, RuleApplication, RuleDecision,
-    RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId,
-    SpaceSwitchAnimation, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
-    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInPresenter,
-    StandInWrite, SurfaceId, SystemEventObserving, Window, WindowClass, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
-    WriteIntent, WriteKind, backdrop_surfaces, current_space_is_fullscreen, resolve_display_target,
-    resolve_space_target, split_handle_placements,
+    BackdropCandidates, BackdropPresentationSpec, CloseWindowOutcome, ContainerId,
+    ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent,
+    DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
+    DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
+    FloatingMoveOutcome, FocusDirection, FocusOwner, FrameAnimationSpec, FullscreenOutcome,
+    GeometryOutcome, HotkeyCommand, KeyBinding, KnownSpaces, LayoutConfig, LayoutPassReport,
+    LayoutRatioAction, LayoutWindowStatus, LogicalWindowId, MaximizeOutcome, PauseReason,
+    PointerEventObserving, PointerReading, PointerWriting, ProcessId, QuitAppOutcome, Rect,
+    RuleAction, RuleApplication, RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet,
+    SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
+    StageManagerObserving, StandInLanding, StandInPresenter, StandInWrite, SurfaceId,
+    SystemEventObserving, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
+    WindowLayer, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent, WriteKind, backdrop_surfaces,
+    current_space_is_fullscreen, resolve_display_target, resolve_space_target,
+    split_handle_placements,
 };
 use slat_engine::{ReconcileGate, ReconcileScheduler};
 use space::SpaceSwitchSequencer;
@@ -114,8 +114,7 @@ fn describe_rect(rect: Rect) -> String {
 
 pub(crate) struct EngineUiPorts {
     standins: StandInHost,
-    backdrop: Box<dyn BackdropPresenting>,
-    interaction: Box<dyn InteractionPresenting>,
+    presentation: Box<dyn slat_platform_api::Presentation>,
 }
 
 pub(crate) struct EngineHostDependencies<D, W, G> {
@@ -134,13 +133,11 @@ pub(crate) struct EngineHostDependencies<D, W, G> {
 impl EngineUiPorts {
     pub(crate) fn new(
         standins: StandInHost,
-        backdrop: Box<dyn BackdropPresenting>,
-        interaction: Box<dyn InteractionPresenting>,
+        presentation: Box<dyn slat_platform_api::Presentation>,
     ) -> Self {
         Self {
             standins,
-            backdrop,
-            interaction,
+            presentation,
         }
     }
 }
@@ -179,9 +176,11 @@ where
     scheduler: ReconcileScheduler,
     completed_reconciles: u64,
     managed_processes: Vec<ProcessId>,
-    backdrop: Box<dyn BackdropPresenting>,
+    /// The implementation package's declarative presentation seam. The daemon
+    /// hands it full state; diffing and every layer cache live in the
+    /// implementation.
+    presentation_port: Box<dyn slat_platform_api::Presentation>,
     backdrop_presentation: BackdropPresentationSpec,
-    interaction: Box<dyn InteractionPresenting>,
     profile_store: SlotProfileStore,
     split_handle_drag: SplitHandleDrag,
     split_handle_profile_changed: bool,
@@ -274,7 +273,9 @@ where
     floating_settle: Option<floating::FloatingSettle>,
     /// Two-phase convergence engine owning the desired ledger, settlement
     /// confirmer, and frame timeline over opaque `PlatformWindow` handles.
-    engine: slat_engine::Engine<platform::HostPlatform<D, W>>,
+    /// In production the injected platform is the implementation package's
+    /// `MacosPlatform`; unit tests keep the legacy `HostPlatform` adapter.
+    engine: slat_engine::Engine<platform::LivePlatform>,
     /// Geometry diff and settlement counters.
     shadow_stats: slat_engine::ShadowDiffStats,
     /// Whether the last converge reported convergence. A converged engine

@@ -278,8 +278,10 @@ pub(crate) fn host_with_state_and_config_and_observer(
             stage_manager,
             ui: EngineUiPorts::new(
                 stand_ins,
-                Box::new(TestBackdrop(state.clone())),
-                interaction,
+                Box::new(DualPresentation::new(
+                    Box::new(TestBackdrop(state.clone())),
+                    interaction,
+                )),
             ),
             profile_store: crate::profile_store::SlotProfileStore::default(),
         },

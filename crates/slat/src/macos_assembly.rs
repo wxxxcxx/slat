@@ -85,10 +85,15 @@ impl PlatformAssembly for MacosAssembly {
             underlay_diagnostics,
             interaction_diagnostics,
         )?;
+        let presentation = slat_platform_macos::MacosPresentation::new(backdrop, interaction);
         Ok(UiPresenters {
-            backdrop,
-            interaction,
+            presentation: Box::new(presentation),
         })
+    }
+
+    fn platform(&self) -> Result<Box<dyn slat_platform_api::Platform>, String> {
+        let platform = slat_platform_macos::build_platform()?;
+        Ok(Box::new(platform))
     }
 
     fn standin_presenter(

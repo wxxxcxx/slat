@@ -114,10 +114,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
     // owns both presenters and dispatches each backdrop surface by its
     // presentation level (D2); the daemon call sites stay
     // `present(space, surfaces)`.
-    let UiPresenters {
-        backdrop,
-        interaction: interaction_port,
-    } = assembly
+    let UiPresenters { presentation } = assembly
         .presenters(
             backdrop_presentation,
             interaction_presentation,
@@ -199,7 +196,8 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
         ))),
         Some(Arc::clone(&switch_pending)),
     );
-    let mut engine = EngineHost::new(
+    let engine_platform = assembly.platform()?;
+    let mut engine = EngineHost::new_with_platform(
         engine_config,
         EngineHostDependencies {
             // The engine's desktop reads every snapshot generation, so it
@@ -219,9 +217,10 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
             events,
             pointer,
             stage_manager,
-            ui: EngineUiPorts::new(standins, backdrop, interaction_port),
+            ui: EngineUiPorts::new(standins, presentation),
             profile_store: SlotProfileStore::at(profile_path),
         },
+        engine_platform,
     );
     engine.set_rule_set(rule_set);
     engine.set_pending_switch_slot(Rc::clone(&switch_override));

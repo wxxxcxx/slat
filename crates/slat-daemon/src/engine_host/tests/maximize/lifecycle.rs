@@ -208,8 +208,10 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
                 stage_manager: Box::new(FakeStageManager::default()),
                 ui: EngineUiPorts::new(
                     TestStandIns::default().into(),
-                    Box::new(TestBackdrop(world.clone())),
-                    Box::new(TestInteraction),
+                    Box::new(DualPresentation::new(
+                        Box::new(TestBackdrop(world.clone())),
+                        Box::new(TestInteraction),
+                    )),
                 ),
                 profile_store: crate::profile_store::SlotProfileStore::default(),
             },

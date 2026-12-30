@@ -54,8 +54,10 @@ pub(crate) fn host_with_standin_space_probe(
             stage_manager: Box::new(FakeStageManager::default()),
             ui: EngineUiPorts::new(
                 standins,
-                Box::new(TestBackdrop(state.clone())),
-                Box::new(TestInteraction),
+                Box::new(DualPresentation::new(
+                    Box::new(TestBackdrop(state.clone())),
+                    Box::new(TestInteraction),
+                )),
             ),
             profile_store: crate::profile_store::SlotProfileStore::default(),
         },

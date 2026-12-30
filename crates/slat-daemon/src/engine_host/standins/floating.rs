@@ -12,13 +12,13 @@ where
             // A global clear is a hover-context reset too: nothing may stay
             // revealed across a pause or tiling-off (ADR-0043 §5).
             self.reset_overlay_reveal_context();
-            self.interaction.clear_interaction_presentation();
-            self.backdrop.present(None, &[]);
+            self.presentation_port.clear_interaction();
+            self.presentation_port.sync_backdrop(None, &[]);
             return;
         }
         if !self.desktop_io_enabled {
             self.hide_slot_drag_handle(current_space);
-            self.backdrop.present(None, &[]);
+            self.presentation_port.sync_backdrop(None, &[]);
             return;
         }
         if let Some(space) = current_space
@@ -32,17 +32,17 @@ where
             // the stale Space instead and let the next pass present the real
             // one.
             self.hide_slot_drag_handle(current_space);
-            self.backdrop.present(current_space, &[]);
+            self.presentation_port.sync_backdrop(current_space, &[]);
             return;
         }
         let Some(display) = self.target_display() else {
             self.hide_slot_drag_handle(current_space);
-            self.backdrop.present(None, &[]);
+            self.presentation_port.sync_backdrop(None, &[]);
             return;
         };
         let Some(view) = self.spaces.current_view() else {
             self.hide_slot_drag_handle(current_space);
-            self.backdrop.present(None, &[]);
+            self.presentation_port.sync_backdrop(None, &[]);
             return;
         };
         let tree = view.spine_tree();
@@ -126,7 +126,8 @@ where
         // region and the maximized ring) must reach its presenter: the ring
         // draws in the space a covering window leaves uncovered, and a resize
         // region has no window of its own to be covered by.
-        self.backdrop.present(current_space, &surfaces);
+        self.presentation_port
+            .sync_backdrop(current_space, &surfaces);
     }
 
     pub(crate) fn poll_session_window_set(&mut self) {

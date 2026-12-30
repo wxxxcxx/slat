@@ -250,7 +250,13 @@ pub(crate) fn host_with_scripted_config_and_store(
             events: Box::new(scenario.events),
             pointer: Box::new(scenario.pointer),
             stage_manager: Box::new(scenario.stage_manager),
-            ui: EngineUiPorts::new(stand_ins, Box::new(NullBackdrop), Box::new(TestInteraction)),
+            ui: EngineUiPorts::new(
+                stand_ins,
+                Box::new(DualPresentation::new(
+                    Box::new(NullBackdrop),
+                    Box::new(TestInteraction),
+                )),
+            ),
             profile_store,
         },
     )

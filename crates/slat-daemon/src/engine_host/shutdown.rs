@@ -23,8 +23,8 @@ where
         self.cancel_all_pointer_interactions();
         // Cancelling gestures no longer retires the overlay windows, so the
         // stop path explicitly destroys every resident handle.
-        self.interaction
-            .retain_split_handle_spaces(&std::collections::BTreeSet::new());
+        self.presentation_port
+            .retain_spaces(&std::collections::BTreeSet::new());
         self.observer.stop();
         self.events.stop();
         self.pointer.stop();
@@ -50,7 +50,7 @@ where
                 BTreeMap::new(),
             ));
         }
-        self.backdrop.present(None, &[]);
+        self.presentation_port.sync_backdrop(None, &[]);
         // Proxy windows are resident: dismiss only hides them, so shutdown
         // must retire the instances explicitly and clear pending rebuilds.
         self.standins.teardown(StandInTeardown::RetireAll);

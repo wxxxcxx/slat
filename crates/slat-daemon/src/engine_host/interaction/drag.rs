@@ -317,7 +317,7 @@ where
         } else {
             self.idle_pointer_cursor_at(point)
         };
-        self.interaction.set_cursor(cursor);
+        self.presentation_port.set_cursor(cursor);
     }
 
     /// The cursor for a pointer that no gesture owns: the Split Divider the
@@ -423,14 +423,14 @@ where
         // presentation pass. Clear its surfaces now so a stale drag outline is
         // never revealed when the user returns.
         if let Some(space) = canceled_space {
-            self.backdrop.present(Some(space), &[]);
+            self.presentation_port.sync_backdrop(Some(space), &[]);
         }
         self.present_backdrop();
         self.set_drag_producer(DragGateProducer::SlotDrag, false);
         // A cancel flies the lifted cover home and restores the real window;
         // the cursor is restored last so it is the final pointer delivery.
         self.land_slot_drag(landing, false);
-        self.interaction.set_cursor(PointerCursor::Arrow);
+        self.presentation_port.set_cursor(PointerCursor::Arrow);
     }
 
     /// Lands the Split Handle release commit (ADR-0044 §6): the gesture
@@ -495,6 +495,6 @@ where
         self.land_slot_drag(landing, false);
         self.set_drag_producer(DragGateProducer::SlotDrag, false);
         self.present_backdrop();
-        self.interaction.set_cursor(PointerCursor::Arrow);
+        self.presentation_port.set_cursor(PointerCursor::Arrow);
     }
 }

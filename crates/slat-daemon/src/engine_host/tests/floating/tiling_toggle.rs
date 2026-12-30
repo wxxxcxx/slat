@@ -338,8 +338,10 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
                 stage_manager: Box::new(FakeStageManager::default()),
                 ui: EngineUiPorts::new(
                     standins.clone().into(),
-                    Box::new(TestBackdrop(state.clone())),
-                    Box::new(TestInteraction),
+                    Box::new(DualPresentation::new(
+                        Box::new(TestBackdrop(state.clone())),
+                        Box::new(TestInteraction),
+                    )),
                 ),
                 profile_store: crate::profile_store::SlotProfileStore::default(),
             },

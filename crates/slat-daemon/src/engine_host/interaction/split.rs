@@ -322,6 +322,6 @@ where
         }
         self.present_backdrop();
         self.set_drag_producer(DragGateProducer::SplitHandle, false);
-        self.interaction.set_cursor(PointerCursor::Arrow);
+        self.presentation_port.set_cursor(PointerCursor::Arrow);
     }
 }

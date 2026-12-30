@@ -572,8 +572,10 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
             stage_manager: Box::new(FakeStageManager::default()),
             ui: EngineUiPorts::new(
                 host_standins,
-                Box::new(TestBackdrop(state.clone())),
-                Box::new(TestInteraction),
+                Box::new(DualPresentation::new(
+                    Box::new(TestBackdrop(state.clone())),
+                    Box::new(TestInteraction),
+                )),
             ),
             profile_store: crate::profile_store::SlotProfileStore::default(),
         },
@@ -741,8 +743,10 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
             stage_manager: Box::new(FakeStageManager::default()),
             ui: EngineUiPorts::new(
                 host_standins,
-                Box::new(TestBackdrop(state.clone())),
-                Box::new(TestInteraction),
+                Box::new(DualPresentation::new(
+                    Box::new(TestBackdrop(state.clone())),
+                    Box::new(TestInteraction),
+                )),
             ),
             profile_store: crate::profile_store::SlotProfileStore::default(),
         },

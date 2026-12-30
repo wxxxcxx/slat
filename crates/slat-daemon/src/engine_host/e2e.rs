@@ -37,8 +37,8 @@ where
             })
             .unwrap_or_default();
         if let Some(space) = self.spaces.current_space() {
-            self.interaction
-                .update_split_handles_for_space(space, &placements);
+            self.presentation_port
+                .sync_split_handles(space, &placements);
         }
         // The fixture's desktop is the only focus source here: desktop IO is
         // off, so no focus command can activate anything on the real desktop.

@@ -2,12 +2,11 @@
 //! package and injects it here, so the daemon never names macOS types.
 
 use slat_domain::{
-    BackdropPresentationSpec, BackdropPresenting, Capture, DiagnosticsReporting,
-    DisplayAndSpaceReading, InteractionPresentationSpec, InteractionPresenting, KeyBinding,
-    PointerEventObserving, PointerReading, PointerWriting, SpaceSwitching, StageManagerObserving,
-    StandInControlsPresentationSpec, StandInPresentationSpec, StandInPresenter,
-    StandInResidentChromeSpec, SystemEventObserving, WindowObserving, WindowReading,
-    WindowSpaceMoving, WindowWriting,
+    BackdropPresentationSpec, Capture, DiagnosticsReporting, DisplayAndSpaceReading,
+    InteractionPresentationSpec, KeyBinding, PointerEventObserving, PointerReading, PointerWriting,
+    SpaceSwitching, StageManagerObserving, StandInControlsPresentationSpec,
+    StandInPresentationSpec, StandInPresenter, StandInResidentChromeSpec, SystemEventObserving,
+    WindowObserving, WindowReading, WindowSpaceMoving, WindowWriting,
 };
 use slat_platform_api::HotkeyStartReport;
 use std::path::Path;
@@ -21,10 +20,10 @@ pub struct ObservationSources {
     pub event_sources: Box<dyn SystemEventObserving>,
 }
 
-/// Semantic presentation ports built by the implementation package.
+/// The implementation package's declaration presentation seam built at the
+/// composition root (`MacosPresentation` in production).
 pub struct UiPresenters {
-    pub backdrop: Box<dyn BackdropPresenting>,
-    pub interaction: Box<dyn InteractionPresenting>,
+    pub presentation: Box<dyn slat_platform_api::Presentation>,
 }
 
 /// Main-queue dispatch used by the single tick scheduler and its wake signal.
@@ -75,6 +74,9 @@ pub trait PlatformAssembly: Clone + 'static {
         underlay_diagnostics: Box<dyn DiagnosticsReporting>,
         interaction_diagnostics: Box<dyn DiagnosticsReporting>,
     ) -> Result<UiPresenters, String>;
+    /// Build the implementation package's live `Platform` primitive seam
+    /// (`MacosPlatform` in production). Must run on the AppKit main thread.
+    fn platform(&self) -> Result<Box<dyn slat_platform_api::Platform>, String>;
     fn standin_presenter(
         &self,
         presentation: StandInPresentationSpec,

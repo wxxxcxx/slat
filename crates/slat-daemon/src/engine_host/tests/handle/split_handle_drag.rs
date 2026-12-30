@@ -32,7 +32,10 @@ pub(crate) fn host_with_scripted_store_standins_and_interaction(
             events: Box::new(scenario.events),
             pointer: Box::new(scenario.pointer),
             stage_manager: Box::new(scenario.stage_manager),
-            ui: EngineUiPorts::new(stand_ins, Box::new(NullBackdrop), interaction),
+            ui: EngineUiPorts::new(
+                stand_ins,
+                Box::new(DualPresentation::new(Box::new(NullBackdrop), interaction)),
+            ),
             profile_store,
         },
     )

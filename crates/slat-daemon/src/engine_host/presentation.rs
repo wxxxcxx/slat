@@ -30,8 +30,8 @@ where
                 .unwrap_or_default()
         };
         self.stamp_divider_states(space, &mut placements);
-        self.interaction
-            .update_split_handles_for_space(space, &placements);
+        self.presentation_port
+            .sync_split_handles(space, &placements);
     }
 
     /// Delivers `placements` for `space` with each divider's painted state
@@ -44,8 +44,7 @@ where
     ) {
         let mut stamped = placements.to_vec();
         self.stamp_divider_states(space, &mut stamped);
-        self.interaction
-            .update_split_handles_for_space(space, &stamped);
+        self.presentation_port.sync_split_handles(space, &stamped);
     }
 
     /// Stamps the presenter's verdict onto placements of the current Space.
@@ -96,8 +95,7 @@ where
             .known_spaces()
             .into_iter()
             .collect::<BTreeSet<_>>();
-        self.interaction.retain_split_handle_spaces(&known_spaces);
-        self.backdrop.retain_spaces(&known_spaces);
+        self.presentation_port.retain_spaces(&known_spaces);
     }
 
     pub(super) fn cancel_pointer_interactions_outside_visible_spaces(&mut self) {
@@ -137,7 +135,7 @@ where
         self.cancel_all_pointer_interactions();
         self.reset_standin_controls();
         self.reset_overlay_reveal_context();
-        self.interaction.clear_interaction_presentation();
+        self.presentation_port.clear_interaction();
         let release_windows = self.presentation.release_proxy_windows();
         if release_windows.is_empty() {
             self.standins.teardown(StandInTeardown::DismissAll);
@@ -145,7 +143,7 @@ where
             self.standins
                 .teardown(StandInTeardown::DismissExcept(release_windows));
         }
-        self.backdrop.present(None, &[]);
+        self.presentation_port.sync_backdrop(None, &[]);
     }
 
     /// Present the focus a command just adopted: activate the window in the
@@ -171,7 +169,7 @@ where
             // when an explicit Space command triggers this refresh. The
             // windows stay resident.
             self.reset_overlay_reveal_context();
-            self.interaction.clear_interaction_presentation();
+            self.presentation_port.clear_interaction();
             return;
         }
         let visible = match self.visible_spaces() {
@@ -365,14 +363,7 @@ where
             .pointer_moved(ctx, point, &self.desktop, now);
         self.report_overlay_unreadable(update.unreadable_episode_started);
         if deliver_slot && update.slot != RevealChange::Unchanged {
-            match slot {
-                Some(placement) => self
-                    .interaction
-                    .update_slot_drag_handle_for_space(space, Some(placement)),
-                None => self
-                    .interaction
-                    .update_slot_drag_handle_for_space(space, None),
-            }
+            self.presentation_port.sync_slot_drag_handle(space, slot);
         }
         if update.divider != RevealChange::Unchanged {
             self.present_split_handles_with_divider_state(space, &dividers);
@@ -406,8 +397,7 @@ where
         let Some(mut placement) =
             display.and_then(|display| self.current_slot_drag_handle_placement_on(display))
         else {
-            self.interaction
-                .update_slot_drag_handle_for_space(space, None);
+            self.presentation_port.sync_slot_drag_handle(space, None);
             return;
         };
         let point = self.desktop.pointer_location().ok();
@@ -415,8 +405,8 @@ where
             .overlay_reveal
             .present_slot(&mut placement, point, &self.desktop, now);
         self.report_overlay_unreadable(update.unreadable_episode_started);
-        self.interaction
-            .update_slot_drag_handle_for_space(space, Some(placement));
+        self.presentation_port
+            .sync_slot_drag_handle(space, Some(placement));
     }
 
     /// One diagnostic per unreadable-stack episode: every Overlay member hides
@@ -442,8 +432,7 @@ where
         // carried across contexts such as a Space switch or a pause).
         self.overlay_reveal.reset_slot();
         if let Some(space) = space {
-            self.interaction
-                .update_slot_drag_handle_for_space(space, None);
+            self.presentation_port.sync_slot_drag_handle(space, None);
         }
     }
 
@@ -463,8 +452,8 @@ where
                 );
                 self.report_overlay_unreadable(update.unreadable_episode_started);
                 let space = placement.space_id;
-                self.interaction
-                    .update_slot_drag_handle_for_space(space, Some(placement));
+                self.presentation_port
+                    .sync_slot_drag_handle(space, Some(placement));
             }
             None => self.hide_slot_drag_handle(current_space),
         }

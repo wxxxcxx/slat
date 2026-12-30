@@ -663,8 +663,10 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
                 stage_manager: Box::new(FakeStageManager::default()),
                 ui: EngineUiPorts::new(
                     standins.clone().into(),
-                    Box::new(TestBackdrop(state.clone())),
-                    Box::new(TestInteraction),
+                    Box::new(DualPresentation::new(
+                        Box::new(TestBackdrop(state.clone())),
+                        Box::new(TestInteraction),
+                    )),
                 ),
                 profile_store: crate::profile_store::SlotProfileStore::default(),
             },
@@ -938,8 +940,10 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
                 stage_manager: Box::new(FakeStageManager::default()),
                 ui: EngineUiPorts::new(
                     standins.clone().into(),
-                    Box::new(TestBackdrop(state.clone())),
-                    Box::new(TestInteraction),
+                    Box::new(DualPresentation::new(
+                        Box::new(TestBackdrop(state.clone())),
+                        Box::new(TestInteraction),
+                    )),
                 ),
                 profile_store: crate::profile_store::SlotProfileStore::default(),
             },
