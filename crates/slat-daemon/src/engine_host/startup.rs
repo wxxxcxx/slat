@@ -47,6 +47,9 @@ where
             let _ = self.rescue();
             self.retile_and_apply();
         }
+        // Startup advisory writes (orphan rescue, initial layout pass) are
+        // captured as desired state; issue them before the first loop tick.
+        self.converge_desired_geometry_at(std::time::Instant::now());
     }
 
     fn start_stage_manager(&mut self) {

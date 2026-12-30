@@ -13,16 +13,24 @@ where
             desktop: dependencies.desktop.clone(),
             writer: dependencies.writer.clone(),
         };
-        Self::new_with_platform(config, dependencies, Box::new(platform))
+        Self::build_host(
+            config,
+            dependencies,
+            Box::new(platform),
+            false,
+            DesiredWriteBuffer::default(),
+        )
     }
 
-    /// Construct the host over the injected `Platform` seam. Production passes
-    /// the implementation package's `MacosPlatform`; `new` keeps the legacy
-    /// adapter for unit tests and probes.
-    pub(crate) fn new_with_platform(
+    /// Shared constructor: `engine_writes_geometry` selects the production
+    /// `write_desired` path (true) or the legacy WindowWriting path kept for
+    /// unit tests and probes (false).
+    pub(super) fn build_host(
         config: LayoutConfig,
         dependencies: EngineHostDependencies<D, W, G>,
         platform: Box<dyn slat_platform_api::Platform>,
+        engine_writes_geometry: bool,
+        desired_writes: DesiredWriteBuffer,
     ) -> Self {
         let space_switch_animation = config.space_switch_animation;
         let space_stretch_duration_ms = config.space_stretch_duration_ms;
@@ -75,10 +83,10 @@ where
         }
         let own_pid = slat_domain::ProcessId(std::process::id() as i32);
         let mut engine_config = slat_engine::EngineConfig::new(own_pid);
-        // Ticket 07a keeps the legacy WindowWriting chain as the live write
-        // path until the core-owned desired state covers the full feature set;
-        // the engine still observes through the implementation platform.
-        engine_config.write_desired = false;
+        // Ticket 07a1: live geometry writes run through `Engine::converge`
+        // from the derived desired state; the legacy test seam keeps the old
+        // write path until the full state switch lands.
+        engine_config.write_desired = engine_writes_geometry;
         let engine =
             slat_engine::Engine::with_config(platform::LivePlatform::new(platform), engine_config);
         let core_layout_params = slat_core::CoreLayoutParams {
@@ -149,6 +157,8 @@ where
             world_displays: Vec::new(),
             core_placements: BTreeMap::new(),
             core_intents: Vec::new(),
+            desired_writes,
+            engine_writes_geometry,
             appeared_write_confirmations: BTreeMap::new(),
             #[cfg(debug_assertions)]
             e2e_live_focused_window: None,
@@ -174,6 +184,67 @@ where
         let control_grace = host.controls.control_grace();
         host.standins.bind_control_grace(control_grace);
         host
+    }
+}
+
+impl<D, W, G> EngineHost<D, EngineWindowWriter<W>, G>
+where
+    D: super::EngineDesktop + Clone + 'static,
+    W: WindowWriting + Clone + 'static,
+    G: DiagnosticsReporting,
+{
+    /// Construct the production host over the injected `Platform` seam. The
+    /// implementation package's writer is wrapped so every geometry write is
+    /// captured into the desired state and issued by `Engine::converge`.
+    #[cfg(test)]
+    pub(crate) fn new_with_platform(
+        config: LayoutConfig,
+        dependencies: EngineHostDependencies<D, W, G>,
+        platform: Box<dyn slat_platform_api::Platform>,
+    ) -> Self {
+        Self::new_with_platform_and_writes(
+            config,
+            dependencies,
+            platform,
+            DesiredWriteBuffer::default(),
+        )
+    }
+
+    /// [`Self::new_with_platform`] over a desired-write buffer shared with the
+    /// stand-in host's writer, so its resize-park writes also enter the
+    /// derived desired state.
+    pub(crate) fn new_with_platform_and_writes(
+        config: LayoutConfig,
+        dependencies: EngineHostDependencies<D, W, G>,
+        platform: Box<dyn slat_platform_api::Platform>,
+        desired_writes: DesiredWriteBuffer,
+    ) -> Self {
+        let EngineHostDependencies {
+            desktop,
+            writer,
+            diagnostics,
+            desktop_diagnostics,
+            observer,
+            events,
+            pointer,
+            stage_manager,
+            ui,
+            profile_store,
+        } = dependencies;
+        let wrapped = EngineWindowWriter::new(writer, std::sync::Arc::clone(&desired_writes));
+        let dependencies = EngineHostDependencies {
+            desktop,
+            writer: wrapped,
+            diagnostics,
+            desktop_diagnostics,
+            observer,
+            events,
+            pointer,
+            stage_manager,
+            ui,
+            profile_store,
+        };
+        Self::build_host(config, dependencies, platform, true, desired_writes)
     }
 }
 

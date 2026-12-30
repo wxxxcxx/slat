@@ -178,6 +178,9 @@ where
         }
 
         let write_result = self.write_floating_frame(surface, before, requested);
+        if write_result.is_ok() {
+            self.converge_desired_geometry_at(now);
+        }
         let observed = if write_result.is_ok() {
             self.observe_floating_move(surface, before)
         } else {
@@ -255,6 +258,9 @@ where
         };
 
         let write_result = self.write_floating_frame(surface, before, requested);
+        if write_result.is_ok() {
+            self.converge_desired_geometry_at(now);
+        }
         let observed = if write_result.is_ok() {
             self.observe_floating_geometry(surface, before)
         } else {

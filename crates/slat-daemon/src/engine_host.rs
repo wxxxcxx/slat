@@ -6,6 +6,9 @@ mod appeared;
 mod candidates;
 mod construct;
 mod desired;
+
+use desired::DesiredWindowWrite;
+pub(crate) use desired::{DesiredWriteBuffer, EngineWindowWriter};
 mod diagnostics;
 mod diagnostics_report;
 mod drag_gate;
@@ -296,6 +299,11 @@ where
     core_placements: BTreeMap<LogicalWindowId, Rect>,
     /// Pending intents from the latest core effect batch.
     core_intents: Vec<slat_engine::WindowIntent>,
+    /// Geometry targets captured from the legacy layout/presentation writes
+    /// while live writes run through `Engine::converge` (ticket 07a1).
+    desired_writes: DesiredWriteBuffer,
+    /// Whether the engine owns live geometry writes (`write_desired=true`).
+    engine_writes_geometry: bool,
     appeared_write_confirmations: BTreeMap<WindowId, AppearedWriteConfirmation>,
     /// The e2e fake desktop's answer to "which window holds the system focus",
     /// once a fixture provides one. `Some(None)` is the fixture reporting no

@@ -105,6 +105,7 @@ where
         // Divider reads the same stack for its occluder list.
         self.mark_overlay_stack_dirty();
         self.scheduler.mark_dirty(change.dirty_reason());
+        self.converge_desired_geometry_at(now);
     }
 
     /// Place a window that just appeared without waiting for a snapshot

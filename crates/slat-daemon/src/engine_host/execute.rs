@@ -45,6 +45,7 @@ where
         let result = self.execute_inner(command, ratio_shortcut);
         self.announce_command_result_refusal(&result, ratio_shortcut);
         self.poll_geometry_diff_now();
+        self.converge_desired_geometry_at(Instant::now());
         result
     }
 
@@ -471,6 +472,7 @@ where
             return SpaceSwitchCommandOutcome::Switched;
         }
         self.apply_layout_for(&resolved.display, slat_domain::PassOrigin::Background);
+        self.converge_desired_geometry_at(Instant::now());
         self.refresh_visible_split_handles();
         self.retain_managed_standins();
         self.sync_standin_visibility_from_current_displays();

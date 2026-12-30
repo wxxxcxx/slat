@@ -7,6 +7,12 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn request_reconcile(&mut self) -> ManualReconcileOutcome {
+        let outcome = self.request_reconcile_inner();
+        self.converge_desired_geometry_at(Instant::now());
+        outcome
+    }
+
+    fn request_reconcile_inner(&mut self) -> ManualReconcileOutcome {
         if self.facts.pause_reason() == Some(PauseReason::StageManager) {
             return ManualReconcileOutcome::Paused;
         }

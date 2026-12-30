@@ -328,6 +328,33 @@ fn invisible_visible_frame_none_is_not_gone_and_never_settles() {
 }
 
 #[test]
+fn invisible_pending_write_does_not_block_convergence() {
+    let (mut engine, state) = engine(4);
+    let handle = win(9);
+    let target = rect(100.0, 100.0, 200.0, 200.0);
+    let t0 = Instant::now();
+    let _ = engine.observe(t0);
+    engine.converge(t0, &desired(handle, target));
+    state.borrow_mut().frames.insert(handle, None);
+    let t1 = t0 + Duration::from_millis(16);
+    let _ = engine.observe(t1);
+    let report = engine.converge(t1, &desired(handle, target));
+    assert!(
+        engine.confirmer().is_pending(handle),
+        "an invisible window stays pending, never Gone"
+    );
+    assert!(
+        report.converged,
+        "an invisible pending window leaves the convergence set"
+    );
+    assert_eq!(
+        state.borrow().places.len(),
+        1,
+        "no re-place while invisible"
+    );
+}
+
+#[test]
 fn missing_handle_stops_confirmation_without_removing_membership() {
     let (mut engine, state) = engine(4);
     let handle = win(4);
@@ -429,6 +456,27 @@ fn tiled_external_drift_pulls_back_once_then_waits_for_confirmation() {
         places_before_drift + 1,
         "Tiled drift issues one pullback place, not one per tick"
     );
+}
+
+#[test]
+fn already_aligned_visible_frame_is_adopted_without_place() {
+    let (mut engine, state) = engine(4);
+    let handle = win(8);
+    let target = rect(100.0, 100.0, 300.0, 300.0);
+    state.borrow_mut().frames.insert(handle, Some(target));
+    let t0 = Instant::now();
+    let _ = engine.observe(t0);
+    let report = engine.converge(t0, &desired(handle, target));
+    assert!(
+        state.borrow().places.is_empty(),
+        "a frame already at the desired target needs no place"
+    );
+    assert_eq!(
+        engine.ledger().entry(handle).map(|entry| entry.frame),
+        Some(target),
+        "the aligned frame is adopted as the settled entry"
+    );
+    assert!(report.converged);
 }
 
 #[test]

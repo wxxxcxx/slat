@@ -48,6 +48,7 @@ mod desired_ledger;
 mod display;
 mod drag;
 mod dump;
+mod engine_writes;
 mod floating;
 mod focus;
 mod frame_animator;

@@ -9,7 +9,8 @@ use crate::assembly::{PlatformAssembly, UiPresenters};
 #[cfg(debug_assertions)]
 use crate::debug_seam::e2e_empty_desktop;
 use crate::engine_host::{
-    EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics, ThreadedBgSpaceWorker,
+    DesiredWriteBuffer, EngineHost, EngineHostDependencies, EngineUiPorts, EngineWindowWriter,
+    FileDiagnostics, ThreadedBgSpaceWorker,
 };
 use crate::engine_loop::{InputSender, LoopWake, MainThreadInput};
 use crate::profile_store::SlotProfileStore;
@@ -26,8 +27,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 
-pub(crate) type ProductionEngine<A> =
-    EngineHost<<A as PlatformAssembly>::Desktop, <A as PlatformAssembly>::Writer, FileDiagnostics>;
+pub(crate) type ProductionEngine<A> = EngineHost<
+    <A as PlatformAssembly>::Desktop,
+    crate::engine_host::EngineWindowWriter<<A as PlatformAssembly>::Writer>,
+    FileDiagnostics,
+>;
 
 pub(crate) struct WiredDaemon<A: PlatformAssembly> {
     pub(crate) shared_engine: Rc<RefCell<ProductionEngine<A>>>,
@@ -155,11 +159,17 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
         ),
     )
     .with_wake(Arc::clone(&wake));
+    // Shared with the engine host: the stand-in host's resize-park writes join
+    // the same derived desired state as the layout pass geometry writes.
+    let desired_writes = DesiredWriteBuffer::default();
     let standins = StandInHost::new(
         StandInHostPorts {
             presenter,
             snapshots: Box::new(snapshots),
-            writer: Box::new(assembly.writer()),
+            writer: Box::new(EngineWindowWriter::new(
+                assembly.writer(),
+                Arc::clone(&desired_writes),
+            )),
             // The landing decision reads the same live facts the engine does:
             // a read failure keeps the cover up instead of exposing a hole.
             window_reading: Box::new(assembly.desktop(None, None)),
@@ -197,7 +207,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
         Some(Arc::clone(&switch_pending)),
     );
     let engine_platform = assembly.platform()?;
-    let mut engine = EngineHost::new_with_platform(
+    let mut engine = EngineHost::new_with_platform_and_writes(
         engine_config,
         EngineHostDependencies {
             // The engine's desktop reads every snapshot generation, so it
@@ -221,6 +231,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
             profile_store: SlotProfileStore::at(profile_path),
         },
         engine_platform,
+        desired_writes,
     );
     engine.set_rule_set(rule_set);
     engine.set_pending_switch_slot(Rc::clone(&switch_override));

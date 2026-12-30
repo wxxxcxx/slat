@@ -50,7 +50,11 @@ where
         &mut self,
         writes: &[(WindowId, Option<Rect>, Rect, LedgerWindowKind, bool)],
     ) {
-        if writes.is_empty() {
+        if writes.is_empty() || self.engine_writes_geometry {
+            // When the engine owns geometry writes, its own `place` calls
+            // submit the matching pending writes; a legacy submission here
+            // would leave an unpaired pending entry when the write was only
+            // captured as desired state.
             return;
         }
         let mut batch = Vec::with_capacity(writes.len());
@@ -111,6 +115,23 @@ where
         let handle = self.platform_window(surface);
         self.engine.confirmer_mut().forget(handle);
         self.engine.ledger_mut().forget(handle);
+        self.desired_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&surface);
+    }
+
+    /// Issue every captured geometry target through the engine's convergence
+    /// phase at `now`. Used by command and pointer entry points so their
+    /// writes (and the live readback that judges them) still land inside the
+    /// same call; the engine's own converge owns the tick path.
+    pub(in crate::engine_host) fn converge_desired_geometry_at(&mut self, now: std::time::Instant) {
+        if !self.engine_writes_geometry {
+            return;
+        }
+        let desired = self.derive_desired_state();
+        let report = self.engine.converge(now, &desired);
+        self.converged = report.converged;
     }
 
     #[cfg(test)]

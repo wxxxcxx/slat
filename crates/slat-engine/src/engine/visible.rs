@@ -13,6 +13,9 @@ impl<P: Platform> Engine<P> {
             present.insert(sample.window, sample.visible_frame);
             if let Some(frame) = sample.visible_frame {
                 observed.insert(sample.window, frame);
+                self.invisible_windows.remove(&sample.window);
+            } else {
+                self.invisible_windows.insert(sample.window);
             }
         }
         for (window, frame) in &observed {
@@ -41,6 +44,8 @@ impl<P: Platform> Engine<P> {
     pub(super) fn retain_desired_membership(&mut self, desired_ids: &BTreeSet<PlatformWindow>) {
         self.ledger.retain_windows(desired_ids);
         self.hidden_windows.retain(|id| desired_ids.contains(id));
+        self.invisible_windows
+            .retain(|id| desired_ids.contains(id) || self.confirmer.is_pending(*id));
         self.last_desired_targets
             .retain(|id, _| desired_ids.contains(id));
         self.placed_targets.retain(|id, _| desired_ids.contains(id));
@@ -98,6 +103,19 @@ impl<P: Platform> Engine<P> {
             .copied()
             .or_else(|| self.ledger.entry(handle).map(|entry| entry.frame))
             .or_else(|| self.sample_current_frame(handle));
+        // The visible frame already matches the desired target: adopt it as
+        // the settled entry without issuing a redundant place (for example a
+        // window that was already aligned before the daemon started managing
+        // it, or a Space rebuilt at an unchanged frame).
+        if self.ledger.entry(handle).is_none()
+            && observed.is_some_and(|sample| frames_close(sample, target))
+        {
+            let ledger_kind = ledger_kind_for(window);
+            self.ledger
+                .seed_if_absent(handle, ProcessId(0), target, ledger_kind);
+            self.placed_targets.insert(handle, target);
+            return;
+        }
         let mut stable_reissue_before = None;
         if let Some(entry) = self.ledger.entry(handle).copied() {
             if entry.last_outcome == "stable"
@@ -170,6 +188,7 @@ impl<P: Platform> Engine<P> {
         self.confirmer.forget(handle);
         self.placed_targets.remove(&handle);
         self.last_desired_targets.remove(&handle);
+        self.invisible_windows.remove(&handle);
         self.platform.hide(handle);
     }
 }

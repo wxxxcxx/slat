@@ -88,6 +88,10 @@ pub struct Engine<P: Platform> {
     /// Windows whose current desired visibility is Hidden: `hide` is issued
     /// once on the shown→hidden edge, and `show` once on the reverse edge.
     hidden_windows: BTreeSet<PlatformWindow>,
+    /// Handles whose latest observe sample was `visible_frame: None`:
+    /// invisible is not Gone and does not settle a write, but it also leaves
+    /// the convergence set instead of holding the tick loop awake.
+    invisible_windows: BTreeSet<PlatformWindow>,
     /// Set by a manual reconcile wake: the next converge may re-place through
     /// an otherwise suppressed stable deviation.
     force_recheck: bool,
@@ -114,6 +118,7 @@ impl<P: Platform> Engine<P> {
             placed_targets: BTreeMap::new(),
             last_desired_targets: BTreeMap::new(),
             hidden_windows: BTreeSet::new(),
+            invisible_windows: BTreeSet::new(),
             force_recheck: false,
             timeline_before: BTreeMap::new(),
             timeline_kinds: BTreeMap::new(),
@@ -282,6 +287,7 @@ impl<P: Platform> Engine<P> {
                 pid: None,
             },
         );
+        self.invisible_windows.remove(&window);
         self.ledger.note_pending_kind(window, None, kind);
         self.confirmer.submit([PendingWrite {
             window,
@@ -292,13 +298,26 @@ impl<P: Platform> Engine<P> {
     }
 
     fn is_converged(&self, desired: &DesiredState) -> bool {
-        if !self.confirmer.is_empty() || !self.timeline.is_empty() {
+        if !self.timeline.is_empty() {
+            return false;
+        }
+        if self
+            .confirmer
+            .pending_window_ids()
+            .into_iter()
+            .any(|window| !self.invisible_windows.contains(&window))
+        {
             return false;
         }
         desired.windows.iter().all(|window| {
             if window.visibility == DesiredVisibility::Hidden
                 || self.hidden_windows.contains(&window.id)
             {
+                return true;
+            }
+            if self.confirmer.is_pending(window.id) && self.invisible_windows.contains(&window.id) {
+                // An invisible window cannot settle a frame write; it leaves
+                // the convergence set instead of holding the loop awake.
                 return true;
             }
             let Some(entry) = self.ledger.entry(window.id) else {

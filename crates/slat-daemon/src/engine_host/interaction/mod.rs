@@ -98,6 +98,7 @@ where
                 self.refresh_pointer_cursor_at(point);
             }
         }
+        self.converge_desired_geometry_at(now);
     }
 
     fn begin_pointer_interaction(

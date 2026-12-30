@@ -433,6 +433,15 @@ where
 }
 
 #[cfg(test)]
+pub(in crate::engine_host) fn host_platform<D, W>(desktop: D, writer: W) -> Box<dyn Platform>
+where
+    D: EngineDesktop + 'static,
+    W: WindowWriting + 'static,
+{
+    Box::new(HostPlatform { desktop, writer })
+}
+
+#[cfg(test)]
 mod tests {
     use super::{LivePlatform, Platform, SnapshotReadiness};
     use slat_platform_api::{ObservedWindow, PermissionState, Permissions, Snapshot};

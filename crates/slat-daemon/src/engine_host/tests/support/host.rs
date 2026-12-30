@@ -140,19 +140,8 @@ pub(crate) fn host_with_state_and_config(
     (host, world, diagnostics)
 }
 
-pub(crate) fn host_with_state_and_config_and_observer(
-    config: LayoutConfig,
-    stand_ins: StandInHost,
-    interaction: Box<dyn InteractionPresenting>,
-    stage_manager: Box<dyn StageManagerObserving>,
-    observer: TestObserver,
-) -> (
-    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
-    Rc<RefCell<TestWorld>>,
-    TestDiagnostics,
-    TestObserver,
-) {
-    let world = TestWorld {
+fn fresh_test_world() -> Rc<RefCell<TestWorld>> {
+    Rc::new(RefCell::new(TestWorld {
         live_focus_reads: 0,
         windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
         limits: HashMap::from([
@@ -255,8 +244,100 @@ pub(crate) fn host_with_state_and_config_and_observer(
         fail_off_space_for: BTreeSet::new(),
         off_space_reads: Vec::new(),
         write_intents: Vec::new(),
+    }))
+}
+
+pub(crate) fn host_with_engine_writes() -> (
+    EngineHost<TestDesktop, crate::engine_host::EngineWindowWriter<TestWriter>, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    let state = fresh_test_world();
+    let diagnostics = TestDiagnostics::default();
+    let stand_ins: StandInHost = TestStandIns::default().into();
+    let stand_ins = stand_ins.wire_default_test_ports(
+        TestWriter(state.clone()),
+        TestDesktop(state.clone()),
+        TestDesktop(state.clone()),
+        diagnostics.clone(),
+    );
+    let config = LayoutConfig {
+        space_padding: slat_domain::LayoutPadding {
+            top: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+            right: 0.0,
+        },
+        backdrop: slat_domain::BackdropConfig {
+            drag_source: slat_domain::BackdropStateConfig {
+                background: slat_domain::BackdropColor::Rgba(1, 2, 3, 255),
+                border: slat_domain::BackdropColor::None,
+            },
+            drag_target: slat_domain::BackdropStateConfig {
+                background: slat_domain::BackdropColor::Rgba(4, 5, 6, 255),
+                border: slat_domain::BackdropColor::None,
+            },
+            drag_target_active: slat_domain::BackdropStateConfig {
+                background: slat_domain::BackdropColor::Rgba(7, 8, 9, 255),
+                border: slat_domain::BackdropColor::None,
+            },
+            ..slat_domain::BackdropConfig::default()
+        },
+        layout_transition_animation: false,
+        ..LayoutConfig::default()
     };
-    let state = Rc::new(RefCell::new(world));
+    let platform = crate::engine_host::platform::host_platform(
+        TestDesktop(state.clone()),
+        TestWriter(state.clone()),
+    );
+    let host: EngineHost<
+        TestDesktop,
+        crate::engine_host::EngineWindowWriter<TestWriter>,
+        TestDiagnostics,
+    > = EngineHost::new_with_platform(
+        config,
+        EngineHostDependencies {
+            desktop: TestDesktop(state.clone()),
+            writer: TestWriter(state.clone()),
+            diagnostics: diagnostics.clone(),
+            desktop_diagnostics: diagnostics.clone(),
+            observer: Box::new(TestObserver::default()),
+            events: Box::new(FakeSystemEvents::default()),
+            pointer: Box::new(FakePointerInput::default()),
+            stage_manager: Box::new(FakeStageManager::default()),
+            ui: EngineUiPorts::new(
+                stand_ins,
+                Box::new(DualPresentation::new(
+                    Box::new(TestBackdrop(state.clone())),
+                    Box::new(TestInteraction),
+                )),
+            ),
+            profile_store: crate::profile_store::SlotProfileStore::default(),
+        },
+        platform,
+    )
+    .with_bg_worker(Box::new(
+        crate::engine_host::space::bg_worker::InlineBgSpaceWorker::new(
+            TestDesktop(state.clone()),
+            TestWriter(state.clone()),
+        ),
+    ));
+    (host, state, diagnostics)
+}
+
+pub(crate) fn host_with_state_and_config_and_observer(
+    config: LayoutConfig,
+    stand_ins: StandInHost,
+    interaction: Box<dyn InteractionPresenting>,
+    stage_manager: Box<dyn StageManagerObserving>,
+    observer: TestObserver,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+    TestObserver,
+) {
+    let state = fresh_test_world();
     let diagnostics = TestDiagnostics::default();
     let observer_handle = observer.clone();
     let stand_ins = stand_ins.wire_default_test_ports(

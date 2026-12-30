@@ -188,10 +188,19 @@ where
         Some(self.identity.platform_window(surface))
     }
 
-    /// Derive the per-tick `DesiredState` from the core's latest placements and
-    /// intents. Every window is an opaque `PlatformWindow`; only the core's
-    /// attained `frame` enters the desired window (never the slot).
+    /// Derive the per-tick `DesiredState`. The legacy test seam keeps the
+    /// core-placement projection; the live `write_desired` path projects every
+    /// managed window from the layout memory, captured geometry targets and
+    /// live floating frames (ticket 07a1).
     pub(in crate::engine_host) fn derive_desired_state(&mut self) -> DesiredState {
+        if self.engine_writes_geometry {
+            return self.derive_engine_desired_state();
+        }
+        self.derive_core_desired_state()
+    }
+
+    /// The legacy projection: core's latest `Effect::Place` frames and intents.
+    fn derive_core_desired_state(&mut self) -> DesiredState {
         let mut windows = Vec::with_capacity(self.core_placements.len());
         for (&logical, &frame) in &self.core_placements {
             let Some(handle) = self.platform_handle_for_logical(logical) else {
@@ -232,5 +241,155 @@ where
             focus,
             intents,
         }
+    }
+
+    /// Project the desired state for every managed window the live daemon can
+    /// converge this tick: tiled and maximized targets from the layout memory
+    /// projection (which carries Slot Profiles, rules, Space rebuilds,
+    /// Maximize/Monocle and park/cover effects), transient park/unpark and
+    /// restore writes captured from the legacy layout runners, and the live
+    /// frame of floating windows.
+    fn derive_engine_desired_state(&mut self) -> DesiredState {
+        let managed: BTreeSet<LogicalWindowId> =
+            self.spaces.managed_window_ids().into_iter().collect();
+        let visible_spaces = self.visible_desired_spaces();
+        let captured = self
+            .desired_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let mut windows = BTreeMap::new();
+        let mut floating_seeds = Vec::new();
+        for &logical in &managed {
+            let Some(space) = self.spaces.window_space(logical) else {
+                continue;
+            };
+            let Some(surface) = self.active_surface(logical) else {
+                continue;
+            };
+            let captured_write = captured.get(&surface).copied();
+            let lifecycle_write = captured_write.filter(|write| write.override_memory);
+            // Foreign Spaces are excluded from the convergence set: their
+            // windows stay with the background Space pipeline until a visible
+            // Space pass owns them again. An explicit park/unpark lifecycle
+            // write (restore, rescue, transition landing) still belongs to the
+            // engine even when the Space is no longer visible.
+            if !visible_spaces.contains(&space) && lifecycle_write.is_none() {
+                continue;
+            }
+            let Some(handle) = self.platform_handle_for_logical(logical) else {
+                continue;
+            };
+            let live = self.world_live.get(&surface);
+            if live.is_some_and(|live| live.is_minimized || live.is_full_screen) {
+                continue;
+            }
+            let hidden = live.is_some_and(|live| live.is_hidden);
+            let floating = self
+                .spaces
+                .floating_layer_for_space(space)
+                .is_some_and(|layer| layer.contains(logical))
+                && !self.spaces.parks_real_window(logical);
+            let memory_frame = self
+                .spaces
+                .layout_memory_for_space(space)
+                .and_then(|memory| memory.applied_effect(logical))
+                .map(slat_domain::LayoutEffect::frame);
+            let (frame, constrain) = if floating {
+                match captured_write.map(|write| (write.frame, write.clamping)) {
+                    Some(found) => found,
+                    None => {
+                        let Some(frame) = live
+                            .and_then(|live| live.frame)
+                            .or_else(|| self.core_placements.get(&logical).copied())
+                        else {
+                            continue;
+                        };
+                        // Seed a stable floating target so an external user
+                        // move stays accepted rather than chased every tick.
+                        floating_seeds.push((
+                            surface,
+                            DesiredWindowWrite {
+                                frame,
+                                clamping: false,
+                                override_memory: false,
+                            },
+                        ));
+                        (frame, false)
+                    }
+                }
+            } else if let Some(write) = lifecycle_write {
+                (write.frame, write.clamping)
+            } else if let Some(frame) = memory_frame {
+                (frame, false)
+            } else if let Some(write) = captured_write {
+                (write.frame, write.clamping)
+            } else {
+                continue;
+            };
+            let kind = if floating {
+                DesiredWindowKind::Floating
+            } else {
+                DesiredWindowKind::Tiled
+            };
+            windows.insert(
+                handle,
+                DesiredWindow {
+                    id: handle,
+                    frame,
+                    visibility: if hidden {
+                        DesiredVisibility::Hidden
+                    } else {
+                        DesiredVisibility::Shown
+                    },
+                    kind,
+                    constrain,
+                    fullscreen: None,
+                    desktop: None,
+                },
+            );
+        }
+        {
+            let mut buffer = self
+                .desired_writes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            buffer.retain(|surface, _| {
+                self.identity
+                    .logical_id_for_surface(*surface)
+                    .is_some_and(|logical| {
+                        managed.contains(&logical)
+                            && self.identity.active_surface(logical) == Some(*surface)
+                    })
+            });
+            for (surface, write) in floating_seeds {
+                buffer.entry(surface).or_insert(write);
+            }
+        }
+        let focus = self
+            .focus_event()
+            .and_then(|logical| self.platform_handle_for_logical(logical));
+        let intents = std::mem::take(&mut self.core_intents);
+        DesiredState {
+            windows: windows.into_values().collect(),
+            focus,
+            intents,
+        }
+    }
+
+    /// Spaces a display currently shows; falls back to the remembered current
+    /// Space when no topology fact has been published yet.
+    fn visible_desired_spaces(&self) -> BTreeSet<slat_core::SpaceId> {
+        let mut spaces: BTreeSet<slat_core::SpaceId> = self
+            .world_displays
+            .iter()
+            .filter_map(|display| display.current_space)
+            .collect();
+        if spaces.is_empty()
+            && let Some(space) = self.spaces.current_space()
+        {
+            spaces.insert(space);
+        }
+        spaces
     }
 }
