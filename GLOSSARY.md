@@ -19,7 +19,7 @@ _避免_：服务端、后端（两者都没有说清引擎唯一宿主这一事
 _避免_：空 daemon、占位服务（两者没有说明它是可逐切片加深的迁移起点）
 
 **Rust Core（Rust 核心）**：
-`crates/` 中唯一的非 App production：domain、config、IPC server、platform adapters、daemon、CLI 与 testkit。`slat` 是唯一 daemon/CLI 可执行入口。
+`crates/` 中唯一的非 App production：core、config、ipc、platform-api、engine、platform-macos、daemon、CLI 与 testkit（`slat-domain` 迁移完成后删除）。`slat` 是唯一 daemon/CLI 可执行入口。
 _避免_：Rust backend、迁移实现（两者都暗示旁边还有一套 production）
 
 **Swift App Shell（Swift 菜单栏外壳）**：
@@ -33,16 +33,58 @@ _避免_：灰度双实现、永久 backend selector（两者都保留两套生�
 ### 核心语义协议（Semantic Core Protocol）
 
 **Semantic Core Protocol（核心语义接口）**：
-`slat-core` 暴露的纯状态机双入口协议：`apply_facts(&WorldFacts) -> Vec<Effect>`（世界事实快照入口，天然幂等）与 `handle_command(CoreCommand) -> (CommandOutcome, Vec<Effect>)`（同步命令入口）。原事件入口 `handle_event(CoreEvent)` 已退役，事件枚举归平台层内部封装。核心无 IO、无时钟、无重试、无 `WindowLimits`、无像素级交互跟踪、无动画中间态、无 `Result` 式平台失败；布局可见性 `Effect` 只声明全量目标 `Place { id, frame }` 与 `Hide { id }`，不暴露 `Park`/`Unpark`/`Reach`/`clamping`/`axes`/`interactive` 等写入机制细节，全量 diff、三态渲染与 ADR-0047 替身动画均由平台层在接口以下完成。见 ADR-0048。
+`slat-core` 暴露的纯状态机双入口协议：`apply_facts(&WorldFacts) -> Vec<Effect>`（世界事实快照入口，天然幂等）与 `handle_command(CoreCommand) -> (CommandOutcome, Vec<Effect>)`（同步命令入口）。原事件入口 `handle_event(CoreEvent)` 已退役，事件枚举归实现包/daemon 内部封装。核心无 IO、无时钟、无重试、无平台测量/三态载体选择、无像素级交互跟踪、无动画中间态、无 `Result` 式平台失败；绑定性 `SizeConstraints` 进 `WindowFacts`，布局可见性 `Effect` 只声明全量目标 `Place { id, frame, slot }`（`frame` 达成位置、`slot` 容器槽位帧）与 `Hide { id }`，不暴露 `Park`/`Unpark`/`Reach`/`clamping`/`axes`/`interactive` 等写入机制细节；全量 diff、三态载体与逐帧替身动画由实现包在接口以下完成。见 ADR-0048、ADR-0049。
 _避免_：能力端口（`DesktopReading`/`WindowWriting` 属于旧平台能力级接缝）、核心事件流（`CoreEvent` 为已退役历史口径）、引擎宿主状态机（核心与宿主分层）
 
 **WorldFacts（世界事实快照）**：
-平台适配层向 `slat-core::CoreMachine::apply_facts` 交付的完整自洽世界快照，包含当前全部受管窗口（`windows: Vec<WindowFacts>`，每项带来源标注 `WindowOrigin`）、平台观察到的当前焦点（`focus`）及显示器/Space 拓扑（`displays: Vec<DisplaySpaces>`）。slat 自有表面（替身、toast、overlay）在平台层被过滤，不进入 `WorldFacts`；同一份快照重复喂入返回空 `Effect`。见 ADR-0048。
+由 daemon 语义/身份层（将平台原语快照经 `WindowIdentityRegistry` 翻译为逻辑 ID）向 `slat-core::CoreMachine::apply_facts` 交付的完整自洽世界快照，包含当前全部受管窗口（`windows: Vec<WindowFacts>`，每项带来源标注 `WindowOrigin` 与绑定性 `SizeConstraints`）、焦点及显示器/Space 拓扑（`displays: Vec<DisplaySpaces>`）。slat 自有表面（替身、toast、overlay）在实现包被过滤，不进入 `WorldFacts`；同一份快照重复喂入返回空 `Effect`。见 ADR-0048、ADR-0049。
 _避免_：增量事件流、`CoreEvent`（已退役）
 
 **Platform Event Guarantees（平台事实五条保证）**：
-平台适配层向核心 `apply_facts` 交付 `WorldFacts` 时在接口以下兑现的五条语义契约：身份稳定（`LogicalWindowId` 存续期不变）、事实自洽与自有表面隔离（`WindowFacts` 完整且不含 `WindowLimits` 与 `Unknown`，slat 自有窗口不进入快照）、最终一致且不回退（不以旧代覆盖已确认事实、重复快照天然幂等）、无回声（常规写入与尺寸钳制不回流核心）、时序收敛（Space 切换与跨 Space 移动过渡期不发抖动中间快照）。见 ADR-0048。
+daemon/实现包向核心 `apply_facts` 交付 `WorldFacts` 时在接口以下兑现的五条语义契约：身份稳定（`LogicalWindowId` 存续期不变）、事实自洽与自有表面隔离（`WindowFacts` 完整、不含未测量的限制或读取失败但携带绑定性 `SizeConstraints`，slat 自有窗口不进入快照）、最终一致且不回退（不以旧代覆盖已确认事实、重复快照天然幂等）、无回声（常规写入与平台替代载体不回流核心）、时序收敛（Space 切换与跨 Space 移动过渡期不发抖动中间快照）。见 ADR-0048。
 _避免_：原始 AX 事件流、事件去抖（去抖只是实现手段，不是语义保证）
+
+### 收敛与平台接缝（Convergence & Platform Seam）
+
+**收敛引擎（Convergence Engine，`slat-engine`）**：
+独立 crate，依赖 `slat-core` 与 `slat-platform-api`；持有每 tick 派生的 `DesiredState`、收敛台账、写确认器、动画时间线与插值数学（easing/interpolate）。入口为同帧两段：`observe(now)` 返回平台观察与输入，daemon 编排 core 后以 `converge(now, &desired)` 推进写入/插值/确认/台账。
+_避免_：平台适配层、引擎宿主（它不编排 IPC/快捷键，也不含平台呈现载体）
+
+**收敛台账（Convergence Ledger，原 Desired State Ledger）**：
+Engine 持有的持久状态：每扇受管窗口已确认的落位帧、停稳结果、收敛预算与稳定偏差记录（按 `PlatformWindow`），以及 200ms 轮询比对。条目在 Write Settlement Confirmer 停稳时更新、由成员变化删除；稳定偏差只结束本轮写确认，不逐 tick 重发 `place`；`Drifted` 仅偏差新出现或变化时触发，Tiled 外部漂移拉回、Floating 接受外部移动。
+_避免_：DesiredState（每 tick 派生的输入值）、echo map、frame cache
+
+**DesiredState（期望状态）**：
+每 tick 由 daemon 从 core 决策派生并传入 Engine 的输入值，全 `PlatformWindow`：每窗目标 `frame`、`Shown/Hidden`、`Tiled/Floating`、`constrain`、三态 `focus/fullscreen/desktop`（`None` 不强制）以及一次性 `WindowIntent`。它不是持久台账。
+_避免_：收敛台账、期望缓存（DesiredState 不保存确认结果）
+
+**Tick Loop（单 tick 调度器）**：
+daemon 主线程唯一的调度周期（旧称 Engine Loop）：唯一调度器取 `min(engine.next_deadline(), platform.next_deadline(), 脏? loopHz : None, 200ms idle)` 唤醒，同一 `now` 注入全链路，一帧内完成输入采样、`observe → core → converge` 与 `platform.advance(now)`；所有子系统定时器都是本 tick 的 deadline，无独立定时器。目标频率由 `loopHz` 控制（默认 60，范围 1–120）；不补帧、不积压。
+_避免_：Engine Loop、ticker、各子系统独立定时器、每帧强制全量 AX reconcile
+
+**平台原语（Platform Primitives，`slat-platform-api`）**：
+只依赖 `slat-core` 的接缝 crate，定义 `Platform` trait（观察分级、`observe_frames` 实际可见帧、单窗原语、Space 操作、`configure_hotkeys`/`InputEvent`、`advance(now)`/`next_deadline()`、能力和权限）与 `Presentation` trait（Slat 自有呈现的语义意图）。无平台业务状态；不持有收敛、编排或自有窗口生命周期。
+_避免_：平台适配层、能力端口（旧 `WindowWriting`）
+
+**呈现意图（Presentation）**：
+`slat-platform-api` 的语义呈现 trait：toast 边沿触发；backdrop / slot handle / split handles / toast anchor / cursor 每 tick 全量幂等同步（daemon 不留呈现缓存）；stand-in controls 只给配置开关，控件与命中反馈在实现包内部，动作经 `InputEvent` 回报。
+_避免_：AppKit 呈现 API、平台视觉常量
+
+**实现包（Platform Implementation，`slat-platform-macos`）**：
+原语实现 + 呈现策略的 macOS crate：内部 `primitives/` 与 `presentation/` 单向依赖，拥有替身载体、三态载体选择、StandInHost、截图缓存、stand-in controls、backdrop/overlay/toast 载体、视觉常量与键名→系统键码表；所有内部时间状态机由 `advance(now)` 推进，不自排定时器、不用 QuartzCore 自动动画。
+_避免_：平台原语、daemon 适配层
+
+**PlatformWindow（平台窗口句柄）**：
+`slat-platform-api` 的不透明句柄（字段私有，只有实现包能构造/解释，内部带 generation 或等价机制）。core 认 `LogicalWindowId`、Engine 认 `PlatformWindow`、daemon 私有 `WindowIdentityRegistry` 是唯一翻译者；映射失效后旧样本/旧原语不得误认复用同一 OS id 的新窗（no-op）。
+_避免_：LogicalWindowId、CGWindowID/HWND/XID（不透明，不解析构成）
+
+**SizeConstraints（尺寸约束）**：
+`slat-core` 的归一化绑定性尺寸约束 `{ min: Option<Size>, max: Option<Size> }`：`None` 表示无已知界限（未知与无界对 core 计算等价，区别只在平台是否继续测量）。macOS 硬约束如实上报；Linux/Windows 软约束由适配层配置过滤不上报，不进 core。
+_避免_：WindowLimits（平台读取/探测/重试概念）、软约束（不进 core）
+
+**达成位置（Placement Outcome）**：
+core 依 `SizeConstraints` 与槽位算出的具体 `frame`：max 受限时钳到 max 并居中；min 略大于槽位（`MINIMUM_SIZE_SHRINK_SLACK` 内）取 min 居中 overhang；明显小于 min 或约束未知时等于槽位帧；单轴受限只钳该轴。平台精确执行该 `frame`，真实窗放不下时以替身在 `frame` 呈现，core 不知道替身存在。
+_避免_：达成帧、attained_frame（不做虚拟上报；平台只报实际可见帧）
 
 ### 布局（Layout）
 
@@ -164,11 +206,11 @@ _避免_：说两个 apply 入口是“两份镜像逻辑”（它们是同一�
 _避免_：把两者都当成同一个 `WindowUnavailable` 静默跳过（命令会报成功，而几何永不落地）
 
 **Layout Facts Retry（布局事实重试）**：
-布局趟次遇到不可读窗口后，Layout Scheduler 以 `LayoutFactsUnreadable` 置脏，下一次 reconcile 走同一套 snapshot 管线重读事实并写入目标几何。它不是新定时器：重试频率由 `prepare_window_snapshot` 的就绪闸门限制，不可读窗口不会让 Engine Loop 每帧全量对账。命令 RPC 在该次写入被推迟时附带 `layout: "deferred"`，模型结果（inserted / applied / swapped）仍如实保留。
+布局趟次遇到不可读窗口后，Layout Scheduler 以 `LayoutFactsUnreadable` 置脏，下一次 reconcile 走同一套 snapshot 管线重读事实并写入目标几何。它不是新定时器：重试频率由 `prepare_window_snapshot` 的就绪闸门限制，不可读窗口不会让 Tick Loop 每帧全量对账。命令 RPC 在该次写入被推迟时附带 `layout: "deferred"`，模型结果（inserted / applied / swapped）仍如实保留。
 _避免_：在命令路径同步等待快照（`ensure_window_snapshot`）、对 `Ok(None)` 无限重试、把推迟说成布局已落地
 
 **Reconcile Facts Retry（对账事实重试）**：
-成员对账的窗口清单读取（`WindowReading::windows`）失败——典型是 750ms 快照等待之后仍 `AX window snapshot was invalidated`——时，这一趟不算完成：Layout Scheduler 以 `ReconcileFactsUnreadable` 置脏，下一次 Engine Loop 经 `prepare_window_snapshot` 闸门重读。Manual Reconcile 是显式请求，会先在同一请求内做一次有界重读；仍不可读才返回 `retrying` 并把重试留给下一趟。显示器清单读不到（含「没有显示器报告 current Space」）同样让这一趟不算完成，但不属于本类重试：它由显示器/Space 事件源负责下一次读取，不置 `ReconcileFactsUnreadable`，避免锁屏等稳定状态下自激。两条都只在整趟读完所需事实后才计入完成数。
+成员对账的窗口清单读取（`WindowReading::windows`）失败——典型是 750ms 快照等待之后仍 `AX window snapshot was invalidated`——时，这一趟不算完成：Layout Scheduler 以 `ReconcileFactsUnreadable` 置脏，下一次 Tick Loop 经 `prepare_window_snapshot` 闸门重读。Manual Reconcile 是显式请求，会先在同一请求内做一次有界重读；仍不可读才返回 `retrying` 并把重试留给下一趟。显示器清单读不到（含「没有显示器报告 current Space」）同样让这一趟不算完成，但不属于本类重试：它由显示器/Space 事件源负责下一次读取，不置 `ReconcileFactsUnreadable`，避免锁屏等稳定状态下自激。两条都只在整趟读完所需事实后才计入完成数。
 _避免_：把成员读取失败只记一条 `reconcile read failed` 就继续、报 `ran`、或无限等待快照
 
 **Unconfirmed Retry（未确认重试）**：
@@ -193,17 +235,17 @@ _避免_：放弃窗口、停止重试、Unconfirmed Give-Up（旧版会永久�
 
 **Overflow Proxy Window（超限代理窗口）**：
 为被停放的窗口立在场上的替身窗口，属于 Slat 自己的进程。它是 Snapshot Proxy 的唯一载体。
-属引擎层的三态渲染，不属系统能力层。
+属实现包内部的替身呈现机制，不进 core。
 _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 
 **Stand-In Badge（替身徽标）**：
 叠在每一个替身窗口截图之上的应用图标，位于替身正中，边长按容器短边的 0.4 定比且不超过 48pt。它标明「这是 Slat 的替身窗口」，与「有没有截图」无关；截图尚未就绪或抓取失败时，替身就是毛玻璃底板加这枚徽标，永远不出现全空白。
-属引擎层的三态渲染，不属系统能力层。
+属实现包内部的替身呈现机制，不进 core。
 _避免_：占位图标、降级图标（两者会把徽标误读成「无截图的替代品」）
 
 **Parking / Offscreen Parking（离屏停放）**：
 把真实窗口移到屏幕之外（保留 1px 在屏幕内作为锚点），使它在场上不可见但仍活着、仍可被写入。
-属引擎层的三态渲染，不属系统能力层。
+属实现包内部的替身呈现机制，不进 core。
 
 **Stand-In Switch（替身切换）**：
 真实窗口与 Snapshot Proxy 之间的一次三态切换。进入代理态必须先呈现替身再停放真实窗口；离开代理态必须先成功发起真实窗口 frame 写入再撤销替身。
@@ -214,11 +256,11 @@ _避免_：窗口替换、proxy swap（两者没有表达覆盖与撤离的次�
 _避免_：把错位替身留在错误 Space；把直接搬移等同于 `CanJoinAllSpaces` 或 `Managed`（单 Space 绑定不变）
 
 **StandInHost（替身宿主）**：
-daemon 侧拥有全部替身生命周期、截图缓存、surface 绑定与 **Stand-In Space Reconcile** 的唯一具体模块，直接坐落在 **Stand-In Presenter** seam 之上。引擎与测试都经由它驱动替身，不绕过它另建平行的替身托管 seam；它只接收只读桌面/Space 事实并返回结构化结果，不反向依赖引擎协调器。
-_避免_：EngineStandIns（已退役的假想单 adapter seam）、ManagedStandIns（仅覆盖托管前半段的旧名）
+`slat-platform-macos` 实现包内部拥有全部替身生命周期、三态载体选择、截图缓存、surface 绑定与 **Stand-In Space Reconcile** 的具体模块。Engine 只认 `place(phase)/hide/show` 与 `observe_frames`，不解析替身，也不持有 StandInHost。
+_避免_：daemon 侧替身宿主、EngineStandIns（已退役的假想单 adapter seam）
 
 **Stand-In Controls（替身控件）**：
-画在替身窗口内、映射到真实窗口关闭 / 最小化 / 原生全屏的红黄绿控件。它们默认隐藏，指针进入替身时才淡入；只在显示时占用命中，隐藏时点击回到替身原有的聚焦行为。控件只表达会改变布局资格的动作；zoom 与半屏不提供，因为可写窗口的新 frame 会被下一趟布局覆盖。
+画在替身窗口内、映射到真实窗口关闭 / 最小化 / 原生全屏的红黄绿控件。它们默认隐藏，指针进入替身时才淡入；只在显示时占用命中，隐藏时点击回到替身原有的聚焦行为。控件绘制、命中反馈与动作识别完全在实现包内部；daemon 只给配置开关，动作经 `InputEvent` 回报。控件只表达会改变布局资格的动作；zoom 与半屏不提供，因为可写窗口的新 frame 会被下一趟布局覆盖。
 _避免_：标题栏按钮、窗口按钮（两者会把替身控件误读成真实窗口的一部分）
 
 **Traffic Lights（红绿灯）**：
@@ -250,8 +292,8 @@ _避免_：原生绿色菜单、popover（前者是 app 自己的菜单且出现
 _避免_：相交、目标位置未被占据（几何占据判定，owner 已修正为容纳性口径；相交是交换场景的转写误差，不是判定）、「当前是替身」只指在飞替身（常驻静态替身同属该起点）
 
 **Frame Animation（替身飞行时间线）**：
-布局过渡由 Slat 自有的替身窗口承载（ADR-0047 修订，取代 ADR-0046 的逐帧写实窗与自适应调频阶梯）：起飞时引擎在单一在飞表（`NativeAnim`）记下起飞时刻与目标，向 AppKit 派发一次 `NSAnimationContext` 替身动画（时长来自 `layoutTransitionDurationMs`，默认 700ms，0 = 不动画）；真实窗口只在端点做一次瞬时 `Park` 或 `Unpark`，中间帧不经 AX 写入也不再运行 `FrameClock` 调频。到期后引擎在 Loop Boundary 落地精确目标（每边界最多落地一窗，ADR-0044 §3）；在飞期间新目标从当前替身帧续飞；Slot / Split 拖拽、窗口消失 / 最小化 / 隐藏 / 终止 / 遗忘、tiling 关闭、离开可见 Space、替身控制动作、Maximize 进出均立即停止在飞时间线并按最新目标落位（ADR-0032，不回滚）。
-_避免_：逐帧写实窗（ADR-0047 已退役）、`FrameClock` / 自适应调频阶梯（随逐帧 AX 写一并移除）、`AXEnhancedUserInterface` 当动画开关（本机恒 `-25208`）
+布局过渡由 Slat 自有的替身窗口承载（ADR-0047 及其 2026-12-30 Amendment，取代 ADR-0046）：Engine 持有时间线（起飞/重定向/打断续飞/端点落地/缓动与透明度数学），每 tick 用注入 `now` 插值中间帧并经 `place(Phase::Moving, frame)` 发给实现包，由实现包对自有替身 NSWindow 逐帧 `setFrame_display`；不再使用 `NSAnimationContext` 或 QuartzCore 回调。时长来自 `layoutTransitionDurationMs`（默认 700ms，0 = 不动画）；真实窗口只在端点做一次瞬时 `Park` 或 `Unpark`，中间帧不经 AX 写入也不再运行 `FrameClock` 调频。到期后引擎落地精确目标；在飞期间新目标从当前替身帧续飞；Slot / Split 拖拽、窗口消失 / 最小化 / 隐藏 / 终止 / 遗忘、tiling 关闭、离开可见 Space、替身控制动作、Maximize 进出均立即停止在飞时间线并按最新目标落位（ADR-0032，不回滚）。
+_避免_：逐帧写实窗（ADR-0047 已退役）、NSAnimationContext/CA 自动补间、`FrameClock` / 自适应调频阶梯、`AXEnhancedUserInterface` 当动画开关（本机恒 `-25208`）
 
 **Transition Kind（过渡形态）**：
 已退役的历史术语（ADR-0044 / ADR-0046 时代）：曾用 `Instant` / `Animated` 两态区分瞬时写入与直写实窗动画。ADR-0047 将全部布局过渡收归替身飞行（见 **Frame Animation**）后，所有真实窗口写入恒为瞬时落位（单轴只写该轴，双轴按 `size → position → size` 三步落位，park 腿为 `position → size`）；单变体枚举 `TransitionKind` 与 `write_transition_kind` / `maximize_transition` 已从代码库移除。该词条仅保留供历史 ADR 对照。
@@ -297,7 +339,7 @@ _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一�
 表达「Slat 现在认为哪个窗口处于什么状态」的一圈 padding 带与边框。只在状态成立时出现，
 不是每个窗口都有的装饰，只有当前聚焦的受管平铺窗口带常驻 **Focused Border**。五个状态
 （拖动源、拖动目标——含候选与悬停两种表现、调整比例、最大化、平铺焦点）共用一套几何与颜色配置；
-视觉常量（材质、层级、边框宽度、圆角）仍由 `slat-domain::presentation` 拥有。见 ADR-0029 与 ADR-0038。
+视觉常量（材质、层级、边框宽度、圆角）归 `slat-platform-macos` 实现包的呈现规格（原 `slat-domain::presentation`），不进 core。见 ADR-0029、ADR-0038 与 ADR-0049。
 
 **Backdrop State（底板状态）**：
 `dragSource` / `dragTarget` / `dragTargetActive` / `splitResize` / `maximized` / `focused`。
@@ -518,13 +560,12 @@ _避免_：跨屏浮窗迁移、display drag（前者不再存在，后者是鼠
 跨 Known Space 的引擎级事实：tiling 开关、pause 原因、screen bounds。它不是 per-Space 状态——同一组事实覆盖当前全部 Known Space（成员命令入口是 `EngineFacts::execute(&mut KnownSpaces, EngineCommand)`）。它也不是 daemon 的 Gate/Engine Loop 调度事实：那些属于 Layout Scheduler。原 `EngineState` 的 per-Space 部分已并入 `KnownSpaces`（ADR-0016 Update 2026-12-03）。
 _避免_：复活 `EngineState` 中间层、把 per-Space 状态塞回 facts、把 facts 说成调度器
 
-**Engine Loop（引擎循环）**：
-daemon 主线程唯一的调度周期。异步来源只把 pointer、窗口事实、系统事件、RPC 与后台结果排入输入队列；每个 Loop 依次 drain 当前输入、合并连续 pointer motion、吸收窗口事实与交互结果，在 **Loop Boundary** 检查一次 **Dirty Mark**，Gate 开放时在同一 Loop 内完成一次 **Reconcile / presentation**，然后按 deadline 安排下一次 Loop。目标频率由 `loopHz` 控制，默认 60Hz、合法范围 1–120Hz；它是目标调度频率，不是硬实时保证。
-Loop 超时不补帧、不积压 pending Loop，也不把一次 reconcile 拆到多个 Loop 或后台 continuation。
-_避免_：ticker、0.3 秒 scheduler tick、每 Loop 强制全量 AX reconcile（前两者是旧实现，最后一项违背 Dirty Mark 语义）
+**Tick Loop（单 tick 调度器，旧称 Engine Loop）**：
+daemon 主线程唯一的调度周期：唯一调度器取 `min(engine.next_deadline(), platform.next_deadline(), 脏? loopHz : None, 200ms idle)` 唤醒，同一 `now` 注入全链路；每帧依次采样输入、`observe → core → converge`、`platform.advance(now)`，在 **Loop Boundary** 检查一次 **Dirty Mark**，Gate 开放时在同一帧内完成 Reconcile / presentation。目标频率由 `loopHz` 控制（默认 60，合法范围 1–120）；不补帧、不积压。
+_避免_：Engine Loop（旧称）、ticker、各子系统独立定时器、每帧强制全量 AX reconcile
 
 **Loop Boundary（循环边界）**：
-一个 Engine Loop 已吸收完本批输入、尚未执行本帧 reconcile 的唯一边界。Loop Boundary 每帧最多请求一次 Layout Scheduler 的 Dirty Mark；Gate 关闭时标记保留到后续 Loop。
+一个 Tick Loop 已吸收完本批输入、尚未执行本帧 reconcile 的唯一边界。Loop Boundary 每帧最多请求一次 Layout Scheduler 的 Dirty Mark；Gate 关闭时标记保留到后续 tick。
 _避免_：source callback、AX callback（它们只能提交事实，不能直接执行对账）
 
 **Managed Window（纳管窗口）**：
@@ -532,7 +573,7 @@ _避免_：source callback、AX callback（它们只能提交事实，不能直�
 
 **Reconcile（对账）**：
 把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。它保留现有 Window Chain、Slot Profile、焦点与 Layout Memory，在布局趟次从链和 profile 临时重建 Spine Tree，只修正成员、焦点与几何。
-什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实、系统事件、后台 snapshot 结果或 **Session Window Set Observer** 置脏后，下一次 **Engine Loop** 的 Loop Boundary 检查标记。reconcile 一旦开始，就在该 Loop 内完整执行。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口；**Layout Facts Retry** 与 **Reconcile Facts Retry** 是另外的置脏来源。
+什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实、系统事件、后台 snapshot 结果或 **Session Window Set Observer** 置脏后，下一次 **Tick Loop** 的 Loop Boundary 检查标记。reconcile 一旦开始，就在该 tick 内完整执行。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口；**Layout Facts Retry** 与 **Reconcile Facts Retry** 是另外的置脏来源。
 
 **Manual Reconcile（手动对账）**：
 用户通过 `slat reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Window Chain 或 Slot Profile，也不绕过 Gate。结果为 `ran` / `queued` / `disabled`；所需事实不可读（成员清单不可读，或显示器清单读不到 / 没有显示器报告 current Space）时它在同一请求内有界重读，仍未读完则返回 `retrying` 且不计入完成数。
@@ -544,21 +585,26 @@ _避免_：source callback、AX callback（它们只能提交事实，不能直�
 正常退出前把所有离屏停放的窗口移回可视区域。
 
 **Layout Scheduler（布局调度器）**：
-决定"这个 Engine Loop 该不该跑一趟对账"的唯一地方。持有脏标记、DirtyReason 计数与闸门；AX 快速路径、Session Window Set Observer、系统事件、Manual Reconcile、**Layout Facts Retry** 与 **Reconcile Facts Retry** 都只向它提供输入。它不拥有时钟，也不安排下一次 Loop；Engine Loop 在 Loop Boundary 调用它，并在 Gate 开放时取走当前标记。
+决定"这个 Tick Loop 该不该跑一趟对账"的唯一地方。持有脏标记、DirtyReason 计数与闸门；AX 快速路径、Session Window Set Observer、系统事件、Manual Reconcile、**Layout Facts Retry** 与 **Reconcile Facts Retry** 都只向它提供输入。它不拥有时钟，也不安排下一次 tick；Tick Loop 在 Loop Boundary 调用它，并在 Gate 开放时取走当前标记。
 它只回答"现在该不该跑"，跑什么由对账步骤表决定。
-_避免_：定时器、sync timer、ticker、0.3 秒节拍（这些属于旧模型；当前 cadence 由 Engine Loop 的 `loopHz` 决定）
+_避免_：定时器、sync timer、ticker、0.3 秒节拍（这些属于旧模型；当前 cadence 由 Tick Loop 的 `loopHz` 决定）
 
 **Dirty Mark（脏标记）**：
 "需要再跑一趟对账"这一个布尔事实。多数来源表达"世界变了"；**Layout Facts Retry** 与 **Reconcile Facts Retry** 是例外，它们表达的是"有一笔被推迟的写入或成员对账还没完成"。系统事件与 **Desired State Ledger** 轮询 diff 只置脏；Manual Reconcile 请求立即执行，但仍由 Layout Scheduler 决定能否执行。
 幂等：同一条事件重复到达与到达一次等价。
 _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗口集合与几何）
 
-**Desired State Ledger（期望状态台账）**：
-语义适配层（daemon）持有的每扇受管窗口的期望状态（平台确认后的实际落位帧、可见性与窗口类别：平铺 / 停放 / 浮动）。条目在 **Write Settlement Confirmer** 确认写后停稳时更新、被新写入取代、永不过期；自有进程窗口永不进入台账。200 ms 存活轮询与 `mouse-up` / 焦点 / 激活 / Space 切换 / 命令执行后的即时唤醒复用 WindowServer `cg_bounds` 批量读与台账比对，平铺或停放窗偏离（超出 `rectangles_within_tolerance`）置脏 `WindowMoved` 并刷新 overlay 遮挡栈，浮动窗外部拖动则接受新位置并更新台账，待确认中或逐帧插值中的窗口跳过比对，`Unstable` 窗口挂起直至连续两轮读数一致。
-_避免_：echo map、frame cache（这是受管几何期望基准，不是缓存，也不处理 AX 几何通知）
+**Convergence Ledger（收敛台账，原 Desired State Ledger）**：
+Engine 持有的每扇受管窗口持续状态（按 `PlatformWindow`）：平台确认后的落位帧、停稳结果、收敛预算与稳定偏差记录。条目在 **Write Settlement Confirmer** 停稳时更新、由成员变化删除，自有进程窗口永不进入；稳定偏差只结束本轮写确认、不逐 tick 重发 `place`；`Drifted` 仅偏差新出现或变化时触发，Tiled 外部漂移拉回、Floating 接受外部移动。
+_避免_：DesiredState（每 tick 派生输入）、echo map、frame cache
 
 **Write Settlement Confirmer（写入停稳确认器）**：
-`slat-platform` 持有的短生命周期、tick 驱动的批量写入确认状态机（不引入 async 运行时、不阻塞 tick 线程）。每次布局/停放/浮动写入完成后按窗口粒度提交（per-window replace），每 tick 以一次批量 `CGWindowList` 读推进核对：命中目标立即返回 `Landed(frame)`；仍在写前旧帧不误判停稳（假停稳防护）；离开旧帧后连续两轮读数一致返回 `Clamped(actual)` 或 `Stable(actual)`；预算耗尽返回 `Unstable(actual)`。它把 macOS AX 异步落位的不确定性买断在平台层内部，让适配层的 **Desired State Ledger** 只记录确认后的实际落位。
+`slat-engine` 的 Engine 持有的短生命周期、tick 驱动的批量写入确认状态机（不引入 async 运行时、不阻塞 tick 线程）。每次写入完成后按窗口粒度提交（per-window replace），每 tick 以一次批量 `observe_frames` 读推进核对：命中目标立即返回 `Landed(frame)`；仍在写前旧帧不误判停稳（假停稳防护）；离开旧帧后连续两轮读数一致返回 `Clamped(actual)` 或 `Stable(actual)`；预算耗尽返回 `Unstable(actual)`；稳定偏差只结束本轮确认，不逐 tick 重发。
+_避免_：平台层确认器、阻塞等待
+
+**平台原语与实现包（Platform Seam）**：
+`slat-platform-api` 是只依赖 `slat-core` 的原语接缝（`Platform` + `Presentation` trait、`PlatformWindow`、观察快照/可见帧、`InputEvent`）；`slat-platform-macos` 是实现包（原语实现 + 呈现策略、全部替身/三态/截图/控件/Toast/视觉常量，内部 `primitives` → `presentation` 单向依赖）。daemon 只依赖 api + engine，不依赖实现包；具体实现由 `slat` 二进制装配。
+_避免_：slat-domain（已解散）、WindowWriting 能力端口（迁移完成后退役）
 
 **Layout Geometry Echo（布局几何回声）**（历史条目）：
 旧架构下 Slat 订阅 `AXWindowMoved` / `AXWindowResized` 时，自身写入引发的短时回声通知。已随几何通知退订与 **Desired State Ledger** 轮询 diff 退出历史。
@@ -577,11 +623,11 @@ _避免_：switch queue（slot 是 latest-wins 的单槽，不是队列）、ani
 **SessionPoll（会话轮询备忘）**：
 未观察应用的会话窗口集轮询的备忘：上次轮询时间与上次观察到的窗口集（ADR-0011 定的一秒节奏）。轮询本身——desktop 读与变化后的副作用——留在调用方；它只管节奏与变化检测。
 另有一条 200 ms 的存活轮询：`poll_window_liveness_if_due` 对受管窗口做一次 WindowServer 批量读，把被省略的窗口直接驱逐并标脏 `WindowVanished`（ADR-0011 2026-12-06 Amendment）；它只记上次轮询时间，没有观察集要比较，因此不放在本备忘里。
-_避免_：session timer（节奏判定在这里，但定时器属于 Engine Loop）、window cache（观察集是变化检测基准，不是缓存）
+_避免_：session timer（节奏判定在这里，但定时器属于 Tick Loop）、window cache（观察集是变化检测基准，不是缓存）
 
 **Gate（闸门）**：
 "此刻不能跑对账"的开关，共两种：结算中（一次窗口写入正在等落地）与交互拖动中（Split Divider 或 Slot Drag）。
-闸门关闭时**脏标记必须保留**——Manual Reconcile 也不例外，等闸门打开后由下一趟 Engine Loop 的 Loop Boundary 看到它。
+闸门关闭时**脏标记必须保留**——Manual Reconcile 也不例外，等闸门打开后由下一趟 Tick Loop 的 Loop Boundary 看到它。
 这是"该做的事不会丢失"的唯一保证；丢掉标记的表现是某次变化永久不被处理。
 
 **Local IPC（本地 IPC 套接字）**：
@@ -624,16 +670,12 @@ _避免_：测试通过、绿色（两者都会把未观察或证据缺失吞掉
 
 ### 系统能力层（System Capability Layer）
 
-**System Capability Layer / 系统能力层（`slat-platform`）**：
-Rust crate，只装操作系统能力 adapter 与这些能力返回的值类型。AX / CoreGraphics / SkyLight / AppKit /
-ScreenCaptureKit framework 类型只能留在这里；纯 domain port 在 `slat-domain`。不含配置解析、Local IPC
-协议或产品视觉；私有 WindowSpace worker 的 one-shot wire contract 位于专用 internal
-`slat-window-space-worker-protocol` crate，`slat-platform` 只能消费该边界。
-_避免_：SlatOS、基础库、SlatKit、工具库（`SlatOS` 是已删除的 Swift 历史实现）
+**System Capability Layer / 平台接缝（`slat-platform-api` + `slat-platform-macos`）**：
+`slat-platform-api` 是只依赖 `slat-core` 的原语/呈现意图接缝（`Platform`、`Presentation`、`PlatformWindow`、观察与 `InputEvent` 类型）；`slat-platform-macos` 是实现包（原语实现 + 呈现策略、视觉常量、替身/三态/截图/控件/Toast）。AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit framework 类型只能留在实现包；私有 WindowSpace worker 的 one-shot wire contract 位于专用 internal `slat-window-space-worker-protocol` crate。
+_避免_：SlatOS、基础库、SlatKit、工具库（`SlatOS` 是已删除的 Swift 历史实现）、`slat-domain`
 
 **Platform Adapter（平台 adapter）**：
-`slat-platform` 中实现领域 port 的具体 Apple 平台代码。AX、CG、SkyLight、AppKit、ScreenCaptureKit 等框架类型只能停留在这一层，domain 调用方只看见能力与纯值。
-_避免_：系统工具、基础层（两者没有说明它实现 domain 的 port）
+`slat-platform-macos` 中实现 `Platform`/`Presentation` 的 Apple 平台代码。AX、CG、SkyLight、AppKit、ScreenCaptureKit 等框架类型只能停留在实现包内部，daemon/Engine 只看见 api 的能力、原语与纯值。
 
 **Desktop Reading（桌面读数）**：
 `DesktopReading`。回答系统事实的只读 port：窗口、窗口层序、限制、焦点、显示器、Space、指针位置。
@@ -675,11 +717,10 @@ _避免_：place 变体、park 变体（折叠前的接口形状）、写入参�
 停车位几何、离屏角选择、容器降级判定**不在**这里，属引擎策略。
 
 **Stand-In Presenter（替身呈现器）**：
-`StandInPresenter`。呈现与销毁替身窗口的 port，`StandIn` 是窗口标识，`StandInContent` 只有「有截图」与「无截图」两种内容（后者表现为底板加徽标，见 **Stand-In Badge**）。
-port 与产品策略属引擎层；`slat-platform` 的 AppKit adapter 只执行显式 `StandInPresentationSpec`。毛玻璃材质、层级、collection behavior、图标比例与最大尺寸都不得在 adapter 内硬编码。
+`slat-platform-macos` 实现包内部的替身呈现载体（原 daemon 侧 `StandInPresenter` port 与 `slat-domain` 呈现规格）。`StandIn`/`StandInContent`/载体选择、截图缓存与动画全部在实现包内部；Engine 不解析替身，只认 `place(phase)/hide/show` 与 `observe_frames`。
 
 **Presentation Spec（呈现规格）**：
-`slat-domain::presentation` 中的纯值规格：材质、blending、effect state、window level、collection behavior、颜色与几何比例。**Backdrop**（五种底板状态）、替身和分割把手共享这一层；平台 adapter 只负责把枚举映射为 AppKit 类型，不得重新硬编码视觉常量。
+`slat-platform-macos` 实现包内部 `presentation/` 的纯值规格：材质、blending、effect state、window level、collection behavior、颜色与几何比例。**Backdrop**（五种底板状态）、替身和分割把手共享这一层；实现包负责映射为 AppKit 类型与绘制，不把视觉常量泄漏进 core/api。
 
 **Diagnostics Reporting（诊断报告）**：
 `DiagnosticsReporting`。单一方法报告带级别的诊断事件，五档 fault/error/notice/info/debug。

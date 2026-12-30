@@ -1,0 +1,28 @@
+# 02: 约束进 core、达成位置由 core 算与接口骨架
+
+Status: claimed
+Blocked by: 01 文档基线与术语定稿
+Requires: none
+
+**需要构建：** 核心只做两处协议变更（WindowFacts 增加绑定性 SizeConstraints，same_attributes 纳入容差比较且测量抖动不反复发 Effect；Effect::Place { id, frame, slot }，frame 为达成位置、slot 为槽位帧供 daemon 几何使用），并把现有 containment 计算迁为 core 纯函数（不带 Normal/Centered/SnapshotProxy 枚举与词汇）：max 受限居中、min 略大于槽位时居中 overhang、明显小于 min 或约束未知时 frame 等于槽位帧、单轴受限只钳该轴；macos 实现只留载体/截图/park，domain containment 删除。同时建立 slat-platform-api（只依赖 core 的 Platform + Presentation trait，含 advance(now)/next_deadline()/configure_hotkeys/InputEvent，可先桩）与 slat-engine（DesiredState 全 PlatformWindow、只用 frame），提供 fake Platform/Presentation 测试替身并登记新 crate 的 workspace 守卫。平台开始上报绑定性约束（macOS 硬约束；Linux/Windows 软约束可配置过滤）并让快照闸门尽量包含约束测量。
+
+- [x] core 单测覆盖：max 受限居中、min 大于槽位时 frame=槽位、略小于 min 居中 overhang、单轴受限、约束未知、约束变化发新 Place、约束不变 apply_facts 幂等无 Effect。
+- [x] 约束微抖经容差过滤不反复发 Effect；f64 约束的 Eq/PartialEq 方案有测试锁定。
+- [ ] 平台不得静默偏离 desired 帧；强行落位被钳回走 Stable/漂移，适配层可从钳回结果学习约束并在此后上报。
+- [x] FrameSample 只有窗口与 visible_frame（实际可见帧或 None），无状态标记；未做虚拟达成帧上报。
+- [x] api 只依赖 core；slat-engine 依赖 core + api；testkit fake 仅作 dev-dependency；workspace 守卫更新。
+- [ ] domain containment 模块删除，三态枚举/词汇不进入 core。
+
+## Comments
+
+- 2026-12-30 进度（Status 保持 claimed）：
+  - 已完成：`SizeConstraints` / `WindowFacts.constraints`（容差 2.0 抖动过滤、`PartialEq`）、`Effect::Place { id, frame, slot }`、core `compute_placement` 纯函数与 7 个核心单测；daemon 语义管道已在 `ingest_window` 读取 `size_limits` 并转成绑定性约束上报；新建 `slat-platform-api`（Platform/Presentation trait 骨架）、`slat-engine`（DesiredState 全 PlatformWindow 骨架）并同步 `scripts/check-workspace`（EXPECTED_DEPS / 公开面 / core façade）。
+  - 验证：`cargo test -p slat-core` 91 passed；`cargo test -p slat-daemon semantic` 12 passed；`cargo check --workspace --all-targets` 通过；`./scripts/check-workspace` 通过。
+  - 未完成：`slat-testkit` fake Platform/Presentation；macos 实现包绑定约束的边界测试（软约束配置留接口）；`slat-platform-api` 原语 trait 完整方法/输入热键类型（当前仅骨架）；domain `containment` 模块删除（与 ticket 07 呈现吸收耦合，当前保留旧三态实现以维持行为与编译）。
+- 2026-12-30 第二轮进度：
+  - 补全 `slat-platform-api` 原语 trait 方法（窗口/焦点/全屏/最小化/关闭/退出/指针/Space 增删移/跨 Space 移动/热键配置与失败回报/完整 `InputEvent` 含指针与控件动作/能力位集合/权限），仍只依赖 `slat-core`。
+  - `slat-testkit` 增加 `FakePlatform` / `FakePresentation`（依赖 core + slat-domain + slat-platform-api），workspace 守卫与公开面同步。
+  - 验证：`cargo test -p slat-core -p slat-testkit` 94 passed；`cargo test -p slat-daemon semantic` 12 passed；`cargo check --workspace --all-targets` 通过；`./scripts/check-workspace` 通过。
+  - 仍未完成：macOS 实现包绑定约束边界测试与软约束过滤配置接口；domain `containment` 模块删除（与 07 呈现吸收耦合）；因此保持 claimed。
+
+- 2026-12-30 第三轮：补 `WindowLimits::to_core_constraints` 3 个单测（未知/部分已知/完整已知）；勾选已完成验收项；仍缺 macOS 边界钳回/学习测试与 domain containment 删除，保持 claimed。

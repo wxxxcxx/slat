@@ -73,3 +73,10 @@ ADR-0046 曾在真实窗口上自持逐帧 AX 时间线，并依赖时间线级 
 
 - 经主线程清障与真机验收，替身飞行期不再由引擎逐帧 `set_stand_in_frame` 插值：起飞/重定向时一次性调用 `animate_stand_in_frame`，由平台以两段 `NSAnimationContext`（0s 钉住当前帧取消旧动画，再以 `duration` 与 `CAMediaTimingFunction(0.33, 1.0, 0.68, 1.0)` 驱动 `window.animator().setFrame_display`）完成补间；到期后引擎只写一次精确目标并完成落地。首次起飞落位与落地精确对齐仍使用瞬时 `set_stand_in_frame`。
 - 过渡期停用 `NSVisualEffectView` 实时背板模糊（`Transition` 为 `Inactive`），转回 `Resident` 时恢复配置的 active state；`hasShadow`、圆角 `10.0` 与清晰截图不变。
+
+## Amendment（2026-12-30）：替身飞行插值由 Engine 逐帧驱动，撤 NSAnimationContext
+
+- **取代 2026-12-18 Amendment 的 AppKit 补间机制**：替身飞行的时间线（起飞、重定向、打断续飞、端点落地、缓动/透明度数学）归 `slat-engine` 持有；Engine 每 tick 用注入的 `now` 插值出中间帧，经 `place(Phase::Moving, frame)` 发给实现包；macos 实现包对自有替身 NSWindow 逐帧 `setFrame_display`（无 `NSAnimationContext`，无 QuartzCore completion 回调）。到端点发 `place(Phase::Arrived, frame)` 完成落地。
+- 动画帧网格与唯一 tick 调度一致（`loopHz`，默认 60，可配 120；不用 `CVDisplayLink`）；`layoutTransitionDurationMs` 仍为替身时间线时长（默认 700ms，0 = 不动画），结束判定与插值立即终止/重定向语义沿用 ADR-0047 §3/§4。
+- 这是**显式行为变更**（帧网格与缓动由 Engine 执行，不再是 AppKit 自动补间）；真机对比手感登记「待人工验收」，不写通过。
+- 其余决策（EUI 仅 `Park`/`Unpark`、替身承载可见变化、`Transition`/`Resident` 分离、无图占位）不变；三态载体选择与 StandInHost 归 `slat-platform-macos` 实现包（见 ADR-0049）。

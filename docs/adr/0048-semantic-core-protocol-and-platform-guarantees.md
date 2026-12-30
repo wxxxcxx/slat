@@ -1,7 +1,8 @@
 # 语义级核心双入口协议与平台层五条保证
 
 > Status: Accepted. 2026-12-30. Amendment: 2026-12-30（事实入口由 `handle_event(CoreEvent)` 改为 `apply_facts(&WorldFacts)`）。
-> 关联：ADR-0017（Window Chain 与 Slot Profile）、ADR-0023 Amendment（per-window Maximize）、ADR-0032（更新事实胜出不回滚）、ADR-0034（快照代次与枚举缺口）、ADR-0039（连续切 Space 最新目标胜出）、ADR-0047（EUI 只服务 Park/Unpark 与替身承载动画）。
+> Amendment: 2026-12-30（尺寸约束 `SizeConstraints` 进 core、`Effect::Place { id, frame, slot }`、三态载体仍在边界以下；见文末，取代正文中「不含 `WindowLimits`」「仅 `Place { id, frame }`」等旧条款）。
+> 关联：ADR-0017（Window Chain 与 Slot Profile）、ADR-0023 Amendment（per-window Maximize）、ADR-0032（更新事实胜出不回滚）、ADR-0034（快照代次与枚举缺口）、ADR-0039（连续切 Space 最新目标胜出）、ADR-0047（EUI 只服务 Park/Unpark 与替身承载动画，其 2026-12-30 Amendment 改 Engine 逐帧插值）、ADR-0049（收敛引擎与平台原语接缝）。
 > 冲突与取代说明：
 > - _与 ADR-0008（平台能力级端口、三态降级留引擎层，以及将 `WindowFacts` 限定为三字段分类事实）冲突，值得重开_：平台能力级接缝导致 AX/CG 不可靠性、尺寸限制与写入重试持续向核心泄漏；本 ADR 在绞杀迁移完成后以语义级双入口协议取代 ADR-0008 的引擎/平台接缝划分，三态渲染与 `WindowLimits` 整体下沉至语义接口以下，核心协议中的 `WindowFacts` 定义为平台保证自洽但不含 `WindowLimits` 的窗口事实快照。
 > - _与 ADR-0042（布局呈现策略与替身过渡编排留在引擎层）冲突，值得重开_：在 ADR-0047 将全部过渡统一收归替身飞行后，替身与动画编排已属于语义接口以下的平台执行层职责，核心仅输出全量目标 `Place`/`Hide`。
@@ -112,3 +113,21 @@ pub fn handle_command(&mut self, command: CoreCommand) -> (CommandOutcome, Vec<E
 - **测试分层清晰**：核心层（`slat-core`）所有窗口管理行为均可经 `apply_facts` / `handle_command` 做毫秒级零 mock 纯函数测试；平台层在 `slat-testkit` 集成 seam 上验证五条快照保证、自有表面过滤与全量 diff / 替身编排。
 - **渐进绞杀迁移**：本 ADR 落地为扩张期，新协议与既有 `slat-domain` 端口并存，后续按票据 04–09 逐族切流并删除旧路径，不长期双轨。
 - **术语与文档同步**：`GLOSSARY.md` 统一 Maximize 口径（退役 Monocle），并补齐核心语义协议、焦点真值 vs MRU 焦点历史词条。
+
+## Amendment（2026-12-30）：约束进 core 与达成位置由 core 计算
+
+**本 Amendment 修订 ADR-0048 的以下旧口径**：
+
+1. **`WindowFacts` 增加归一化尺寸约束 `constraints: SizeConstraints { min: Option<Size>, max: Option<Size> }`**（类型定义在 `slat-core`）。`None` 表示无已知界限（未知与无界对 core 计算等价，区别只在平台层是否继续测量）。`WindowFacts::same_attributes` 纳入 `constraints` 比较；约束变化经 `apply_facts` 触发重排；测量抖动由容差过滤，不得因约束微变反复发 `Effect`。`WindowFacts` 原 derive `Eq` 的 f64 约束处理在迁移票内选定（改 `PartialEq` + 容差比较或量化）并配测试。
+2. **`Effect::Place` 增加 `slot` 字段：`Place { id, frame, slot }`**。`frame` 是 core 算出的达成位置（具体帧），`slot` 是容器槽位帧（供 daemon 的 backdrop/divider/slot drag handle 几何使用）；Engine 的 desired 只用 `frame`。`Hide` 等其余 Effect 不变。
+3. **core 直接算达成位置（保留现有 containment 语义，不带三态枚举与词汇）**：`evaluate_window_state` 的 containment 计算迁为 core 纯函数——槽位尺寸超过已知 `max` 时尺寸钳制到 `max` 并在槽位内居中；槽位略小于 `min`（`MINIMUM_SIZE_SHRINK_SLACK` 内）时 `frame` 尺寸取 `min` 并在槽位内居中 overhang；槽位明显小于 `min` 时 `frame = 槽位帧`；约束未知时 `frame = 槽位帧`，平台测出后经 facts 更新触发重排；单轴受限只钳制该轴，另一轴用槽位尺寸，居中只在受限轴。core 不知道替身存在：真实窗口放不进 `frame` 时平台以替身在 `frame` 处呈现，选载体是平台机制。
+4. **平台职责收缩**：平台测量并上报**绑定性约束**（macOS 硬约束如实上报；Linux/Windows 软约束由适配层过滤不上报——`constraints` 全 `None`，core 按槽位帧落位、平台强行执行，居中/钳制前置整套跳过；是否尊重软约束是适配层配置，类 dwm `resizehints`，不进 core）。平台精确执行 `place(frame)`，不得静默偏离 desired 帧：忽略约束只能通过不上报实现；强行落位被应用钳回时走 settlement `Stable` 与漂移逻辑，适配层可从钳制结果学习约束并在此后上报。
+5. **可见帧如实返回**：平台 `observe_frames` 只报实际可见帧（真实窗或替身帧）与不可见 `None`，不做虚拟达成帧上报；`FrameSample` 只含 `{ window: PlatformWindow, visible_frame: Option<Rect> }`，不带呈现状态标记；Engine 只比较期望 `frame` 与实际可见帧，相等即达成、偏差即漂移/写入失败。
+
+**被取代/改写的旧条款**：
+
+- §2 硬不变量 5「无 `WindowLimits`」改为：core 不执行任何平台读取、测量、重试或三态载体选择，只接收绑定性 `SizeConstraints` 并做纯几何 containment；core 仍不区分 `Normal`/`Centered`/`Snapshot Proxy` 枚举或替身态。
+- §4 保证 2「不含 `WindowLimits`」改为：`WindowFacts` 不含未测量的限制或读取失败，但携带绑定性 `SizeConstraints`；替身/toast/overlay 等自有表面仍在边界以下过滤。
+- §5 「布局可见性意图只包含 `Effect::Place { id, frame }`」改为 `Effect::Place { id, frame, slot }`；平台侧仍独占 diff、三态载体、替身/停车/还原与写入机制。
+- §6 泄漏清单第 5 行「`WindowLimits`、三态渲染与尺寸钳制」改为：三态载体选择、约束测量/过滤/学习与替身呈现留平台；纯几何钳制/居中计算在 core。
+- 其余五条保证、无回声、时序收敛与焦点真值/MRU 分离不变。
