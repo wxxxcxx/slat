@@ -518,7 +518,7 @@ schedule_once_at(next)
    装配；更新 4 个 Cargo 依赖方（`crates/slat`、`slat-cli`、`slat-daemon`、
    `slat-system-probe`）+ `slat-testkit`（改依赖 core+api）+ `check-workspace` 路径/Apple 守卫 +
    test ledger。
-7. **07 呈现吸收 + 真实路径切换**：domain presentation/native_anim 呈现状态/standin/
+7. **07a live daemon 切 Engine<MacosPlatform>+Presentation / 07b domain 呈现与 containment 清理**：domain presentation/native_anim 呈现状态/standin/
    standin_controls/backdrop/overlay/layout_presentation/capture 与 daemon `standin_host`/
    `engine_host/standins` 移入 macos 实现包；实现 `Presentation` trait；Engine 只剩
    place/phase/hide/show；真实替身动画切 Engine 逐帧插值（impl 逐帧 setFrame，撤
