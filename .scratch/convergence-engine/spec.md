@@ -536,6 +536,8 @@ schedule_once_at(next)
    `WindowWriting`/包装器链/旧能力端口；Park/Unpark 收进 impl；测试按第 10 节迁移并逐条记
    `.scratch/rust-core-rewrite/test-ledger.toml`；删除 `crates/slat-domain`；
    `check-workspace`/`EXPECTED_DEPS`/白名单同步。
+- 边界调整（2026-12-30）：domain containment 模块删除移交 ticket 07；live `engine_host` 消费 `WorldFacts` 绑定约束列为 ticket 03 前置切片。
+
 10. **10 验收**：`cargo test --workspace`、`./scripts/check`、`scripts/test-fast`/
     `test-contract`/`test-e2e`、`scripts/build`；确认 `crates/slat-domain` 不存在；真机清单
     登记待人工验收；evidence 落盘。

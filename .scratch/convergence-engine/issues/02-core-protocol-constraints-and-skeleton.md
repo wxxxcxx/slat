@@ -11,7 +11,6 @@ Requires: none
 - [ ] 平台不得静默偏离 desired 帧；强行落位被钳回走 Stable/漂移，适配层可从钳回结果学习约束并在此后上报。
 - [x] FrameSample 只有窗口与 visible_frame（实际可见帧或 None），无状态标记；未做虚拟达成帧上报。
 - [x] api 只依赖 core；slat-engine 依赖 core + api；testkit fake 仅作 dev-dependency；workspace 守卫更新。
-- [ ] domain containment 模块删除，三态枚举/词汇不进入 core。
 
 ## Comments
 
@@ -35,3 +34,8 @@ Requires: none
   - `slat-platform-api` 新增 `SoftHintPolicy { Ignore, Respect }` 与 `Platform::soft_hint_policy()` 默认 `Ignore` 接口（不污染 core）。
   - `slat-daemon` 语义管道新增集成测试：`size_limits` 绑定 max 经 `SizeConstraints` 进入 core 后写出居中 Place（300,0,400,800）。
   - 仍未完成：live `engine_host` 路径尚未消费 `WorldFacts`（语义管道在生产代码标 `dead_code`，接入是后续票）；macOS 钳回学习约束边界测试；domain `containment` 删除与 07 耦合。
+
+- 2026-12-30 边界调整（用户确认）：
+  - 验收项「domain containment 模块删除」移交 ticket 07（与呈现吸收一起完成，避免 domain ↔ macos 依赖环）。
+  - 「live engine_host 路径消费 WorldFacts 绑定约束（含快照闸门测量）」列为 ticket 03 的前置切片。
+  - 本票剩余：macOS 边界钳回/学习约束测试与软约束过滤实现；完成后才置 resolved。

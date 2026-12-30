@@ -10,4 +10,4 @@ Requires: none
 - [ ] 每 tick 全量呈现状态同步幂等，toast 边沿触发；daemon 不留呈现缓存；stand-in controls 命中与动作在实现包内部。
 - [ ] 真实替身动画走 Engine 逐帧插值 + 实现包 setFrame，无 NSAnimationContext/QuartzCore 自动补间；手感对比登记待人工验收。
 - [ ] 可见帧契约全部有单测/集成测试；FrameSample 只有两字段。
-- [ ] domain 呈现模块删除，呈现相关测试迁入实现包并更新台账。
+- [ ] domain 呈现模块删除（含 `layout/containment.rs` / `WindowTileState` 三态判定，原 ticket 02 移交项）；core 不出现三态枚举/词汇；呈现相关测试迁入实现包并更新台账。
