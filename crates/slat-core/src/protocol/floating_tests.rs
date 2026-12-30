@@ -1,6 +1,7 @@
+use super::test_support::TestWorld;
 use super::{
-    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent, CoreLayoutParams,
-    CoreMachine, DisplayTopology, Effect, FocusSnapshot, WindowFacts,
+    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams, CoreMachine,
+    DisplaySpaces, Effect, FocusSnapshot, WindowFacts, WindowOrigin,
 };
 use crate::{
     DisplayId, FocusCommand, LayoutPadding, LogicalWindowId, ProcessId, Rect, RuleAction,
@@ -36,6 +37,7 @@ fn window_with(
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        origin: WindowOrigin::Appeared,
     }
 }
 
@@ -46,7 +48,7 @@ fn focus_of(id: u64) -> FocusSnapshot {
     }
 }
 
-fn machine_with_rules(rules: RuleSet) -> CoreMachine {
+fn machine_with_rules(rules: RuleSet) -> (CoreMachine, TestWorld) {
     let params = CoreLayoutParams {
         space_padding: LayoutPadding {
             top: 0.0,
@@ -58,7 +60,7 @@ fn machine_with_rules(rules: RuleSet) -> CoreMachine {
         ..CoreLayoutParams::default()
     };
     let mut core = CoreMachine::with_layout_params(params).with_rules(rules);
-    let display = DisplayTopology {
+    let display = DisplaySpaces {
         id: DisplayId("main".into()),
         frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
         visible_frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
@@ -77,15 +79,9 @@ fn machine_with_rules(rules: RuleSet) -> CoreMachine {
         name: "Main".into(),
         is_active: true,
     };
-    core.handle_event(CoreEvent::TopologyChanged {
-        displays: vec![display],
-        active_display: Some(DisplayId("main".into())),
-    });
-    core.handle_event(CoreEvent::VisibleSpacesChanged {
-        visible_spaces: vec![SpaceId(1)],
-        active_space: Some(SpaceId(1)),
-    });
-    core
+    let mut world = TestWorld::with_displays(vec![display]);
+    world.apply(&mut core);
+    (core, world)
 }
 
 fn placed_ids(effects: &[Effect]) -> Vec<LogicalWindowId> {
@@ -100,13 +96,15 @@ fn placed_ids(effects: &[Effect]) -> Vec<LogicalWindowId> {
 
 #[test]
 fn toggle_floating_round_trip_and_layer_focus_navigation() {
-    let mut core = machine_with_rules(RuleSet::empty());
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: window_with(1, 100, 1, "com.example.a", "A", true),
-    });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: window_with(2, 100, 1, "com.example.b", "B", true),
-    });
+    let (mut core, mut world) = machine_with_rules(RuleSet::empty());
+    world.add_window(
+        &mut core,
+        window_with(1, 100, 1, "com.example.a", "A", true),
+    );
+    world.add_window(
+        &mut core,
+        window_with(2, 100, 1, "com.example.b", "B", true),
+    );
 
     // Toggle window 2 from tiled -> floating: window 1 reflows to full screen,
     // window 2 joins FloatingLayer & user_floating, and is raised/focused.
@@ -217,21 +215,23 @@ fn window_rules_classify_floating_ignore_slot_and_space_and_respect_user_overrid
         ],
     };
 
-    let mut core = machine_with_rules(rules);
+    let (mut core, mut world) = machine_with_rules(rules);
 
     // 1. Normal window tiles at slot 0.
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: window_with(1, 100, 1, "com.example.editor", "Code", true),
-    });
+    world.add_window(
+        &mut core,
+        window_with(1, 100, 1, "com.example.editor", "Code", true),
+    );
     assert_eq!(
         core.window_chain(SpaceId(1)).unwrap().window_ids(),
         vec![LogicalWindowId(1)]
     );
 
     // 2. "Settings" matches float-settings -> placed in FloatingLayer, not WindowChain.
-    let effects = core.handle_event(CoreEvent::WindowAppeared {
-        facts: window_with(2, 101, 1, "com.example.editor", "Settings — General", true),
-    });
+    let effects = world.add_window(
+        &mut core,
+        window_with(2, 101, 1, "com.example.editor", "Settings — General", true),
+    );
     assert!(
         core.floating_layer(SpaceId(1))
             .unwrap()
@@ -252,9 +252,10 @@ fn window_rules_classify_floating_ignore_slot_and_space_and_respect_user_overrid
     }));
 
     // 3. Ignored window is neither tiled nor floating, until user toggles it.
-    let effects = core.handle_event(CoreEvent::WindowAppeared {
-        facts: window_with(3, 102, 1, "com.example.overlay", "HUD", true),
-    });
+    let effects = world.add_window(
+        &mut core,
+        window_with(3, 102, 1, "com.example.overlay", "HUD", true),
+    );
     assert!(effects.is_empty());
     assert_eq!(
         core.rule_class_override(LogicalWindowId(3)),
@@ -292,25 +293,28 @@ fn window_rules_classify_floating_ignore_slot_and_space_and_respect_user_overrid
     ));
 
     // 4. First window of com.example.pinned inserts at slot 1 (index 0); second window appends.
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: window_with(4, 200, 1, "com.example.pinned", "First", true),
-    });
+    world.add_window(
+        &mut core,
+        window_with(4, 200, 1, "com.example.pinned", "First", true),
+    );
     assert_eq!(
         core.window_chain(SpaceId(1)).unwrap().window_ids(),
         vec![LogicalWindowId(4), LogicalWindowId(1)]
     );
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: window_with(5, 200, 1, "com.example.pinned", "Second", true),
-    });
+    world.add_window(
+        &mut core,
+        window_with(5, 200, 1, "com.example.pinned", "Second", true),
+    );
     assert_eq!(
         core.window_chain(SpaceId(1)).unwrap().window_ids(),
         vec![LogicalWindowId(4), LogicalWindowId(1), LogicalWindowId(5)]
     );
 
     // 5. Space move rule emits MoveToSpace + SwitchSpace (follow=true).
-    let effects = core.handle_event(CoreEvent::WindowAppeared {
-        facts: window_with(6, 300, 1, "com.example.chat", "Chat", true),
-    });
+    let effects = world.add_window(
+        &mut core,
+        window_with(6, 300, 1, "com.example.chat", "Chat", true),
+    );
     assert!(effects.contains(&Effect::MoveToSpace {
         id: LogicalWindowId(6),
         space: SpaceId(2),
@@ -323,7 +327,7 @@ fn window_rules_classify_floating_ignore_slot_and_space_and_respect_user_overrid
 
 #[test]
 fn toggle_floating_rejects_unmanaged_window_and_absent_focus() {
-    let mut core = machine_with_rules(RuleSet::empty());
+    let (mut core, _world) = machine_with_rules(RuleSet::empty());
 
     let (outcome, effects) = core.handle_command(CoreCommand::new(
         CommandKind::ToggleFloating,

@@ -9,7 +9,7 @@ use super::identity_adapters::{IdentityWindowReader, IdentityWindowWriter};
 use super::space_effects::{SpaceEffectBatch, execute_space_effects};
 use crate::identity::WindowIdentityRegistry;
 use slat_core::{
-    DisplayId, DisplayTopology, Effect, LogicalWindowId, Notification, ProcessId, Rect, SpaceId,
+    DisplayId, DisplaySpaces, Effect, LogicalWindowId, Notification, ProcessId, Rect, SpaceId,
 };
 use slat_domain::{
     DiagnosticEvent, DiagnosticLevel, LayoutConfig, LayoutMemory, LayoutPassReport,
@@ -24,7 +24,7 @@ pub(crate) struct EffectPassParams<'a> {
     pub(crate) origin: PassOrigin,
     pub(crate) space_visibility: SpaceVisibility,
     pub(crate) screen_bounds: Rect,
-    pub(crate) displays: &'a [DisplayTopology],
+    pub(crate) displays: &'a [DisplaySpaces],
     pub(crate) in_flight_origin: Option<SpaceId>,
     pub(crate) identity: &'a WindowIdentityRegistry,
 }

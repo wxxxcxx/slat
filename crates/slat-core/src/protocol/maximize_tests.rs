@@ -1,6 +1,7 @@
+use super::test_support::TestWorld;
 use super::{
-    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent, CoreLayoutParams,
-    CoreMachine, DisplayTopology, Effect, FocusSnapshot, WindowFacts,
+    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams, CoreMachine,
+    DisplaySpaces, Effect, FocusSnapshot, WindowFacts, WindowOrigin,
 };
 use crate::{
     DisplayId, FocusCommand, FocusDirection, LayoutPadding, LogicalWindowId, ProcessId, Rect,
@@ -23,6 +24,7 @@ fn standard_window(id: u64, space: u64) -> WindowFacts {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        origin: WindowOrigin::Appeared,
     }
 }
 
@@ -41,7 +43,7 @@ fn focus_of(id: u64) -> FocusSnapshot {
     }
 }
 
-fn machine_two_spaces() -> CoreMachine {
+fn machine_two_spaces() -> (CoreMachine, TestWorld) {
     let params = CoreLayoutParams {
         space_padding: LayoutPadding {
             top: 10.0,
@@ -53,7 +55,7 @@ fn machine_two_spaces() -> CoreMachine {
         ..CoreLayoutParams::default()
     };
     let mut core = CoreMachine::with_layout_params(params);
-    let display = DisplayTopology {
+    let display = DisplaySpaces {
         id: DisplayId("main".into()),
         frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
         visible_frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
@@ -72,29 +74,17 @@ fn machine_two_spaces() -> CoreMachine {
         name: "Main".into(),
         is_active: true,
     };
-    core.handle_event(CoreEvent::TopologyChanged {
-        displays: vec![display],
-        active_display: Some(DisplayId("main".into())),
-    });
-    core.handle_event(CoreEvent::VisibleSpacesChanged {
-        visible_spaces: vec![SpaceId(1)],
-        active_space: Some(SpaceId(1)),
-    });
-    core
+    let mut world = TestWorld::with_displays(vec![display]);
+    world.apply(&mut core);
+    (core, world)
 }
 
 #[test]
 fn maximize_enter_emits_place_and_hide_leaves_dialogs_visible_and_blocks_tiling_edits() {
-    let mut core = machine_two_spaces();
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(2, 1),
-    });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: dialog_window(3, 1),
-    });
+    let (mut core, mut world) = machine_two_spaces();
+    world.add_window(&mut core, standard_window(1, 1));
+    world.add_window(&mut core, standard_window(2, 1));
+    world.add_window(&mut core, dialog_window(3, 1));
 
     // Enter Maximize on window 1.
     let (outcome, effects) =
@@ -154,13 +144,11 @@ fn maximize_enter_emits_place_and_hide_leaves_dialogs_visible_and_blocks_tiling_
 
 #[test]
 fn maximize_rejects_unmaximizable_windows_via_window_facts_capability() {
-    let mut core = machine_two_spaces();
+    let (mut core, mut world) = machine_two_spaces();
     let mut fixed = standard_window(1, 1);
     fixed.is_resizable = false;
-    core.handle_event(CoreEvent::WindowAppeared { facts: fixed });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: dialog_window(2, 1),
-    });
+    world.add_window(&mut core, fixed);
+    world.add_window(&mut core, dialog_window(2, 1));
 
     let (outcome, effects) =
         core.handle_command(CoreCommand::new(CommandKind::Maximize, focus_of(1)));
@@ -181,31 +169,22 @@ fn maximize_rejects_unmaximizable_windows_via_window_facts_capability() {
 
 #[test]
 fn maximize_auto_exits_on_sibling_focus_target_close_new_window_and_view_hide() {
-    let mut core = machine_two_spaces();
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(2, 1),
-    });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: dialog_window(3, 1),
-    });
+    let (mut core, mut world) = machine_two_spaces();
+    world.add_window(&mut core, standard_window(1, 1));
+    world.add_window(&mut core, standard_window(2, 1));
+    world.add_window(&mut core, dialog_window(3, 1));
 
     // 1. Focusing a non-standard dialog keeps Maximize active.
     core.handle_command(CoreCommand::new(CommandKind::Maximize, focus_of(1)));
     assert!(
-        core.handle_event(CoreEvent::FocusChanged {
-            focused: Some(LogicalWindowId(3)),
-        })
-        .is_empty()
+        world
+            .set_focus(&mut core, Some(LogicalWindowId(3)))
+            .is_empty()
     );
     assert_eq!(core.maximized_window(SpaceId(1)), Some(LogicalWindowId(1)));
 
     // 2. Focusing another managed window of the same Space auto-exits Maximize.
-    let effects = core.handle_event(CoreEvent::FocusChanged {
-        focused: Some(LogicalWindowId(2)),
-    });
+    let effects = world.set_focus(&mut core, Some(LogicalWindowId(2)));
     assert_eq!(core.maximized_window(SpaceId(1)), None);
     assert!(
         effects
@@ -218,13 +197,10 @@ fn maximize_auto_exits_on_sibling_focus_target_close_new_window_and_view_hide() 
             .any(|e| matches!(e, Effect::Place { id, .. } if *id == LogicalWindowId(2)))
     );
 
-    // 3. Switching view (VisibleSpacesChanged hiding Space 1) auto-exits Maximize.
+    // 3. Switching view (hiding Space 1 in WorldFacts displays) auto-exits Maximize.
     core.handle_command(CoreCommand::new(CommandKind::Maximize, focus_of(1)));
     assert_eq!(core.maximized_window(SpaceId(1)), Some(LogicalWindowId(1)));
-    let effects = core.handle_event(CoreEvent::VisibleSpacesChanged {
-        visible_spaces: vec![SpaceId(2)],
-        active_space: Some(SpaceId(2)),
-    });
+    let effects = world.switch_display_space(&mut core, 0, SpaceId(2));
     assert_eq!(core.maximized_window(SpaceId(1)), None);
     assert!(
         effects
@@ -233,14 +209,9 @@ fn maximize_auto_exits_on_sibling_focus_target_close_new_window_and_view_hide() 
     );
 
     // Switch back to Space 1 and test target close auto-exit.
-    core.handle_event(CoreEvent::VisibleSpacesChanged {
-        visible_spaces: vec![SpaceId(1)],
-        active_space: Some(SpaceId(1)),
-    });
+    world.switch_display_space(&mut core, 0, SpaceId(1));
     core.handle_command(CoreCommand::new(CommandKind::Maximize, focus_of(1)));
-    let effects = core.handle_event(CoreEvent::WindowClosed {
-        id: LogicalWindowId(1),
-    });
+    let effects = world.remove_window(&mut core, LogicalWindowId(1));
     assert_eq!(core.maximized_window(SpaceId(1)), None);
     assert!(
         effects
@@ -251,9 +222,7 @@ fn maximize_auto_exits_on_sibling_focus_target_close_new_window_and_view_hide() 
     // 4. New standard tiled window appearing on a maximizing Space exits Maximize.
     core.handle_command(CoreCommand::new(CommandKind::Maximize, focus_of(2)));
     assert_eq!(core.maximized_window(SpaceId(1)), Some(LogicalWindowId(2)));
-    let effects = core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(4, 1),
-    });
+    let effects = world.add_window(&mut core, standard_window(4, 1));
     assert_eq!(core.maximized_window(SpaceId(1)), None);
     assert!(
         effects

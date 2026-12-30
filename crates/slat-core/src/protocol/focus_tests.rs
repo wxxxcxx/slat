@@ -1,6 +1,7 @@
+use super::test_support::TestWorld;
 use super::{
-    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent, CoreLayoutParams,
-    CoreMachine, DisplayTopology, Effect, FocusSnapshot, WindowFacts,
+    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams, CoreMachine,
+    DisplaySpaces, Effect, FocusSnapshot, WindowFacts, WindowOrigin,
 };
 use crate::{
     DisplayId, DisplayTarget, FocusCommand, FocusDirection, FocusWrapping, LayoutPadding,
@@ -23,6 +24,7 @@ fn standard_window(id: u64, space: u64) -> WindowFacts {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        origin: WindowOrigin::Appeared,
     }
 }
 
@@ -33,7 +35,7 @@ fn focus_of(id: u64) -> FocusSnapshot {
     }
 }
 
-fn machine_with(wrapping: FocusWrapping, warp_pointer_on_focus: bool) -> CoreMachine {
+fn machine_with(wrapping: FocusWrapping, warp_pointer_on_focus: bool) -> (CoreMachine, TestWorld) {
     let params = CoreLayoutParams {
         space_padding: LayoutPadding {
             top: 0.0,
@@ -47,7 +49,7 @@ fn machine_with(wrapping: FocusWrapping, warp_pointer_on_focus: bool) -> CoreMac
         ..CoreLayoutParams::default()
     };
     let mut core = CoreMachine::with_layout_params(params);
-    let display = DisplayTopology {
+    let display = DisplaySpaces {
         id: DisplayId("main".into()),
         frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
         visible_frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
@@ -60,24 +62,16 @@ fn machine_with(wrapping: FocusWrapping, warp_pointer_on_focus: bool) -> CoreMac
         name: "Main".into(),
         is_active: true,
     };
-    core.handle_event(CoreEvent::TopologyChanged {
-        displays: vec![display],
-        active_display: Some(DisplayId("main".into())),
-    });
-    core.handle_event(CoreEvent::VisibleSpacesChanged {
-        visible_spaces: vec![SpaceId(1)],
-        active_space: Some(SpaceId(1)),
-    });
-    core
+    let mut world = TestWorld::with_displays(vec![display]);
+    world.apply(&mut core);
+    (core, world)
 }
 
 #[test]
 fn directional_focus_navigates_spine_tree_and_respects_focus_wrapping() {
-    let mut core = machine_with(FocusWrapping::Off, false);
+    let (mut core, mut world) = machine_with(FocusWrapping::Off, false);
     for id in 1..=3 {
-        core.handle_event(CoreEvent::WindowAppeared {
-            facts: standard_window(id, 1),
-        });
+        world.add_window(&mut core, standard_window(id, 1));
     }
 
     // Slot 0 -> Right moves to slot 1 (window 2).
@@ -111,11 +105,9 @@ fn directional_focus_navigates_spine_tree_and_respects_focus_wrapping() {
 
     // With FocusWrapping::On, Slot 0 -> Left wraps to slot 1 (window 2), and
     // Slot 2 -> Right wraps back to slot 0 (window 1).
-    let mut wrapping_core = machine_with(FocusWrapping::On, false);
+    let (mut wrapping_core, mut wrapping_world) = machine_with(FocusWrapping::On, false);
     for id in 1..=3 {
-        wrapping_core.handle_event(CoreEvent::WindowAppeared {
-            facts: standard_window(id, 1),
-        });
+        wrapping_world.add_window(&mut wrapping_core, standard_window(id, 1));
     }
     let (outcome, effects) = wrapping_core.handle_command(CoreCommand::new(
         CommandKind::Focus(FocusCommand::Left),
@@ -153,11 +145,9 @@ fn directional_focus_navigates_spine_tree_and_respects_focus_wrapping() {
 
     // With FocusWrapping::Force on 4 windows, Slot 2 -> Left wraps within its
     // inner horizontal split (to Slot 3) rather than climbing to Slot 0.
-    let mut force_core = machine_with(FocusWrapping::Force, false);
+    let (mut force_core, mut force_world) = machine_with(FocusWrapping::Force, false);
     for id in 1..=4 {
-        force_core.handle_event(CoreEvent::WindowAppeared {
-            facts: standard_window(id, 1),
-        });
+        force_world.add_window(&mut force_core, standard_window(id, 1));
     }
     let (outcome, effects) = force_core.handle_command(CoreCommand::new(
         CommandKind::Focus(FocusCommand::Left),
@@ -179,25 +169,21 @@ fn directional_focus_navigates_spine_tree_and_respects_focus_wrapping() {
 
 #[test]
 fn mru_history_drives_entry_fallback_without_caching_authoritative_focus() {
-    let mut core = machine_with(FocusWrapping::Off, false);
+    let (mut core, mut world) = machine_with(FocusWrapping::Off, false);
     for id in 1..=3 {
-        core.handle_event(CoreEvent::WindowAppeared {
-            facts: standard_window(id, 1),
-        });
+        world.add_window(&mut core, standard_window(id, 1));
     }
 
-    // FocusChanged updates per-Space MRU ordering only.
+    // Focus changes in WorldFacts update per-Space MRU ordering only.
     assert!(
-        core.handle_event(CoreEvent::FocusChanged {
-            focused: Some(LogicalWindowId(3)),
-        })
-        .is_empty()
+        world
+            .set_focus(&mut core, Some(LogicalWindowId(3)))
+            .is_empty()
     );
     assert!(
-        core.handle_event(CoreEvent::FocusChanged {
-            focused: Some(LogicalWindowId(2)),
-        })
-        .is_empty()
+        world
+            .set_focus(&mut core, Some(LogicalWindowId(2)))
+            .is_empty()
     );
     assert_eq!(
         core.mru_history(SpaceId(1)),
@@ -235,9 +221,7 @@ fn mru_history_drives_entry_fallback_without_caching_authoritative_focus() {
     );
 
     // Closing the MRU head advances fallback to the next MRU window (3).
-    core.handle_event(CoreEvent::WindowClosed {
-        id: LogicalWindowId(2),
-    });
+    world.remove_window(&mut core, LogicalWindowId(2));
     let (outcome, effects) = core.handle_command(CoreCommand::new(
         CommandKind::Focus(FocusCommand::Left),
         FocusSnapshot::default(),
@@ -258,13 +242,9 @@ fn mru_history_drives_entry_fallback_without_caching_authoritative_focus() {
 
 #[test]
 fn warp_pointer_on_focus_emits_slot_center_when_enabled() {
-    let mut core = machine_with(FocusWrapping::Off, true);
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(2, 1),
-    });
+    let (mut core, mut world) = machine_with(FocusWrapping::Off, true);
+    world.add_window(&mut core, standard_window(1, 1));
+    world.add_window(&mut core, standard_window(2, 1));
 
     let (outcome, effects) = core.handle_command(CoreCommand::new(
         CommandKind::Focus(FocusCommand::Right),
@@ -306,7 +286,7 @@ fn focus_display_activates_mru_window_or_warps_pointer_for_empty_and_fullscreen_
         container_padding: 0.0,
         ..CoreLayoutParams::default()
     });
-    let left_display = DisplayTopology {
+    let left_display = DisplaySpaces {
         id: DisplayId("left".into()),
         frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
         visible_frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
@@ -319,7 +299,7 @@ fn focus_display_activates_mru_window_or_warps_pointer_for_empty_and_fullscreen_
         name: "Left".into(),
         is_active: true,
     };
-    let right_display = DisplayTopology {
+    let right_display = DisplaySpaces {
         id: DisplayId("right".into()),
         frame: Rect::new(1000.0, 0.0, 1000.0, 800.0),
         visible_frame: Rect::new(1000.0, 0.0, 1000.0, 800.0),
@@ -332,7 +312,7 @@ fn focus_display_activates_mru_window_or_warps_pointer_for_empty_and_fullscreen_
         name: "Right".into(),
         is_active: false,
     };
-    let fs_display = DisplayTopology {
+    let fs_display = DisplaySpaces {
         id: DisplayId("fs".into()),
         frame: Rect::new(2000.0, 0.0, 1000.0, 800.0),
         visible_frame: Rect::new(2000.0, 0.0, 1000.0, 800.0),
@@ -346,17 +326,9 @@ fn focus_display_activates_mru_window_or_warps_pointer_for_empty_and_fullscreen_
         is_active: false,
     };
 
-    core.handle_event(CoreEvent::TopologyChanged {
-        displays: vec![left_display, right_display, fs_display],
-        active_display: Some(DisplayId("left".into())),
-    });
-    core.handle_event(CoreEvent::VisibleSpacesChanged {
-        visible_spaces: vec![SpaceId(1), SpaceId(2), SpaceId(3)],
-        active_space: Some(SpaceId(1)),
-    });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
+    let mut world = TestWorld::with_displays(vec![left_display, right_display, fs_display]);
+    world.apply(&mut core);
+    world.add_window(&mut core, standard_window(1, 1));
 
     // Focusing empty right display warps pointer to its visible_frame center.
     let (outcome, effects) = core.handle_command(CoreCommand::new(
@@ -374,15 +346,9 @@ fn focus_display_activates_mru_window_or_warps_pointer_for_empty_and_fullscreen_
     );
 
     // Add two windows on Space 2 and record MRU for window 22.
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(21, 2),
-    });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(22, 2),
-    });
-    core.handle_event(CoreEvent::FocusChanged {
-        focused: Some(LogicalWindowId(22)),
-    });
+    world.add_window(&mut core, standard_window(21, 2));
+    world.add_window(&mut core, standard_window(22, 2));
+    world.set_focus(&mut core, Some(LogicalWindowId(22)));
 
     // Focusing left then back to right activates window 22 (MRU on Space 2).
     let (outcome, effects) = core.handle_command(CoreCommand::new(

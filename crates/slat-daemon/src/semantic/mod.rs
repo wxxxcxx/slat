@@ -12,6 +12,8 @@ mod pipeline;
 mod space_effects;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod world_facts_tests;
 
 #[allow(unused_imports)] // re-exported for semantic pipeline tests and host integration
 pub(crate) use converger::{EchoCheck, PlatformEventConverger};

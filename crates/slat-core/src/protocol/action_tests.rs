@@ -1,17 +1,18 @@
 //! Pure state-machine tests for window/application actions (`CloseWindow`,
 //! `QuitApp`, `Fullscreen`, `Minimize`) and global tiling toggle (`ToggleTiling`).
 
+use super::test_support::TestWorld;
 use super::{
-    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent, CoreLayoutParams,
-    CoreMachine, DisplayTopology, Effect, FocusSnapshot, FullscreenAction, Notification,
-    NotificationLevel, WindowFacts,
+    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams, CoreMachine,
+    DisplaySpaces, Effect, FocusSnapshot, FullscreenAction, Notification, NotificationLevel,
+    WindowFacts, WindowOrigin,
 };
 use crate::{
     DisplayId, LayoutPadding, LogicalWindowId, ProcessId, Rect, SpaceId, SpaceInfo, SpaceType,
     WindowLayer,
 };
 
-fn single_display_machine() -> CoreMachine {
+fn single_display_machine() -> (CoreMachine, TestWorld) {
     let mut core = CoreMachine::with_layout_params(CoreLayoutParams {
         space_padding: LayoutPadding::default(),
         container_padding: 0.0,
@@ -20,27 +21,21 @@ fn single_display_machine() -> CoreMachine {
     .with_protected_pid(ProcessId(9999));
     let space = SpaceId(1);
     let frame = Rect::new(0.0, 0.0, 1000.0, 800.0);
-    core.handle_event(CoreEvent::TopologyChanged {
-        displays: vec![DisplayTopology {
-            id: DisplayId("main".into()),
-            frame,
-            visible_frame: frame,
-            menu_bar_height: 24.0,
-            spaces: vec![SpaceInfo {
-                id: space,
-                kind: SpaceType::UserDesktop,
-            }],
-            current_space: Some(space),
-            name: "Main".into(),
-            is_active: true,
+    let mut world = TestWorld::with_displays(vec![DisplaySpaces {
+        id: DisplayId("main".into()),
+        frame,
+        visible_frame: frame,
+        menu_bar_height: 24.0,
+        spaces: vec![SpaceInfo {
+            id: space,
+            kind: SpaceType::UserDesktop,
         }],
-        active_display: Some(DisplayId("main".into())),
-    });
-    core.handle_event(CoreEvent::VisibleSpacesChanged {
-        visible_spaces: vec![space],
-        active_space: Some(space),
-    });
-    core
+        current_space: Some(space),
+        name: "Main".into(),
+        is_active: true,
+    }]);
+    world.apply(&mut core);
+    (core, world)
 }
 
 fn standard_window(id: u64, space: u64) -> WindowFacts {
@@ -59,6 +54,7 @@ fn standard_window(id: u64, space: u64) -> WindowFacts {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        origin: WindowOrigin::Appeared,
     }
 }
 
@@ -71,10 +67,8 @@ fn focus_window(id: u64) -> FocusSnapshot {
 
 #[test]
 fn close_window_emits_close_effect_and_rejects_missing_focus_with_warning() {
-    let mut core = single_display_machine();
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
+    let (mut core, mut world) = single_display_machine();
+    world.add_window(&mut core, standard_window(1, 1));
 
     // Missing live focus fails closed and emits warning notification.
     let (outcome, effects) = core.handle_command(CoreCommand::new(
@@ -110,7 +104,7 @@ fn close_window_emits_close_effect_and_rejects_missing_focus_with_warning() {
 
 #[test]
 fn quit_app_terminates_regular_apps_and_rejects_protected_or_missing_apps() {
-    let mut core = single_display_machine();
+    let (mut core, _world) = single_display_machine();
 
     // Missing frontmost app -> NoFrontmostApp + warning toast.
     let (outcome, effects) = core.handle_command(CoreCommand::new(
@@ -194,10 +188,8 @@ fn quit_app_terminates_regular_apps_and_rejects_protected_or_missing_apps() {
 
 #[test]
 fn fullscreen_enter_exit_and_toggle_respect_window_and_snapshot_state() {
-    let mut core = single_display_machine();
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
+    let (mut core, mut world) = single_display_machine();
+    world.add_window(&mut core, standard_window(1, 1));
 
     // Exit when not fullscreen -> AlreadyInState, no warning toast.
     let (outcome, effects) = core.handle_command(CoreCommand::new(
@@ -227,7 +219,8 @@ fn fullscreen_enter_exit_and_toggle_respect_window_and_snapshot_state() {
     // Update window facts to fullscreen: Enter now rejects AlreadyInState, Exit & Toggle exit.
     let mut fs_win = standard_window(1, 1);
     fs_win.is_full_screen = true;
-    core.handle_event(CoreEvent::WindowFactsChanged { facts: fs_win });
+    fs_win.origin = WindowOrigin::Existing;
+    world.update_window(&mut core, fs_win);
 
     let (outcome, effects) = core.handle_command(CoreCommand::new(
         CommandKind::Fullscreen(FullscreenAction::Enter),
@@ -274,10 +267,8 @@ fn fullscreen_enter_exit_and_toggle_respect_window_and_snapshot_state() {
 
 #[test]
 fn minimize_emits_effect_and_rejects_already_minimized_or_missing_focus() {
-    let mut core = single_display_machine();
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
+    let (mut core, mut world) = single_display_machine();
+    world.add_window(&mut core, standard_window(1, 1));
 
     let (outcome, effects) = core.handle_command(CoreCommand::new(
         CommandKind::Minimize,
@@ -305,7 +296,8 @@ fn minimize_emits_effect_and_rejects_already_minimized_or_missing_focus() {
     // Already minimized -> AlreadyInState.
     let mut minimized = standard_window(1, 1);
     minimized.is_minimized = true;
-    core.handle_event(CoreEvent::WindowFactsChanged { facts: minimized });
+    minimized.origin = WindowOrigin::Existing;
+    world.update_window(&mut core, minimized);
     let (outcome, effects) =
         core.handle_command(CoreCommand::new(CommandKind::Minimize, focus_window(1)));
     assert_eq!(
@@ -317,13 +309,9 @@ fn minimize_emits_effect_and_rejects_already_minimized_or_missing_focus() {
 
 #[test]
 fn toggle_tiling_roundtrip_exits_maximize_and_emits_mode_notifications() {
-    let mut core = single_display_machine();
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(2, 1),
-    });
+    let (mut core, mut world) = single_display_machine();
+    world.add_window(&mut core, standard_window(1, 1));
+    world.add_window(&mut core, standard_window(2, 1));
     core.handle_command(CoreCommand::new(CommandKind::Maximize, focus_window(1)));
     assert_eq!(core.maximized_window(SpaceId(1)), Some(LogicalWindowId(1)));
 

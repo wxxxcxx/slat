@@ -44,11 +44,10 @@ pub use navigation::{
     space_at_index, space_strip_ordinal,
 };
 pub use protocol::{
-    ChainEdge, CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent,
-    CoreLayoutParams, CoreMachine, DEFAULT_CONTAINER_PADDING, DisplayTopology, Effect,
-    FocusSnapshot, FullscreenAction, LayoutRatioAction, Notification, NotificationLevel,
-    WindowFacts, compute_slot_rects, directional_chain_neighbour,
-    directional_chain_neighbour_with_wrapping,
+    ChainEdge, CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams,
+    CoreMachine, DEFAULT_CONTAINER_PADDING, DisplaySpaces, Effect, FocusSnapshot, FullscreenAction,
+    LayoutRatioAction, Notification, NotificationLevel, WindowFacts, WindowOrigin, WorldFacts,
+    compute_slot_rects, directional_chain_neighbour, directional_chain_neighbour_with_wrapping,
 };
 pub use rules::{
     FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,

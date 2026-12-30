@@ -1,6 +1,7 @@
+use super::test_support::TestWorld;
 use super::{
-    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent, CoreLayoutParams,
-    CoreMachine, DisplayTopology, Effect, FocusSnapshot, WindowFacts,
+    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams, CoreMachine,
+    DisplaySpaces, Effect, FocusSnapshot, WindowFacts, WindowOrigin,
 };
 use crate::{
     DestroySpaceTarget, DisplayId, DisplayTarget, FocusDirection, LayoutPadding, LogicalWindowId,
@@ -24,6 +25,7 @@ fn standard_window(id: u64, space: u64) -> WindowFacts {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        origin: WindowOrigin::Appeared,
     }
 }
 
@@ -34,7 +36,7 @@ fn focus_of(id: u64) -> FocusSnapshot {
     }
 }
 
-fn dual_display_machine() -> CoreMachine {
+fn dual_display_machine() -> (CoreMachine, TestWorld) {
     let params = CoreLayoutParams {
         space_padding: LayoutPadding {
             top: 0.0,
@@ -46,7 +48,7 @@ fn dual_display_machine() -> CoreMachine {
         ..CoreLayoutParams::default()
     };
     let mut core = CoreMachine::with_layout_params(params);
-    let left = DisplayTopology {
+    let left = DisplaySpaces {
         id: DisplayId("left".into()),
         frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
         visible_frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
@@ -69,7 +71,7 @@ fn dual_display_machine() -> CoreMachine {
         name: "Left".into(),
         is_active: true,
     };
-    let right = DisplayTopology {
+    let right = DisplaySpaces {
         id: DisplayId("right".into()),
         frame: Rect::new(1000.0, 0.0, 1000.0, 800.0),
         visible_frame: Rect::new(1000.0, 0.0, 1000.0, 800.0),
@@ -82,26 +84,16 @@ fn dual_display_machine() -> CoreMachine {
         name: "Right".into(),
         is_active: false,
     };
-    core.handle_event(CoreEvent::TopologyChanged {
-        displays: vec![left, right],
-        active_display: Some(DisplayId("left".into())),
-    });
-    core.handle_event(CoreEvent::VisibleSpacesChanged {
-        visible_spaces: vec![SpaceId(1), SpaceId(10)],
-        active_space: Some(SpaceId(1)),
-    });
-    core
+    let mut world = TestWorld::with_displays(vec![left, right]);
+    world.apply(&mut core);
+    (core, world)
 }
 
 #[test]
 fn switch_space_and_move_to_space_emit_semantic_effects_and_reflow_background_space() {
-    let mut core = dual_display_machine();
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(2, 1),
-    });
+    let (mut core, mut world) = dual_display_machine();
+    world.add_window(&mut core, standard_window(1, 1));
+    world.add_window(&mut core, standard_window(2, 1));
 
     // SwitchSpace(Next) from Space 1 -> Space 2.
     let (outcome, effects) = core.handle_command(CoreCommand::new(
@@ -162,11 +154,11 @@ fn switch_space_and_move_to_space_emit_semantic_effects_and_reflow_background_sp
     );
     assert!(effects.is_empty());
 
-    // When platform confirms membership change (WindowFactsChanged to Space 2),
+    // When platform confirms membership change (Window 1 now on Space 2),
     // core reflows BOTH source Space 1 (window 2 full-screen) and background Space 2 (window 1).
-    let moved_effects = core.handle_event(CoreEvent::WindowFactsChanged {
-        facts: standard_window(1, 2),
-    });
+    let mut moved = standard_window(1, 2);
+    moved.origin = WindowOrigin::Migrated;
+    let moved_effects = world.update_window(&mut core, moved);
     assert!(moved_effects.contains(&Effect::Place {
         id: LogicalWindowId(2),
         frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
@@ -179,10 +171,8 @@ fn switch_space_and_move_to_space_emit_semantic_effects_and_reflow_background_sp
 
 #[test]
 fn move_to_display_and_space_lifecycle_enforce_guards() {
-    let mut core = dual_display_machine();
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
+    let (mut core, mut world) = dual_display_machine();
+    world.add_window(&mut core, standard_window(1, 1));
 
     // MoveToDisplay Right moves window 1 to Space 10 on right display.
     let (outcome, effects) = core.handle_command(CoreCommand::new(

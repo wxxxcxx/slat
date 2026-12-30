@@ -1,19 +1,23 @@
-//! Platform event converger enforcing ADR-0048's event guarantees below the
+//! Platform world-facts converger enforcing ADR-0048's guarantees below the
 //! semantic core boundary:
 //! 1. Stable identity (`SurfaceId -> LogicalWindowId` with tab-group rebinding)
-//! 2. Self-consistent facts (drops unreadable AX / unreadable Space inventory)
+//! 2. Self-consistent facts (drops unreadable AX / unreadable Space inventory
+//!    and filters slat's own surfaces via registry + own-PID fallback)
 //! 3. Eventual consistency without regression (monotonic generation guard +
 //!    deduplication)
-//! 4. Echo suppression (absorbs self-induced geometry echoes)
+//! 4. Echo suppression (absorbs self-induced geometry and focus echoes)
+//! 5. Temporal convergence (suppresses pre-transition snapshots while a Space
+//!    switch is in flight)
 
 use crate::identity::WindowIdentityRegistry;
 use slat_core::{
-    CoreEvent, DisplayId, DisplayTopology, LogicalWindowId, Rect, SpaceId, WindowFacts,
+    DisplayId, DisplaySpaces, LogicalWindowId, ProcessId, Rect, SpaceId, WindowFacts, WindowOrigin,
+    WorldFacts,
 };
 use slat_domain::{
     DisplayInfo, LiveWindow, SurfaceId, is_non_standard_window, rectangles_within_tolerance,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 const ECHO_SUPPRESSION_WINDOW: Duration = Duration::from_millis(100);
@@ -42,22 +46,63 @@ struct ConvergedWindowRecord {
     facts: WindowFacts,
 }
 
-/// Converges raw macOS / `DesktopReading` observations into platform-guaranteed
-/// [`CoreEvent`]s for [`slat_core::CoreMachine`].
-#[derive(Debug, Default)]
+/// Converges raw macOS / `DesktopReading` observations into a maintained
+/// [`WorldFacts`] snapshot for [`slat_core::CoreMachine::apply_facts`].
+#[derive(Debug)]
 pub(crate) struct PlatformEventConverger {
     identity: WindowIdentityRegistry,
+    own_pid: ProcessId,
+    own_surfaces: BTreeSet<SurfaceId>,
     topology_generation: u64,
-    last_topology: Option<(Vec<DisplayTopology>, Option<DisplayId>)>,
+    displays: Vec<DisplaySpaces>,
     windows: BTreeMap<LogicalWindowId, ConvergedWindowRecord>,
+    focus: Option<LogicalWindowId>,
     echoes: BTreeMap<LogicalWindowId, ArmedEcho>,
     focus_echo: Option<ArmedFocusEcho>,
     in_flight_space_target: Option<SpaceId>,
 }
 
+impl Default for PlatformEventConverger {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PlatformEventConverger {
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            identity: WindowIdentityRegistry::default(),
+            own_pid: ProcessId(std::process::id() as i32),
+            own_surfaces: BTreeSet::new(),
+            topology_generation: 0,
+            displays: Vec::new(),
+            windows: BTreeMap::new(),
+            focus: None,
+            echoes: BTreeMap::new(),
+            focus_echo: None,
+            in_flight_space_target: None,
+        }
+    }
+
+    pub(crate) fn set_own_pid(&mut self, pid: ProcessId) {
+        self.own_pid = pid;
+    }
+
+    /// Register a slat-owned surface (stand-in, toast, overlay, handle) so it
+    /// is never admitted into [`WorldFacts`].
+    pub(crate) fn register_own_surface(&mut self, surface: SurfaceId) {
+        self.own_surfaces.insert(surface);
+    }
+
+    /// Unregister a previously registered slat-owned surface after dismissal.
+    pub(crate) fn unregister_own_surface(&mut self, surface: SurfaceId) {
+        self.own_surfaces.remove(&surface);
+    }
+
+    /// Whether a surface belongs to slat itself (explicit own-surface registry
+    /// or own-PID fallback).
+    pub(crate) fn is_own_surface(&self, surface: SurfaceId, pid: ProcessId) -> bool {
+        self.own_surfaces.contains(&surface) || pid == self.own_pid
     }
 
     pub(crate) fn identity(&self) -> &WindowIdentityRegistry {
@@ -71,9 +116,23 @@ impl PlatformEventConverger {
     pub(crate) fn resolve_or_register_surface(
         &mut self,
         surface: SurfaceId,
-        pid: slat_core::ProcessId,
+        pid: ProcessId,
     ) -> LogicalWindowId {
         self.identity.resolve_or_register(surface, pid)
+    }
+
+    /// Return a read-only view of the current converged [`WorldFacts`].
+    #[allow(dead_code)]
+    pub(crate) fn current_world_facts(&self) -> WorldFacts {
+        WorldFacts {
+            windows: self
+                .windows
+                .values()
+                .map(|record| record.facts.clone())
+                .collect(),
+            focus: self.focus,
+            displays: self.displays.clone(),
+        }
     }
 
     /// Arm echo suppression for a window whose frame was just written by the
@@ -97,14 +156,17 @@ impl PlatformEventConverger {
         });
     }
 
-    /// Converge a system focus notification into `CoreEvent::FocusChanged`,
-    /// absorbing self-induced activation echoes within the suppression window.
+    /// Converge a system focus notification into an updated [`WorldFacts`]
+    /// snapshot, absorbing self-induced activation echoes within the
+    /// suppression window and excluding slat's own surfaces.
     pub(crate) fn converge_focus_changed(
         &mut self,
         surface: Option<SurfaceId>,
         now: Instant,
-    ) -> Option<CoreEvent> {
-        let focused = surface.and_then(|s| self.identity.logical_id_for_surface(s));
+    ) -> Option<WorldFacts> {
+        let focused = surface
+            .filter(|s| !self.own_surfaces.contains(s))
+            .and_then(|s| self.identity.logical_id_for_surface(s));
         if let Some(armed) = self.focus_echo {
             if now > armed.suppress_until {
                 self.focus_echo = None;
@@ -113,7 +175,8 @@ impl PlatformEventConverger {
                 return None;
             }
         }
-        Some(CoreEvent::FocusChanged { focused })
+        self.focus = focused;
+        Some(self.take_world_facts())
     }
 
     /// Check whether an incoming geometry change notification is a self-induced
@@ -156,7 +219,7 @@ impl PlatformEventConverger {
         self.in_flight_space_target = None;
     }
 
-    /// Converge a display topology read into `CoreEvent::TopologyChanged`.
+    /// Converge a display topology read into an updated [`WorldFacts`].
     ///
     /// Guarantees #2, #3, and #5: drops snapshots with unreadable Space
     /// inventories (`spaces: None`), rejects stale generations, suppresses
@@ -167,7 +230,7 @@ impl PlatformEventConverger {
         generation: u64,
         displays: &[DisplayInfo],
         active_display: Option<DisplayId>,
-    ) -> Option<CoreEvent> {
+    ) -> Option<WorldFacts> {
         if generation < self.topology_generation {
             return None;
         }
@@ -183,7 +246,11 @@ impl PlatformEventConverger {
         let mut converged = Vec::with_capacity(displays.len());
         for display in displays {
             let spaces = display.spaces.as_ref()?.clone();
-            converged.push(DisplayTopology {
+            let is_active = match active_display.as_ref() {
+                Some(active_id) => display.id == *active_id,
+                None => display.is_active,
+            };
+            converged.push(DisplaySpaces {
                 id: display.id.clone(),
                 frame: display.frame,
                 visible_frame: display.visible_frame,
@@ -191,25 +258,24 @@ impl PlatformEventConverger {
                 spaces,
                 current_space: display.current_space,
                 name: display.name.clone(),
-                is_active: display.is_active,
+                is_active,
             });
         }
-        if self.last_topology.as_ref() == Some(&(converged.clone(), active_display.clone())) {
+        if self.displays == converged {
             self.topology_generation = generation;
             return None;
         }
         self.topology_generation = generation;
-        self.last_topology = Some((converged.clone(), active_display.clone()));
-        Some(CoreEvent::TopologyChanged {
-            displays: converged,
-            active_display,
-        })
+        self.displays = converged;
+        Some(self.take_world_facts())
     }
 
-    /// Converge one live window observation into `WindowAppeared` or
-    /// `WindowFactsChanged`.
+    /// Converge one live window observation into an updated [`WorldFacts`].
+    ///
+    /// Returns `(logical_id, is_new, world_facts)` when the snapshot changed.
     ///
     /// Guarantees #1, #2, and #3:
+    /// - Filters out slat's own surfaces (registry + own-PID fallback).
     /// - Rebinds native tab surfaces sharing `(pid, tab_group_hash)` onto the
     ///   existing `LogicalWindowId` instead of creating a new window.
     /// - Drops unreadable snapshots (`!live.has_accessibility_facts()`).
@@ -222,16 +288,19 @@ impl PlatformEventConverger {
         space: SpaceId,
         bundle_id: Option<String>,
         now: Instant,
-    ) -> Option<CoreEvent> {
+    ) -> Option<(LogicalWindowId, bool, WorldFacts)> {
+        let surface = live.id();
+        let pid = live.window.pid;
+        if self.is_own_surface(surface, pid) {
+            return None;
+        }
         if !live.has_accessibility_facts() {
             return None;
         }
 
-        let surface = live.id();
-        let pid = live.window.pid;
         let logical_id = self.resolve_stable_id(surface, pid, live.tab_group_hash, now);
 
-        let facts = WindowFacts {
+        let mut facts = WindowFacts {
             id: logical_id,
             pid,
             space,
@@ -246,62 +315,91 @@ impl PlatformEventConverger {
             is_minimized: live.is_minimized,
             is_full_screen: live.is_full_screen,
             is_hidden: live.is_hidden,
+            origin: WindowOrigin::Appeared,
         };
 
         if let Some(existing) = self.windows.get(&logical_id) {
             if generation < existing.generation {
                 return None;
             }
-            if existing.facts == facts {
-                self.windows
-                    .insert(logical_id, ConvergedWindowRecord { generation, facts });
+            if existing.facts.same_attributes(&facts) {
+                let mut updated = existing.facts.clone();
+                updated.origin = WindowOrigin::Existing;
+                self.windows.insert(
+                    logical_id,
+                    ConvergedWindowRecord {
+                        generation,
+                        facts: updated,
+                    },
+                );
                 return None;
             }
-            self.windows.insert(
-                logical_id,
-                ConvergedWindowRecord {
-                    generation,
-                    facts: facts.clone(),
-                },
-            );
-            return Some(CoreEvent::WindowFactsChanged { facts });
+            facts.origin = if existing.facts.space != space {
+                WindowOrigin::Migrated
+            } else if !existing.facts.is_manageable() && facts.is_manageable() {
+                WindowOrigin::Restored
+            } else {
+                WindowOrigin::Existing
+            };
+            self.windows
+                .insert(logical_id, ConvergedWindowRecord { generation, facts });
+            return Some((logical_id, false, self.take_world_facts()));
         }
 
-        self.windows.insert(
-            logical_id,
-            ConvergedWindowRecord {
-                generation,
-                facts: facts.clone(),
-            },
-        );
-        Some(CoreEvent::WindowAppeared { facts })
+        self.windows
+            .insert(logical_id, ConvergedWindowRecord { generation, facts });
+        Some((logical_id, true, self.take_world_facts()))
     }
 
-    /// Converge a surface closure into `CoreEvent::WindowClosed`.
+    /// Converge a surface closure into an updated [`WorldFacts`].
     ///
-    /// Retired surfaces (replaced by a native tab rebind) are absorbed without
-    /// closing the logical window (Guarantee #1).
-    pub(crate) fn converge_window_closed(&mut self, surface: SurfaceId) -> Option<CoreEvent> {
-        if self.identity.is_retired_surface(surface) {
+    /// Own surfaces and retired surfaces (replaced by a native tab rebind) are
+    /// absorbed without closing the logical window (Guarantee #1).
+    pub(crate) fn converge_window_closed(
+        &mut self,
+        surface: SurfaceId,
+    ) -> Option<(LogicalWindowId, WorldFacts)> {
+        if self.own_surfaces.contains(&surface) || self.identity.is_retired_surface(surface) {
             return None;
         }
         let logical_id = self.identity.logical_id_for_surface(surface)?;
         self.identity.remove_logical(logical_id);
         self.windows.remove(&logical_id);
         self.echoes.remove(&logical_id);
+        if self.focus == Some(logical_id) {
+            self.focus = None;
+        }
         if self
             .focus_echo
             .is_some_and(|armed| armed.window_id == logical_id)
         {
             self.focus_echo = None;
         }
-        Some(CoreEvent::WindowClosed { id: logical_id })
+        Some((logical_id, self.take_world_facts()))
+    }
+
+    /// Snapshot the current [`WorldFacts`] and reset stored window origins to
+    /// [`WindowOrigin::Existing`] for subsequent snapshots.
+    fn take_world_facts(&mut self) -> WorldFacts {
+        let windows = self
+            .windows
+            .values()
+            .map(|record| record.facts.clone())
+            .collect();
+        for record in self.windows.values_mut() {
+            record.facts.origin = WindowOrigin::Existing;
+        }
+        WorldFacts {
+            windows,
+            focus: self.focus,
+            displays: self.displays.clone(),
+        }
     }
 
     fn resolve_stable_id(
         &mut self,
         surface: SurfaceId,
-        pid: slat_core::ProcessId,
+        pid: ProcessId,
         tab_group_hash: Option<u64>,
         now: Instant,
     ) -> LogicalWindowId {

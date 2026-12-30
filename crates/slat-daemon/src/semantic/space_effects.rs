@@ -5,7 +5,7 @@ use super::executor::report_missing_surface;
 use super::{EffectExecutionSummary, SemanticExecutionContext};
 use crate::identity::WindowIdentityRegistry;
 use slat_core::{
-    CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, DisplayTopology, LogicalWindowId,
+    CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, DisplaySpaces, LogicalWindowId,
     MoveSpaceOutcome, SpaceId, SpaceSwitchOutcome,
 };
 use slat_domain::{DiagnosticEvent, DiagnosticLevel, SpaceSwitchAnimation, WindowSpaceMoveOutcome};
@@ -31,7 +31,7 @@ impl SpaceEffectBatch {
 
 pub(super) fn execute_space_effects(
     batch: SpaceEffectBatch,
-    displays: &[DisplayTopology],
+    displays: &[DisplaySpaces],
     in_flight_origin: Option<SpaceId>,
     identity: &WindowIdentityRegistry,
     ctx: &mut SemanticExecutionContext<'_>,

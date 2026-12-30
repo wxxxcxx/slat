@@ -33,11 +33,15 @@ _避免_：灰度双实现、永久 backend selector（两者都保留两套生�
 ### 核心语义协议（Semantic Core Protocol）
 
 **Semantic Core Protocol（核心语义接口）**：
-`slat-core` 暴露的纯状态机双入口协议：`handle_event(CoreEvent) -> Vec<Effect>`（异步系统事实入口）与 `handle_command(CoreCommand) -> (CommandOutcome, Vec<Effect>)`（同步命令入口）。核心无 IO、无时钟、无重试、无 `WindowLimits`、无像素级交互跟踪、无动画中间态、无 `Result` 式平台失败；布局可见性 `Effect` 只声明全量目标 `Place { id, frame }` 与 `Hide { id }`，不暴露 `Park`/`Unpark`/`Reach`/`clamping`/`axes`/`interactive` 等写入机制细节，全量 diff、三态渲染与 ADR-0047 替身动画均由平台层在接口以下完成。见 ADR-0048。
-_避免_：能力端口（`DesktopReading`/`WindowWriting` 属于旧平台能力级接缝）、引擎宿主状态机（核心与宿主分层）
+`slat-core` 暴露的纯状态机双入口协议：`apply_facts(&WorldFacts) -> Vec<Effect>`（世界事实快照入口，天然幂等）与 `handle_command(CoreCommand) -> (CommandOutcome, Vec<Effect>)`（同步命令入口）。原事件入口 `handle_event(CoreEvent)` 已退役，事件枚举归平台层内部封装。核心无 IO、无时钟、无重试、无 `WindowLimits`、无像素级交互跟踪、无动画中间态、无 `Result` 式平台失败；布局可见性 `Effect` 只声明全量目标 `Place { id, frame }` 与 `Hide { id }`，不暴露 `Park`/`Unpark`/`Reach`/`clamping`/`axes`/`interactive` 等写入机制细节，全量 diff、三态渲染与 ADR-0047 替身动画均由平台层在接口以下完成。见 ADR-0048。
+_避免_：能力端口（`DesktopReading`/`WindowWriting` 属于旧平台能力级接缝）、核心事件流（`CoreEvent` 为已退役历史口径）、引擎宿主状态机（核心与宿主分层）
 
-**Platform Event Guarantees（平台事件五条保证）**：
-平台适配层向核心 `handle_event` 推送 `CoreEvent` 时在接口以下兑现的五条语义契约：身份稳定（`LogicalWindowId` 存续期不变）、事实自洽（`WindowFacts` 完整且不含 `WindowLimits` 与 `Unknown`）、最终一致且不回退（不以旧代覆盖已确认事实、重复幂等）、无回声（常规写入与尺寸钳制不回流核心）、时序收敛（Space 切换与跨 Space 移动过渡期不发抖动中间事件）。见 ADR-0048。
+**WorldFacts（世界事实快照）**：
+平台适配层向 `slat-core::CoreMachine::apply_facts` 交付的完整自洽世界快照，包含当前全部受管窗口（`windows: Vec<WindowFacts>`，每项带来源标注 `WindowOrigin`）、平台观察到的当前焦点（`focus`）及显示器/Space 拓扑（`displays: Vec<DisplaySpaces>`）。slat 自有表面（替身、toast、overlay）在平台层被过滤，不进入 `WorldFacts`；同一份快照重复喂入返回空 `Effect`。见 ADR-0048。
+_避免_：增量事件流、`CoreEvent`（已退役）
+
+**Platform Event Guarantees（平台事实五条保证）**：
+平台适配层向核心 `apply_facts` 交付 `WorldFacts` 时在接口以下兑现的五条语义契约：身份稳定（`LogicalWindowId` 存续期不变）、事实自洽与自有表面隔离（`WindowFacts` 完整且不含 `WindowLimits` 与 `Unknown`，slat 自有窗口不进入快照）、最终一致且不回退（不以旧代覆盖已确认事实、重复快照天然幂等）、无回声（常规写入与尺寸钳制不回流核心）、时序收敛（Space 切换与跨 Space 移动过渡期不发抖动中间快照）。见 ADR-0048。
 _避免_：原始 AX 事件流、事件去抖（去抖只是实现手段，不是语义保证）
 
 ### 布局（Layout）

@@ -131,7 +131,7 @@ impl CoreMachine {
         let infos: Vec<DisplayInfo> = self
             .displays
             .iter()
-            .map(super::DisplayTopology::to_display_info)
+            .map(super::DisplaySpaces::to_display_info)
             .collect();
         let focused_spaces = snapshot
             .window

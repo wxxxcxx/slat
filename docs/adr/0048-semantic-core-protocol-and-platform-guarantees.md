@@ -1,6 +1,6 @@
 # 语义级核心双入口协议与平台层五条保证
 
-> Status: Accepted. 2026-12-30.
+> Status: Accepted. 2026-12-30. Amendment: 2026-12-30（事实入口由 `handle_event(CoreEvent)` 改为 `apply_facts(&WorldFacts)`）。
 > 关联：ADR-0017（Window Chain 与 Slot Profile）、ADR-0023 Amendment（per-window Maximize）、ADR-0032（更新事实胜出不回滚）、ADR-0034（快照代次与枚举缺口）、ADR-0039（连续切 Space 最新目标胜出）、ADR-0047（EUI 只服务 Park/Unpark 与替身承载动画）。
 > 冲突与取代说明：
 > - _与 ADR-0008（平台能力级端口、三态降级留引擎层，以及将 `WindowFacts` 限定为三字段分类事实）冲突，值得重开_：平台能力级接缝导致 AX/CG 不可靠性、尺寸限制与写入重试持续向核心泄漏；本 ADR 在绞杀迁移完成后以语义级双入口协议取代 ADR-0008 的引擎/平台接缝划分，三态渲染与 `WindowLimits` 整体下沉至语义接口以下，核心协议中的 `WindowFacts` 定义为平台保证自洽但不含 `WindowLimits` 的窗口事实快照。
@@ -18,7 +18,7 @@ Slat 既有接缝停留在「平台能力级」（`DesktopReading`、`WindowWrit
 
 ## 决策
 
-**将核心层（`slat-core`）升级为纯状态机，把平台适配层升级为语义级协议边界（类比 X 协议对 dwm 的角色）：核心经双入口消费平台保证后的语义事件与命令，输出全量目标声明式 `Effect` 与同步 `CommandOutcome`；全部 macOS 平台不可靠性、三态渲染（含 `WindowLimits`）与 ADR-0047 替身动画整体下沉到语义接口以下，不改变任何用户可见行为。**
+**将核心层（`slat-core`）升级为纯状态机，把平台适配层升级为语义级协议边界（类比 X 协议对 dwm 的角色）：核心经双入口消费平台保证后的世界事实快照（`WorldFacts`）与语义命令（`CoreCommand`），输出全量目标声明式 `Effect` 与同步 `CommandOutcome`；全部 macOS 平台不可靠性、事件系统、自有表面过滤、三态渲染（含 `WindowLimits`）与 ADR-0047 替身动画整体下沉到语义接口以下，不改变任何用户可见行为。**
 
 ### 1. 四层单向依赖与双入口契约
 
@@ -31,12 +31,18 @@ Slat 既有接缝停留在「平台能力级」（`DesktopReading`、`WindowWrit
 核心只暴露双入口（均为纯状态迁移，无返回值错误枚举）：
 
 ```rust
-// 异步系统事实入口
-pub fn handle_event(&mut self, event: CoreEvent) -> Vec<Effect>;
+// 世界事实快照入口（幂等；同快照重复喂入返回空 Effect）
+pub fn apply_facts(&mut self, facts: &WorldFacts) -> Vec<Effect>;
 
 // 同步命令入口（供快捷键、手势收敛与 IPC/CLI 使用）
 pub fn handle_command(&mut self, command: CoreCommand) -> (CommandOutcome, Vec<Effect>);
 ```
+
+- **为什么用事实快照入口取代事件入口（2026-12-30 Amendment）**：
+  1. **天然幂等**：同一份 `WorldFacts` 连续喂入两次，核心按上一份快照 diff，第二次返回空 `Effect` 列表；
+  2. **漏报与重启自动纠正**：事件流丢失单条通知会导致状态漂移，而完整事实快照由下一份快照自动对齐真实窗口集合与 Space 拓扑；
+  3. **回声概念从核心消失**：事件系统（AX 通知、轮询、自有表面过滤、回声消化）整体退回平台层内部，不再出现在 `slat-core` 公开接口中（`CoreEvent` 已从核心删除）；
+  4. **来源标注（`WindowOrigin`）的必要性**：仅凭快照集合 diff 无法区分「新创建窗口」「跨 Space/显示器迁入窗口」与「取消最小化/恢复窗口」，而三者插入策略不同（`Appeared` 走 insert-after-focus、`Migrated` 追加链尾、`Restored` 回到离开前槽位、`Existing` 标记已有窗口）。因此 `WindowFacts` 携带由平台层填写的 `origin: WindowOrigin`，既保留完整快照的幂等性（diff 忽略 `origin` 的瞬态切换），又无损保留插入语义。
 
 - **焦点真值与 MRU 历史分离**：核心只维护 per-Space **MRU 焦点历史**（负责回落排序），不缓存权威焦点真值。命令执行时刻的权威焦点真值归平台层，在命令入口同步刷新并以 `FocusSnapshot` 随 `CoreCommand` 传入核心；实时焦点不可读或不受管时，需要焦点的命令保持 fail-closed，返回 `CommandOutcome::Rejected(CommandRejection::NoFocusedWindow)`。
 - **Maximize 边界预留**：采用 ADR-0023 Amendment 的单窗口 per-Space Maximize 语义（统一命名为 Maximize，退役 Monocle 口径）；当目标窗离开或被视图切换隐藏时，核心自动退出 Maximize，避免 Space 锁死。
@@ -62,15 +68,15 @@ pub fn handle_command(&mut self, command: CoreCommand) -> (CommandOutcome, Vec<E
   2. **裁剪**：需求范围或抽象过度膨胀，收窄范围；
   3. **接受新基线**：确认全部新增均为纯窗口管理领域决策，记录原因并更新参考基线。
 
-### 4. 平台层对事件流的五条语义保证
+### 4. 平台层对事实快照的五条语义保证
 
-平台层向 `handle_event` 推送 `CoreEvent` 时，必须在接口以下兑现以下五条保证：
+平台层向 `apply_facts` 推送 `WorldFacts` 时，必须在接口以下兑现以下五条保证（事件枚举全部留在平台层内部）：
 
 1. **身份稳定（Stable Identity）**：同一逻辑窗口存续期内 `LogicalWindowId` 保持不变；原生 tab 切换带来的 surface 变化、幽灵窗口过滤与身份桥接全部在平台层消化。
-2. **事实自洽（Self-Consistent Facts）**：`WindowFacts` 是某一时刻可直接用于决策的完整快照（不含 `WindowLimits`、不含 `Unknown` 缺失态、不含实时 frame）；AX 读失败、快照 warming 或枚举缺口不向核心发射半成品事实。
-3. **最终一致且不回退（Eventual Consistency without Regression）**：事件可延迟、可合并，但不得用旧代次快照覆盖已确认的新事实（延续 ADR-0032）；重复事件对核心幂等。
-4. **无回声（Echo-Free）**：核心 `Effect` 引发的常规几何、焦点或激活变化在平台层抑制（`EchoLedger` / `FocusGuard`），不回流为新的 `CoreEvent`；窗口受尺寸限制被钳制时由平台层三态渲染消化，不回流核心触发重算。
-5. **时序收敛（Temporal Convergence）**：Space 切换、全屏过渡或跨 Space 移动期间不向核心发送抖动中间事件；在途步进累加与基准计算（ADR-0039）及成员回读确认全部在平台层收口，只在收敛后发射最终一致的拓扑/成员事件。
+2. **事实自洽与自有表面隔离（Self-Consistent Facts & Own-Surface Isolation）**：`WindowFacts` 是某一时刻可直接用于决策的完整快照（不含 `WindowLimits`、不含 `Unknown` 缺失态、不含实时 frame），并携带来源标注 `origin: WindowOrigin`；AX 读失败、快照 warming 或枚举缺口不向核心发射半成品事实；替身、toast、overlay 等 slat 自有窗口经自有表面注册表与自身 PID 兜底过滤，绝不进入 `WorldFacts`。
+3. **最终一致且不回退（Eventual Consistency without Regression）**：快照可延迟、可合并，但不得用旧代次快照覆盖已确认的新事实（延续 ADR-0032）；同快照重复喂入对核心天然幂等。
+4. **无回声（Echo-Free）**：核心 `Effect` 引发的常规几何、焦点或激活变化在平台层吸收（`EchoLedger` / `FocusGuard`），不产生多余快照变更；窗口受尺寸限制被钳制时由平台层三态渲染消化，不回流核心触发重算。
+5. **时序收敛（Temporal Convergence）**：Space 切换、全屏过渡或跨 Space 移动期间不向核心发送抖动中间快照；在途步进累加与基准计算（ADR-0039）及成员回读确认全部在平台层收口，只在收敛后交付最终一致的 `WorldFacts`。
 
 ### 5. 全量目标 Effect Diff 语义
 
@@ -78,7 +84,7 @@ pub fn handle_command(&mut self, command: CoreCommand) -> (CommandOutcome, Vec<E
 - 其余语义意图覆盖：`Focus`、`Raise`、`MoveToSpace`、`SwitchSpace`、`CreateSpace`、`DestroySpace`、`MoveSpace`、`Minimize`、`Close`、`Fullscreen`、`QuitApp`、`WarpPointer`、`Notify`。
 - **全量目标声明**：每趟布局变更由核心输出受影响窗口的完整目标声明（谁应 `Place` 在哪个槽位矩形、谁应 `Hide`）。
 - **平台侧 Diff 与编排**：平台层将本次全量目标与上次已执行目标 diff，跳过无变化窗口，按 ADR-0047 编排 `Transition`/`Resident` 替身飞行与端点 `Park`/`Unpark`，按 `WindowLimits` 判定三态渲染，并负责后台 Space 跳过动画直接落盘终态。
-- **无 `Result` 返回值**：`Effect` 执行不向核心返回同步错误；平台能力拒绝或执行失败由平台层记录诊断、发出提示，或待系统事实收敛后通过 `CoreEvent` 反映回核心。
+- **无 `Result` 返回值**：`Effect` 执行不向核心返回同步错误；平台能力拒绝或执行失败由平台层记录诊断、发出提示，或待系统事实收敛后通过下一份 `WorldFacts` 反映回核心。
 
 ### 6. 十项平台泄漏清单与逐项堵法
 
@@ -86,7 +92,7 @@ pub fn handle_command(&mut self, command: CoreCommand) -> (CommandOutcome, Vec<E
 | --- | --- | --- | --- |
 | 1 | AX/CG 读取失败、快照 warming 与不可读重试 | 保证 #2 事实自洽、#3 最终一致 | 快照闸门、重试与 `Unknown` 态留在平台层；核心只收完整 `WindowFacts` |
 | 2 | 幽灵窗口、多 surface 与原生 tab 身份抖动 | 保证 #1 身份稳定 | 平台层维护 `SurfaceId → LogicalWindowId` 桥接与过滤 |
-| 3 | 离屏扫描成本、Enumeration Gap 与事实代次（ADR-0034） | 保证 #2 事实自洽、#3 不回退 | `WindowFactAge` 与离屏探测留在平台层，不暴露进 `CoreEvent` |
+| 3 | 离屏扫描成本、Enumeration Gap 与事实代次（ADR-0034） | 保证 #2 事实自洽、#3 不回退 | `WindowFactAge` 与离屏探测留在平台层，不暴露进 `WorldFacts` |
 | 4 | 自发写入回声（`Layout Geometry Echo`）与激活回声 | 保证 #4 无回声 | `EchoLedger` 与焦点激活抑制留在平台层，过滤常规回流 |
 | 5 | `WindowLimits`、三态渲染与尺寸钳制 | 保证 #4 无回声 + Effect 语义 | `WindowFacts` 不含 `WindowLimits`；Normal / Centered / Snapshot Proxy 全归平台层 |
 | 6 | 写入机制细节（`Park`/`Unpark`/`Reach`/`clamping`/`axes`/`interactive`/EUI） | Effect 仅表达 `Place` / `Hide` | 平台层根据 diff 与三态决定写入方式，独占 EUI 抑制与端点瞬移 |
@@ -103,6 +109,6 @@ pub fn handle_command(&mut self, command: CoreCommand) -> (CommandOutcome, Vec<E
 
 ## 后果
 
-- **测试分层清晰**：核心层（`slat-core`）所有窗口管理行为均可经 `handle_event` / `handle_command` 做毫秒级零 mock 纯函数测试；平台层在 `slat-testkit` 集成 seam 上验证五条事件保证与全量 diff / 替身编排。
+- **测试分层清晰**：核心层（`slat-core`）所有窗口管理行为均可经 `apply_facts` / `handle_command` 做毫秒级零 mock 纯函数测试；平台层在 `slat-testkit` 集成 seam 上验证五条快照保证、自有表面过滤与全量 diff / 替身编排。
 - **渐进绞杀迁移**：本 ADR 落地为扩张期，新协议与既有 `slat-domain` 端口并存，后续按票据 04–09 逐族切流并删除旧路径，不长期双轨。
 - **术语与文档同步**：`GLOSSARY.md` 统一 Maximize 口径（退役 Monocle），并补齐核心语义协议、焦点真值 vs MRU 焦点历史词条。

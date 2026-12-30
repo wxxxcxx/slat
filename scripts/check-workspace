@@ -119,7 +119,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-core/src/navigation/types.rs"),
     Path("crates/slat-core/src/protocol/commands.rs"),
     Path("crates/slat-core/src/protocol/effects.rs"),
-    Path("crates/slat-core/src/protocol/events.rs"),
+    Path("crates/slat-core/src/protocol/facts.rs"),
     Path("crates/slat-core/src/protocol/layout.rs"),
     Path("crates/slat-core/src/protocol/machine.rs"),
     Path("crates/slat-core/src/protocol/mod.rs"),
@@ -1024,6 +1024,7 @@ def check_world_import_seams() -> None:
 CORE_FORBIDDEN_RUNTIME_TOKEN = re.compile(
     r"\b(?:std::(?:time|io|fs|net|process|thread)\b|Instant\b|SystemTime\b|Duration\b)"
 )
+CORE_FORBIDDEN_PUBLIC_EVENT_TOKEN = re.compile(r"\b(?:CoreEvent|handle_event)\b")
 
 
 def check_core_invariants() -> None:
@@ -1031,6 +1032,8 @@ def check_core_invariants() -> None:
     core_lib_code = strip_rust_non_code(core_lib.read_text(encoding="utf-8"))
     if "#![forbid(unsafe_code)]" not in core_lib_code:
         fail("slat-core must declare #![forbid(unsafe_code)] in src/lib.rs")
+    if CORE_FORBIDDEN_PUBLIC_EVENT_TOKEN.search(core_lib_code):
+        fail("slat-core public façade must not expose CoreEvent or handle_event (ADR-0048)")
 
     workspace_crates = set(EXPECTED_DEPS)
     core_workspace_deps = {
@@ -1059,6 +1062,13 @@ def check_core_invariants() -> None:
                 fail(
                     f"slat-core production code must not use IO/clock/thread API "
                     f"{match.group(0)!r}: {source}:{number}"
+                )
+            event_match = CORE_FORBIDDEN_PUBLIC_EVENT_TOKEN.search(line)
+            if event_match:
+                fail(
+                    f"slat-core production code must not expose event entry/type "
+                    f"{event_match.group(0)!r} (use WorldFacts / apply_facts per ADR-0048): "
+                    f"{source}:{number}"
                 )
 
 

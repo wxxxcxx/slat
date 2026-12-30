@@ -5,8 +5,8 @@
 
 use super::layout::{CoreLayoutParams, compute_slot_rects};
 use super::{
-    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent, DisplayTopology, Effect,
-    WindowFacts,
+    CommandKind, CommandOutcome, CommandRejection, CoreCommand, DisplaySpaces, Effect, WindowFacts,
+    WorldFacts,
 };
 use crate::{
     CoreFloatingLayer, DisplayId, LogicalWindowId, ProcessId, Rect, RuleDecision,
@@ -20,6 +20,7 @@ pub(super) struct SpaceTilingState {
     pub(super) chain: WindowChain,
     pub(super) profile: SlotProfile,
     pub(super) reset_snapshot: Option<SlotProfile>,
+    pub(super) departure_slots: BTreeMap<LogicalWindowId, usize>,
     pub(super) floating: CoreFloatingLayer,
     pub(super) user_floating: BTreeSet<LogicalWindowId>,
     pub(super) maximized: Option<LogicalWindowId>,
@@ -27,7 +28,7 @@ pub(super) struct SpaceTilingState {
 }
 
 /// Pure window-management state machine exposing the semantic dual-entry
-/// protocol (`handle_event` and `handle_command`).
+/// protocol (`apply_facts` and `handle_command`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoreMachine {
     pub(super) tiling_enabled: bool,
@@ -37,11 +38,13 @@ pub struct CoreMachine {
     pub(super) rule_decisions: RuleDecisionLedger,
     pub(super) rule_class_overrides: BTreeMap<LogicalWindowId, WindowClass>,
     pub(super) first_window_by_pid: BTreeMap<ProcessId, LogicalWindowId>,
-    pub(super) displays: Vec<DisplayTopology>,
+    pub(super) displays: Vec<DisplaySpaces>,
     pub(super) active_display: Option<DisplayId>,
-    visible_spaces: Vec<SpaceId>,
+    pub(super) visible_spaces: Vec<SpaceId>,
     pub(super) active_space: Option<SpaceId>,
+    pub(super) last_focus: Option<LogicalWindowId>,
     pub(super) windows: BTreeMap<LogicalWindowId, WindowFacts>,
+    pub(super) last_observed_windows: BTreeMap<LogicalWindowId, WindowFacts>,
     pub(super) spaces: BTreeMap<SpaceId, SpaceTilingState>,
     pub(super) next_first_seen_seq: u64,
 }
@@ -73,7 +76,9 @@ impl CoreMachine {
             active_display: None,
             visible_spaces: Vec::new(),
             active_space: None,
+            last_focus: None,
             windows: BTreeMap::new(),
+            last_observed_windows: BTreeMap::new(),
             spaces: BTreeMap::new(),
             next_first_seen_seq: 1,
         }
@@ -139,7 +144,7 @@ impl CoreMachine {
         &self.visible_spaces
     }
 
-    pub fn displays(&self) -> &[DisplayTopology] {
+    pub fn displays(&self) -> &[DisplaySpaces] {
         &self.displays
     }
 
@@ -167,25 +172,15 @@ impl CoreMachine {
         self.maximized_window(space).is_some()
     }
 
-    /// Asynchronous system-fact entry point.
+    /// World-fact snapshot entry point.
     ///
-    /// Consumes a platform-guaranteed [`CoreEvent`] and returns declarative
-    /// [`Effect`]s without IO, clocks, or error enums.
-    pub fn handle_event(&mut self, event: CoreEvent) -> Vec<Effect> {
-        match event {
-            CoreEvent::WindowAppeared { facts } => self.on_window_appeared(facts),
-            CoreEvent::WindowFactsChanged { facts } => self.on_window_facts_changed(facts),
-            CoreEvent::WindowClosed { id } => self.on_window_closed(id),
-            CoreEvent::FocusChanged { focused } => self.on_focus_changed(focused),
-            CoreEvent::TopologyChanged {
-                displays,
-                active_display,
-            } => self.on_topology_changed(displays, active_display),
-            CoreEvent::VisibleSpacesChanged {
-                visible_spaces,
-                active_space,
-            } => self.on_visible_spaces_changed(visible_spaces, active_space),
-        }
+    /// Diffs `facts` against the previous world snapshot (display/Space
+    /// topology, managed windows, and observed focus) and returns declarative
+    /// [`Effect`]s without IO, clocks, or error enums. Feeding the same
+    /// [`WorldFacts`] twice is idempotent and yields an empty effect list on
+    /// the second call.
+    pub fn apply_facts(&mut self, facts: &WorldFacts) -> Vec<Effect> {
+        self.apply_world_facts(facts)
     }
 
     /// Synchronous command entry point for hotkeys, gesture convergence, and
@@ -275,48 +270,12 @@ impl CoreMachine {
         }
     }
 
-    fn on_topology_changed(
-        &mut self,
-        displays: Vec<DisplayTopology>,
-        active_display: Option<DisplayId>,
-    ) -> Vec<Effect> {
-        if self.displays == displays && self.active_display == active_display {
-            return Vec::new();
-        }
-        self.displays = displays;
-        self.active_display = active_display;
-        if self.active_space.is_none() {
-            self.active_space = self.derive_active_space();
-        }
-        self.active_space
-            .map(|space| self.layout_effects_for_space(space))
-            .unwrap_or_default()
-    }
-
-    fn on_visible_spaces_changed(
-        &mut self,
-        visible_spaces: Vec<SpaceId>,
-        active_space: Option<SpaceId>,
-    ) -> Vec<Effect> {
-        if self.visible_spaces == visible_spaces && self.active_space == active_space {
-            return Vec::new();
-        }
-        let mut effects = self.exit_maximize_on_hidden_spaces(&visible_spaces);
-        self.visible_spaces = visible_spaces;
-        self.active_space = active_space;
-        if let Some(space) = self.active_space
-            && !self.is_maximizing(space)
-        {
-            effects.extend(self.layout_effects_for_space(space));
-        }
-        effects
-    }
-
     pub(super) fn add_to_chain(&mut self, space: SpaceId, id: LogicalWindowId) {
         let seq = self.next_first_seen_seq;
         let state = self.spaces.entry(space).or_default();
         if !state.chain.contains(id) {
             self.next_first_seen_seq += 1;
+            state.departure_slots.remove(&id);
             state.chain.append_discovered(vec![WindowChainEntry {
                 window_id: id,
                 first_seen_seq: seq,
@@ -327,11 +286,59 @@ impl CoreMachine {
         }
     }
 
+    pub(super) fn insert_after_focus_in_chain(
+        &mut self,
+        space: SpaceId,
+        id: LogicalWindowId,
+        focused: Option<LogicalWindowId>,
+    ) {
+        let seq = self.next_first_seen_seq;
+        let state = self.spaces.entry(space).or_default();
+        if !state.chain.contains(id) {
+            self.next_first_seen_seq += 1;
+            state.departure_slots.remove(&id);
+            state.chain.insert_after_focus(
+                WindowChainEntry {
+                    window_id: id,
+                    first_seen_seq: seq,
+                },
+                focused,
+            );
+            state
+                .profile
+                .ensure_len(state.chain.len().saturating_sub(1));
+        }
+    }
+
+    pub(super) fn restore_into_chain(&mut self, space: SpaceId, id: LogicalWindowId) {
+        let seq = self.next_first_seen_seq;
+        let state = self.spaces.entry(space).or_default();
+        if !state.chain.contains(id) {
+            self.next_first_seen_seq += 1;
+            let entry = WindowChainEntry {
+                window_id: id,
+                first_seen_seq: seq,
+            };
+            if let Some(slot) = state.departure_slots.remove(&id) {
+                state.chain.insert_at(entry, slot);
+            } else {
+                state.chain.append_discovered(vec![entry]);
+            }
+            state
+                .profile
+                .ensure_len(state.chain.len().saturating_sub(1));
+        }
+    }
+
     pub(super) fn remove_from_chain(&mut self, space: SpaceId, id: LogicalWindowId) -> bool {
-        self.spaces
-            .get_mut(&space)
-            .and_then(|state| state.chain.remove(id))
-            .is_some()
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return false;
+        };
+        let Some(removed_index) = state.chain.remove(id) else {
+            return false;
+        };
+        state.departure_slots.insert(id, removed_index);
+        true
     }
 
     pub(super) fn layout_effects_for_space(&self, space: SpaceId) -> Vec<Effect> {
@@ -374,20 +381,5 @@ impl CoreMachine {
             .iter()
             .find(|display| display.spaces.iter().any(|info| info.id == space))
             .map(|display| display.visible_frame)
-    }
-
-    fn derive_active_space(&self) -> Option<SpaceId> {
-        if let Some(active_id) = self.active_display.as_ref()
-            && let Some(space) = self
-                .displays
-                .iter()
-                .find(|display| &display.id == active_id)
-                .and_then(|display| display.current_space)
-        {
-            return Some(space);
-        }
-        self.displays
-            .iter()
-            .find_map(|display| display.current_space)
     }
 }

@@ -47,6 +47,22 @@ impl SemanticTilingPipeline {
         self
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn with_own_pid(mut self, pid: ProcessId) -> Self {
+        self.converger.set_own_pid(pid);
+        self
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn register_own_surface(&mut self, surface: SurfaceId) {
+        self.converger.register_own_surface(surface);
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn unregister_own_surface(&mut self, surface: SurfaceId) {
+        self.converger.unregister_own_surface(surface);
+    }
+
     pub(crate) fn with_warp_pointer_on_focus(config: LayoutConfig, warp: bool) -> Self {
         let params = CoreLayoutParams {
             space_padding: config.space_padding,
@@ -99,10 +115,10 @@ impl SemanticTilingPipeline {
         surface: Option<SurfaceId>,
         ctx: &mut SemanticExecutionContext<'_>,
     ) -> (EchoCheck, EffectExecutionSummary) {
-        let Some(event) = self.converger.converge_focus_changed(surface, ctx.now) else {
+        let Some(world) = self.converger.converge_focus_changed(surface, ctx.now) else {
             return (EchoCheck::Absorbed, EffectExecutionSummary::default());
         };
-        let effects = self.core.handle_event(event);
+        let effects = self.core.apply_facts(&world);
         let summary = self.run_effects(&effects, PassOrigin::Reconcile, ctx);
         (EchoCheck::NotAnEcho, summary)
     }
@@ -114,7 +130,7 @@ impl SemanticTilingPipeline {
         active_display: Option<DisplayId>,
         ctx: &mut SemanticExecutionContext<'_>,
     ) -> EffectExecutionSummary {
-        let Some(event) = self
+        let Some(world) = self
             .converger
             .converge_topology(generation, displays, active_display)
         else {
@@ -123,7 +139,7 @@ impl SemanticTilingPipeline {
                 ..EffectExecutionSummary::default()
             };
         };
-        let effects = self.core.handle_event(event);
+        let effects = self.core.apply_facts(&world);
         self.run_effects(&effects, PassOrigin::Reconcile, ctx)
     }
 
@@ -135,7 +151,7 @@ impl SemanticTilingPipeline {
         bundle_id: Option<String>,
         ctx: &mut SemanticExecutionContext<'_>,
     ) -> EffectExecutionSummary {
-        let Some(event) = self
+        let Some((logical_id, is_new, world)) = self
             .converger
             .converge_window(generation, live, space, bundle_id, ctx.now)
         else {
@@ -144,13 +160,11 @@ impl SemanticTilingPipeline {
                 ..EffectExecutionSummary::default()
             };
         };
-        if let slat_core::CoreEvent::WindowAppeared { ref facts } = event
-            && let Some(frame) = live.frame
-        {
+        if is_new && let Some(frame) = live.frame {
             self.executor
-                .record_original_frame_if_absent(facts.id, frame);
+                .record_original_frame_if_absent(logical_id, frame);
         }
-        let effects = self.core.handle_event(event);
+        let effects = self.core.apply_facts(&world);
         self.run_effects(&effects, PassOrigin::Reconcile, ctx)
     }
 
@@ -159,19 +173,17 @@ impl SemanticTilingPipeline {
         surface: SurfaceId,
         ctx: &mut SemanticExecutionContext<'_>,
     ) -> EffectExecutionSummary {
-        let Some(event) = self.converger.converge_window_closed(surface) else {
+        let Some((id, world)) = self.converger.converge_window_closed(surface) else {
             return EffectExecutionSummary {
                 skipped_unchanged: true,
                 ..EffectExecutionSummary::default()
             };
         };
-        if let slat_core::CoreEvent::WindowClosed { id } = event {
-            // ADR-0047 §5: retire any resident or in-flight stand-in when the
-            // real window leaves management so no orphan stand-in remains.
-            ctx.standins.retire(id);
-            self.executor.forget_window(id);
-        }
-        let effects = self.core.handle_event(event);
+        // ADR-0047 §5: retire any resident or in-flight stand-in when the
+        // real window leaves management so no orphan stand-in remains.
+        ctx.standins.retire(id);
+        self.executor.forget_window(id);
+        let effects = self.core.apply_facts(&world);
         self.run_effects(&effects, PassOrigin::Reconcile, ctx)
     }
 
@@ -395,7 +407,7 @@ impl SemanticTilingPipeline {
             .core
             .displays()
             .iter()
-            .map(slat_core::DisplayTopology::to_display_info)
+            .map(slat_core::DisplaySpaces::to_display_info)
             .collect();
         let Some(display_id) = self
             .core

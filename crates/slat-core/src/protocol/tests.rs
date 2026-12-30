@@ -1,7 +1,8 @@
+use super::test_support::TestWorld;
 use super::{
-    ChainEdge, CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent,
-    CoreLayoutParams, CoreMachine, DisplayTopology, Effect, FocusSnapshot, FullscreenAction,
-    LayoutRatioAction, Notification, NotificationLevel, WindowFacts,
+    ChainEdge, CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams,
+    CoreMachine, DisplaySpaces, Effect, FocusSnapshot, FullscreenAction, LayoutRatioAction,
+    Notification, NotificationLevel, WindowFacts, WindowOrigin, WorldFacts,
 };
 use crate::{
     DEFAULT_SLOT_RATIO, DisplayId, FocusDirection, LayoutPadding, LogicalWindowId, Point,
@@ -24,10 +25,11 @@ fn standard_window(id: u64, space: u64) -> WindowFacts {
         is_minimized: false,
         is_full_screen: false,
         is_hidden: false,
+        origin: WindowOrigin::Appeared,
     }
 }
 
-fn single_display_machine(width: f64, height: f64, zero_padding: bool) -> CoreMachine {
+fn single_display_machine(width: f64, height: f64, zero_padding: bool) -> (CoreMachine, TestWorld) {
     let params = if zero_padding {
         CoreLayoutParams {
             space_padding: LayoutPadding {
@@ -43,7 +45,7 @@ fn single_display_machine(width: f64, height: f64, zero_padding: bool) -> CoreMa
         CoreLayoutParams::default()
     };
     let mut core = CoreMachine::with_layout_params(params);
-    let display = DisplayTopology {
+    let display = DisplaySpaces {
         id: DisplayId("main".into()),
         frame: Rect::new(0.0, 0.0, width, height),
         visible_frame: Rect::new(0.0, 0.0, width, height),
@@ -56,15 +58,9 @@ fn single_display_machine(width: f64, height: f64, zero_padding: bool) -> CoreMa
         name: "Main".into(),
         is_active: true,
     };
-    core.handle_event(CoreEvent::TopologyChanged {
-        displays: vec![display],
-        active_display: Some(DisplayId("main".into())),
-    });
-    core.handle_event(CoreEvent::VisibleSpacesChanged {
-        visible_spaces: vec![SpaceId(1)],
-        active_space: Some(SpaceId(1)),
-    });
-    core
+    let mut world = TestWorld::with_displays(vec![display]);
+    world.apply(&mut core);
+    (core, world)
 }
 
 fn focus_of(id: u64) -> FocusSnapshot {
@@ -119,7 +115,7 @@ fn window_facts_eligibility_uses_self_consistent_facts_without_limits() {
 #[test]
 fn handle_event_tracks_windows_and_topology_purely() {
     let mut core = CoreMachine::new();
-    let display = DisplayTopology {
+    let display = DisplaySpaces {
         id: DisplayId("main".into()),
         frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
         visible_frame: Rect::new(0.0, 25.0, 1440.0, 875.0),
@@ -133,81 +129,47 @@ fn handle_event_tracks_windows_and_topology_purely() {
         is_active: true,
     };
 
-    assert!(
-        core.handle_event(CoreEvent::TopologyChanged {
-            displays: vec![display.clone()],
-            active_display: Some(display.id.clone()),
-        })
-        .is_empty()
-    );
+    let mut world = TestWorld::with_displays(vec![display.clone()]);
+    assert!(world.apply(&mut core).is_empty());
     assert_eq!(core.displays(), &[display]);
     assert_eq!(core.active_display(), Some(&DisplayId("main".into())));
-
-    assert!(
-        core.handle_event(CoreEvent::VisibleSpacesChanged {
-            visible_spaces: vec![SpaceId(1)],
-            active_space: Some(SpaceId(1)),
-        })
-        .is_empty()
-    );
     assert_eq!(core.active_space(), Some(SpaceId(1)));
     assert_eq!(core.visible_spaces(), &[SpaceId(1)]);
 
     let facts = standard_window(42, 1);
-    assert!(
-        !core
-            .handle_event(CoreEvent::WindowAppeared {
-                facts: facts.clone(),
-            })
-            .is_empty()
-    );
+    assert!(!world.add_window(&mut core, facts.clone()).is_empty());
     assert_eq!(core.window_facts(LogicalWindowId(42)), Some(&facts));
 
     let mut updated = facts;
     updated.title = Some("Updated".into());
-    assert!(
-        !core
-            .handle_event(CoreEvent::WindowFactsChanged {
-                facts: updated.clone(),
-            })
-            .is_empty()
-    );
+    updated.origin = WindowOrigin::Existing;
+    assert!(!world.update_window(&mut core, updated.clone()).is_empty());
     assert_eq!(core.window_facts(LogicalWindowId(42)), Some(&updated));
 
     assert!(
-        core.handle_event(CoreEvent::WindowClosed {
-            id: LogicalWindowId(42),
-        })
-        .is_empty()
+        world
+            .remove_window(&mut core, LogicalWindowId(42))
+            .is_empty()
     );
     assert_eq!(core.window_facts(LogicalWindowId(42)), None);
 }
 
 #[test]
 fn open_and_close_windows_emit_full_target_spine_tree_placements() {
-    let mut core = single_display_machine(1000.0, 800.0, true);
+    let (mut core, mut world) = single_display_machine(1000.0, 800.0, true);
 
     // 1 window fills the entire visible frame.
-    let e1 = core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
+    let e1 = world.add_window(&mut core, standard_window(1, 1));
     let p1 = placed_frames(&e1);
     assert_eq!(p1.len(), 1);
     assert_eq!(p1[0].0, LogicalWindowId(1));
     assert_rect_approx(p1[0].1, Rect::new(0.0, 0.0, 1000.0, 800.0));
 
-    // Duplicate WindowAppeared is idempotent (no redundant effects).
-    assert!(
-        core.handle_event(CoreEvent::WindowAppeared {
-            facts: standard_window(1, 1),
-        })
-        .is_empty()
-    );
+    // Re-applying identical WorldFacts is idempotent (no redundant effects).
+    assert!(world.apply(&mut core).is_empty());
 
     // 2 windows split horizontally by DEFAULT_SLOT_RATIO.
-    let e2 = core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(2, 1),
-    });
+    let e2 = world.add_window(&mut core, standard_window(2, 1));
     let p2 = placed_frames(&e2);
     assert_eq!(p2.len(), 2);
     let w0 = 1000.0 * DEFAULT_SLOT_RATIO;
@@ -217,9 +179,7 @@ fn open_and_close_windows_emit_full_target_spine_tree_placements() {
     assert_rect_approx(p2[1].1, Rect::new(w0, 0.0, 1000.0 - w0, 800.0));
 
     // 3 windows split the right column vertically by DEFAULT_SLOT_RATIO.
-    let e3 = core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(3, 1),
-    });
+    let e3 = world.add_window(&mut core, standard_window(3, 1));
     let p3 = placed_frames(&e3);
     assert_eq!(p3.len(), 3);
     let h1 = 800.0 * DEFAULT_SLOT_RATIO;
@@ -231,9 +191,7 @@ fn open_and_close_windows_emit_full_target_spine_tree_placements() {
     assert_rect_approx(p3[2].1, Rect::new(w0, h1, 1000.0 - w0, 800.0 - h1));
 
     // Closing window 2 reflows windows 1 and 3 into a 2-column horizontal split.
-    let e_close = core.handle_event(CoreEvent::WindowClosed {
-        id: LogicalWindowId(2),
-    });
+    let e_close = world.remove_window(&mut core, LogicalWindowId(2));
     let p_close = placed_frames(&e_close);
     assert_eq!(p_close.len(), 2);
     assert_eq!(p_close[0].0, LogicalWindowId(1));
@@ -243,20 +201,17 @@ fn open_and_close_windows_emit_full_target_spine_tree_placements() {
 
     // Closing an already-closed window is idempotent.
     assert!(
-        core.handle_event(CoreEvent::WindowClosed {
-            id: LogicalWindowId(2),
-        })
-        .is_empty()
+        world
+            .remove_window(&mut core, LogicalWindowId(2))
+            .is_empty()
     );
 }
 
 #[test]
 fn swap_respects_spine_tree_directions_and_rejects_boundaries() {
-    let mut core = single_display_machine(1000.0, 800.0, true);
+    let (mut core, mut world) = single_display_machine(1000.0, 800.0, true);
     for id in 1..=3 {
-        core.handle_event(CoreEvent::WindowAppeared {
-            facts: standard_window(id, 1),
-        });
+        world.add_window(&mut core, standard_window(id, 1));
     }
 
     // Window 1 is in slot 0 (left column): Left has no neighbour.
@@ -309,10 +264,8 @@ fn swap_respects_spine_tree_directions_and_rejects_boundaries() {
 
 #[test]
 fn adjust_layout_ratio_handles_first_and_last_child_and_resets() {
-    let mut core = single_display_machine(1000.0, 800.0, true);
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
+    let (mut core, mut world) = single_display_machine(1000.0, 800.0, true);
+    world.add_window(&mut core, standard_window(1, 1));
 
     // Single window has no ratio neighbour.
     let (outcome, effects) = core.handle_command(CoreCommand::new(
@@ -325,9 +278,7 @@ fn adjust_layout_ratio_handles_first_and_last_child_and_resets() {
     );
     assert!(effects.is_empty());
 
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(2, 1),
-    });
+    world.add_window(&mut core, standard_window(2, 1));
 
     // Set exact 0.5 via SetSlotProfileRatio.
     let (outcome, effects) = core.handle_command(CoreCommand::new(
@@ -392,7 +343,7 @@ fn adjust_layout_ratio_handles_first_and_last_child_and_resets() {
 
 #[test]
 fn focus_dependent_commands_fail_closed_when_focus_snapshot_is_empty() {
-    let mut core = single_display_machine(1000.0, 800.0, false);
+    let (mut core, _world) = single_display_machine(1000.0, 800.0, false);
     let commands = [
         CommandKind::Swap(FocusDirection::Right),
         CommandKind::InsertFocused(ChainEdge::First),
@@ -422,10 +373,8 @@ fn focus_dependent_commands_fail_closed_when_focus_snapshot_is_empty() {
 
 #[test]
 fn toggle_tiling_disables_layout_commands_until_reenabled() {
-    let mut core = single_display_machine(1000.0, 800.0, true);
-    core.handle_event(CoreEvent::WindowAppeared {
-        facts: standard_window(1, 1),
-    });
+    let (mut core, mut world) = single_display_machine(1000.0, 800.0, true);
+    world.add_window(&mut core, standard_window(1, 1));
 
     let (outcome, effects) = core.handle_command(CoreCommand::new(
         CommandKind::ToggleTiling,
@@ -516,11 +465,9 @@ fn effect_variants_cover_all_semantic_intents() {
 
 #[test]
 fn insert_focused_and_insert_window_reorder_chain_and_reject_invalid_targets() {
-    let mut core = single_display_machine(1000.0, 800.0, true);
+    let (mut core, mut world) = single_display_machine(1000.0, 800.0, true);
     for id in [1, 2, 3] {
-        core.handle_event(CoreEvent::WindowAppeared {
-            facts: standard_window(id, 1),
-        });
+        world.add_window(&mut core, standard_window(id, 1));
     }
 
     // Move focused window 3 to First edge -> [3, 1, 2].
@@ -584,4 +531,130 @@ fn insert_focused_and_insert_window_reorder_chain_and_reject_invalid_targets() {
         CommandOutcome::Rejected(CommandRejection::InvalidTarget)
     );
     assert!(effects.is_empty());
+}
+
+#[test]
+fn apply_facts_is_idempotent_on_repeated_identical_snapshots() {
+    let (mut core, world) = single_display_machine(1000.0, 800.0, true);
+    let snapshot = WorldFacts {
+        windows: vec![standard_window(1, 1), standard_window(2, 1)],
+        focus: Some(LogicalWindowId(1)),
+        displays: world.facts.displays,
+    };
+
+    let first = core.apply_facts(&snapshot);
+    assert_eq!(placed_frames(&first).len(), 2);
+
+    // Feeding the exact same WorldFacts a second time must return zero effects.
+    let second = core.apply_facts(&snapshot);
+    assert!(second.is_empty());
+
+    // Subsequent snapshot with origin downgraded to Existing is also a no-op.
+    let mut existing_snapshot = snapshot;
+    for win in &mut existing_snapshot.windows {
+        win.origin = WindowOrigin::Existing;
+    }
+    assert!(core.apply_facts(&existing_snapshot).is_empty());
+}
+
+#[test]
+fn apply_facts_window_origin_controls_chain_insertion_position() {
+    let (mut core, mut world) = single_display_machine(1000.0, 800.0, true);
+    world.add_window(&mut core, standard_window(1, 1));
+    world.add_window(&mut core, standard_window(2, 1));
+    world.add_window(&mut core, standard_window(3, 1));
+    assert_eq!(
+        core.window_chain(SpaceId(1)).unwrap().window_ids(),
+        vec![LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]
+    );
+
+    // Focus window 1, then add window 4 with origin Appeared -> inserts after focus (slot 1).
+    world.set_focus(&mut core, Some(LogicalWindowId(1)));
+    let mut appeared = standard_window(4, 1);
+    appeared.origin = WindowOrigin::Appeared;
+    world.add_window(&mut core, appeared);
+    assert_eq!(
+        core.window_chain(SpaceId(1)).unwrap().window_ids(),
+        vec![
+            LogicalWindowId(1),
+            LogicalWindowId(4),
+            LogicalWindowId(2),
+            LogicalWindowId(3),
+        ]
+    );
+
+    // Add window 5 with origin Migrated while window 1 is focused -> appends at end.
+    let mut migrated = standard_window(5, 1);
+    migrated.origin = WindowOrigin::Migrated;
+    world.add_window(&mut core, migrated);
+    assert_eq!(
+        core.window_chain(SpaceId(1)).unwrap().window_ids(),
+        vec![
+            LogicalWindowId(1),
+            LogicalWindowId(4),
+            LogicalWindowId(2),
+            LogicalWindowId(3),
+            LogicalWindowId(5),
+        ]
+    );
+
+    // Remove window 2 (slot 2) and restore it with origin Restored -> reclaims slot 2.
+    world.remove_window(&mut core, LogicalWindowId(2));
+    assert_eq!(
+        core.window_chain(SpaceId(1)).unwrap().window_ids(),
+        vec![
+            LogicalWindowId(1),
+            LogicalWindowId(4),
+            LogicalWindowId(3),
+            LogicalWindowId(5),
+        ]
+    );
+    let mut restored = standard_window(2, 1);
+    restored.origin = WindowOrigin::Restored;
+    world.add_window(&mut core, restored);
+    assert_eq!(
+        core.window_chain(SpaceId(1)).unwrap().window_ids(),
+        vec![
+            LogicalWindowId(1),
+            LogicalWindowId(4),
+            LogicalWindowId(2),
+            LogicalWindowId(3),
+            LogicalWindowId(5),
+        ]
+    );
+}
+
+#[test]
+fn apply_facts_records_focus_changes_in_mru_history() {
+    let (mut core, mut world) = single_display_machine(1000.0, 800.0, true);
+    world.add_window(&mut core, standard_window(1, 1));
+    world.add_window(&mut core, standard_window(2, 1));
+    world.add_window(&mut core, standard_window(3, 1));
+
+    assert!(
+        world
+            .set_focus(&mut core, Some(LogicalWindowId(2)))
+            .is_empty()
+    );
+    assert!(
+        world
+            .set_focus(&mut core, Some(LogicalWindowId(3)))
+            .is_empty()
+    );
+    assert!(
+        world
+            .set_focus(&mut core, Some(LogicalWindowId(1)))
+            .is_empty()
+    );
+    assert_eq!(
+        core.mru_history(SpaceId(1)),
+        Some(&[LogicalWindowId(1), LogicalWindowId(3), LogicalWindowId(2)][..])
+    );
+
+    // Repeating the same focus snapshot is idempotent and preserves MRU order.
+    assert!(world.apply(&mut core).is_empty());
+    assert_eq!(
+        core.mru_history(SpaceId(1)),
+        Some(&[LogicalWindowId(1), LogicalWindowId(3), LogicalWindowId(2)][..])
+    );
 }

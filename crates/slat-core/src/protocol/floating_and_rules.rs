@@ -6,14 +6,20 @@ use crate::{
     DisplayId, LogicalWindowId, RuleAction, RuleApplication, RuleDecision, RuleEvaluation,
     RuleFacts, RuleRef, RuleSpaceTarget, SpaceId, WindowChain, WindowChainEntry, WindowClass,
 };
+use std::collections::BTreeSet;
 
 impl CoreMachine {
-    pub(super) fn classify_appeared_window(&mut self, facts: &WindowFacts) -> Vec<Effect> {
+    pub(super) fn classify_appeared_window(
+        &mut self,
+        facts: &WindowFacts,
+        snapshot_focus: Option<LogicalWindowId>,
+        dirty_spaces: &mut BTreeSet<SpaceId>,
+        extra_effects: &mut Vec<Effect>,
+    ) {
         let id = facts.id;
         let space = facts.space;
         let first_window_of_app = *self.first_window_by_pid.entry(facts.pid).or_insert(id) == id;
 
-        let mut extra_effects = Vec::new();
         let mut target_space = space;
         let mut requested_slot: Option<usize> = None;
 
@@ -62,7 +68,7 @@ impl CoreMachine {
                                 target,
                                 follow,
                                 rule_ref,
-                                &mut extra_effects,
+                                extra_effects,
                             ) {
                                 target_space = dest;
                             }
@@ -78,7 +84,7 @@ impl CoreMachine {
                                 target,
                                 follow,
                                 rule_ref,
-                                &mut extra_effects,
+                                extra_effects,
                             ) {
                                 target_space = dest;
                                 requested_slot = Some(slot.get().saturating_sub(1));
@@ -95,13 +101,11 @@ impl CoreMachine {
 
         let class = self.effective_window_class(target_space, facts);
         match class {
-            WindowClass::Ignored => extra_effects,
+            WindowClass::Ignored => {}
             WindowClass::Floating => {
                 let state = self.spaces.entry(target_space).or_default();
                 state.floating.add(id);
-                let mut effects = extra_effects;
-                effects.push(Effect::Raise { id });
-                effects
+                extra_effects.push(Effect::Raise { id });
             }
             WindowClass::Tiled => {
                 // A new standard tiled window joining a maximizing Space exits
@@ -112,11 +116,9 @@ impl CoreMachine {
                 if let Some(slot_index) = requested_slot {
                     self.insert_into_chain_at(target_space, id, slot_index);
                 } else {
-                    self.add_to_chain(target_space, id);
+                    self.insert_by_origin(target_space, id, facts.origin, snapshot_focus);
                 }
-                let mut effects = self.layout_effects_for_space(target_space);
-                effects.extend(extra_effects);
-                effects
+                dirty_spaces.insert(target_space);
             }
         }
     }

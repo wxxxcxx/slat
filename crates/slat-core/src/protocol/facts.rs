@@ -1,21 +1,23 @@
-//! Semantic input events delivered from the platform layer to the pure core.
+//! Semantic world-fact snapshot types delivered from the platform layer to the
+//! pure core (`CoreMachine::apply_facts`).
 //!
-//! The platform layer guarantees five invariants on this event stream
+//! The platform layer guarantees five invariants on this snapshot boundary
 //! (ADR-0048): stable identity, self-consistent facts, eventual consistency
-//! without regression, echo suppression, and temporal convergence.
+//! without regression, echo absorption, and temporal convergence.
 
 use crate::{
     DisplayId, DisplayInfo, LogicalWindowId, ProcessId, Rect, SpaceId, SpaceInfo, WindowLayer,
 };
 
-/// Self-consistent display topology snapshot delivered by the platform layer.
+/// Self-consistent display and Space topology snapshot delivered by the
+/// platform layer.
 ///
 /// Unlike the legacy `DisplayInfo` read-port type whose `spaces` field is
-/// `Option<Vec<SpaceInfo>>` to represent read failures, `DisplayTopology`
+/// `Option<Vec<SpaceInfo>>` to represent read failures, `DisplaySpaces`
 /// carries a complete `Vec<SpaceInfo>` under Platform Guarantee #2 (ADR-0048):
 /// unreadable inventories are absorbed below the semantic boundary.
 #[derive(Debug, Clone, PartialEq)]
-pub struct DisplayTopology {
+pub struct DisplaySpaces {
     pub id: DisplayId,
     pub frame: Rect,
     pub visible_frame: Rect,
@@ -26,7 +28,7 @@ pub struct DisplayTopology {
     pub is_active: bool,
 }
 
-impl DisplayTopology {
+impl DisplaySpaces {
     pub fn to_display_info(&self) -> DisplayInfo {
         DisplayInfo {
             id: self.id.clone(),
@@ -39,6 +41,26 @@ impl DisplayTopology {
             is_active: self.is_active,
         }
     }
+}
+
+/// Platform-supplied origin annotation for a window in [`WorldFacts`].
+///
+/// The platform layer annotates how a window entered the current snapshot so
+/// the pure core can choose insertion semantics (new windows insert after
+/// focus; migrated windows append; restored windows reclaim their departure
+/// slot). Already-present windows are marked [`WindowOrigin::Existing`] on
+/// subsequent snapshots.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WindowOrigin {
+    /// Newly created or newly discovered window (uses insert-after-focus).
+    Appeared,
+    /// Window migrated from another Space or display.
+    Migrated,
+    /// Window restored (e.g. unminimized or restored to a Space).
+    Restored,
+    /// Window already present in previous snapshots.
+    #[default]
+    Existing,
 }
 
 /// Self-consistent window facts reported by the platform layer.
@@ -68,9 +90,30 @@ pub struct WindowFacts {
     pub is_minimized: bool,
     pub is_full_screen: bool,
     pub is_hidden: bool,
+    /// How this window entered the snapshot, set by the platform layer.
+    pub origin: WindowOrigin,
 }
 
 impl WindowFacts {
+    /// Whether two `WindowFacts` values have identical window attributes
+    /// (ignoring transient snapshot [`WindowOrigin`] annotations).
+    pub fn same_attributes(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.pid == other.pid
+            && self.space == other.space
+            && self.bundle_id == other.bundle_id
+            && self.app_name == other.app_name
+            && self.title == other.title
+            && self.subrole == other.subrole
+            && self.layer == other.layer
+            && self.is_standard == other.is_standard
+            && self.is_resizable == other.is_resizable
+            && self.has_titlebar == other.has_titlebar
+            && self.is_minimized == other.is_minimized
+            && self.is_full_screen == other.is_full_screen
+            && self.is_hidden == other.is_hidden
+    }
+
     /// Whether the window is eligible to participate in layout management.
     pub const fn is_manageable(&self) -> bool {
         matches!(self.layer, WindowLayer::Normal)
@@ -93,25 +136,20 @@ impl WindowFacts {
     }
 }
 
-/// Semantic system facts pushed into the pure core state machine.
-#[derive(Debug, Clone, PartialEq)]
-pub enum CoreEvent {
-    /// A window appeared on a Space with self-consistent facts.
-    WindowAppeared { facts: WindowFacts },
-    /// A window closed or left the managed session.
-    WindowClosed { id: LogicalWindowId },
-    /// A window's self-consistent facts changed (attributes or Space).
-    WindowFactsChanged { facts: WindowFacts },
-    /// System keyboard focus moved to a window, or became absent/unmanaged.
-    FocusChanged { focused: Option<LogicalWindowId> },
-    /// Display and Space topology updated.
-    TopologyChanged {
-        displays: Vec<DisplayTopology>,
-        active_display: Option<DisplayId>,
-    },
-    /// The set of currently visible Spaces across displays changed.
-    VisibleSpacesChanged {
-        visible_spaces: Vec<SpaceId>,
-        active_space: Option<SpaceId>,
-    },
+/// Complete self-consistent world-fact snapshot pushed into
+/// [`super::CoreMachine::apply_facts`].
+///
+/// Repeating the same `WorldFacts` is idempotent and produces zero [`Effect`]s.
+/// Slat's own surfaces (stand-ins, toasts, overlays) are filtered out by the
+/// platform layer before constructing `WorldFacts`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorldFacts {
+    /// All currently managed windows with self-consistent facts.
+    pub windows: Vec<WindowFacts>,
+    /// Current system keyboard focus observed by the platform layer (distinct
+    /// from the live command-time `FocusSnapshot`).
+    pub focus: Option<LogicalWindowId>,
+    /// Display and Space topology including each display's currently visible
+    /// Space.
+    pub displays: Vec<DisplaySpaces>,
 }
