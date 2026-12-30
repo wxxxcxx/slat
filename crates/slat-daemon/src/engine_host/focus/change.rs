@@ -28,6 +28,7 @@ where
             self.evaluate_maximize_for_current_space();
         }
         self.present_backdrop();
+        self.poll_geometry_diff_now();
     }
 
     /// A Space switch landing: adopt the live focus fact and re-present the

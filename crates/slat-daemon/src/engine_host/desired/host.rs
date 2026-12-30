@@ -116,6 +116,34 @@ where
         }
     }
 
+    /// Trigger an immediate batched WindowServer bounds read and desired-state
+    /// diff outside the 200 ms cadence (used on `MouseUp`, focus change, app
+    /// activation, Space switch, and command completion).
+    pub(in crate::engine_host) fn poll_geometry_diff_now(&mut self) -> bool {
+        if !self.desktop_io_enabled
+            || !self.facts.effective_tiling_enabled()
+            || self.has_active_stand_in_flights()
+        {
+            return false;
+        }
+        #[cfg(debug_assertions)]
+        if self.e2e_fake_desktop() {
+            return false;
+        }
+        let managed = self.spaces.managed_window_ids();
+        if managed.is_empty() {
+            return false;
+        }
+        let managed_surfaces = managed
+            .iter()
+            .filter_map(|logical| self.active_surface(*logical))
+            .collect::<Vec<_>>();
+        let Ok(alive_windows) = self.desktop.window_server_windows(&managed_surfaces) else {
+            return false;
+        };
+        self.diff_managed_window_bounds(&alive_windows, false)
+    }
+
     /// Compare a batched WindowServer bounds snapshot (already fetched by
     /// `poll_window_liveness_if_due` or an immediate wakeup) against the
     /// desired-state ledger.

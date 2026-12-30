@@ -87,6 +87,8 @@ where
             PointerEvent::MouseDragged { point, .. } => self.update_pointer_drag(point),
             PointerEvent::MouseUp { point, .. } => {
                 self.end_pointer_interaction(point);
+                self.mark_overlay_stack_dirty();
+                self.poll_geometry_diff_now();
                 self.overlay_pointer_judged(point, Instant::now());
                 self.refresh_pointer_cursor_at(point);
             }

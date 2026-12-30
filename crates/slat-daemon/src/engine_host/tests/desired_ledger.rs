@@ -177,3 +177,84 @@ fn shadow_run_confirms_writes_and_detects_real_drift_without_missing() {
         "shadow polling diff detects the real window drift without missing it"
     );
 }
+
+#[test]
+fn mouse_up_triggers_immediate_geometry_diff_and_marks_window_moved() {
+    let (mut host, world, _diagnostics) = started_liveness_host();
+    host.on_tick();
+    assert!(host.scheduler.take_for_tick().is_none());
+
+    // Simulate a user drag moving WindowId(1) off its slot before MouseUp.
+    let drifted = rect(240.0, 180.0, 400.0, 500.0);
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(1), drifted);
+
+    // Without waiting 200ms, MouseUp immediately diffs and marks WindowMoved.
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: Point::new(300.0, 200.0),
+    });
+    let mark = host
+        .scheduler
+        .take_for_tick()
+        .expect("MouseUp must trigger immediate geometry diff and mark dirty");
+    assert!(mark.contains(slat_domain::DirtyReason::WindowMoved));
+}
+
+#[test]
+fn focus_change_triggers_immediate_geometry_diff() {
+    let (mut host, world, _diagnostics) = started_liveness_host();
+    host.on_tick();
+    assert!(host.scheduler.take_for_tick().is_none());
+
+    let drifted = rect(260.0, 190.0, 400.0, 500.0);
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(1), drifted);
+
+    host.on_focus_changed(Some(WindowId(2)));
+    let mark = host
+        .scheduler
+        .take_for_tick()
+        .expect("focus change must trigger immediate geometry diff");
+    assert!(mark.contains(slat_domain::DirtyReason::WindowMoved));
+}
+
+#[test]
+fn consecutive_layout_commands_produce_zero_geometry_dirty_marks() {
+    let (mut host, _world, _diagnostics) = started_liveness_host();
+    host.on_tick();
+    let _ = host.scheduler.take_for_tick();
+
+    // Execute consecutive layout commands (swap right, swap left).
+    let _ = host.execute(EngineCommand::Swap(FocusDirection::Right));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_none_or(|m| !m.contains(slat_domain::DirtyReason::WindowMoved)),
+        "layout command write must not trigger geometry dirty while pending settlement"
+    );
+    host.on_tick();
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_none_or(|m| !m.contains(slat_domain::DirtyReason::WindowMoved)),
+        "settled layout command write must not trigger geometry dirty"
+    );
+
+    let _ = host.execute(EngineCommand::Swap(FocusDirection::Left));
+    host.on_tick();
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_none_or(|m| !m.contains(slat_domain::DirtyReason::WindowMoved)),
+        "second consecutive layout command must also produce zero geometry dirty marks"
+    );
+    assert_eq!(
+        host.shadow_stats.poll_drifts, 0,
+        "diagnostic drift count must be zero across consecutive layout commands"
+    );
+}

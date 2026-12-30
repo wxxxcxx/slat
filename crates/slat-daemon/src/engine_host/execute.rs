@@ -44,6 +44,7 @@ where
         };
         let result = self.execute_inner(command, ratio_shortcut);
         self.announce_command_result_refusal(&result, ratio_shortcut);
+        self.poll_geometry_diff_now();
         result
     }
 

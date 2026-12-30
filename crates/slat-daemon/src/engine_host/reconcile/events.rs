@@ -32,6 +32,7 @@ where
             SystemEvent::ApplicationActivated(pid) => {
                 self.observe_application_event(pid);
                 self.adopt_focus_from_live_system_fact();
+                self.poll_geometry_diff_now();
             }
             // Attach the AX observer in the same batch that marks the launch
             // dirty: `AXWindowCreated` is what lets the first window use the
@@ -116,6 +117,7 @@ where
                 // the visible Space's already-shown covers now instead of
                 // waiting for the snapshot gate and a fresh capture.
                 self.order_in_visible_standins();
+                self.poll_geometry_diff_now();
             }
             // One App-internal window switch reports this event without an
             // application activation. The ring is played here, before the
