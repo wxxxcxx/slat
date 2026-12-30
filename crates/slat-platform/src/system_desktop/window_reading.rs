@@ -317,36 +317,39 @@ impl WindowReading for SystemDesktop {
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
-        let snapshot = self.snapshots.current()?;
-        let Some(window) = snapshot.windows_by_id.get(&window_id) else {
-            return Err(ReadError::Platform(format!(
-                "window #{} no longer exists",
-                window_id.0
-            )));
-        };
-        if let Some(error) = snapshot_window_error(&snapshot, window_id, window.pid) {
-            return Err(error);
-        }
-        let facts = snapshot
-            .facts_by_window
-            .get(&window_id)
-            .cloned()
-            .unwrap_or_default();
-        match skylight::constraints(window_id) {
-            Ok(mut limits) => {
-                accessibility::apply_attribute_limits(&mut limits, &facts);
-                Ok(limits)
+        let limits = (|| {
+            let snapshot = self.snapshots.current()?;
+            let Some(window) = snapshot.windows_by_id.get(&window_id) else {
+                return Err(ReadError::Platform(format!(
+                    "window #{} no longer exists",
+                    window_id.0
+                )));
+            };
+            if let Some(error) = snapshot_window_error(&snapshot, window_id, window.pid) {
+                return Err(error);
             }
-            Err(error) => {
-                let mut limits = WindowLimits::unknown();
-                accessibility::apply_attribute_limits(&mut limits, &facts);
-                if !limits.any_known() {
-                    Err(error)
-                } else {
+            let facts = snapshot
+                .facts_by_window
+                .get(&window_id)
+                .cloned()
+                .unwrap_or_default();
+            match skylight::constraints(window_id) {
+                Ok(mut limits) => {
+                    accessibility::apply_attribute_limits(&mut limits, &facts);
                     Ok(limits)
                 }
+                Err(error) => {
+                    let mut limits = WindowLimits::unknown();
+                    accessibility::apply_attribute_limits(&mut limits, &facts);
+                    if !limits.any_known() {
+                        Err(error)
+                    } else {
+                        Ok(limits)
+                    }
+                }
             }
-        }
+        })()?;
+        Ok(crate::learned_constraints::apply(window_id, limits))
     }
 
     /// Answers from the shared snapshot's per-pid generation.

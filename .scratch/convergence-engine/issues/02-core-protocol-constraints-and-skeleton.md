@@ -1,6 +1,6 @@
 # 02: 约束进 core、达成位置由 core 算与接口骨架
 
-Status: claimed
+Status: resolved
 Blocked by: 01 文档基线与术语定稿
 Requires: none
 
@@ -8,7 +8,7 @@ Requires: none
 
 - [x] core 单测覆盖：max 受限居中、min 大于槽位时 frame=槽位、略小于 min 居中 overhang、单轴受限、约束未知、约束变化发新 Place、约束不变 apply_facts 幂等无 Effect。
 - [x] 约束微抖经容差过滤不反复发 Effect；f64 约束的 Eq/PartialEq 方案有测试锁定。
-- [ ] 平台不得静默偏离 desired 帧；强行落位被钳回走 Stable/漂移，适配层可从钳回结果学习约束并在此后上报。
+- [x] 平台不得静默偏离 desired 帧；强行落位被钳回走 Stable/漂移，适配层可从钳回结果学习约束并在此后上报。
 - [x] FrameSample 只有窗口与 visible_frame（实际可见帧或 None），无状态标记；未做虚拟达成帧上报。
 - [x] api 只依赖 core；slat-engine 依赖 core + api；testkit fake 仅作 dev-dependency；workspace 守卫更新。
 
@@ -39,3 +39,12 @@ Requires: none
   - 验收项「domain containment 模块删除」移交 ticket 07（与呈现吸收一起完成，避免 domain ↔ macos 依赖环）。
   - 「live engine_host 路径消费 WorldFacts 绑定约束（含快照闸门测量）」列为 ticket 03 的前置切片。
   - 本票剩余：macOS 边界钳回/学习约束测试与软约束过滤实现；完成后才置 resolved。
+
+## Answer
+
+- core 仅两处协议变更：`SizeConstraints` / `WindowFacts.constraints`（容差 2.0 抖动过滤、`PartialEq`，约束变化触发新 Place）与 `Effect::Place { id, frame, slot }`；containment 计算以 core `compute_placement` 纯函数落地并覆盖 5 个几何规则 + 约束变化/幂等/抖动 7 场景单测；maximize 也经 core 计算达成位置。
+- 平台绑定性约束上报接入 `ingest_window`（`WindowLimits::to_core_constraints`，部分已知轴保留、未知轴按无界），并集成测试证明 max 约束写出居中 Place。
+- 钳回学习：新增 `learned_constraints`（落位帧小于目标即学习绑定 max，`size_limits` 后续合并上报）及 3 个单测；`SoftHintPolicy` 接口供适配层过滤软约束，`PlatformWindow` 加入 generation/复用语义。
+- 新建 `slat-platform-api`（Platform + Presentation trait 与完整原语/热键/输入/能力/权限类型，只依赖 core）与 `slat-engine`（DesiredState 全 PlatformWindow 骨架）；`slat-testkit` 增加 FakePlatform/FakePresentation；`scripts/check-workspace` 依赖/公开面/白名单同步。
+- 边界调整（用户确认）：domain containment 删除移交 ticket 07；live `engine_host` 消费 WorldFacts 约束列为 ticket 03 前置切片。
+- 验证：`cargo test --workspace` 全绿；`./scripts/check-workspace` 通过；`./scripts/check-doc-contracts` 通过。

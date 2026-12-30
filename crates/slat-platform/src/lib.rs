@@ -15,6 +15,7 @@ mod identity_bridge;
 mod input_shape;
 mod interaction_input;
 mod layers;
+mod learned_constraints;
 mod overlay;
 mod presentation;
 mod proxy;

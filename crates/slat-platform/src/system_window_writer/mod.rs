@@ -124,6 +124,9 @@ impl SystemWindowWriter {
         let body = || {
             Self::run_protocol(element, target, axes, order)?;
             if verify {
+                if let Some(observed) = super::accessibility::element_frame(element) {
+                    super::learned_constraints::record(window_id, target, observed);
+                }
                 Self::judge_landing(window_id, element, target, axes, order);
             }
             Ok(())
