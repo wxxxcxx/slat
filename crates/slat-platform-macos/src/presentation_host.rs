@@ -6,18 +6,17 @@
 //! caches live here, never in the daemon. Toast presentation is the one
 //! edge-triggered intent and is forwarded once per call.
 
-use slat_core::{DisplayId, SpaceId, WindowId};
-use slat_domain::{
-    BackdropPresenting, InteractionPresenting, StandInContent, StandInControlsPresentationSpec,
-    StandInPresentationSpec, StandInPresenter, StandInResidentChromeSpec, ToastLevel,
-    ToastPresentationSpec, ToastText,
-};
+use slat_core::{DisplayId, SpaceId};
+use slat_domain::{BackdropPresenting, InteractionPresenting};
 use slat_platform_api::{
-    BackdropSurface, PlatformWindow, PointerCursor, Presentation, SlotDragHandlePlacement,
-    SplitHandlePlacement, ToastColor, ToastDisplayAnchor, ToastEasing, ToastFrame, ToastPosition,
-    ToastSpec,
+    BackdropSurface, PointerCursor, Presentation, SlotDragHandlePlacement, SplitHandlePlacement,
+    ToastDisplayAnchor, ToastFrame, ToastSpec,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+mod toast_seam;
+
+use toast_seam::{domain_spec, domain_text};
 
 pub struct MacosPresentation {
     backdrop: Box<dyn BackdropPresenting>,
@@ -53,80 +52,6 @@ impl MacosPresentation {
 
     pub const fn standin_controls_enabled(&self) -> bool {
         self.standin_controls_enabled
-    }
-}
-
-fn domain_text(text: &slat_platform_api::ToastText) -> ToastText {
-    let level = match text.level {
-        slat_platform_api::ToastLevel::Info => ToastLevel::Info,
-        slat_platform_api::ToastLevel::Success => ToastLevel::Success,
-        slat_platform_api::ToastLevel::Warning => ToastLevel::Warning,
-        slat_platform_api::ToastLevel::Error => ToastLevel::Error,
-    };
-    ToastText {
-        primary: text.primary.clone(),
-        secondary: text.secondary.clone(),
-        level,
-        duration_ms: text.duration_ms,
-    }
-}
-
-fn domain_color(color: ToastColor) -> slat_domain::BackdropColor {
-    use slat_domain::{BackdropColor, PresentationColor};
-    match color {
-        ToastColor::None => BackdropColor::None,
-        ToastColor::White => BackdropColor::Semantic(PresentationColor::White),
-        ToastColor::Label => BackdropColor::Semantic(PresentationColor::Label),
-        ToastColor::Accent => BackdropColor::Semantic(PresentationColor::Accent),
-        ToastColor::Rgba(r, g, b, a) => BackdropColor::Rgba(r, g, b, a),
-    }
-}
-
-/// The complete implementation-side spec for one Toast: every semantic
-/// paint value the daemon sent crosses unchanged, with no defaulted fields.
-fn domain_spec(spec: &ToastSpec) -> ToastPresentationSpec {
-    use slat_domain::{ToastEasing as DomainEasing, ToastPosition as DomainPosition};
-    let position = match spec.position {
-        ToastPosition::TopLeft => DomainPosition::TopLeft,
-        ToastPosition::TopCenter => DomainPosition::TopCenter,
-        ToastPosition::TopRight => DomainPosition::TopRight,
-        ToastPosition::Center => DomainPosition::Center,
-        ToastPosition::BottomLeft => DomainPosition::BottomLeft,
-        ToastPosition::BottomCenter => DomainPosition::BottomCenter,
-        ToastPosition::BottomRight => DomainPosition::BottomRight,
-    };
-    let easing = match spec.easing {
-        ToastEasing::Linear => DomainEasing::Linear,
-        ToastEasing::EaseOut => DomainEasing::EaseOut,
-    };
-    ToastPresentationSpec {
-        color: domain_color(spec.color),
-        background: domain_color(spec.background),
-        background_alpha: spec.background_alpha,
-        corner_radius: spec.corner_radius,
-        padding_x: spec.padding_x,
-        padding_y: spec.padding_y,
-        shadow: slat_domain::ToastShadowSpec {
-            enabled: spec.shadow.enabled,
-            opacity: spec.shadow.opacity,
-            radius: spec.shadow.radius,
-            offset_y: spec.shadow.offset_y,
-        },
-        stroke: slat_domain::ToastStrokeSpec {
-            color: domain_color(spec.stroke.color),
-            width: spec.stroke.width,
-        },
-        duration_ms: spec.duration_ms,
-        fade_ms: spec.fade_ms,
-        position,
-        top_inset: spec.top_inset,
-        edge_inset: spec.edge_inset,
-        stack_gap: spec.stack_gap,
-        font_size_ratio: spec.font_size_ratio,
-        min_font_size: spec.min_font_size,
-        line_height_ratio: spec.line_height_ratio,
-        width_ratio: spec.width_ratio,
-        easing,
     }
 }
 
@@ -236,61 +161,6 @@ impl Presentation for MacosPresentation {
         }
         self.standin_controls_configured = true;
         self.standin_controls_enabled = enabled;
-    }
-}
-
-/// Presentation-side adapter that gives `MacosPlatform` a stand-in carrier
-/// without making the primitive module depend on presentation types.
-pub(crate) struct StandInProxyCarrier {
-    presenter: crate::SystemStandInPresenter,
-}
-
-impl StandInProxyCarrier {
-    pub(crate) fn new() -> Result<Self, String> {
-        let presenter = crate::SystemStandInPresenter::new(
-            crate::SystemDesktop::new(),
-            StandInPresentationSpec::default(),
-            StandInControlsPresentationSpec::default(),
-            StandInResidentChromeSpec::default(),
-        )?;
-        Ok(Self { presenter })
-    }
-
-    fn logical(window: PlatformWindow) -> Option<slat_domain::LogicalWindowId> {
-        u32::try_from(window.raw())
-            .ok()
-            .map(WindowId)
-            .map(crate::identity_bridge::legacy_surface_to_logical)
-    }
-}
-
-impl crate::platform::ProxyCarrier for StandInProxyCarrier {
-    fn present_proxy(
-        &mut self,
-        window: PlatformWindow,
-        frame: slat_core::Rect,
-        already_presented: bool,
-    ) -> bool {
-        let Some(logical) = Self::logical(window) else {
-            return false;
-        };
-        if already_presented {
-            self.presenter.set_stand_in_frame(logical, frame)
-        } else {
-            StandInPresenter::present(
-                &mut self.presenter,
-                logical,
-                frame,
-                StandInContent::Snapshot(None),
-            );
-            true
-        }
-    }
-
-    fn dismiss_proxy(&mut self, window: PlatformWindow) {
-        if let Some(logical) = Self::logical(window) {
-            StandInPresenter::dismiss(&mut self.presenter, logical);
-        }
     }
 }
 

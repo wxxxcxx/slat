@@ -320,35 +320,6 @@ where
         self.presentation_port.set_cursor(cursor);
     }
 
-    /// The cursor for a pointer that no gesture owns: the Split Divider the
-    /// pointer reveals, else the revealed Slot Drag Handle, else the arrow.
-    pub(in crate::engine_host) fn idle_pointer_cursor_at(
-        &self,
-        point: slat_domain::Point,
-    ) -> PointerCursor {
-        // `.scratch/split-divider/spec.md`: only hot-zone pixels no window
-        // covers take the resize cursor. A pointer over a covered pixel is
-        // over the window above the divider, so it keeps the arrow and its
-        // click falls through.
-        let resize = self
-            .current_split_handle_placements()
-            .iter()
-            .find(|placement| self.overlay_reveal.divider_reveals_at(placement, point))
-            .map(PointerCursor::for_handle);
-        resize
-            .or_else(|| {
-                // ADR-0043 §5 (ticket 02): the handle's cursor follows the
-                // reveal verdict, not the raw placement rectangle. A hidden
-                // handle gives no directional cursor, so leaving the visible
-                // region restores the arrow instead of sticking to the open
-                // hand.
-                self.current_slot_drag_handle_placement()
-                    .filter(|_| self.overlay_reveal.slot_accepts_drag_at(point))
-                    .map(|_| PointerCursor::OpenHand)
-            })
-            .unwrap_or(PointerCursor::Arrow)
-    }
-
     pub(in crate::engine_host) fn current_split_handle_placements(
         &self,
     ) -> Vec<slat_domain::SplitHandlePlacement> {

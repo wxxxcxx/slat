@@ -39,6 +39,7 @@ mod status;
 mod tests;
 mod tick_schedule;
 mod toast;
+mod toast_api;
 mod toast_refusals;
 mod transition;
 mod window_actions;

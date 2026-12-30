@@ -64,7 +64,7 @@ pub use presentation_host::MacosPresentation;
 /// Build the implementation package's `Platform` seam with its stand-in
 /// carrier attached (must run on the AppKit main thread).
 pub fn build_platform() -> Result<MacosPlatform, String> {
-    let carrier = presentation_host::StandInProxyCarrier::new()?;
+    let carrier = presentation::StandInProxyCarrier::new()?;
     Ok(MacosPlatform::new().with_proxy_carrier(Box::new(carrier)))
 }
 pub use system_capture::SystemCapture;

@@ -5,10 +5,14 @@ use objc2_app_kit::{
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
     NSWindowCollectionBehavior, NSWindowLevel,
 };
+use slat_core::WindowId;
 use slat_domain::{
     BackdropColor, BackdropPaint, PresentationBlending, PresentationCollectionBehavior,
     PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
+    StandInContent, StandInControlsPresentationSpec, StandInPresentationSpec, StandInPresenter,
+    StandInResidentChromeSpec,
 };
+use slat_platform_api::PlatformWindow;
 
 pub(crate) const fn material(value: PresentationMaterial) -> NSVisualEffectMaterial {
     match value {
@@ -93,4 +97,59 @@ pub(crate) const fn behavior(value: PresentationCollectionBehavior) -> NSWindowC
         raw = raw.union(NSWindowCollectionBehavior::FullScreenAuxiliary);
     }
     raw
+}
+
+/// Presentation-side adapter that gives `MacosPlatform` a stand-in carrier
+/// without making the primitive module depend on presentation types.
+pub(crate) struct StandInProxyCarrier {
+    presenter: crate::SystemStandInPresenter,
+}
+
+impl StandInProxyCarrier {
+    pub(crate) fn new() -> Result<Self, String> {
+        let presenter = crate::SystemStandInPresenter::new(
+            crate::SystemDesktop::new(),
+            StandInPresentationSpec::default(),
+            StandInControlsPresentationSpec::default(),
+            StandInResidentChromeSpec::default(),
+        )?;
+        Ok(Self { presenter })
+    }
+
+    fn logical(window: PlatformWindow) -> Option<slat_domain::LogicalWindowId> {
+        u32::try_from(window.raw())
+            .ok()
+            .map(WindowId)
+            .map(crate::identity_bridge::legacy_surface_to_logical)
+    }
+}
+
+impl crate::platform::ProxyCarrier for StandInProxyCarrier {
+    fn present_proxy(
+        &mut self,
+        window: PlatformWindow,
+        frame: slat_core::Rect,
+        already_presented: bool,
+    ) -> bool {
+        let Some(logical) = Self::logical(window) else {
+            return false;
+        };
+        if already_presented {
+            self.presenter.set_stand_in_frame(logical, frame)
+        } else {
+            StandInPresenter::present(
+                &mut self.presenter,
+                logical,
+                frame,
+                StandInContent::Snapshot(None),
+            );
+            true
+        }
+    }
+
+    fn dismiss_proxy(&mut self, window: PlatformWindow) {
+        if let Some(logical) = Self::logical(window) {
+            StandInPresenter::dismiss(&mut self.presenter, logical);
+        }
+    }
 }
