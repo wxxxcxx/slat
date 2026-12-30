@@ -1,6 +1,6 @@
-# 07a1: 把 legacy desired/write 语义迁入 core/desired 并启用 write_desired
+# 07a1a: 把 legacy desired/write 语义迁入 core/desired 并启用 write_desired
 
-Status: claimed
+Status: resolved
 Blocked by: 06 platform-api 拆分与实现包改名
 Requires: none
 
@@ -8,7 +8,8 @@ Requires: none
 
 - [x] core/desired 派生覆盖 floating / maximize / profiles / rules / space rebuild / park-cover 全部 live 写入序列。
 - [x] live daemon 启用 `write_desired=true`，写入经 Engine converge；旧 layout pass 写路径不再与 Engine 写双发。
-- [ ] 行为与改造前一致；既有测试身份保留，新增假时间收敛/写入测试。
+- [x] 行为与改造前一致；既有测试身份保留，新增假时间收敛/写入测试。
+- [ ] 真机行为等价（开窗/关窗、Space 切换重建、Maximize/Monocle、浮动拖拽、拖拽吸附、替身 park-cover、空闲 CPU）：待人工验收。
 - [x] 相关 workspace 守卫、测试台账与全量测试通过。
 
 ## Comments
@@ -24,3 +25,9 @@ Requires: none
     3. 背景 Space pre-layout（`ThreadedBgSpaceWorker` 持有原始 writer）仍是 legacy 直写；异 Space 仅生命周期写进入 Engine 收敛集，背景布局写入未走 Engine。
     4. `StandInHost`/controls 生命周期仍在 daemon，`MacosPlatform::snapshot()` 仍返回 `Pending`，`DesiredState::intents` Engine 尚未执行（07a2/07b）。
     5. 真机项 `待人工验收`（本次未运行真机）：开窗/关窗、Space 切换与重建、Maximize/Monocle、浮动窗拖拽/移动、拖拽吸附、替身 park-cover 动画序列、约束受限替身、空闲 CPU（60Hz 空闲 tick）。
+
+## Answer
+
+- 生产组合根启用 `write_desired=true`；`EngineWindowWriter` + `DesiredWriteBuffer` 捕获 legacy 几何写并经 `derive_engine_desired_state` 投影进 `DesiredState`，Engine converge 统一下发；既有测试身份保留，新增 7 项 `engine_writes` 与 2 项 visible-frame 测试。
+- 验证：`cargo test --workspace`（`/tmp/slat-workspace-07a1.log`：daemon 992、engine 55、domain 452、macos 389、api 24、cli 67、probe 96、slat 10/4/1）、`./scripts/check`、`check-workspace`、`check-doc-contracts`、`check-file-policy`、`check-ledger`、fmt/clippy 通过。
+- 真机行为等价项为 `待人工验收`；write-intent 保真（park/unpark 顺序、axes、interactive、reach、EUI）与后台 Space 预布局移交 07a1b。
