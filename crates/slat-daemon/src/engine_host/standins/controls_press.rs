@@ -76,7 +76,16 @@ where
     /// MouseUp on a control. Dispatch only when the pointer is still on the
     /// same hit rect and the stand-in is really the topmost WindowServer
     /// window under the pointer.
+    #[cfg(test)]
     pub(in crate::engine_host) fn finish_standin_control_press(&mut self, point: Point) -> bool {
+        self.finish_standin_control_press_at(point, Instant::now())
+    }
+
+    pub(in crate::engine_host) fn finish_standin_control_press_at(
+        &mut self,
+        point: Point,
+        now: Instant,
+    ) -> bool {
         let Some(pressed) = self.controls.pressed.take() else {
             return false;
         };
@@ -100,7 +109,7 @@ where
         if !self.standin_control_space_allows(pressed.window, point) {
             return true;
         }
-        self.dispatch_standin_control(pressed.window, pressed.control);
+        self.dispatch_standin_control(pressed.window, pressed.control, now);
         true
     }
 

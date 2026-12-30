@@ -7,6 +7,29 @@ enum FloatingMoveObservation {
     Unreadable,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FloatingSettleKind {
+    Move,
+    Geometry,
+}
+
+/// One floating geometry write whose observed frame has not changed yet.
+/// The tick boundary polls it against the injected clock until the frame
+/// changes or the settle timeout expires; the command itself never sleeps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::engine_host) struct FloatingSettle {
+    window_id: WindowId,
+    before: Rect,
+    kind: FloatingSettleKind,
+    deadline: Instant,
+}
+
+impl FloatingSettle {
+    pub(in crate::engine_host) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+}
+
 fn valid_frame(frame: Rect) -> bool {
     frame.origin.x.is_finite()
         && frame.origin.y.is_finite()
@@ -39,10 +62,19 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn move_floating_by(&mut self, dx: f64, dy: f64) -> FloatingMoveOutcome {
+        self.move_floating_by_at(Instant::now(), dx, dy)
+    }
+
+    pub(crate) fn move_floating_by_at(
+        &mut self,
+        now: Instant,
+        dx: f64,
+        dy: f64,
+    ) -> FloatingMoveOutcome {
         if !dx.is_finite() || !dy.is_finite() {
             return FloatingMoveOutcome::Failed;
         }
-        if self.floating_geometry_settling {
+        if self.is_floating_geometry_settling() {
             return FloatingMoveOutcome::Failed;
         }
         #[cfg(debug_assertions)]
@@ -147,7 +179,7 @@ where
 
         let write_result = self.write_floating_frame(surface, before, requested);
         let observed = if write_result.is_ok() {
-            self.await_floating_move(surface, before)
+            self.observe_floating_move(surface, before)
         } else {
             FloatingMoveObservation::Unchanged
         };
@@ -165,7 +197,10 @@ where
         )]);
         let observed = match observed {
             FloatingMoveObservation::Observed(observed) => observed,
-            FloatingMoveObservation::Unchanged => return FloatingMoveOutcome::Refused,
+            FloatingMoveObservation::Unchanged => {
+                self.start_floating_settle(now, surface, before, FloatingSettleKind::Move);
+                return FloatingMoveOutcome::Refused;
+            }
             FloatingMoveObservation::Unreadable => return FloatingMoveOutcome::Failed,
         };
         if FloatingGeometry::rects_identical(observed, before) {
@@ -185,7 +220,16 @@ where
         direction: FocusDirection,
         resize: bool,
     ) -> Option<GeometryOutcome> {
-        if self.floating_geometry_settling {
+        self.apply_floating_geometry_at(Instant::now(), direction, resize)
+    }
+
+    pub(super) fn apply_floating_geometry_at(
+        &mut self,
+        now: Instant,
+        direction: FocusDirection,
+        resize: bool,
+    ) -> Option<GeometryOutcome> {
+        if self.is_floating_geometry_settling() {
             return None;
         }
         #[cfg(debug_assertions)]
@@ -211,7 +255,14 @@ where
         };
 
         let write_result = self.write_floating_frame(surface, before, requested);
-        let observed = self.await_floating_geometry(surface, before);
+        let observed = if write_result.is_ok() {
+            self.observe_floating_geometry(surface, before)
+        } else {
+            None
+        };
+        if write_result.is_ok() && observed.is_none() {
+            self.start_floating_settle(now, surface, before, FloatingSettleKind::Geometry);
+        }
 
         if let Err(error) = write_result {
             let mut fields = BTreeMap::new();
@@ -267,49 +318,75 @@ where
         result
     }
 
-    fn await_floating_geometry(&self, window_id: WindowId, before: Rect) -> Option<Rect> {
-        let deadline = Instant::now() + Duration::from_millis(slat_domain::SETTLE_TIMEOUT_MILLIS);
-        loop {
-            if let Ok(Some(live)) = self.desktop.live_window(window_id)
-                && let Some(current) = live.frame
-                && !FloatingGeometry::rects_equal(current, before)
-            {
-                return Some(current);
+    fn observe_floating_geometry(&self, window_id: WindowId, before: Rect) -> Option<Rect> {
+        let Ok(Some(live)) = self.desktop.live_window(window_id) else {
+            return None;
+        };
+        let current = live.frame?;
+        (!FloatingGeometry::rects_equal(current, before)).then_some(current)
+    }
+
+    fn observe_floating_move(&self, window_id: WindowId, before: Rect) -> FloatingMoveObservation {
+        match self.desktop.live_window(window_id) {
+            Ok(Some(live)) => {
+                let Some(current) = live.frame else {
+                    return FloatingMoveObservation::Unreadable;
+                };
+                if FloatingGeometry::rects_identical(current, before) {
+                    FloatingMoveObservation::Unchanged
+                } else {
+                    FloatingMoveObservation::Observed(current)
+                }
             }
-            if Instant::now() >= deadline {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(
-                slat_domain::SETTLE_POLL_INTERVAL_MILLIS,
-            ));
+            Ok(None) | Err(_) => FloatingMoveObservation::Unreadable,
         }
     }
 
-    fn await_floating_move(&self, window_id: WindowId, before: Rect) -> FloatingMoveObservation {
-        let deadline = Instant::now() + Duration::from_millis(slat_domain::SETTLE_TIMEOUT_MILLIS);
-        loop {
-            match self.desktop.live_window(window_id) {
-                Ok(Some(live)) => {
-                    let Some(current) = live.frame else {
-                        return FloatingMoveObservation::Unreadable;
-                    };
-                    if !FloatingGeometry::rects_identical(current, before) {
-                        return FloatingMoveObservation::Observed(current);
-                    }
-                }
-                Ok(None) | Err(_) => return FloatingMoveObservation::Unreadable,
-            }
-            if Instant::now() >= deadline {
-                return FloatingMoveObservation::Unchanged;
-            }
-            std::thread::sleep(Duration::from_millis(
-                slat_domain::SETTLE_POLL_INTERVAL_MILLIS,
-            ));
+    fn start_floating_settle(
+        &mut self,
+        now: Instant,
+        window_id: WindowId,
+        before: Rect,
+        kind: FloatingSettleKind,
+    ) {
+        self.floating_settle = Some(FloatingSettle {
+            window_id,
+            before,
+            kind,
+            deadline: now + Duration::from_millis(slat_domain::SETTLE_TIMEOUT_MILLIS),
+        });
+    }
+
+    /// Cross-frame settle poll: resolve a pending floating write as soon as its
+    /// observed frame moves, or drop it at the settle timeout.
+    pub(in crate::engine_host) fn advance_floating_settle(&mut self, now: Instant) {
+        let Some(settle) = self.floating_settle else {
+            return;
+        };
+        if now >= settle.deadline {
+            self.floating_settle = None;
+            return;
         }
+        let changed = match settle.kind {
+            FloatingSettleKind::Move => matches!(
+                self.observe_floating_move(settle.window_id, settle.before),
+                FloatingMoveObservation::Observed(_)
+            ),
+            FloatingSettleKind::Geometry => self
+                .observe_floating_geometry(settle.window_id, settle.before)
+                .is_some(),
+        };
+        if changed {
+            self.floating_settle = None;
+        }
+    }
+
+    pub(in crate::engine_host) fn floating_settle_deadline(&self) -> Option<Instant> {
+        self.floating_settle.map(|settle| settle.deadline())
     }
 
     pub(crate) fn is_floating_geometry_settling(&self) -> bool {
-        self.floating_geometry_settling
+        self.floating_geometry_settling || self.floating_settle.is_some()
     }
 
     #[cfg(test)]

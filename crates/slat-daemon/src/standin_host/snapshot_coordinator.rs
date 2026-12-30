@@ -36,6 +36,14 @@ impl SnapshotCoordinator {
         self.runtime.start();
     }
 
+    pub(super) fn refresh_if_due(&mut self, now: std::time::Instant) {
+        self.runtime.refresh_if_due(now);
+    }
+
+    pub(super) fn next_deadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        self.runtime.next_deadline(now)
+    }
+
     pub(super) fn stop(&mut self) {
         self.runtime.stop();
         self.targets.clear();

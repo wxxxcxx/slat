@@ -162,6 +162,21 @@ impl ControlGrace {
             .retain(|window, _| presented.contains(window));
     }
 
+    /// The earliest pending action grace or unattempted fallback deadline.
+    pub(in crate::engine_host) fn next_deadline(&self) -> Option<Instant> {
+        self.pending
+            .borrow()
+            .values()
+            .flat_map(|pending| {
+                let fallback = pending
+                    .fallback
+                    .filter(|fallback| !fallback.attempted)
+                    .map(|fallback| fallback.at);
+                std::iter::once(pending.deadline).chain(fallback)
+            })
+            .min()
+    }
+
     /// The pending actions whose deadline has passed, keyed order first.
     pub(in crate::engine_host) fn expired(
         &self,

@@ -33,7 +33,12 @@ where
     /// judged against one shared window-stack read. A live gesture owns the
     /// pointer: the module freezes the other member and keeps the dragged one
     /// painted, so this path never clears a verdict the gesture set.
+    #[cfg(test)]
     pub(crate) fn on_pointer_event(&mut self, event: PointerEvent) {
+        self.on_pointer_event_at(event, Instant::now());
+    }
+
+    pub(crate) fn on_pointer_event_at(&mut self, event: PointerEvent, now: Instant) {
         if crate::debug_seam::pointer_debug_enabled() {
             let mut fields = std::collections::BTreeMap::new();
             let (kind, origin, point) = match &event {
@@ -71,25 +76,25 @@ where
                 // The press re-resolves the hovered Slot inside
                 // `begin_slot_drag_at`, so it can never arm the previous
                 // Slot's bar.
-                self.begin_pointer_interaction(origin, point);
+                self.begin_pointer_interaction(origin, point, now);
                 // A press on a covered pixel reaches the window above the
                 // divider and never starts a drag, so both members are judged
                 // after the press decided what the pointer landed on. The
                 // press already owns the cursor when a gesture armed, and it
                 // never re-delivers the Slot Drag Handle.
-                self.overlay_pointer_judged(point, Instant::now());
+                self.overlay_pointer_judged(point, now);
             }
             PointerEvent::MouseMoved { point, .. } => {
-                self.overlay_pointer_moved(point, Instant::now());
+                self.overlay_pointer_moved(point, now);
                 self.update_standin_control_hover(point);
                 self.refresh_pointer_cursor_at(point);
             }
             PointerEvent::MouseDragged { point, .. } => self.update_pointer_drag(point),
             PointerEvent::MouseUp { point, .. } => {
-                self.end_pointer_interaction(point);
+                self.end_pointer_interaction(point, now);
                 self.mark_overlay_stack_dirty();
                 self.poll_geometry_diff_now();
-                self.overlay_pointer_judged(point, Instant::now());
+                self.overlay_pointer_judged(point, now);
                 self.refresh_pointer_cursor_at(point);
             }
         }
@@ -99,6 +104,7 @@ where
         &mut self,
         origin: slat_domain::PointerOrigin,
         point: slat_domain::Point,
+        now: Instant,
     ) {
         // Split Handles, the focused Slot's Slot Drag Handle and a native
         // press on a managed window are the pointer interactions owned by
@@ -153,7 +159,7 @@ where
             self.set_drag_producer(super::DragGateProducer::SplitHandle, true);
             // The gesture owns the pointer now: judging paints the pressed
             // divider `Dragging` and freezes every other member.
-            self.overlay_pointer_judged(point, Instant::now());
+            self.overlay_pointer_judged(point, now);
             self.present_backdrop();
             self.refresh_pointer_cursor_at(point);
             return;
@@ -186,7 +192,7 @@ where
         // pass that pulls the window back mid-drag. The press half of the
         // drag gate closes here and reopens on MouseUp, a cancel-path event,
         // or an explicit manual reconcile — never on a timeout.
-        self.begin_native_press_hit_test(point, &displays);
+        self.begin_native_press_hit_test(point, &displays, now);
     }
 
     /// Recognizes a native drag press on a managed real window at `point`.
@@ -205,6 +211,7 @@ where
         &mut self,
         point: slat_domain::Point,
         displays: &[slat_domain::DisplayInfo],
+        now: Instant,
     ) {
         let windows = match self.desktop.window_hit_test_order() {
             Ok(windows) => windows,
@@ -282,7 +289,7 @@ where
         self.native_press = Some(NativePress {
             window_id: hit.id,
             space,
-            started_at: std::time::Instant::now(),
+            started_at: now,
         });
         self.native_press_reported_overdue = false;
         self.set_drag_producer(super::DragGateProducer::NativePress, true);

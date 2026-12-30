@@ -6,7 +6,12 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
+    #[cfg(test)]
     pub(crate) fn on_system_event(&mut self, event: SystemEvent) {
+        self.on_system_event_at(event, Instant::now());
+    }
+
+    pub(crate) fn on_system_event_at(&mut self, event: SystemEvent, now: Instant) {
         match event {
             SystemEvent::ApplicationTerminated(pid) => {
                 self.observer.remove_application(pid);
@@ -68,15 +73,15 @@ where
                 self.cancel_frame_animations("displays changed");
             }
             SystemEvent::SpaceSurfaceJoined { space, surface } => {
-                self.observe_space_surface_event(true, space, surface, Instant::now());
+                self.observe_space_surface_event(true, space, surface, now);
                 return;
             }
             SystemEvent::SpaceSurfaceLeft { space, surface } => {
-                self.observe_space_surface_event(false, space, surface, Instant::now());
+                self.observe_space_surface_event(false, space, surface, now);
                 return;
             }
             SystemEvent::SpaceChanged => {
-                self.handover_tracker.note_space_switch(Instant::now());
+                self.handover_tracker.note_space_switch(now);
                 // The Space Toast goes out first: it needs only the display
                 // inventory, never the AX window snapshot, the layout sync or
                 // the settling/dragging gates the work below waits on. That
@@ -325,14 +330,13 @@ where
     /// the "failure must be visible" rule while the manual reconcile RPC
     /// stays the one way to force the gate open.
     pub(super) fn report_overdue_native_press(&mut self, now: std::time::Instant) {
-        const NATIVE_PRESS_OVERDUE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
         let Some(press) = self.native_press else {
             return;
         };
         if self.native_press_reported_overdue {
             return;
         }
-        if now.duration_since(press.started_at) < NATIVE_PRESS_OVERDUE_AFTER {
+        if now.duration_since(press.started_at) < super::NATIVE_PRESS_OVERDUE_AFTER {
             return;
         }
         self.native_press_reported_overdue = true;

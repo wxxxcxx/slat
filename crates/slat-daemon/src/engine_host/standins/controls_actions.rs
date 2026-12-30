@@ -231,8 +231,7 @@ where
     /// stalled button cannot freeze input. The confirming window fact normally
     /// clears the pending first; this is the bounded second look. A refused
     /// write has nothing to confirm and presses on its next tick.
-    pub(in crate::engine_host) fn confirm_pending_control_actions(&mut self) {
-        let now = Instant::now();
+    pub(in crate::engine_host) fn confirm_pending_control_actions_at(&mut self, now: Instant) {
         let due = self.controls.pending.due_fallbacks(now);
         for (window, action, fallback) in due {
             let control = action.control();
@@ -288,8 +287,7 @@ where
 
     /// Expire grace periods that no fact confirmed. Called once per engine
     /// loop; this is not an extra timer, it rides the existing tick.
-    pub(in crate::engine_host) fn expire_standin_control_actions(&mut self) {
-        let now = Instant::now();
+    pub(in crate::engine_host) fn expire_standin_control_actions_at(&mut self, now: Instant) {
         let expired = self.controls.pending.expired(now);
         let expired_any = !expired.is_empty();
         for (window, action) in expired {
@@ -334,6 +332,16 @@ where
     /// and the writers share this same map; there is no pushed copy.
     pub(in crate::engine_host) fn control_grace(&self) -> ControlGrace {
         self.controls.pending.clone()
+    }
+
+    #[cfg(test)]
+    pub(in crate::engine_host) fn confirm_pending_control_actions(&mut self) {
+        self.confirm_pending_control_actions_at(Instant::now());
+    }
+
+    #[cfg(test)]
+    pub(in crate::engine_host) fn expire_standin_control_actions(&mut self) {
+        self.expire_standin_control_actions_at(Instant::now());
     }
 }
 

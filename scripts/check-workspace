@@ -144,6 +144,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-engine/src/engine.rs"),
     Path("crates/slat-engine/src/ledger.rs"),
     Path("crates/slat-engine/src/reconcile.rs"),
+    Path("crates/slat-engine/src/tick.rs"),
     Path("crates/slat-engine/src/timeline.rs"),
     Path("crates/slat-engine/src/write_settlement.rs"),
     Path("crates/slat-domain/src/backdrop/mod.rs"),
@@ -535,6 +536,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use engine::{ConvergenceReport, Engine, EngineConfig, ObservationReport, WakeReason};",
         "pub use ledger::{",
         "pub use reconcile::{",
+        "pub use tick::{IDLE_FALLBACK_INTERVAL, TickInputs, next_loop_deadline, next_tick_deadline};",
         "pub use timeline::{FrameTimeline, FrameTimelineSpec, TimelineFrame};",
         "pub use write_settlement::{",
         "pub struct DesiredState {",
@@ -1204,6 +1206,75 @@ def check_core_invariants() -> None:
                 )
 
 
+# Single-tick scheduler guard (ticket 04): one dispatch_after site in the
+# daemon loop, and only explicit C-group bounded IO sleeps. Any other
+# self-scheduled timer or sleep poll fails.
+TIMER_DISPATCH_ALLOWLIST = {
+    Path("crates/slat-daemon/src/engine_loop.rs"): (
+        "the single tick scheduler's one schedule_once_at"
+    ),
+}
+TIMER_SLEEP_ALLOWLIST = {
+    Path("crates/slat-daemon/src/engine_loop.rs"): (
+        "debug-only engine-loop stall injection"
+    ),
+    Path("crates/slat-daemon/src/lifecycle/accept_loop.rs"): (
+        "debug-only e2e quit response delay"
+    ),
+    Path("crates/slat-daemon/src/engine_host/space/moves.rs"): (
+        "bounded Space-move IO readback wait (C-group)"
+    ),
+    Path("crates/slat-domain/src/restore/core/write.rs"): (
+        "bounded restore write settle IO wait (C-group)"
+    ),
+    Path("crates/slat-domain/src/restore/core/inventory.rs"): (
+        "bounded restore enumeration IO wait (C-group)"
+    ),
+}
+TIMER_GUARDED_CRATES = {
+    "slat-daemon",
+    "slat-engine",
+    "slat-domain",
+    "slat-platform-api",
+    "slat-testkit",
+}
+SELF_SCHEDULED_REFRESH_TOKEN = re.compile(r"\brecv_timeout\b")
+
+
+def check_timer_residue() -> None:
+    sources = rust_sources()
+    test_files = cfg_test_module_files(sources)
+    for source in sources:
+        if source in test_files or len(source.parts) < 2:
+            continue
+        crate = source.parts[1]
+        if crate not in TIMER_GUARDED_CRATES:
+            continue
+        code = strip_rust_non_code(source.read_text(encoding="utf-8", errors="replace"))
+        test_lines = cfg_test_lines(source)
+        for number, line in enumerate(code.splitlines(), 1):
+            if number in test_lines:
+                continue
+            if "dispatch_after" in line and source not in TIMER_DISPATCH_ALLOWLIST:
+                fail(
+                    f"self-scheduled dispatch_after outside the single tick scheduler: "
+                    f"{source}:{number}"
+                )
+            if "thread::sleep" in line and source not in TIMER_SLEEP_ALLOWLIST:
+                fail(
+                    f"blocking thread::sleep polling outside the C-group IO allowlist: "
+                    f"{source}:{number}"
+                )
+            if (
+                source == Path("crates/slat-daemon/src/snapshot_worker/worker.rs")
+                and SELF_SCHEDULED_REFRESH_TOKEN.search(line)
+            ):
+                fail(
+                    "snapshot worker must be tick-driven, not recv_timeout self-scheduled: "
+                    f"{source}:{number}"
+                )
+
+
 def main() -> None:
     root_text = Path("Cargo.toml").read_text(encoding="utf-8")
     if re.search(r"^\[package\]", root_text, re.MULTILINE):
@@ -1214,6 +1285,7 @@ def main() -> None:
     check_window_space_worker_boundary()
     check_world_import_seams()
     check_debug_only_seams()
+    check_timer_residue()
     check_swift_package()
     print("workspace checks passed")
 

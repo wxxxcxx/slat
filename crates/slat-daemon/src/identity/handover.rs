@@ -97,6 +97,16 @@ impl SpaceHandoverTracker {
         std::mem::take(&mut self.expired_leaves)
     }
 
+    /// The earliest pairing-window expiry among in-flight halves. A tick at
+    /// this deadline purges them and lets the expired leaves reach reconcile.
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        self.pending
+            .values()
+            .flatten()
+            .map(|half| half.at + HANDOVER_PAIRING_WINDOW)
+            .min()
+    }
+
     fn suppressed(&self, now: Instant) -> bool {
         self.suppressed_until.is_some_and(|until| now < until)
     }

@@ -114,6 +114,14 @@ impl OverlayReveal {
         self.slot.has_active_timer() || self.dividers.has_active_timer()
     }
 
+    /// The earliest exit deadline the reveal machine is counting down.
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        match (self.slot.next_deadline(), self.dividers.next_deadline()) {
+            (Some(slot), Some(divider)) => Some(slot.min(divider)),
+            (slot, divider) => slot.or(divider),
+        }
+    }
+
     /// Whether a tick has a judged point whose reusable Divider hot zones may
     /// be re-judged. Without one the tick only refreshes the shared snapshot
     /// and advances deadlines, so the caller does not enumerate displays for

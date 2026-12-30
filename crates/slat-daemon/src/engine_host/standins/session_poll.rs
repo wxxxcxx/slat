@@ -25,6 +25,11 @@ impl SessionPoll {
             .is_none_or(|last| now.duration_since(last) >= SESSION_POLL_INTERVAL)
     }
 
+    /// The next instant a poll is due. Never polled means due now.
+    pub(in crate::engine_host) fn next_deadline(&self, now: Instant) -> Instant {
+        self.last.map_or(now, |last| last + SESSION_POLL_INTERVAL)
+    }
+
     /// Record that a poll ran at `now`.
     pub(in crate::engine_host) fn note_polled(&mut self, now: Instant) {
         self.last = Some(now);

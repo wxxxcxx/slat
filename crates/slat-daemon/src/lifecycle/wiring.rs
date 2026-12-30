@@ -10,7 +10,7 @@ use crate::debug_seam::e2e_empty_desktop;
 use crate::engine_host::{
     EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics, ThreadedBgSpaceWorker,
 };
-use crate::engine_loop::MainThreadInput;
+use crate::engine_loop::{InputSender, LoopWake, MainThreadInput};
 use crate::level_dispatch::{LevelDispatchBackdrop, SharedInteraction};
 use crate::profile_store::SlotProfileStore;
 use crate::snapshot_worker::ThreadedSnapshotWorker;
@@ -37,7 +37,7 @@ pub(crate) type ProductionEngine = EngineHost<SystemDesktop, SystemWindowWriter,
 
 pub(crate) struct WiredDaemon {
     pub(crate) shared_engine: Rc<RefCell<ProductionEngine>>,
-    pub(crate) call_tx: mpsc::Sender<MainThreadInput>,
+    pub(crate) call_tx: InputSender,
     pub(crate) call_rx: mpsc::Receiver<MainThreadInput>,
     pub(crate) hotkey_bindings: Vec<KeyBinding>,
     pub(crate) loop_hz: u32,
@@ -53,6 +53,8 @@ pub(crate) fn wire_daemon(
     profile_path: PathBuf,
 ) -> Result<WiredDaemon, String> {
     let (call_tx, call_rx) = mpsc::channel();
+    let wake = LoopWake::new();
+    let call_tx = InputSender::new(call_tx, Arc::clone(&wake));
     let mut observer = SystemWindowObserver::new();
     let observer_tx = call_tx.clone();
     observer.set_on_change(Some(Box::new(move |change| {
@@ -182,7 +184,8 @@ pub(crate) fn wire_daemon(
             run_config.log_path.clone(),
             slat_domain::DiagnosticCategory::Capture,
         ),
-    );
+    )
+    .with_wake(Arc::clone(&wake));
     let standins = StandInHost::new(
         StandInHostPorts {
             presenter: Box::new(presenter),
@@ -248,9 +251,10 @@ pub(crate) fn wire_daemon(
     );
     engine.set_rule_set(rule_set);
     engine.set_pending_switch_slot(Rc::clone(&switch_override));
-    engine = engine.with_bg_worker(Box::new(ThreadedBgSpaceWorker::new(
+    engine = engine.with_bg_worker(Box::new(ThreadedBgSpaceWorker::new_with_wake(
         SystemDesktop::new(),
         SystemWindowWriter::new(),
+        Arc::clone(&wake),
     )));
     // Shutdown restore moves different applications concurrently: each
     // Accessibility request is answered on its owner's main thread, so a

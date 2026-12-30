@@ -226,6 +226,14 @@ impl DividerMember {
             .any(|entry| entry.timing.has_active_timer())
     }
 
+    /// The earliest divider exit deadline.
+    pub(super) fn next_deadline(&self) -> Option<Instant> {
+        self.entries
+            .values()
+            .filter_map(|entry| entry.timing.next_deadline())
+            .min()
+    }
+
     /// Advance every exit deadline. Split Handle drags hold their state
     /// through [`DividerMember::judge`], and any gesture freezes the rest.
     pub(super) fn advance(&mut self, now: Instant, gesture_active: bool) -> RevealChange {

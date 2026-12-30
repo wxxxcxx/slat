@@ -36,7 +36,7 @@ where
     /// exits and restores the parked windows; otherwise it maximizes the live
     /// focused window of the current Space.
     pub(crate) fn execute_maximize(&mut self) -> EngineCommandResult {
-        if self.floating_geometry_settling
+        if self.is_floating_geometry_settling()
             || !self.desktop_io_enabled
             || !self.facts.effective_tiling_enabled()
         {
@@ -141,7 +141,7 @@ where
     ) {
         if !self.desktop_io_enabled
             || !self.facts.effective_tiling_enabled()
-            || self.floating_geometry_settling
+            || self.is_floating_geometry_settling()
         {
             return;
         }

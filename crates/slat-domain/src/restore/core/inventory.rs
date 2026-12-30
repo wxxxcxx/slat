@@ -97,7 +97,8 @@ impl<'a> RestoreCore<'a> {
                     last_error = Some(error);
                     if attempt + 1 < RESTORE_ENUMERATION_ATTEMPTS {
                         // Give the snapshot worker a generation boundary to
-                        // publish before asking again.
+                        // publish before asking again. Bounded IO readback
+                        // wait (C-group), not a self-scheduled timer.
                         thread::sleep(self.settle);
                     }
                 }

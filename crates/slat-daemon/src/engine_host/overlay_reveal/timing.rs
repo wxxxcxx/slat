@@ -75,6 +75,11 @@ impl RevealTiming {
         self.deadline.is_some()
     }
 
+    /// The instant this member's running exit deadline expires.
+    pub(super) const fn next_deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
     /// Advance the running deadline to `now`. Returns whether the member
     /// stopped presenting.
     pub(super) fn advance(&mut self, now: Instant) -> bool {

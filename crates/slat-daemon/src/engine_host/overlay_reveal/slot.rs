@@ -135,6 +135,11 @@ impl SlotMember {
         self.timing.has_active_timer()
     }
 
+    /// The instant this member's exit deadline expires.
+    pub(super) const fn next_deadline(&self) -> Option<Instant> {
+        self.timing.next_deadline()
+    }
+
     /// Advance the running exit deadline. The verdict flips here once the lag
     /// expires, which is what the caller hides on.
     pub(super) fn advance(&mut self, now: Instant) -> RevealChange {

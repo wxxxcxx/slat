@@ -35,6 +35,8 @@ pub(super) struct WorldReadAccumulator {
 pub(super) struct HostPlatform<D, W> {
     pub(super) desktop: D,
     pub(super) writer: W,
+    /// Injected `now` values delivered to `Platform::advance`, in order.
+    pub(super) advanced: Vec<Instant>,
 }
 
 impl<D, W> HostPlatform<D, W>
@@ -238,7 +240,9 @@ where
         Vec::new()
     }
 
-    fn advance(&mut self, _now: Instant) {}
+    fn advance(&mut self, now: Instant) {
+        self.advanced.push(now);
+    }
 
     fn next_deadline(&self) -> Option<Instant> {
         None

@@ -4,11 +4,13 @@
 //! The engine loop owns the state machine and consumes [`BgSpaceEvent`]s on
 //! its tick boundary; the thread only performs the blocking platform calls.
 
+use crate::engine_loop::LoopWake;
 use slat_domain::{
     OffSpaceWindowFacts, ProcessId, ReadError, Rect, SpaceId, WindowId, WindowReading,
     WindowWriteError, WindowWriting, WriteIntent,
 };
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
@@ -77,7 +79,26 @@ pub(crate) struct ThreadedBgSpaceWorker {
 }
 
 impl ThreadedBgSpaceWorker {
+    #[cfg(test)]
     pub(crate) fn new<D, W>(desktop: D, writer: W) -> Self
+    where
+        D: WindowReading + Send + 'static,
+        W: WindowWriting + Send + 'static,
+    {
+        Self::spawn(desktop, writer, None)
+    }
+
+    /// Production worker that wakes the single tick scheduler when its results
+    /// land, so the next frame advances without waiting for the idle fallback.
+    pub(crate) fn new_with_wake<D, W>(desktop: D, writer: W, wake: Arc<LoopWake>) -> Self
+    where
+        D: WindowReading + Send + 'static,
+        W: WindowWriting + Send + 'static,
+    {
+        Self::spawn(desktop, writer, Some(wake))
+    }
+
+    fn spawn<D, W>(desktop: D, writer: W, wake: Option<Arc<LoopWake>>) -> Self
     where
         D: WindowReading + Send + 'static,
         W: WindowWriting + Send + 'static,
@@ -86,7 +107,7 @@ impl ThreadedBgSpaceWorker {
         let (event_tx, event_rx) = mpsc::channel();
         let spawn = thread::Builder::new()
             .name("slat-bg-space-worker".into())
-            .spawn(move || run_worker(command_rx, event_tx, desktop, writer));
+            .spawn(move || run_worker(command_rx, event_tx, desktop, writer, wake));
         let startup_error = spawn.err().map(|error| error.to_string());
         Self {
             command_tx: startup_error.is_none().then_some(command_tx),
@@ -134,10 +155,12 @@ fn run_worker<D, W>(
     events: Sender<BgSpaceEvent>,
     desktop: D,
     writer: W,
+    wake: Option<Arc<LoopWake>>,
 ) where
     D: WindowReading,
     W: WindowWriting,
 {
+    let wake = wake.as_ref();
     let mut pending_layouts: VecDeque<BgLayoutWriteRequest> = VecDeque::new();
     let mut pending_hydrates: VecDeque<BgHydrateRequest> = VecDeque::new();
     loop {
@@ -157,11 +180,11 @@ fn run_worker<D, W>(
             }
         }
         if let Some(request) = pending_layouts.pop_front() {
-            if !execute_layout(&desktop, &writer, &events, request) {
+            if !execute_layout(&desktop, &writer, &events, wake, request) {
                 break;
             }
         } else if let Some(request) = pending_hydrates.pop_front() {
-            if !execute_hydrate(&desktop, &events, request) {
+            if !execute_hydrate(&desktop, &events, wake, request) {
                 break;
             }
         } else if disconnected {
@@ -169,12 +192,12 @@ fn run_worker<D, W>(
         } else {
             match commands.recv() {
                 Ok(BgSpaceCommand::LayoutWrites(request)) => {
-                    if !execute_layout(&desktop, &writer, &events, request) {
+                    if !execute_layout(&desktop, &writer, &events, wake, request) {
                         break;
                     }
                 }
                 Ok(BgSpaceCommand::Hydrate(request)) => {
-                    if !execute_hydrate(&desktop, &events, request) {
+                    if !execute_hydrate(&desktop, &events, wake, request) {
                         break;
                     }
                 }
@@ -269,19 +292,33 @@ fn run_layout<D: WindowReading, W: WindowWriting>(
     }
 }
 
+fn emit_event(
+    events: &Sender<BgSpaceEvent>,
+    wake: Option<&Arc<LoopWake>>,
+    event: BgSpaceEvent,
+) -> bool {
+    let sent = events.send(event).is_ok();
+    if sent && let Some(wake) = wake {
+        wake.wake();
+    }
+    sent
+}
+
 fn execute_hydrate<D: WindowReading>(
     desktop: &D,
     events: &Sender<BgSpaceEvent>,
+    wake: Option<&Arc<LoopWake>>,
     request: BgHydrateRequest,
 ) -> bool {
-    events.send(run_hydrate(desktop, request)).is_ok()
+    emit_event(events, wake, run_hydrate(desktop, request))
 }
 
 fn execute_layout<D: WindowReading, W: WindowWriting>(
     desktop: &D,
     writer: &W,
     events: &Sender<BgSpaceEvent>,
+    wake: Option<&Arc<LoopWake>>,
     request: BgLayoutWriteRequest,
 ) -> bool {
-    events.send(run_layout(desktop, writer, request)).is_ok()
+    emit_event(events, wake, run_layout(desktop, writer, request))
 }

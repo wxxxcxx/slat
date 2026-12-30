@@ -1,5 +1,6 @@
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent, ThreadedSnapshotWorker};
 use slat_domain::{Capture, DiagnosticsReporting, SnapshotTarget, WindowId, WindowReading};
+use std::time::Instant;
 
 pub(crate) trait SnapshotRuntime {
     fn start(&mut self);
@@ -8,6 +9,12 @@ pub(crate) trait SnapshotRuntime {
     fn unregister(&self, window_id: WindowId);
     fn resize_completed(&self, window_id: WindowId, generation: u64, completion: ResizeCompletion);
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent>;
+    /// Tick-driven periodic refresh request. The worker thread only performs
+    /// the blocking capture; the main tick owns the cadence.
+    fn refresh_if_due(&self, _now: Instant) {}
+    fn next_deadline(&self, _now: Instant) -> Option<Instant> {
+        None
+    }
 }
 
 impl<D, C, G> SnapshotRuntime for ThreadedSnapshotWorker<D, C, G>
@@ -38,5 +45,13 @@ where
 
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
         ThreadedSnapshotWorker::drain_events(self)
+    }
+
+    fn refresh_if_due(&self, now: Instant) {
+        ThreadedSnapshotWorker::refresh_if_due(self, now);
+    }
+
+    fn next_deadline(&self, now: Instant) -> Option<Instant> {
+        ThreadedSnapshotWorker::next_deadline(self, now)
     }
 }

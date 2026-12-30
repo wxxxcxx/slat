@@ -214,6 +214,24 @@ impl BackgroundSpacePipeline {
         !self.bg_layout_dirty.is_empty()
     }
 
+    /// Whether a background hydration or pre-layout pass is ready at `now`.
+    pub(in crate::engine_host) fn has_ready_work(&self, now: Instant) -> bool {
+        self.queue
+            .iter()
+            .any(|item| item.not_before.is_none_or(|deadline| now >= deadline))
+            || self
+                .bg_layout_dirty
+                .iter()
+                .any(|space| !self.bg_layout_settle.is_cooling(*space, now))
+    }
+
+    /// The earliest cooldown or settle-retry deadline still pending.
+    pub(in crate::engine_host) fn next_deadline(&self) -> Option<Instant> {
+        let queued = self.queue.iter().filter_map(|item| item.not_before).min();
+        let layout = self.bg_layout_settle.next_deadline(&self.bg_layout_dirty);
+        queued.into_iter().chain(layout).min()
+    }
+
     pub(super) fn take_next_dirty_space(&mut self, now: Instant) -> Option<SpaceId> {
         let space = self
             .bg_layout_dirty

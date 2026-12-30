@@ -439,7 +439,6 @@ where
         }
         ContainerMoveOutcome::Moved
     }
-
     /// Dispatch one Space move and wait until the live read confirms it.
     ///
     /// The single settle/readback loop behind the container command, rule
@@ -491,6 +490,9 @@ where
                     confirmed: false,
                 };
             }
+            // Bounded IO readback wait (C-group), not a self-scheduled timer:
+            // the Space move is an async OS operation and the RPC contract
+            // requires its synchronous outcome.
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }

@@ -1,11 +1,4 @@
 use super::*;
-use std::time::Duration;
-
-/// How long an `AXUIElementDestroyed` surface stays shadowed after the
-/// notification arrives, covering macOS's ~270 ms window-close fade-out
-/// animation during which `CGWindowListCopyWindowInfo` still reports
-/// `is_on_screen = true`.
-const VANISHED_SURFACE_TTL: Duration = Duration::from_secs(2);
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -20,6 +13,7 @@ where
         self.vanished_surfaces.contains_key(&surface)
     }
 
+    #[cfg(test)]
     pub(crate) fn on_tick(&mut self) {
         self.on_tick_at(Instant::now());
     }
@@ -34,14 +28,16 @@ where
         self.record_engine_settlements();
         self.tick_inner(now);
         let desired = self.derive_desired_state();
-        let _ = self.engine.converge(now, &desired);
+        let report = self.engine.converge(now, &desired);
+        self.converged = report.converged;
     }
 
     fn tick_inner(&mut self, now: Instant) {
         self.identity
-            .purge_expired_retired(now, Duration::from_secs(5));
+            .purge_expired_retired(now, RETIRED_SURFACE_TTL);
         self.vanished_surfaces
             .retain(|_, at| now.saturating_duration_since(*at) < VANISHED_SURFACE_TTL);
+        self.advance_floating_settle(now);
         let expired_leaves = self.handover_tracker.drain_expired_leaves(now);
         if expired_leaves.into_iter().any(|(space, surface)| {
             !self.identity.is_retired_surface(surface)
@@ -65,7 +61,7 @@ where
         self.confirm_appeared_writes(now);
         let animating_standins = self.has_active_stand_in_flights();
         if !animating_standins {
-            self.poll_session_window_set_if_due();
+            self.poll_session_window_set_if_due_at(now);
         }
         // A Maximize layout pass keeps the target's stand-in for one frame.
         // Settle it here from live facts, before the reconcile gate: waiting
@@ -77,8 +73,9 @@ where
         // action ride the engine loop, never the pointer path. Run before the
         // grace expiry so a due fallback is pressed while its action still owns
         // the window.
-        self.confirm_pending_control_actions();
-        self.expire_standin_control_actions();
+        self.confirm_pending_control_actions_at(now);
+        self.expire_standin_control_actions_at(now);
+        self.standins.refresh_snapshots_if_due(now);
         self.standins.drain_events();
         if !self.facts.effective_tiling_enabled() {
             self.appeared_write_confirmations.clear();

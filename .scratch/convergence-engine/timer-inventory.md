@@ -5,25 +5,25 @@
 同一 `now` 上推进；不再有 `dispatch_after`、`thread::sleep` 轮询、QuartzCore 自动动画回调
 或后台线程自排周期。
 
-## A. daemon 业务状态机（本票收拢进 Engine/tick deadline）
+## A. daemon 业务状态机（ticket 04 已收拢进 Engine/tick deadline）
 
-| # | 项 | 现状位置 | 现状周期/期限 |
-|---|---|---|---|
-| A1 | Engine Loop 节拍 + 200ms 空闲兜底 | `engine_loop.rs:75,170,189` | loopHz（默认 60）+ `dispatch_after` |
-| A2 | vanished surface 遮蔽 / retired 清理 | `reconcile/tick.rs:8,26` | 2s / 5s TTL |
-| A3 | Space handover 过期清理 | `identity/handover.rs` | TTL |
-| A4 | 窗口存活轮询 | `reconcile/liveness.rs:24` | 200ms |
-| A5 | 新窗写入再确认 | `engine_host/appeared.rs:9-10` | 250ms × 2 次 |
-| A6 | Overlay reveal 退场防抖 | `engine_host/overlay_reveal/*` | 退场 deadline |
-| A7 | 替身控件动作确认 / 回退 / grace 到期 | `engine_host/standins/controls*.rs`, `control_grace.rs` | 800ms / 1.5s / 2s / 4s 等 |
-| A8 | Session window set 轮询 | `standins/session_poll.rs:9` | 1s |
-| A9 | Toast 驻留与撤场 | daemon toast + `slat-platform/src/toast` | `ToastPresentationSpec::lifetime_seconds` |
-| A10 | Floating geometry settle | `engine_host/floating.rs:271-306` | 250ms 超时 / 20ms `thread::sleep`（阻塞式） |
-| A11 | Restore / container move settle | `engine_host.rs:344-360`, domain `RESTORE_SETTLE` | 300ms / 2s |
-| A12 | 后台 Space 发现/布局退避 | `space/bg_pipeline.rs:20-24`, `bg_settle.rs:14` | 150ms / 1–30s / 60s |
-| A13 | 后台 snapshot 刷新调度 | `snapshot_worker/worker.rs:128` | 100ms + refresh_interval |
-| A14 | 原生按压逾期诊断 | `reconcile/events.rs:328` | 10s |
-| A15 | 缺失窗口事实重试节奏 | `Layout Scheduler` + `prepare_window_snapshot` 闸门 | 已走 tick，无独立定时器（登记确认） |
+| # | 状态 | 项 | 现状位置 | 现状周期/期限 |
+|---|---|---|---|---|
+| A1 | [x] | Engine Loop 节拍 + 200ms 空闲兜底 | `engine_loop.rs`（单调度器） | `min(engine, platform, host, dirty?loopHz:None, 200ms)` |
+| A2 | [x] | vanished surface 遮蔽 / retired 清理 | `reconcile/mod.rs`, `identity/mod.rs`, `engine_host/tick_schedule.rs` | 2s / 5s TTL deadline 查询 |
+| A3 | [x] | Space handover 过期清理 | `identity/handover.rs` | 配对窗 deadline 查询 |
+| A4 | [x] | 窗口存活轮询 | `reconcile/liveness.rs`, `tick_schedule.rs` | 200ms deadline 查询 |
+| A5 | [x] | 新窗写入再确认 | `engine_host/appeared.rs`, `reconcile/events.rs` | 250ms × 2 次 deadline 查询 |
+| A6 | [x] | Overlay reveal 退场防抖 | `engine_host/overlay_reveal/*` | 退场 deadline 查询 |
+| A7 | [x] | 替身控件动作确认 / 回退 / grace 到期 | `engine_host/standins/controls*.rs`, `control_grace.rs` | grace/fallback deadline 查询，now 注入 |
+| A8 | [x] | Session window set 轮询 | `standins/session_poll.rs`, `standins/floating.rs` | 1s deadline 查询，now 注入 |
+| A9 | [x] | Toast 驻留与撤场 | daemon toast（边沿触发）+ `slat-platform/src/toast` | daemon 无定时器；CA 生命周期归 B4/ticket 08 |
+| A10 | [x] | Floating geometry settle | `engine_host/floating.rs` | 跨帧状态机 + 250ms deadline；无阻塞 sleep |
+| A11 | [x] | Restore / container move settle | `engine_host/space/moves.rs`, domain `RESTORE_SETTLE` | 同步有界 IO 读回等待（C 组排除，guard allowlist，注释说明） |
+| A12 | [x] | 后台 Space 发现/布局退避 | `space/bg_pipeline.rs`, `bg_settle.rs`, `tick_schedule.rs` | 150ms / 1–30s / 60s deadline 查询 |
+| A13 | [x] | 后台 snapshot 刷新调度 | `snapshot_worker/worker.rs`, `standin_host/runtime.rs` | tick 发起 Refresh + deadline 查询 |
+| A14 | [x] | 原生按压逾期诊断 | `reconcile/events.rs`, `tick_schedule.rs` | 10s deadline 查询 |
+| A15 | [x] | 缺失窗口事实重试节奏 | `Layout Scheduler` + `prepare_window_snapshot` 闸门 | 已走 tick，无独立定时器（登记确认） |
 
 ## B. 平台/呈现 impl 内部（需 `Platform::advance(now)` 或 impl deadline 查询，经唯一 tick 推进）
 

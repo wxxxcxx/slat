@@ -234,6 +234,13 @@ impl ReconcileScheduler {
         self.closed_gates.is_empty()
     }
 
+    /// Whether the scheduler still holds work for the next tick: an unflushed
+    /// dirty mark or a closed reconcile gate. The single tick scheduler keeps
+    /// the loop-Hz cadence while this is true.
+    pub fn has_pending_work(&self) -> bool {
+        !self.dirty.is_empty() || !self.closed_gates.is_empty()
+    }
+
     pub fn dirty_reason_counts(&self) -> &BTreeMap<DirtyReason, u64> {
         &self.dirty_reason_counts
     }

@@ -1,5 +1,5 @@
 use super::logging::log_event;
-use crate::engine_loop::{MainThreadCall, MainThreadInput};
+use crate::engine_loop::{InputSender, MainThreadCall, MainThreadInput};
 use crate::rpc::rpc_response_timeout;
 use serde_json::json;
 use slat_ipc::{RPCMethod, RPCResponse, ReceiveOutcome, RpcServer};
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 pub(crate) fn accept_loop(
     server: RpcServer,
-    call_tx: mpsc::Sender<MainThreadInput>,
+    call_tx: InputSender,
     log_path: PathBuf,
     version: String,
 ) {

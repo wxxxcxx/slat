@@ -11,6 +11,7 @@ use slat_domain::{
     WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 use super::control_grace::ControlGrace;
 
@@ -96,6 +97,10 @@ impl StandInControlsState {
 
     pub(in crate::engine_host) fn is_pending(&self, window: LogicalWindowId) -> bool {
         self.pending.contains(window)
+    }
+
+    pub(in crate::engine_host) fn next_deadline(&self) -> Option<Instant> {
+        self.pending.next_deadline()
     }
 
     /// The live handle to the Control Action Grace fact, for the one

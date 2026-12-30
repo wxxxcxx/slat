@@ -9,6 +9,7 @@ mod animation;
 mod engine;
 mod ledger;
 mod reconcile;
+mod tick;
 mod timeline;
 mod write_settlement;
 
@@ -26,6 +27,7 @@ pub use ledger::{
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, PassOrigin, ReconcileGate, ReconcileScheduler,
 };
+pub use tick::{IDLE_FALLBACK_INTERVAL, TickInputs, next_loop_deadline, next_tick_deadline};
 pub use timeline::{FrameTimeline, FrameTimelineSpec, TimelineFrame};
 pub use write_settlement::{
     DEFAULT_MAX_SETTLE_ROUNDS, PendingWrite, WriteOutcome, WriteSettlement,

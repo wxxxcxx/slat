@@ -27,6 +27,22 @@ where
         !self.presentation.active_stand_in_flights().is_empty()
     }
 
+    /// Earliest active stand-in flight endpoint on the legacy presentation
+    /// timeline. The single tick scheduler wakes at this deadline.
+    pub(in crate::engine_host) fn frame_animation_deadline(&self) -> Option<Instant> {
+        let duration = self.frame_animation_spec.duration;
+        self.presentation
+            .active_stand_in_flights()
+            .into_iter()
+            .filter_map(|window| {
+                self.presentation
+                    .flight_state(window)
+                    .and_then(|flight| flight.start)
+            })
+            .map(|start| start + duration)
+            .min()
+    }
+
     pub(in crate::engine_host) fn has_stand_in_frame_animation(
         &self,
         window_id: LogicalWindowId,

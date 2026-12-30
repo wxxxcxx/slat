@@ -59,6 +59,18 @@ impl BgLayoutSettleRetries {
     pub(super) fn retries_used(&self, space: SpaceId) -> u8 {
         self.entries.get(&space).map_or(0, |retry| retry.used)
     }
+
+    /// The earliest retry deadline among Spaces still waiting to be laid out.
+    pub(super) fn next_deadline(
+        &self,
+        dirty: &std::collections::BTreeSet<SpaceId>,
+    ) -> Option<Instant> {
+        self.entries
+            .iter()
+            .filter(|(space, _)| dirty.contains(space))
+            .map(|(_, retry)| retry.ready_at)
+            .min()
+    }
 }
 
 pub(in crate::engine_host) fn origin_off(target: Rect, observed: Rect) -> bool {

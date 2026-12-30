@@ -101,6 +101,17 @@ impl StandInHost {
         self.snapshots.start();
     }
 
+    pub(crate) fn refresh_snapshots_if_due(&mut self, now: std::time::Instant) {
+        self.snapshots.refresh_if_due(now);
+    }
+
+    pub(crate) fn snapshot_next_deadline(
+        &self,
+        now: std::time::Instant,
+    ) -> Option<std::time::Instant> {
+        self.snapshots.next_deadline(now)
+    }
+
     pub(crate) fn stop(&mut self) {
         self.snapshots.stop();
         self.presented_rects.clear();

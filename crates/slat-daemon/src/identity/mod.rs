@@ -263,6 +263,14 @@ impl WindowIdentityRegistry {
         self.retired_surfaces
             .retain(|_, retired| now.saturating_duration_since(retired.retired_at) < ttl);
     }
+
+    /// The earliest instant at which a retired surface reaches `ttl`.
+    pub(crate) fn next_retired_deadline(&self, ttl: Duration) -> Option<Instant> {
+        self.retired_surfaces
+            .values()
+            .map(|retired| retired.retired_at + ttl)
+            .min()
+    }
 }
 
 impl Default for WindowIdentityRegistry {

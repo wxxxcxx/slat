@@ -61,6 +61,7 @@ where
         let platform = super::platform::HostPlatform {
             desktop: desktop.clone(),
             writer: writer.clone(),
+            advanced: Vec::new(),
         };
         let mut engine_config = slat_engine::EngineConfig::new(own_pid);
         // Ticket 03 keeps the legacy WindowWriting chain as the live write
@@ -119,12 +120,14 @@ where
             desktop_io_enabled: true,
             layout_deferred: false,
             floating_geometry_settling: false,
+            floating_settle: None,
             session_poll: SessionPoll::default(),
             last_liveness_poll: None,
             vanished_surfaces: BTreeMap::new(),
             snapshot_gate_deferrals: 0,
             engine,
             shadow_stats: slat_engine::ShadowDiffStats::default(),
+            converged: false,
             core: slat_core::CoreMachine::with_layout_params(core_layout_params),
             world_live: BTreeMap::new(),
             world_constraints: BTreeMap::new(),

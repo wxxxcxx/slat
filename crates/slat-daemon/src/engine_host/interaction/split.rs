@@ -264,14 +264,18 @@ where
     /// the followed stand-ins on the final Slot geometry and persists a changed
     /// ratio profile. A release that no longer matches the current placements
     /// takes the cancel path.
-    pub(in crate::engine_host) fn end_split_handle_drag(&mut self, point: slat_domain::Point) {
+    pub(in crate::engine_host) fn end_split_handle_drag(
+        &mut self,
+        point: slat_domain::Point,
+        now: Instant,
+    ) {
         let placements = self.current_split_handle_placements();
         let valid = self
             .spaces
             .current_space()
             .is_some_and(|space| self.split_handle_drag.is_valid_for(space, &placements));
         if !valid {
-            self.cancel_split_handle_drag();
+            self.cancel_split_handle_drag_at(now);
             self.refresh_pointer_cursor_at(point);
             return;
         }
@@ -280,7 +284,7 @@ where
         self.split_handle_drag.end();
         // The release ends the highlight before the settle pass: the next
         // judgement drops the line back to Hover (pointer on the seam) or Idle.
-        self.overlay_pointer_moved(point, Instant::now());
+        self.overlay_pointer_moved(point, now);
         self.present_backdrop();
         self.set_drag_producer(DragGateProducer::SplitHandle, false);
         self.refresh_pointer_cursor_at(point);
@@ -294,6 +298,10 @@ where
     /// Profile, settle the stand-ins back to that layout, reset the reveal
     /// context and re-deliver handles only when a verdict existed.
     pub(in crate::engine_host) fn cancel_split_handle_drag(&mut self) {
+        self.cancel_split_handle_drag_at(Instant::now());
+    }
+
+    pub(in crate::engine_host) fn cancel_split_handle_drag_at(&mut self, now: Instant) {
         let had_verdict = self.overlay_reveal.dividers_have_state();
         self.split_handle_profile_changed = false;
         self.split_handle_drag.end();
@@ -305,7 +313,7 @@ where
         // rests on the seam: re-judge the pointer that actually is where it is.
         if let Some(space) = self.spaces.current_space() {
             if let Ok(point) = slat_domain::PointerReading::pointer_location(&self.desktop) {
-                self.overlay_pointer_moved(point, Instant::now());
+                self.overlay_pointer_moved(point, now);
             }
             if had_verdict {
                 let placements = self.current_split_handle_placements();

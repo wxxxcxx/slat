@@ -115,7 +115,6 @@ where
         self.begin_slot_drag_lift(&slot_drag);
         Some(slot_drag)
     }
-
     fn slot_drag_windows_front_to_back(
         &mut self,
         display: &slat_domain::DisplayInfo,
@@ -197,7 +196,6 @@ where
         }
         Some(windows)
     }
-
     pub(in crate::engine_host) fn update_pointer_drag(&mut self, point: slat_domain::Point) {
         if self.update_standin_control_drag(point) {
             self.refresh_pointer_cursor_at(point);
@@ -253,9 +251,12 @@ where
         }
         self.refresh_pointer_cursor_at(point);
     }
-
-    pub(in crate::engine_host) fn end_pointer_interaction(&mut self, point: slat_domain::Point) {
-        if self.finish_standin_control_press(point) {
+    pub(in crate::engine_host) fn end_pointer_interaction(
+        &mut self,
+        point: slat_domain::Point,
+        now: Instant,
+    ) {
+        if self.finish_standin_control_press_at(point, now) {
             return;
         }
         if let Some(slot_drag) = self.slot_drag.take() {
@@ -282,7 +283,7 @@ where
             // The drag retracted the handle (§2.1): re-judge the pointer before
             // the next presentation so it returns to hover in the frame the
             // drag ends, not one delivery later.
-            self.overlay_pointer_moved(point, Instant::now());
+            self.overlay_pointer_moved(point, now);
             let landing = self.end_slot_drag_lift(Some(point));
             let swapped = self.swap_slot_drag_windows(&slot_drag, target);
             self.land_slot_drag(landing, swapped);
@@ -290,7 +291,7 @@ where
         }
 
         if self.split_handle_drag.is_active() {
-            self.end_split_handle_drag(point);
+            self.end_split_handle_drag(point, now);
         } else if self.native_press.is_some() {
             // Last branch by design: the begin guard makes a native press
             // mutually exclusive with slot/split gestures, so a MouseUp that

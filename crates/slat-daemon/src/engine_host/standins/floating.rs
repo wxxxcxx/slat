@@ -158,8 +158,7 @@ where
         }
     }
 
-    pub(in crate::engine_host) fn poll_session_window_set_if_due(&mut self) {
-        let now = Instant::now();
+    pub(in crate::engine_host) fn poll_session_window_set_if_due_at(&mut self, now: Instant) {
         // ADR-0011 fixes this fallback at one second. It is not the discovery
         // path for applications the daemon observes: their `AXWindowCreated`
         // attaches in the launch/activation batch. It only bounds how long an

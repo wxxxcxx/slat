@@ -66,6 +66,7 @@ mod native_tabs;
 mod park;
 mod reconcile;
 mod rules;
+mod single_tick;
 mod space;
 mod stage_manager;
 mod standin;

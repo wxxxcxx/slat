@@ -56,6 +56,7 @@ where
         &mut self,
         window: LogicalWindowId,
         control: StandInControl,
+        now: Instant,
     ) {
         let Some(capabilities) = self.controls.capabilities(window) else {
             return;
@@ -78,7 +79,7 @@ where
             window,
             PendingControlAction {
                 action,
-                deadline: Instant::now() + control_grace_timeout(action),
+                deadline: now + control_grace_timeout(action),
                 // Set by the dispatch below, once the write outcome is known.
                 fallback: None,
             },
@@ -96,7 +97,7 @@ where
         // Minimizing has no sheet or animation to show, so it is the one
         // action that deliberately leaves the window parked.
         if control == StandInControl::Minimize {
-            self.dispatch_minimize(window);
+            self.dispatch_minimize(window, now);
             return;
         }
 
@@ -134,7 +135,7 @@ where
             // bounded button fallback ride later engine-loop ticks.
             StandInControl::Fullscreen => match self.writer.enter_fullscreen(surface) {
                 Ok(()) => {
-                    self.schedule_control_fallback(window, true);
+                    self.schedule_control_fallback(window, true, now);
                     self.report_control_action(
                         slat_domain::DiagnosticLevel::Notice,
                         window,
@@ -145,7 +146,7 @@ where
                     );
                 }
                 Err(error) => {
-                    self.schedule_control_fallback(window, false);
+                    self.schedule_control_fallback(window, false, now);
                     self.report_control_write_error(window, control, "write", &error);
                 }
             },
@@ -161,14 +162,14 @@ where
     /// if the fact never arrives. The window is never activated: activation is
     /// not part of minimizing and AXRaise/AXMain on a minimized window is what
     /// used to restore it again.
-    pub(super) fn dispatch_minimize(&mut self, window: LogicalWindowId) {
+    pub(super) fn dispatch_minimize(&mut self, window: LogicalWindowId, now: Instant) {
         let control = StandInControl::Minimize;
         let Some(surface) = self.active_surface(window) else {
             return;
         };
         match self.writer.minimize(surface) {
             Ok(()) => {
-                self.schedule_control_fallback(window, true);
+                self.schedule_control_fallback(window, true, now);
                 self.report_control_action(
                     slat_domain::DiagnosticLevel::Notice,
                     window,
@@ -182,7 +183,7 @@ where
                 // A refused write is still worth the bounded button fallback,
                 // but the refusal itself is reported so the two stages stay
                 // distinguishable.
-                self.schedule_control_fallback(window, false);
+                self.schedule_control_fallback(window, false, now);
                 self.report_control_write_error(window, control, "write", &error);
             }
         }
@@ -197,6 +198,7 @@ where
         &mut self,
         window: LogicalWindowId,
         write_accepted: bool,
+        now: Instant,
     ) {
         let Some(pending) = self.controls.pending.get(window) else {
             return;
@@ -213,7 +215,7 @@ where
             window,
             ControlFallback {
                 write_accepted,
-                at: Instant::now() + delay,
+                at: now + delay,
                 attempted: false,
             },
         );

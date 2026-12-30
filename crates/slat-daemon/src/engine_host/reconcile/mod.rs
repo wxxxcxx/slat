@@ -8,12 +8,21 @@ use slat_domain::{
 };
 use slat_engine::ManualReconcileOutcome;
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A Manual Reconcile makes at most this many sync attempts (the first plus
 /// one re-read after an unfinished pass). Each attempt uses the existing
 /// bounded snapshot wait, so the whole call stays below the CLI's RPC timeout.
 const MANUAL_RECONCILE_SYNC_ATTEMPTS: usize = 2;
+
+/// How long a native drag press may outlive a full drag before the diagnostic
+/// fires. The press itself is never auto-released.
+pub(in crate::engine_host) const NATIVE_PRESS_OVERDUE_AFTER: Duration = Duration::from_secs(10);
+/// How long an `AXUIElementDestroyed` surface stays shadowed after the
+/// notification arrives, covering macOS's ~270 ms window-close fade-out.
+pub(in crate::engine_host) const VANISHED_SURFACE_TTL: Duration = Duration::from_secs(2);
+/// How long a replaced native-tab surface keeps its retired mapping.
+pub(in crate::engine_host) const RETIRED_SURFACE_TTL: Duration = Duration::from_secs(5);
 
 mod events;
 mod liveness;
@@ -21,9 +30,7 @@ mod manual;
 mod native_tab;
 mod tick;
 
-// The cadence is the only part of this module the engine-loop tests need;
-// they assert against the same constant the poll uses rather than a copy.
-#[cfg(test)]
+// The cadence is shared by the poll and the tick scheduler's deadline query.
 pub(super) use liveness::LIVENESS_POLL_INTERVAL;
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -32,7 +39,12 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
+    #[cfg(test)]
     pub(crate) fn on_window_fact(&mut self, change: WindowFactChange) {
+        self.on_window_fact_at(change, Instant::now());
+    }
+
+    pub(crate) fn on_window_fact_at(&mut self, change: WindowFactChange, now: Instant) {
         // A retired surface is the old side of a native tab handover: any fact
         // about it belongs to the logical window that already moved on, so it
         // must never schedule a `WindowGone` eviction or reflow.
@@ -47,7 +59,7 @@ where
         match change {
             WindowFactChange::Vanished(window_id) => {
                 if self.facts.effective_tiling_enabled() {
-                    self.vanished_surfaces.insert(window_id, Instant::now());
+                    self.vanished_surfaces.insert(window_id, now);
                 }
                 if let Some(logical) = self.logical_for_surface(window_id) {
                     self.cancel_transition_for_external_fact(logical, "window vanished");
@@ -85,7 +97,7 @@ where
             // the whole-session snapshot generation republishes. Write its
             // target from a single-window read now; the mark below still
             // schedules the settled pass that confirms and corrects it.
-            self.place_appeared_window(window_id);
+            self.place_appeared_window(window_id, now);
         }
         // A window-stack fact invalidates the handle's visible difference
         // (ADR-0043 §2): the mark schedules the recompute at the next tick
@@ -109,7 +121,7 @@ where
     /// Every failure returns without a write. The fact is still marked dirty,
     /// so the reconcile that follows owns the window exactly as before: this
     /// path is an optimization, never a new failure source.
-    fn place_appeared_window(&mut self, window_id: WindowId) {
+    fn place_appeared_window(&mut self, window_id: WindowId, now: Instant) {
         if !self.desktop_io_enabled
             || !self.facts.effective_tiling_enabled()
             || !self.scheduler.gates_open()
@@ -218,7 +230,7 @@ where
                     space,
                     target: applied.frame(),
                     is_park: !matches!(applied, slat_domain::LayoutEffect::PlaceRealWindow(_)),
-                    due: std::time::Instant::now() + super::APPEARED_WRITE_CONFIRM_DELAY,
+                    due: now + super::APPEARED_WRITE_CONFIRM_DELAY,
                     remaining: super::APPEARED_WRITE_CONFIRM_ATTEMPTS,
                 },
             );

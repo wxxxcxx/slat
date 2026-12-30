@@ -34,6 +34,7 @@ mod startup;
 mod status;
 #[cfg(test)]
 mod tests;
+mod tick_schedule;
 mod toast;
 mod toast_refusals;
 mod transition;
@@ -269,11 +270,17 @@ where
     /// reports it instead of claiming the layout landed.
     layout_deferred: bool,
     floating_geometry_settling: bool,
+    /// A floating geometry write whose observed frame has not settled yet.
+    /// Polled on the tick boundary; no command blocks waiting for it.
+    floating_settle: Option<floating::FloatingSettle>,
     /// Two-phase convergence engine owning the desired ledger, settlement
     /// confirmer, and frame timeline over opaque `PlatformWindow` handles.
     engine: slat_engine::Engine<platform::HostPlatform<D, W>>,
     /// Geometry diff and settlement counters.
     shadow_stats: slat_engine::ShadowDiffStats,
+    /// Whether the last converge reported convergence. A converged engine
+    /// with no dirty mark or pending deadline lets the tick loop sleep.
+    converged: bool,
     /// Live core state machine fed self-consistent `WorldFacts` snapshots
     /// carrying binding `SizeConstraints`.
     core: slat_core::CoreMachine,

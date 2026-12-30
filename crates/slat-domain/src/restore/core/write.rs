@@ -40,6 +40,9 @@ impl<'a> RestoreCore<'a> {
             if self.window_landed(window_id, screens) {
                 return true;
             }
+            // Bounded IO readback wait between AX write attempts (ticket 04
+            // classifies restore as a synchronous C-group IO wait; it is not a
+            // self-scheduled timer).
             thread::sleep(self.settle);
             if self.window_landed(window_id, screens) {
                 return true;

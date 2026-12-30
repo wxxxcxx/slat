@@ -99,7 +99,7 @@ where
         if matches!(command, EngineCommand::Toggle) && self.facts.tiling_enabled() {
             self.exit_maximize_in_all_spaces();
         }
-        if self.floating_geometry_settling {
+        if self.is_floating_geometry_settling() {
             return match command {
                 EngineCommand::Maximize => EngineCommandResult::Maximized {
                     outcome: MaximizeOutcome::Unsupported,

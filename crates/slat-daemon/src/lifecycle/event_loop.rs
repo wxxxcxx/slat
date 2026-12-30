@@ -2,7 +2,7 @@ use super::hotkey_tap::{HotkeyTapRetry, hotkey_consume_decision, maybe_recover_h
 use super::logging::log_event;
 use super::wiring::{ProductionEngine, WiredDaemon};
 use crate::LifecycleConfig;
-use crate::engine_loop::{self, MainThreadCall, MainThreadInput};
+use crate::engine_loop::{self, InputSender, LoopDemand, MainThreadCall, MainThreadInput};
 use crate::hotkey_router::request_for_binding;
 use crate::rpc::dispatch_value;
 use serde_json::{Value, json};
@@ -15,11 +15,11 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::time::Instant;
 
 pub(crate) fn install_hotkeys(
     hotkey_bindings: Vec<KeyBinding>,
-    call_tx: mpsc::Sender<MainThreadInput>,
+    call_tx: InputSender,
     shared_engine: &Rc<RefCell<ProductionEngine>>,
     switch_override: &Rc<RefCell<Option<KeyBinding>>>,
     switch_step_delta: &Rc<RefCell<isize>>,
@@ -72,6 +72,7 @@ pub(crate) fn install_hotkeys(
                     }
                     *switch_override.borrow_mut() = Some(action);
                     switch_pending.store(true, Ordering::Relaxed);
+                    call_tx.wake();
                 } else {
                     let _ = call_tx.send(MainThreadInput::Hotkey(action));
                 }
@@ -101,143 +102,156 @@ pub(crate) fn start_engine_loop(
         wired.call_rx,
         wired.call_tx,
         wired.loop_hz,
-        move |input, engine_loop| match input {
-            MainThreadInput::Rpc(call) => {
-                handle_rpc_input(
-                    call,
-                    &log_path,
-                    &version,
-                    &hotkeys,
-                    &engine_for_pump,
-                    engine_loop,
-                );
-            }
-            MainThreadInput::Hotkey(action) => {
-                hotkey_sequence += 1;
-                let hotkey_action = action.command.action();
-                let is_quit = hotkey_action == slat_domain::HotkeyAction::Quit;
-                if is_quit {
+        move |input, engine_loop| {
+            let now = Instant::now();
+            match input {
+                MainThreadInput::Rpc(call) => {
+                    handle_rpc_input(
+                        call,
+                        &log_path,
+                        &version,
+                        &hotkeys,
+                        &engine_for_pump,
+                        engine_loop,
+                    );
+                }
+                MainThreadInput::Hotkey(action) => {
+                    hotkey_sequence += 1;
+                    let hotkey_action = action.command.action();
+                    let is_quit = hotkey_action == slat_domain::HotkeyAction::Quit;
+                    if is_quit {
+                        hotkeys.borrow_mut().stop();
+                        log_event(
+                            &log_path,
+                            &version,
+                            "shutdown_restore_started",
+                            json!({"reason": "hotkey_quit"}),
+                        );
+                    }
+                    let response = dispatch_hotkey_binding(
+                        action,
+                        hotkey_sequence,
+                        &log_path,
+                        &version,
+                        &hotkeys,
+                        &engine_for_pump,
+                        engine_loop,
+                    );
+                    if is_quit {
+                        log_event(
+                            &log_path,
+                            &version,
+                            "shutdown_restore_completed",
+                            json!({
+                                "reason": "hotkey_quit",
+                                "unrestored": unrestored_count(&response),
+                            }),
+                        );
+                        remove_socket_and_exit(
+                            &signal_socket_path,
+                            &log_path,
+                            &version,
+                            json!({"reason": "hotkey_quit"}),
+                        );
+                    }
+                }
+                MainThreadInput::WindowFact(change) => {
+                    engine_for_pump.borrow_mut().on_window_fact_at(change, now)
+                }
+                MainThreadInput::SystemEvent(event) => {
+                    engine_for_pump.borrow_mut().on_system_event_at(event, now)
+                }
+                MainThreadInput::StageManager(observation) => engine_for_pump
+                    .borrow_mut()
+                    .on_stage_manager_observation(observation),
+                MainThreadInput::Pointer(event) => {
+                    engine_for_pump.borrow_mut().on_pointer_event_at(event, now)
+                }
+                MainThreadInput::ExitSignal(signal) => {
                     hotkeys.borrow_mut().stop();
                     log_event(
                         &log_path,
                         &version,
                         "shutdown_restore_started",
-                        json!({"reason": "hotkey_quit"}),
+                        json!({"reason": "signal", "signal": signal}),
                     );
-                }
-                let response = dispatch_hotkey_binding(
-                    action,
-                    hotkey_sequence,
-                    &log_path,
-                    &version,
-                    &hotkeys,
-                    &engine_for_pump,
-                    engine_loop,
-                );
-                if is_quit {
+                    let report = engine_for_pump.borrow_mut().shutdown();
                     log_event(
                         &log_path,
                         &version,
                         "shutdown_restore_completed",
                         json!({
-                            "reason": "hotkey_quit",
-                            "unrestored": unrestored_count(&response),
+                            "reason": "signal",
+                            "signal": signal,
+                            "unrestored": report.unrestored,
                         }),
                     );
                     remove_socket_and_exit(
                         &signal_socket_path,
                         &log_path,
                         &version,
-                        json!({"reason": "hotkey_quit"}),
+                        json!({"reason": "signal", "signal": signal}),
                     );
                 }
-            }
-            MainThreadInput::WindowFact(change) => {
-                engine_for_pump.borrow_mut().on_window_fact(change)
-            }
-            MainThreadInput::SystemEvent(event) => {
-                engine_for_pump.borrow_mut().on_system_event(event)
-            }
-            MainThreadInput::StageManager(observation) => engine_for_pump
-                .borrow_mut()
-                .on_stage_manager_observation(observation),
-            MainThreadInput::Pointer(event) => engine_for_pump.borrow_mut().on_pointer_event(event),
-            MainThreadInput::ExitSignal(signal) => {
-                hotkeys.borrow_mut().stop();
-                log_event(
-                    &log_path,
-                    &version,
-                    "shutdown_restore_started",
-                    json!({"reason": "signal", "signal": signal}),
-                );
-                let report = engine_for_pump.borrow_mut().shutdown();
-                log_event(
-                    &log_path,
-                    &version,
-                    "shutdown_restore_completed",
-                    json!({
-                        "reason": "signal",
-                        "signal": signal,
-                        "unrestored": report.unrestored,
-                    }),
-                );
-                remove_socket_and_exit(
-                    &signal_socket_path,
-                    &log_path,
-                    &version,
-                    json!({"reason": "signal", "signal": signal}),
-                );
-            }
-            MainThreadInput::LoopBoundary => {
-                // Latest target wins (ADR-0039 third revision): a switch
-                // press that arrived while another switch's readback held
-                // the engine waits in the override slot, not in the
-                // channel. Run the newest target here, before the
-                // reconcile tick. The slot is taken and the pending flag
-                // cleared *before* the dispatch, so the dispatched switch
-                // cannot interrupt itself; the engine host hands this
-                // switch the superseded one's target as the gesture
-                // origin, so the steps chain instead of stacking.
-                let superseding_switch = switch_override.borrow_mut().take();
-                let step_delta = std::mem::take(&mut *switch_step_delta.borrow_mut());
-                switch_pending.store(false, Ordering::Relaxed);
-                if let Some(mut binding) = superseding_switch {
-                    let (is_relative, wrap) = match binding.command {
-                        slat_domain::HotkeyCommand::SwitchSpace(
-                            slat_domain::SpaceTarget::Step(_),
-                        ) => (true, false),
-                        slat_domain::HotkeyCommand::SwitchSpace(
-                            slat_domain::SpaceTarget::StepWrap(_),
-                        ) => (true, true),
-                        _ => (false, false),
-                    };
-                    let skip_cancelled = is_relative && step_delta == 0;
-                    if !skip_cancelled {
-                        if is_relative
-                            && step_delta.abs() > 1
-                            && let Some(target_space) = engine_for_pump
-                                .borrow()
-                                .resolve_multi_step_space(step_delta, wrap)
-                        {
-                            binding.command = slat_domain::HotkeyCommand::SwitchSpace(
-                                slat_domain::SpaceTarget::Id(target_space),
+                MainThreadInput::LoopBoundary => {
+                    // Latest target wins (ADR-0039 third revision): a switch
+                    // press that arrived while another switch's readback held
+                    // the engine waits in the override slot, not in the
+                    // channel. Run the newest target here, before the
+                    // reconcile tick. The slot is taken and the pending flag
+                    // cleared *before* the dispatch, so the dispatched switch
+                    // cannot interrupt itself; the engine host hands this
+                    // switch the superseded one's target as the gesture
+                    // origin, so the steps chain instead of stacking.
+                    let superseding_switch = switch_override.borrow_mut().take();
+                    let step_delta = std::mem::take(&mut *switch_step_delta.borrow_mut());
+                    switch_pending.store(false, Ordering::Relaxed);
+                    if let Some(mut binding) = superseding_switch {
+                        let (is_relative, wrap) = match binding.command {
+                            slat_domain::HotkeyCommand::SwitchSpace(
+                                slat_domain::SpaceTarget::Step(_),
+                            ) => (true, false),
+                            slat_domain::HotkeyCommand::SwitchSpace(
+                                slat_domain::SpaceTarget::StepWrap(_),
+                            ) => (true, true),
+                            _ => (false, false),
+                        };
+                        let skip_cancelled = is_relative && step_delta == 0;
+                        if !skip_cancelled {
+                            if is_relative
+                                && step_delta.abs() > 1
+                                && let Some(target_space) = engine_for_pump
+                                    .borrow()
+                                    .resolve_multi_step_space(step_delta, wrap)
+                            {
+                                binding.command = slat_domain::HotkeyCommand::SwitchSpace(
+                                    slat_domain::SpaceTarget::Id(target_space),
+                                );
+                            }
+                            hotkey_sequence += 1;
+                            let _ = dispatch_hotkey_binding(
+                                binding,
+                                hotkey_sequence,
+                                &log_path,
+                                &version,
+                                &hotkeys,
+                                &engine_for_pump,
+                                engine_loop,
                             );
                         }
-                        hotkey_sequence += 1;
-                        let _ = dispatch_hotkey_binding(
-                            binding,
-                            hotkey_sequence,
-                            &log_path,
-                            &version,
-                            &hotkeys,
-                            &engine_for_pump,
-                            engine_loop,
-                        );
                     }
+                    maybe_recover_hotkey_tap(&hotkeys, &mut hotkey_tap_retry, &log_path, &version);
+                    let mut engine = engine_for_pump.borrow_mut();
+                    engine.on_tick_at(now);
+                    return LoopDemand {
+                        engine_deadline: engine.engine_next_deadline(),
+                        platform_deadline: engine.platform_next_deadline(),
+                        host_deadline: engine.host_next_deadline(now),
+                        dirty: engine.is_tick_dirty(now),
+                    };
                 }
-                maybe_recover_hotkey_tap(&hotkeys, &mut hotkey_tap_retry, &log_path, &version);
-                engine_for_pump.borrow_mut().on_tick()
             }
+            LoopDemand::default()
         },
     );
 }
