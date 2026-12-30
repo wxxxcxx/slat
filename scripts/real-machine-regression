@@ -1089,21 +1089,26 @@ CASES: Tuple[RegressionCase, ...] = (
 # a file name substring. Shared modules such as `window_snapshot.rs` name every
 # consumer, because under-selecting is the failure this mode must avoid.
 PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
+    # Core domain truth crate.
+    PathAreaRule("crates/slat-core/src/chain/", ("engine",)),
+    PathAreaRule("crates/slat-core/src/geometry.rs", ("engine",)),
+    PathAreaRule("crates/slat-core/src/focus.rs", ("focus", "engine")),
+    PathAreaRule("crates/slat-core/src/navigation/", ("focus", "display", "space")),
+    PathAreaRule("crates/slat-core/src/display/", ("display", "space", "engine")),
+    PathAreaRule("crates/slat-core/src/space_lifecycle.rs", ("space", "engine")),
+    PathAreaRule("crates/slat-core/src/ids.rs", DOMAIN_AREAS),
+    PathAreaRule("crates/slat-core/", DOMAIN_AREAS),
     # Domain modules.
     PathAreaRule("crates/slat-domain/src/engine/", ("engine",)),
     PathAreaRule("crates/slat-domain/src/known_spaces/", ("engine", "space")),
     PathAreaRule("crates/slat-domain/src/layout/", ("engine",)),
     PathAreaRule("crates/slat-domain/src/chain/", ("engine",)),
     PathAreaRule("crates/slat-domain/src/tree/", ("engine",)),
-    PathAreaRule("crates/slat-domain/src/geometry.rs", ("engine",)),
     PathAreaRule("crates/slat-domain/src/reconcile.rs", ("engine",)),
     PathAreaRule("crates/slat-domain/src/observation.rs", ("engine",)),
     PathAreaRule("crates/slat-domain/src/floating/", ("engine", "focus")),
     PathAreaRule("crates/slat-domain/src/floating_geometry.rs", ("engine", "focus")),
     PathAreaRule("crates/slat-domain/src/focus.rs", ("focus", "engine")),
-    PathAreaRule(
-        "crates/slat-domain/src/navigation/", ("focus", "display", "space")
-    ),
     PathAreaRule("crates/slat-domain/src/restore/", ("restore", "engine")),
     PathAreaRule("crates/slat-domain/src/rules/", ("rules", "engine")),
     PathAreaRule("crates/slat-domain/src/config.rs", ("config", "engine")),
@@ -1114,7 +1119,6 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     ),
     PathAreaRule("crates/slat-domain/src/overlay/", ("presentation", "input")),
     PathAreaRule("crates/slat-domain/src/backdrop/", ("presentation",)),
-    PathAreaRule("crates/slat-domain/src/display/", ("display", "space", "engine")),
     PathAreaRule("crates/slat-domain/src/capture.rs", ("capture",)),
     PathAreaRule("crates/slat-domain/src/standin/", ("capture", "presentation")),
     PathAreaRule(
@@ -1124,13 +1128,12 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         "crates/slat-domain/src/presentation/", ("presentation", "capture", "focus")
     ),
     PathAreaRule("crates/slat-domain/src/window/", ("engine", "space")),
-    PathAreaRule("crates/slat-domain/src/ids.rs", DOMAIN_AREAS),
     PathAreaRule("crates/slat-domain/src/ports/", PLATFORM_AREAS),
     PathAreaRule("crates/slat-domain/src/lib.rs", DOMAIN_AREAS),
     PathAreaRule("crates/slat-domain/", DOMAIN_AREAS),
+    # System probe tool crate.
+    PathAreaRule("crates/slat-system-probe/", ("probe",)),
     # Platform adapters.
-    PathAreaRule("crates/slat-platform/src/bin/slat-system-probe.rs", ("probe",)),
-    PathAreaRule("crates/slat-platform/src/bin/", ("probe",)),
     PathAreaRule(
         "crates/slat-platform/src/accessibility/",
         (

@@ -128,53 +128,38 @@ pub(crate) fn emit_probe_event(event: &str) {
     }
 }
 
-#[path = "slat_system_probe/capture_and_standin.rs"]
 mod capture_and_standin;
-#[path = "slat_system_probe/case_dispatch.rs"]
 mod case_dispatch;
-#[path = "slat_system_probe/cli.rs"]
 mod cli;
-#[path = "slat_system_probe/desktop_surface.rs"]
 mod desktop_surface;
-#[path = "slat_system_probe/display_migration/mod.rs"]
 mod display_migration;
-#[path = "slat_system_probe/engine_loop/mod.rs"]
 mod engine_loop;
-#[path = "slat_system_probe/focus_display.rs"]
+#[path = "focus_display.rs"]
 mod focus_display_probes;
-#[path = "slat_system_probe/focus_floating/mod.rs"]
+#[path = "focus_floating/mod.rs"]
 mod focus_floating_probes;
-#[path = "slat_system_probe/hotkeys/mod.rs"]
+#[path = "hotkeys/mod.rs"]
 mod hotkey_probes;
-#[path = "slat_system_probe/interaction/mod.rs"]
+#[path = "interaction/mod.rs"]
 mod interaction_probes;
-#[path = "slat_system_probe/launch_and_io.rs"]
 mod launch_and_io;
-#[path = "slat_system_probe/legacy_runner.rs"]
 mod legacy_runner;
-#[path = "slat_system_probe/probe_support.rs"]
 mod probe_support;
-#[path = "slat_system_probe/reconcile/mod.rs"]
 mod reconcile;
-#[path = "slat_system_probe/restore/mod.rs"]
+#[path = "restore/mod.rs"]
 mod restore_probes;
-#[path = "slat_system_probe/rules/mod.rs"]
 mod rules;
-#[path = "slat_system_probe/space_and_report.rs"]
 mod space_and_report;
-#[path = "slat_system_probe/space_animation/mod.rs"]
+#[path = "space_animation/mod.rs"]
 mod space_animation_probes;
-#[path = "slat_system_probe/split_space_move/mod.rs"]
+#[path = "split_space_move/mod.rs"]
 mod split_space_move_probes;
-#[path = "slat_system_probe/window_and_space_probes.rs"]
 mod window_and_space_probes;
-#[path = "slat_system_probe/window_helper.rs"]
 mod window_helper;
-#[path = "slat_system_probe/window_writes.rs"]
 mod window_writes;
 
 #[cfg(test)]
-#[path = "slat_system_probe/probe_tests.rs"]
+#[path = "probe_tests.rs"]
 mod tests;
 
 pub(crate) use capture_and_standin::*;

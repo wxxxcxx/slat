@@ -72,21 +72,6 @@ pub type SurfaceId = WindowId;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LogicalWindowId(pub u64);
 
-/// Transitional 1:1 bridge between OS surface identity and logical identity.
-/// Ticket 02 replaces these with `WindowIdentityRegistry` resolution.
-pub(crate) fn legacy_surface_to_logical(surface: WindowId) -> LogicalWindowId {
-    LogicalWindowId(u64::from(surface.0))
-}
-
-/// Transitional 1:1 bridge, see [`legacy_surface_to_logical`].
-pub(crate) fn legacy_logical_to_surface(logical: LogicalWindowId) -> WindowId {
-    debug_assert!(
-        logical.0 <= u64::from(u32::MAX),
-        "logical window id exceeds the transitional surface range"
-    );
-    WindowId(u32::try_from(logical.0).unwrap_or(u32::MAX))
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SpaceId(pub u64);
 

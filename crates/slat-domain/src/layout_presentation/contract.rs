@@ -2,12 +2,11 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use super::routing::{LayoutChangeKind, PassFacts};
-use crate::geometry::Rect;
-use crate::ids::LogicalWindowId;
 use crate::layout::LayoutEffect;
 use crate::native_anim::{FlightIntent, FlightState};
 use crate::presentation::FrameAnimationSpec;
 use crate::window::WindowLimits;
+use crate::{LogicalWindowId, Rect};
 
 /// How one changed window of a settled pass is presented (the
 /// [`LayoutPresentation`] contract's answer, ADR-0042).

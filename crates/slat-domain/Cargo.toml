@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 regex.workspace = true
+slat-core = { path = "../slat-core" }
 
 [lints]
 workspace = true

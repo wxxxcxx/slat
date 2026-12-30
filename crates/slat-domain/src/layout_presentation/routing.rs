@@ -1,4 +1,4 @@
-use crate::geometry::Rect;
+use crate::Rect;
 use crate::window::WindowLimits;
 
 /// Which code path started a layout pass — fact data a strategy may key on,

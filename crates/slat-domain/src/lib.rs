@@ -7,19 +7,32 @@ mod backdrop;
 mod capture;
 mod chain;
 mod config;
-mod display;
 mod engine;
 mod floating;
 mod floating_geometry;
 mod focus;
-mod geometry;
-mod ids;
+mod ids {
+    use slat_core::{LogicalWindowId, WindowId};
+
+    /// Transitional 1:1 bridge between OS surface identity and logical identity.
+    pub(crate) fn legacy_surface_to_logical(surface: WindowId) -> LogicalWindowId {
+        LogicalWindowId(u64::from(surface.0))
+    }
+
+    /// Transitional 1:1 bridge, see [`legacy_surface_to_logical`].
+    pub(crate) fn legacy_logical_to_surface(logical: LogicalWindowId) -> WindowId {
+        debug_assert!(
+            logical.0 <= u64::from(u32::MAX),
+            "logical window id exceeds the transitional surface range"
+        );
+        WindowId(u32::try_from(logical.0).unwrap_or(u32::MAX))
+    }
+}
 mod keybinding;
 mod known_spaces;
 mod layout;
 mod layout_presentation;
 mod native_anim;
-mod navigation;
 mod observation;
 mod overlay;
 mod pointer;
@@ -29,7 +42,6 @@ mod reconcile;
 mod restore;
 mod rules;
 mod slot_drag;
-mod space_lifecycle;
 mod standin;
 mod standin_controls;
 mod tree;
@@ -53,12 +65,6 @@ pub use config::{
     STANDIN_FADE_OUT_DURATION_MAX_MS, SpaceSwitchAnimation, StandInControlsConfig,
     TOAST_DEFAULT_DURATION_MS, ToastConfig, ToastPosition, ToastStrokeConfig,
 };
-pub use display::{
-    DisplayInfo, OwnedDisplay, OwnerRule, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
-    current_space_is_fullscreen, geometry_hint_display, owned_current_space, owner_display,
-    owner_display_for_any, owner_display_for_any_with_rule, owner_display_with_rule,
-    space_is_fullscreen, visible_space_for_window,
-};
 pub use engine::{
     CloseWindowOutcome, ContainerSwapOutcome, ContainerSwapRejection, EngineCommand,
     EngineCommandResult, EngineFacts, FullscreenOutcome, MaximizeOutcome, PauseReason,
@@ -73,11 +79,6 @@ pub use floating_geometry::{
     SETTLE_POLL_INTERVAL_MILLIS, SETTLE_TIMEOUT_MILLIS,
 };
 pub use focus::{FocusCommand, FocusDirection, FocusOwner, container_under_point, needs_placement};
-pub use geometry::{Point, Rect, Size};
-pub use ids::{
-    ContainerId, ContainerIdParseError, DisplayId, LogicalWindowId, NodeId, ProcessId, SpaceId,
-    SpaceType, SurfaceId, WindowId, WindowLayer,
-};
 pub use keybinding::{
     HotkeyAction, HotkeyCommand, HotkeyCommandError, KeyBinding, KeyBindingTable, KeyChord,
     KeyChordError, KeyModifiers,
@@ -110,12 +111,6 @@ pub use layout_presentation::{
     SpaceVisibility, StandInFlight, animation_route,
 };
 pub use native_anim::{FlightIntent, FlightPhase, FlightState, NativeAnim};
-pub use navigation::{
-    ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
-    SpaceTarget, active_display, adjacent_display, adjacent_space, adjacent_space_with_wrap,
-    focus_display, resolve_display_target, resolve_space_target, resolve_space_target_from,
-    space_at_index, space_strip_ordinal,
-};
 pub use observation::{
     FOCUS_CHANGE_DEBOUNCE, PointerEventObserving, StageManagerObservation, StageManagerObserving,
     SystemEvent, SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
@@ -179,13 +174,22 @@ pub use rules::{
     RuleEvaluation, RuleFacts, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, TitlePattern,
     TitlePatternError, WindowRule,
 };
+pub use slat_core::{
+    ContainerId, ContainerIdParseError, ContainerMoveOutcome, CreateSpaceOutcome,
+    DestroySpaceOutcome, DestroySpaceTarget, DisplayFocusOutcome, DisplayId, DisplayInfo,
+    DisplayTarget, LogicalWindowId, MoveSpaceOutcome, MoveSpaceTarget, NodeId, OwnedDisplay,
+    OwnerRule, Point, ProcessId, Rect, ResolvedSpaceTarget, Size, SpaceId, SpaceInfo, SpaceStep,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceTarget, SpaceType, SurfaceId, WindowId,
+    WindowLayer, active_display, adjacent_display, adjacent_space, adjacent_space_with_wrap,
+    current_space_is_fullscreen, focus_display, geometry_hint_display, owned_current_space,
+    owner_display, owner_display_for_any, owner_display_for_any_with_rule, owner_display_with_rule,
+    plan_destroy_space, plan_move_space, resolve_display_target, resolve_space_target,
+    resolve_space_target_from, space_at_index, space_is_fullscreen, space_strip_ordinal,
+    visible_space_for_window,
+};
 pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
     hovered_tiled_window, visible_rect_difference,
-};
-pub use space_lifecycle::{
-    CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget, MoveSpaceOutcome, MoveSpaceTarget,
-    plan_destroy_space, plan_move_space,
 };
 pub use standin::{
     ProxyFacts, ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding,

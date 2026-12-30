@@ -1,0 +1,24 @@
+[package]
+name = "slat-system-probe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+block2.workspace = true
+dispatch2.workspace = true
+libc.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-graphics.workspace = true
+objc2-foundation.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+slat-domain = { path = "../slat-domain" }
+slat-platform = { path = "../slat-platform" }
+
+[lints]
+workspace = true

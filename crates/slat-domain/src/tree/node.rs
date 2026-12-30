@@ -1,28 +1,6 @@
 use crate::{LogicalWindowId, NodeId, Rect};
+pub use slat_core::SplitOrientation;
 use std::collections::HashMap;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SplitOrientation {
-    Horizontal,
-    Vertical,
-}
-
-impl SplitOrientation {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "horizontal" => Some(Self::Horizontal),
-            "vertical" => Some(Self::Vertical),
-            _ => None,
-        }
-    }
-
-    pub const fn flipped(self) -> Self {
-        match self {
-            Self::Horizontal => Self::Vertical,
-            Self::Vertical => Self::Horizontal,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContainerNode {

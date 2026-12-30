@@ -2,7 +2,7 @@ use super::super::diagnostics::report_global_error;
 use super::super::geometry::is_offscreen;
 use super::super::types::RESTORE_ENUMERATION_ATTEMPTS;
 use super::RestoreCore;
-use crate::display::owner_display_for_any;
+use crate::owner_display_for_any;
 use crate::{
     DiagnosticsReporting, DisplayInfo, LogicalWindowId, ProcessId, ReadError, Rect, SpaceId,
     Window, WindowFilterOptions, WindowLayer,

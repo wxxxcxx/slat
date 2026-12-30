@@ -667,6 +667,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "slat-core"
+version = "0.3.0"
+
+[[package]]
 name = "slat-daemon"
 version = "0.3.0"
 dependencies = [
@@ -683,6 +687,7 @@ name = "slat-domain"
 version = "0.3.0"
 dependencies = [
  "regex",
+ "slat-core",
 ]
 
 [[package]]
@@ -711,16 +716,34 @@ dependencies = [
  "objc2-image-io",
  "objc2-quartz-core",
  "objc2-screen-capture-kit",
+ "slat-core",
+ "slat-domain",
+ "slat-window-space-worker-protocol",
+]
+
+[[package]]
+name = "slat-system-probe"
+version = "0.3.0"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "slat-domain",
- "slat-window-space-worker-protocol",
+ "slat-platform",
 ]
 
 [[package]]
 name = "slat-testkit"
 version = "0.3.0"
 dependencies = [
+ "slat-core",
  "slat-domain",
 ]
 

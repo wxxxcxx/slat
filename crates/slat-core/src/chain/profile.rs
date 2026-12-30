@@ -33,7 +33,7 @@ impl SlotProfile {
 
     /// Shortens the stored profile to `length` slots. Used when an unpublished
     /// temporary slot is withdrawn so the original chain's ratios return.
-    pub(crate) fn truncate_len(&mut self, length: usize) {
+    pub fn truncate_len(&mut self, length: usize) {
         self.ratios.truncate(length);
     }
 
