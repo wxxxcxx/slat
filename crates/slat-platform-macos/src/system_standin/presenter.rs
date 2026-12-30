@@ -1,4 +1,5 @@
 use super::chrome::ResidentChromeLayers;
+use super::fade::FadeOut;
 use super::helpers::{
     badge_owner_pid, band_is_above_snapshot, configure_effect_layer, constrain_centered_badge,
     icon_is_above_snapshot, pin_edges_to_superview, standin_effect_state,
@@ -23,9 +24,7 @@ use slat_domain::{
     DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandInControlsPresentationSpec,
     StandInMode, StandInPresentationSpec, StandInResidentChromeSpec, WindowId, WindowReading,
 };
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 pub struct SystemStandInPresenter {
     pub(super) marker: MainThreadMarker,
@@ -51,12 +50,12 @@ pub struct SystemStandInPresenter {
     /// Per-stand-in visual mode, including stand-ins whose proxy window has
     /// not been created yet (the mode is applied when `ensure_standin` runs).
     pub(super) modes: BTreeMap<WindowId, StandInMode>,
-    /// Per-stand-in fade generation tokens. Every fade-out captures its token
-    /// and only the completion that still matches may order the window out, so
-    /// an interrupted fade can never hide a proxy that has been reused.
-    pub(super) fade_generations: Rc<RefCell<BTreeMap<WindowId, u64>>>,
+    /// Active tick-driven fade-outs keyed by stand-in surface. Each fade
+    /// carries a generation token so an interrupted fade can never hide a
+    /// proxy that has been reused.
+    pub(super) fades: BTreeMap<WindowId, FadeOut>,
     /// Monotonic token source for fade-outs, so a token removed on cancel is
-    /// never reused while an old completion may still be in flight.
+    /// never reused.
     pub(super) next_fade_generation: u64,
 }
 
@@ -80,7 +79,7 @@ impl SystemStandInPresenter {
             windows: BTreeMap::new(),
             frame_timeline_targets: FrameTimelineTargets::default(),
             modes: BTreeMap::new(),
-            fade_generations: Rc::new(RefCell::new(BTreeMap::new())),
+            fades: BTreeMap::new(),
             next_fade_generation: 0,
         })
     }
@@ -288,7 +287,7 @@ impl SystemStandInPresenter {
     pub fn retire_all(&mut self) {
         self.windows.clear();
         self.modes.clear();
-        self.fade_generations.borrow_mut().clear();
+        self.fades.clear();
         self.proxies.retire_all();
     }
 

@@ -19,7 +19,7 @@ impl StandInPresenter for TestStandIns {
         }
     }
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
-    fn animate_stand_in_frame(
+    fn begin_stand_in_flight(
         &mut self,
         _stand_in: StandIn,
         _target: Rect,
@@ -257,7 +257,7 @@ impl StandInPresenter for RecordingEngineStandIns {
         true
     }
 
-    fn animate_stand_in_frame(
+    fn begin_stand_in_flight(
         &mut self,
         stand_in: StandIn,
         target: DomainRect,

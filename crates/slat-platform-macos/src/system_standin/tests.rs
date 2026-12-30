@@ -386,3 +386,39 @@ fn standin_present_flushes_rendered_frame_atomically_and_hides_icon_in_transitio
         "Auto Layout constraints must resolve before displayIfNeeded so the first frame never jumps"
     );
 }
+
+#[test]
+fn standin_flight_and_fade_use_no_appkit_animation() {
+    for source in [include_str!("port.rs"), include_str!("fade.rs")] {
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("split yields production source");
+        assert!(
+            !production.contains("NSAnimationContext"),
+            "flight/fade must not use NSAnimationContext"
+        );
+        assert!(
+            !production.contains("CAMediaTimingFunction"),
+            "flight/fade must not hand an easing curve to Core Animation"
+        );
+        assert!(
+            !production.contains(".animator()"),
+            "flight/fade must not drive AppKit's animator proxy"
+        );
+    }
+    let port_src = include_str!("port.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("split yields production source");
+    assert!(
+        port_src.contains("fn set_stand_in_frame")
+            && port_src.contains("setFrame_display(app_kit_rect, false)"),
+        "the implementation package writes each interpolated stand-in frame directly"
+    );
+    assert!(
+        port_src.contains("fn begin_stand_in_flight")
+            && port_src.contains("fn advance(&mut self, now: Instant)"),
+        "flight handoff and tick-driven advance are the only timing seams"
+    );
+}

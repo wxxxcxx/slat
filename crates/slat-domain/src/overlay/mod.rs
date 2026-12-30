@@ -11,25 +11,17 @@ mod split_divider;
 #[cfg(test)]
 mod tests;
 
+pub use slat_platform_api::{PointerCursor, SplitDividerState, SplitHandlePlacement};
 pub use split_divider::{
-    RAIL_FADE_LOCATIONS, SplitDividerHover, SplitDividerState, divider_line_thickness,
-    divider_pill_length, divider_rect, divider_thickness, seam_gap,
+    RAIL_FADE_LOCATIONS, SplitDividerHover, divider_line_thickness, divider_pill_length,
+    divider_rect, divider_thickness, seam_gap,
 };
 
 use crate::{
     ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect,
-    SlotDragHandlePlacement, SpaceId, SplitOrientation, visible_rect_difference,
+    SlotDragHandlePlacement, SpaceId, SplitOrientation,
 };
 use std::collections::BTreeSet;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PointerCursor {
-    Arrow,
-    OpenHand,
-    ClosedHand,
-    HorizontalResize,
-    VerticalResize,
-}
 
 pub trait InteractionPresenting {
     fn update_slot_drag_handle(&mut self, _placement: Option<SlotDragHandlePlacement>) {}
@@ -87,74 +79,6 @@ pub trait InteractionPresenting {
     /// daemon-stop path.
     fn retain_split_handle_spaces(&mut self, _spaces: &BTreeSet<SpaceId>) {}
     fn set_cursor(&mut self, cursor: PointerCursor);
-}
-
-impl PointerCursor {
-    /// The resize cursor for a divider's orientation.
-    ///
-    /// `SplitOrientation::Horizontal` splits the parent along **width**: its
-    /// children sit side by side, so its seam is a **vertical** line and the
-    /// pointer must move left/right — hence `HorizontalResize`
-    /// (left-right narrow). `Vertical` is the mirror image. This is the
-    /// direction #113 fixed: the cursor follows the **drag**, not the axis the
-    /// seam happens to be drawn on, and
-    /// `the_cursor_follows_the_drag_axis_not_the_seam_axis` locks it.
-    pub const fn for_handle(handle: &SplitHandlePlacement) -> Self {
-        match handle.orientation {
-            SplitOrientation::Horizontal => Self::HorizontalResize,
-            SplitOrientation::Vertical => Self::VerticalResize,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SplitHandlePlacement {
-    pub split_id: NodeId,
-    pub left_child_index: usize,
-    pub orientation: SplitOrientation,
-    /// The full-seam hot zone: it spans the whole shared edge of the two
-    /// siblings and is `max(gap, 8pt)` thick, centred on the seam. Container
-    /// rects tile their parent, so the two windows' facing edges are
-    /// `2 * container_padding` apart and the seam is the midpoint of that gap.
-    pub handle_rect: Rect,
-    pub parent_rect: Rect,
-    /// The extent the drag normalises against: the parent's width for a
-    /// `Horizontal` split, its height for a `Vertical` one.
-    pub available_length: f64,
-    /// How the painted line presents right now. Geometry production leaves it
-    /// [`SplitDividerState::Idle`]; Ticket 03 makes the daemon overwrite it
-    /// with the hover verdict before delivery, so the platform never
-    /// re-derives the state itself.
-    pub state: SplitDividerState,
-    /// The raw window gap across the seam (`2 * Container Padding`), before the
-    /// `min_hot_thickness` floor is applied. The painted line's width clamps
-    /// this value, not the hot-zone thickness: the hot zone is floored at 8pt,
-    /// so feeding it to the clamp would paint 8pt even for a zero gap.
-    pub seam_gap: f64,
-    /// The hot-zone pixels no window currently covers, as the daemon's
-    /// occlusion difference computed them (front-to-back window order). Empty
-    /// means the divider is fully hidden behind real windows: it must not
-    /// reveal, must not install a shape and must let clicks fall through
-    /// (`.scratch/split-divider/spec.md`). Geometry production leaves this
-    /// empty; only the daemon's divider presenter fills it in, exactly like
-    /// [`SplitHandlePlacement::state`].
-    pub visible_rects: Vec<Rect>,
-}
-
-impl SplitHandlePlacement {
-    /// The hot-zone pixels no window currently covers, computed on demand from
-    /// a front-to-back occluder list. The daemon computes this once per
-    /// refresh and stores it in the placement; this helper stays for the
-    /// geometry tests that have no reader.
-    pub fn visible_rects_against(&self, occluders_front_to_back: &[Rect]) -> Vec<Rect> {
-        visible_rect_difference(self.handle_rect, occluders_front_to_back)
-    }
-
-    /// Whether `point` lands on a pixel of the hot zone that is actually
-    /// visible, i.e. whether the divider should reveal and take the cursor.
-    pub fn reveals_at(&self, point: Point) -> bool {
-        self.visible_rects.iter().any(|rect| rect.contains(point))
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

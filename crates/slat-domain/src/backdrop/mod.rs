@@ -9,7 +9,8 @@ mod surfaces;
 #[cfg(test)]
 mod tests;
 
+pub use slat_platform_api::{BackdropSurface, BackdropSurfaceKey};
 pub use surfaces::{
-    BackdropCandidates, BackdropPresenting, BackdropRouting, BackdropSurface, BackdropSurfaceKey,
-    backdrop_surfaces, route_backdrop_surfaces, surface_window,
+    BackdropCandidates, BackdropPresenting, BackdropRouting, backdrop_surfaces,
+    route_backdrop_surfaces, surface_window,
 };

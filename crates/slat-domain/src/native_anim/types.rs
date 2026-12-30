@@ -35,9 +35,12 @@ pub struct FlightState {
     pub phase: FlightPhase,
     /// Optional `(start_alpha, end_alpha)` fade synchronized with the flight.
     pub opacity: Option<(f64, f64)>,
-    /// When the current AppKit stand-in animation started (`Some` while an
-    /// active stand-in timeline is running).
+    /// When the current stand-in frame timeline segment started (`Some` while
+    /// an active stand-in timeline is running).
     pub start: Option<Instant>,
+    /// The frame the current segment interpolates from (retargets update this
+    /// to the visible frame they started at).
+    pub segment_from: Rect,
     /// Last frame written to the stand-in (fallback origin on retarget when
     /// the platform window frame is unreadable).
     pub last_written: Rect,

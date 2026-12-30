@@ -320,13 +320,15 @@ where
         let duration_ms = SlotDragLiftSpec::default().landing_duration_ms;
         if !self
             .standins
-            .animate_stand_in_frame(landing.window_id, to, duration_ms)
+            .begin_stand_in_flight(landing.window_id, to, duration_ms)
         {
             self.standins.end_stand_in_frame_timeline(landing.window_id);
             self.report_error(
                 "slot drag landing flight refused",
                 landing.window_id.0.to_string(),
             );
+            return;
         }
+        self.standins.set_stand_in_frame(landing.window_id, to);
     }
 }

@@ -214,6 +214,17 @@ pub trait LayoutPresentation {
         Vec::new()
     }
 
+    /// The interpolated stand-in frame and optional opacity at `now` for an
+    /// active flight. Default: no timeline.
+    fn stand_in_sample_at(
+        &self,
+        _window_id: LogicalWindowId,
+        _spec: &FrameAnimationSpec,
+        _now: Instant,
+    ) -> Option<(Rect, Option<f64>)> {
+        None
+    }
+
     /// Whether `window_id` currently owns an active stand-in timeline.
     fn has_active_stand_in_flight(&self, _window_id: LogicalWindowId) -> bool {
         false

@@ -259,6 +259,101 @@ impl WriteSettlementConfirmer {
         }
         settled
     }
+
+    /// Advance pending entries from one batched `observe_frames` result.
+    ///
+    /// The map carries every handle the platform returned in this read:
+    /// - a pending handle **absent** from the map disappeared; confirmation
+    ///   stops without settling and without touching membership;
+    /// - a present handle with `None` is invisible (hidden/minimized/another
+    ///   Space), not Gone: it neither settles nor spends the round budget;
+    /// - a present handle with `Some(frame)` advances the normal settlement
+    ///   state machine.
+    pub fn advance_visible_frames(
+        &mut self,
+        present: &BTreeMap<PlatformWindow, Option<slat_core::Rect>>,
+    ) -> Vec<WriteSettlement> {
+        if self.pending.is_empty() {
+            return Vec::new();
+        }
+        let mut settled = Vec::new();
+        let mut finished = Vec::new();
+
+        for (&window, entry) in &mut self.pending {
+            let Some(sample) = present.get(&window) else {
+                // The requested handle is missing from the answer: it is Gone.
+                // Stop confirming, but membership is the core/desired's call.
+                finished.push(window);
+                continue;
+            };
+            let Some(obs) = *sample else {
+                // Invisible is not Gone; it cannot settle a frame write.
+                continue;
+            };
+            entry.rounds = entry.rounds.saturating_add(1);
+
+            if rectangles_within_tolerance(entry.target, obs) {
+                settled.push(WriteSettlement {
+                    window,
+                    outcome: WriteOutcome::Landed(obs),
+                    rounds: entry.rounds,
+                });
+                finished.push(window);
+                continue;
+            }
+
+            let still_at_before = entry
+                .before
+                .is_some_and(|before| rectangles_within_tolerance(before, obs));
+            if still_at_before {
+                entry.last_observed = Some(obs);
+                entry.consecutive_same = 0;
+                if entry.rounds >= self.max_rounds {
+                    settled.push(WriteSettlement {
+                        window,
+                        outcome: WriteOutcome::Unstable(obs),
+                        rounds: entry.rounds,
+                    });
+                    finished.push(window);
+                }
+                continue;
+            }
+
+            let same_as_previous = entry
+                .last_observed
+                .is_some_and(|prev| rectangles_within_tolerance(prev, obs));
+            if same_as_previous {
+                entry.consecutive_same = entry.consecutive_same.saturating_add(1);
+                if entry.consecutive_same >= 1 {
+                    let outcome = classify_settled_deviation(entry, obs);
+                    settled.push(WriteSettlement {
+                        window,
+                        outcome,
+                        rounds: entry.rounds,
+                    });
+                    finished.push(window);
+                    continue;
+                }
+            } else {
+                entry.last_observed = Some(obs);
+                entry.consecutive_same = 0;
+            }
+
+            if entry.rounds >= self.max_rounds {
+                settled.push(WriteSettlement {
+                    window,
+                    outcome: WriteOutcome::Unstable(obs),
+                    rounds: entry.rounds,
+                });
+                finished.push(window);
+            }
+        }
+
+        for window in finished {
+            self.pending.remove(&window);
+        }
+        settled
+    }
 }
 
 fn classify_settled_deviation(entry: &PendingEntry, observed: slat_core::Rect) -> WriteOutcome {

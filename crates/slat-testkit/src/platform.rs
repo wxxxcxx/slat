@@ -137,6 +137,35 @@ impl Platform for FakePlatform {
 pub struct FakePresentation;
 
 impl Presentation for FakePresentation {
+    fn sync_backdrop(
+        &mut self,
+        _space: Option<SpaceId>,
+        _surfaces: &[slat_platform_api::BackdropSurface],
+    ) {
+    }
+    fn sync_slot_drag_handle(
+        &mut self,
+        _space: SpaceId,
+        _placement: Option<slat_platform_api::SlotDragHandlePlacement>,
+    ) {
+    }
+    fn sync_split_handles(
+        &mut self,
+        _space: SpaceId,
+        _placements: &[slat_platform_api::SplitHandlePlacement],
+    ) {
+    }
+    fn sync_toast_displays(&mut self, _displays: &[slat_platform_api::ToastDisplayAnchor]) {}
     fn clear_interaction(&mut self) {}
+    fn retain_spaces(&mut self, _spaces: &std::collections::BTreeSet<SpaceId>) {}
+    fn set_cursor(&mut self, _cursor: slat_platform_api::PointerCursor) {}
+    fn present_toast(
+        &mut self,
+        _display: &DisplayId,
+        _frame: slat_platform_api::ToastFrame,
+        _text: &slat_platform_api::ToastText,
+        _spec: &slat_platform_api::ToastSpec,
+    ) {
+    }
     fn set_standin_controls_enabled(&mut self, _enabled: bool) {}
 }

@@ -124,6 +124,15 @@ impl LayoutPresentation for NativeAnim {
         NativeAnim::due_stand_in_flights(self, spec, now)
     }
 
+    fn stand_in_sample_at(
+        &self,
+        window_id: LogicalWindowId,
+        spec: &FrameAnimationSpec,
+        now: Instant,
+    ) -> Option<(Rect, Option<f64>)> {
+        NativeAnim::flight_sample_at(self, window_id, spec, now)
+    }
+
     fn has_active_stand_in_flight(&self, window_id: LogicalWindowId) -> bool {
         NativeAnim::has_active_stand_in_flight(self, window_id)
     }

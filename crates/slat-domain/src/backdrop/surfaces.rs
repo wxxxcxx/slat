@@ -1,32 +1,6 @@
-use crate::{
-    BackdropPresentationSpec, BackdropState, ContainerTree, LogicalWindowId, Rect, SpaceId,
-};
+use crate::{BackdropPresentationSpec, ContainerTree, LogicalWindowId, Rect, SpaceId};
+use slat_platform_api::{BackdropState, BackdropSurface, BackdropSurfaceKey};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// Stable identity of a surface. `NodeId` is rebuilt every layout pass, so it
-/// must never key a platform window; `LogicalWindowId` and the single resize gesture
-/// are the only identities that survive a retile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum BackdropSurfaceKey {
-    Window(LogicalWindowId),
-    SplitResize,
-    /// Space-level singleton for the resident focus frame — shared by both
-    /// `BackdropState::Focused` and `BackdropState::Maximized` so focus moves
-    /// and maximize enter/exit reuse the same layer and animate smoothly.
-    Focused,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BackdropSurface {
-    pub key: BackdropSurfaceKey,
-    pub state: BackdropState,
-    /// Container rect for band states. For `maximized` it is the applied
-    /// window frame expanded by the ring (the visible frame): the window
-    /// covers the inner area while the border stays visible in the ring
-    /// (ADR-0038 §6).
-    pub rect: Rect,
-    pub corner_radius: f64,
-}
 
 /// Everything one Space knows about backdrop states at one instant.
 #[derive(Debug, Clone, Default, PartialEq)]

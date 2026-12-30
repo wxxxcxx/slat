@@ -126,29 +126,13 @@ impl StandInPresenter for StandInHost {
         self.presenter.set_stand_in_frame(stand_in, rect)
     }
 
-    fn animate_stand_in_frame(
-        &mut self,
-        stand_in: StandIn,
-        target: Rect,
-        duration_ms: u64,
-    ) -> bool {
+    fn begin_stand_in_flight(&mut self, stand_in: StandIn, target: Rect, duration_ms: u64) -> bool {
         self.presenter
-            .animate_stand_in_frame(stand_in, target, duration_ms)
+            .begin_stand_in_flight(stand_in, target, duration_ms)
     }
 
-    fn animate_stand_in_frame_with_opacity(
-        &mut self,
-        stand_in: StandIn,
-        target: Rect,
-        duration_ms: u64,
-        target_alpha: Option<f64>,
-    ) -> bool {
-        self.presenter.animate_stand_in_frame_with_opacity(
-            stand_in,
-            target,
-            duration_ms,
-            target_alpha,
-        )
+    fn advance(&mut self, now: std::time::Instant) {
+        self.presenter.advance(now);
     }
 
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {

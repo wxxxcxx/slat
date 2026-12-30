@@ -250,7 +250,7 @@ impl StandInPresenter for RecordingStandIns {
             .push((stand_in, target));
         self.note(format!("standin:snapshot:{}", stand_in.0));
     }
-    fn animate_stand_in_frame(
+    fn begin_stand_in_flight(
         &mut self,
         _stand_in: StandIn,
         _target: Rect,

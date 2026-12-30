@@ -106,7 +106,7 @@ impl StandInPresenter for FlightRecordingStandIns {
         self.inner.set_stand_in_frame(stand_in, rect)
     }
 
-    fn animate_stand_in_frame(
+    fn begin_stand_in_flight(
         &mut self,
         stand_in: StandIn,
         target: DomainRect,
@@ -118,7 +118,7 @@ impl StandInPresenter for FlightRecordingStandIns {
             duration_ms,
         ));
         self.inner
-            .animate_stand_in_frame(stand_in, target, duration_ms)
+            .begin_stand_in_flight(stand_in, target, duration_ms)
     }
 
     fn stand_in_window_number(&self, stand_in: StandIn) -> Option<LogicalWindowId> {

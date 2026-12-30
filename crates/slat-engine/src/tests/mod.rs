@@ -5,4 +5,5 @@ mod observation;
 mod reconcile;
 mod tick;
 mod timeline;
+mod visible_frame_contract;
 mod write_settlement;

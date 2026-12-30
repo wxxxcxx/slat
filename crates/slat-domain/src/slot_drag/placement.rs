@@ -1,6 +1,6 @@
 use crate::{
-    ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemory, LogicalWindowId, Point,
-    Rect, SlotProfile, SpaceId,
+    ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemory, LogicalWindowId, Rect,
+    SlotProfile, SpaceId,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,70 +17,7 @@ pub struct SlotDragWindowRect {
     pub rect: Rect,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct SlotDragHandlePlacement {
-    pub space_id: SpaceId,
-    pub source_slot: usize,
-    pub source_window: LogicalWindowId,
-    pub slot_rect: Rect,
-    pub handle_rect: Rect,
-    /// The handle pixels the current window stack leaves visible
-    /// (ADR-0043 §2): `handle_rect` minus every occluding window above the
-    /// carrier, computed by the daemon with
-    /// [`crate::visible_rect_difference`] over the WindowServer's
-    /// front-to-back order. Empty means no pixel is reachable — the handle
-    /// is correctly hidden at this placement, whatever the reveal state
-    /// machine decides. The daemon fills this before delivering the
-    /// placement through the interaction port; it is the single input for
-    /// the Overlay input shape and the hover judgement.
-    pub visible_rects: Vec<Rect>,
-    /// Whether the daemon's reveal state machine currently presents the handle
-    /// (ADR-0043 §5). Hover reveal is a daemon-side decision — debounce timing
-    /// is not platform state — so the delivery is purely declarative: `true`
-    /// shows the layer and installs the input shape over `visible_rects`;
-    /// `false` hides it and passes every click through. A hidden handle stays
-    /// resident at its placement: the next reveal re-uses the same carrier.
-    pub revealed: bool,
-}
-
-impl SlotDragHandlePlacement {
-    /// The handle's pixels that fall outside the source Slot's own window
-    /// rect. The Underlay panel sits below real windows (ADR-0038 §4), so the
-    /// source window hides and swallows every pixel of the handle inside
-    /// `slot_rect`; only this strip is visible and clickable. `None` means the
-    /// handle has no overhang and therefore no reachable pixel at all.
-    ///
-    /// The handle hangs above the Slot's top edge (see [`handle_rect`]), so
-    /// under the current geometry this is the whole handle: none of it sits
-    /// inside the source window. The clip against `slot_rect.origin.y` keeps
-    /// the answer honest for a caller that hands in an overlapping handle, so
-    /// "uncovered" never claims a pixel the source window owns.
-    pub fn uncovered_rect(&self) -> Option<Rect> {
-        let handle_bottom = self.handle_rect.origin.y + self.handle_rect.size.height;
-        let height = handle_bottom.min(self.slot_rect.origin.y) - self.handle_rect.origin.y;
-        (height > 0.0 && self.handle_rect.size.width > 0.0).then(|| {
-            Rect::new(
-                self.handle_rect.origin.x,
-                self.handle_rect.origin.y,
-                self.handle_rect.size.width,
-                height,
-            )
-        })
-    }
-
-    /// The pixel a click, a probe or a user has to hit to reach the Underlay
-    /// through the tiling: the centre of [`Self::uncovered_rect`]. It is
-    /// always inside `handle_rect`, so the daemon's handle hit test accepts
-    /// it; what makes it reachable is that no real window covers it.
-    pub fn click_point(&self) -> Option<Point> {
-        self.uncovered_rect().map(|rect| {
-            Point::new(
-                rect.origin.x + rect.size.width / 2.0,
-                rect.origin.y + rect.size.height / 2.0,
-            )
-        })
-    }
-}
+pub use slat_platform_api::SlotDragHandlePlacement;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotDragContext<'a> {

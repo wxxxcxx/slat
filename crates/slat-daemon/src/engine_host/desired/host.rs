@@ -288,6 +288,7 @@ where
                 | DesiredDiff::Untracked
                 | DesiredDiff::SkippedUnstable
                 | DesiredDiff::ResumedStable { .. }
+                | DesiredDiff::DriftSuppressed { .. }
                 | DesiredDiff::Matched => {}
             }
         }

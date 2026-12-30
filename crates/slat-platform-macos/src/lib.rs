@@ -20,6 +20,7 @@ mod level_dispatch;
 mod overlay;
 mod platform;
 mod presentation;
+mod presentation_host;
 mod proxy;
 mod skylight;
 mod slot_grip;
@@ -58,6 +59,14 @@ pub use layers::{
 pub use overlay::OverlaySplitDividerFacts;
 pub use overlay::{OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts};
 pub use platform::MacosPlatform;
+pub use presentation_host::MacosPresentation;
+
+/// Build the implementation package's `Platform` seam with its stand-in
+/// carrier attached (must run on the AppKit main thread).
+pub fn build_platform() -> Result<MacosPlatform, String> {
+    let carrier = presentation_host::StandInProxyCarrier::new()?;
+    Ok(MacosPlatform::new().with_proxy_carrier(Box::new(carrier)))
+}
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
 pub use system_event_sources::{SystemEventSources, SystemPointerInput};

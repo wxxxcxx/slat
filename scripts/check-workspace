@@ -153,6 +153,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-platform-api/src/key_modifiers.rs"),
     Path("crates/slat-platform-api/src/observation.rs"),
     Path("crates/slat-platform-api/src/pointer.rs"),
+    Path("crates/slat-platform-api/src/presentation.rs"),
     Path("crates/slat-platform-api/src/ports/mod.rs"),
     Path("crates/slat-platform-api/src/ports/types.rs"),
     Path("crates/slat-platform-api/src/ports/read.rs"),
@@ -293,6 +294,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-platform-macos/src/hotkeys/manager.rs"),
     Path("crates/slat-platform-macos/src/hotkeys/types.rs"),
     Path("crates/slat-platform-macos/src/presentation.rs"),
+    Path("crates/slat-platform-macos/src/presentation_host.rs"),
     Path("crates/slat-platform-macos/src/toast/facts.rs"),
     Path("crates/slat-platform-macos/src/toast/mod.rs"),
     Path("crates/slat-platform-macos/src/system_event_sources.rs"),
@@ -433,6 +435,8 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use underlay::{SystemUnderlay, UnderlayLayerFacts, UnderlayPanelAttributes};",
         "pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, ModifierSnapshot};",
         "pub use platform::MacosPlatform;",
+        "pub use presentation_host::MacosPresentation;",
+        "pub fn build_platform() -> Result<MacosPlatform, String> {",
         "pub fn build_presenters(",
         "pub use system_event_sources::{SystemEventSources, SystemPointerInput};",
         "pub use system_focus_source::FocusChangeSignal;",
@@ -543,7 +547,7 @@ EXPECTED_PUBLIC_FACADE = {
         'pub enum StandInControlAction {',
         'pub enum InputEvent {',
         'pub trait Platform {',
-        'pub trait Presentation {',
+        'pub use presentation::{',
         'pub use controls::{ControlAvailability, StandInControl, StandInControlCapabilities};',
         'pub use key_modifiers::KeyModifiers;',
         'pub use observation::{',
@@ -910,6 +914,7 @@ MACOS_PRESENTATION_MODULES = {
     "level_dispatch",
     "overlay",
     "presentation",
+    "presentation_host",
     "slot_grip",
     "standin_controls",
     "system_interaction",
@@ -941,6 +946,36 @@ def check_platform_implementation_boundary() -> None:
                         f"primitive module {module} must not depend on presentation "
                         f"module {presentation}: {source}"
                     )
+
+
+def check_visible_frame_and_flight_contract() -> None:
+    pointer_geometry_roots = [
+        Path("crates/slat-daemon/src/engine_host/interaction"),
+        Path("crates/slat-daemon/src/engine_host/focus"),
+        Path("crates/slat-platform-macos/src/input_shape"),
+        Path("crates/slat-platform-macos/src/system_interaction"),
+    ]
+    for root in pointer_geometry_roots:
+        for source in root.rglob("*.rs"):
+            code = strip_rust_non_code(source.read_text(encoding="utf-8", errors="replace"))
+            if "observe_frames" in code:
+                fail(
+                    "observe_frames is convergence feedback only and must not feed "
+                    f"pointer/focus geometry: {source}"
+                )
+
+    standin_animation_sources = [
+        Path("crates/slat-platform-macos/src/system_standin/port.rs"),
+        Path("crates/slat-platform-macos/src/system_standin/fade.rs"),
+    ]
+    for source in standin_animation_sources:
+        code = strip_rust_non_code(source.read_text(encoding="utf-8", errors="replace"))
+        for token in ("NSAnimationContext", "CAMediaTimingFunction", ".animator()"):
+            if token in code:
+                fail(
+                    "stand-in flight/fade must be engine per-frame interpolation, not "
+                    f"AppKit animation ({token}): {source}"
+                )
 
 
 def check_swift_package() -> None:
@@ -1380,6 +1415,7 @@ def main() -> None:
     check_facades()
     check_window_space_worker_boundary()
     check_platform_implementation_boundary()
+    check_visible_frame_and_flight_contract()
     check_world_import_seams()
     check_debug_only_seams()
     check_timer_residue()

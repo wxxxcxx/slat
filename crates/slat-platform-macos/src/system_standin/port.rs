@@ -5,17 +5,13 @@ use super::helpers::{
 use super::presenter::SystemStandInPresenter;
 use super::space_move::{ZeroFlashOps, present_zero_flash};
 use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
-use block2::RcBlock;
-use objc2::rc::Retained;
-use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::{CAMediaTimingFunction, CATransaction};
+use objc2_quartz_core::CATransaction;
 use slat_domain::{
-    LogicalWindowId, ProxyInventory, Rect, STANDIN_FLIGHT_EASING_CONTROL_POINTS, Size,
-    SnapshotTarget, SpaceId, StandIn, StandInContent, StandInControlsPresentation, StandInLanding,
-    StandInMode, StandInPresenter, WindowId,
+    LogicalWindowId, ProxyInventory, Rect, Size, SnapshotTarget, SpaceId, StandIn, StandInContent,
+    StandInControlsPresentation, StandInLanding, StandInMode, StandInPresenter, WindowId,
 };
-use std::ptr::NonNull;
+use std::time::Instant;
 
 impl StandInPresenter for SystemStandInPresenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
@@ -196,11 +192,11 @@ impl StandInPresenter for SystemStandInPresenter {
     }
 
     /// Write one exact frame directly to Slat's own `NSWindow` (ADR-0046 as
-    /// amended by Item #155): the first takeoff position and the precise
-    /// landing target, plus Split Handle drag tracking (ADR-0047 §4). In-flight
-    /// transitions use [`Self::animate_stand_in_frame`] instead, so no AppKit
-    /// animation is cancelled or started here. The effect view resizes with
-    /// the window and its children track it by autoresizing.
+    /// amended by Item #155 and ADR-0047's 2026-12-30 Amendment): takeoff,
+    /// every engine-interpolated frame, the precise landing target and Split
+    /// Handle drag tracking all arrive here. No AppKit animation is started;
+    /// the effect view resizes with the window and its children track it by
+    /// autoresizing.
     fn set_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect) -> bool {
         let stand_in = legacy_logical_to_surface(stand_in);
         self.cancel_fade(stand_in);
@@ -234,82 +230,24 @@ impl StandInPresenter for SystemStandInPresenter {
         true
     }
 
-    /// Hand one stand-in flight to AppKit's animator (ADR-0047 Amendment). The
-    /// in-flight tween is first fixed at the window's current frame with a
-    /// zero-duration context (retarget/interrupt), then one `NSAnimationContext`
-    /// drives `window.animator().setFrame:display:YES` to the target over
-    /// `duration_ms` with the owner-accepted ease-out curve.
-    fn animate_stand_in_frame(
+    /// Start one stand-in frame timeline segment. The engine owns the
+    /// per-tick interpolation and writes every frame through
+    /// [`Self::set_stand_in_frame`]; the implementation package performs no
+    /// automatic AppKit animation. This handshake only confirms a proxy window
+    /// exists to take the frames.
+    fn begin_stand_in_flight(
         &mut self,
         stand_in: StandIn,
-        target: Rect,
-        duration_ms: u64,
-    ) -> bool {
-        self.animate_stand_in_frame_with_opacity(stand_in, target, duration_ms, None)
-    }
-
-    fn animate_stand_in_frame_with_opacity(
-        &mut self,
-        stand_in: StandIn,
-        target: Rect,
-        duration_ms: u64,
-        target_alpha: Option<f64>,
+        _target: Rect,
+        _duration_ms: u64,
     ) -> bool {
         let stand_in = legacy_logical_to_surface(stand_in);
         self.cancel_fade(stand_in);
-        let Some(window) = self
-            .proxies
-            .get(stand_in)
-            .map(|proxy| proxy.retained_window())
-        else {
-            return false;
-        };
-        let Ok(app_kit_rect) = self.app_kit_rect(target) else {
-            return false;
-        };
-        let fixed_frame = window.frame();
-        let size_changed = (fixed_frame.size.width - app_kit_rect.size.width).abs() > 0.5
-            || (fixed_frame.size.height - app_kit_rect.size.height).abs() > 0.5;
-        if size_changed && let Some(standin) = self.windows.get_mut(&stand_in) {
-            sync_overlay_size(
-                standin,
-                Size::new(fixed_frame.size.width, fixed_frame.size.height),
-            );
-        }
-        let cancel_window: Retained<NSWindow> = window.clone();
-        NSAnimationContext::runAnimationGroup(&RcBlock::new(
-            move |context: NonNull<NSAnimationContext>| {
-                let context = unsafe { context.as_ref() };
-                context.setDuration(0.0);
-                context.setAllowsImplicitAnimation(false);
-                cancel_window
-                    .animator()
-                    .setFrame_display(fixed_frame, false);
-            },
-        ));
-        let points = STANDIN_FLIGHT_EASING_CONTROL_POINTS;
-        let timing = CAMediaTimingFunction::functionWithControlPoints(
-            points[0], points[1], points[2], points[3],
-        );
-        let duration = duration_ms as f64 / 1000.0;
-        let animation_window: Retained<NSWindow> = window;
-        NSAnimationContext::runAnimationGroup(&RcBlock::new(
-            move |context: NonNull<NSAnimationContext>| {
-                let context = unsafe { context.as_ref() };
-                context.setDuration(duration);
-                context.setTimingFunction(Some(&timing));
-                context.setAllowsImplicitAnimation(true);
-                animation_window
-                    .animator()
-                    .setFrame_display(app_kit_rect, size_changed);
-                if let Some(alpha) = target_alpha {
-                    animation_window
-                        .animator()
-                        .setAlphaValue(alpha.clamp(0.0, 1.0));
-                }
-            },
-        ));
-        true
+        self.proxies.get(stand_in).is_some()
+    }
+
+    fn advance(&mut self, now: Instant) {
+        super::fade::advance_fades(self, now);
     }
 
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {

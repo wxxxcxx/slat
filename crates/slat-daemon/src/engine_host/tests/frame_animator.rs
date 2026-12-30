@@ -86,15 +86,14 @@ fn a_layout_transition_writes_frames_and_lands_on_the_target() {
     }
     assert!(!host.has_frame_animation_for(id));
     let frames = standins.stand_in_frames.borrow().clone();
-    assert_eq!(
-        frames.len(),
-        2,
-        "only the takeoff fix and the exact landing write touch setFrame"
+    assert!(
+        frames.len() > 2,
+        "the engine writes one interpolated frame per tick, not one AppKit tween"
     );
     assert_eq!(
         standins.stand_in_animations.borrow().len(),
         1,
-        "one AppKit animation is handed to the platform"
+        "one flight handoff is reported to the platform"
     );
     assert_eq!(
         frames.last().map(|(_, frame)| *frame),
@@ -133,9 +132,8 @@ fn an_axis_that_does_not_change_is_never_written() {
 
 #[test]
 fn the_per_frame_budget_limits_two_windows() {
-    // In-flight motion is owned by one AppKit animation per window, so the old
-    // per-tick write budget no longer gates stand-ins; all three windows hand
-    // off at takeoff and land their exact targets together.
+    // Each tick writes one interpolated frame per window; the flight handoff
+    // is one per window and the endpoint lands the exact targets together.
     let (mut host, _world, standins) = recording_host();
     let now = Instant::now();
     let ids = [WindowId(1), WindowId(2), WindowId(3)];
@@ -152,20 +150,20 @@ fn the_per_frame_budget_limits_two_windows() {
     assert_eq!(
         standins.stand_in_animations.borrow().len(),
         3,
-        "every window starts its AppKit animation at takeoff"
+        "every window hands off one flight at takeoff"
     );
     host.advance_frame_animations(now + Duration::from_millis(5));
     assert_eq!(
         standins.stand_in_frames.borrow().len(),
-        3,
-        "no extra setFrame while in flight"
+        6,
+        "one interpolated frame per window on the first tick"
     );
     host.advance_frame_animations(now + Duration::from_millis(310));
     assert!(host.active_stand_in_flight_windows().is_empty());
     assert_eq!(
         standins.stand_in_frames.borrow().len(),
-        6,
-        "three takeoff fixes plus three exact landing writes"
+        9,
+        "three takeoff fixes, three moving frames, three exact landings"
     );
 }
 
@@ -488,7 +486,7 @@ fn a_retarget_starts_from_the_current_visual_frame() {
     host.start_stand_in_frame_animation(logical, written, newest, now + Duration::from_millis(120));
     let animation = host.stand_in_frame_animation(logical).expect("retargeted");
     assert_eq!(
-        animation.origin, written,
+        animation.segment_from, written,
         "starts where the stand-in visually is"
     );
     assert_eq!(animation.target, newest);
@@ -524,7 +522,7 @@ fn an_unreadable_visual_frame_finishes_the_segment_then_starts_from_its_landing(
     let animation = host
         .stand_in_frame_animation(logical)
         .expect("one timeline");
-    assert_eq!(animation.origin, written);
+    assert_eq!(animation.segment_from, written);
     assert_eq!(animation.target, newest);
     for step in 6..=60 {
         host.advance_frame_animations(now + Duration::from_millis(step * 10));
@@ -576,7 +574,7 @@ fn three_retargets_keep_one_timeline_and_never_rewind() {
         let animation = host
             .stand_in_frame_animation(logical)
             .expect("still one timeline");
-        assert_eq!(animation.origin, visual);
+        assert_eq!(animation.segment_from, visual);
         assert_eq!(animation.target, target);
         assert_eq!(host.active_stand_in_flight_windows(), BTreeSet::from([id]));
     }

@@ -101,6 +101,10 @@ impl StandInHost {
         self.snapshots.start();
     }
 
+    pub(crate) fn advance(&mut self, now: std::time::Instant) {
+        self.presenter.advance(now);
+    }
+
     pub(crate) fn refresh_snapshots_if_due(&mut self, now: std::time::Instant) {
         self.snapshots.refresh_if_due(now);
     }

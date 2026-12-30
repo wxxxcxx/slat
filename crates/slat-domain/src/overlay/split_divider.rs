@@ -78,23 +78,7 @@ pub fn divider_rect(
     }
 }
 
-/// The three display states of a Split Divider (`.scratch/split-divider/spec.md`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SplitDividerState {
-    /// Pointer outside every visible pixel of the hot zone: painted nothing.
-    #[default]
-    Idle,
-    /// Pointer inside an un-occluded hot-zone pixel: half transparent.
-    Hover,
-    /// Mouse down on the revealed divider until mouse up: highlighted.
-    Dragging,
-}
-
-impl SplitDividerState {
-    pub const fn is_visible(self) -> bool {
-        !matches!(self, Self::Idle)
-    }
-}
+pub use slat_platform_api::SplitDividerState;
 
 /// Pure reveal state machine for one Split Divider. The caller judges pointer
 /// membership against the divider's visible difference and feeds the verdict

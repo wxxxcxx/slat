@@ -3,34 +3,7 @@ use super::primitives::{
     PresentationState, PresentationWindowLevel,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackdropState {
-    DragSource,
-    DragTarget,
-    DragTargetActive,
-    SplitResize,
-    Maximized,
-    Focused,
-}
-
-impl BackdropState {
-    pub const ALL: [Self; 6] = [
-        Self::DragSource,
-        Self::DragTarget,
-        Self::DragTargetActive,
-        Self::SplitResize,
-        Self::Maximized,
-        Self::Focused,
-    ];
-
-    /// Direct-manipulation states produced by a pointer gesture.
-    pub const fn is_drag(self) -> bool {
-        matches!(
-            self,
-            Self::DragSource | Self::DragTarget | Self::DragTargetActive
-        )
-    }
-}
+pub use slat_platform_api::BackdropState;
 
 /// One user-configurable backdrop colour.
 ///

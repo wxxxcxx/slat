@@ -115,21 +115,21 @@ pub trait StandInPresenter {
     /// than a competing frame command.
     fn begin_stand_in_frame_timeline(&mut self, _stand_in: StandIn, _target: Rect) {}
 
-    /// Write one exact frame directly. Used for takeoff placement, the exact
-    /// landing write and Split Handle drag tracking; in-flight transitions use
-    /// [`Self::animate_stand_in_frame`]. Returns whether a proxy window was
-    /// there to take the frame; `false` makes the caller stop the timeline and
-    /// report once (failures stay visible, engineering rule 5).
+    /// Write one exact frame directly. The engine calls this on every tick of
+    /// a frame timeline (takeoff, interpolated frames, exact landing) and for
+    /// Split Handle drag tracking. Returns whether a proxy window was there to
+    /// take the frame; `false` makes the caller stop the timeline and report
+    /// once (failures stay visible, engineering rule 5).
     fn set_stand_in_frame(&mut self, _stand_in: StandIn, _rect: Rect) -> bool {
         true
     }
 
-    /// Hand one stand-in transition to AppKit's window animator instead of
-    /// driving `setFrame` on the engine tick. The platform fixes the window at
-    /// its current frame to cancel any in-flight animation, then animates to
-    /// `target` over `duration_ms` with the owner-accepted ease-out curve.
-    /// Returns whether a proxy window was there to take the animation.
-    fn animate_stand_in_frame(
+    /// Start one stand-in frame timeline segment. The engine interpolates the
+    /// frame and opacity itself and writes every tick through
+    /// [`Self::set_stand_in_frame`] / [`Self::set_stand_in_opacity`]; the
+    /// platform performs no automatic animation and only confirms it owns a
+    /// proxy window for this stand-in.
+    fn begin_stand_in_flight(
         &mut self,
         _stand_in: StandIn,
         _target: Rect,
@@ -138,22 +138,12 @@ pub trait StandInPresenter {
         true
     }
 
-    /// Animate a stand-in's frame and optionally its opacity (`0.0..=1.0`) in
-    /// the same AppKit animation group so push-out/pull-back fades stay
-    /// synchronized with window motion.
-    fn animate_stand_in_frame_with_opacity(
-        &mut self,
-        stand_in: StandIn,
-        target: Rect,
-        duration_ms: u64,
-        _target_alpha: Option<f64>,
-    ) -> bool {
-        self.animate_stand_in_frame(stand_in, target, duration_ms)
-    }
+    /// Advance implementation-owned time state (fade-out lifetimes) to `now`.
+    /// The daemon injects the single tick's clock.
+    fn advance(&mut self, _now: std::time::Instant) {}
 
     /// End a stand-in's frame timeline bookkeeping (landed, cancelled or
-    /// interrupted). The cover stays where the last platform write or
-    /// in-flight animation left it.
+    /// interrupted). The cover stays where the last per-frame write left it.
     fn end_stand_in_frame_timeline(&mut self, _stand_in: StandIn) {}
 
     /// Set a stand-in window's opacity (`0.0..=1.0`). The Slot Drag lift uses

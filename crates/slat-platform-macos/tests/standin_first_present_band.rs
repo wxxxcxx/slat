@@ -480,6 +480,27 @@ fn main() {
         Some(true),
         "a fading stand-in passes pointer events through"
     );
+    let fade_start = Instant::now();
+    presenter.advance(fade_start);
+    assert_eq!(
+        presenter.stand_in_window_alpha(surface),
+        Some(1.0),
+        "the first tick anchors the fade at full opacity"
+    );
+    presenter.advance(fade_start + std::time::Duration::from_millis(250));
+    let mid_alpha = presenter
+        .stand_in_window_alpha(surface)
+        .expect("fading proxy");
+    assert!(
+        mid_alpha > 0.0 && mid_alpha < 1.0,
+        "the tick-driven fade moves opacity directly, got {mid_alpha}"
+    );
+    presenter.advance(fade_start + std::time::Duration::from_millis(600));
+    assert_eq!(
+        presenter.stand_in_window_alpha(surface),
+        Some(1.0),
+        "the finished fade restores the reusable proxy's opacity"
+    );
 
     // Interrupting mid-fade with a new present restores full opacity and
     // pointer handling at once and keeps the reused window on screen.
@@ -495,19 +516,15 @@ fn main() {
     );
     assert_eq!(presenter.presented_count(), 1);
 
-    // A short fade that finishes after an interrupting present must not hide
-    // the reused window: the generation token invalidates its completion.
+    // A short fade interrupted by a new present must not hide the reused
+    // window: cancelling the fade drops its generation.
     presenter.dismiss_with_fade(stand_in, 20);
     presenter.present(stand_in, rect, StandInContent::Snapshot(None));
-    let deadline = Instant::now() + std::time::Duration::from_millis(120);
-    while Instant::now() < deadline {
-        let until = objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(0.01);
-        objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(&until);
-    }
+    presenter.advance(Instant::now() + std::time::Duration::from_millis(100));
     assert_eq!(
         presenter.presented_count(),
         1,
-        "the cancelled fade completion must not hide the reused window"
+        "the cancelled fade must not hide the reused window"
     );
     assert_eq!(presenter.stand_in_window_alpha(surface), Some(1.0));
     assert_eq!(

@@ -6,15 +6,19 @@
 //! already use, and the asynchronous snapshot gate and per-tick state machines
 //! stay on the legacy path until ticket 07.
 
+mod carrier;
+
+use self::carrier::{PlaceDisposition, PlacementCarrier};
 use crate::{SystemDesktop, SystemWindowWriter};
 use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
     SpaceId, SpaceSwitchOutcome,
 };
 use slat_platform_api::{
-    Capabilities, DesktopCapabilities, FrameSample, HotkeyBinding, HotkeyConfigureReport,
-    InputEvent, MoveWindowsOutcome, PermissionState, Permissions, PlaceRequest, Platform,
-    PlatformError, PlatformWindow, SnapshotReadiness, SwitchMode, WriteIntent,
+    Capabilities, DesktopCapabilities, DisplayAndSpaceReading, FrameSample, HotkeyBinding,
+    HotkeyConfigureReport, InputEvent, MoveWindowsOutcome, PermissionState, Permissions,
+    PlaceRequest, Platform, PlatformError, PlatformWindow, SnapshotReadiness, SwitchMode,
+    WriteIntent,
 };
 use slat_platform_api::{
     PermissionReading, PointerWriting, SpaceSwitching, WindowReading, WindowSpaceMoving,
@@ -22,10 +26,24 @@ use slat_platform_api::{
 };
 use std::time::Instant;
 
+/// The stand-in carrier seam injected by the presentation side of the
+/// implementation package. Primitives never name presentation types.
+pub(crate) trait ProxyCarrier {
+    fn present_proxy(
+        &mut self,
+        window: PlatformWindow,
+        frame: Rect,
+        already_presented: bool,
+    ) -> bool;
+    fn dismiss_proxy(&mut self, window: PlatformWindow);
+}
+
 /// The macOS implementation package's `Platform` seam.
 pub struct MacosPlatform {
     desktop: SystemDesktop,
     writer: SystemWindowWriter,
+    carrier: PlacementCarrier,
+    proxy: Option<Box<dyn ProxyCarrier>>,
 }
 
 impl Default for MacosPlatform {
@@ -39,11 +57,35 @@ impl MacosPlatform {
         Self {
             desktop: SystemDesktop::new(),
             writer: SystemWindowWriter::new(),
+            carrier: PlacementCarrier::default(),
+            proxy: None,
         }
+    }
+
+    pub(crate) fn with_proxy_carrier(mut self, proxy: Box<dyn ProxyCarrier>) -> Self {
+        self.proxy = Some(proxy);
+        self
     }
 
     fn surface(window: PlatformWindow) -> Option<slat_core::WindowId> {
         u32::try_from(window.raw()).ok().map(slat_core::WindowId)
+    }
+
+    fn park_frame(&self, frame: Rect) -> Rect {
+        let displays = self.desktop.displays().unwrap_or_default();
+        let display = displays
+            .iter()
+            .find(|display| display.is_active)
+            .or_else(|| displays.first());
+        match display {
+            Some(display) => Rect::new(
+                display.frame.origin.x + display.frame.size.width - 1.0,
+                display.frame.origin.y + display.frame.size.height - 1.0,
+                frame.size.width,
+                frame.size.height,
+            ),
+            None => Rect::new(-10_000.0, -10_000.0, frame.size.width, frame.size.height),
+        }
     }
 }
 
@@ -68,18 +110,29 @@ impl Platform for MacosPlatform {
             .desktop
             .window_server_windows(&ids)
             .map_err(|error| PlatformError::Refused(error.to_string()))?;
-        let mut frames = Vec::with_capacity(alive.len());
-        for window in alive {
-            if let Some(handle) = windows
-                .iter()
-                .copied()
-                .find(|handle| Self::surface(*handle) == Some(window.id))
-            {
-                frames.push(FrameSample {
-                    window: handle,
-                    visible_frame: window.cg_bounds,
-                });
-            }
+        let alive_by_id: std::collections::BTreeMap<slat_core::WindowId, Option<Rect>> = alive
+            .into_iter()
+            .map(|window| {
+                let on_screen = window.cg_bounds.filter(|_| window.is_on_screen);
+                (window.id, on_screen)
+            })
+            .collect();
+        let mut frames = Vec::with_capacity(windows.len());
+        for handle in windows.iter().copied() {
+            let Some(surface) = Self::surface(handle) else {
+                continue;
+            };
+            // A handle omitted by WindowServer is Gone: omit it from the
+            // answer. A present handle keeps its sample, with `None` meaning
+            // invisible only.
+            let Some(real) = alive_by_id.get(&surface).copied() else {
+                continue;
+            };
+            let visible_frame = self.carrier.visible_frame(handle, real);
+            frames.push(FrameSample {
+                window: handle,
+                visible_frame,
+            });
         }
         Ok(frames)
     }
@@ -88,21 +141,69 @@ impl Platform for MacosPlatform {
         let Some(surface) = Self::surface(window) else {
             return;
         };
-        let _ = self.writer.write(
-            surface,
-            WriteIntent::place(request.frame, false).with_axes(request.axes),
-        );
+        let constraints = self
+            .desktop
+            .size_limits(surface)
+            .map(|limits| limits.to_core_constraints())
+            .unwrap_or_default();
+        match self
+            .carrier
+            .place(window, request.frame, request.phase, constraints)
+        {
+            PlaceDisposition::NoOp => {}
+            PlaceDisposition::WriteReal(frame) => {
+                let _ = self.writer.write(
+                    surface,
+                    WriteIntent::place(frame, request.constrain).with_axes(request.axes),
+                );
+            }
+            PlaceDisposition::PresentProxy {
+                frame,
+                already_presented,
+            } => {
+                let presented = self
+                    .proxy
+                    .as_mut()
+                    .is_some_and(|proxy| proxy.present_proxy(window, frame, already_presented));
+                if presented {
+                    let _ = self
+                        .writer
+                        .write(surface, WriteIntent::park(self.park_frame(frame)));
+                } else {
+                    self.carrier.fallback_real(window, frame);
+                    let _ = self.writer.write(
+                        surface,
+                        WriteIntent::place(frame, request.constrain).with_axes(request.axes),
+                    );
+                }
+            }
+        }
     }
 
-    fn hide(&mut self, _window: PlatformWindow) {
-        // Park geometry and carrier selection move into the implementation
-        // package with ticket 07; the legacy write chain keeps parking today.
+    fn hide(&mut self, window: PlatformWindow) {
+        let Some(surface) = Self::surface(window) else {
+            return;
+        };
+        let frame = self.carrier.last_frame(window).unwrap_or_default();
+        if self.carrier.hide(window)
+            && let Some(proxy) = self.proxy.as_mut()
+        {
+            proxy.dismiss_proxy(window);
+        }
+        let _ = self
+            .writer
+            .write(surface, WriteIntent::park(self.park_frame(frame)));
     }
 
     fn show(&mut self, window: PlatformWindow, frame: Rect) {
         let Some(surface) = Self::surface(window) else {
             return;
         };
+        if self.carrier.show(window, frame)
+            && let Some(proxy) = self.proxy.as_mut()
+        {
+            proxy.dismiss_proxy(window);
+        }
         let _ = self.writer.write(surface, WriteIntent::place(frame, false));
     }
 

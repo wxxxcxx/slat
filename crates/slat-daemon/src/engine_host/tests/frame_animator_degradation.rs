@@ -33,7 +33,7 @@ impl StandInPresenter for FailingStandIns {
         self.frames.borrow_mut().push((stand_in, rect));
         true
     }
-    fn animate_stand_in_frame(
+    fn begin_stand_in_flight(
         &mut self,
         _stand_in: StandIn,
         _target: Rect,
@@ -213,8 +213,8 @@ fn a_clamped_window_degrades_after_the_bounded_repair_and_reports_once() {
     }
     assert!(host.stand_in_frame_animation(logical).is_none());
     assert!(
-        ticks > 1,
-        "the AppKit flight runs to its deadline before the refused landing"
+        ticks >= 1,
+        "the refusal is observed on the first interpolated frame"
     );
     let events = diagnostics.0.borrow().clone();
     let degraded = events

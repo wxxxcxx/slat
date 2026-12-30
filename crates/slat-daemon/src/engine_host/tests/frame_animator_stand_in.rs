@@ -63,14 +63,13 @@ fn a_real_window_and_a_stand_in_write_on_the_same_tick() {
         let stand_frames = standins.stand_in_frames.borrow().len() - stand_before;
         assert_eq!(real_ops, 0, "the real window gets no per-frame write");
         assert_eq!(
-            stand_frames, 0,
-            "in-flight AppKit animation takes no per-frame setFrame"
+            stand_frames, 2,
+            "each tick writes one interpolated frame per stand-in"
         );
     }
-    assert_eq!(
-        standins.stand_in_frames.borrow().len(),
-        takeoff_frames,
-        "no stand-in frames written before the deadline"
+    assert!(
+        standins.stand_in_frames.borrow().len() > takeoff_frames,
+        "the stand-ins moved on the engine clock"
     );
 }
 
@@ -83,33 +82,32 @@ fn the_seam_ends_on_the_same_frame_in_the_same_tick() {
     host.start_stand_in_frame_animation(LogicalWindowId(2), from, to, now);
     let takeoff_frames = standins.stand_in_frames.borrow().len();
 
-    let mut landing_ticks = 0;
+    let mut end_ticks = [None; 2];
     for step in 1..=80u64 {
-        let stand_before = standins.stand_in_frames.borrow().len();
         host.advance_frame_animations(now + Duration::from_millis(step * 20));
-        let this_tick = standins.stand_in_frames.borrow().len() - stand_before;
-        if this_tick > 0 {
-            landing_ticks += 1;
-        }
-        if host.stand_in_frame_animation(LogicalWindowId(1)).is_none()
-            && host.stand_in_frame_animation(LogicalWindowId(2)).is_none()
+        for (index, id) in [LogicalWindowId(1), LogicalWindowId(2)]
+            .into_iter()
+            .enumerate()
         {
+            if end_ticks[index].is_none() && host.stand_in_frame_animation(id).is_none() {
+                end_ticks[index] = Some(step);
+            }
+        }
+        if end_ticks.iter().all(Option::is_some) {
             break;
         }
     }
     assert_eq!(
-        landing_ticks, 1,
-        "the seam lands in one tick, not across many"
+        end_ticks[0], end_ticks[1],
+        "both timelines end in the same tick"
     );
     assert!(
-        host.stand_in_frame_animation(LogicalWindowId(1)).is_none()
-            && host.stand_in_frame_animation(LogicalWindowId(2)).is_none(),
-        "both timelines end together"
+        end_ticks[0].is_some(),
+        "both timelines reach their deadline"
     );
-    assert_eq!(
-        standins.stand_in_frames.borrow().len(),
-        takeoff_frames + 2,
-        "only the two exact landing writes follow the takeoff fixes"
+    assert!(
+        standins.stand_in_frames.borrow().len() > takeoff_frames + 2,
+        "the engine writes interpolated frames before the exact landing"
     );
     let frames = standins.stand_in_frames.borrow().clone();
     for id in [LogicalWindowId(1), LogicalWindowId(2)] {
@@ -179,15 +177,15 @@ fn each_write_path_holds_its_own_frame_budget() {
         let before = standins.stand_in_frames.borrow().len();
         host.advance_frame_animations(now + Duration::from_millis(step * 20));
         assert_eq!(
-            before,
-            standins.stand_in_frames.borrow().len(),
-            "tick {step}: in-flight stand-ins write no frames"
+            standins.stand_in_frames.borrow().len() - before,
+            3,
+            "tick {step}: each of the three stand-ins writes one frame"
         );
     }
     host.advance_frame_animations(now + Duration::from_millis(310));
     assert_eq!(
         standins.stand_in_frames.borrow().len(),
-        takeoff_frames + 3,
+        takeoff_frames + 8 * 3 + 3,
         "all three land exact targets on the expiry tick"
     );
     assert!(
@@ -223,27 +221,40 @@ fn in_flight_ticks_write_no_frames_and_the_deadline_lands_exact_once() {
     let logical = LogicalWindowId(1);
     let (from, to) = move_segment(100.0);
     host.start_stand_in_frame_animation(logical, from, to, now);
-    let takeoff = standins.stand_in_frames.borrow().clone();
+    let mut previous = from;
     for step in 1..=6 {
+        let before = standins.stand_in_frames.borrow().len();
         host.advance_frame_animations(now + Duration::from_millis(step * 25));
+        let frames = standins.stand_in_frames.borrow();
         assert_eq!(
-            *standins.stand_in_frames.borrow(),
-            takeoff,
-            "tick {step}: in-flight geometry is owned by AppKit"
+            frames.len(),
+            before + 1,
+            "tick {step}: in-flight geometry writes one interpolated frame"
         );
+        let frame = frames.last().expect("moving frame").1;
+        assert_eq!(frame.size, from.size, "the stand-in only moves its origin");
+        assert!(
+            frame.origin.x >= previous.origin.x && frame.origin.x < to.origin.x,
+            "tick {step}: frame moves toward the target"
+        );
+        previous = frame;
         assert!(host.stand_in_frame_animation(logical).is_some());
     }
     host.advance_frame_animations(now + Duration::from_millis(300));
     assert!(host.stand_in_frame_animation(logical).is_none());
     assert_eq!(
-        *standins.stand_in_frames.borrow(),
-        vec![(logical, from), (logical, to)],
+        standins
+            .stand_in_frames
+            .borrow()
+            .last()
+            .map(|(_, frame)| *frame),
+        Some(to),
         "the deadline writes the exact target once"
     );
     assert_eq!(
         standins.stand_in_animations.borrow().len(),
         1,
-        "landing starts no second animation"
+        "landing starts no second flight handoff"
     );
 }
 

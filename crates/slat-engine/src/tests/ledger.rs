@@ -133,3 +133,35 @@ fn own_process_windows_never_enter_desired_ledger() {
     assert!(ledger.entry(own_win).is_none());
     assert_eq!(ledger.len(), 0);
 }
+
+#[test]
+fn drifted_only_fires_on_new_or_changed_deviation_and_manual_clear() {
+    let mut ledger = DesiredStateLedger::new(ProcessId(9999));
+    let id = win(20);
+    let target = rect(100.0, 50.0, 500.0, 600.0);
+    let drifted = rect(140.0, 50.0, 500.0, 600.0);
+    let drifted_more = rect(180.0, 50.0, 500.0, 600.0);
+    ledger.record_settled(id, WriteOutcome::Landed(target), LedgerWindowKind::Tiled);
+
+    assert!(matches!(
+        ledger.diff_window(id, drifted, false),
+        DesiredDiff::Drifted { .. }
+    ));
+    assert_eq!(
+        ledger.diff_window(id, drifted, false),
+        DesiredDiff::DriftSuppressed {
+            expected: target,
+            observed: drifted,
+        },
+        "the same steady deviation is reported once"
+    );
+    assert!(matches!(
+        ledger.diff_window(id, drifted_more, false),
+        DesiredDiff::Drifted { .. }
+    ));
+    ledger.clear_drift_suppression(id);
+    assert!(matches!(
+        ledger.diff_window(id, drifted_more, false),
+        DesiredDiff::Drifted { .. }
+    ));
+}

@@ -34,7 +34,7 @@ impl StandInPresenter for RecordingPlatformPresenter {
             .borrow_mut()
             .push((legacy_logical_to_surface(stand_in), controls));
     }
-    fn animate_stand_in_frame(
+    fn begin_stand_in_flight(
         &mut self,
         _stand_in: StandIn,
         _target: Rect,
@@ -119,7 +119,7 @@ impl StandInPresenter for FrameLedgerPresenter {
             .remove(&legacy_logical_to_surface(stand_in));
     }
 
-    fn animate_stand_in_frame(
+    fn begin_stand_in_flight(
         &mut self,
         stand_in: StandIn,
         target: DomainRect,

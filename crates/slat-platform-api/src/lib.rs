@@ -9,6 +9,7 @@ mod key_modifiers;
 mod observation;
 mod pointer;
 mod ports;
+mod presentation;
 mod space_switch;
 mod window;
 
@@ -26,6 +27,11 @@ pub use ports::{
     RecentWindowSnapshot, SpaceSwitching, WindowControlState, WindowFact, WindowFactAge,
     WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
     WriteIntent, WriteKind,
+};
+pub use presentation::{
+    BackdropState, BackdropSurface, BackdropSurfaceKey, PointerCursor, Presentation,
+    SlotDragHandlePlacement, SplitDividerState, SplitHandlePlacement, ToastDisplayAnchor,
+    ToastFrame, ToastLevel, ToastSpec, ToastText, visible_rect_difference,
 };
 pub use space_switch::SpaceSwitchAnimation;
 pub use window::{
@@ -362,12 +368,6 @@ pub trait Platform {
     fn soft_hint_policy(&self) -> SoftHintPolicy {
         SoftHintPolicy::Ignore
     }
-}
-
-/// Semantic presentation intents for Slat-owned surfaces.
-pub trait Presentation {
-    fn clear_interaction(&mut self);
-    fn set_standin_controls_enabled(&mut self, enabled: bool);
 }
 
 #[cfg(test)]

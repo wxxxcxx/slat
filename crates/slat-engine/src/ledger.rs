@@ -62,12 +62,18 @@ pub enum DesiredDiff {
     Matched,
     /// Floating window moved/resized externally: new frame accepted into ledger.
     FloatingAccepted { previous: Rect, observed: Rect },
-    /// Tiled or parked window drifted from its confirmed desired frame.
+    /// Tiled or parked window drifted from its confirmed desired frame. Fires
+    /// once for each new or changed deviation.
     Drifted {
         expected: Rect,
         observed: Rect,
         last_outcome: &'static str,
     },
+    /// The same deviation already reported for this window is still present.
+    /// Suppressed so a steady external offset never re-triggers per tick; the
+    /// next changed sample, desired change or manual reconcile starts a new
+    /// episode.
+    DriftSuppressed { expected: Rect, observed: Rect },
 }
 
 /// Per-window desired-state ledger owned by the engine.
@@ -76,6 +82,9 @@ pub struct DesiredStateLedger {
     own_pid: ProcessId,
     entries: BTreeMap<PlatformWindow, DesiredEntry>,
     pending_kinds: BTreeMap<PlatformWindow, LedgerWindowKind>,
+    /// Last deviation already reported per window, so `Drifted` only fires on
+    /// a new or changed deviation.
+    reported_drifts: BTreeMap<PlatformWindow, Rect>,
 }
 
 impl DesiredStateLedger {
@@ -84,6 +93,7 @@ impl DesiredStateLedger {
             own_pid,
             entries: BTreeMap::new(),
             pending_kinds: BTreeMap::new(),
+            reported_drifts: BTreeMap::new(),
         }
     }
 
@@ -190,11 +200,24 @@ impl DesiredStateLedger {
     pub fn forget(&mut self, window: PlatformWindow) {
         self.entries.remove(&window);
         self.pending_kinds.remove(&window);
+        self.reported_drifts.remove(&window);
     }
 
     pub fn retain_windows(&mut self, active: &BTreeSet<PlatformWindow>) {
         self.entries.retain(|id, _| active.contains(id));
         self.pending_kinds.retain(|id, _| active.contains(id));
+        self.reported_drifts.retain(|id, _| active.contains(id));
+    }
+
+    /// Let the next poll report a deviation for `window` even if it matches the
+    /// last one (manual reconcile or a fresh desired target).
+    pub fn clear_drift_suppression(&mut self, window: PlatformWindow) {
+        self.reported_drifts.remove(&window);
+    }
+
+    /// Let every window report its next deviation (manual reconcile).
+    pub fn clear_all_drift_suppressions(&mut self) {
+        self.reported_drifts.clear();
     }
 
     pub fn entry(&self, window: PlatformWindow) -> Option<&DesiredEntry> {
@@ -236,17 +259,29 @@ impl DesiredStateLedger {
             return DesiredDiff::SkippedUnstable;
         }
         if rectangles_within_tolerance(entry.frame, observed) {
+            self.reported_drifts.remove(&window);
             return DesiredDiff::Matched;
         }
         if entry.kind == LedgerWindowKind::Floating {
             let previous = entry.frame;
             entry.frame = observed;
+            self.reported_drifts.remove(&window);
             return DesiredDiff::FloatingAccepted { previous, observed };
         }
+        let expected = entry.frame;
+        let last_outcome = entry.last_outcome;
+        if self
+            .reported_drifts
+            .get(&window)
+            .is_some_and(|reported| rectangles_within_tolerance(*reported, observed))
+        {
+            return DesiredDiff::DriftSuppressed { expected, observed };
+        }
+        self.reported_drifts.insert(window, observed);
         DesiredDiff::Drifted {
-            expected: entry.frame,
+            expected,
             observed,
-            last_outcome: entry.last_outcome,
+            last_outcome,
         }
     }
 }

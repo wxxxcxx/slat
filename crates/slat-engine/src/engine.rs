@@ -10,6 +10,8 @@
 //! The engine knows only [`PlatformWindow`] handles; core logical identities never
 //! enter this crate. No clock is read here — every entry point takes `now`.
 
+mod visible;
+
 use crate::timeline::{FrameTimeline, FrameTimelineSpec, TimelineFrame};
 use crate::write_settlement::{
     ORIGIN_TOLERANCE, PendingWrite, SIZE_TOLERANCE, WriteOutcome, WriteSettlement,
@@ -24,7 +26,7 @@ use slat_platform_api::{
     FrameSample, InputEvent, Phase, PlaceRequest, Platform, PlatformWindow, Reach,
     SnapshotReadiness, WriteAxes,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 /// Wake reason delivered to [`Engine::wake`].
@@ -80,6 +82,15 @@ pub struct Engine<P: Platform> {
     timeline: FrameTimeline,
     last_observed: BTreeMap<PlatformWindow, Rect>,
     placed_targets: BTreeMap<PlatformWindow, Rect>,
+    /// Last desired target handed in for a window, so a Floating external
+    /// move can be told apart from a fresh desired change.
+    last_desired_targets: BTreeMap<PlatformWindow, Rect>,
+    /// Windows whose current desired visibility is Hidden: `hide` is issued
+    /// once on the shown→hidden edge, and `show` once on the reverse edge.
+    hidden_windows: BTreeSet<PlatformWindow>,
+    /// Set by a manual reconcile wake: the next converge may re-place through
+    /// an otherwise suppressed stable deviation.
+    force_recheck: bool,
     timeline_before: BTreeMap<PlatformWindow, Rect>,
     timeline_kinds: BTreeMap<PlatformWindow, LedgerWindowKind>,
     unreported_settled: Vec<WriteSettlement>,
@@ -101,6 +112,9 @@ impl<P: Platform> Engine<P> {
             timeline: FrameTimeline::new(config.timeline),
             last_observed: BTreeMap::new(),
             placed_targets: BTreeMap::new(),
+            last_desired_targets: BTreeMap::new(),
+            hidden_windows: BTreeSet::new(),
+            force_recheck: false,
             timeline_before: BTreeMap::new(),
             timeline_kinds: BTreeMap::new(),
             unreported_settled: Vec::new(),
@@ -154,12 +168,11 @@ impl<P: Platform> Engine<P> {
         self.last_now = Some(now);
         self.woken = false;
         let snapshot = self.platform.snapshot();
-        let mut handles = self.confirmer.pending_window_ids();
-        for window in self.timeline.active_windows() {
-            if !handles.contains(&window) {
-                handles.push(window);
-            }
-        }
+        let mut handles = BTreeSet::new();
+        handles.extend(self.confirmer.pending_window_ids());
+        handles.extend(self.timeline.active_windows());
+        handles.extend(self.ledger.windows());
+        let handles: Vec<PlatformWindow> = handles.into_iter().collect();
         let frames = if handles.is_empty() {
             Vec::new()
         } else {
@@ -179,25 +192,6 @@ impl<P: Platform> Engine<P> {
         }
     }
 
-    fn record_observed_frames(&mut self, frames: &[FrameSample]) {
-        let mut observed = BTreeMap::new();
-        for sample in frames {
-            if let Some(frame) = sample.visible_frame {
-                observed.insert(sample.window, frame);
-            }
-        }
-        for (window, frame) in &observed {
-            self.last_observed.insert(*window, *frame);
-        }
-        let settled = self.confirmer.advance(&observed);
-        for item in &settled {
-            let fallback = desired_ledger_kind(self.ledger.entry(item.window), None);
-            self.ledger
-                .record_settled(item.window, item.outcome, fallback);
-        }
-        self.unreported_settled.extend(settled);
-    }
-
     /// Phase two: advance writes, interpolation, confirmation, and the ledger
     /// from `desired`, then drive `platform.advance(now)`.
     pub fn converge(&mut self, now: Instant, desired: &DesiredState) -> ConvergenceReport {
@@ -208,6 +202,9 @@ impl<P: Platform> Engine<P> {
             .map(|item| (item.window, item.outcome))
             .collect();
         if self.config.write_desired {
+            let desired_ids: BTreeSet<PlatformWindow> =
+                desired.windows.iter().map(|window| window.id).collect();
+            self.retain_desired_membership(&desired_ids);
             for window in &desired.windows {
                 self.apply_desired_window(window, now);
             }
@@ -215,65 +212,10 @@ impl<P: Platform> Engine<P> {
         } else {
             self.advance_timeline(now);
         }
+        self.force_recheck = false;
         self.platform.advance(now);
         let converged = self.is_converged(desired);
         ConvergenceReport { settled, converged }
-    }
-
-    fn apply_desired_window(&mut self, window: &DesiredWindow, now: Instant) {
-        let handle = window.id;
-        let kind = ledger_kind_for(window);
-        let target = window.frame;
-        if self.timeline.is_active(handle) {
-            if self.timeline.target(handle) != Some(target) {
-                let from = self.timeline.frame_at(handle, now).unwrap_or(target);
-                self.timeline.begin(handle, from, target, now);
-                self.placed_targets.insert(handle, target);
-            }
-            return;
-        }
-        let observed = self
-            .last_observed
-            .get(&handle)
-            .copied()
-            .or_else(|| self.ledger.entry(handle).map(|entry| entry.frame))
-            .or_else(|| self.sample_current_frame(handle));
-        if let Some(entry) = self.ledger.entry(handle).copied() {
-            if entry.last_outcome == "stable"
-                && self.placed_targets.get(&handle) == Some(&target)
-                && !frames_close(entry.frame, target)
-            {
-                // A stable deviation only ends this write round. Re-issuing
-                // the same target every tick would fight the application's
-                // clamp; wait for the sample, the target, or a manual
-                // reconcile to change.
-                return;
-            }
-            if frames_close(entry.frame, target) {
-                return;
-            }
-        }
-        if self.placed_targets.get(&handle) == Some(&target) && self.confirmer.is_pending(handle) {
-            return;
-        }
-        let from = observed.unwrap_or(target);
-        if self.config.timeline.duration.is_zero() {
-            self.place(
-                handle,
-                target,
-                Phase::Arrived,
-                window.constrain,
-                Some(from),
-                kind,
-            );
-            self.placed_targets.insert(handle, target);
-        } else {
-            self.timeline_before.insert(handle, from);
-            self.timeline_kinds.insert(handle, kind);
-            self.timeline.begin(handle, from, target, now);
-            self.placed_targets.insert(handle, target);
-            self.confirmer_note(handle, kind);
-        }
     }
 
     fn advance_timeline(&mut self, now: Instant) {
@@ -354,19 +296,33 @@ impl<P: Platform> Engine<P> {
             return false;
         }
         desired.windows.iter().all(|window| {
-            if window.visibility == DesiredVisibility::Hidden {
+            if window.visibility == DesiredVisibility::Hidden
+                || self.hidden_windows.contains(&window.id)
+            {
                 return true;
             }
-            self.ledger.entry(window.id).is_some_and(|entry| {
-                frames_close(entry.frame, window.frame)
-                    || (entry.last_outcome == "stable"
-                        && self.placed_targets.get(&window.id) == Some(&window.frame))
-            })
+            let Some(entry) = self.ledger.entry(window.id) else {
+                return false;
+            };
+            let observed = self.last_observed.get(&window.id);
+            let target_match = frames_close(entry.frame, window.frame)
+                && observed.is_none_or(|sample| frames_close(*sample, window.frame));
+            let stable_suppressed = entry.last_outcome == "stable"
+                && self.placed_targets.get(&window.id) == Some(&window.frame)
+                && !frames_close(entry.frame, window.frame)
+                && observed.is_none_or(|sample| frames_close(*sample, entry.frame));
+            let floating_accepted = window.kind == DesiredWindowKind::Floating
+                && observed.is_some_and(|sample| frames_close(entry.frame, *sample));
+            target_match || stable_suppressed || floating_accepted
         })
     }
 
-    pub fn wake(&mut self, _reason: WakeReason) {
+    pub fn wake(&mut self, reason: WakeReason) {
         self.woken = true;
+        if matches!(reason, WakeReason::ManualReconcile) {
+            self.force_recheck = true;
+            self.ledger.clear_all_drift_suppressions();
+        }
     }
 
     pub fn is_woken(&self) -> bool {

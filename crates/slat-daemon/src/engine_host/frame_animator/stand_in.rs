@@ -55,18 +55,10 @@ where
             self.standins.set_stand_in_opacity(window_id, start_alpha);
         }
         let duration_ms = self.frame_animation_spec.duration.as_millis() as u64;
-        let ok = match opacity {
-            Some((_, end_alpha)) => self.standins.animate_stand_in_frame_with_opacity(
-                window_id,
-                to,
-                duration_ms,
-                Some(end_alpha),
-            ),
-            None => self
-                .standins
-                .animate_stand_in_frame(window_id, to, duration_ms),
-        };
-        if !ok {
+        if !self
+            .standins
+            .begin_stand_in_flight(window_id, to, duration_ms)
+        {
             self.degrade_stand_in_frame_animation(window_id, to);
         }
     }

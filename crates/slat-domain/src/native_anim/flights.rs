@@ -169,6 +169,7 @@ impl NativeAnim {
                     phase: FlightPhase::Queued,
                     opacity: None,
                     start,
+                    segment_from: begin.from,
                     last_written,
                 },
             );
@@ -211,6 +212,7 @@ impl NativeAnim {
                 phase: FlightPhase::Queued,
                 opacity,
                 start,
+                segment_from: from,
                 last_written,
             },
         );
@@ -305,6 +307,7 @@ impl NativeAnim {
             flight.target = to;
             flight.phase = FlightPhase::Flying;
             flight.start = Some(start);
+            flight.segment_from = from;
             flight.last_written = from;
             return first_takeoff;
         }
@@ -319,6 +322,7 @@ impl NativeAnim {
                 phase: FlightPhase::Flying,
                 opacity: None,
                 start: Some(start),
+                segment_from: from,
                 last_written: from,
             },
         );
@@ -345,6 +349,31 @@ impl NativeAnim {
                 spec.finished(elapsed).then_some((window_id, flight.target))
             })
             .collect()
+    }
+
+    /// The interpolated visible frame and optional opacity for one active
+    /// flight at `now`, using the engine's easing and interpolation math.
+    /// Returns `None` when the window has no active flight.
+    pub fn flight_sample_at(
+        &self,
+        window_id: LogicalWindowId,
+        spec: &FrameAnimationSpec,
+        now: Instant,
+    ) -> Option<(Rect, Option<f64>)> {
+        let flight = self.flights.get(&window_id)?;
+        let start = flight.start?;
+        let elapsed = now.saturating_duration_since(start);
+        let progress = if spec.duration.is_zero() {
+            1.0
+        } else {
+            (elapsed.as_secs_f64() / spec.duration.as_secs_f64()).clamp(0.0, 1.0)
+        };
+        let eased = slat_engine::ease_standin_flight(progress);
+        let frame = slat_engine::interpolate_frame(flight.segment_from, flight.target, eased);
+        let opacity = flight
+            .opacity
+            .map(|(from, to)| slat_engine::interpolate_opacity(from, to, eased));
+        Some((frame, opacity))
     }
 
     pub fn has_active_stand_in_flight(&self, window_id: LogicalWindowId) -> bool {

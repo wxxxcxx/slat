@@ -163,7 +163,7 @@ impl StandInPresenter for Presenter {
             proxies,
         }
     }
-    fn animate_stand_in_frame(
+    fn begin_stand_in_flight(
         &mut self,
         _stand_in: StandIn,
         _target: Rect,

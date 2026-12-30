@@ -76,6 +76,7 @@ where
         self.confirm_pending_control_actions_at(now);
         self.expire_standin_control_actions_at(now);
         self.standins.refresh_snapshots_if_due(now);
+        self.standins.advance(now);
         self.standins.drain_events();
         if !self.facts.effective_tiling_enabled() {
             self.appeared_write_confirmations.clear();
