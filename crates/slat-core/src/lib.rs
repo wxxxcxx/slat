@@ -14,6 +14,7 @@ mod geometry;
 mod ids;
 mod layout_params;
 mod navigation;
+mod protocol;
 mod space_lifecycle;
 
 pub use chain::{DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry};
@@ -38,6 +39,11 @@ pub use navigation::{
     SpaceTarget, active_display, adjacent_display, adjacent_space, adjacent_space_with_wrap,
     focus_display, resolve_display_target, resolve_space_target, resolve_space_target_from,
     space_at_index, space_strip_ordinal,
+};
+pub use protocol::{
+    ChainEdge, CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent, CoreMachine,
+    DisplayTopology, Effect, FocusSnapshot, FullscreenAction, LayoutRatioAction, Notification,
+    NotificationLevel, WindowFacts,
 };
 pub use space_lifecycle::{
     CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget, MoveSpaceOutcome, MoveSpaceTarget,

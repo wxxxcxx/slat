@@ -30,6 +30,16 @@ _避免_：Swift daemon、备用引擎宿主（两者都会造成第二个窗口
 Rust 已成为唯一 daemon/CLI，Swift 非 App production target、IPC server 与 `swift|rust` selector 已删除。仓库不提供运行时 backend 选择或 Swift fallback。
 _避免_：灰度双实现、永久 backend selector（两者都保留两套生产能力）
 
+### 核心语义协议（Semantic Core Protocol）
+
+**Semantic Core Protocol（核心语义接口）**：
+`slat-core` 暴露的纯状态机双入口协议：`handle_event(CoreEvent) -> Vec<Effect>`（异步系统事实入口）与 `handle_command(CoreCommand) -> (CommandOutcome, Vec<Effect>)`（同步命令入口）。核心无 IO、无时钟、无重试、无 `WindowLimits`、无像素级交互跟踪、无动画中间态、无 `Result` 式平台失败；布局可见性 `Effect` 只声明全量目标 `Place { id, frame }` 与 `Hide { id }`，不暴露 `Park`/`Unpark`/`Reach`/`clamping`/`axes`/`interactive` 等写入机制细节，全量 diff、三态渲染与 ADR-0047 替身动画均由平台层在接口以下完成。见 ADR-0048。
+_避免_：能力端口（`DesktopReading`/`WindowWriting` 属于旧平台能力级接缝）、引擎宿主状态机（核心与宿主分层）
+
+**Platform Event Guarantees（平台事件五条保证）**：
+平台适配层向核心 `handle_event` 推送 `CoreEvent` 时在接口以下兑现的五条语义契约：身份稳定（`LogicalWindowId` 存续期不变）、事实自洽（`WindowFacts` 完整且不含 `WindowLimits` 与 `Unknown`）、最终一致且不回退（不以旧代覆盖已确认事实、重复幂等）、无回声（常规写入与尺寸钳制不回流核心）、时序收敛（Space 切换与跨 Space 移动过渡期不发抖动中间事件）。见 ADR-0048。
+_避免_：原始 AX 事件流、事件去抖（去抖只是实现手段，不是语义保证）
+
 ### 布局（Layout）
 
 **Window Chain（窗口链）**：
@@ -267,6 +277,10 @@ _避免_：teardown all windows（常驻窗口不销毁）、presentation reset�
 一次焦点解析的纯结果：焦点在哪一层。取值 `tiling(WindowID)` / `floating(WindowID)` / `none`；平铺焦点不使用跨布局趟次的临时 NodeID。它**不被持久化**，系统里只有两个合法来源：**Focus Changed** 的事件轨迹（供连续消费者），以及一次**实时查询**（供命令开始时的来源解析、状态输出与规则解释）。实时查询出错、读不到或焦点不在受管窗口时，需要焦点的命令**不操作**并留一条有界诊断，绝不回退到任何旧值；状态输出里的焦点字段读失败即为空。
 _避免_：focus cache、focus state（两者都暗示内存里有第二份焦点真值）
 
+**Live Focus Truth vs MRU Focus History（焦点真值与 MRU 焦点历史）**：
+命令执行时刻的**权威焦点真值**与核心持有的**MRU 焦点历史**严格分离：权威焦点真值归平台层，在命令入口同步刷新并以 `FocusSnapshot` 随 `CoreCommand` 传入核心，读不到或不受管时保持 fail-closed；核心只维护 per-Space 的 MRU 焦点历史（最近聚焦排序），仅用于关窗、切层或切 Space 后的回落目标选择，绝不充当命令来源的缓存焦点。见 ADR-0048。
+_避免_：核心缓存焦点、用 MRU 替代 live focus read（前者会因异步通知延迟误操作过期窗口）
+
 **Focus Changed（焦点变化事件）**：
 系统焦点切到另一个窗口时产生的一次领域事件，目标是某个窗口或「读不到」。**同一 App 内切窗也产生该事件**——这是它与窗口激活通知的关键差别，也是领域层不必等下一趟对账才发现焦点换了的原因。短窗口内的连续回调合并为最后一个；读不到焦点窗时目标是「读不到」。
 _避免_：Window Activation（那是一次显式写入动作，不是事实通知）、focus poll（轮询得到的是实时查询，不是事件轨迹）
@@ -307,7 +321,7 @@ BelowNormal Underlay 的 padding ring 内绘制（最大化窗口覆盖其内部
 见 ADR-0029 与 ADR-0038。
 **Toast（瞬态提示）**：
 绘制在目标显示器上一块**独立常驻跨 Space** 的 `Floating` 透明窗口里、停留后自动淡出的一次性大字文本，只描述「刚发生了什么」的
-一个状态：Space 条里的位置（`3 / 4`）、Monocle 与平铺开关、暂停原因、当前 share、窗口层级、显示器名。
+一个状态：Space 条里的位置（`3 / 4`）、Maximize 与平铺开关、暂停原因、当前 share、窗口层级、显示器名。
 每块活跃显示器一个常驻窗口，collection behavior 固定为
 `CanJoinAllSpaces | Transient | IgnoresCycle | FullScreenAuxiliary`，整窗无条件点击穿透（`ignoresMouseEvents = true`）：
 窗口策略的唯一真相源是领域层 `ToastWindowPresentationSpec`，实际属性由 `ToastWindowFacts` 从 AppKit 显式回读。
