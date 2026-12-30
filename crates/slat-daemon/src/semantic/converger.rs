@@ -240,6 +240,7 @@ impl PlatformEventConverger {
         live: &LiveWindow,
         space: SpaceId,
         bundle_id: Option<String>,
+        constraints: slat_core::SizeConstraints,
         now: Instant,
     ) -> Option<(LogicalWindowId, bool, WorldFacts)> {
         let surface = live.id();
@@ -269,6 +270,7 @@ impl PlatformEventConverger {
             is_full_screen: live.is_full_screen,
             is_hidden: live.is_hidden,
             origin: WindowOrigin::Appeared,
+            constraints,
         };
 
         if let Some(existing) = self.windows.get(&logical_id) {

@@ -43,6 +43,28 @@ pub struct WindowLimits {
 }
 
 impl WindowLimits {
+    /// Convert known binding bounds into core `SizeConstraints`; an incomplete
+    /// or unknown bound is reported as `None` (unknown/unbounded for core).
+    pub fn to_core_constraints(self) -> slat_core::SizeConstraints {
+        let min = if self.min_width_known && self.min_height_known {
+            Some(slat_core::Size::new(
+                self.min_width.unwrap_or(0.0),
+                self.min_height.unwrap_or(0.0),
+            ))
+        } else {
+            None
+        };
+        let max = if self.max_width_known && self.max_height_known {
+            Some(slat_core::Size::new(
+                self.max_width.unwrap_or(0.0),
+                self.max_height.unwrap_or(0.0),
+            ))
+        } else {
+            None
+        };
+        slat_core::SizeConstraints { min, max }
+    }
+
     /// All dimensions are definitively unbounded.
     pub const fn unconstrained() -> Self {
         Self {
@@ -270,5 +292,55 @@ fn merge_maximum(
         (Some(current), None) => (Some(current), true),
         (None, Some(newer)) => (Some(newer), true),
         (None, None) => (None, true),
+    }
+}
+
+#[cfg(test)]
+mod constraints_tests {
+    use super::WindowLimits;
+    use slat_core::{Size, SizeConstraints};
+
+    #[test]
+    fn unknown_limits_report_no_binding_constraints() {
+        assert_eq!(
+            WindowLimits::unknown().to_core_constraints(),
+            SizeConstraints::default()
+        );
+    }
+
+    #[test]
+    fn partial_known_bounds_are_not_reported_as_binding() {
+        let limits = WindowLimits {
+            min_width: Some(200.0),
+            min_width_known: true,
+            min_height: Some(100.0),
+            min_height_known: false,
+            max_width: None,
+            max_width_known: false,
+            max_height: None,
+            max_height_known: false,
+        };
+        assert_eq!(limits.to_core_constraints(), SizeConstraints::default());
+    }
+
+    #[test]
+    fn complete_known_bounds_convert_to_binding_constraints() {
+        let limits = WindowLimits {
+            min_width: Some(200.0),
+            min_height: Some(100.0),
+            max_width: Some(800.0),
+            max_height: Some(600.0),
+            min_width_known: true,
+            min_height_known: true,
+            max_width_known: true,
+            max_height_known: true,
+        };
+        assert_eq!(
+            limits.to_core_constraints(),
+            SizeConstraints {
+                min: Some(Size::new(200.0, 100.0)),
+                max: Some(Size::new(800.0, 600.0)),
+            }
+        );
     }
 }

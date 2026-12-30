@@ -28,7 +28,7 @@ pub use display::{
 };
 pub use floating::{CoreFloatingLayer, WindowClass};
 pub use focus::{FocusCommand, FocusDirection, FocusOwner, SplitOrientation};
-pub use geometry::{Point, Rect, Size};
+pub use geometry::{Point, Rect, Size, SizeConstraints};
 pub use ids::{
     ContainerId, ContainerIdParseError, DisplayId, LogicalWindowId, NodeId, ProcessId, SpaceId,
     SpaceType, SurfaceId, WindowId, WindowLayer,
@@ -47,7 +47,8 @@ pub use protocol::{
     ChainEdge, CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams,
     CoreMachine, DEFAULT_CONTAINER_PADDING, DisplaySpaces, Effect, FocusSnapshot, FullscreenAction,
     LayoutRatioAction, Notification, NotificationLevel, WindowFacts, WindowOrigin, WorldFacts,
-    compute_slot_rects, directional_chain_neighbour, directional_chain_neighbour_with_wrapping,
+    compute_placement, compute_slot_rects, directional_chain_neighbour,
+    directional_chain_neighbour_with_wrapping,
 };
 pub use rules::{
     FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,

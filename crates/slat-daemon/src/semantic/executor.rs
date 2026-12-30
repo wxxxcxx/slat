@@ -174,7 +174,7 @@ impl PlatformEffectExecutor {
         };
         for effect in effects {
             match effect {
-                Effect::Place { id, frame } => targets.push((*id, *frame)),
+                Effect::Place { id, frame, .. } => targets.push((*id, *frame)),
                 Effect::Hide { id } => hide_targets.push(*id),
                 Effect::Focus { id } => focus_targets.push(*id),
                 Effect::Raise { id } => raise_targets.push(*id),

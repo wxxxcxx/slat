@@ -3,7 +3,7 @@
 //! No IO, no clock, no retries, no pixel tracking, no `WindowLimits`, and no
 //! platform failure enums may enter this module (ADR-0048).
 
-use super::layout::{CoreLayoutParams, compute_slot_rects};
+use super::layout::{CoreLayoutParams, compute_placement, compute_slot_rects};
 use super::{
     CommandKind, CommandOutcome, CommandRejection, CoreCommand, DisplaySpaces, Effect, WindowFacts,
     WorldFacts,
@@ -358,7 +358,15 @@ impl CoreMachine {
             &self.layout_params,
         )
         .into_iter()
-        .map(|(id, frame)| Effect::Place { id, frame })
+        .map(|(id, slot)| {
+            let constraints = self
+                .windows
+                .get(&id)
+                .map(|facts| facts.constraints)
+                .unwrap_or_default();
+            let frame = compute_placement(slot, constraints);
+            Effect::Place { id, frame, slot }
+        })
         .collect()
     }
 

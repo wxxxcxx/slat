@@ -6,7 +6,8 @@
 //! without regression, echo absorption, and temporal convergence.
 
 use crate::{
-    DisplayId, DisplayInfo, LogicalWindowId, ProcessId, Rect, SpaceId, SpaceInfo, WindowLayer,
+    DisplayId, DisplayInfo, LogicalWindowId, ProcessId, Rect, SizeConstraints, SpaceId, SpaceInfo,
+    WindowLayer,
 };
 
 /// Self-consistent display and Space topology snapshot delivered by the
@@ -65,11 +66,10 @@ pub enum WindowOrigin {
 
 /// Self-consistent window facts reported by the platform layer.
 ///
-/// This type intentionally excludes `WindowLimits` and live window frames:
-/// three-state rendering (`Normal` / `Centered` / `Snapshot Proxy`), size
-/// constraint evaluation, and frame readback belong strictly below the
-/// semantic boundary in the platform layer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// This type carries only binding size constraints (`None` = unknown/unbounded)
+/// and no live frame or presentation state: platform measurement, carrier
+/// selection, and frame readback belong strictly below the semantic boundary.
+#[derive(Debug, Clone, PartialEq)]
 pub struct WindowFacts {
     pub id: LogicalWindowId,
     pub pid: ProcessId,
@@ -92,6 +92,25 @@ pub struct WindowFacts {
     pub is_hidden: bool,
     /// How this window entered the snapshot, set by the platform layer.
     pub origin: WindowOrigin,
+    /// Binding size constraints reported by the platform; jitter within
+    /// tolerance is not a fact change.
+    pub constraints: SizeConstraints,
+}
+
+const CONSTRAINT_TOLERANCE: f64 = 2.0;
+
+fn constraints_close(lhs: SizeConstraints, rhs: SizeConstraints) -> bool {
+    fn option_size_close(lhs: Option<crate::Size>, rhs: Option<crate::Size>) -> bool {
+        match (lhs, rhs) {
+            (None, None) => true,
+            (Some(lhs), Some(rhs)) => {
+                (lhs.width - rhs.width).abs() <= CONSTRAINT_TOLERANCE
+                    && (lhs.height - rhs.height).abs() <= CONSTRAINT_TOLERANCE
+            }
+            _ => false,
+        }
+    }
+    option_size_close(lhs.min, rhs.min) && option_size_close(lhs.max, rhs.max)
 }
 
 impl WindowFacts {
@@ -112,6 +131,7 @@ impl WindowFacts {
             && self.is_minimized == other.is_minimized
             && self.is_full_screen == other.is_full_screen
             && self.is_hidden == other.is_hidden
+            && constraints_close(self.constraints, other.constraints)
     }
 
     /// Whether the window is eligible to participate in layout management.

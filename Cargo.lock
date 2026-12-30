@@ -694,6 +694,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "slat-engine"
+version = "0.3.0"
+dependencies = [
+ "slat-core",
+ "slat-platform-api",
+]
+
+[[package]]
 name = "slat-ipc"
 version = "0.3.0"
 dependencies = [
@@ -725,6 +733,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "slat-platform-api"
+version = "0.3.0"
+dependencies = [
+ "slat-core",
+]
+
+[[package]]
 name = "slat-system-probe"
 version = "0.3.0"
 dependencies = [
@@ -748,6 +763,7 @@ version = "0.3.0"
 dependencies = [
  "slat-core",
  "slat-domain",
+ "slat-platform-api",
 ]
 
 [[package]]

@@ -38,6 +38,7 @@ fn window_with(
         is_full_screen: false,
         is_hidden: false,
         origin: WindowOrigin::Appeared,
+        constraints: crate::SizeConstraints::default(),
     }
 }
 

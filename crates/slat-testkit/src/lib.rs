@@ -5,6 +5,7 @@
 
 mod desktop;
 mod observers;
+mod platform;
 mod scenario;
 #[cfg(test)]
 mod tests;
@@ -14,5 +15,6 @@ pub use desktop::{ScriptedDesktop, ScriptedDesktopState};
 pub use observers::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, FakeWindowObserver, RecordingDiagnostics,
 };
+pub use platform::{FakePlatform, FakePresentation};
 pub use scenario::{ParityHarness, ScriptedScenario, assert_parity};
 pub use writer::{ScriptedWindowWriter, ScriptedWrite, ScriptedWriteKind};

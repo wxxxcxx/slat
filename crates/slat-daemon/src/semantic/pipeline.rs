@@ -138,10 +138,19 @@ impl SemanticTilingPipeline {
         bundle_id: Option<String>,
         ctx: &mut SemanticExecutionContext<'_>,
     ) -> EffectExecutionSummary {
-        let Some((logical_id, is_new, world)) = self
-            .converger
-            .converge_window(generation, live, space, bundle_id, ctx.now)
-        else {
+        let constraints = ctx
+            .desktop
+            .size_limits(live.id())
+            .map(|limits| limits.to_core_constraints())
+            .unwrap_or_default();
+        let Some((logical_id, is_new, world)) = self.converger.converge_window(
+            generation,
+            live,
+            space,
+            bundle_id,
+            constraints,
+            ctx.now,
+        ) else {
             return EffectExecutionSummary {
                 skipped_unchanged: true,
                 ..EffectExecutionSummary::default()

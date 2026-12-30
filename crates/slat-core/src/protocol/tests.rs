@@ -26,6 +26,7 @@ fn standard_window(id: u64, space: u64) -> WindowFacts {
         is_full_screen: false,
         is_hidden: false,
         origin: WindowOrigin::Appeared,
+        constraints: crate::SizeConstraints::default(),
     }
 }
 
@@ -74,7 +75,7 @@ fn placed_frames(effects: &[Effect]) -> Vec<(LogicalWindowId, Rect)> {
     effects
         .iter()
         .filter_map(|effect| match effect {
-            Effect::Place { id, frame } => Some((*id, *frame)),
+            Effect::Place { id, frame, .. } => Some((*id, *frame)),
             _ => None,
         })
         .collect()
@@ -412,6 +413,7 @@ fn effect_variants_cover_all_semantic_intents() {
         Effect::Place {
             id: LogicalWindowId(1),
             frame: Rect::new(0.0, 0.0, 720.0, 900.0),
+            slot: Rect::new(0.0, 0.0, 720.0, 900.0),
         },
         Effect::Hide {
             id: LogicalWindowId(2),
@@ -657,4 +659,45 @@ fn apply_facts_records_focus_changes_in_mru_history() {
         core.mru_history(SpaceId(1)),
         Some(&[LogicalWindowId(1), LogicalWindowId(3), LogicalWindowId(2)][..])
     );
+}
+
+#[test]
+fn constraints_change_reemits_place_and_jitter_is_ignored() {
+    let (mut core, mut world) = single_display_machine(1000.0, 800.0, true);
+    let initial = world.add_window(&mut core, standard_window(1, 1));
+    assert!(matches!(
+        initial.as_slice(),
+        [Effect::Place { frame, slot, .. }] if *frame == *slot
+    ));
+
+    let mut constrained = standard_window(1, 1);
+    constrained.constraints = crate::SizeConstraints {
+        min: None,
+        max: Some(crate::Size::new(400.0, 800.0)),
+    };
+    let changed = world.update_window(&mut core, constrained.clone());
+    assert!(matches!(
+        changed.as_slice(),
+        [Effect::Place { id, frame, slot, .. }]
+            if *id == LogicalWindowId(1)
+                && *slot == Rect::new(0.0, 0.0, 1000.0, 800.0)
+                && *frame == Rect::new(300.0, 0.0, 400.0, 800.0)
+    ));
+
+    // Jitter within tolerance is not a constraint change and yields no Effect.
+    let mut jittered = constrained.clone();
+    jittered.constraints.max = Some(crate::Size::new(401.0, 800.0));
+    assert!(world.update_window(&mut core, jittered).is_empty());
+
+    // A significant constraint change triggers a new Place.
+    let mut resized = constrained;
+    resized.constraints.max = Some(crate::Size::new(300.0, 800.0));
+    let changed_again = world.update_window(&mut core, resized);
+    assert!(matches!(
+        changed_again.as_slice(),
+        [Effect::Place { frame, .. }] if *frame == Rect::new(350.0, 0.0, 300.0, 800.0)
+    ));
+
+    // Repeating the same facts snapshot remains idempotent.
+    assert!(world.apply(&mut core).is_empty());
 }

@@ -1,0 +1,312 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+//! Pure platform primitive seam: `Platform` and `Presentation` traits plus
+//! opaque platform handle and observation types. Depends only on `slat-core`.
+
+#![forbid(unsafe_code)]
+
+use slat_core::{
+    CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
+    SizeConstraints, SpaceId, SpaceSwitchOutcome, WindowLayer,
+};
+use std::time::Instant;
+
+/// Opaque platform window handle. Only the implementation package constructs
+/// or interprets its private payload; upper layers never parse its layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PlatformWindow(u64);
+
+impl PlatformWindow {
+    /// Implementation-package constructor; payload encoding stays private.
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlatformError {
+    Unsupported,
+    PermissionDenied,
+    TargetGone,
+    Refused(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SnapshotReadiness {
+    Ready(Snapshot),
+    Pending,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    pub windows: Vec<ObservedWindow>,
+    pub focus: Option<PlatformWindow>,
+    pub displays: Vec<slat_core::DisplaySpaces>,
+    pub permissions: Permissions,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObservedWindow {
+    pub handle: PlatformWindow,
+    pub pid: ProcessId,
+    pub space: Option<SpaceId>,
+    pub bundle_id: Option<String>,
+    pub app_name: Option<String>,
+    pub title: Option<String>,
+    pub subrole: Option<String>,
+    pub layer: WindowLayer,
+    pub is_standard: bool,
+    pub is_resizable: bool,
+    pub has_titlebar: bool,
+    pub is_minimized: bool,
+    pub is_full_screen: bool,
+    pub is_hidden: bool,
+    pub constraints: SizeConstraints,
+}
+
+/// Actual visible frame sample (real window or stand-in); `None` means
+/// invisible only, never Gone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameSample {
+    pub window: PlatformWindow,
+    pub visible_frame: Option<Rect>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaceRequest {
+    pub frame: Rect,
+    pub axes: WriteAxes,
+    pub reach: Reach,
+    pub constrain: bool,
+    pub interactive: bool,
+    pub phase: Phase,
+    pub pid: Option<ProcessId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Moving,
+    Arrived,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteAxes {
+    Full,
+    PositionOnly,
+    SizeOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    Visible,
+    OffSpace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    pub external_window_management: bool,
+    pub hide_is_real: bool,
+    pub geometry_write_synchronous: bool,
+    pub desktops: DesktopCapabilities,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesktopCapabilities {
+    pub switch: bool,
+    pub move_window: bool,
+    pub create: bool,
+    pub destroy: bool,
+    pub reorder: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionState {
+    Granted,
+    Denied,
+    NotDetermined,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Permissions {
+    pub accessibility: PermissionState,
+    pub screen_recording: PermissionState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchMode {
+    Instant,
+    Slide,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveWindowsOutcome {
+    Dispatched,
+    Unsupported,
+    Failed,
+    Indeterminate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArrowKey {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// Platform-neutral physical key identity; the implementation package maps it
+/// to its OS key code table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PhysicalKey {
+    Letter(char),
+    Digit(u8),
+    Function(u8),
+    Arrow(ArrowKey),
+    Return,
+    Escape,
+    Tab,
+    Space,
+    Other(u32),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct HotkeyModifiers {
+    pub super_key: bool,
+    pub alt: bool,
+    pub ctrl: bool,
+    pub shift: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HotkeyChord {
+    pub key: PhysicalKey,
+    pub modifiers: HotkeyModifiers,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HotkeyBinding {
+    pub id: u32,
+    pub chord: HotkeyChord,
+    pub consume: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HotkeyBindingFailure {
+    pub id: u32,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HotkeyConfigureReport {
+    pub applied: usize,
+    pub failures: Vec<HotkeyBindingFailure>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerButton {
+    Left,
+    Right,
+    Middle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerPhase {
+    Down,
+    Drag,
+    Move,
+    Up,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointerInputEvent {
+    pub phase: PointerPhase,
+    pub button: PointerButton,
+    pub point: Point,
+    pub modifiers: HotkeyModifiers,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StandInControlAction {
+    Minimize,
+    Fullscreen,
+    Close,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum InputEvent {
+    Hotkey {
+        id: u32,
+    },
+    Pointer(PointerInputEvent),
+    ControlAction {
+        window: PlatformWindow,
+        action: StandInControlAction,
+    },
+}
+
+/// Pure OS primitive seam. Implementations own no convergence state.
+pub trait Platform {
+    fn prepare_snapshot(&mut self);
+    fn snapshot(&mut self) -> SnapshotReadiness;
+    fn observe_frames(
+        &mut self,
+        windows: &[PlatformWindow],
+    ) -> Result<Vec<FrameSample>, PlatformError>;
+    fn place(&mut self, window: PlatformWindow, request: PlaceRequest);
+    fn hide(&mut self, window: PlatformWindow);
+    fn show(&mut self, window: PlatformWindow, frame: Rect);
+    fn raise(&mut self, window: PlatformWindow);
+    fn activate(&mut self, window: PlatformWindow);
+    fn focus(&mut self, window: PlatformWindow);
+    fn minimize(&mut self, window: PlatformWindow);
+    fn press_minimize_button(&mut self, window: PlatformWindow);
+    fn enter_fullscreen(&mut self, window: PlatformWindow);
+    fn exit_fullscreen(&mut self, window: PlatformWindow);
+    fn press_fullscreen_button(&mut self, window: PlatformWindow);
+    fn close(&mut self, window: PlatformWindow);
+    fn terminate_application(&mut self, pid: ProcessId);
+    fn warp_pointer(&mut self, point: Point) -> Result<(), PlatformError>;
+    fn switch_space(
+        &mut self,
+        display: &DisplayId,
+        target: SpaceId,
+        mode: SwitchMode,
+        duration_ms: u32,
+        origin: Option<SpaceId>,
+    ) -> SpaceSwitchOutcome;
+    fn create_space(&mut self, display: &DisplayId) -> CreateSpaceOutcome;
+    fn destroy_space(
+        &mut self,
+        display: &DisplayId,
+        space: SpaceId,
+        index: usize,
+    ) -> DestroySpaceOutcome;
+    fn move_space(
+        &mut self,
+        display: &DisplayId,
+        space: SpaceId,
+        target_index: usize,
+    ) -> MoveSpaceOutcome;
+    fn move_windows_to_space(
+        &mut self,
+        windows: &[PlatformWindow],
+        space: SpaceId,
+    ) -> MoveWindowsOutcome;
+    fn configure_hotkeys(&mut self, bindings: &[HotkeyBinding]) -> HotkeyConfigureReport;
+    fn drain_input(&mut self) -> Vec<InputEvent>;
+    fn advance(&mut self, now: Instant);
+    fn next_deadline(&self) -> Option<Instant>;
+    fn capabilities(&self) -> Capabilities;
+    fn permissions(&mut self) -> Permissions;
+}
+
+/// Semantic presentation intents for Slat-owned surfaces.
+pub trait Presentation {
+    fn clear_interaction(&mut self);
+    fn set_standin_controls_enabled(&mut self, enabled: bool);
+}

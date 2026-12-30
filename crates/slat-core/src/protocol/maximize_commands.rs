@@ -91,6 +91,7 @@ impl CoreMachine {
         effects.push(Effect::Place {
             id: target,
             frame: max_rect,
+            slot: max_rect,
         });
         effects.push(Effect::Focus { id: target });
         effects.push(Effect::Raise { id: target });

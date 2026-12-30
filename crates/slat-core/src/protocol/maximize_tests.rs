@@ -25,6 +25,7 @@ fn standard_window(id: u64, space: u64) -> WindowFacts {
         is_full_screen: false,
         is_hidden: false,
         origin: WindowOrigin::Appeared,
+        constraints: crate::SizeConstraints::default(),
     }
 }
 
@@ -97,6 +98,7 @@ fn maximize_enter_emits_place_and_hide_leaves_dialogs_visible_and_blocks_tiling_
     assert!(effects.contains(&Effect::Place {
         id: LogicalWindowId(1),
         frame: Rect::new(15.0, 15.0, 970.0, 770.0),
+        slot: Rect::new(15.0, 15.0, 970.0, 770.0),
     }));
     // Standard sibling window 2 is hidden; non-standard dialog 3 is NOT hidden.
     assert!(effects.contains(&Effect::Hide {

@@ -43,13 +43,21 @@ impl Notification {
 /// execute.
 ///
 /// Layout effects (`Place` and `Hide`) declare the full target visibility set
-/// for affected windows on each pass. The platform layer diffs against its
-/// previous state, skips unchanged targets, and orchestrates three-state
-/// rendering, stand-in animations, and fallback chains.
+/// for affected windows on each pass. `Place.frame` is the core-computed
+/// attained placement; `Place.slot` is the container slot frame used by
+/// daemon geometry (backdrop/divider/slot drag handle) and never by the
+/// convergence engine. The platform layer diffs against its previous state,
+/// skips unchanged targets, and selects its own presentation carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
-    /// Place a managed window at its target slot frame.
-    Place { id: LogicalWindowId, frame: Rect },
+    /// Place a managed window at its core-computed attained frame.
+    Place {
+        id: LogicalWindowId,
+        frame: Rect,
+        /// Container slot frame for daemon presentation geometry; Engine uses
+        /// only `frame`.
+        slot: Rect,
+    },
     /// Hide a managed window from the active view (e.g. background windows
     /// during Maximize or future tag hiding).
     Hide { id: LogicalWindowId },

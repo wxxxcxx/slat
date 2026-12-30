@@ -1,0 +1,100 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+//! Platform-independent convergence engine: per-tick derived desired state,
+//! convergence ledger, write settlement, animation timeline and interpolation.
+
+#![forbid(unsafe_code)]
+
+use slat_core::{DisplayId, Point, ProcessId, Rect, Size, SpaceId};
+use slat_platform_api::PlatformWindow;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesiredState {
+    pub windows: Vec<DesiredWindow>,
+    pub focus: Option<PlatformWindow>,
+    pub intents: Vec<WindowIntent>,
+}
+
+impl Default for DesiredState {
+    fn default() -> Self {
+        Self {
+            windows: Vec::new(),
+            focus: None,
+            intents: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesiredWindow {
+    pub id: PlatformWindow,
+    pub frame: Rect,
+    pub visibility: DesiredVisibility,
+    pub kind: DesiredWindowKind,
+    pub constrain: bool,
+    pub fullscreen: Option<bool>,
+    pub desktop: Option<DesktopTarget>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesiredVisibility {
+    Shown,
+    Hidden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesiredWindowKind {
+    Tiled,
+    Floating,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesktopTarget {
+    Space(SpaceId),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum WindowIntent {
+    Raise(PlatformWindow),
+    Minimize(PlatformWindow),
+    Fullscreen {
+        id: PlatformWindow,
+        enter: bool,
+    },
+    Close(PlatformWindow),
+    QuitApp(ProcessId),
+    SwitchSpace {
+        display: DisplayId,
+        target: SpaceId,
+    },
+    MoveToSpace {
+        id: PlatformWindow,
+        space: SpaceId,
+    },
+    CreateSpace {
+        display: DisplayId,
+    },
+    DestroySpace {
+        display: DisplayId,
+        space: SpaceId,
+        index: usize,
+    },
+    MoveSpace {
+        display: DisplayId,
+        space: SpaceId,
+        target_index: usize,
+    },
+    WarpPointer(Point),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WriteOutcome {
+    Landed(Rect),
+    Clamped(Rect),
+    Stable(Rect),
+    Unstable(Rect),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SizeTolerance {
+    pub value: Size,
+}

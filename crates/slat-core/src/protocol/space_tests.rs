@@ -26,6 +26,7 @@ fn standard_window(id: u64, space: u64) -> WindowFacts {
         is_full_screen: false,
         is_hidden: false,
         origin: WindowOrigin::Appeared,
+        constraints: crate::SizeConstraints::default(),
     }
 }
 
@@ -162,10 +163,12 @@ fn switch_space_and_move_to_space_emit_semantic_effects_and_reflow_background_sp
     assert!(moved_effects.contains(&Effect::Place {
         id: LogicalWindowId(2),
         frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        slot: Rect::new(0.0, 0.0, 1000.0, 800.0),
     }));
     assert!(moved_effects.contains(&Effect::Place {
         id: LogicalWindowId(1),
         frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        slot: Rect::new(0.0, 0.0, 1000.0, 800.0),
     }));
 }
 

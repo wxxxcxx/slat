@@ -24,6 +24,17 @@ impl Size {
     }
 }
 
+/// Normalized binding size constraints reported in [`crate::WindowFacts`].
+///
+/// `None` means no known bound; for core layout calculations an unknown bound
+/// is equivalent to unbounded. Whether the platform keeps measuring an
+/// unknown bound is a platform concern and never enters core.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SizeConstraints {
+    pub min: Option<Size>,
+    pub max: Option<Size>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Rect {
     pub origin: Point,
