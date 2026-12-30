@@ -11,7 +11,7 @@ use slat_core::{
 };
 use slat_platform_api::{
     Capabilities, DesktopCapabilities, FrameSample, HotkeyBinding, HotkeyConfigureReport,
-    InputEvent, MoveWindowsOutcome, PermissionState, Permissions, PlaceRequest, Platform,
+    InputEvent, MoveWindowsOutcome, PermissionState, Permissions, Phase, PlaceRequest, Platform,
     PlatformError, PlatformWindow, SnapshotReadiness, SwitchMode,
 };
 use std::cell::RefCell;
@@ -31,6 +31,8 @@ fn win(id: u64) -> PlatformWindow {
 struct FakePlatformState {
     frames: BTreeMap<PlatformWindow, Rect>,
     places: Vec<(PlatformWindow, PlaceRequest)>,
+    last_places: BTreeMap<PlatformWindow, (Rect, Phase)>,
+    sync_place_frames: bool,
     advanced: Vec<Instant>,
     snapshot_pending: bool,
 }
@@ -45,6 +47,8 @@ impl TestPlatform {
         let state = Rc::new(RefCell::new(FakePlatformState {
             frames: BTreeMap::new(),
             places: Vec::new(),
+            last_places: BTreeMap::new(),
+            sync_place_frames: false,
             advanced: Vec::new(),
             snapshot_pending: false,
         }));
@@ -86,6 +90,16 @@ impl Platform for TestPlatform {
     }
     fn place(&mut self, window: PlatformWindow, request: PlaceRequest) {
         let mut state = self.state.borrow_mut();
+        // Declarative idempotence: a repeat of the same target and phase is a
+        // no-op and never restarts a transition.
+        let key = (request.frame, request.phase);
+        if state.last_places.get(&window) == Some(&key) {
+            return;
+        }
+        state.last_places.insert(window, key);
+        if state.sync_place_frames {
+            state.frames.insert(window, request.frame);
+        }
         state.places.push((window, request));
     }
     fn hide(&mut self, _window: PlatformWindow) {}
@@ -197,6 +211,22 @@ fn engine(max_rounds: u32) -> (Engine<TestPlatform>, Rc<RefCell<FakePlatformStat
     let mut config = EngineConfig::new(ProcessId(999));
     config.max_settle_rounds = max_rounds;
     (Engine::with_config(platform, config), state)
+}
+
+fn timed_engine(duration_ms: u64) -> (Engine<TestPlatform>, Rc<RefCell<FakePlatformState>>) {
+    let (platform, state) = TestPlatform::new();
+    let mut config = EngineConfig::new(ProcessId(999));
+    config.timeline = FrameTimelineSpec {
+        duration: Duration::from_millis(duration_ms),
+    };
+    (Engine::with_config(platform, config), state)
+}
+
+fn assert_close(actual: f64, expected: f64, label: &str) {
+    assert!(
+        (actual - expected).abs() < 1e-6,
+        "{label}: {actual} != {expected}"
+    );
 }
 
 #[test]
@@ -343,4 +373,219 @@ fn engine_calls_platform_advance_and_wake_marks_state() {
     assert_eq!(state.borrow().advanced, vec![t0]);
     engine.wake(WakeReason::Input);
     assert!(engine.is_woken());
+}
+
+#[test]
+fn fake_time_engine_places_eased_moving_frames_and_lands_the_exact_endpoint() {
+    let (mut engine, state) = timed_engine(100);
+    let handle = win(20);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let target = rect(400.0, 0.0, 100.0, 100.0);
+    {
+        let mut fake = state.borrow_mut();
+        fake.sync_place_frames = true;
+        fake.frames.insert(handle, from);
+    }
+    let t0 = Instant::now();
+    for step in 0..=6 {
+        let now = t0 + Duration::from_millis(step * 20);
+        let _ = engine.observe(now);
+        let _ = engine.converge(now, &desired(handle, target));
+    }
+    let places = state.borrow().places.clone();
+    assert_eq!(
+        places.len(),
+        6,
+        "five moving ticks then one arrival: {places:?}"
+    );
+    let expected_x = [
+        0.0,
+        400.0 * 0.488,
+        400.0 * 0.7814336893307299,
+        400.0 * 0.9336872958228805,
+        400.0 * 0.9914041416831615,
+        400.0,
+    ];
+    for (index, ((window, request), expected)) in places.iter().zip(expected_x).enumerate() {
+        assert_eq!(*window, handle);
+        assert_close(request.frame.origin.x, expected, &format!("place {index}"));
+        let expected_phase = if index == 5 {
+            Phase::Arrived
+        } else {
+            Phase::Moving
+        };
+        assert_eq!(request.phase, expected_phase, "place {index}");
+    }
+    let last = places.last().expect("arrival");
+    assert_eq!(last.1.frame, target, "arrival is the exact target frame");
+}
+
+#[test]
+fn fake_time_engine_same_target_and_phase_is_noop_and_never_restarts() {
+    let (mut engine, state) = timed_engine(100);
+    let handle = win(21);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let target = rect(400.0, 0.0, 100.0, 100.0);
+    {
+        let mut fake = state.borrow_mut();
+        fake.sync_place_frames = true;
+        fake.frames.insert(handle, from);
+    }
+    let t0 = Instant::now();
+    let _ = engine.observe(t0);
+    engine.converge(t0, &desired(handle, target));
+    let at_40 = t0 + Duration::from_millis(40);
+    let _ = engine.observe(at_40);
+    engine.converge(at_40, &desired(handle, target));
+    let after_40 = state.borrow().places.len();
+    assert_eq!(after_40, 2);
+
+    // Repeating the same desired target at the same instant must not restart
+    // the transition or re-place the same moving frame.
+    engine.converge(at_40, &desired(handle, target));
+    assert_eq!(state.borrow().places.len(), after_40);
+
+    let at_60 = t0 + Duration::from_millis(60);
+    let _ = engine.observe(at_60);
+    engine.converge(at_60, &desired(handle, target));
+    let at_100 = t0 + Duration::from_millis(100);
+    let _ = engine.observe(at_100);
+    engine.converge(at_100, &desired(handle, target));
+    let places = state.borrow().places.clone();
+    assert_close(
+        places.last().expect("arrival").1.frame.origin.x,
+        400.0,
+        "landed at the target",
+    );
+    assert_eq!(places.last().expect("arrival").1.phase, Phase::Arrived);
+    assert!(
+        !places
+            .iter()
+            .skip(1)
+            .any(|(_, request)| request.phase == Phase::Moving && request.frame == from)
+    );
+
+    // A repeat after the arrival is a no-op too: no second Arrived write.
+    let arrivals_before = places
+        .iter()
+        .filter(|(_, request)| request.phase == Phase::Arrived)
+        .count();
+    engine.converge(at_100, &desired(handle, target));
+    let at_120 = t0 + Duration::from_millis(120);
+    let _ = engine.observe(at_120);
+    engine.converge(at_120, &desired(handle, target));
+    let after = state.borrow().places.clone();
+    assert_eq!(
+        after
+            .iter()
+            .filter(|(_, request)| request.phase == Phase::Arrived)
+            .count(),
+        arrivals_before,
+        "same target and phase must not place again"
+    );
+    assert_eq!(after, places);
+}
+
+#[test]
+fn fake_time_engine_retarget_continues_from_the_current_visible_frame() {
+    let (mut engine, state) = timed_engine(100);
+    let handle = win(22);
+    let from = rect(0.0, 0.0, 100.0, 100.0);
+    let first = rect(400.0, 0.0, 100.0, 100.0);
+    let second = rect(0.0, 300.0, 100.0, 100.0);
+    {
+        let mut fake = state.borrow_mut();
+        fake.sync_place_frames = true;
+        fake.frames.insert(handle, from);
+    }
+    let t0 = Instant::now();
+    for millis in [0, 20, 40, 50] {
+        let now = t0 + Duration::from_millis(millis);
+        let _ = engine.observe(now);
+        engine.converge(now, &desired(handle, first));
+    }
+    let before_retarget = state.borrow().places.len();
+    let half = state
+        .borrow()
+        .frames
+        .get(&handle)
+        .copied()
+        .expect("visible frame");
+    assert_close(half.origin.x, 400.0 * 0.8722017480412668, "half way");
+
+    let retarget_at = t0 + Duration::from_millis(50);
+    let _ = engine.observe(retarget_at);
+    engine.converge(retarget_at, &desired(handle, second));
+    {
+        let fake = state.borrow();
+        assert_eq!(
+            fake.frames.get(&handle),
+            Some(&half),
+            "retarget keeps the visible frame"
+        );
+        assert_eq!(
+            fake.places.len(),
+            before_retarget,
+            "the same moving frame is a no-op place"
+        );
+    }
+
+    let at_70 = t0 + Duration::from_millis(70);
+    let _ = engine.observe(at_70);
+    engine.converge(at_70, &desired(handle, second));
+    let moving = state.borrow().places.last().expect("moving").1;
+    assert_eq!(moving.phase, Phase::Moving);
+    assert!(moving.frame.origin.x < half.origin.x);
+    assert!(moving.frame.origin.y > half.origin.y);
+    assert_ne!(
+        moving.frame, from,
+        "retarget never jumps back to the origin"
+    );
+
+    let landed_at = retarget_at + Duration::from_millis(100);
+    let _ = engine.observe(landed_at);
+    engine.converge(landed_at, &desired(handle, second));
+    let places = state.borrow().places.clone();
+    let last = places.last().expect("arrival");
+    assert_eq!(last.1.phase, Phase::Arrived);
+    assert_eq!(last.1.frame, second, "lands the newest target exactly");
+    assert!(
+        !places
+            .iter()
+            .any(|(_, request)| request.phase == Phase::Arrived && request.frame == first),
+        "the superseded target never lands"
+    );
+}
+
+#[test]
+fn fake_time_engine_frame_sequence_is_reproducible_for_identical_inputs() {
+    fn run(t0: Instant) -> Vec<(PlatformWindow, PlaceRequest)> {
+        let (mut engine, state) = timed_engine(100);
+        let handle = win(23);
+        let from = rect(0.0, 0.0, 100.0, 100.0);
+        let first = rect(400.0, 0.0, 100.0, 100.0);
+        let second = rect(0.0, 300.0, 100.0, 100.0);
+        {
+            let mut fake = state.borrow_mut();
+            fake.sync_place_frames = true;
+            fake.frames.insert(handle, from);
+        }
+        for step in 0..=12 {
+            let now = t0 + Duration::from_millis(step * 20);
+            let target = if step < 4 { first } else { second };
+            let _ = engine.observe(now);
+            engine.converge(now, &desired(handle, target));
+        }
+        state.borrow().places.clone()
+    }
+
+    let t0 = Instant::now();
+    let first = run(t0);
+    let second = run(t0);
+    assert_eq!(first, second, "identical input sequences reproduce exactly");
+    let shifted = run(t0 + Duration::from_secs(7 * 60 * 60));
+    assert_eq!(
+        first, shifted,
+        "injected absolute time must not change the frame sequence"
+    );
 }

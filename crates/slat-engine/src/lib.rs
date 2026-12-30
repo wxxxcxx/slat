@@ -19,7 +19,10 @@ mod tests;
 use slat_core::{DisplayId, Point, ProcessId, Rect, Size, SpaceId};
 use slat_platform_api::PlatformWindow;
 
-pub use animation::{ease_out_cubic, interpolate_frame};
+pub use animation::{
+    STANDIN_FLIGHT_EASING_CONTROL_POINTS, ease_out_cubic, ease_standin_flight, interpolate_frame,
+    interpolate_opacity,
+};
 pub use engine::{ConvergenceReport, Engine, EngineConfig, ObservationReport, WakeReason};
 pub use ledger::{
     DesiredDiff, DesiredEntry, DesiredStateLedger, LedgerWindowKind, ShadowDiffStats,
@@ -28,7 +31,9 @@ pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, PassOrigin, ReconcileGate, ReconcileScheduler,
 };
 pub use tick::{IDLE_FALLBACK_INTERVAL, TickInputs, next_loop_deadline, next_tick_deadline};
-pub use timeline::{FrameTimeline, FrameTimelineSpec, TimelineFrame};
+pub use timeline::{
+    FrameTimeline, FrameTimelineSpec, InterruptedFlight, OpacityFade, TimelineFrame, TimelineSample,
+};
 pub use write_settlement::{
     DEFAULT_MAX_SETTLE_ROUNDS, PendingWrite, WriteOutcome, WriteSettlement,
     WriteSettlementConfirmer,

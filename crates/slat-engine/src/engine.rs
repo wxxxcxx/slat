@@ -280,7 +280,7 @@ impl<P: Platform> Engine<P> {
         let steps = self.timeline.advance(now);
         for step in steps {
             match step {
-                TimelineFrame::Moving { window, frame } => {
+                TimelineFrame::Moving { window, frame, .. } => {
                     self.platform.place(
                         window,
                         PlaceRequest {
@@ -294,7 +294,7 @@ impl<P: Platform> Engine<P> {
                         },
                     );
                 }
-                TimelineFrame::Arrived { window, frame } => {
+                TimelineFrame::Arrived { window, frame, .. } => {
                     let before = self.timeline_before.remove(&window);
                     let kind = self
                         .timeline_kinds
