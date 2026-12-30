@@ -237,3 +237,21 @@ fn maximize_auto_exits_on_sibling_focus_target_close_new_window_and_view_hide() 
             .any(|e| matches!(e, Effect::Place { id, .. } if *id == LogicalWindowId(4)))
     );
 }
+
+#[test]
+fn maximize_place_respects_binding_constraints() {
+    let (mut core, mut world) = machine_two_spaces();
+    let mut window = standard_window(1, 1);
+    window.constraints = crate::SizeConstraints {
+        min: None,
+        max: Some(crate::Size::new(400.0, 300.0)),
+    };
+    world.add_window(&mut core, window);
+
+    let (_, effects) = core.handle_command(CoreCommand::new(CommandKind::Maximize, focus_of(1)));
+    assert!(effects.contains(&Effect::Place {
+        id: LogicalWindowId(1),
+        frame: Rect::new(300.0, 250.0, 400.0, 300.0),
+        slot: Rect::new(15.0, 15.0, 970.0, 770.0),
+    }));
+}

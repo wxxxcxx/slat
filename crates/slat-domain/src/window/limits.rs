@@ -43,21 +43,38 @@ pub struct WindowLimits {
 }
 
 impl WindowLimits {
-    /// Convert known binding bounds into core `SizeConstraints`; an incomplete
-    /// or unknown bound is reported as `None` (unknown/unbounded for core).
+    /// Convert known binding bounds into core `SizeConstraints`; a single
+    /// known axis is reported with `0.0` on the unknown axis, which core treats
+    /// as unbounded, and both axes unknown stays `None`.
     pub fn to_core_constraints(self) -> slat_core::SizeConstraints {
-        let min = if self.min_width_known && self.min_height_known {
+        let min = if self.min_width_known || self.min_height_known {
             Some(slat_core::Size::new(
-                self.min_width.unwrap_or(0.0),
-                self.min_height.unwrap_or(0.0),
+                if self.min_width_known {
+                    self.min_width.unwrap_or(0.0)
+                } else {
+                    0.0
+                },
+                if self.min_height_known {
+                    self.min_height.unwrap_or(0.0)
+                } else {
+                    0.0
+                },
             ))
         } else {
             None
         };
-        let max = if self.max_width_known && self.max_height_known {
+        let max = if self.max_width_known || self.max_height_known {
             Some(slat_core::Size::new(
-                self.max_width.unwrap_or(0.0),
-                self.max_height.unwrap_or(0.0),
+                if self.max_width_known {
+                    self.max_width.unwrap_or(0.0)
+                } else {
+                    0.0
+                },
+                if self.max_height_known {
+                    self.max_height.unwrap_or(0.0)
+                } else {
+                    0.0
+                },
             ))
         } else {
             None
@@ -309,7 +326,7 @@ mod constraints_tests {
     }
 
     #[test]
-    fn partial_known_bounds_are_not_reported_as_binding() {
+    fn partial_known_bounds_preserve_known_axis() {
         let limits = WindowLimits {
             min_width: Some(200.0),
             min_width_known: true,
@@ -320,7 +337,13 @@ mod constraints_tests {
             max_height: None,
             max_height_known: false,
         };
-        assert_eq!(limits.to_core_constraints(), SizeConstraints::default());
+        assert_eq!(
+            limits.to_core_constraints(),
+            SizeConstraints {
+                min: Some(Size::new(200.0, 0.0)),
+                max: None,
+            }
+        );
     }
 
     #[test]

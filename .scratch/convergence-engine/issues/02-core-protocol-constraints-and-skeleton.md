@@ -26,3 +26,7 @@ Requires: none
   - 仍未完成：macOS 实现包绑定约束边界测试与软约束过滤配置接口；domain `containment` 模块删除（与 07 呈现吸收耦合）；因此保持 claimed。
 
 - 2026-12-30 第三轮：补 `WindowLimits::to_core_constraints` 3 个单测（未知/部分已知/完整已知）；勾选已完成验收项；仍缺 macOS 边界钳回/学习测试与 domain containment 删除，保持 claimed。
+- 2026-12-30 评审（w-code-review）：
+  - 规范轴 subagent 无法读取已提交 diff（工具仅看工作树），未完成规范轴 findings。
+  - 规格轴发现并已修：maximize 绕过 core 达成位置（改为 `compute_placement(max_rect, constraints)` 并加单测）；部分已知约束被整块丢弃（改为保留已知轴，未知轴 0 按无界处理并更新单测）。
+  - 仍未修：约束上报只在 `semantic/pipeline.rs`（非 live `engine_host` 路径），快照闸门未纳入约束测量，`PlatformWindow::from_raw/raw` 暂无 generation，`slat-testkit` 仍依赖 domain（待 06 迁移）。

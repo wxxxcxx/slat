@@ -1,6 +1,7 @@
 //! Pure per-window Maximize state transitions, focus-driven auto-exit
 //! (ADR-0023 Amendment), and view-hide exit invariant for [`CoreMachine`].
 
+use super::layout::compute_placement;
 use super::{CommandOutcome, CommandRejection, CoreMachine, Effect};
 use crate::{LogicalWindowId, Rect, SpaceId};
 
@@ -59,6 +60,7 @@ impl CoreMachine {
         };
 
         let max_rect = self.maximize_target_rect(visible_frame);
+        let constraints = facts.constraints;
         let hide_ids: Vec<LogicalWindowId> = self
             .spaces
             .get(&space)
@@ -90,7 +92,7 @@ impl CoreMachine {
         }
         effects.push(Effect::Place {
             id: target,
-            frame: max_rect,
+            frame: compute_placement(max_rect, constraints),
             slot: max_rect,
         });
         effects.push(Effect::Focus { id: target });
