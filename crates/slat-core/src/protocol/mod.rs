@@ -7,7 +7,9 @@
 mod commands;
 mod effects;
 mod events;
+mod layout;
 mod machine;
+mod tiling_commands;
 
 #[cfg(test)]
 mod tests;
@@ -18,4 +20,7 @@ pub use commands::{
 };
 pub use effects::{Effect, Notification, NotificationLevel};
 pub use events::{CoreEvent, DisplayTopology, WindowFacts};
+pub use layout::{
+    CoreLayoutParams, DEFAULT_CONTAINER_PADDING, compute_slot_rects, directional_chain_neighbour,
+};
 pub use machine::CoreMachine;

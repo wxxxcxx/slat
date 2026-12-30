@@ -148,18 +148,24 @@ where
             LayoutFactSource::Live => {
                 let writer =
                     control_grace_writer(&self.writer, &self.identity, self.control_grace());
-                match self.spaces.layout_pass_state(space, self.focus_owner()) {
-                    Some((tree, memory)) => slat_domain::apply_settled_layout_with_transitions(
-                        &tree,
-                        facts,
-                        &registry_reader,
-                        &writer,
-                        &self.desktop_diagnostics,
-                        &mut self.standins,
-                        memory,
-                        self.presentation.as_mut(),
-                        pass_now,
-                    ),
+                match self
+                    .spaces
+                    .layout_pass_targets(space, display.visible_frame)
+                {
+                    Some((targets, config, memory)) => {
+                        slat_domain::apply_settled_targets_with_transitions(
+                            &targets,
+                            &config,
+                            facts,
+                            &registry_reader,
+                            &writer,
+                            &self.desktop_diagnostics,
+                            &mut self.standins,
+                            memory,
+                            self.presentation.as_mut(),
+                            pass_now,
+                        )
+                    }
                     None => (LayoutPassReport::default(), Vec::new()),
                 }
             }

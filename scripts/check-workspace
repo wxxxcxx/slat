@@ -60,6 +60,7 @@ EXPECTED_DEPS = {
     "slat-daemon": {
         ("serde_json", "normal"),
         ("slat-config", "normal"),
+        ("slat-core", "normal"),
         ("slat-domain", "normal"),
         ("slat-ipc", "normal"),
         ("slat-platform", "normal"),
@@ -118,6 +119,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-core/src/protocol/commands.rs"),
     Path("crates/slat-core/src/protocol/effects.rs"),
     Path("crates/slat-core/src/protocol/events.rs"),
+    Path("crates/slat-core/src/protocol/layout.rs"),
     Path("crates/slat-core/src/protocol/machine.rs"),
     Path("crates/slat-core/src/protocol/mod.rs"),
     Path("crates/slat-core/src/space_lifecycle.rs"),

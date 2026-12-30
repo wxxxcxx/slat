@@ -98,12 +98,12 @@ pub use layout::{
     TransitionInterruption, WindowTileState, accommodates,
     apply_interactive_layout_with_presentation, apply_maximize_exit_placements,
     apply_maximize_layout, apply_settled_layout_with_transitions,
-    apply_settled_preview_with_transitions, calculate_offscreen_rect, classify_settle_write_axes,
-    constrained_maximize_target_rect, cover_transition, evaluate_window_state,
-    evaluate_window_state_with_frame, land_transition_window, land_transition_window_off_space,
-    maximize_target_rect, maximized_border_rect, plan_maximize_exit_placements,
-    planned_window_write, preview_interactive_layout, push_out_rect_for_sibling,
-    rectangles_within_tolerance,
+    apply_settled_preview_with_transitions, apply_settled_targets_with_transitions,
+    calculate_offscreen_rect, classify_settle_write_axes, constrained_maximize_target_rect,
+    cover_transition, evaluate_window_state, evaluate_window_state_with_frame,
+    land_transition_window, land_transition_window_off_space, maximize_target_rect,
+    maximized_border_rect, plan_maximize_exit_placements, planned_window_write,
+    preview_interactive_layout, push_out_rect_for_sibling, rectangles_within_tolerance,
 };
 pub use layout_presentation::{
     AnimationRoute, CompletionDisposition, InstantPresentation, LandingRequest, LayoutChangeKind,

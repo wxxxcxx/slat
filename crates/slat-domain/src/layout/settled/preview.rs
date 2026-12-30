@@ -134,23 +134,51 @@ pub fn preview_settled_layout(
     desktop: &dyn WindowReading,
     diagnostics: &dyn DiagnosticsReporting,
     memory: &mut LayoutMemory,
-    _now: Instant,
+    now: Instant,
 ) -> SettledPreview {
     let layouts = tree.compute_layout(screen_bounds);
+    let targets: Vec<(LogicalWindowId, Rect)> = tree
+        .all_leaves()
+        .into_iter()
+        .filter_map(|(node_id, window_id)| {
+            layouts.get(&node_id).copied().map(|rect| (window_id, rect))
+        })
+        .collect();
+    preview_settled_targets(
+        &targets,
+        layouts,
+        &tree.config,
+        screen_bounds,
+        desktop,
+        diagnostics,
+        memory,
+        now,
+    )
+}
+
+/// Compute what one settled pass would do for an explicit list of target slot
+/// rectangles (`Effect::Place` declarations from the pure core).
+#[allow(clippy::too_many_arguments)]
+pub fn preview_settled_targets(
+    targets: &[(LogicalWindowId, Rect)],
+    layouts: HashMap<crate::NodeId, Rect>,
+    config: &LayoutConfig,
+    screen_bounds: Rect,
+    desktop: &dyn WindowReading,
+    diagnostics: &dyn DiagnosticsReporting,
+    memory: &mut LayoutMemory,
+    _now: Instant,
+) -> SettledPreview {
     let mut entries = Vec::new();
     let mut fact_read_errors = 0usize;
-    for (node_id, window_id) in tree.all_leaves() {
-        let Some(container_rect) = layouts.get(&node_id).copied() else {
-            continue;
-        };
+    for &(window_id, container_rect) in targets {
         let previous = memory.last_applied.get(&window_id).copied();
         let pending_landing = memory.pending_landing(window_id);
 
         let live = match desktop.live_window(legacy_logical_to_surface(window_id)) {
             Ok(Some(live)) => live,
             Ok(None) => {
-                let effect =
-                    unavailable_fallback_effect(container_rect, screen_bounds, &tree.config);
+                let effect = unavailable_fallback_effect(container_rect, screen_bounds, config);
                 entries.push(settled_entry(
                     window_id,
                     None,
@@ -169,8 +197,7 @@ pub fn preview_settled_layout(
                     None,
                 );
                 fact_read_errors += 1;
-                let effect =
-                    unavailable_fallback_effect(container_rect, screen_bounds, &tree.config);
+                let effect = unavailable_fallback_effect(container_rect, screen_bounds, config);
                 entries.push(settled_entry(
                     window_id,
                     None,
@@ -204,7 +231,7 @@ pub fn preview_settled_layout(
             live.frame,
             container_rect,
             screen_bounds,
-            &tree.config,
+            config,
         );
         let effect = LayoutEffect::from_state(&state);
         let already_applied = previous == Some(effect);

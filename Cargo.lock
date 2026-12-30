@@ -676,6 +676,7 @@ version = "0.3.0"
 dependencies = [
  "serde_json",
  "slat-config",
+ "slat-core",
  "slat-domain",
  "slat-ipc",
  "slat-platform",

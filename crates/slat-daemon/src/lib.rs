@@ -26,6 +26,9 @@ mod level_dispatch;
 mod lifecycle;
 mod profile_store;
 mod rpc;
+#[cfg_attr(not(test), allow(dead_code))]
+// vertical slice wired into EngineHost cutovers in Tickets 05-09
+mod semantic;
 mod snapshot_worker;
 mod standin_host;
 #[cfg(test)]

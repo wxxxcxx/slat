@@ -39,7 +39,10 @@ pub use report::{
 };
 #[cfg(test)]
 pub use settled::{SettledDiffAction, SettledPreview, SettledPreviewEntry, preview_settled_layout};
-pub use settled::{apply_settled_layout_with_transitions, apply_settled_preview_with_transitions};
+pub use settled::{
+    apply_settled_layout_with_transitions, apply_settled_preview_with_transitions,
+    apply_settled_targets_with_transitions,
+};
 pub use transitions::{
     FrameTransition, InterruptibleLayoutPresentation, TransitionInterruption, cover_transition,
     land_transition_window, land_transition_window_off_space,

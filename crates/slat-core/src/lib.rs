@@ -41,9 +41,10 @@ pub use navigation::{
     space_at_index, space_strip_ordinal,
 };
 pub use protocol::{
-    ChainEdge, CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent, CoreMachine,
-    DisplayTopology, Effect, FocusSnapshot, FullscreenAction, LayoutRatioAction, Notification,
-    NotificationLevel, WindowFacts,
+    ChainEdge, CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreEvent,
+    CoreLayoutParams, CoreMachine, DEFAULT_CONTAINER_PADDING, DisplayTopology, Effect,
+    FocusSnapshot, FullscreenAction, LayoutRatioAction, Notification, NotificationLevel,
+    WindowFacts, compute_slot_rects, directional_chain_neighbour,
 };
 pub use space_lifecycle::{
     CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget, MoveSpaceOutcome, MoveSpaceTarget,

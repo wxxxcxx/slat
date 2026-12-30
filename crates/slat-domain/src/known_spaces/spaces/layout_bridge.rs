@@ -24,6 +24,37 @@ impl KnownSpaces {
         Some((tree, &mut state.layout_memory))
     }
 
+    /// Computes full-target slot rectangles through `slat_core::compute_slot_rects`
+    /// alongside the Space's `LayoutMemory` for the live settled layout pass.
+    pub fn layout_pass_targets(
+        &mut self,
+        space: Option<SpaceId>,
+        screen_bounds: Rect,
+    ) -> Option<(
+        Vec<(LogicalWindowId, Rect)>,
+        crate::LayoutConfig,
+        &mut LayoutMemory,
+    )> {
+        let config = self.config.clone();
+        let params = slat_core::CoreLayoutParams {
+            space_padding: config.space_padding,
+            container_padding: config.container_padding,
+            ratio_presets: config.ratio_presets.clone(),
+            ratio_step: config.ratio_step,
+        };
+        let state = match space {
+            Some(space) => self.spaces.get_mut(&space)?,
+            None => self.current_state_mut()?,
+        };
+        let targets = slat_core::compute_slot_rects(
+            &state.window_chain,
+            &state.slot_profile,
+            screen_bounds,
+            &params,
+        );
+        Some((targets, config, &mut state.layout_memory))
+    }
+
     /// The current Known Space's Layout Memory alone, for engine-loop work
     /// that judges memory state without running a layout pass (the tween
     /// settle scan, ADR-0044 Amendment 6). Unlike [`Self::layout_pass_state`]
