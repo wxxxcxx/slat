@@ -6,7 +6,7 @@ use slat_domain::{
     PauseReason, Reach, SpaceId, SystemEvent, WindowClass, WindowFactChange, WindowId,
     WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
-use slat_engine::ManualReconcileOutcome;
+use slat_engine::{ManualReconcileOutcome, ObservationDirtyReason};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use slat_ipc::{EngineLoopStatus, RPC_SCHEMA};
-use slat_platform::HotkeyStartReport;
+use slat_platform_api::HotkeyStartReport;
 
 pub(crate) struct DaemonStatusSnapshot {
     pub(crate) version: String,

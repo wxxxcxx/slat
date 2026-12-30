@@ -10,19 +10,17 @@ use super::payload::{
 };
 use super::space_lifecycle::dispatch_space_lifecycle;
 use super::status::{DaemonStatusSnapshot, status_payload};
-use crate::engine_host::{EngineHost, FileDiagnostics};
+use crate::assembly::PlatformAssembly;
+use crate::lifecycle::wiring::ProductionEngine;
 use serde_json::json;
 use slat_ipc::{EngineLoopStatus, RPCMethod, RPCRequest, RPCResponse};
-use slat_platform::HotkeyStartReport;
+use slat_platform_api::HotkeyStartReport;
 use std::collections::HashMap;
 
-pub(crate) type ProductionEngine =
-    EngineHost<slat_platform::SystemDesktop, slat_platform::SystemWindowWriter, FileDiagnostics>;
-
-pub(crate) fn dispatch_value(
+pub(crate) fn dispatch_value<A: PlatformAssembly>(
     request: &RPCRequest,
     version: &str,
-    engine: &mut ProductionEngine,
+    engine: &mut ProductionEngine<A>,
     engine_loop: &EngineLoopStatus,
     hotkey_tap: &HotkeyStartReport,
 ) -> RPCResponse {
@@ -138,25 +136,25 @@ pub(crate) fn dispatch_value(
             note_layout_deferral(response, deferred)
         }
         RPCMethod::EnterFullscreen => {
-            dispatch_fullscreen(request, engine, slat_domain::EngineCommand::EnterFullscreen)
+            dispatch_fullscreen::<A>(request, engine, slat_domain::EngineCommand::EnterFullscreen)
         }
         RPCMethod::ExitFullscreen => {
-            dispatch_fullscreen(request, engine, slat_domain::EngineCommand::ExitFullscreen)
+            dispatch_fullscreen::<A>(request, engine, slat_domain::EngineCommand::ExitFullscreen)
         }
-        RPCMethod::ToggleFullscreen => dispatch_fullscreen(
+        RPCMethod::ToggleFullscreen => dispatch_fullscreen::<A>(
             request,
             engine,
             slat_domain::EngineCommand::ToggleFullscreen,
         ),
         RPCMethod::CloseWindow => {
-            dispatch_window_action(request, engine, slat_domain::EngineCommand::CloseWindow)
+            dispatch_window_action::<A>(request, engine, slat_domain::EngineCommand::CloseWindow)
         }
         RPCMethod::QuitApp => {
-            dispatch_window_action(request, engine, slat_domain::EngineCommand::QuitApp)
+            dispatch_window_action::<A>(request, engine, slat_domain::EngineCommand::QuitApp)
         }
-        RPCMethod::Layout => dispatch_layout(request, engine),
-        RPCMethod::Focus => dispatch_focus(request, engine),
-        RPCMethod::Swap => dispatch_swap(request, engine),
+        RPCMethod::Layout => dispatch_layout::<A>(request, engine),
+        RPCMethod::Focus => dispatch_focus::<A>(request, engine),
+        RPCMethod::Swap => dispatch_swap::<A>(request, engine),
         RPCMethod::MoveWindow => {
             let direction = match parse_floating_direction(request.params.as_ref(), "move") {
                 Ok(direction) => direction,
@@ -255,7 +253,7 @@ pub(crate) fn dispatch_value(
             RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
         }
         RPCMethod::CreateSpace | RPCMethod::DestroySpace | RPCMethod::MoveSpace => {
-            dispatch_space_lifecycle(method, request, engine)
+            dispatch_space_lifecycle::<A>(method, request, engine)
         }
         RPCMethod::MoveContainerToSpace => {
             let Some(target) = parse_space_target(request.params.as_ref(), true) else {
@@ -321,9 +319,9 @@ pub(crate) fn fullscreen_response(
     }
 }
 
-fn dispatch_fullscreen(
+fn dispatch_fullscreen<A: PlatformAssembly>(
     request: &RPCRequest,
-    engine: &mut ProductionEngine,
+    engine: &mut ProductionEngine<A>,
     command: slat_domain::EngineCommand,
 ) -> RPCResponse {
     fullscreen_response(request.id.clone(), engine.execute(command))
@@ -344,15 +342,18 @@ pub(crate) fn window_action_response(
     }
 }
 
-fn dispatch_window_action(
+fn dispatch_window_action<A: PlatformAssembly>(
     request: &RPCRequest,
-    engine: &mut ProductionEngine,
+    engine: &mut ProductionEngine<A>,
     command: slat_domain::EngineCommand,
 ) -> RPCResponse {
     window_action_response(request.id.clone(), engine.execute(command))
 }
 
-fn dispatch_layout(request: &RPCRequest, engine: &mut ProductionEngine) -> RPCResponse {
+fn dispatch_layout<A: PlatformAssembly>(
+    request: &RPCRequest,
+    engine: &mut ProductionEngine<A>,
+) -> RPCResponse {
     let Some(layout) = parse_layout_request(request.params.as_ref()) else {
         return RPCResponse::failure(
             request.id.clone(),
@@ -406,7 +407,10 @@ fn dispatch_layout(request: &RPCRequest, engine: &mut ProductionEngine) -> RPCRe
     note_layout_deferral(response, deferred)
 }
 
-fn dispatch_focus(request: &RPCRequest, engine: &mut ProductionEngine) -> RPCResponse {
+fn dispatch_focus<A: PlatformAssembly>(
+    request: &RPCRequest,
+    engine: &mut ProductionEngine<A>,
+) -> RPCResponse {
     let raw_direction = request
         .params
         .as_ref()
@@ -438,7 +442,10 @@ fn dispatch_focus(request: &RPCRequest, engine: &mut ProductionEngine) -> RPCRes
     }
 }
 
-fn dispatch_swap(request: &RPCRequest, engine: &mut ProductionEngine) -> RPCResponse {
+fn dispatch_swap<A: PlatformAssembly>(
+    request: &RPCRequest,
+    engine: &mut ProductionEngine<A>,
+) -> RPCResponse {
     let Some(swap) = parse_swap_request(request.params.as_ref()) else {
         return RPCResponse::failure(
             request.id.clone(),

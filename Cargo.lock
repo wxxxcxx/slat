@@ -641,8 +641,10 @@ dependencies = [
  "serde_json",
  "slat-cli",
  "slat-daemon",
+ "slat-domain",
  "slat-ipc",
- "slat-platform",
+ "slat-platform-api",
+ "slat-platform-macos",
 ]
 
 [[package]]
@@ -654,7 +656,7 @@ dependencies = [
  "slat-config",
  "slat-domain",
  "slat-ipc",
- "slat-platform",
+ "slat-platform-macos",
 ]
 
 [[package]]
@@ -683,7 +685,6 @@ dependencies = [
  "slat-domain",
  "slat-engine",
  "slat-ipc",
- "slat-platform",
  "slat-platform-api",
  "slat-testkit",
 ]
@@ -694,6 +695,7 @@ version = "0.3.0"
 dependencies = [
  "slat-core",
  "slat-engine",
+ "slat-platform-api",
 ]
 
 [[package]]
@@ -714,7 +716,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "slat-platform"
+name = "slat-platform-api"
+version = "0.3.0"
+dependencies = [
+ "slat-core",
+]
+
+[[package]]
+name = "slat-platform-macos"
 version = "0.3.0"
 dependencies = [
  "block2",
@@ -732,14 +741,8 @@ dependencies = [
  "objc2-screen-capture-kit",
  "slat-core",
  "slat-domain",
+ "slat-platform-api",
  "slat-window-space-worker-protocol",
-]
-
-[[package]]
-name = "slat-platform-api"
-version = "0.3.0"
-dependencies = [
- "slat-core",
 ]
 
 [[package]]
@@ -757,7 +760,7 @@ dependencies = [
  "serde",
  "serde_json",
  "slat-domain",
- "slat-platform",
+ "slat-platform-macos",
 ]
 
 [[package]]
@@ -765,7 +768,6 @@ name = "slat-testkit"
 version = "0.3.0"
 dependencies = [
  "slat-core",
- "slat-domain",
  "slat-platform-api",
 ]
 

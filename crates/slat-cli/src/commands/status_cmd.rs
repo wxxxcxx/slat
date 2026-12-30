@@ -2,7 +2,7 @@ use crate::cli::StatusArgs;
 use crate::rpc_helpers::{request, socket_path};
 use crate::status::{self, DaemonStatus, collect_local, daemon_from_response, render_status};
 use slat_ipc::{RPCMethod, RpcClient};
-use slat_platform::SystemDesktop;
+use slat_platform_macos::SystemDesktop;
 use std::time::Duration;
 
 pub(crate) fn status(StatusArgs { windows, json }: StatusArgs) -> i32 {

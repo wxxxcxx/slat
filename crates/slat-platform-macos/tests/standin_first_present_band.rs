@@ -37,7 +37,7 @@ use slat_domain::{
     StandInControlsPresentation, StandInControlsPresentationSpec, StandInMode,
     StandInPresentationSpec, StandInPresenter, WindowId, WindowScreenshot,
 };
-use slat_platform::{StandInWindowAttributes, SystemDesktop, SystemStandInPresenter};
+use slat_platform_macos::{StandInWindowAttributes, SystemDesktop, SystemStandInPresenter};
 use std::time::Instant;
 
 fn screenshot(width: usize, height: usize) -> WindowScreenshot {

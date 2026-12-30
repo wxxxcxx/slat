@@ -1,8 +1,6 @@
-use super::ReadError;
-use crate::{
-    LiveWindow, Point, ProcessId, Rect, Window, WindowFilterOptions, WindowId, WindowLimits,
-    WindowReading,
-};
+use super::{ReadError, WindowReading};
+use crate::window::{LiveWindow, Window, WindowFilterOptions, WindowLimits};
+use slat_core::{Point, ProcessId, Rect, WindowId};
 
 #[test]
 fn read_failures_have_distinguishable_messages() {

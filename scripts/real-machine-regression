@@ -1098,6 +1098,12 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule("crates/slat-core/src/space_lifecycle.rs", ("space", "engine")),
     PathAreaRule("crates/slat-core/src/ids.rs", DOMAIN_AREAS),
     PathAreaRule("crates/slat-core/", DOMAIN_AREAS),
+    # Platform primitive seam crate (ports/observation/window facts live here).
+    PathAreaRule("crates/slat-platform-api/src/observation.rs", ("engine",)),
+    PathAreaRule("crates/slat-platform-api/src/pointer.rs", ("input", "engine")),
+    PathAreaRule("crates/slat-platform-api/src/window/", ("engine", "space")),
+    PathAreaRule("crates/slat-platform-api/src/ports/", PLATFORM_AREAS),
+    PathAreaRule("crates/slat-platform-api/", PLATFORM_AREAS),
     # Domain modules.
     PathAreaRule("crates/slat-domain/src/engine/", ("engine",)),
     PathAreaRule("crates/slat-domain/src/known_spaces/", ("engine", "space")),
@@ -1137,7 +1143,7 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule("crates/slat-system-probe/", ("probe",)),
     # Platform adapters.
     PathAreaRule(
-        "crates/slat-platform/src/accessibility/",
+        "crates/slat-platform-macos/src/accessibility/",
         (
             "engine",
             "restore",
@@ -1150,15 +1156,15 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         ),
     ),
     PathAreaRule(
-        "crates/slat-platform/src/appkit.rs",
+        "crates/slat-platform-macos/src/appkit.rs",
         ("input", "focus", "capture", "display", "presentation", "probe"),
     ),
     PathAreaRule(
-        "crates/slat-platform/src/skylight/",
+        "crates/slat-platform-macos/src/skylight/",
         ("space", "display", "engine", "capture", "restore", "probe"),
     ),
     PathAreaRule(
-        "crates/slat-platform/src/window_snapshot/",
+        "crates/slat-platform-macos/src/window_snapshot/",
         (
             "engine",
             "restore",
@@ -1172,59 +1178,65 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         ),
     ),
     PathAreaRule(
-        "crates/slat-platform/src/system_desktop/",
+        "crates/slat-platform-macos/src/system_desktop/",
         ("space", "display", "engine", "restore", "probe"),
     ),
     PathAreaRule(
-        "crates/slat-platform/src/system_capture.rs", ("capture", "presentation")
+        "crates/slat-platform-macos/src/system_capture.rs", ("capture", "presentation")
     ),
     PathAreaRule(
-        "crates/slat-platform/src/system_standin/", ("capture", "presentation")
+        "crates/slat-platform-macos/src/system_standin/", ("capture", "presentation")
     ),
     PathAreaRule(
-        "crates/slat-platform/src/standin_controls/",
+        "crates/slat-platform-macos/src/standin_controls/",
         ("capture", "presentation", "input"),
     ),
     PathAreaRule(
-        "crates/slat-platform/src/system_window_writer/",
+        "crates/slat-platform-macos/src/system_window_writer/",
         ("engine", "restore", "focus", "space"),
     ),
     PathAreaRule(
-        "crates/slat-platform/src/system_observation/", ("engine", "probe")
+        "crates/slat-platform-macos/src/system_observation/", ("engine", "probe")
     ),
     PathAreaRule(
-        "crates/slat-platform/src/system_event_sources.rs", ("input", "engine")
+        "crates/slat-platform-macos/src/system_event_sources.rs", ("input", "engine")
     ),
     PathAreaRule(
-        "crates/slat-platform/src/system_interaction/",
+        "crates/slat-platform-macos/src/system_interaction/",
         ("input", "focus", "engine"),
     ),
-    PathAreaRule("crates/slat-platform/src/hotkeys/", ("input",)),
+    PathAreaRule("crates/slat-platform-macos/src/hotkeys/", ("input",)),
     PathAreaRule(
-        "crates/slat-platform/src/input_shape/", ("input", "presentation")
+        "crates/slat-platform-macos/src/input_shape/", ("input", "presentation")
     ),
     PathAreaRule(
-        "crates/slat-platform/src/system_stage_manager.rs",
+        "crates/slat-platform-macos/src/system_stage_manager.rs",
         ("engine", "presentation"),
     ),
-    PathAreaRule("crates/slat-platform/src/overlay/", ("presentation", "input")),
+    PathAreaRule("crates/slat-platform-macos/src/overlay/", ("presentation", "input")),
     PathAreaRule(
-        "crates/slat-platform/src/underlay/", ("presentation", "capture", "input")
+        "crates/slat-platform-macos/src/underlay/", ("presentation", "capture", "input")
     ),
-    PathAreaRule("crates/slat-platform/src/presentation.rs", ("presentation",)),
+    PathAreaRule("crates/slat-platform-macos/src/presentation.rs", ("presentation",)),
     PathAreaRule(
-        "crates/slat-platform/src/cg.rs", ("engine", "capture", "display", "input")
+        "crates/slat-platform-macos/src/cg.rs", ("engine", "capture", "display", "input")
     ),
     PathAreaRule(
-        "crates/slat-platform/src/window_space_worker.rs",
+        "crates/slat-platform-macos/src/window_space_worker.rs",
         ("space", "engine", "probe"),
     ),
     PathAreaRule(
-        "crates/slat-platform/src/window_space_worker/",
+        "crates/slat-platform-macos/src/window_space_worker/",
         ("space", "engine", "probe"),
     ),
-    PathAreaRule("crates/slat-platform/src/lib.rs", PLATFORM_AREAS),
-    PathAreaRule("crates/slat-platform/", PLATFORM_AREAS),
+    PathAreaRule(
+        "crates/slat-platform-macos/src/level_dispatch.rs", ("engine", "focus")
+    ),
+    PathAreaRule(
+        "crates/slat-platform-macos/src/platform.rs", ("engine", "probe")
+    ),
+    PathAreaRule("crates/slat-platform-macos/src/lib.rs", PLATFORM_AREAS),
+    PathAreaRule("crates/slat-platform-macos/", PLATFORM_AREAS),
     # Daemon.
     PathAreaRule("crates/slat-daemon/src/engine_host.rs", ("engine",)),
     PathAreaRule(
@@ -1245,7 +1257,6 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule("crates/slat-daemon/src/hotkey_router/", ("input",)),
     PathAreaRule("crates/slat-daemon/src/profile_store.rs", ("config", "engine")),
     PathAreaRule("crates/slat-daemon/src/standin_host/", ("capture", "presentation")),
-    PathAreaRule("crates/slat-daemon/src/level_dispatch.rs", ("engine", "focus")),
     PathAreaRule("crates/slat-daemon/src/debug_seam.rs", ("engine", "perf")),
     PathAreaRule("crates/slat-daemon/src/lib.rs", DAEMON_AREAS),
     PathAreaRule("crates/slat-daemon/", DAEMON_AREAS),

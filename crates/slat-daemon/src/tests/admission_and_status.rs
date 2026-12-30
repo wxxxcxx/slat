@@ -5,7 +5,7 @@ use crate::rpc::{
 };
 use serde_json::json;
 use slat_ipc::{EngineLoopStatus, RPCMethod, RPCResponse};
-use slat_platform::HotkeyStartReport;
+use slat_platform_api::HotkeyStartReport;
 use std::time::{Duration, Instant};
 
 fn hotkey_tap_report(tap_created: bool) -> HotkeyStartReport {

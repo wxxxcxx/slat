@@ -21,7 +21,7 @@ use slat_domain::{BackdropSurface, BackdropSurfaceKey};
 pub(crate) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("underlay contract needs the main thread".into()))?;
-    let mut underlay = slat_platform::SystemUnderlay::new_with_handles(
+    let mut underlay = slat_platform_macos::SystemUnderlay::new_with_handles(
         BackdropPresentationSpec::default(),
         true,
         None,
@@ -161,7 +161,7 @@ pub(crate) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
 
     // Fail closed is now trivially true, and the probe still pins it: a
     // presenter told the capability is unavailable keeps painting bands.
-    let mut disabled = slat_platform::SystemUnderlay::new_with_handles(
+    let mut disabled = slat_platform_macos::SystemUnderlay::new_with_handles(
         BackdropPresentationSpec::default(),
         false,
         None,

@@ -11,7 +11,7 @@ clap.workspace = true
 slat-config = { path = "../slat-config" }
 slat-domain = { path = "../slat-domain" }
 slat-ipc = { path = "../slat-ipc" }
-slat-platform = { path = "../slat-platform" }
+slat-platform-macos = { path = "../slat-platform-macos" }
 serde_json.workspace = true
 
 [lints]

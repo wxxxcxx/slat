@@ -29,7 +29,7 @@ samply load .build/profiles/slat.json.gz
 
 ```shell
 sample "$pid" 2 1 -file /tmp/slat-sample.txt
-rg 'slat_daemon::|slat_platform::|AXUI|ScreenCapture|mach_msg' /tmp/slat-sample.txt
+rg 'slat_daemon::|slat_platform_macos::|AXUI|ScreenCapture|mach_msg' /tmp/slat-sample.txt
 ```
 
 SVG：

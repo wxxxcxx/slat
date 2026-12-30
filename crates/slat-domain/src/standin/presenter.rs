@@ -3,7 +3,7 @@ use crate::{LogicalWindowId, Rect, SpaceId};
 
 /// Engine-facing side effects for the snapshot proxy state.
 ///
-/// The concrete Apple window implementation lives in `slat-platform`. The
+/// The concrete Apple window implementation lives in `slat-platform-macos`. The
 /// snapshot registration methods let the daemon's coordinator invalidate late
 /// worker results without moving that policy into the platform adapter.
 pub trait StandInPresenter {

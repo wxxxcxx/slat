@@ -4,7 +4,7 @@ mod e2e;
 mod event_loop;
 mod hotkey_tap;
 mod logging;
-mod wiring;
+pub(crate) mod wiring;
 
 pub(crate) use boot::run;
 #[cfg(test)]

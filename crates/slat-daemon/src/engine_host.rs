@@ -61,9 +61,8 @@ use space::RuleMoveCommit;
 pub(crate) use space::bg_worker::{BackgroundSpaceWorker, ThreadedBgSpaceWorker};
 pub(crate) use standins::ControlGrace;
 use standins::StandInControlsState;
-use writers::{
-    EngineDesktop, GracefulRestoreRunner, control_grace_writer, interactive_control_grace_writer,
-};
+pub(crate) use writers::EngineDesktop;
+use writers::{GracefulRestoreRunner, control_grace_writer, interactive_control_grace_writer};
 
 use crate::debug_seam::e2e_empty_desktop;
 use crate::profile_store::SlotProfileStore;

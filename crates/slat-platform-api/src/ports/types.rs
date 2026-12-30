@@ -1,4 +1,5 @@
-use crate::{LiveWindow, ProcessId, Rect, Size, WindowId, WindowLimits};
+use crate::window::{LiveWindow, WindowLimits};
+use slat_core::{ProcessId, Rect, Size, WindowId};
 
 /// The application the user is looking at, as AppKit reports it.
 ///

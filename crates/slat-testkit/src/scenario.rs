@@ -3,7 +3,7 @@ use crate::observers::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, FakeWindowObserver, RecordingDiagnostics,
 };
 use crate::writer::ScriptedWindowWriter;
-use slat_domain::DiagnosticCategory;
+use slat_platform_api::DiagnosticCategory;
 
 /// Deterministic world shared by port-level tests and RPC parity harnesses.
 pub struct ScriptedScenario {

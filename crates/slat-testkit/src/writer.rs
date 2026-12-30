@@ -1,5 +1,6 @@
 use crate::desktop::ScriptedDesktop;
-use slat_domain::{Reach, Rect, WindowId, WindowWriteError, WindowWriting, WriteIntent, WriteKind};
+use slat_core::{Rect, WindowId};
+use slat_platform_api::{Reach, WindowWriteError, WindowWriting, WriteIntent, WriteKind};
 use std::cell::RefCell;
 use std::rc::Rc;
 

@@ -4,6 +4,35 @@
 
 #![forbid(unsafe_code)]
 
+mod controls;
+mod key_modifiers;
+mod observation;
+mod pointer;
+mod ports;
+mod space_switch;
+mod window;
+
+pub use controls::{ControlAvailability, StandInControl, StandInControlCapabilities};
+pub use key_modifiers::KeyModifiers;
+pub use observation::{
+    FOCUS_CHANGE_DEBOUNCE, PointerEventObserving, StageManagerObservation, StageManagerObserving,
+    SystemEvent, SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
+};
+pub use pointer::{PointerEvent, PointerOrigin};
+pub use ports::{
+    DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
+    DisplayAndSpaceReading, FrontmostApplication, LiveWindowRead, OffSpaceWindowFacts,
+    PermissionReading, PermissionStatus, PointerReading, PointerWriting, ReadError,
+    RecentWindowSnapshot, SpaceSwitching, WindowControlState, WindowFact, WindowFactAge,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    WriteIntent, WriteKind,
+};
+pub use space_switch::SpaceSwitchAnimation;
+pub use window::{
+    LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,
+    WindowSnapshot, contains_point, fill_missing_sizes,
+};
+
 use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
     SizeConstraints, SpaceId, SpaceSwitchOutcome, WindowLayer,
@@ -101,8 +130,9 @@ pub enum Phase {
     Arrived,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WriteAxes {
+    #[default]
     Full,
     PositionOnly,
     SizeOnly,
@@ -222,6 +252,15 @@ pub struct HotkeyBindingFailure {
 pub struct HotkeyConfigureReport {
     pub applied: usize,
     pub failures: Vec<HotkeyBindingFailure>,
+}
+
+/// What happened when the daemon requested global-hotkey registration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HotkeyStartReport {
+    pub tap_created: bool,
+    pub local_monitor_active: bool,
+    pub tap_error: Option<String>,
+    pub local_monitor_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

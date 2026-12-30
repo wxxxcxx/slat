@@ -2,7 +2,7 @@
 //! ADR-0045 §2): the reveal region and the two occlusion rules.
 //!
 //! These are facts about the carrier, not about one member's verdict, so they
-//! live here instead of inside either member. `slat-platform` keeps the input
+//! live here instead of inside either member. `slat-platform-macos` keeps the input
 //! shape contract itself (`OverlayWindow::install_input_shape`); these functions
 //! only answer what the daemon judges reachable.
 

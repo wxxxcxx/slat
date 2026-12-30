@@ -12,11 +12,11 @@ pub(crate) struct StandInPresentationFields {
     masks_to_bounds: bool,
     stretches_snapshot: bool,
     snapshot_fills_bounds: bool,
-    badge: slat_platform::StandInBadgeAttributes,
+    badge: slat_platform_macos::StandInBadgeAttributes,
 }
 
-impl From<&slat_platform::StandInWindowAttributes> for StandInPresentationFields {
-    fn from(attributes: &slat_platform::StandInWindowAttributes) -> Self {
+impl From<&slat_platform_macos::StandInWindowAttributes> for StandInPresentationFields {
+    fn from(attributes: &slat_platform_macos::StandInWindowAttributes) -> Self {
         Self {
             level: attributes.level,
             transient: attributes.transient,
@@ -66,14 +66,14 @@ pub(crate) fn standin_attributes(
     presenter: &SystemStandInPresenter,
     stand_in: WindowId,
     stage: &str,
-) -> Result<slat_platform::StandInWindowAttributes, ProbeFailure> {
+) -> Result<slat_platform_macos::StandInWindowAttributes, ProbeFailure> {
     presenter
         .window_attributes(stand_in)
         .ok_or_else(|| ProbeFailure::Failed(format!("{stage} stand-in window was not found")))
 }
 
 pub(crate) fn assert_standin_badge(
-    attributes: &slat_platform::StandInWindowAttributes,
+    attributes: &slat_platform_macos::StandInWindowAttributes,
     container: Rect,
     presentation: StandInPresentationSpec,
     stage: &str,
@@ -376,7 +376,7 @@ fn assert_standin_lifecycle(
     presenter: &mut SystemStandInPresenter,
     helper_window_id: WindowId,
     standin_rect: Rect,
-    attributes: &slat_platform::StandInWindowAttributes,
+    attributes: &slat_platform_macos::StandInWindowAttributes,
     screenshot: slat_domain::WindowScreenshot,
 ) -> Result<(), ProbeFailure> {
     presenter.dismiss(as_logical(helper_window_id));

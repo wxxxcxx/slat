@@ -238,6 +238,10 @@ impl SystemEventObserving for SystemEventSources {
         *self.on_event.borrow_mut() = on_event;
     }
 
+    fn set_on_handover_event(&mut self, on_event: Option<Box<dyn FnMut(SystemEvent) + Send>>) {
+        self.handover.set_on_event(on_event);
+    }
+
     fn start(&mut self) -> Result<(), String> {
         if !self.registrations.is_empty() {
             return Ok(());

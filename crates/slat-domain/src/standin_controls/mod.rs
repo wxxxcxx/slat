@@ -10,7 +10,8 @@ mod tests;
 mod types;
 
 pub use layout::{standin_control_band, standin_control_cluster, standin_control_plateau_size};
+pub use slat_platform_api::{ControlAvailability, StandInControl, StandInControlCapabilities};
 pub use types::{
-    ControlAvailability, StandInControl, StandInControlAction, StandInControlCapabilities,
-    StandInControlClusterLayout, StandInControlState, StandInControlsPresentation,
+    StandInControlAction, StandInControlClusterLayout, StandInControlState,
+    StandInControlsPresentation,
 };

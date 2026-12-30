@@ -8,7 +8,6 @@ publish = false
 
 [dependencies]
 slat-core = { path = "../slat-core" }
-slat-domain = { path = "../slat-domain" }
 slat-platform-api = { path = "../slat-platform-api" }
 
 [lints]

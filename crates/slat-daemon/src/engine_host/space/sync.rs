@@ -146,7 +146,7 @@ where
         }
         self.window_limits_availability_reported = true;
         let mut fields = BTreeMap::new();
-        // Attribute names stay inside slat-platform; the daemon records only
+        // Attribute names stay inside slat-platform-macos; the daemon records only
         // the capability fact.
         fields.insert("missing".into(), "accessibility window size limits".into());
         fields.insert("source".into(), "WindowServer window constraints".into());

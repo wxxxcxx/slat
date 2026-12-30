@@ -1,6 +1,7 @@
 use super::logging::log_event;
+use crate::assembly::PlatformAssembly;
 use serde_json::json;
-use slat_platform::{GlobalHotkeyManager, HotkeyStartReport};
+use slat_platform_api::HotkeyStartReport;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -52,16 +53,18 @@ impl HotkeyTapRetry {
 /// user flips the switch in System Settings), the tap can be created without
 /// restarting the daemon; the recovery is logged once so the log records the
 /// transition instead of every retry.
-pub(crate) fn maybe_recover_hotkey_tap(
-    hotkeys: &Rc<RefCell<GlobalHotkeyManager>>,
+pub(crate) fn maybe_recover_hotkey_tap<A: PlatformAssembly>(
+    assembly: &A,
+    hotkeys: &Rc<RefCell<A::Hotkeys>>,
     retry: &mut HotkeyTapRetry,
     log_path: &Path,
     version: &str,
 ) {
-    if !retry.due(&hotkeys.borrow().start_report(), Instant::now()) {
+    let report = assembly.hotkey_start_report(&hotkeys.borrow());
+    if !retry.due(&report, Instant::now()) {
         return;
     }
-    let report = hotkeys.borrow_mut().ensure_session_tap();
+    let report = assembly.ensure_hotkey_session_tap(&mut hotkeys.borrow_mut());
     if report.tap_created && !retry.recovered_logged {
         retry.recovered_logged = true;
         log_event(

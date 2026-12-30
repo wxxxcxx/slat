@@ -1,11 +1,6 @@
-//! Read-only window facts and the capability-layer filtering rules.
+//! Compatibility re-exports: window facts live in `slat-platform-api`.
 
-mod facts;
-mod filter;
-mod limits;
-#[cfg(test)]
-mod tests;
-
-pub use facts::{LiveWindow, Window, WindowSnapshot};
-pub use filter::{WindowFilterOptions, contains_point};
-pub use limits::{WindowLimits, WindowLimitsAvailability, fill_missing_sizes};
+pub use slat_platform_api::{
+    LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,
+    WindowSnapshot, contains_point, fill_missing_sizes,
+};

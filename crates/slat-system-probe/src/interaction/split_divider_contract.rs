@@ -8,7 +8,7 @@ use slat_domain::{
     InteractionPresentationSpec, NodeId, ProcessId, SplitDividerState, SplitHandlePlacement,
     SplitOrientation,
 };
-use slat_platform::SystemInteraction;
+use slat_platform_macos::SystemInteraction;
 
 /// The Split Divider's Overlay contract (ADR-0045).
 ///
@@ -240,7 +240,7 @@ fn placement(
 fn expect_one_panel(
     overlay: &SystemInteraction,
     label: &str,
-) -> Result<slat_platform::OverlayPanelFacts, ProbeFailure> {
+) -> Result<slat_platform_macos::OverlayPanelFacts, ProbeFailure> {
     let facts = overlay.overlay_panel_facts();
     if facts.len() != 1 {
         return Err(ProbeFailure::Failed(format!(

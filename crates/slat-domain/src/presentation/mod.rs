@@ -1,6 +1,6 @@
 //! Product presentation values consumed by generic Apple window adapters.
 //!
-//! AppKit objects stay in `slat-platform`; visual choices such as material,
+//! AppKit objects stay in `slat-platform-macos`; visual choices such as material,
 //! color, level, and proportions live here as explicit engine-owned specs.
 
 mod backdrop;

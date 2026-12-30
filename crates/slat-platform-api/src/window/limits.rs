@@ -1,4 +1,4 @@
-use crate::Size;
+use slat_core::Size;
 
 /// Which source can answer a window's size limits on this host.
 ///

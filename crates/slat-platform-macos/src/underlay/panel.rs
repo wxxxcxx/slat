@@ -138,7 +138,7 @@ impl UnderlayPanel {
             // a literal zero because the type no longer has a handle member to
             // count; the shape is read off the shared model so a regrown
             // install would still reach the layer checks in
-            // `crates/slat-platform/src/layers/checks.rs`.
+            // `crates/slat-platform-macos/src/layers/checks.rs`.
             handle_layer_count: 0,
             input_shape_rects: self.installed_shape_rects(),
             windowserver_is_onscreen: (window_number > 0)

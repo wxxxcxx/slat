@@ -2,9 +2,10 @@ use super::{
     FakeStageManager, ParityHarness, ScriptedDesktop, ScriptedDesktopState, ScriptedWindowWriter,
     ScriptedWriteKind,
 };
-use slat_domain::{
-    LiveWindow, ProcessId, Rect, StageManagerObservation, StageManagerObserving, Window, WindowId,
-    WindowLayer, WindowReading, WindowWriting, WriteIntent,
+use slat_core::{ProcessId, Rect, WindowId, WindowLayer};
+use slat_platform_api::{
+    LiveWindow, StageManagerObservation, StageManagerObserving, Window, WindowReading,
+    WindowWriting, WriteIntent,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,7 +16,7 @@ fn scripted_ports_record_observable_desktop_and_write_facts() {
     let state = desktop.state();
     state.borrow_mut().layer_order = vec![WindowId(4)];
     assert_eq!(
-        slat_domain::WindowReading::window_ids_at(&desktop, slat_domain::Point::new(0.0, 0.0))
+        slat_platform_api::WindowReading::window_ids_at(&desktop, slat_core::Point::new(0.0, 0.0))
             .unwrap(),
         vec![WindowId(4)]
     );
@@ -70,7 +71,10 @@ fn scripted_desktop_answers_window_liveness_only_when_asked() {
     let ids = [WindowId(1), WindowId(2)];
     let unreadable = desktop.window_server_windows(&ids);
     assert!(
-        matches!(unreadable, Err(slat_domain::ReadError::Unavailable(_))),
+        matches!(
+            unreadable,
+            Err(slat_platform_api::ReadError::Unavailable(_))
+        ),
         "the default scripted compositor cannot answer: {unreadable:?}"
     );
 

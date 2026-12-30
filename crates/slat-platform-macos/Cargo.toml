@@ -1,5 +1,5 @@
 [package]
-name = "slat-platform"
+name = "slat-platform-macos"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -29,6 +29,7 @@ objc2-quartz-core.workspace = true
 objc2-screen-capture-kit.workspace = true
 slat-core = { path = "../slat-core" }
 slat-domain = { path = "../slat-domain" }
+slat-platform-api = { path = "../slat-platform-api" }
 slat-window-space-worker-protocol = { path = "../slat-window-space-worker-protocol" }
 
 [lints]

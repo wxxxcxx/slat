@@ -2,7 +2,7 @@ use super::filter::SizeKey;
 use super::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowSnapshot, contains_point,
 };
-use crate::{Point, ProcessId, Rect, Size, WindowId, WindowLayer};
+use slat_core::{Point, ProcessId, Rect, Size, WindowId, WindowLayer};
 
 #[test]
 fn unknown_and_unbounded_limits_are_distinct_and_merge_fieldwise() {

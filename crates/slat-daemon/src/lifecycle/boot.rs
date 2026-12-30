@@ -3,17 +3,17 @@ use super::event_loop::{install_hotkeys, start_engine_loop};
 use super::logging::{ensure_parent, log_event};
 use super::wiring::wire_daemon;
 use crate::LifecycleConfig;
+use crate::assembly::PlatformAssembly;
 use crate::engine_loop::MainThreadInput;
 use crate::profile_store::production_path;
 use serde_json::json;
 use slat_config::{discover_user, load_startup_document, report_discovery};
 use slat_ipc::RpcServer;
-use slat_platform::{InstanceLock, install_exit_signal_sources, run_appkit_accessory};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread;
 
-pub(crate) fn run(config: LifecycleConfig) -> Result<(), String> {
+pub(crate) fn run<A: PlatformAssembly>(config: LifecycleConfig, assembly: A) -> Result<(), String> {
     ensure_parent(&config.socket_path)?;
     ensure_parent(&config.log_path)?;
     let config_path = match std::env::var_os("SLAT_CONFIG_PATH") {
@@ -53,19 +53,21 @@ pub(crate) fn run(config: LifecycleConfig) -> Result<(), String> {
     );
 
     let lock_path = PathBuf::from(format!("{}.lock", config.socket_path.display()));
-    let _instance_lock = InstanceLock::acquire(&lock_path).map_err(|error| {
-        log_event(
-            &config.log_path,
-            &config.version,
-            "duplicate_rejected",
-            json!({"reason": error}),
-        );
-        error
-    })?;
+    let _instance_lock = assembly
+        .acquire_instance_lock(&lock_path)
+        .map_err(|error| {
+            log_event(
+                &config.log_path,
+                &config.version,
+                "duplicate_rejected",
+                json!({"reason": error}),
+            );
+            error
+        })?;
 
     let run_config = config.clone();
     let engine_config = layout_config.clone();
-    run_appkit_accessory(move || {
+    assembly.run_appkit_accessory(move |assembly| {
         log_event(
             &run_config.log_path,
             &run_config.version,
@@ -89,8 +91,9 @@ pub(crate) fn run(config: LifecycleConfig) -> Result<(), String> {
         // Bind the socket before touching any real window: a fatal IPC setup
         // failure must not leave the desktop half-retiled by a daemon that can
         // never serve commands. The accept loop starts only after engine setup.
-        let wired = wire_daemon(&run_config, engine_config, rule_set, profile_path)?;
+        let wired = wire_daemon(assembly, &run_config, engine_config, rule_set, profile_path)?;
         let hotkeys = install_hotkeys(
+            assembly,
             wired.hotkey_bindings.clone(),
             wired.call_tx.clone(),
             &wired.shared_engine,
@@ -100,9 +103,9 @@ pub(crate) fn run(config: LifecycleConfig) -> Result<(), String> {
         );
         let listener_tx = wired.call_tx.clone();
         let signal_tx = wired.call_tx.clone();
-        start_engine_loop(wired, &run_config, &hotkeys);
+        start_engine_loop(assembly, wired, &run_config, &hotkeys);
 
-        let hotkey_report = hotkeys.borrow_mut().start();
+        let hotkey_report = assembly.start_hotkeys(&mut hotkeys.borrow_mut());
         log_event(
             &run_config.log_path,
             &run_config.version,
@@ -115,7 +118,7 @@ pub(crate) fn run(config: LifecycleConfig) -> Result<(), String> {
             }),
         );
 
-        let signal_sources = install_exit_signal_sources(move |signal| {
+        let signal_sources = assembly.install_exit_signal_sources(move |signal| {
             let _ = signal_tx.send(MainThreadInput::ExitSignal(signal));
         })?;
         log_event(

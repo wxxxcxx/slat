@@ -2,7 +2,7 @@ use super::overlay_hit::{OVERLAY_HIT_ATTEMPTS, OVERLAY_HIT_INTERVAL};
 use super::pointer::{center, pump_main_loop};
 use crate::*;
 use slat_domain::ProcessId;
-use slat_platform::SystemInteraction;
+use slat_platform_macos::SystemInteraction;
 
 /// The window a WindowServer hit test must report for one probe point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,7 +308,7 @@ pub(super) trait PanelHitFacts {
     fn windowserver_is_onscreen(&self, window_number: isize) -> Option<bool>;
 }
 
-impl PanelHitFacts for slat_platform::SystemUnderlay {
+impl PanelHitFacts for slat_platform_macos::SystemUnderlay {
     fn windowserver_is_onscreen(&self, window_number: isize) -> Option<bool> {
         self.panel_attributes()
             .iter()

@@ -36,7 +36,7 @@ pub(crate) use slat_domain::{
     WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, WriteIntent,
     evaluate_window_state, frame_is_visible, is_offscreen,
 };
-pub(crate) use slat_platform::{
+pub(crate) use slat_platform_macos::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
     SystemPointerInput, SystemStandInPresenter, SystemUnderlay, SystemWindowObserver,
     SystemWindowWriter, dispatch_after_to_main,
@@ -204,7 +204,7 @@ pub(crate) use window_helper::*;
 pub(crate) use window_writes::*;
 
 fn main() {
-    if let Some(code) = slat_platform::run_window_space_worker_if_requested() {
+    if let Some(code) = slat_platform_macos::run_window_space_worker_if_requested() {
         std::process::exit(i32::from(code));
     }
     let args: Vec<String> = std::env::args().collect();

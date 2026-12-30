@@ -12,7 +12,7 @@ use slat_domain::{
     ReadError, RescueOutcome, RescueSummary, RestoreService,
 };
 use slat_ipc::{RPCMethod, RPCResponse, RpcCallError, RpcClient};
-use slat_platform::{SystemDesktop, SystemWindowWriter};
+use slat_platform_macos::{SystemDesktop, SystemWindowWriter};
 use std::time::Duration;
 
 pub(crate) const RESCUE_RPC_TIMEOUT: Duration = Duration::from_secs(30);

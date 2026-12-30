@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod assembly;
 mod debug_seam;
 mod engine_host;
 mod engine_loop;
@@ -22,7 +23,6 @@ pub(crate) mod test_support_ids {
         WindowId(u32::try_from(id.0).unwrap_or(u32::MAX))
     }
 }
-mod level_dispatch;
 mod lifecycle;
 mod profile_store;
 mod rpc;
@@ -34,6 +34,7 @@ mod standin_host;
 #[cfg(test)]
 mod tests;
 
+pub use assembly::{MainDispatch, ObservationSources, PlatformAssembly, UiPresenters};
 pub(crate) use rpc::{
     DIRECTIONAL_HOTKEY_OPERATION, RATIO_CYCLE_OPERATION, RATIO_GROW_OPERATION,
     RATIO_SHRINK_OPERATION,
@@ -61,6 +62,6 @@ impl LifecycleConfig {
     }
 }
 
-pub fn run(config: LifecycleConfig) -> Result<(), String> {
-    lifecycle::run(config)
+pub fn run<A: PlatformAssembly>(config: LifecycleConfig, assembly: A) -> Result<(), String> {
+    lifecycle::run(config, assembly)
 }

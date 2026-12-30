@@ -64,7 +64,7 @@ serena 启动 `rust-analyzer` 时优先走 rustup，其次才看 `PATH`（`solid
 
 两档 clippy 规则定义在根 `Cargo.toml` 的 `[workspace.lints.clippy]`（各 crate 经 `[lints] workspace = true` 继承），阈值在根 `clippy.toml`。
 
-- **deny（阻止合入）**：`unwrap_used`、`expect_used`、`panic`、`todo`、`unimplemented`、`dbg_macro`、`print_stdout`、`print_stderr`、`lossy_float_literal`、`rest_pat_in_fully_bound_structs`。测试目标由 crate 根 `#![cfg_attr(test, allow(...))]` 放宽；个别生产豁免必须是带理由注释的 targeted allow（如 `slat-platform` 的 Apple 框架契约 expect、`slat-system-probe` 诊断工具、`slat-cli` 的 `String` 渲染 sink）。
+- **deny（阻止合入）**：`unwrap_used`、`expect_used`、`panic`、`todo`、`unimplemented`、`dbg_macro`、`print_stdout`、`print_stderr`、`lossy_float_literal`、`rest_pat_in_fully_bound_structs`。测试目标由 crate 根 `#![cfg_attr(test, allow(...))]` 放宽；个别生产豁免必须是带理由注释的 targeted allow（如 `slat-platform-macos` 的 Apple 框架契约 expect、`slat-system-probe` 诊断工具、`slat-cli` 的 `String` 渲染 sink）。
 - **warn（advisory，不阻塞门禁）**：`cognitive_complexity`、`too_many_lines`、`too_many_arguments`、`type_complexity`、`struct_excessive_bools`、`similar_names`、`shadow_unrelated`。`scripts/check` 对这一组用 `-A` 豁免以保持门禁确定性；裸 `cargo clippy --workspace --all-targets` 仍会全部显示。命中就评估，能顺手修就修。
 
 文件形状护栏在 `scripts/check-file-policy`（由 `scripts/check` 第一步调用），分三层：
@@ -85,7 +85,7 @@ serena 启动 `rust-analyzer` 时优先走 rustup，其次才看 `PATH`（`solid
 
 ```shell
 cargo test -p slat-domain
-cargo test -p slat-platform
+cargo test -p slat-platform-macos
 swift test --package-path . --filter <相关测试>
 ```
 
@@ -125,7 +125,7 @@ swift test --package-path .
 
 真机测试（`./scripts/test-system`、`./scripts/real-machine-regression`）只在用户显式要求时运行。Ticket 中的真机项标记为 `待人工验收` 并保持未勾选，不得写成通过；未运行的真实系统行为不能由 deterministic tests 替代。
 
-修改 `slat-platform` / 实现包、display/Space、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 或呈现规格后，读取 `docs/agents/real-machine-regression.md` 确认受影响 case，并将必需的真机项登记为 `待人工验收`。用户显式要求执行时，`desktop-disruptive` case 默认允许执行，`human-required` case 必须走 prepare/verify 并附证据。
+修改 `slat-platform-macos` / 实现包、display/Space、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 或呈现规格后，读取 `docs/agents/real-machine-regression.md` 确认受影响 case，并将必需的真机项登记为 `待人工验收`。用户显式要求执行时，`desktop-disruptive` case 默认允许执行，`human-required` case 必须走 prepare/verify 并附证据。
 
 修改桌面测试入口或 evidence 契约后，读取 `docs/agents/desktop-testing.md`；所有 desktop-disruptive 入口必须通过共享测试锁串行执行。
 

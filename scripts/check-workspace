@@ -10,7 +10,7 @@ from pathlib import Path
 
 EXPECTED_DEPS = {
     "slat-core": {("regex", "normal")},
-    "slat-domain": {("slat-core", "normal"), ("slat-engine", "normal")},
+    "slat-domain": {("slat-core", "normal"), ("slat-engine", "normal"), ("slat-platform-api", "normal")},
     "slat-engine": {("slat-core", "normal"), ("slat-platform-api", "normal")},
     "slat-platform-api": {("slat-core", "normal")},
     "slat-config": {
@@ -27,7 +27,7 @@ EXPECTED_DEPS = {
         ("serde", "normal"),
         ("serde_json", "normal"),
     },
-    "slat-platform": {
+    "slat-platform-macos": {
         ("block2", "normal"),
         ("dispatch2", "normal"),
         ("libc", "normal"),
@@ -43,6 +43,7 @@ EXPECTED_DEPS = {
         ("objc2-screen-capture-kit", "normal"),
         ("slat-core", "normal"),
         ("slat-domain", "normal"),
+        ("slat-platform-api", "normal"),
         ("slat-window-space-worker-protocol", "normal"),
     },
     "slat-system-probe": {
@@ -57,7 +58,7 @@ EXPECTED_DEPS = {
         ("serde", "normal"),
         ("serde_json", "normal"),
         ("slat-domain", "normal"),
-        ("slat-platform", "normal"),
+        ("slat-platform-macos", "normal"),
     },
     "slat-daemon": {
         ("serde_json", "normal"),
@@ -66,7 +67,6 @@ EXPECTED_DEPS = {
         ("slat-domain", "normal"),
         ("slat-engine", "normal"),
         ("slat-ipc", "normal"),
-        ("slat-platform", "normal"),
         ("slat-platform-api", "normal"),
         ("slat-testkit", "dev"),
     },
@@ -76,15 +76,16 @@ EXPECTED_DEPS = {
         ("slat-config", "normal"),
         ("slat-domain", "normal"),
         ("slat-ipc", "normal"),
-        ("slat-platform", "normal"),
+        ("slat-platform-macos", "normal"),
     },
     "slat-testkit": {
         ("slat-core", "normal"),
-        ("slat-domain", "normal"),
         ("slat-platform-api", "normal"),
     },
     "slat": {
-        ("slat-platform", "normal"),
+        ("slat-domain", "normal"),
+        ("slat-platform-api", "normal"),
+        ("slat-platform-macos", "normal"),
         ("slat-cli", "normal"),
         ("slat-daemon", "normal"),
         ("serde_json", "dev"),
@@ -141,12 +142,27 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-config/src/files.rs"),
     Path("crates/slat-config/src/parse.rs"),
     Path("crates/slat-engine/src/animation.rs"),
+    Path("crates/slat-engine/src/observation.rs"),
     Path("crates/slat-engine/src/engine.rs"),
     Path("crates/slat-engine/src/ledger.rs"),
     Path("crates/slat-engine/src/reconcile.rs"),
     Path("crates/slat-engine/src/tick.rs"),
     Path("crates/slat-engine/src/timeline.rs"),
     Path("crates/slat-engine/src/write_settlement.rs"),
+    Path("crates/slat-platform-api/src/controls.rs"),
+    Path("crates/slat-platform-api/src/key_modifiers.rs"),
+    Path("crates/slat-platform-api/src/observation.rs"),
+    Path("crates/slat-platform-api/src/pointer.rs"),
+    Path("crates/slat-platform-api/src/ports/mod.rs"),
+    Path("crates/slat-platform-api/src/ports/types.rs"),
+    Path("crates/slat-platform-api/src/ports/read.rs"),
+    Path("crates/slat-platform-api/src/ports/write.rs"),
+    Path("crates/slat-platform-api/src/ports/diagnostics.rs"),
+    Path("crates/slat-platform-api/src/space_switch.rs"),
+    Path("crates/slat-platform-api/src/window/mod.rs"),
+    Path("crates/slat-platform-api/src/window/facts.rs"),
+    Path("crates/slat-platform-api/src/window/filter.rs"),
+    Path("crates/slat-platform-api/src/window/limits.rs"),
     Path("crates/slat-domain/src/backdrop/mod.rs"),
     Path("crates/slat-domain/src/backdrop/surfaces.rs"),
     Path("crates/slat-domain/src/capture.rs"),
@@ -213,11 +229,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-domain/src/observation.rs"),
     Path("crates/slat-domain/src/overlay/mod.rs"),
     Path("crates/slat-domain/src/overlay/split_divider.rs"),
-    Path("crates/slat-domain/src/ports/diagnostics.rs"),
     Path("crates/slat-domain/src/ports/mod.rs"),
-    Path("crates/slat-domain/src/ports/read.rs"),
-    Path("crates/slat-domain/src/ports/types.rs"),
-    Path("crates/slat-domain/src/ports/write.rs"),
     Path("crates/slat-domain/src/presentation/backdrop.rs"),
     Path("crates/slat-domain/src/presentation/frame_animation.rs"),
     Path("crates/slat-domain/src/presentation/frame_rate.rs"),
@@ -258,45 +270,44 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-domain/src/tree/mutations.rs"),
     Path("crates/slat-domain/src/tree/node.rs"),
     Path("crates/slat-domain/src/tree/state.rs"),
-    Path("crates/slat-domain/src/window/facts.rs"),
-    Path("crates/slat-domain/src/window/filter.rs"),
-    Path("crates/slat-domain/src/window/limits.rs"),
     Path("crates/slat-domain/src/window/mod.rs"),
+    Path("crates/slat-daemon/src/assembly.rs"),
     Path("crates/slat-daemon/src/engine_host/transition.rs"),
     Path("crates/slat-ipc/src/client.rs"),
     Path("crates/slat-ipc/src/protocol.rs"),
     Path("crates/slat-ipc/src/server.rs"),
-    Path("crates/slat-platform/src/appkit.rs"),
-    Path("crates/slat-platform/src/system_capture.rs"),
-    Path("crates/slat-platform/src/system_desktop/mod.rs"),
-    Path("crates/slat-platform/src/system_desktop/desktop.rs"),
-    Path("crates/slat-platform/src/layers/mod.rs"),
-    Path("crates/slat-platform/src/layers/checks.rs"),
-    Path("crates/slat-platform/src/layers/types.rs"),
-    Path("crates/slat-platform/src/overlay/mod.rs"),
-    Path("crates/slat-platform/src/overlay/facts.rs"),
-    Path("crates/slat-platform/src/underlay/mod.rs"),
-    Path("crates/slat-platform/src/underlay/presenter.rs"),
-    Path("crates/slat-platform/src/underlay/types.rs"),
-    Path("crates/slat-platform/src/hotkeys/mod.rs"),
-    Path("crates/slat-platform/src/hotkeys/manager.rs"),
-    Path("crates/slat-platform/src/hotkeys/types.rs"),
-    Path("crates/slat-platform/src/presentation.rs"),
-    Path("crates/slat-platform/src/toast/facts.rs"),
-    Path("crates/slat-platform/src/toast/mod.rs"),
-    Path("crates/slat-platform/src/system_event_sources.rs"),
-    Path("crates/slat-platform/src/system_focus_source.rs"),
-    Path("crates/slat-platform/src/system_interaction/mod.rs"),
-    Path("crates/slat-platform/src/system_interaction/lifecycle.rs"),
-    Path("crates/slat-platform/src/system_interaction/presenter.rs"),
-    Path("crates/slat-platform/src/system_interaction/types.rs"),
-    Path("crates/slat-platform/src/system_observation/mod.rs"),
-    Path("crates/slat-platform/src/system_observation/observer.rs"),
-    Path("crates/slat-platform/src/system_stage_manager.rs"),
-    Path("crates/slat-platform/src/system_standin/mod.rs"),
-    Path("crates/slat-platform/src/system_standin/presenter.rs"),
-    Path("crates/slat-platform/src/system_standin/types.rs"),
-    Path("crates/slat-platform/src/system_window_writer/mod.rs"),
+    Path("crates/slat-platform-macos/src/platform.rs"),
+    Path("crates/slat-platform-macos/src/appkit.rs"),
+    Path("crates/slat-platform-macos/src/system_capture.rs"),
+    Path("crates/slat-platform-macos/src/system_desktop/mod.rs"),
+    Path("crates/slat-platform-macos/src/system_desktop/desktop.rs"),
+    Path("crates/slat-platform-macos/src/layers/mod.rs"),
+    Path("crates/slat-platform-macos/src/layers/checks.rs"),
+    Path("crates/slat-platform-macos/src/layers/types.rs"),
+    Path("crates/slat-platform-macos/src/overlay/mod.rs"),
+    Path("crates/slat-platform-macos/src/overlay/facts.rs"),
+    Path("crates/slat-platform-macos/src/underlay/mod.rs"),
+    Path("crates/slat-platform-macos/src/underlay/presenter.rs"),
+    Path("crates/slat-platform-macos/src/underlay/types.rs"),
+    Path("crates/slat-platform-macos/src/hotkeys/mod.rs"),
+    Path("crates/slat-platform-macos/src/hotkeys/manager.rs"),
+    Path("crates/slat-platform-macos/src/hotkeys/types.rs"),
+    Path("crates/slat-platform-macos/src/presentation.rs"),
+    Path("crates/slat-platform-macos/src/toast/facts.rs"),
+    Path("crates/slat-platform-macos/src/toast/mod.rs"),
+    Path("crates/slat-platform-macos/src/system_event_sources.rs"),
+    Path("crates/slat-platform-macos/src/system_focus_source.rs"),
+    Path("crates/slat-platform-macos/src/system_interaction/mod.rs"),
+    Path("crates/slat-platform-macos/src/system_interaction/lifecycle.rs"),
+    Path("crates/slat-platform-macos/src/system_interaction/presenter.rs"),
+    Path("crates/slat-platform-macos/src/system_interaction/types.rs"),
+    Path("crates/slat-platform-macos/src/system_observation/mod.rs"),
+    Path("crates/slat-platform-macos/src/system_observation/observer.rs"),
+    Path("crates/slat-platform-macos/src/system_stage_manager.rs"),
+    Path("crates/slat-platform-macos/src/system_standin/mod.rs"),
+    Path("crates/slat-platform-macos/src/system_standin/presenter.rs"),
+    Path("crates/slat-platform-macos/src/system_standin/types.rs"),
+    Path("crates/slat-platform-macos/src/system_window_writer/mod.rs"),
     Path("crates/slat-config/src/files/discovery.rs"),
     Path("crates/slat-config/src/files/io.rs"),
     Path("crates/slat-config/src/files/mod.rs"),
@@ -406,7 +417,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub version: u32,",
         "pub windows: Vec<u32>,",
     },
-    "slat-platform": {
+    "slat-platform-macos": {
         "pub struct InstanceLock {",
         "pub use appkit::{ExitSignalSources, install_exit_signal_sources};",
         "pub fn acquire(path: &Path) -> Result<Self, String> {",
@@ -421,6 +432,8 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use overlay::{OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts};",
         "pub use underlay::{SystemUnderlay, UnderlayLayerFacts, UnderlayPanelAttributes};",
         "pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, ModifierSnapshot};",
+        "pub use platform::MacosPlatform;",
+        "pub fn build_presenters(",
         "pub use system_event_sources::{SystemEventSources, SystemPointerInput};",
         "pub use system_focus_source::FocusChangeSignal;",
         "pub use system_interaction::{InteractionWindowAttributes, SystemInteraction};",
@@ -431,12 +444,13 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use system_window_writer::SystemWindowWriter;",
     },
     "slat-daemon": {
+        "pub use assembly::{MainDispatch, ObservationSources, PlatformAssembly, UiPresenters};",
         "pub struct LifecycleConfig {",
         "pub socket_path: PathBuf,",
         "pub log_path: PathBuf,",
         "pub version: String,",
         "pub fn new(",
-        "pub fn run(config: LifecycleConfig) -> Result<(), String> {",
+        "pub fn run<A: PlatformAssembly>(config: LifecycleConfig, assembly: A) -> Result<(), String> {",
     },
     "slat-cli": {"pub fn run(args: &[String]) -> i32 {"},
     "slat-platform-api": {
@@ -530,10 +544,23 @@ EXPECTED_PUBLIC_FACADE = {
         'pub enum InputEvent {',
         'pub trait Platform {',
         'pub trait Presentation {',
+        'pub use controls::{ControlAvailability, StandInControl, StandInControlCapabilities};',
+        'pub use key_modifiers::KeyModifiers;',
+        'pub use observation::{',
+        'pub use pointer::{PointerEvent, PointerOrigin};',
+        'pub use ports::{',
+        'pub use space_switch::SpaceSwitchAnimation;',
+        'pub use window::{',
+        'pub struct HotkeyStartReport {',
+        'pub tap_created: bool,',
+        'pub local_monitor_active: bool,',
+        'pub tap_error: Option<String>,',
+        'pub local_monitor_error: Option<String>,',
     },
     "slat-engine": {
         "pub use animation::{",
         "pub use engine::{ConvergenceReport, Engine, EngineConfig, ObservationReport, WakeReason};",
+        "pub use observation::ObservationDirtyReason;",
         "pub use ledger::{",
         "pub use reconcile::{",
         "pub use tick::{IDLE_FALLBACK_INTERVAL, TickInputs, next_loop_deadline, next_tick_deadline};",
@@ -774,18 +801,18 @@ def check_facades() -> None:
             fail(f"Rust source contains a raw NUL byte and is not reviewable as text: {source}")
         if len(source.parts) < 2 or source.parts[1] not in EXPECTED_DEPS:
             fail(f"unexpected crate source location: {source}")
-        if source.name == "build.rs" and "slat-platform" not in source.parts:
+        if source.name == "build.rs" and "slat-platform-macos" not in source.parts:
             fail(f"non-platform crates cannot own build scripts: {source}")
-        if "slat-platform" not in source.parts and "slat-system-probe" not in source.parts:
+        if "slat-platform-macos" not in source.parts and "slat-system-probe" not in source.parts:
             original = source.read_text(encoding="utf-8", errors="replace")
             code = strip_rust_non_code(original)
             if APPLE_TOKEN.search(code):
-                fail(f"Apple binding referenced outside slat-platform: {source}")
+                fail(f"Apple binding referenced outside slat-platform-macos: {source}")
             for attribute in APPLE_LINK_ATTRIBUTE.finditer(code):
                 if APPLE_LINK_FRAMEWORK.search(original[attribute.start() : attribute.end()]):
-                    fail(f"Apple framework linkage outside slat-platform: {source}")
+                    fail(f"Apple framework linkage outside slat-platform-macos: {source}")
             if UNSAFE_CODE.search(code):
-                fail(f"unsafe code outside slat-platform: {source}")
+                fail(f"unsafe code outside slat-platform-macos: {source}")
             if MACRO_EXPORT.search(code) and Path(*source.parts) not in MACRO_EXPORT_ALLOWLIST:
                 fail(f"macro export outside an explicit façade allowlist: {source}")
 
@@ -795,7 +822,7 @@ def check_facades() -> None:
         if PUBLIC_ITEM.search(source.read_text(encoding="utf-8", errors="replace")):
             fail(f"non-façade module exposes a public item: {source}")
 
-    for source in Path("crates/slat-platform/src").glob("*.rs"):
+    for source in Path("crates/slat-platform-macos/src").glob("*.rs"):
         if source.name == "presentation.rs":
             continue
         text = source.read_text(encoding="utf-8", errors="replace")
@@ -821,8 +848,8 @@ def check_facades() -> None:
 
 
 def check_window_space_worker_boundary() -> None:
-    worker_root = Path("crates/slat-platform/src/window_space_worker.rs")
-    worker_modules = Path("crates/slat-platform/src/window_space_worker")
+    worker_root = Path("crates/slat-platform-macos/src/window_space_worker.rs")
+    worker_modules = Path("crates/slat-platform-macos/src/window_space_worker")
     expected_entries = {"backend.rs", "macho", "supervisor"}
     actual_entries = {path.name for path in worker_modules.iterdir()}
     if actual_entries != expected_entries:
@@ -848,6 +875,72 @@ def check_window_space_worker_boundary() -> None:
     for required in ("WorkerRequest", "WorkerReply", "WorkerEvent", "WorkerState"):
         if required not in protocol:
             fail(f"worker protocol crate is missing {required}")
+
+
+# Implementation package boundary: primitives may not depend on presentation.
+# Until ticket 07 moves the presentation modules under `presentation/`, the
+# classification is by top-level module; every module must be classified so a
+# new file cannot silently escape the one-way rule.
+MACOS_PRIMITIVE_MODULES = {
+    "accessibility",
+    "appkit",
+    "cg",
+    "hotkeys",
+    "identity_bridge",
+    "learned_constraints",
+    "platform",
+    "proxy",
+    "skylight",
+    "snapshot_image",
+    "system_capture",
+    "system_desktop",
+    "system_event_sources",
+    "system_focus_source",
+    "system_handover_events",
+    "system_observation",
+    "system_stage_manager",
+    "system_window_writer",
+    "window_snapshot",
+    "window_space_worker",
+}
+MACOS_PRESENTATION_MODULES = {
+    "input_shape",
+    "interaction_input",
+    "layers",
+    "level_dispatch",
+    "overlay",
+    "presentation",
+    "slot_grip",
+    "standin_controls",
+    "system_interaction",
+    "system_standin",
+    "toast",
+    "underlay",
+}
+
+
+def check_platform_implementation_boundary() -> None:
+    root = Path("crates/slat-platform-macos/src")
+    modules = {
+        path.stem for path in root.iterdir() if path.is_dir()
+    } | {path.stem for path in root.glob("*.rs") if path.stem != "lib"}
+    expected = MACOS_PRIMITIVE_MODULES | MACOS_PRESENTATION_MODULES
+    if modules != expected:
+        fail(
+            "slat-platform-macos modules: "
+            f"expected {sorted(expected)}, got {sorted(modules)}"
+        )
+    for module in sorted(MACOS_PRIMITIVE_MODULES):
+        directory = root / module
+        files = sorted(directory.rglob("*.rs")) if directory.is_dir() else [root / f"{module}.rs"]
+        for source in files:
+            code = strip_rust_non_code(source.read_text(encoding="utf-8", errors="replace"))
+            for presentation in sorted(MACOS_PRESENTATION_MODULES):
+                if re.search(rf"\bcrate::{re.escape(presentation)}\b", code):
+                    fail(
+                        f"primitive module {module} must not depend on presentation "
+                        f"module {presentation}: {source}"
+                    )
 
 
 def check_swift_package() -> None:
@@ -1177,8 +1270,8 @@ def check_core_invariants() -> None:
         fail(f"slat-core must not depend on workspace crates: {sorted(core_workspace_deps)}")
 
     domain_deps = {dep for dep, _kind in EXPECTED_DEPS["slat-domain"]}
-    if "slat-platform" in domain_deps or "slat-daemon" in domain_deps:
-        fail("slat-domain (presentation/ports) must not depend on slat-platform or slat-daemon")
+    if "slat-platform-macos" in domain_deps or "slat-daemon" in domain_deps:
+        fail("slat-domain (presentation/ports) must not depend on slat-platform-macos or slat-daemon")
 
     sources = rust_sources()
     test_files = cfg_test_module_files(sources)
@@ -1212,6 +1305,9 @@ def check_core_invariants() -> None:
 TIMER_DISPATCH_ALLOWLIST = {
     Path("crates/slat-daemon/src/engine_loop.rs"): (
         "the single tick scheduler's one schedule_once_at"
+    ),
+    Path("crates/slat-daemon/src/assembly.rs"): (
+        "the MainDispatch seam declaration; the implementation package owns the queue"
     ),
 }
 TIMER_SLEEP_ALLOWLIST = {
@@ -1283,6 +1379,7 @@ def main() -> None:
     check_core_invariants()
     check_facades()
     check_window_space_worker_boundary()
+    check_platform_implementation_boundary()
     check_world_import_seams()
     check_debug_only_seams()
     check_timer_residue()

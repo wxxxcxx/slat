@@ -2103,7 +2103,7 @@ def deterministic_hotkey_slices() -> None:
     operation belong to `./scripts/test-system`.
     """
     run(["cargo", "test", "-p", "slat-daemon", "hotkey_router::tests"])
-    run(["cargo", "test", "-p", "slat-platform", "hotkeys::tests"])
+    run(["cargo", "test", "-p", "slat-platform-macos", "hotkeys::tests"])
 
 
 def main() -> int:

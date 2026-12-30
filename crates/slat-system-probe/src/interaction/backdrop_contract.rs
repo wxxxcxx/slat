@@ -2,7 +2,7 @@ use crate::*;
 use slat_domain::{
     BackdropColor, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec, ProxyInventory,
 };
-use slat_platform::{
+use slat_platform_macos::{
     ExpectedMembers, LayerFacts, SpaceLayerFacts, SystemInteraction, layer_violations,
 };
 
@@ -24,7 +24,7 @@ pub(super) fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
     // private shape works. The handle-bearing presenter is covered by
     // `verify_underlay_contract`.
     let mut underlay =
-        slat_platform::SystemUnderlay::new_with_handles(presentation, false, None)
+        slat_platform_macos::SystemUnderlay::new_with_handles(presentation, false, None)
             .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag probe: {error}")))?;
     // A per-Space panel only orders in while its own Space is visible, and
     // that is what binds it to the Space; the probe must present for the Space
@@ -153,8 +153,9 @@ pub(super) fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
     );
     // A border-only drag state belongs to the Floating overlay; the band must
     // not open an outline layer for it.
-    let mut outline_only = slat_platform::SystemUnderlay::new(BackdropPresentationSpec::default())
-        .map_err(|error| ProbeFailure::Failed(format!("create band outline probe: {error}")))?;
+    let mut outline_only =
+        slat_platform_macos::SystemUnderlay::new(BackdropPresentationSpec::default())
+            .map_err(|error| ProbeFailure::Failed(format!("create band outline probe: {error}")))?;
     outline_only.present(
         Some(space),
         &[BackdropSurface {

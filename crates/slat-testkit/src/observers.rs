@@ -1,6 +1,7 @@
-use slat_domain::{
+use slat_core::ProcessId;
+use slat_platform_api::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticsReporting, PointerEvent, PointerEventObserving,
-    ProcessId, StageManagerObservation, StageManagerObserving, SystemEvent, SystemEventObserving,
+    StageManagerObservation, StageManagerObserving, SystemEvent, SystemEventObserving,
     WindowObservationFailure, WindowObserving,
 };
 use std::cell::RefCell;
@@ -36,8 +37,8 @@ impl DiagnosticsReporting for RecordingDiagnostics {
         self.category
     }
 
-    fn is_enabled(&self, level: slat_domain::DiagnosticLevel) -> bool {
-        level != slat_domain::DiagnosticLevel::Debug
+    fn is_enabled(&self, level: slat_platform_api::DiagnosticLevel) -> bool {
+        level != slat_platform_api::DiagnosticLevel::Debug
     }
 
     fn report(&self, event: DiagnosticEvent) {
@@ -154,7 +155,10 @@ impl FakeWindowObserver {
 }
 
 impl WindowObserving for FakeWindowObserver {
-    fn set_on_change(&mut self, _on_change: Option<Box<dyn FnMut(slat_domain::WindowFactChange)>>) {
+    fn set_on_change(
+        &mut self,
+        _on_change: Option<Box<dyn FnMut(slat_platform_api::WindowFactChange)>>,
+    ) {
     }
 
     fn start(&mut self) -> Vec<WindowObservationFailure> {

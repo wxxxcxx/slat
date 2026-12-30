@@ -1,7 +1,9 @@
 use super::types::{ReadError, WindowWriteError};
-use crate::{
+use crate::space_switch::SpaceSwitchAnimation;
+use crate::{Reach, WriteAxes};
+use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
-    SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome, WindowId,
+    SpaceId, SpaceSwitchOutcome, WindowId,
 };
 
 pub trait PointerWriting {
@@ -180,35 +182,6 @@ pub enum WriteKind {
         /// never infers it.
         axes: WriteAxes,
     },
-}
-
-/// Which frame axes one placement write changes.
-///
-/// macOS drops one of two `AXSize`→`AXPosition` writes issued back to back, so
-/// the shapes below are the only three the adapter issues: the full protocol,
-/// and each single-axis write used when only that axis moved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum WriteAxes {
-    /// Full frame protocol: `size → position → size`.
-    #[default]
-    Full,
-    /// Write `AXPosition` only (no `AXSize` write, no size-limit clamping).
-    PositionOnly,
-    /// Write `AXSize` only (no `AXPosition` write).
-    SizeOnly,
-}
-
-/// Which locator a placement may use to find the window element.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Reach {
-    /// The ordinary on-screen lookup. `AXWindows` lists only the windows of
-    /// the Space each display currently shows.
-    Visible,
-    /// Falls back to the bounded off-Space locator when the ordinary lookup
-    /// cannot name the window (background-Space restores and re-anchors).
-    /// The fallback scan costs 40–60 ms on a hit, so only callers that
-    /// already expect a background-Space window select it.
-    OffSpace,
 }
 
 pub trait WindowWriting {

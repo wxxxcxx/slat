@@ -102,24 +102,24 @@ def test_path_table_uses_known_areas_and_real_prefixes() -> None:
 
 
 def test_longest_explicit_prefix_wins() -> None:
-    rule = MODULE.match_path_rule("crates/slat-platform/src/window_snapshot/mod.rs")
+    rule = MODULE.match_path_rule("crates/slat-platform-macos/src/window_snapshot/mod.rs")
     assert rule is not None
-    assert rule.prefix == "crates/slat-platform/src/window_snapshot/"
+    assert rule.prefix == "crates/slat-platform-macos/src/window_snapshot/"
     # A sibling with a similar name must fall through to the directory rule,
     # never match the exact-directory rule by substring.
     sibling = MODULE.match_path_rule(
-        "crates/slat-platform/src/window_snapshot_extra.rs"
+        "crates/slat-platform-macos/src/window_snapshot_extra.rs"
     )
     assert sibling is not None
-    assert sibling.prefix == "crates/slat-platform/"
+    assert sibling.prefix == "crates/slat-platform-macos/"
     # A path that merely contains the directory name elsewhere is not a match.
     assert MODULE.match_path_rule(
-        "vendor/crates/slat-platform/src/window_snapshot/mod.rs"
+        "vendor/crates/slat-platform-macos/src/window_snapshot/mod.rs"
     ) is None
 
 
 def test_shared_window_snapshot_selects_every_consumer() -> None:
-    ids = selected_ids(["crates/slat-platform/src/window_snapshot/mod.rs"])
+    ids = selected_ids(["crates/slat-platform-macos/src/window_snapshot/mod.rs"])
     expected = {
         "RM-RESTORE-001",
         "RM-CAPTURE-001",
@@ -134,7 +134,7 @@ def test_shared_window_snapshot_selects_every_consumer() -> None:
 
 
 def test_accessibility_selects_its_consumers_but_not_ipc_only_rules() -> None:
-    ids = selected_ids(["crates/slat-platform/src/accessibility/mod.rs"])
+    ids = selected_ids(["crates/slat-platform-macos/src/accessibility/mod.rs"])
     assert {"RM-FOCUS-001", "RM-RESTORE-001", "RM-CAPTURE-001"} <= ids
     # RM-RULES-003/006 are the config/IPC cases; AX alone does not cover them.
     assert "RM-RULES-003" not in ids

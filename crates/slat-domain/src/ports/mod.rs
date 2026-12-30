@@ -1,19 +1,10 @@
-//! Capability ports for read-only desktop facts.
+//! Compatibility re-exports: capability ports live in `slat-platform-api`.
 
-mod diagnostics;
-mod read;
-#[cfg(test)]
-mod tests;
-mod types;
-mod write;
-
-pub use diagnostics::{DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting};
-pub use read::{DisplayAndSpaceReading, PermissionReading, PointerReading, WindowReading};
-pub use types::{
-    FrontmostApplication, LiveWindowRead, OffSpaceWindowFacts, PermissionStatus, ReadError,
-    RecentWindowSnapshot, WindowControlState, WindowFact, WindowFactAge, WindowWriteError,
-};
-pub use write::{
-    PointerWriting, Reach, SpaceSwitching, WindowSpaceMoveOutcome, WindowSpaceMoving,
-    WindowWriting, WriteAxes, WriteIntent, WriteKind,
+pub use slat_platform_api::{
+    DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
+    DisplayAndSpaceReading, FrontmostApplication, LiveWindowRead, OffSpaceWindowFacts,
+    PermissionReading, PermissionStatus, PointerReading, PointerWriting, Reach, ReadError,
+    RecentWindowSnapshot, SpaceSwitching, WindowControlState, WindowFact, WindowFactAge,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    WriteAxes, WriteIntent, WriteKind,
 };

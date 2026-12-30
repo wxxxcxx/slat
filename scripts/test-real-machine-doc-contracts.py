@@ -116,7 +116,7 @@ def test_evidence_descendant_may_only_change_evidence_documents():
             "docs/agents/real-machine-regression.md",
             ".scratch/container-commands-hardening/issues/06-real-machine-evidence-contract.md",
             ".scratch/container-commands-hardening/spec.md",
-            "crates/slat-platform/src/window_space_worker/supervisor.rs",
+            "crates/slat-platform-macos/src/window_space_worker/supervisor.rs",
             "scripts/test-e2e",
         ],
     )

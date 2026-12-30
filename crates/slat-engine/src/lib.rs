@@ -8,6 +8,7 @@
 mod animation;
 mod engine;
 mod ledger;
+mod observation;
 mod reconcile;
 mod tick;
 mod timeline;
@@ -27,6 +28,7 @@ pub use engine::{ConvergenceReport, Engine, EngineConfig, ObservationReport, Wak
 pub use ledger::{
     DesiredDiff, DesiredEntry, DesiredStateLedger, LedgerWindowKind, ShadowDiffStats,
 };
+pub use observation::ObservationDirtyReason;
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, PassOrigin, ReconcileGate, ReconcileScheduler,
 };

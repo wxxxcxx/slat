@@ -1,10 +1,10 @@
+use crate::assembly::MainDispatch;
 use crate::debug_seam::system_probe_engine_loop_stall;
 use slat_domain::{
     KeyBinding, PointerEvent, StageManagerObservation, SystemEvent, WindowFactChange,
 };
 use slat_engine::{TickInputs, next_loop_deadline, next_tick_deadline};
 use slat_ipc::{EngineLoopStatus, RPCRequest, RPCResponse};
-use slat_platform::{dispatch_after_to_main, dispatch_async_to_main};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,27 +30,31 @@ pub(crate) enum MainThreadInput {
 /// Coalesced wake signal for the single tick scheduler. Event sources call
 /// [`LoopWake::wake`] after queueing an input; the main queue then runs one
 /// tick immediately, invalidating any pending scheduled wake.
-#[derive(Default)]
 pub(crate) struct LoopWake {
+    dispatch: Arc<dyn MainDispatch>,
     dispatched: AtomicBool,
     requested: AtomicBool,
 }
 
 impl LoopWake {
-    pub(crate) fn new() -> Arc<Self> {
-        Arc::new(Self::default())
+    pub(crate) fn new(dispatch: Arc<dyn MainDispatch>) -> Arc<Self> {
+        Arc::new(Self {
+            dispatch,
+            dispatched: AtomicBool::new(false),
+            requested: AtomicBool::new(false),
+        })
     }
 
     pub(crate) fn wake(self: &Arc<Self>) {
         self.requested.store(true, Ordering::Release);
         if !self.dispatched.swap(true, Ordering::AcqRel) {
             let wake = Arc::clone(self);
-            dispatch_async_to_main(move || {
+            self.dispatch.dispatch_async(Box::new(move || {
                 wake.dispatched.store(false, Ordering::Release);
                 if wake.requested.swap(false, Ordering::AcqRel) {
                     run_scheduled_tick();
                 }
-            });
+            }));
         }
     }
 }
@@ -214,6 +218,7 @@ struct EngineLoopState {
     interval: Duration,
     metrics: EngineLoopMetrics,
     previous_frame_deadline: Option<Instant>,
+    dispatch: Arc<dyn MainDispatch>,
 }
 
 thread_local! {
@@ -226,21 +231,24 @@ pub(crate) fn start(
     inputs: Receiver<MainThreadInput>,
     _input_tx: InputSender,
     loop_hz: u32,
+    dispatch: Arc<dyn MainDispatch>,
     handler: impl FnMut(MainThreadInput, &EngineLoopStatus) -> LoopDemand + 'static,
 ) {
     HANDLER.with(|slot| *slot.borrow_mut() = Some(Box::new(handler)));
     let interval = loop_interval(loop_hz);
     let started_at = Instant::now();
     let metrics = EngineLoopMetrics::new(loop_hz, started_at);
+    let wake_dispatch = Arc::clone(&dispatch);
     LOOP_STATE.with(|slot| {
         *slot.borrow_mut() = Some(EngineLoopState {
             inputs,
             interval,
             metrics,
             previous_frame_deadline: None,
+            dispatch,
         });
     });
-    dispatch_async_to_main(run_scheduled_tick);
+    wake_dispatch.dispatch_async(Box::new(run_scheduled_tick));
 }
 
 fn run_scheduled_tick() {
@@ -287,11 +295,9 @@ fn run_scheduled_tick() {
         }
     });
     let finished_at = Instant::now();
-    LOOP_STATE.with(|slot| {
+    let scheduled = LOOP_STATE.with(|slot| {
         let mut borrow = slot.borrow_mut();
-        let Some(state) = borrow.as_mut() else {
-            return;
-        };
+        let state = borrow.as_mut()?;
         state
             .metrics
             .record_completed(finished_at.saturating_duration_since(frame_started_at));
@@ -312,12 +318,18 @@ fn run_scheduled_tick() {
             dirty_frame_deadline,
         });
         let delay = next.saturating_duration_since(finished_at);
-        dispatch_after_to_main(delay, move || {
-            if LOOP_GENERATION.with(|generation| generation.get()) == generation {
-                run_scheduled_tick();
-            }
-        });
+        Some((delay, Arc::clone(&state.dispatch)))
     });
+    if let Some((delay, dispatch)) = scheduled {
+        dispatch.dispatch_after(
+            delay,
+            Box::new(move || {
+                if LOOP_GENERATION.with(|generation| generation.get()) == generation {
+                    run_scheduled_tick();
+                }
+            }),
+        );
+    }
 }
 
 #[cfg(test)]

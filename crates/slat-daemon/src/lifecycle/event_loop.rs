@@ -2,13 +2,13 @@ use super::hotkey_tap::{HotkeyTapRetry, hotkey_consume_decision, maybe_recover_h
 use super::logging::log_event;
 use super::wiring::{ProductionEngine, WiredDaemon};
 use crate::LifecycleConfig;
+use crate::assembly::PlatformAssembly;
 use crate::engine_loop::{self, InputSender, LoopDemand, MainThreadCall, MainThreadInput};
 use crate::hotkey_router::request_for_binding;
 use crate::rpc::dispatch_value;
 use serde_json::{Value, json};
 use slat_domain::KeyBinding;
 use slat_ipc::{EngineLoopStatus, RPCMethod, RPCResponse};
-use slat_platform::GlobalHotkeyManager;
 use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
@@ -17,75 +17,80 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-pub(crate) fn install_hotkeys(
+pub(crate) fn install_hotkeys<A: PlatformAssembly>(
+    assembly: &A,
     hotkey_bindings: Vec<KeyBinding>,
     call_tx: InputSender,
-    shared_engine: &Rc<RefCell<ProductionEngine>>,
+    shared_engine: &Rc<RefCell<ProductionEngine<A>>>,
     switch_override: &Rc<RefCell<Option<KeyBinding>>>,
     switch_step_delta: &Rc<RefCell<isize>>,
     switch_pending: &Arc<AtomicBool>,
-) -> Rc<RefCell<GlobalHotkeyManager>> {
-    Rc::new(RefCell::new(GlobalHotkeyManager::new(hotkey_bindings, {
-        let shared_engine = Rc::clone(shared_engine);
-        let switch_override = Rc::clone(switch_override);
-        let switch_step_delta = Rc::clone(switch_step_delta);
-        let switch_pending = Arc::clone(switch_pending);
-        move |action| {
-            let action_id = action.command.action();
-            // A Space switch pumps the main run loop to let its own chord
-            // clear the hotkey tap, so this callback can run while the RPC
-            // handler already holds the engine. `try_borrow` avoids the
-            // panic; `hotkey_consume_decision` then never drops the press.
-            let conditional = matches!(
-                action_id,
-                slat_domain::HotkeyAction::Maximize
-                    | slat_domain::HotkeyAction::EnterFullscreen
-                    | slat_domain::HotkeyAction::ExitFullscreen
-                    | slat_domain::HotkeyAction::ToggleFullscreen
-                    | slat_domain::HotkeyAction::CloseWindow
-                    | slat_domain::HotkeyAction::QuitApp
-            );
-            let eligibility = shared_engine
-                .try_borrow()
-                .ok()
-                .and_then(|engine| conditional.then(|| engine.hotkey_should_consume(action_id)));
-            let consume = hotkey_consume_decision(action_id, eligibility);
-            if consume {
-                if action_id == slat_domain::HotkeyAction::SwitchSpace {
-                    // Relative `alt+[` / `alt+]` presses accumulate net steps
-                    // instead of overwriting each other; absolute `alt+1..9`
-                    // targets replace any pending relative count.
-                    match &action.command {
-                        slat_domain::HotkeyCommand::SwitchSpace(
-                            slat_domain::SpaceTarget::Step(step)
-                            | slat_domain::SpaceTarget::StepWrap(step),
-                        ) => {
-                            let delta = match step {
-                                slat_domain::SpaceStep::Next => 1,
-                                slat_domain::SpaceStep::Prev => -1,
-                            };
-                            *switch_step_delta.borrow_mut() += delta;
+) -> Rc<RefCell<A::Hotkeys>> {
+    let hotkeys = assembly.hotkeys(
+        hotkey_bindings,
+        Box::new({
+            let shared_engine = Rc::clone(shared_engine);
+            let switch_override = Rc::clone(switch_override);
+            let switch_step_delta = Rc::clone(switch_step_delta);
+            let switch_pending = Arc::clone(switch_pending);
+            move |action| {
+                let action_id = action.command.action();
+                // A Space switch pumps the main run loop to let its own chord
+                // clear the hotkey tap, so this callback can run while the RPC
+                // handler already holds the engine. `try_borrow` avoids the
+                // panic; `hotkey_consume_decision` then never drops the press.
+                let conditional = matches!(
+                    action_id,
+                    slat_domain::HotkeyAction::Maximize
+                        | slat_domain::HotkeyAction::EnterFullscreen
+                        | slat_domain::HotkeyAction::ExitFullscreen
+                        | slat_domain::HotkeyAction::ToggleFullscreen
+                        | slat_domain::HotkeyAction::CloseWindow
+                        | slat_domain::HotkeyAction::QuitApp
+                );
+                let eligibility = shared_engine.try_borrow().ok().and_then(|engine| {
+                    conditional.then(|| engine.hotkey_should_consume(action_id))
+                });
+                let consume = hotkey_consume_decision(action_id, eligibility);
+                if consume {
+                    if action_id == slat_domain::HotkeyAction::SwitchSpace {
+                        // Relative `alt+[` / `alt+]` presses accumulate net steps
+                        // instead of overwriting each other; absolute `alt+1..9`
+                        // targets replace any pending relative count.
+                        match &action.command {
+                            slat_domain::HotkeyCommand::SwitchSpace(
+                                slat_domain::SpaceTarget::Step(step)
+                                | slat_domain::SpaceTarget::StepWrap(step),
+                            ) => {
+                                let delta = match step {
+                                    slat_domain::SpaceStep::Next => 1,
+                                    slat_domain::SpaceStep::Prev => -1,
+                                };
+                                *switch_step_delta.borrow_mut() += delta;
+                            }
+                            _ => {
+                                *switch_step_delta.borrow_mut() = 0;
+                            }
                         }
-                        _ => {
-                            *switch_step_delta.borrow_mut() = 0;
-                        }
+                        *switch_override.borrow_mut() = Some(action);
+                        switch_pending.store(true, Ordering::Relaxed);
+                        call_tx.wake();
+                    } else {
+                        let _ = call_tx.send(MainThreadInput::Hotkey(action));
                     }
-                    *switch_override.borrow_mut() = Some(action);
-                    switch_pending.store(true, Ordering::Relaxed);
-                    call_tx.wake();
-                } else {
-                    let _ = call_tx.send(MainThreadInput::Hotkey(action));
                 }
+                consume
             }
-            consume
-        }
-    })))
+        }),
+    );
+    Rc::new(RefCell::new(hotkeys))
 }
 
-pub(crate) fn start_engine_loop(
-    wired: WiredDaemon,
+pub(crate) fn start_engine_loop<A: PlatformAssembly>(
+    assembly: &A,
+    wired: WiredDaemon<A>,
     run_config: &LifecycleConfig,
-    hotkeys: &Rc<RefCell<GlobalHotkeyManager>>,
+    hotkeys: &Rc<RefCell<A::Hotkeys>>,
 ) {
     let log_path = run_config.log_path.clone();
     let version = run_config.version.clone();
@@ -95,6 +100,7 @@ pub(crate) fn start_engine_loop(
     let switch_override = Rc::clone(&wired.switch_override);
     let switch_step_delta = Rc::clone(&wired.switch_step_delta);
     let switch_pending = Arc::clone(&wired.switch_pending);
+    let assembly = assembly.clone();
     let mut hotkey_sequence = 0_u64;
     let mut hotkey_tap_retry = HotkeyTapRetry::new();
 
@@ -102,11 +108,13 @@ pub(crate) fn start_engine_loop(
         wired.call_rx,
         wired.call_tx,
         wired.loop_hz,
+        assembly.main_dispatch(),
         move |input, engine_loop| {
             let now = Instant::now();
             match input {
                 MainThreadInput::Rpc(call) => {
                     handle_rpc_input(
+                        &assembly,
                         call,
                         &log_path,
                         &version,
@@ -120,7 +128,7 @@ pub(crate) fn start_engine_loop(
                     let hotkey_action = action.command.action();
                     let is_quit = hotkey_action == slat_domain::HotkeyAction::Quit;
                     if is_quit {
-                        hotkeys.borrow_mut().stop();
+                        assembly.stop_hotkeys(&mut hotkeys.borrow_mut());
                         log_event(
                             &log_path,
                             &version,
@@ -129,6 +137,7 @@ pub(crate) fn start_engine_loop(
                         );
                     }
                     let response = dispatch_hotkey_binding(
+                        &assembly,
                         action,
                         hotkey_sequence,
                         &log_path,
@@ -168,7 +177,7 @@ pub(crate) fn start_engine_loop(
                     engine_for_pump.borrow_mut().on_pointer_event_at(event, now)
                 }
                 MainThreadInput::ExitSignal(signal) => {
-                    hotkeys.borrow_mut().stop();
+                    assembly.stop_hotkeys(&mut hotkeys.borrow_mut());
                     log_event(
                         &log_path,
                         &version,
@@ -230,6 +239,7 @@ pub(crate) fn start_engine_loop(
                             }
                             hotkey_sequence += 1;
                             let _ = dispatch_hotkey_binding(
+                                &assembly,
                                 binding,
                                 hotkey_sequence,
                                 &log_path,
@@ -240,7 +250,13 @@ pub(crate) fn start_engine_loop(
                             );
                         }
                     }
-                    maybe_recover_hotkey_tap(&hotkeys, &mut hotkey_tap_retry, &log_path, &version);
+                    maybe_recover_hotkey_tap(
+                        &assembly,
+                        &hotkeys,
+                        &mut hotkey_tap_retry,
+                        &log_path,
+                        &version,
+                    );
                     let mut engine = engine_for_pump.borrow_mut();
                     engine.on_tick_at(now);
                     return LoopDemand {
@@ -256,12 +272,13 @@ pub(crate) fn start_engine_loop(
     );
 }
 
-fn handle_rpc_input(
+fn handle_rpc_input<A: PlatformAssembly>(
+    assembly: &A,
     call: MainThreadCall,
     log_path: &Path,
     version: &str,
-    hotkeys: &Rc<RefCell<GlobalHotkeyManager>>,
-    engine: &Rc<RefCell<ProductionEngine>>,
+    hotkeys: &Rc<RefCell<A::Hotkeys>>,
+    engine: &Rc<RefCell<ProductionEngine<A>>>,
     engine_loop: &EngineLoopStatus,
 ) {
     let is_quit = call.request.typed_method() == Some(RPCMethod::Quit);
@@ -272,7 +289,7 @@ fn handle_rpc_input(
         json!({"id": call.request.id, "method": call.request.method}),
     );
     if is_quit {
-        hotkeys.borrow_mut().stop();
+        assembly.stop_hotkeys(&mut hotkeys.borrow_mut());
         log_event(
             log_path,
             version,
@@ -280,8 +297,8 @@ fn handle_rpc_input(
             json!({"reason": "quit_rpc"}),
         );
     }
-    let hotkey_report = hotkeys.borrow().start_report();
-    let response = dispatch_value(
+    let hotkey_report = assembly.hotkey_start_report(&hotkeys.borrow());
+    let response = dispatch_value::<A>(
         &call.request,
         version,
         &mut engine.borrow_mut(),
@@ -302,13 +319,14 @@ fn handle_rpc_input(
     let _ = call.response.send(response);
 }
 
-fn dispatch_hotkey_binding(
+fn dispatch_hotkey_binding<A: PlatformAssembly>(
+    assembly: &A,
     binding: KeyBinding,
     hotkey_sequence: u64,
     log_path: &Path,
     version: &str,
-    hotkeys: &Rc<RefCell<GlobalHotkeyManager>>,
-    engine: &Rc<RefCell<ProductionEngine>>,
+    hotkeys: &Rc<RefCell<A::Hotkeys>>,
+    engine: &Rc<RefCell<ProductionEngine<A>>>,
     engine_loop: &EngineLoopStatus,
 ) -> RPCResponse {
     let hotkey_action = binding.command.action();
@@ -320,8 +338,8 @@ fn dispatch_hotkey_binding(
         "hotkey_action",
         json!({"action": hotkey_action.as_str(), "method": method}),
     );
-    let hotkey_report = hotkeys.borrow().start_report();
-    let response = dispatch_value(
+    let hotkey_report = assembly.hotkey_start_report(&hotkeys.borrow());
+    let response = dispatch_value::<A>(
         &request,
         version,
         &mut engine.borrow_mut(),

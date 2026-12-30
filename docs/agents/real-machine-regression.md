@@ -8,7 +8,7 @@
 
 修改以下任一区域后，读取本文件并确认受影响 case。真机套件默认不在 agent 流程中自动运行；只有用户显式要求时才运行，票里的真机项保持 `待人工验收`。
 
-- `slat-platform` 的 AX、CoreGraphics、SkyLight、AppKit、ScreenCaptureKit adapter；
+- `slat-platform-macos` 的 AX、CoreGraphics、SkyLight、AppKit、ScreenCaptureKit adapter；
 - 窗口写入、readback、约束、三态与 stand-in；
 - display、Known Space、Visible Space、Space 切换与跨屏行为；
 - 焦点、方向导航、focus backdrop、floating layer；
@@ -213,7 +213,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 `--changed [<base-ref>]`（默认 `main`）用 `git diff --name-only <base>...HEAD` 取本分支的改动，只跑受影响的 case。`--dry-run` 只打印选中的 case 与理由，不构建 probe、不取 run lock、不碰桌面。
 
 - 每个 `RegressionCase` 用显式 `areas` 字段声明覆盖领域；领域词表由 `AREAS` 固定。
-- `PATH_AREA_RULES` 是手写的「仓库路径前缀 → 领域」表，按最长前缀匹配；没有文件名子串猜测。`crates/slat-platform/src/window_snapshot.rs` 这类多领域共用模块会显式列出全部消费者领域。
+- `PATH_AREA_RULES` 是手写的「仓库路径前缀 → 领域」表，按最长前缀匹配；没有文件名子串猜测。`crates/slat-platform-macos/src/window_snapshot.rs` 这类多领域共用模块会显式列出全部消费者领域。
 - 未在表里出现的路径视为「领域不明」，映射到**全部**领域：漏跑比多跑危险，宁可多选。
 - 明确非 runtime 的目录（`docs/`、`.scratch/`、`fixtures/`、`scripts/` 中未被单独列出的部分等）映射为空领域，不会选中任何 case。
 - 选不中任何 case 时打印 `no regression cases cover the changed paths since <base>`，状态 `NO_CASES`，退出码 `2`（什么都没跑，不是 `PASS`）。

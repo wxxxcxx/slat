@@ -2,10 +2,10 @@ use super::types::{
     FrontmostApplication, LiveWindowRead, OffSpaceWindowFacts, PermissionStatus, ReadError,
     RecentWindowSnapshot, WindowControlState, WindowFact,
 };
-use crate::{
-    DisplayId, DisplayInfo, LiveWindow, Point, ProcessId, Rect, SpaceId, Window,
-    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowLimitsAvailability,
+use crate::window::{
+    LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,
 };
+use slat_core::{DisplayId, DisplayInfo, Point, ProcessId, Rect, SpaceId, WindowId, WindowLayer};
 
 pub trait PermissionReading {
     fn permissions(&self) -> PermissionStatus;

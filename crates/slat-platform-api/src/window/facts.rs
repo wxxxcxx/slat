@@ -1,4 +1,4 @@
-use crate::{ProcessId, Rect, WindowId, WindowLayer};
+use slat_core::{ProcessId, Rect, WindowId, WindowLayer};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowSnapshot {

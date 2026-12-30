@@ -1,0 +1,161 @@
+//! Composition root: assemble the macOS implementation package for the daemon.
+
+use slat_daemon::{MainDispatch, ObservationSources, PlatformAssembly, UiPresenters};
+use slat_domain::{
+    BackdropPresentationSpec, DiagnosticsReporting, InteractionPresentationSpec, KeyBinding,
+    PointerEventObserving, StageManagerObserving, StandInControlsPresentationSpec,
+    StandInPresentationSpec, StandInPresenter, StandInResidentChromeSpec, WindowObserving,
+};
+use slat_platform_api::HotkeyStartReport;
+use slat_platform_macos::{
+    ExitSignalSources, GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop,
+    SystemEventSources, SystemPointerInput, SystemStageManagerObserver, SystemStandInPresenter,
+    SystemWindowObserver, SystemWindowWriter,
+};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct MacosAssembly;
+
+impl PlatformAssembly for MacosAssembly {
+    type Desktop = SystemDesktop;
+    type Writer = SystemWindowWriter;
+    type Capture = SystemCapture;
+    type Hotkeys = GlobalHotkeyManager;
+    type InstanceLock = InstanceLock;
+    type ExitSignals = ExitSignalSources;
+
+    fn acquire_instance_lock(&self, path: &Path) -> Result<Self::InstanceLock, String> {
+        InstanceLock::acquire(path)
+    }
+
+    fn run_appkit_accessory<T: 'static>(
+        &self,
+        before_run: impl FnOnce(&Self) -> Result<T, String>,
+    ) -> Result<(), String> {
+        slat_platform_macos::run_appkit_accessory(|| before_run(self))
+    }
+
+    fn install_exit_signal_sources<H: Fn(i32) + Clone + Send + 'static>(
+        &self,
+        handler: H,
+    ) -> Result<Self::ExitSignals, String> {
+        slat_platform_macos::install_exit_signal_sources(handler)
+    }
+
+    fn main_dispatch(&self) -> Arc<dyn MainDispatch> {
+        Arc::new(MacosMainDispatch)
+    }
+
+    fn observation_sources(
+        &self,
+        diagnostics: Box<dyn DiagnosticsReporting>,
+    ) -> ObservationSources {
+        let mut observer = SystemWindowObserver::new();
+        let events = SystemEventSources::new_with_diagnostics(diagnostics);
+        let focus_change = events.focus_change_signal();
+        observer.set_on_focus_change(Some(Box::new(move || focus_change.notify())));
+        ObservationSources {
+            window_observer: Box::new(observer),
+            event_sources: Box::new(events),
+        }
+    }
+
+    fn pointer_input(&self) -> Box<dyn PointerEventObserving> {
+        Box::new(SystemPointerInput::new())
+    }
+
+    fn stage_manager_observer(&self) -> Box<dyn StageManagerObserving> {
+        Box::new(SystemStageManagerObserver::new())
+    }
+
+    fn presenters(
+        &self,
+        backdrop: BackdropPresentationSpec,
+        interaction: InteractionPresentationSpec,
+        underlay_diagnostics: Box<dyn DiagnosticsReporting>,
+        interaction_diagnostics: Box<dyn DiagnosticsReporting>,
+    ) -> Result<UiPresenters, String> {
+        let (backdrop, interaction) = slat_platform_macos::build_presenters(
+            backdrop,
+            interaction,
+            underlay_diagnostics,
+            interaction_diagnostics,
+        )?;
+        Ok(UiPresenters {
+            backdrop,
+            interaction,
+        })
+    }
+
+    fn standin_presenter(
+        &self,
+        presentation: StandInPresentationSpec,
+        controls: StandInControlsPresentationSpec,
+        chrome: StandInResidentChromeSpec,
+    ) -> Result<Box<dyn StandInPresenter>, String> {
+        let presenter =
+            SystemStandInPresenter::new(SystemDesktop::new(), presentation, controls, chrome)?;
+        Ok(Box::new(presenter))
+    }
+
+    fn desktop(
+        &self,
+        diagnostics: Option<Arc<dyn DiagnosticsReporting + Send + Sync>>,
+        switch_interrupt: Option<Arc<AtomicBool>>,
+    ) -> Self::Desktop {
+        let mut desktop = match diagnostics {
+            Some(diagnostics) => SystemDesktop::with_diagnostics(diagnostics),
+            None => SystemDesktop::new(),
+        };
+        desktop.set_switch_interrupt(switch_interrupt);
+        desktop
+    }
+
+    fn writer(&self) -> Self::Writer {
+        SystemWindowWriter::new()
+    }
+
+    fn capture(&self) -> Self::Capture {
+        SystemCapture::new()
+    }
+
+    fn hotkeys(
+        &self,
+        bindings: Vec<KeyBinding>,
+        on_action: Box<dyn Fn(KeyBinding) -> bool + 'static>,
+    ) -> Self::Hotkeys {
+        GlobalHotkeyManager::new(bindings, on_action)
+    }
+
+    fn start_hotkeys(&self, hotkeys: &mut Self::Hotkeys) -> HotkeyStartReport {
+        hotkeys.start()
+    }
+
+    fn stop_hotkeys(&self, hotkeys: &mut Self::Hotkeys) {
+        hotkeys.stop();
+    }
+
+    fn hotkey_start_report(&self, hotkeys: &Self::Hotkeys) -> HotkeyStartReport {
+        hotkeys.start_report()
+    }
+
+    fn ensure_hotkey_session_tap(&self, hotkeys: &mut Self::Hotkeys) -> HotkeyStartReport {
+        hotkeys.ensure_session_tap()
+    }
+}
+
+struct MacosMainDispatch;
+
+impl MainDispatch for MacosMainDispatch {
+    fn dispatch_async(&self, work: Box<dyn FnOnce() + Send + 'static>) {
+        slat_platform_macos::dispatch_async_to_main(work);
+    }
+
+    fn dispatch_after(&self, delay: Duration, work: Box<dyn FnOnce() + Send + 'static>) {
+        slat_platform_macos::dispatch_after_to_main(delay, work);
+    }
+}

@@ -7,7 +7,7 @@ use objc2_app_kit::NSScreen;
 use slat_domain::{
     InteractionPresentationSpec, ProcessId, ProxyInventory, SlotDragHandlePlacement,
 };
-use slat_platform::{
+use slat_platform_macos::{
     ExpectedMembers, LayerFacts, SpaceLayerFacts, SystemInteraction, layer_violations,
 };
 

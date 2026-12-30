@@ -1,5 +1,5 @@
 use super::facts::Window;
-use crate::{Point, ProcessId, Rect, Size, WindowLayer};
+use slat_core::{Point, ProcessId, Rect, Size, WindowLayer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowFilterOptions {

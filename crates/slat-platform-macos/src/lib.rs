@@ -16,7 +16,9 @@ mod input_shape;
 mod interaction_input;
 mod layers;
 mod learned_constraints;
+mod level_dispatch;
 mod overlay;
+mod platform;
 mod presentation;
 mod proxy;
 mod skylight;
@@ -55,6 +57,7 @@ pub use layers::{
 };
 pub use overlay::OverlaySplitDividerFacts;
 pub use overlay::{OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts};
+pub use platform::MacosPlatform;
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
 pub use system_event_sources::{SystemEventSources, SystemPointerInput};
@@ -76,6 +79,41 @@ pub fn run_window_space_worker_if_requested() -> Option<u8> {
             if code == ExitCode::SUCCESS { 0 } else { 1 }
         },
     )
+}
+
+/// Build the implementation package's presentation ports: the Underlay keeps
+/// the resident bands and the Floating Overlay keeps the interactive members.
+/// The level split stays inside the implementation package.
+pub fn build_presenters(
+    backdrop_presentation: slat_domain::BackdropPresentationSpec,
+    interaction_presentation: slat_domain::InteractionPresentationSpec,
+    underlay_diagnostics: Box<dyn slat_domain::DiagnosticsReporting>,
+    interaction_diagnostics: Box<dyn slat_domain::DiagnosticsReporting>,
+) -> Result<
+    (
+        Box<dyn slat_domain::BackdropPresenting>,
+        Box<dyn slat_domain::InteractionPresenting>,
+    ),
+    String,
+> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let band = Rc::new(RefCell::new(SystemUnderlay::new_with_diagnostics(
+        backdrop_presentation,
+        underlay_diagnostics,
+    )?));
+    let interaction = Rc::new(RefCell::new(SystemInteraction::new_with_diagnostics(
+        interaction_presentation,
+        backdrop_presentation,
+        interaction_diagnostics,
+    )?));
+    let interaction_port: Box<dyn slat_domain::InteractionPresenting> = Box::new(
+        level_dispatch::SharedInteraction::new(Rc::clone(&band), Rc::clone(&interaction)),
+    );
+    let backdrop: Box<dyn slat_domain::BackdropPresenting> = Box::new(
+        level_dispatch::LevelDispatchBackdrop::new(band, interaction, backdrop_presentation),
+    );
+    Ok((backdrop, interaction_port))
 }
 
 /// Cross-process daemon ownership lock. Closing the file descriptor releases

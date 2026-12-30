@@ -5,14 +5,7 @@ use std::rc::Rc;
 /// event untouched for the foreground application.
 pub(super) type ActionCallback = Rc<dyn Fn(KeyBinding) -> bool>;
 
-/// What happened when the daemon requested global-hotkey registration.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HotkeyStartReport {
-    pub tap_created: bool,
-    pub local_monitor_active: bool,
-    pub tap_error: Option<String>,
-    pub local_monitor_error: Option<String>,
-}
+pub use slat_platform_api::HotkeyStartReport;
 
 /// Observable recovery state for the real CGEventTap probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

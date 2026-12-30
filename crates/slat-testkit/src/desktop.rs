@@ -1,8 +1,11 @@
-use slat_domain::{
-    DisplayAndSpaceReading, DisplayId, DisplayInfo, LiveWindow, PermissionReading,
-    PermissionStatus, PointerReading, PointerWriting, ProcessId, ReadError, Rect, SpaceId,
-    SpaceInfo, SpaceSwitchOutcome, SpaceSwitching, SpaceType, Window, WindowFilterOptions,
-    WindowId, WindowLimits, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
+use slat_core::{
+    DisplayId, DisplayInfo, ProcessId, Rect, SpaceId, SpaceInfo, SpaceSwitchOutcome, SpaceType,
+    WindowId,
+};
+use slat_platform_api::{
+    DisplayAndSpaceReading, LiveWindow, PermissionReading, PermissionStatus, PointerReading,
+    PointerWriting, ReadError, SpaceSwitching, Window, WindowFilterOptions, WindowLimits,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -56,7 +59,7 @@ pub struct ScriptedDesktopState {
     /// the script runs out answers `Switched`.
     pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,
     /// Transition modes passed to `switch_space`, in call order.
-    pub space_switch_modes: Vec<slat_domain::SpaceSwitchAnimation>,
+    pub space_switch_modes: Vec<slat_platform_api::SpaceSwitchAnimation>,
     /// In-flight origins passed to `switch_space`, in call order.
     pub space_switch_origins: Vec<Option<SpaceId>>,
     /// Stretch durations passed to `switch_space`, in call order (milliseconds).
@@ -67,7 +70,7 @@ pub struct ScriptedDesktopState {
     pub ignore_display_space_filter: bool,
     pub displays: Vec<DisplayInfo>,
     pub current_space: SpaceId,
-    pub pointer: slat_domain::Point,
+    pub pointer: slat_core::Point,
     pub layer_order: Vec<WindowId>,
     pub focused: Option<LiveWindow>,
     pub reads: usize,
@@ -117,7 +120,7 @@ impl Default for ScriptedDesktopState {
                 is_active: true,
             }],
             current_space: SpaceId(1),
-            pointer: slat_domain::Point::new(0.0, 0.0),
+            pointer: slat_core::Point::new(0.0, 0.0),
             layer_order: Vec::new(),
             focused: None,
             reads: 0,
@@ -211,7 +214,7 @@ impl WindowReading for ScriptedDesktop {
         Ok(self.0.borrow().focused.clone())
     }
 
-    fn window_ids_at(&self, _point: slat_domain::Point) -> Result<Vec<WindowId>, ReadError> {
+    fn window_ids_at(&self, _point: slat_core::Point) -> Result<Vec<WindowId>, ReadError> {
         Ok(self.0.borrow().layer_order.clone())
     }
 
@@ -259,7 +262,7 @@ impl WindowReading for ScriptedDesktop {
 }
 
 impl PointerWriting for ScriptedDesktop {
-    fn warp_pointer(&self, point: slat_domain::Point) -> Result<(), ReadError> {
+    fn warp_pointer(&self, point: slat_core::Point) -> Result<(), ReadError> {
         self.0.borrow_mut().pointer = point;
         Ok(())
     }
@@ -270,7 +273,7 @@ impl SpaceSwitching for ScriptedDesktop {
         &self,
         space: SpaceId,
         display: &DisplayId,
-        mode: slat_domain::SpaceSwitchAnimation,
+        mode: slat_platform_api::SpaceSwitchAnimation,
         duration_ms: u32,
         origin: Option<SpaceId>,
     ) -> SpaceSwitchOutcome {
@@ -378,7 +381,7 @@ impl DisplayAndSpaceReading for ScriptedDesktop {
 }
 
 impl PointerReading for ScriptedDesktop {
-    fn pointer_location(&self) -> Result<slat_domain::Point, ReadError> {
+    fn pointer_location(&self) -> Result<slat_core::Point, ReadError> {
         Ok(self.0.borrow().pointer)
     }
 }

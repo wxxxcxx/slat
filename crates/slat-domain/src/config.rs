@@ -7,32 +7,7 @@ pub use slat_core::{
     RATIO_SHARE_MIN,
 };
 
-/// How a Space Switch synthesizes its system transition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpaceSwitchAnimation {
-    System,
-    Stretch,
-    Instant,
-}
-
-impl SpaceSwitchAnimation {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "system" => Some(Self::System),
-            "stretch" => Some(Self::Stretch),
-            "instant" => Some(Self::Instant),
-            _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Stretch => "stretch",
-            Self::Instant => "instant",
-        }
-    }
-}
+pub use slat_platform_api::SpaceSwitchAnimation;
 
 /// The mode in force when no `spaceSwitchAnimation` is configured.
 pub const SPACE_SWITCH_ANIMATION_DEFAULT: SpaceSwitchAnimation = SpaceSwitchAnimation::System;

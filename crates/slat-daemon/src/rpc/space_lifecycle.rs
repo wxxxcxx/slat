@@ -1,12 +1,13 @@
-use super::dispatch::ProductionEngine;
 use super::parse::{parse_destroy_space_target, parse_move_space_target};
+use crate::assembly::PlatformAssembly;
+use crate::lifecycle::wiring::ProductionEngine;
 use serde_json::{Value, json};
 use slat_ipc::{RPCMethod, RPCRequest, RPCResponse};
 
-pub(crate) fn dispatch_space_lifecycle(
+pub(crate) fn dispatch_space_lifecycle<A: PlatformAssembly>(
     method: RPCMethod,
     request: &RPCRequest,
-    engine: &mut ProductionEngine,
+    engine: &mut ProductionEngine<A>,
 ) -> RPCResponse {
     match method {
         RPCMethod::CreateSpace => {
