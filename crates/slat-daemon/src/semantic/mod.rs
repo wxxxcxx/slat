@@ -13,7 +13,7 @@ mod space_effects;
 #[cfg(test)]
 mod tests;
 
-#[allow(unused_imports)] // consumed by Ticket 04 tests and Tickets 05-09 cutovers
+#[allow(unused_imports)] // re-exported for semantic pipeline tests and host integration
 pub(crate) use converger::{EchoCheck, PlatformEventConverger};
 #[allow(unused_imports)]
 pub(crate) use executor::{EffectExecutionSummary, PlatformEffectExecutor};

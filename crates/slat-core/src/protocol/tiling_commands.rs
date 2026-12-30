@@ -4,7 +4,7 @@
 use super::layout::{
     directional_chain_neighbour, focused_ratio_slot, focused_share, next_focused_share,
 };
-use super::{CommandOutcome, CommandRejection, CoreMachine, Effect, LayoutRatioAction};
+use super::{ChainEdge, CommandOutcome, CommandRejection, CoreMachine, Effect, LayoutRatioAction};
 use crate::{FocusDirection, LogicalWindowId, SlotProfile, WindowChain};
 
 impl CoreMachine {
@@ -87,6 +87,85 @@ impl CoreMachine {
         }
         let mut entries = state.chain.entries().to_vec();
         entries.swap(slot_a, slot_b);
+        state.chain = WindowChain::from_entries(entries);
+        let effects = self.layout_effects_for_space(space);
+        (CommandOutcome::Applied { changed: true }, effects)
+    }
+
+    pub(super) fn cmd_insert_focused(
+        &mut self,
+        edge: ChainEdge,
+        focused: Option<LogicalWindowId>,
+    ) -> (CommandOutcome, Vec<Effect>) {
+        let Some(space) = self.active_space else {
+            return (
+                CommandOutcome::Rejected(CommandRejection::NoActiveSpace),
+                Vec::new(),
+            );
+        };
+        let Some(window_id) = focused else {
+            return (
+                CommandOutcome::Rejected(CommandRejection::NoFocusedWindow),
+                Vec::new(),
+            );
+        };
+        let Some(state) = self.spaces.get(&space) else {
+            return (
+                CommandOutcome::Rejected(CommandRejection::RequiresTiledWindow),
+                Vec::new(),
+            );
+        };
+        if !state.chain.contains(window_id) {
+            return (
+                CommandOutcome::Rejected(CommandRejection::RequiresTiledWindow),
+                Vec::new(),
+            );
+        }
+        let target_slot = match edge {
+            ChainEdge::First => 0,
+            ChainEdge::Last => state.chain.len().saturating_sub(1),
+        };
+        self.cmd_insert_window(window_id, target_slot)
+    }
+
+    pub(super) fn cmd_insert_window(
+        &mut self,
+        window_id: LogicalWindowId,
+        slot: usize,
+    ) -> (CommandOutcome, Vec<Effect>) {
+        let Some(space) = self.active_space else {
+            return (
+                CommandOutcome::Rejected(CommandRejection::NoActiveSpace),
+                Vec::new(),
+            );
+        };
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return (
+                CommandOutcome::Rejected(CommandRejection::InvalidTarget),
+                Vec::new(),
+            );
+        };
+        if slot >= state.chain.len() {
+            return (
+                CommandOutcome::Rejected(CommandRejection::InvalidTarget),
+                Vec::new(),
+            );
+        }
+        let mut entries = state.chain.entries().to_vec();
+        let Some(current_slot) = entries
+            .iter()
+            .position(|entry| entry.window_id == window_id)
+        else {
+            return (
+                CommandOutcome::Rejected(CommandRejection::InvalidTarget),
+                Vec::new(),
+            );
+        };
+        if current_slot == slot {
+            return (CommandOutcome::Applied { changed: false }, Vec::new());
+        }
+        let entry = entries.remove(current_slot);
+        entries.insert(slot, entry);
         state.chain = WindowChain::from_entries(entries);
         let effects = self.layout_effects_for_space(space);
         (CommandOutcome::Applied { changed: true }, effects)

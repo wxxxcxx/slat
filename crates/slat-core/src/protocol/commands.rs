@@ -214,8 +214,6 @@ pub enum CommandRejection {
     Protected,
     /// Space lifecycle prevents destroying the last remaining Space.
     CannotDestroyLastSpace,
-    /// Command slice is not yet migrated to the semantic core.
-    NotImplemented,
 }
 
 impl CommandRejection {
@@ -233,7 +231,6 @@ impl CommandRejection {
             Self::NoFrontmostApp => "noFrontmostApp",
             Self::Protected => "protected",
             Self::CannotDestroyLastSpace => "cannotDestroyLastSpace",
-            Self::NotImplemented => "notImplemented",
         }
     }
 }

@@ -241,6 +241,10 @@ impl CoreMachine {
         match command.kind {
             CommandKind::Swap(direction) => self.cmd_swap(direction, command.focus.window),
             CommandKind::SwapSlots { slot_a, slot_b } => self.cmd_swap_slots(slot_a, slot_b),
+            CommandKind::InsertFocused(edge) => self.cmd_insert_focused(edge, command.focus.window),
+            CommandKind::InsertWindow { window_id, slot } => {
+                self.cmd_insert_window(window_id, slot)
+            }
             CommandKind::AdjustLayoutRatio(action) => {
                 self.cmd_adjust_layout_ratio(action, command.focus.window)
             }
@@ -253,6 +257,7 @@ impl CoreMachine {
             CommandKind::FocusDisplay(target) => self.cmd_focus_display(&target, &command.focus),
             CommandKind::ToggleFloating => self.cmd_toggle_floating(command.focus.window),
             CommandKind::Maximize => self.cmd_maximize(command.focus.window),
+            CommandKind::ToggleTiling => self.cmd_toggle_tiling(),
             CommandKind::CloseWindow => self.cmd_close_window(&command.focus),
             CommandKind::QuitApp => self.cmd_quit_app(&command.focus),
             CommandKind::Fullscreen(action) => self.cmd_fullscreen(action, &command.focus),
@@ -267,10 +272,6 @@ impl CoreMachine {
             CommandKind::CreateSpace => self.cmd_create_space(&command.focus),
             CommandKind::DestroySpace(target) => self.cmd_destroy_space(target, &command.focus),
             CommandKind::MoveSpace(target) => self.cmd_move_space(target, &command.focus),
-            _ => (
-                CommandOutcome::Rejected(CommandRejection::NotImplemented),
-                Vec::new(),
-            ),
         }
     }
 

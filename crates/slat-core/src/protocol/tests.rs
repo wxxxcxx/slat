@@ -513,3 +513,75 @@ fn effect_variants_cover_all_semantic_intents() {
     ];
     assert_eq!(effects.len(), 15);
 }
+
+#[test]
+fn insert_focused_and_insert_window_reorder_chain_and_reject_invalid_targets() {
+    let mut core = single_display_machine(1000.0, 800.0, true);
+    for id in [1, 2, 3] {
+        core.handle_event(CoreEvent::WindowAppeared {
+            facts: standard_window(id, 1),
+        });
+    }
+
+    // Move focused window 3 to First edge -> [3, 1, 2].
+    let (outcome, effects) = core.handle_command(CoreCommand::new(
+        CommandKind::InsertFocused(ChainEdge::First),
+        focus_of(3),
+    ));
+    assert_eq!(outcome, CommandOutcome::Applied { changed: true });
+    assert_eq!(
+        core.window_chain(SpaceId(1)).unwrap().window_ids(),
+        vec![LogicalWindowId(3), LogicalWindowId(1), LogicalWindowId(2)]
+    );
+    assert_eq!(placed_frames(&effects).len(), 3);
+
+    // Inserting already-at-First is a no-op with no Place writes.
+    let (outcome, effects) = core.handle_command(CoreCommand::new(
+        CommandKind::InsertFocused(ChainEdge::First),
+        focus_of(3),
+    ));
+    assert_eq!(outcome, CommandOutcome::Applied { changed: false });
+    assert!(effects.is_empty());
+
+    // Explicit InsertWindow moves window 3 to slot 2 -> [1, 2, 3].
+    let (outcome, effects) = core.handle_command(CoreCommand::new(
+        CommandKind::InsertWindow {
+            window_id: LogicalWindowId(3),
+            slot: 2,
+        },
+        FocusSnapshot::default(),
+    ));
+    assert_eq!(outcome, CommandOutcome::Applied { changed: true });
+    assert_eq!(
+        core.window_chain(SpaceId(1)).unwrap().window_ids(),
+        vec![LogicalWindowId(1), LogicalWindowId(2), LogicalWindowId(3)]
+    );
+    assert_eq!(placed_frames(&effects).len(), 3);
+
+    // Out-of-range slot and unknown window are rejected before mutation.
+    let (outcome, effects) = core.handle_command(CoreCommand::new(
+        CommandKind::InsertWindow {
+            window_id: LogicalWindowId(1),
+            slot: 9,
+        },
+        FocusSnapshot::default(),
+    ));
+    assert_eq!(
+        outcome,
+        CommandOutcome::Rejected(CommandRejection::InvalidTarget)
+    );
+    assert!(effects.is_empty());
+
+    let (outcome, effects) = core.handle_command(CoreCommand::new(
+        CommandKind::InsertWindow {
+            window_id: LogicalWindowId(99),
+            slot: 0,
+        },
+        FocusSnapshot::default(),
+    ));
+    assert_eq!(
+        outcome,
+        CommandOutcome::Rejected(CommandRejection::InvalidTarget)
+    );
+    assert!(effects.is_empty());
+}
