@@ -41,6 +41,8 @@ impl KnownSpaces {
             container_padding: config.container_padding,
             ratio_presets: config.ratio_presets.clone(),
             ratio_step: config.ratio_step,
+            focus_wrapping: config.focus_wrapping,
+            warp_pointer_on_focus: false,
         };
         let state = match space {
             Some(space) => self.spaces.get_mut(&space)?,

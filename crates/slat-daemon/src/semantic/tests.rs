@@ -1,7 +1,8 @@
 use super::{EchoCheck, SemanticExecutionContext, SemanticTilingPipeline};
 use slat_core::{
-    CommandKind, CommandOutcome, CommandRejection, DisplayId, FocusDirection, LayoutRatioAction,
-    LogicalWindowId, ProcessId, Rect, SpaceId, SpaceInfo, SpaceType, WindowId, WindowLayer,
+    CommandKind, CommandOutcome, CommandRejection, DisplayId, DisplayTarget, FocusCommand,
+    FocusDirection, LayoutRatioAction, LogicalWindowId, Point, ProcessId, Rect, SpaceId, SpaceInfo,
+    SpaceType, WindowId, WindowLayer,
 };
 use slat_domain::{
     DisplayInfo, InstantPresentation, LayoutConfig, LiveWindow, NativeAnim, StandIn,
@@ -135,6 +136,7 @@ fn single_space_vertical_slice_open_swap_ratio_and_close_via_semantic_pipeline()
     let mut ctx = SemanticExecutionContext {
         desktop: &desktop,
         writer: &writer,
+        pointer: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -276,6 +278,7 @@ fn single_space_vertical_slice_open_swap_ratio_and_close_via_semantic_pipeline()
     let mut flight_ctx = SemanticExecutionContext {
         desktop: &desktop,
         writer: &writer,
+        pointer: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut flight_presentation,
@@ -299,6 +302,7 @@ fn single_space_vertical_slice_open_swap_ratio_and_close_via_semantic_pipeline()
     let mut instant_ctx = SemanticExecutionContext {
         desktop: &desktop,
         writer: &writer,
+        pointer: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -331,6 +335,7 @@ fn three_state_rendering_absorbs_window_limits_and_retires_standin_on_close() {
     let mut ctx = SemanticExecutionContext {
         desktop: &desktop,
         writer: &writer,
+        pointer: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -373,6 +378,7 @@ fn three_state_rendering_absorbs_window_limits_and_retires_standin_on_close() {
     let mut close_ctx = SemanticExecutionContext {
         desktop: &desktop,
         writer: &writer,
+        pointer: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -396,6 +402,7 @@ fn platform_event_guarantees_identity_consistency_and_non_regression() {
     let mut ctx = SemanticExecutionContext {
         desktop: &desktop,
         writer: &writer,
+        pointer: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -496,4 +503,240 @@ fn platform_event_guarantees_identity_consistency_and_non_regression() {
         outcome,
         CommandOutcome::Rejected(CommandRejection::NoFocusedWindow)
     );
+}
+
+#[test]
+fn focus_raise_warp_and_focus_echo_suppression_via_semantic_pipeline() {
+    let space1 = SpaceId(1);
+    let space2 = SpaceId(2);
+    let now = Instant::now();
+    let desktop = ScriptedDesktop::default();
+    let writer = ScriptedWindowWriter::default();
+    let diagnostics = RecordingDiagnostics::default();
+    let mut standins = RecordingStandIns::default();
+    let mut presentation = InstantPresentation;
+    let mut pipeline =
+        SemanticTilingPipeline::with_warp_pointer_on_focus(zero_padding_config(), true);
+
+    let left = display_info(space1, 1000.0, 800.0);
+    let mut right = display_info(space2, 1000.0, 800.0);
+    right.id = DisplayId("right".into());
+    right.frame = Rect::new(1000.0, 0.0, 1000.0, 800.0);
+    right.visible_frame = Rect::new(1000.0, 0.0, 1000.0, 800.0);
+    right.is_active = false;
+    desktop.state().borrow_mut().displays = vec![left.clone(), right.clone()];
+
+    let mut ctx = SemanticExecutionContext {
+        desktop: &desktop,
+        writer: &writer,
+        pointer: Some(&desktop),
+        diagnostics: &diagnostics,
+        standins: &mut standins,
+        presentation: &mut presentation,
+        now,
+    };
+    pipeline.ingest_topology(1, &[left, right], Some(DisplayId("main".into())), &mut ctx);
+
+    let w1 = live_window(10, 100, Rect::new(0.0, 0.0, 500.0, 800.0), "Left");
+    let w2 = live_window(20, 100, Rect::new(500.0, 0.0, 500.0, 800.0), "Right");
+    upsert_live_window(&desktop, w1.clone());
+    upsert_live_window(&desktop, w2.clone());
+    set_limits(&desktop, WindowId(10), WindowLimits::unconstrained());
+    set_limits(&desktop, WindowId(20), WindowLimits::unconstrained());
+    pipeline.ingest_window(1, &w1, space1, None, &mut ctx);
+    pipeline.ingest_window(2, &w2, space1, None, &mut ctx);
+
+    set_focused(&desktop, Some(WindowId(10)));
+    let (outcome, summary) =
+        pipeline.dispatch_command(CommandKind::Focus(FocusCommand::Right), &mut ctx);
+    assert_eq!(outcome, CommandOutcome::Applied { changed: true });
+    let id2 = pipeline
+        .converger()
+        .logical_id_for_surface(WindowId(20))
+        .unwrap();
+    assert_eq!(summary.activated_windows, vec![id2]);
+    assert_eq!(summary.raised_windows, vec![id2]);
+    assert_eq!(summary.warped_points.len(), 1);
+    assert_eq!(desktop.state().borrow().pointer, summary.warped_points[0]);
+
+    // Self-induced activation echo within 100ms is absorbed (Guarantee #4).
+    assert_eq!(
+        pipeline.ingest_focus_changed(Some(WindowId(20)), now + Duration::from_millis(20)),
+        EchoCheck::Absorbed
+    );
+    // An independent user focus change to Window 10 is forwarded to core MRU.
+    assert_eq!(
+        pipeline.ingest_focus_changed(Some(WindowId(10)), now + Duration::from_millis(30)),
+        EchoCheck::NotAnEcho
+    );
+    let id1 = pipeline
+        .converger()
+        .logical_id_for_surface(WindowId(10))
+        .unwrap();
+    assert_eq!(
+        pipeline.core().mru_history(space1).and_then(|h| h.first()),
+        Some(&id1)
+    );
+
+    // FocusDisplay to empty right display warps pointer to its visible_frame center.
+    let (outcome, summary) = pipeline.dispatch_command(
+        CommandKind::FocusDisplay(DisplayTarget::Direction(FocusDirection::Right)),
+        &mut ctx,
+    );
+    assert_eq!(outcome, CommandOutcome::Applied { changed: true });
+    assert_eq!(summary.warped_points, vec![Point::new(1500.0, 400.0)]);
+
+    // Unreadable live focus fails closed even for Focus commands.
+    struct UnreadableFocusReader;
+    impl slat_domain::WindowReading for UnreadableFocusReader {
+        fn windows(
+            &self,
+            _: slat_domain::WindowFilterOptions,
+            _: Option<&DisplayId>,
+        ) -> Result<Vec<Window>, slat_domain::ReadError> {
+            Ok(Vec::new())
+        }
+        fn live_window(&self, _: WindowId) -> Result<Option<LiveWindow>, slat_domain::ReadError> {
+            Ok(None)
+        }
+        fn size_limits(&self, _: WindowId) -> Result<WindowLimits, slat_domain::ReadError> {
+            Ok(WindowLimits::unconstrained())
+        }
+        fn focused_window(&self) -> Result<Option<LiveWindow>, slat_domain::ReadError> {
+            Err(slat_domain::ReadError::Platform("AX timeout".into()))
+        }
+        fn window_ids_at(&self, _: Point) -> Result<Vec<WindowId>, slat_domain::ReadError> {
+            Ok(Vec::new())
+        }
+    }
+    let unreadable = UnreadableFocusReader;
+    let mut err_ctx = SemanticExecutionContext {
+        desktop: &unreadable,
+        writer: &writer,
+        pointer: Some(&desktop),
+        diagnostics: &diagnostics,
+        standins: &mut standins,
+        presentation: &mut presentation,
+        now,
+    };
+    let (outcome, _) =
+        pipeline.dispatch_command(CommandKind::Focus(FocusCommand::Left), &mut err_ctx);
+    assert_eq!(
+        outcome,
+        CommandOutcome::Rejected(CommandRejection::NoFocusedWindow)
+    );
+}
+
+#[test]
+fn toggle_floating_releases_snapshot_proxy_and_window_rules_classify_via_semantic_pipeline() {
+    let space = SpaceId(1);
+    let now = Instant::now();
+    let desktop = ScriptedDesktop::default();
+    let writer = ScriptedWindowWriter::default();
+    let diagnostics = RecordingDiagnostics::default();
+    let mut standins = RecordingStandIns::default();
+    let mut presentation = InstantPresentation;
+    let rules = slat_core::RuleSet {
+        enabled: true,
+        adopt_existing: true,
+        rules: vec![slat_core::WindowRule {
+            name: Some("float-settings".into()),
+            matches: slat_core::RuleMatch {
+                title_regex: Some(slat_core::TitlePattern::new("^Settings").unwrap()),
+                ..slat_core::RuleMatch::default()
+            },
+            action: slat_core::RuleAction::Floating,
+        }],
+    };
+    let mut pipeline = SemanticTilingPipeline::with_rules(zero_padding_config(), rules);
+
+    let display = display_info(space, 1000.0, 800.0);
+    desktop.state().borrow_mut().displays = vec![display.clone()];
+    let settings = live_window(30, 300, Rect::new(100.0, 100.0, 400.0, 300.0), "Settings");
+    let w1 = live_window(10, 100, Rect::new(0.0, 0.0, 600.0, 800.0), "Editor");
+    let w2 = live_window(20, 200, Rect::new(0.0, 0.0, 600.0, 800.0), "WideMin");
+    upsert_live_window(&desktop, settings.clone());
+    upsert_live_window(&desktop, w1.clone());
+    upsert_live_window(&desktop, w2.clone());
+    set_limits(&desktop, WindowId(30), WindowLimits::unconstrained());
+    set_limits(&desktop, WindowId(10), WindowLimits::unconstrained());
+    let mut constrained = WindowLimits::unconstrained();
+    constrained.min_width = Some(700.0);
+    constrained.min_height = Some(400.0);
+    set_limits(&desktop, WindowId(20), constrained);
+    {
+        let mut ctx = SemanticExecutionContext {
+            desktop: &desktop,
+            writer: &writer,
+            pointer: Some(&desktop),
+            diagnostics: &diagnostics,
+            standins: &mut standins,
+            presentation: &mut presentation,
+            now,
+        };
+        pipeline.ingest_topology(1, &[display], Some(DisplayId("main".into())), &mut ctx);
+        pipeline.ingest_window(1, &settings, space, None, &mut ctx);
+        pipeline.ingest_window(2, &w1, space, None, &mut ctx);
+        pipeline.ingest_window(3, &w2, space, None, &mut ctx);
+    }
+    let id_settings = pipeline
+        .converger()
+        .logical_id_for_surface(WindowId(30))
+        .unwrap();
+    assert!(
+        pipeline
+            .core()
+            .floating_layer(space)
+            .unwrap()
+            .contains(id_settings)
+    );
+    let id_w2 = pipeline
+        .converger()
+        .logical_id_for_surface(WindowId(20))
+        .unwrap();
+    assert!(standins.presented.contains_key(&id_w2));
+
+    // Toggling the Snapshot Proxy window to floating unparks it and retires its stand-in.
+    writer.writes().borrow_mut().clear();
+    set_focused(&desktop, Some(WindowId(20)));
+    let (outcome, summary) = {
+        let mut ctx = SemanticExecutionContext {
+            desktop: &desktop,
+            writer: &writer,
+            pointer: Some(&desktop),
+            diagnostics: &diagnostics,
+            standins: &mut standins,
+            presentation: &mut presentation,
+            now,
+        };
+        pipeline.dispatch_command(CommandKind::ToggleFloating, &mut ctx)
+    };
+    assert_eq!(outcome, CommandOutcome::Applied { changed: true });
+    assert!(summary.released_proxies.contains(&id_w2));
+    assert!(!standins.presented.contains_key(&id_w2));
+    assert!(standins.retired.contains(&id_w2));
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|w| w.window_id == WindowId(20) && w.kind.is_unpark()),
+        "toggling Snapshot Proxy to floating must unpark the real window"
+    );
+
+    // Toggling it back to tiled re-tiles it into the WindowChain.
+    let (outcome, _) = {
+        let mut ctx = SemanticExecutionContext {
+            desktop: &desktop,
+            writer: &writer,
+            pointer: Some(&desktop),
+            diagnostics: &diagnostics,
+            standins: &mut standins,
+            presentation: &mut presentation,
+            now,
+        };
+        pipeline.dispatch_command(CommandKind::ToggleFloating, &mut ctx)
+    };
+    assert_eq!(outcome, CommandOutcome::Applied { changed: true });
+    assert!(pipeline.core().window_chain(space).unwrap().contains(id_w2));
 }

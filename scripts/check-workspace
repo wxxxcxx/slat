@@ -9,8 +9,8 @@ import sys
 from pathlib import Path
 
 EXPECTED_DEPS = {
-    "slat-core": set(),
-    "slat-domain": {("regex", "normal"), ("slat-core", "normal")},
+    "slat-core": {("regex", "normal")},
+    "slat-domain": {("slat-core", "normal")},
     "slat-config": {
         ("saphyr-parser", "normal"),
         ("slat-domain", "normal"),
@@ -109,6 +109,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-core/src/display/mod.rs"),
     Path("crates/slat-core/src/display/ownership.rs"),
     Path("crates/slat-core/src/display/types.rs"),
+    Path("crates/slat-core/src/floating.rs"),
     Path("crates/slat-core/src/focus.rs"),
     Path("crates/slat-core/src/geometry.rs"),
     Path("crates/slat-core/src/ids.rs"),
@@ -122,6 +123,11 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-core/src/protocol/layout.rs"),
     Path("crates/slat-core/src/protocol/machine.rs"),
     Path("crates/slat-core/src/protocol/mod.rs"),
+    Path("crates/slat-core/src/rules/action.rs"),
+    Path("crates/slat-core/src/rules/facts.rs"),
+    Path("crates/slat-core/src/rules/ledger.rs"),
+    Path("crates/slat-core/src/rules/matcher.rs"),
+    Path("crates/slat-core/src/rules/mod.rs"),
     Path("crates/slat-core/src/space_lifecycle.rs"),
     Path("crates/slat-config/src/error.rs"),
     Path("crates/slat-config/src/files.rs"),
@@ -219,10 +225,6 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-domain/src/restore/parallel.rs"),
     Path("crates/slat-domain/src/restore/service.rs"),
     Path("crates/slat-domain/src/restore/types.rs"),
-    Path("crates/slat-domain/src/rules/action.rs"),
-    Path("crates/slat-domain/src/rules/facts.rs"),
-    Path("crates/slat-domain/src/rules/ledger.rs"),
-    Path("crates/slat-domain/src/rules/matcher.rs"),
     Path("crates/slat-domain/src/rules/mod.rs"),
     Path("crates/slat-domain/src/slot_drag/hover.rs"),
     Path("crates/slat-domain/src/slot_drag/mod.rs"),
@@ -315,12 +317,14 @@ EXPECTED_PUBLIC_FACADE = {
     "slat-core": {
         "pub use chain::{DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry};",
         "pub use display::{",
+        "pub use floating::{CoreFloatingLayer, WindowClass};",
         "pub use focus::{FocusCommand, FocusDirection, FocusOwner, SplitOrientation};",
         "pub use geometry::{Point, Rect, Size};",
         "pub use ids::{",
         "pub use layout_params::{",
         "pub use navigation::{",
         "pub use protocol::{",
+        "pub use rules::{",
         "pub use space_lifecycle::{",
     },
     "slat-domain": {

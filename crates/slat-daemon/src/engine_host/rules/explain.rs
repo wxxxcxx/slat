@@ -91,8 +91,11 @@ where
                     .rule_ledgers
                     .first_window_for(live.window.pid)
                     .map(|first| logical == Some(first));
-                let mut facts =
-                    RuleFacts::for_live_window(live, bundle_id, first_window.unwrap_or(true));
+                let mut facts = slat_domain::rule_facts_for_live_window(
+                    live,
+                    bundle_id,
+                    first_window.unwrap_or(true),
+                );
                 if first_window.is_none() {
                     // Explain never records the first-window observation; an
                     // unobserved pid is "unknown", not a guess.

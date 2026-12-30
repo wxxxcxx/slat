@@ -30,6 +30,12 @@ struct ArmedEcho {
     suppress_until: Instant,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ArmedFocusEcho {
+    window_id: LogicalWindowId,
+    suppress_until: Instant,
+}
+
 #[derive(Debug, Clone)]
 struct ConvergedWindowRecord {
     generation: u64,
@@ -45,6 +51,7 @@ pub(crate) struct PlatformEventConverger {
     last_topology: Option<(Vec<DisplayTopology>, Option<DisplayId>)>,
     windows: BTreeMap<LogicalWindowId, ConvergedWindowRecord>,
     echoes: BTreeMap<LogicalWindowId, ArmedEcho>,
+    focus_echo: Option<ArmedFocusEcho>,
 }
 
 impl PlatformEventConverger {
@@ -70,6 +77,34 @@ impl PlatformEventConverger {
                 suppress_until: now + ECHO_SUPPRESSION_WINDOW,
             },
         );
+    }
+
+    /// Arm focus-echo suppression for a window just activated by an
+    /// `Effect::Focus` execution (ADR-0048 Guarantee #4).
+    pub(crate) fn arm_focus_echo(&mut self, id: LogicalWindowId, now: Instant) {
+        self.focus_echo = Some(ArmedFocusEcho {
+            window_id: id,
+            suppress_until: now + ECHO_SUPPRESSION_WINDOW,
+        });
+    }
+
+    /// Converge a system focus notification into `CoreEvent::FocusChanged`,
+    /// absorbing self-induced activation echoes within the suppression window.
+    pub(crate) fn converge_focus_changed(
+        &mut self,
+        surface: Option<SurfaceId>,
+        now: Instant,
+    ) -> Option<CoreEvent> {
+        let focused = surface.and_then(|s| self.identity.logical_id_for_surface(s));
+        if let Some(armed) = self.focus_echo {
+            if now > armed.suppress_until {
+                self.focus_echo = None;
+            } else if focused == Some(armed.window_id) {
+                self.focus_echo = None;
+                return None;
+            }
+        }
+        Some(CoreEvent::FocusChanged { focused })
     }
 
     /// Check whether an incoming geometry change notification is a self-induced
@@ -220,6 +255,12 @@ impl PlatformEventConverger {
         self.identity.remove_logical(logical_id);
         self.windows.remove(&logical_id);
         self.echoes.remove(&logical_id);
+        if self
+            .focus_echo
+            .is_some_and(|armed| armed.window_id == logical_id)
+        {
+            self.focus_echo = None;
+        }
         Some(CoreEvent::WindowClosed { id: logical_id })
     }
 

@@ -669,6 +669,9 @@ dependencies = [
 [[package]]
 name = "slat-core"
 version = "0.3.0"
+dependencies = [
+ "regex",
+]
 
 [[package]]
 name = "slat-daemon"
@@ -687,7 +690,6 @@ dependencies = [
 name = "slat-domain"
 version = "0.3.0"
 dependencies = [
- "regex",
  "slat-core",
 ]
 

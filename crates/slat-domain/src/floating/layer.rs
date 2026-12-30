@@ -1,12 +1,14 @@
 use super::classifier::{WindowClass, WindowClassifier, WindowFacts};
 use crate::{FocusDirection, LogicalWindowId};
+use slat_core::CoreFloatingLayer;
 use std::collections::BTreeMap;
 
-/// The flat floating layer. `order` is bottom-to-top; `recency` is most-recent-first.
+/// Floating layer delegating pure ordering and recency to
+/// [`slat_core::CoreFloatingLayer`] while keeping the transitional AX
+/// classification cache below the core boundary.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FloatingLayer {
-    order: Vec<LogicalWindowId>,
-    recency: Vec<LogicalWindowId>,
+    core: CoreFloatingLayer,
     cache: BTreeMap<LogicalWindowId, CachedClassification>,
 }
 
@@ -20,64 +22,55 @@ struct CachedClassification {
 impl FloatingLayer {
     pub const fn new() -> Self {
         Self {
-            order: Vec::new(),
-            recency: Vec::new(),
+            core: CoreFloatingLayer::new(),
             cache: BTreeMap::new(),
         }
     }
 
     pub fn order(&self) -> &[LogicalWindowId] {
-        &self.order
+        self.core.order()
     }
 
     pub fn recency(&self) -> &[LogicalWindowId] {
-        &self.recency
+        self.core.recency()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.order.is_empty()
+        self.core.is_empty()
     }
 
     pub fn len(&self) -> usize {
-        self.order.len()
+        self.core.len()
     }
 
     pub fn contains(&self, window_id: LogicalWindowId) -> bool {
-        self.order.contains(&window_id)
+        self.core.contains(window_id)
     }
 
     pub fn add(&mut self, window_id: LogicalWindowId) {
-        self.order.retain(|current| *current != window_id);
-        self.order.push(window_id);
-        self.touch_recency(window_id);
+        self.core.add(window_id);
     }
 
     pub fn remove(&mut self, window_id: LogicalWindowId) {
-        self.order.retain(|current| *current != window_id);
-        self.recency.retain(|current| *current != window_id);
+        self.core.remove(window_id);
         self.cache.remove(&window_id);
     }
 
     pub fn prune(&mut self, live: &[LogicalWindowId]) {
-        self.order.retain(|window_id| live.contains(window_id));
-        self.recency.retain(|window_id| live.contains(window_id));
+        self.core.prune(live);
         self.cache.retain(|window_id, _| live.contains(window_id));
     }
 
     pub fn touch_recency(&mut self, window_id: LogicalWindowId) {
-        self.recency.retain(|current| *current != window_id);
-        self.recency.insert(0, window_id);
+        self.core.touch_recency(window_id);
     }
 
     pub fn entry_point(&self) -> Option<LogicalWindowId> {
-        self.recency
-            .first()
-            .copied()
-            .or_else(|| self.order.last().copied())
+        self.core.entry_point()
     }
 
     pub fn raise_sequence(&self) -> &[LogicalWindowId] {
-        &self.order
+        self.core.raise_sequence()
     }
 
     pub fn cached_class(&self, window_id: LogicalWindowId) -> Option<WindowClass> {
@@ -130,31 +123,6 @@ impl FloatingLayer {
         current: LogicalWindowId,
         direction: FocusDirection,
     ) -> Option<LogicalWindowId> {
-        if self.order.is_empty() {
-            return None;
-        }
-        let previous = match direction {
-            FocusDirection::Left => true,
-            FocusDirection::Right => false,
-            FocusDirection::Up | FocusDirection::Down => return None,
-        };
-        let Some(index) = self
-            .order
-            .iter()
-            .position(|window_id| *window_id == current)
-        else {
-            return previous
-                .then(|| self.order.last().copied())
-                .flatten()
-                .or_else(|| (!previous).then(|| self.order.first().copied()).flatten());
-        };
-        let next = if previous {
-            index.checked_sub(1).unwrap_or(self.order.len() - 1)
-        } else if index + 1 < self.order.len() {
-            index + 1
-        } else {
-            0
-        };
-        self.order.get(next).copied()
+        self.core.neighbour(current, direction)
     }
 }

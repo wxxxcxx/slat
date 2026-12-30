@@ -1,6 +1,5 @@
 use super::super::{
-    FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleEvaluation, RuleFacts, RuleMatch, RuleSet,
-    TitlePattern,
+    FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleEvaluation, RuleMatch, RuleSet, TitlePattern,
 };
 use super::support::{
     degraded_live_window, degraded_live_window_without_facts, facts, matched_index, rule, rule_set,
@@ -245,12 +244,12 @@ fn a_known_absent_fact_is_a_definite_no_match_not_unresolved() {
 #[test]
 fn a_degraded_window_leaves_ax_dependent_facts_unknown() {
     let live = degraded_live_window();
-    let facts = RuleFacts::for_live_window(&live, FactValue::Known(None), true);
+    let facts = crate::rule_facts_for_live_window(&live, FactValue::Known(None), true);
     assert!(facts.title.is_known());
     assert_eq!(facts.title, FactValue::Known(None));
 
     let live = degraded_live_window_without_facts();
-    let facts = RuleFacts::for_live_window(&live, FactValue::Known(None), true);
+    let facts = crate::rule_facts_for_live_window(&live, FactValue::Known(None), true);
     assert!(!facts.title.is_known());
     assert!(!facts.subrole.is_known());
     assert!(!facts.fullscreen.is_known());

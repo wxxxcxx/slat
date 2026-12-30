@@ -2,8 +2,8 @@
 //! and focused-share ratio math for `CoreMachine`.
 
 use crate::{
-    DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusDirection, LayoutPadding, LogicalWindowId,
-    RATIO_SHARE_MAX, RATIO_SHARE_MIN, Rect, SlotProfile, WindowChain,
+    DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusDirection, FocusWrapping, LayoutPadding,
+    LogicalWindowId, RATIO_SHARE_MAX, RATIO_SHARE_MIN, Rect, SlotProfile, WindowChain,
 };
 
 /// Default per-container inner padding (points on every side).
@@ -19,6 +19,8 @@ pub struct CoreLayoutParams {
     pub container_padding: f64,
     pub ratio_presets: Vec<f64>,
     pub ratio_step: f64,
+    pub focus_wrapping: FocusWrapping,
+    pub warp_pointer_on_focus: bool,
 }
 
 impl Default for CoreLayoutParams {
@@ -28,6 +30,8 @@ impl Default for CoreLayoutParams {
             container_padding: DEFAULT_CONTAINER_PADDING,
             ratio_presets: DEFAULT_RATIO_PRESETS.to_vec(),
             ratio_step: DEFAULT_RATIO_STEP,
+            focus_wrapping: FocusWrapping::Off,
+            warp_pointer_on_focus: false,
         }
     }
 }
@@ -121,46 +125,69 @@ pub fn directional_chain_neighbour(
     window_id: LogicalWindowId,
     direction: FocusDirection,
 ) -> Option<LogicalWindowId> {
+    directional_chain_neighbour_with_wrapping(chain, window_id, direction, FocusWrapping::Off)
+}
+
+/// Resolves the directional neighbour of `window_id` in the Spine Tree
+/// projection of `chain` under `wrapping`, matching `ContainerTree::get_tree_next`.
+pub fn directional_chain_neighbour_with_wrapping(
+    chain: &WindowChain,
+    window_id: LogicalWindowId,
+    direction: FocusDirection,
+    wrapping: FocusWrapping,
+) -> Option<LogicalWindowId> {
     let index = chain.position(window_id)?;
     let len = chain.len();
-    let target_index = match direction {
-        FocusDirection::Right => {
-            if index.is_multiple_of(2) && index + 1 < len {
-                Some(index + 1)
-            } else {
-                None
-            }
+    if len < 2 {
+        return None;
+    }
+    let want_horizontal = matches!(direction, FocusDirection::Left | FocusDirection::Right);
+    let innermost_split = index.min(len - 2);
+    let mut first_wrap = None;
+
+    for split in (0..=innermost_split).rev() {
+        let is_horizontal = split.is_multiple_of(2);
+        if is_horizontal != want_horizontal {
+            continue;
         }
-        FocusDirection::Left => {
-            if index == 0 {
-                None
-            } else if index.is_multiple_of(2) {
-                Some(index - 2)
-            } else {
-                Some(index - 1)
-            }
+        let in_first_child = index == split;
+        let sibling = if direction.is_before() {
+            if !in_first_child { Some(split) } else { None }
+        } else if in_first_child {
+            Some(split + 1)
+        } else {
+            None
+        };
+        if let Some(target_index) = sibling {
+            return chain
+                .entries()
+                .get(target_index)
+                .map(|entry| entry.window_id);
         }
-        FocusDirection::Down => {
-            if !index.is_multiple_of(2) && index + 1 < len {
-                Some(index + 1)
-            } else {
-                None
+        let wrap_index = if direction.is_before() {
+            split + 1
+        } else {
+            split
+        };
+        match wrapping {
+            FocusWrapping::Force => {
+                return chain.entries().get(wrap_index).map(|entry| entry.window_id);
             }
-        }
-        FocusDirection::Up => {
-            if index < 2 {
-                None
-            } else if index.is_multiple_of(2) {
-                Some(index - 1)
-            } else {
-                Some(index - 2)
+            FocusWrapping::On | FocusWrapping::Workspace => {
+                if first_wrap.is_none() {
+                    first_wrap = Some(wrap_index);
+                }
             }
+            FocusWrapping::Off => {}
         }
-    }?;
-    chain
-        .entries()
-        .get(target_index)
-        .map(|entry| entry.window_id)
+    }
+
+    match wrapping {
+        FocusWrapping::On | FocusWrapping::Workspace => first_wrap
+            .and_then(|target_index| chain.entries().get(target_index))
+            .map(|entry| entry.window_id),
+        FocusWrapping::Off | FocusWrapping::Force => None,
+    }
 }
 
 /// Returns `(slot, focus_is_second)` for the innermost Spine Tree split

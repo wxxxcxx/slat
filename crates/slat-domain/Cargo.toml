@@ -7,7 +7,6 @@ license.workspace = true
 publish = false
 
 [dependencies]
-regex.workspace = true
 slat-core = { path = "../slat-core" }
 
 [lints]

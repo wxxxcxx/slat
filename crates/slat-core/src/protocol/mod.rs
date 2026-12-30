@@ -7,10 +7,16 @@
 mod commands;
 mod effects;
 mod events;
+mod floating_and_rules;
+mod focus_commands;
 mod layout;
 mod machine;
 mod tiling_commands;
 
+#[cfg(test)]
+mod floating_tests;
+#[cfg(test)]
+mod focus_tests;
 #[cfg(test)]
 mod tests;
 
@@ -22,5 +28,6 @@ pub use effects::{Effect, Notification, NotificationLevel};
 pub use events::{CoreEvent, DisplayTopology, WindowFacts};
 pub use layout::{
     CoreLayoutParams, DEFAULT_CONTAINER_PADDING, compute_slot_rects, directional_chain_neighbour,
+    directional_chain_neighbour_with_wrapping,
 };
 pub use machine::CoreMachine;

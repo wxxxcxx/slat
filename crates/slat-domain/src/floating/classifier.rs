@@ -1,27 +1,11 @@
 use crate::{LiveWindow, WindowLayer};
+pub use slat_core::WindowClass;
 
 pub(super) const STANDARD_WINDOW_SUBROLE: &str = concat!("AX", "StandardWindow");
 pub(super) const DIALOG_SUBROLE: &str = concat!("AX", "Dialog");
 pub(super) const SYSTEM_DIALOG_SUBROLE: &str = concat!("AX", "SystemDialog");
 const OPEN_PANEL_IDENTIFIER: &str = "open-panel";
 const SAVE_PANEL_IDENTIFIER: &str = "save-panel";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowClass {
-    Ignored,
-    Tiled,
-    Floating,
-}
-
-impl WindowClass {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Ignored => "ignored",
-            Self::Tiled => "tiled",
-            Self::Floating => "floating",
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowFacts {

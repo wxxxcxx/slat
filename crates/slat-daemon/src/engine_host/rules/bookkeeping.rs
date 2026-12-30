@@ -278,7 +278,7 @@ where
             Ok(bundle_id) => FactValue::Known(bundle_id),
             Err(_) => FactValue::Unknown,
         };
-        let facts = RuleFacts::for_live_window(live, bundle_id, first_window);
+        let facts = slat_domain::rule_facts_for_live_window(live, bundle_id, first_window);
         match self.rule_set.evaluate(&facts) {
             RuleEvaluation::NoMatch => {
                 self.rule_ledgers

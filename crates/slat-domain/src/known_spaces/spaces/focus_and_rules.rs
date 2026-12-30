@@ -308,12 +308,15 @@ pub(super) fn directional_chain_neighbour(
     focus: FocusOwner,
 ) -> Option<LogicalWindowId> {
     let focused = focus.tiling_window_id()?;
-    let mut layout_config = config.clone();
-    if !allow_wrapping {
-        layout_config.focus_wrapping = FocusWrapping::Off;
-    }
-    let tree = state.spine_tree_with_focus(&layout_config, focus);
-    let (node_id, _) = tree.find_leaf(focused)?;
-    tree.get_tree_next(tree.find_node(node_id)?, direction)
-        .and_then(|node| node.all_leaves().first().map(|(_, window_id)| *window_id))
+    let wrapping = if allow_wrapping {
+        config.focus_wrapping
+    } else {
+        FocusWrapping::Off
+    };
+    slat_core::directional_chain_neighbour_with_wrapping(
+        &state.window_chain,
+        focused,
+        direction,
+        wrapping,
+    )
 }

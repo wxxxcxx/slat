@@ -4,7 +4,9 @@
 //! (ADR-0048): stable identity, self-consistent facts, eventual consistency
 //! without regression, echo suppression, and temporal convergence.
 
-use crate::{DisplayId, LogicalWindowId, ProcessId, Rect, SpaceId, SpaceInfo, WindowLayer};
+use crate::{
+    DisplayId, DisplayInfo, LogicalWindowId, ProcessId, Rect, SpaceId, SpaceInfo, WindowLayer,
+};
 
 /// Self-consistent display topology snapshot delivered by the platform layer.
 ///
@@ -22,6 +24,21 @@ pub struct DisplayTopology {
     pub current_space: Option<SpaceId>,
     pub name: String,
     pub is_active: bool,
+}
+
+impl DisplayTopology {
+    pub fn to_display_info(&self) -> DisplayInfo {
+        DisplayInfo {
+            id: self.id.clone(),
+            frame: self.frame,
+            visible_frame: self.visible_frame,
+            menu_bar_height: self.menu_bar_height,
+            spaces: Some(self.spaces.clone()),
+            current_space: self.current_space,
+            name: self.name.clone(),
+            is_active: self.is_active,
+        }
+    }
 }
 
 /// Self-consistent window facts reported by the platform layer.

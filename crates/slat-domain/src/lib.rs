@@ -172,7 +172,7 @@ pub use restore::{
 pub use rules::{
     FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,
     RuleEvaluation, RuleFacts, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, TitlePattern,
-    TitlePatternError, WindowRule,
+    TitlePatternError, WindowRule, rule_facts_for_live_window,
 };
 pub use slat_core::{
     ContainerId, ContainerIdParseError, ContainerMoveOutcome, CreateSpaceOutcome,

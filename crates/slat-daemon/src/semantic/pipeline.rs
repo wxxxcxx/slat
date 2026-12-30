@@ -3,13 +3,13 @@
 
 use super::{EchoCheck, EffectExecutionSummary, PlatformEffectExecutor, PlatformEventConverger};
 use slat_core::{
-    CommandKind, CommandOutcome, CoreCommand, CoreLayoutParams, CoreMachine, DisplayId,
-    FocusSnapshot, Rect, SpaceId,
+    CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams, CoreMachine,
+    DisplayId, FocusSnapshot, Rect, SpaceId,
 };
 use slat_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, LayoutConfig,
-    LayoutPresentation, LiveWindow, PassOrigin, StandInPresenter, SurfaceId, WindowReading,
-    WindowWriting,
+    LayoutPresentation, LiveWindow, PassOrigin, PointerWriting, StandInPresenter, SurfaceId,
+    WindowReading, WindowWriting,
 };
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -18,6 +18,7 @@ use std::time::Instant;
 pub(crate) struct SemanticExecutionContext<'a> {
     pub(crate) desktop: &'a dyn WindowReading,
     pub(crate) writer: &'a dyn WindowWriting,
+    pub(crate) pointer: Option<&'a dyn PointerWriting>,
     pub(crate) diagnostics: &'a dyn DiagnosticsReporting,
     pub(crate) standins: &'a mut dyn StandInPresenter,
     pub(crate) presentation: &'a mut dyn LayoutPresentation,
@@ -40,10 +41,44 @@ impl SemanticTilingPipeline {
             container_padding: config.container_padding,
             ratio_presets: config.ratio_presets.clone(),
             ratio_step: config.ratio_step,
+            focus_wrapping: config.focus_wrapping,
+            warp_pointer_on_focus: false,
         };
         Self {
             converger: PlatformEventConverger::new(),
             core: CoreMachine::with_layout_params(params),
+            executor: PlatformEffectExecutor::new(config),
+        }
+    }
+
+    pub(crate) fn with_warp_pointer_on_focus(config: LayoutConfig, warp: bool) -> Self {
+        let params = CoreLayoutParams {
+            space_padding: config.space_padding,
+            container_padding: config.container_padding,
+            ratio_presets: config.ratio_presets.clone(),
+            ratio_step: config.ratio_step,
+            focus_wrapping: config.focus_wrapping,
+            warp_pointer_on_focus: warp,
+        };
+        Self {
+            converger: PlatformEventConverger::new(),
+            core: CoreMachine::with_layout_params(params),
+            executor: PlatformEffectExecutor::new(config),
+        }
+    }
+
+    pub(crate) fn with_rules(config: LayoutConfig, rules: slat_core::RuleSet) -> Self {
+        let params = CoreLayoutParams {
+            space_padding: config.space_padding,
+            container_padding: config.container_padding,
+            ratio_presets: config.ratio_presets.clone(),
+            ratio_step: config.ratio_step,
+            focus_wrapping: config.focus_wrapping,
+            warp_pointer_on_focus: false,
+        };
+        Self {
+            converger: PlatformEventConverger::new(),
+            core: CoreMachine::with_layout_params(params).with_rules(rules),
             executor: PlatformEffectExecutor::new(config),
         }
     }
@@ -67,6 +102,20 @@ impl SemanticTilingPipeline {
     ) -> EchoCheck {
         self.converger
             .check_geometry_echo(surface, observed_frame, now)
+    }
+
+    /// Ingest a system focus notification after filtering self-induced
+    /// activation echoes (ADR-0048 Guarantee #4).
+    pub(crate) fn ingest_focus_changed(
+        &mut self,
+        surface: Option<SurfaceId>,
+        now: Instant,
+    ) -> EchoCheck {
+        let Some(event) = self.converger.converge_focus_changed(surface, now) else {
+            return EchoCheck::Absorbed;
+        };
+        let _ = self.core.handle_event(event);
+        EchoCheck::NotAnEcho
     }
 
     pub(crate) fn ingest_topology(
@@ -151,6 +200,12 @@ impl SemanticTilingPipeline {
                     fields,
                     BTreeMap::new(),
                 ));
+                if matches!(kind, CommandKind::Focus(_)) || kind.requires_focused_window() {
+                    return (
+                        CommandOutcome::Rejected(CommandRejection::NoFocusedWindow),
+                        EffectExecutionSummary::default(),
+                    );
+                }
                 None
             }
         };
@@ -158,6 +213,7 @@ impl SemanticTilingPipeline {
             CommandKind::Swap(_) | CommandKind::SwapSlots { .. } => PassOrigin::Swap,
             _ => PassOrigin::Command,
         };
+        let is_toggle_floating = matches!(kind, CommandKind::ToggleFloating);
         let command = CoreCommand::new(
             kind,
             FocusSnapshot {
@@ -167,7 +223,28 @@ impl SemanticTilingPipeline {
             },
         );
         let (outcome, effects) = self.core.handle_command(command);
-        let summary = self.run_effects(&effects, origin, ctx);
+        // When ToggleFloating moves a tiled window (including the sole tiled
+        // window parked as a Snapshot Proxy) to floating, release/unpark it
+        // BEFORE running Raise/Focus so we never activate a parked window
+        // covered by its resident stand-in.
+        let mut pre_released = Vec::new();
+        if is_toggle_floating
+            && matches!(outcome, CommandOutcome::Applied { changed: true })
+            && let Some(toggled_id) = live_focus
+            && self
+                .core
+                .active_space()
+                .and_then(|space| self.core.floating_layer(space))
+                .is_some_and(|layer| layer.contains(toggled_id))
+            && let Some(bounds) = self.active_screen_bounds()
+            && self
+                .executor
+                .release_from_tiling(toggled_id, bounds, self.converger.identity(), ctx)
+        {
+            pre_released.push(toggled_id);
+        }
+        let mut summary = self.run_effects(&effects, origin, ctx);
+        summary.released_proxies.extend(pre_released);
         (outcome, summary)
     }
 
@@ -183,20 +260,27 @@ impl SemanticTilingPipeline {
                 ..EffectExecutionSummary::default()
             };
         }
-        let Some(screen_bounds) = self.active_screen_bounds() else {
-            let mut fields = BTreeMap::new();
-            fields.insert("deferred_effects".into(), effects.len().to_string());
-            ctx.diagnostics.report(DiagnosticEvent::new(
-                DiagnosticLevel::Notice,
-                "semantic effects deferred: no active screen bounds",
-                fields,
-                BTreeMap::new(),
-            ));
-            return EffectExecutionSummary {
-                skipped_unchanged: false,
-                deferred_effects: effects.len(),
-                ..EffectExecutionSummary::default()
-            };
+        let has_place = effects
+            .iter()
+            .any(|effect| matches!(effect, slat_core::Effect::Place { .. }));
+        let screen_bounds = match self.active_screen_bounds() {
+            Some(bounds) => bounds,
+            None if !has_place => Rect::default(),
+            None => {
+                let mut fields = BTreeMap::new();
+                fields.insert("deferred_effects".into(), effects.len().to_string());
+                ctx.diagnostics.report(DiagnosticEvent::new(
+                    DiagnosticLevel::Notice,
+                    "semantic effects deferred: no active screen bounds",
+                    fields,
+                    BTreeMap::new(),
+                ));
+                return EffectExecutionSummary {
+                    skipped_unchanged: false,
+                    deferred_effects: effects.len(),
+                    ..EffectExecutionSummary::default()
+                };
+            }
         };
         let summary = self.executor.execute_effects(
             effects,
@@ -207,6 +291,9 @@ impl SemanticTilingPipeline {
         );
         for &(id, frame) in &summary.written_frames {
             self.converger.arm_geometry_echo(id, frame, ctx.now);
+        }
+        for &id in &summary.activated_windows {
+            self.converger.arm_focus_echo(id, ctx.now);
         }
         summary
     }

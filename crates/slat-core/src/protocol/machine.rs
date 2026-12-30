@@ -9,9 +9,10 @@ use super::{
     WindowFacts,
 };
 use crate::{
-    DisplayId, LogicalWindowId, Rect, SlotProfile, SpaceId, WindowChain, WindowChainEntry,
+    CoreFloatingLayer, DisplayId, LogicalWindowId, ProcessId, Rect, RuleDecision,
+    RuleDecisionLedger, RuleSet, SlotProfile, SpaceId, WindowChain, WindowChainEntry, WindowClass,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Per-Space pure tiling truth held by [`CoreMachine`].
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -19,6 +20,9 @@ pub(super) struct SpaceTilingState {
     pub(super) chain: WindowChain,
     pub(super) profile: SlotProfile,
     pub(super) reset_snapshot: Option<SlotProfile>,
+    pub(super) floating: CoreFloatingLayer,
+    pub(super) user_floating: BTreeSet<LogicalWindowId>,
+    pub(super) mru: Vec<LogicalWindowId>,
 }
 
 /// Pure window-management state machine exposing the semantic dual-entry
@@ -27,13 +31,17 @@ pub(super) struct SpaceTilingState {
 pub struct CoreMachine {
     tiling_enabled: bool,
     pub(super) layout_params: CoreLayoutParams,
-    displays: Vec<DisplayTopology>,
-    active_display: Option<DisplayId>,
+    pub(super) rules: RuleSet,
+    pub(super) rule_decisions: RuleDecisionLedger,
+    pub(super) rule_class_overrides: BTreeMap<LogicalWindowId, WindowClass>,
+    pub(super) first_window_by_pid: BTreeMap<ProcessId, LogicalWindowId>,
+    pub(super) displays: Vec<DisplayTopology>,
+    pub(super) active_display: Option<DisplayId>,
     visible_spaces: Vec<SpaceId>,
     pub(super) active_space: Option<SpaceId>,
-    windows: BTreeMap<LogicalWindowId, WindowFacts>,
+    pub(super) windows: BTreeMap<LogicalWindowId, WindowFacts>,
     pub(super) spaces: BTreeMap<SpaceId, SpaceTilingState>,
-    next_first_seen_seq: u64,
+    pub(super) next_first_seen_seq: u64,
 }
 
 impl Default for CoreMachine {
@@ -54,6 +62,10 @@ impl CoreMachine {
         Self {
             tiling_enabled: true,
             layout_params,
+            rules: RuleSet::empty(),
+            rule_decisions: RuleDecisionLedger::new(),
+            rule_class_overrides: BTreeMap::new(),
+            first_window_by_pid: BTreeMap::new(),
             displays: Vec::new(),
             active_display: None,
             visible_spaces: Vec::new(),
@@ -62,6 +74,37 @@ impl CoreMachine {
             spaces: BTreeMap::new(),
             next_first_seen_seq: 1,
         }
+    }
+
+    pub fn with_rules(mut self, rules: RuleSet) -> Self {
+        self.rules = rules;
+        self
+    }
+
+    pub fn set_rules(&mut self, rules: RuleSet) {
+        self.rules = rules;
+    }
+
+    pub fn rules(&self) -> &RuleSet {
+        &self.rules
+    }
+
+    pub fn floating_layer(&self, space: SpaceId) -> Option<&CoreFloatingLayer> {
+        self.spaces.get(&space).map(|state| &state.floating)
+    }
+
+    pub fn is_user_floating(&self, space: SpaceId, id: LogicalWindowId) -> bool {
+        self.spaces
+            .get(&space)
+            .is_some_and(|state| state.user_floating.contains(&id))
+    }
+
+    pub fn rule_decision(&self, id: LogicalWindowId) -> Option<&RuleDecision> {
+        self.rule_decisions.get(id)
+    }
+
+    pub fn rule_class_override(&self, id: LogicalWindowId) -> Option<WindowClass> {
+        self.rule_class_overrides.get(&id).copied()
     }
 
     pub const fn is_tiling_enabled(&self) -> bool {
@@ -100,6 +143,10 @@ impl CoreMachine {
         self.spaces.get(&space).map(|state| &state.profile)
     }
 
+    pub fn mru_history(&self, space: SpaceId) -> Option<&[LogicalWindowId]> {
+        self.spaces.get(&space).map(|state| state.mru.as_slice())
+    }
+
     /// Asynchronous system-fact entry point.
     ///
     /// Consumes a platform-guaranteed [`CoreEvent`] and returns declarative
@@ -109,7 +156,10 @@ impl CoreMachine {
             CoreEvent::WindowAppeared { facts } => self.on_window_appeared(facts),
             CoreEvent::WindowFactsChanged { facts } => self.on_window_facts_changed(facts),
             CoreEvent::WindowClosed { id } => self.on_window_closed(id),
-            CoreEvent::FocusChanged { focused: _ } => Vec::new(),
+            CoreEvent::FocusChanged { focused } => {
+                self.on_focus_changed(focused);
+                Vec::new()
+            }
             CoreEvent::TopologyChanged {
                 displays,
                 active_display,
@@ -165,6 +215,9 @@ impl CoreMachine {
             }
             CommandKind::ResetSlotProfile => self.cmd_reset_slot_profile(),
             CommandKind::UndoSlotProfileReset => self.cmd_undo_slot_profile_reset(),
+            CommandKind::Focus(focus_command) => self.cmd_focus(focus_command, &command.focus),
+            CommandKind::FocusDisplay(target) => self.cmd_focus_display(&target, &command.focus),
+            CommandKind::ToggleFloating => self.cmd_toggle_floating(command.focus.window),
             _ => (
                 CommandOutcome::Rejected(CommandRejection::NotImplemented),
                 Vec::new(),
@@ -176,16 +229,9 @@ impl CoreMachine {
         if self.windows.get(&facts.id) == Some(&facts) {
             return Vec::new();
         }
-        let space = facts.space;
         let id = facts.id;
-        let eligible = facts.is_tiling_eligible();
-        self.windows.insert(id, facts);
-
-        if eligible {
-            self.add_to_chain(space, id);
-            return self.layout_effects_for_space(space);
-        }
-        Vec::new()
+        self.windows.insert(id, facts.clone());
+        self.classify_appeared_window(&facts)
     }
 
     fn on_window_facts_changed(&mut self, facts: WindowFacts) -> Vec<Effect> {
@@ -194,22 +240,51 @@ impl CoreMachine {
         }
         let id = facts.id;
         let new_space = facts.space;
-        let eligible = facts.is_tiling_eligible();
-        let old_space = self.windows.insert(id, facts).map(|prev| prev.space);
+        let old_space = self
+            .windows
+            .insert(id, facts.clone())
+            .map(|prev| prev.space);
 
         let mut affected_spaces = Vec::new();
         if let Some(prev_space) = old_space
             && prev_space != new_space
-            && self.remove_from_chain(prev_space, id)
         {
-            affected_spaces.push(prev_space);
+            if let Some(prev_state) = self.spaces.get_mut(&prev_space) {
+                prev_state.mru.retain(|existing| *existing != id);
+                prev_state.floating.remove(id);
+                prev_state.user_floating.remove(&id);
+            }
+            if self.remove_from_chain(prev_space, id) {
+                affected_spaces.push(prev_space);
+            }
         }
 
-        if eligible {
-            self.add_to_chain(new_space, id);
-            affected_spaces.push(new_space);
-        } else if self.remove_from_chain(new_space, id) {
-            affected_spaces.push(new_space);
+        let class = self.effective_window_class(new_space, &facts);
+        match class {
+            WindowClass::Tiled => {
+                if let Some(state) = self.spaces.get_mut(&new_space) {
+                    state.floating.remove(id);
+                }
+                self.add_to_chain(new_space, id);
+                affected_spaces.push(new_space);
+            }
+            WindowClass::Floating => {
+                if self.remove_from_chain(new_space, id) {
+                    affected_spaces.push(new_space);
+                }
+                let state = self.spaces.entry(new_space).or_default();
+                if !state.floating.contains(id) {
+                    state.floating.add(id);
+                }
+            }
+            WindowClass::Ignored => {
+                if self.remove_from_chain(new_space, id) {
+                    affected_spaces.push(new_space);
+                }
+                if let Some(state) = self.spaces.get_mut(&new_space) {
+                    state.floating.remove(id);
+                }
+            }
         }
 
         let mut effects = Vec::new();
@@ -223,10 +298,32 @@ impl CoreMachine {
         let Some(removed) = self.windows.remove(&id) else {
             return Vec::new();
         };
+        self.rule_decisions.remove(id);
+        self.rule_class_overrides.remove(&id);
+        if let Some(state) = self.spaces.get_mut(&removed.space) {
+            state.mru.retain(|existing| *existing != id);
+            state.floating.remove(id);
+            state.user_floating.remove(&id);
+        }
         if self.remove_from_chain(removed.space, id) {
             return self.layout_effects_for_space(removed.space);
         }
         Vec::new()
+    }
+
+    fn on_focus_changed(&mut self, focused: Option<LogicalWindowId>) {
+        let Some(id) = focused else {
+            return;
+        };
+        let Some(space) = self.windows.get(&id).map(|facts| facts.space) else {
+            return;
+        };
+        if let Some(state) = self.spaces.get_mut(&space)
+            && state.floating.contains(id)
+        {
+            state.floating.touch_recency(id);
+        }
+        self.touch_mru(space, id);
     }
 
     fn on_topology_changed(
@@ -262,7 +359,7 @@ impl CoreMachine {
             .unwrap_or_default()
     }
 
-    fn add_to_chain(&mut self, space: SpaceId, id: LogicalWindowId) {
+    pub(super) fn add_to_chain(&mut self, space: SpaceId, id: LogicalWindowId) {
         let seq = self.next_first_seen_seq;
         let state = self.spaces.entry(space).or_default();
         if !state.chain.contains(id) {
@@ -277,7 +374,7 @@ impl CoreMachine {
         }
     }
 
-    fn remove_from_chain(&mut self, space: SpaceId, id: LogicalWindowId) -> bool {
+    pub(super) fn remove_from_chain(&mut self, space: SpaceId, id: LogicalWindowId) -> bool {
         self.spaces
             .get_mut(&space)
             .and_then(|state| state.chain.remove(id))
@@ -305,7 +402,7 @@ impl CoreMachine {
         .collect()
     }
 
-    fn visible_frame_for_space(&self, space: SpaceId) -> Option<Rect> {
+    pub(super) fn visible_frame_for_space(&self, space: SpaceId) -> Option<Rect> {
         let showing_active = self.displays.iter().find(|display| {
             display.current_space == Some(space)
                 && self.active_display.as_ref() == Some(&display.id)
