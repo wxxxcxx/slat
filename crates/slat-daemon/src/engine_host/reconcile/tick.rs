@@ -31,6 +31,10 @@ where
         let report = self.engine.converge(now, &desired);
         self.converged = report.converged;
         self.clear_desired_write_legs();
+        // Full presentation derivation rides every tick: the daemon keeps no
+        // presentation cache, and the implementation package diffs the full
+        // state internally.
+        self.sync_presentation_state(now);
     }
 
     fn tick_inner(&mut self, now: Instant) {

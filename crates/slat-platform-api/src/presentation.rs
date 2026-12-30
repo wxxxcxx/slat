@@ -235,18 +235,123 @@ impl ToastText {
     }
 }
 
-/// The semantic dwell/fade request for one edge-triggered Toast.
+/// One semantic colour value in the Toast style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastColor {
+    None,
+    White,
+    Label,
+    Accent,
+    Rgba(u8, u8, u8, u8),
+}
+
+/// Where the notification card anchors inside a display's visible frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToastPosition {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    #[default]
+    Center,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+/// Easing curve for the Toast's fade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToastEasing {
+    Linear,
+    #[default]
+    EaseOut,
+}
+
+/// The Toast plate's shadow, resolved by the daemon from configuration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToastShadowSpec {
+    pub enabled: bool,
+    pub opacity: f64,
+    pub radius: f64,
+    pub offset_y: f64,
+}
+
+impl Default for ToastShadowSpec {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            opacity: 0.48,
+            radius: 22.0,
+            offset_y: -8.0,
+        }
+    }
+}
+
+/// The Toast plate's border; a zero width paints no border.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToastStrokeSpec {
+    pub color: ToastColor,
+    pub width: f64,
+}
+
+impl Default for ToastStrokeSpec {
+    fn default() -> Self {
+        Self {
+            color: ToastColor::White,
+            width: 0.0,
+        }
+    }
+}
+
+/// The complete semantic style and dwell of one edge-triggered Toast.
+///
+/// Every value the implementation package paints with crosses this seam; the
+/// daemon resolves configuration into it and the implementation invents none
+/// of its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToastSpec {
+    pub color: ToastColor,
+    pub background: ToastColor,
+    pub background_alpha: f64,
+    pub corner_radius: f64,
+    pub padding_x: f64,
+    pub padding_y: f64,
+    pub shadow: ToastShadowSpec,
+    pub stroke: ToastStrokeSpec,
     pub duration_ms: u32,
     pub fade_ms: u32,
+    pub position: ToastPosition,
+    pub top_inset: f64,
+    pub edge_inset: f64,
+    pub stack_gap: f64,
+    pub font_size_ratio: f64,
+    pub min_font_size: f64,
+    pub line_height_ratio: f64,
+    pub width_ratio: f64,
+    pub easing: ToastEasing,
 }
 
 impl Default for ToastSpec {
     fn default() -> Self {
         Self {
+            color: ToastColor::White,
+            background: ToastColor::Rgba(0, 0, 0, 0xFF),
+            background_alpha: 0.78,
+            corner_radius: 15.0,
+            padding_x: 16.0,
+            padding_y: 11.0,
+            shadow: ToastShadowSpec::default(),
+            stroke: ToastStrokeSpec::default(),
             duration_ms: 800,
             fade_ms: 260,
+            position: ToastPosition::Center,
+            top_inset: 10.0,
+            edge_inset: 16.0,
+            stack_gap: 0.0,
+            font_size_ratio: 0.04,
+            min_font_size: 24.0,
+            line_height_ratio: 1.4,
+            width_ratio: 0.4,
+            easing: ToastEasing::EaseOut,
         }
     }
 }

@@ -322,7 +322,10 @@ where
 
     /// The cursor for a pointer that no gesture owns: the Split Divider the
     /// pointer reveals, else the revealed Slot Drag Handle, else the arrow.
-    fn idle_pointer_cursor_at(&self, point: slat_domain::Point) -> PointerCursor {
+    pub(in crate::engine_host) fn idle_pointer_cursor_at(
+        &self,
+        point: slat_domain::Point,
+    ) -> PointerCursor {
         // `.scratch/split-divider/spec.md`: only hot-zone pixels no window
         // covers take the resize cursor. A pointer over a covered pixel is
         // over the window above the divider, so it keeps the arrow and its

@@ -30,8 +30,9 @@ pub use ports::{
 };
 pub use presentation::{
     BackdropState, BackdropSurface, BackdropSurfaceKey, PointerCursor, Presentation,
-    SlotDragHandlePlacement, SplitDividerState, SplitHandlePlacement, ToastDisplayAnchor,
-    ToastFrame, ToastLevel, ToastSpec, ToastText, visible_rect_difference,
+    SlotDragHandlePlacement, SplitDividerState, SplitHandlePlacement, ToastColor,
+    ToastDisplayAnchor, ToastEasing, ToastFrame, ToastLevel, ToastPosition, ToastShadowSpec,
+    ToastSpec, ToastStrokeSpec, ToastText, visible_rect_difference,
 };
 pub use space_switch::SpaceSwitchAnimation;
 pub use window::{

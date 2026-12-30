@@ -80,10 +80,18 @@ fn system_activation_points_the_engine_at_the_live_focused_space_without_recordi
         Some(WindowId(1)),
         "adoption never writes the trace; only FocusChanged does"
     );
-    assert_eq!(
-        world.borrow().backdrop.last(),
-        Some(&None),
-        "the backdrop pass still runs on adoption and paints no band"
+    let backdrop = world.borrow();
+    let last = backdrop
+        .backdrop
+        .last()
+        .expect("the tick presented a backdrop");
+    assert!(
+        last.as_ref()
+            .is_some_and(|surfaces| surfaces.iter().all(|surface| {
+                surface.key == slat_domain::BackdropSurfaceKey::Focused
+                    && surface.state == slat_domain::BackdropState::Focused
+            })),
+        "the full-state tick derives only the focused band from the unchanged focus trace: adoption never wrote it"
     );
 }
 

@@ -7,127 +7,14 @@ where
     G: DiagnosticsReporting,
 {
     pub(in crate::engine_host) fn present_backdrop(&mut self) {
-        let current_space = self.spaces.current_space();
-        if !self.facts.effective_tiling_enabled() {
-            // A global clear is a hover-context reset too: nothing may stay
-            // revealed across a pause or tiling-off (ADR-0043 §5).
-            self.reset_overlay_reveal_context();
-            self.presentation_port.clear_interaction();
-            self.presentation_port.sync_backdrop(None, &[]);
-            return;
-        }
-        if !self.desktop_io_enabled {
-            self.hide_slot_drag_handle(current_space);
-            self.presentation_port.sync_backdrop(None, &[]);
-            return;
-        }
-        if let Some(space) = current_space
-            && self.space_is_visible(space) == Some(false)
-        {
-            // A per-Space window binds to whichever Space is frontmost when it
-            // first orders in, and re-ordering never rebinds it (ADR-0024).
-            // `SpaceChanged` reaches this path before the next reconcile has
-            // adopted the new active Space, so presenting the old Space's
-            // surfaces here would bind its windows to the visible Space. Clear
-            // the stale Space instead and let the next pass present the real
-            // one.
-            self.hide_slot_drag_handle(current_space);
-            self.presentation_port.sync_backdrop(current_space, &[]);
-            return;
-        }
-        let Some(display) = self.target_display() else {
-            self.hide_slot_drag_handle(current_space);
-            self.presentation_port.sync_backdrop(None, &[]);
-            return;
+        let displays = match self.desktop.displays() {
+            Ok(displays) => Some(displays),
+            Err(error) => {
+                self.report_error("active display unreadable", error.to_string());
+                None
+            }
         };
-        let Some(view) = self.spaces.current_view() else {
-            self.hide_slot_drag_handle(current_space);
-            self.presentation_port.sync_backdrop(None, &[]);
-            return;
-        };
-        let tree = view.spine_tree();
-        let focus_owner = view.focus_owner(self.focus_event());
-        // Only a live focus event that names a tiled window of this Space
-        // draws the resident focus border. Floating, unmanaged, fullscreen and
-        // unfocused windows pass `None`; `view.focus_owner`'s entry fallback
-        // must never be used here.
-        let focused = self
-            .focus_event()
-            .filter(|window| view.window_chain().contains(*window));
-        let hovered = self.slot_handle_hovered();
-        // Maximize keeps the target focused but parks every neighbour, so the
-        // Slot Drag Handle would still point at the target's old Slot inside a
-        // layout the screen no longer shows. Retract it for the maximizing
-        // Space; the next present after exit derives it from the restored tree.
-        // A live Slot Drag owns the gesture: the source Slot's handle hides
-        // for the length of the drag so it never freezes in place beside the
-        // lifted cover (`.scratch/window-drag-redesign/` §2.1). The panel
-        // keeps receiving the drag through its frozen mouse-down shape.
-        let slot_drag_live = self.slot_drag.is_some();
-        let slot_drag_handle = (!slot_drag_live)
-            .then_some(current_space)
-            .flatten()
-            .filter(|space| !self.space_is_maximizing(*space))
-            .and_then(|space| {
-                SlotDragState::handle_placement_for(
-                    space,
-                    &tree,
-                    hovered,
-                    focus_owner,
-                    display.visible_frame,
-                    slat_domain::InteractionPresentationSpec::default(),
-                )
-            });
-        self.present_slot_drag_handle(current_space, slot_drag_handle);
-
-        // A Split Handle press draws only the highlighted divider on the
-        // Overlay: no `SplitResize` band, so pressing a root seam never
-        // outlines every window on the Space (`.scratch/split-handle-polish/`
-        // spec §2.2).
-        let split_resize = None;
-        let (drag_source, drag_targets, drag_target_active) = match self
-            .slot_drag
-            .as_ref()
-            .filter(|slot_drag| self.slot_drag_is_current(slot_drag))
-        {
-            Some(slot_drag) => (
-                Some(slot_drag.source_window()),
-                slot_drag.target_windows().collect(),
-                self.slot_drag_hover,
-            ),
-            None => (None, Vec::new(), None),
-        };
-        let maximized = self.spaces.maximize_target();
-        let candidates = BackdropCandidates {
-            maximized,
-            drag_source,
-            drag_targets,
-            drag_target_active,
-            split_resize,
-            focused,
-        };
-        // The maximized border hugs the single-window tiling rect: its layer
-        // is the target rect expanded by the border width, inside the padding
-        // ring between the window and `visible_frame`.
-        let maximized_border_rect = slat_domain::maximized_border_rect(
-            display.visible_frame,
-            tree.config.space_padding,
-            tree.config.container_padding,
-            slat_domain::BACKDROP_MAXIMIZED_BORDER_WIDTH,
-        );
-        let surfaces = backdrop_surfaces(
-            &tree,
-            display.visible_frame,
-            maximized_border_rect,
-            &self.backdrop_presentation,
-            &candidates,
-        );
-        // Every remaining band state (the three drag states, the resize
-        // region and the maximized ring) must reach its presenter: the ring
-        // draws in the space a covering window leaves uncovered, and a resize
-        // region has no window of its own to be covered by.
-        self.presentation_port
-            .sync_backdrop(current_space, &surfaces);
+        self.derive_backdrop_presentation(Instant::now(), displays.as_deref(), true, true);
     }
 
     pub(crate) fn poll_session_window_set(&mut self) {

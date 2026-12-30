@@ -199,6 +199,18 @@ impl OverlayReveal {
         // contradicts. This is the same single re-read the handle's own
         // recompute always did; it replaces two presenters each reading it.
         self.snapshot.mark_dirty();
+        self.present_slot_from_current_stack(placement, point, reader, now)
+    }
+
+    /// Stamp the Slot verdict against the snapshot the tick already refreshed,
+    /// so a per-tick full-state derivation adds no second WindowServer read.
+    pub(crate) fn present_slot_from_current_stack<R: HandleFrameReading>(
+        &mut self,
+        placement: &mut SlotDragHandlePlacement,
+        point: Option<Point>,
+        reader: &R,
+        now: Instant,
+    ) -> RevealUpdate {
         let mut update = RevealUpdate {
             unreadable_episode_started: self.snapshot_read(reader),
             ..RevealUpdate::default()

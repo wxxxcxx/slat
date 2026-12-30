@@ -163,6 +163,7 @@ where
         let report = self.engine.converge(now, &desired);
         self.converged = report.converged;
         self.clear_desired_write_legs();
+        self.sync_presentation_state(now);
     }
 
     #[cfg(test)]

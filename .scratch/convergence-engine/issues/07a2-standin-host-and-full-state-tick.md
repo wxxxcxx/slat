@@ -1,6 +1,6 @@
 # 07a2: StandInHost/controls 迁入实现包与每 tick 全量状态派生
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 07a1b 写意图保真与后台 Space 预布局接入 Engine
 Requires: none
 

@@ -14,7 +14,8 @@ use slat_domain::{
 };
 use slat_platform_api::{
     BackdropSurface, PlatformWindow, PointerCursor, Presentation, SlotDragHandlePlacement,
-    SplitHandlePlacement, ToastDisplayAnchor, ToastFrame, ToastSpec,
+    SplitHandlePlacement, ToastColor, ToastDisplayAnchor, ToastEasing, ToastFrame, ToastPosition,
+    ToastSpec,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,6 +68,65 @@ fn domain_text(text: &slat_platform_api::ToastText) -> ToastText {
         secondary: text.secondary.clone(),
         level,
         duration_ms: text.duration_ms,
+    }
+}
+
+fn domain_color(color: ToastColor) -> slat_domain::BackdropColor {
+    use slat_domain::{BackdropColor, PresentationColor};
+    match color {
+        ToastColor::None => BackdropColor::None,
+        ToastColor::White => BackdropColor::Semantic(PresentationColor::White),
+        ToastColor::Label => BackdropColor::Semantic(PresentationColor::Label),
+        ToastColor::Accent => BackdropColor::Semantic(PresentationColor::Accent),
+        ToastColor::Rgba(r, g, b, a) => BackdropColor::Rgba(r, g, b, a),
+    }
+}
+
+/// The complete implementation-side spec for one Toast: every semantic
+/// paint value the daemon sent crosses unchanged, with no defaulted fields.
+fn domain_spec(spec: &ToastSpec) -> ToastPresentationSpec {
+    use slat_domain::{ToastEasing as DomainEasing, ToastPosition as DomainPosition};
+    let position = match spec.position {
+        ToastPosition::TopLeft => DomainPosition::TopLeft,
+        ToastPosition::TopCenter => DomainPosition::TopCenter,
+        ToastPosition::TopRight => DomainPosition::TopRight,
+        ToastPosition::Center => DomainPosition::Center,
+        ToastPosition::BottomLeft => DomainPosition::BottomLeft,
+        ToastPosition::BottomCenter => DomainPosition::BottomCenter,
+        ToastPosition::BottomRight => DomainPosition::BottomRight,
+    };
+    let easing = match spec.easing {
+        ToastEasing::Linear => DomainEasing::Linear,
+        ToastEasing::EaseOut => DomainEasing::EaseOut,
+    };
+    ToastPresentationSpec {
+        color: domain_color(spec.color),
+        background: domain_color(spec.background),
+        background_alpha: spec.background_alpha,
+        corner_radius: spec.corner_radius,
+        padding_x: spec.padding_x,
+        padding_y: spec.padding_y,
+        shadow: slat_domain::ToastShadowSpec {
+            enabled: spec.shadow.enabled,
+            opacity: spec.shadow.opacity,
+            radius: spec.shadow.radius,
+            offset_y: spec.shadow.offset_y,
+        },
+        stroke: slat_domain::ToastStrokeSpec {
+            color: domain_color(spec.stroke.color),
+            width: spec.stroke.width,
+        },
+        duration_ms: spec.duration_ms,
+        fade_ms: spec.fade_ms,
+        position,
+        top_inset: spec.top_inset,
+        edge_inset: spec.edge_inset,
+        stack_gap: spec.stack_gap,
+        font_size_ratio: spec.font_size_ratio,
+        min_font_size: spec.min_font_size,
+        line_height_ratio: spec.line_height_ratio,
+        width_ratio: spec.width_ratio,
+        easing,
     }
 }
 
@@ -160,11 +220,7 @@ impl Presentation for MacosPresentation {
     ) {
         // Edge-triggered: no dedupe cache; one call, one presentation.
         let domain_text = domain_text(text);
-        let domain_spec = ToastPresentationSpec {
-            duration_ms: spec.duration_ms,
-            fade_ms: spec.fade_ms,
-            ..ToastPresentationSpec::default()
-        };
+        let domain_spec = domain_spec(spec);
         self.interaction.present_toast(
             display,
             frame.display_frame,
@@ -425,6 +481,7 @@ mod tests {
         let spec = ToastSpec {
             duration_ms: 1200,
             fade_ms: 260,
+            ..ToastSpec::default()
         };
         presentation.present_toast(&display, frame, &text, &spec);
         presentation.present_toast(&display, frame, &text, &spec);
@@ -438,6 +495,89 @@ mod tests {
         assert_eq!(domain_text.layer_string(), "TILING ON\ndisplay 1");
         assert_eq!(domain_spec.duration_ms, 1200);
         assert_eq!(domain_spec.fade_ms, 260);
+    }
+
+    #[test]
+    fn toast_presentation_carries_the_full_configured_style() {
+        use slat_platform_api::{
+            ToastColor, ToastEasing, ToastPosition, ToastShadowSpec, ToastStrokeSpec,
+        };
+        let (mut presentation, calls) = fixture();
+        let text = ApiToastText::info("3 / 4");
+        let frame = ToastFrame {
+            display_frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
+            visible_frame: Rect::new(0.0, 25.0, 1440.0, 850.0),
+        };
+        let display = DisplayId("display-1".into());
+        let spec = ToastSpec {
+            color: ToastColor::Label,
+            background: ToastColor::Rgba(10, 20, 30, 0xCC),
+            background_alpha: 0.5,
+            corner_radius: 11.0,
+            padding_x: 13.0,
+            padding_y: 9.0,
+            shadow: ToastShadowSpec {
+                enabled: false,
+                opacity: 0.2,
+                radius: 6.0,
+                offset_y: -3.0,
+            },
+            stroke: ToastStrokeSpec {
+                color: ToastColor::Accent,
+                width: 2.0,
+            },
+            duration_ms: 1400,
+            fade_ms: 300,
+            position: ToastPosition::BottomRight,
+            top_inset: 14.0,
+            edge_inset: 20.0,
+            stack_gap: 4.0,
+            font_size_ratio: 0.07,
+            min_font_size: 18.0,
+            line_height_ratio: 1.2,
+            width_ratio: 0.55,
+            easing: ToastEasing::Linear,
+        };
+        presentation.present_toast(&display, frame, &text, &spec);
+        let calls = calls.borrow();
+        let (_, _, _, _, got) = &calls.toasts[0];
+        assert_eq!(got.duration_ms, 1400);
+        assert_eq!(got.fade_ms, 300);
+        assert_eq!(
+            got.position,
+            slat_domain::ToastPosition::BottomRight,
+            "the configured anchor crosses the seam"
+        );
+        assert!(!got.shadow.enabled, "shadow = false crosses the seam");
+        assert_eq!(got.shadow.opacity, 0.2);
+        assert_eq!(got.shadow.radius, 6.0);
+        assert_eq!(got.shadow.offset_y, -3.0);
+        assert_eq!(got.stroke.width, 2.0);
+        assert_eq!(
+            got.stroke.color,
+            slat_domain::BackdropColor::Semantic(slat_domain::PresentationColor::Accent),
+            "the configured stroke colour crosses the seam"
+        );
+        assert_eq!(
+            got.color,
+            slat_domain::BackdropColor::Semantic(slat_domain::PresentationColor::Label)
+        );
+        assert_eq!(
+            got.background,
+            slat_domain::BackdropColor::Rgba(10, 20, 30, 0xCC)
+        );
+        assert_eq!(got.background_alpha, 0.5);
+        assert_eq!(got.corner_radius, 11.0);
+        assert_eq!(got.padding_x, 13.0);
+        assert_eq!(got.padding_y, 9.0);
+        assert_eq!(got.top_inset, 14.0);
+        assert_eq!(got.edge_inset, 20.0);
+        assert_eq!(got.stack_gap, 4.0);
+        assert_eq!(got.font_size_ratio, 0.07);
+        assert_eq!(got.min_font_size, 18.0);
+        assert_eq!(got.line_height_ratio, 1.2);
+        assert_eq!(got.width_ratio, 0.55);
+        assert_eq!(got.easing, slat_domain::ToastEasing::Linear);
     }
 
     #[test]

@@ -53,6 +53,73 @@ fn focus_window_one(
 }
 
 #[test]
+fn the_configured_toast_style_reaches_the_presentation_seam() {
+    let interaction = RecordingInteraction::default();
+    let config = LayoutConfig {
+        toast: slat_domain::ToastConfig {
+            duration_ms: 1234,
+            position: slat_domain::ToastPosition::BottomRight,
+            shadow: false,
+            stroke: slat_domain::ToastStrokeConfig {
+                color: slat_domain::BackdropColor::Semantic(slat_domain::PresentationColor::Accent),
+                width: 2.0,
+            },
+            ..slat_domain::ToastConfig::default()
+        },
+        ..LayoutConfig::default()
+    };
+    let (mut host, world, _) = host_with_state_and_config(
+        config,
+        TestStandIns::default().into(),
+        Box::new(interaction.clone()),
+        Box::new(FakeStageManager::default()),
+    );
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    reset_toasts(&interaction);
+
+    assert_eq!(
+        host.execute(EngineCommand::Toggle),
+        EngineCommandResult::Toggled {
+            tiling_enabled: false
+        }
+    );
+
+    let spec = interaction
+        .toast_specs
+        .borrow()
+        .last()
+        .copied()
+        .expect("the toggle drew one Toast");
+    assert_eq!(spec.duration_ms, 1234, "configured dwell crosses the seam");
+    assert_eq!(
+        spec.fade_ms,
+        slat_domain::TOAST_FADE_DURATION_MS,
+        "the built-in fade still applies"
+    );
+    assert_eq!(
+        spec.position,
+        slat_domain::ToastPosition::BottomRight,
+        "configured position crosses the seam"
+    );
+    assert!(
+        !spec.shadow.enabled,
+        "configured shadow off crosses the seam"
+    );
+    assert_eq!(
+        spec.stroke.width, 2.0,
+        "configured stroke width crosses the seam"
+    );
+    assert_eq!(
+        spec.stroke.color,
+        slat_domain::BackdropColor::Semantic(slat_domain::PresentationColor::Accent),
+        "configured stroke colour crosses the seam"
+    );
+    assert_eq!(spec.corner_radius, slat_domain::TOAST_CORNER_RADIUS);
+    assert_eq!(spec.background_alpha, slat_domain::TOAST_BACKGROUND_ALPHA);
+}
+
+#[test]
 fn the_tiling_switch_announces_what_it_reached() {
     let (mut host, world, interaction) = recording_host();
     {
