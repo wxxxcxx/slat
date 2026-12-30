@@ -13,16 +13,25 @@ use std::time::Instant;
 /// Opaque platform window handle. Only the implementation package constructs
 /// or interprets its private payload; upper layers never parse its layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PlatformWindow(u64);
+pub struct PlatformWindow {
+    raw: u64,
+    generation: u32,
+}
 
 impl PlatformWindow {
-    /// Implementation-package constructor; payload encoding stays private.
-    pub const fn from_raw(raw: u64) -> Self {
-        Self(raw)
+    /// Implementation-package constructor. The generation separates a reused
+    /// OS window id from an older handle; stale handles never compare equal to
+    /// the new window and must be treated as no-ops by the implementation.
+    pub const fn from_raw_parts(raw: u64, generation: u32) -> Self {
+        Self { raw, generation }
     }
 
     pub const fn raw(self) -> u64 {
-        self.0
+        self.raw
+    }
+
+    pub const fn generation(self) -> u32 {
+        self.generation
     }
 }
 
@@ -134,6 +143,14 @@ pub enum PermissionState {
 pub struct Permissions {
     pub accessibility: PermissionState,
     pub screen_recording: PermissionState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoftHintPolicy {
+    /// Report only binding constraints; adapter-filtered soft hints stay `None`.
+    Ignore,
+    /// Ask the adapter to respect its soft hints (Linux/Windows resize hints).
+    Respect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,10 +320,27 @@ pub trait Platform {
     fn next_deadline(&self) -> Option<Instant>;
     fn capabilities(&self) -> Capabilities;
     fn permissions(&mut self) -> Permissions;
+    fn soft_hint_policy(&self) -> SoftHintPolicy {
+        SoftHintPolicy::Ignore
+    }
 }
 
 /// Semantic presentation intents for Slat-owned surfaces.
 pub trait Presentation {
     fn clear_interaction(&mut self);
     fn set_standin_controls_enabled(&mut self, enabled: bool);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PlatformWindow;
+
+    #[test]
+    fn reused_os_id_with_new_generation_is_a_distinct_handle() {
+        let old = PlatformWindow::from_raw_parts(42, 1);
+        let new = PlatformWindow::from_raw_parts(42, 2);
+        assert_ne!(old, new);
+        assert_eq!(old.raw(), new.raw());
+        assert_ne!(old.generation(), new.generation());
+    }
 }

@@ -894,3 +894,54 @@ fn space_switch_temporal_convergence_and_move_via_semantic_pipeline() {
     assert_eq!(pipeline.converger().in_flight_space_target(), None);
     assert_eq!(pipeline.core().displays()[0].current_space, Some(space2));
 }
+
+#[test]
+fn ingest_window_reports_binding_constraints_to_core_and_writes_centred_place() {
+    let space = SpaceId(1);
+    let now = Instant::now();
+    let desktop = ScriptedDesktop::default();
+    let writer = ScriptedWindowWriter::default();
+    let diagnostics = RecordingDiagnostics::default();
+    let mut standins = RecordingStandIns::default();
+    let mut presentation = InstantPresentation;
+    let mut pipeline = SemanticTilingPipeline::new(zero_padding_config());
+    let display = display_info(space, 1000.0, 800.0);
+    desktop.state().borrow_mut().displays = vec![display.clone()];
+    let mut ctx = SemanticExecutionContext {
+        desktop: &desktop,
+        writer: &writer,
+        pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
+        diagnostics: &diagnostics,
+        standins: &mut standins,
+        presentation: &mut presentation,
+        now,
+    };
+    pipeline.ingest_topology(1, &[display], Some(DisplayId("main".into())), &mut ctx);
+    let window = live_window(10, 100, Rect::new(0.0, 0.0, 300.0, 300.0), "Constrained");
+    upsert_live_window(&desktop, window.clone());
+    set_limits(
+        &desktop,
+        WindowId(10),
+        WindowLimits {
+            min_width: Some(100.0),
+            min_height: Some(100.0),
+            max_width: Some(400.0),
+            max_height: Some(800.0),
+            min_width_known: true,
+            min_height_known: true,
+            max_width_known: true,
+            max_height_known: true,
+        },
+    );
+    let summary = pipeline.ingest_window(1, &window, space, None, &mut ctx);
+    assert!(!summary.skipped_unchanged);
+    let writes = writer.writes();
+    let writes = writes.borrow();
+    assert_eq!(writes.len(), 1);
+    assert_rect_approx(
+        writes[0].frame.unwrap(),
+        Rect::new(300.0, 0.0, 400.0, 800.0),
+    );
+}

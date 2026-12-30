@@ -30,3 +30,8 @@ Requires: none
   - 规范轴 subagent 无法读取已提交 diff（工具仅看工作树），未完成规范轴 findings。
   - 规格轴发现并已修：maximize 绕过 core 达成位置（改为 `compute_placement(max_rect, constraints)` 并加单测）；部分已知约束被整块丢弃（改为保留已知轴，未知轴 0 按无界处理并更新单测）。
   - 仍未修：约束上报只在 `semantic/pipeline.rs`（非 live `engine_host` 路径），快照闸门未纳入约束测量，`PlatformWindow::from_raw/raw` 暂无 generation，`slat-testkit` 仍依赖 domain（待 06 迁移）。
+- 2026-12-30 收尾：
+  - `PlatformWindow` 改为 `{ raw, generation }` + `from_raw_parts/raw/generation`，新增复用 id 不同 generation 不相等单测；旧句柄 no-op 语义写入文档。
+  - `slat-platform-api` 新增 `SoftHintPolicy { Ignore, Respect }` 与 `Platform::soft_hint_policy()` 默认 `Ignore` 接口（不污染 core）。
+  - `slat-daemon` 语义管道新增集成测试：`size_limits` 绑定 max 经 `SizeConstraints` 进入 core 后写出居中 Place（300,0,400,800）。
+  - 仍未完成：live `engine_host` 路径尚未消费 `WorldFacts`（语义管道在生产代码标 `dead_code`，接入是后续票）；macOS 钳回学习约束边界测试；domain `containment` 删除与 07 耦合。
