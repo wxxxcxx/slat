@@ -1,42 +1,7 @@
 use crate::Rect;
 use crate::window::WindowLimits;
 
-/// Which code path started a layout pass — fact data a strategy may key on,
-/// never an animation permission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PassOrigin {
-    /// A command entry: insert, ratio, Slot Profile.
-    Command,
-    /// A keyboard swap or container swap (alt+shift+h/j/k/l and friends):
-    /// the ADR-0044 tracer entry. Its yielding windows fly their stand-ins
-    /// with one AppKit-native animation (the park path); every other entry
-    /// routes through the same dual path (ADR-0044 §1).
-    Swap,
-    /// A reconcile pass the user asked for explicitly (Manual Reconcile):
-    /// its corrections are layout changes like any command's, so the settled
-    /// strategy animates the changed visible-Space windows (spec Q5).
-    Reconcile,
-    /// A display topology change reflowing the surviving displays' visible
-    /// Spaces. Parked rescues and restore placements stay instant: they are
-    /// first/last-state placements with no moving cover.
-    DisplayReflow,
-    /// A tile left the layout — the window was closed, minimized or hidden
-    /// (per-window `WindowVanished`/`WindowMinimized`, or the App-level
-    /// `ApplicationHidden`/`ApplicationTerminated`) and the pass reflows the
-    /// survivors into the freed space.
-    WindowGone,
-    /// Every other caller.
-    Background,
-}
-
-impl PassOrigin {
-    pub const fn begins_layout_animation(self) -> bool {
-        matches!(
-            self,
-            Self::Command | Self::Swap | Self::Reconcile | Self::DisplayReflow | Self::WindowGone
-        )
-    }
-}
+pub use slat_engine::PassOrigin;
 
 /// Whether the Space being laid out is currently visible on a display.
 ///

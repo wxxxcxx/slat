@@ -1,6 +1,7 @@
 //! Push-style system observation ports and value-only event payloads.
 
-use crate::{DirtyReason, PointerEvent, ProcessId, SpaceId, SurfaceId, WindowId};
+use crate::{PointerEvent, ProcessId, SpaceId, SurfaceId, WindowId};
+use slat_engine::DirtyReason;
 use std::time::Duration;
 
 /// How long a focus notification waits before the system focus fact is read.
@@ -194,11 +195,11 @@ mod tests {
     fn a_focus_change_schedules_the_focus_reconcile() {
         assert_eq!(
             crate::SystemEvent::FocusChanged(Some(crate::WindowId(7))).dirty_reason(),
-            crate::DirtyReason::FocusChanged
+            slat_engine::DirtyReason::FocusChanged
         );
         assert_eq!(
             crate::SystemEvent::FocusChanged(None).dirty_reason(),
-            crate::DirtyReason::FocusChanged
+            slat_engine::DirtyReason::FocusChanged
         );
     }
 

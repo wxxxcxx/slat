@@ -177,7 +177,7 @@ where
                 // Unreadable or gone: let the settled pass read the inventory.
                 self.appeared_write_confirmations.remove(&window_id);
                 self.scheduler
-                    .mark_dirty(slat_domain::DirtyReason::WindowAppeared);
+                    .mark_dirty(slat_engine::DirtyReason::WindowAppeared);
                 continue;
             };
             if super::frames_close(observed, confirmation.target) {
@@ -192,7 +192,7 @@ where
                 );
                 self.report_appeared_window_deferred(window_id, "frame not retained", detail);
                 self.scheduler
-                    .mark_dirty(slat_domain::DirtyReason::WindowAppeared);
+                    .mark_dirty(slat_engine::DirtyReason::WindowAppeared);
                 continue;
             }
             let intent = if confirmation.is_park {
@@ -212,9 +212,9 @@ where
             match self.writer.write(window_id, intent) {
                 Ok(()) => {
                     let kind = if confirmation.is_park {
-                        super::super::desired::DesiredWindowKind::Parked
+                        slat_engine::LedgerWindowKind::Parked
                     } else {
-                        super::super::desired::DesiredWindowKind::Tiled
+                        slat_engine::LedgerWindowKind::Tiled
                     };
                     self.submit_desired_writes(&[(
                         window_id,
@@ -268,7 +268,7 @@ where
                         error.to_string(),
                     );
                     self.scheduler
-                        .mark_dirty(slat_domain::DirtyReason::WindowAppeared);
+                        .mark_dirty(slat_engine::DirtyReason::WindowAppeared);
                 }
             }
         }
@@ -292,7 +292,7 @@ where
                     enabled.to_string(),
                 );
                 self.scheduler
-                    .mark_dirty(slat_domain::DirtyReason::StageManagerChanged);
+                    .mark_dirty(slat_engine::DirtyReason::StageManagerChanged);
                 if enabled {
                     self.clear_tiling_presentation();
                     // The pause cleared the transient presentation; the reason

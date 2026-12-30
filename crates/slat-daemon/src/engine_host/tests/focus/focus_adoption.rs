@@ -47,7 +47,7 @@ fn an_unreadable_live_focus_read_schedules_one_bounded_retry_and_reports_once() 
     assert_eq!(
         host.scheduler
             .dirty_reason_counts()
-            .get(&slat_domain::DirtyReason::FocusUnreadable)
+            .get(&slat_engine::DirtyReason::FocusUnreadable)
             .copied(),
         Some(1),
         "the retry is scheduled through the existing unreadable-focus reason"
@@ -236,7 +236,7 @@ fn system_activation_fast_path_still_requeues_the_full_reconcile() {
     assert_eq!(
         host.scheduler
             .dirty_reason_counts()
-            .get(&slat_domain::DirtyReason::ApplicationActivated)
+            .get(&slat_engine::DirtyReason::ApplicationActivated)
             .copied(),
         Some(1),
         "the early focus adoption must not consume the dirty mark"

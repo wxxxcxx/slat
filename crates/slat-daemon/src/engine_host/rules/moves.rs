@@ -328,7 +328,7 @@ where
                         Some("waiting for Space membership readback".into()),
                     );
                     self.scheduler
-                        .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                        .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
                 }
                 WindowSpaceMoveOutcome::Unsupported => self.fail_rule_action(
                     window_id,
@@ -368,7 +368,7 @@ where
             .decisions
             .mark_pending(logical, Some(reason.to_owned()));
         self.scheduler
-            .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+            .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
     }
 
     /// Commit engine membership only after the live read confirms the move

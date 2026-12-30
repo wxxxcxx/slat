@@ -183,7 +183,7 @@ fn a_cluster_with_no_capability_read_yet_is_never_drawn_dead() {
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::StandinCapabilityPending)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::StandinCapabilityPending)),
         "the hover asks the next reconcile boundary to take the read"
     );
 

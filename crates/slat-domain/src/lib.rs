@@ -38,7 +38,6 @@ mod overlay;
 mod pointer;
 mod ports;
 mod presentation;
-mod reconcile;
 mod restore;
 mod rules;
 mod slot_drag;
@@ -159,9 +158,6 @@ pub use presentation::{
     ToastWindowPresentationSpec, ease_out_cubic, frame_write_axes, frame_write_budget,
     frame_write_operations, interpolate_frame, is_layout_animation_enabled, landing_write_axes,
     sane_refresh_rate_hz, standin_resident_chrome_layout,
-};
-pub use reconcile::{
-    DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,
 };
 pub use restore::{
     ParallelRestoreService, RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_DEADLINE,

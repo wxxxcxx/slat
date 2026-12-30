@@ -159,7 +159,7 @@ fn a_dead_window_is_evicted_while_the_snapshot_stays_pending() {
     let (mut host, world, _diagnostics) = started_host();
     mark_dead_while_snapshot_pending(&world, WindowId(1));
     host.scheduler
-        .mark_dirty(slat_domain::DirtyReason::WindowAppeared);
+        .mark_dirty(slat_engine::DirtyReason::WindowAppeared);
     host.on_tick();
 
     assert!(
@@ -175,7 +175,7 @@ fn a_dead_window_is_evicted_while_the_snapshot_stays_pending() {
         .take_for_tick()
         .expect("the deferred pass requeued its mark");
     assert!(
-        mark.contains(slat_domain::DirtyReason::WindowVanished),
+        mark.contains(slat_engine::DirtyReason::WindowVanished),
         "the eviction marks the survivors' reflow: {:?}",
         mark.reasons().collect::<Vec<_>>()
     );
@@ -196,7 +196,7 @@ fn the_survivors_refill_through_a_window_gone_pass() {
     world.borrow_mut().snapshot_pending = true;
     mark_dead_with_inventory_caught_up(&world, WindowId(1));
     host.scheduler
-        .mark_dirty(slat_domain::DirtyReason::WindowAppeared);
+        .mark_dirty(slat_engine::DirtyReason::WindowAppeared);
     host.on_tick();
     let mark = host
         .scheduler
@@ -420,7 +420,7 @@ fn unpaired_space_surface_left_marks_window_vanished_after_pairing_window() {
         .take_for_tick()
         .expect("unpaired SpaceSurfaceLeft must schedule a reconcile after pairing window");
     assert!(
-        mark.contains(slat_domain::DirtyReason::WindowVanished),
+        mark.contains(slat_engine::DirtyReason::WindowVanished),
         "expected WindowVanished dirty mark, got {:?}",
         mark.reasons().collect::<Vec<_>>()
     );

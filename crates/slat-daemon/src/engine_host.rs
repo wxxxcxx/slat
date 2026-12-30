@@ -22,6 +22,7 @@ mod interaction;
 mod layout;
 mod maximize;
 mod overlay_reveal;
+mod platform;
 mod presentation;
 mod reconcile;
 mod registry_ports;
@@ -37,6 +38,7 @@ mod toast;
 mod toast_refusals;
 mod transition;
 mod window_actions;
+mod world;
 mod writers;
 
 use appeared::{
@@ -76,17 +78,17 @@ use slat_domain::{
     FullscreenOutcome, GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding,
     KnownSpaces, LayoutConfig, LayoutPassReport, LayoutRatioAction, LayoutWindowStatus,
     LogicalWindowId, MaximizeOutcome, PauseReason, PointerEventObserving, PointerReading,
-    PointerWriting, ProcessId, QuitAppOutcome, ReconcileGate, ReconcileScheduler, Rect, RuleAction,
-    RuleApplication, RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState,
-    SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation, SpaceSwitchCommandOutcome,
-    SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving,
-    StandInLanding, StandInPresenter, StandInWrite, SurfaceId, SystemEventObserving, Window,
-    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent, WriteKind, backdrop_surfaces,
-    current_space_is_fullscreen, resolve_display_target, resolve_space_target,
-    split_handle_placements,
+    PointerWriting, ProcessId, QuitAppOutcome, Rect, RuleAction, RuleApplication, RuleDecision,
+    RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId,
+    SpaceSwitchAnimation, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
+    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInPresenter,
+    StandInWrite, SurfaceId, SystemEventObserving, Window, WindowClass, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    WriteIntent, WriteKind, backdrop_surfaces, current_space_is_fullscreen, resolve_display_target,
+    resolve_space_target, split_handle_placements,
 };
+use slat_engine::{ReconcileGate, ReconcileScheduler};
 use space::SpaceSwitchSequencer;
 use standins::SessionPoll;
 use std::cell::RefCell;
@@ -267,12 +269,26 @@ where
     /// reports it instead of claiming the layout landed.
     layout_deferred: bool,
     floating_geometry_settling: bool,
-    /// Platform-layer tick-driven batch write settlement confirmer.
-    write_confirmer: slat_platform::WriteSettlementConfirmer,
-    /// Semantic adapter layer's desired-state ledger for managed windows.
-    desired_ledger: desired::DesiredStateLedger,
+    /// Two-phase convergence engine owning the desired ledger, settlement
+    /// confirmer, and frame timeline over opaque `PlatformWindow` handles.
+    engine: slat_engine::Engine<platform::HostPlatform<D, W>>,
     /// Geometry diff and settlement counters.
-    shadow_stats: desired::ShadowDiffStats,
+    shadow_stats: slat_engine::ShadowDiffStats,
+    /// Live core state machine fed self-consistent `WorldFacts` snapshots
+    /// carrying binding `SizeConstraints`.
+    core: slat_core::CoreMachine,
+    /// Last readable live window facts per surface, the cache the snapshot
+    /// gate measures binding constraints against and the WorldFacts builder
+    /// consumes.
+    world_live: BTreeMap<SurfaceId, slat_domain::LiveWindow>,
+    /// Binding window limits that were accepted by `core.apply_facts`.
+    world_constraints: BTreeMap<SurfaceId, slat_domain::WindowLimits>,
+    /// Cached display/Space topology for the WorldFacts snapshot.
+    world_displays: Vec<slat_core::DisplaySpaces>,
+    /// Last `Effect::Place` frames emitted by core, keyed by logical id.
+    core_placements: BTreeMap<LogicalWindowId, Rect>,
+    /// Pending intents from the latest core effect batch.
+    core_intents: Vec<slat_engine::WindowIntent>,
     appeared_write_confirmations: BTreeMap<WindowId, AppearedWriteConfirmation>,
     /// The e2e fake desktop's answer to "which window holds the system focus",
     /// once a fixture provides one. `Some(None)` is the fixture reporting no

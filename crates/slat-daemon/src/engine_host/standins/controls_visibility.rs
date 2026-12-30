@@ -1,5 +1,6 @@
 use super::*;
-use slat_domain::{DirtyReason, Point};
+use slat_domain::Point;
+use slat_engine::DirtyReason;
 
 impl<D, W, G> EngineHost<D, W, G>
 where

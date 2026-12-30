@@ -280,7 +280,7 @@ where
             .is_err()
         {
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
             return false;
         }
         self.apply_layout_for(target_display, slat_domain::PassOrigin::Background);

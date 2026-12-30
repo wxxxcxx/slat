@@ -154,7 +154,7 @@ where
             // Split Divider's occluder list reads the same stack.
             self.mark_overlay_stack_dirty();
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::SessionWindowSetChanged);
+                .mark_dirty(slat_engine::DirtyReason::SessionWindowSetChanged);
         }
     }
 
@@ -262,7 +262,7 @@ where
         }
         if outcome.rebuild_budget_exhausted {
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::StandinRebuildPending);
+                .mark_dirty(slat_engine::DirtyReason::StandinRebuildPending);
         }
     }
 

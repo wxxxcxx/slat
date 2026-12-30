@@ -1,10 +1,11 @@
-//! `EngineHost` integration for the write settlement confirmer and
-//! desired-state ledger.
+//! `EngineHost` integration for the engine-owned write settlement confirmer
+//! and desired-state ledger.
 
-use super::{DesiredDiff, DesiredWindowKind};
 use crate::engine_host::{EngineDesktop, EngineHost};
-use slat_domain::{DiagnosticsReporting, LogicalWindowId, Rect, Window, WindowId, WindowWriting};
-use slat_platform::PendingWrite;
+use slat_core::{Rect, WindowId};
+use slat_domain::{DiagnosticsReporting, LogicalWindowId, Window, WindowWriting};
+use slat_engine::{DesiredDiff, LedgerWindowKind, PendingWrite};
+use slat_platform_api::PlatformWindow;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -13,46 +14,60 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
+    /// The opaque platform handle for a daemon surface. The identity registry
+    /// is the only translation point between the daemon and the engine.
+    pub(in crate::engine_host) fn platform_window(&self, surface: WindowId) -> PlatformWindow {
+        self.identity.platform_window(surface)
+    }
+
+    #[cfg(test)]
+    fn surface_of(&self, handle: PlatformWindow) -> Option<WindowId> {
+        self.identity.surface_for_platform_window(handle)
+    }
+
     /// Classify a managed logical window for the desired-state ledger.
     pub(in crate::engine_host) fn desired_window_kind_for(
         &self,
         logical: LogicalWindowId,
-    ) -> DesiredWindowKind {
+    ) -> LedgerWindowKind {
         let is_floating = self
             .spaces
             .window_space(logical)
             .and_then(|space| self.spaces.view(space))
             .is_some_and(|view| view.floating_layer().contains(logical));
         if is_floating {
-            return DesiredWindowKind::Floating;
+            return LedgerWindowKind::Floating;
         }
         if self.spaces.parks_real_window(logical) {
-            return DesiredWindowKind::Parked;
+            return LedgerWindowKind::Parked;
         }
-        DesiredWindowKind::Tiled
+        LedgerWindowKind::Tiled
     }
 
     /// Submit one or more completed AX writes to the platform settlement
     /// confirmer.
     pub(in crate::engine_host) fn submit_desired_writes(
         &mut self,
-        writes: &[(WindowId, Option<Rect>, Rect, DesiredWindowKind, bool)],
+        writes: &[(WindowId, Option<Rect>, Rect, LedgerWindowKind, bool)],
     ) {
         if writes.is_empty() {
             return;
         }
         let mut batch = Vec::with_capacity(writes.len());
         for &(surface, before, target, kind, constrained) in writes {
-            self.desired_ledger.note_pending_kind(surface, None, kind);
+            let handle = self.platform_window(surface);
+            self.engine
+                .ledger_mut()
+                .note_pending_kind(handle, None, kind);
             batch.push(PendingWrite {
-                window_id: surface,
+                window: handle,
                 before,
                 target,
                 constrained,
             });
         }
         if !batch.is_empty() {
-            self.write_confirmer.submit(batch);
+            self.engine.submit_writes(batch);
         }
     }
 
@@ -82,35 +97,50 @@ where
         self.submit_desired_writes(&writes);
     }
 
-    /// Drive one tick of the platform write-settlement state machine using a
-    /// single batched WindowServer bounds read.
-    pub(in crate::engine_host) fn advance_write_settlement(&mut self) {
-        if self.write_confirmer.is_empty() {
-            return;
-        }
-        #[cfg(debug_assertions)]
-        if self.e2e_fake_desktop() {
-            return;
-        }
-        let pending_ids = self.write_confirmer.pending_window_ids();
-        let Ok(windows) = self.desktop.window_server_windows(&pending_ids) else {
-            return;
-        };
-        let observed = windows
-            .into_iter()
-            .filter_map(|w| w.cg_bounds.map(|b| (w.id, b)))
-            .collect::<BTreeMap<WindowId, Rect>>();
-        let settled = self.write_confirmer.advance(&observed);
+    /// Fold settlements resolved by the last `observe` into the telemetry
+    /// counters.
+    pub(in crate::engine_host) fn record_engine_settlements(&mut self) {
+        let settled = self.engine.take_settled();
         for item in settled {
-            let fallback_kind = self
-                .logical_for_surface(item.window_id)
-                .map(|logical| self.desired_window_kind_for(logical))
-                .unwrap_or(DesiredWindowKind::Tiled);
-            self.desired_ledger
-                .record_settled(item.window_id, item.outcome, fallback_kind);
             self.shadow_stats
                 .record_settlement(item.outcome, item.rounds);
         }
+    }
+
+    pub(in crate::engine_host) fn forget_desired_tracking(&mut self, surface: WindowId) {
+        let handle = self.platform_window(surface);
+        self.engine.confirmer_mut().forget(handle);
+        self.engine.ledger_mut().forget(handle);
+    }
+
+    #[cfg(test)]
+    pub(in crate::engine_host) fn pending_writes_empty(&self) -> bool {
+        self.engine.confirmer().is_empty()
+    }
+
+    #[cfg(test)]
+    pub(in crate::engine_host) fn write_is_pending(&self, surface: WindowId) -> bool {
+        self.engine
+            .confirmer()
+            .is_pending(self.platform_window(surface))
+    }
+
+    #[cfg(test)]
+    pub(in crate::engine_host) fn pending_write_surfaces(&self) -> Vec<WindowId> {
+        self.engine
+            .confirmer()
+            .pending_window_ids()
+            .into_iter()
+            .filter_map(|handle| self.surface_of(handle))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(in crate::engine_host) fn desired_entry(
+        &self,
+        surface: WindowId,
+    ) -> Option<&slat_engine::DesiredEntry> {
+        self.engine.ledger().entry(self.platform_window(surface))
     }
 
     /// Pre-snapshot reconcile fast path (Step 4): when a dirty mark carries
@@ -119,24 +149,20 @@ where
     /// confirmed desired-state entry. If all match (and no writes are pending
     /// or unstable), the engine can skip both `prepare_window_snapshot()` and
     /// `sync_windows()` completely.
-    ///
-    /// Fail-closed: any missing window, unreadable bounds, untracked managed
-    /// window, pending write, or unstable entry returns `false` so the full
-    /// reconcile runs.
     pub(in crate::engine_host) fn can_short_circuit_geometry_reconcile(
         &self,
-        mark: &slat_domain::DirtyMark,
+        mark: &slat_engine::DirtyMark,
     ) -> bool {
         let geometry_only = mark.reasons().all(|reason| {
             matches!(
                 reason,
-                slat_domain::DirtyReason::WindowMoved | slat_domain::DirtyReason::WindowResized
+                slat_engine::DirtyReason::WindowMoved | slat_engine::DirtyReason::WindowResized
             )
         });
         if !geometry_only
             || !self.desktop_io_enabled
             || !self.facts.effective_tiling_enabled()
-            || !self.write_confirmer.is_empty()
+            || !self.engine.confirmer().is_empty()
         {
             return false;
         }
@@ -166,7 +192,8 @@ where
             let Some(&observed) = observed_by_id.get(&surface) else {
                 return false;
             };
-            let Some(entry) = self.desired_ledger.entry(surface) else {
+            let handle = self.platform_window(surface);
+            let Some(entry) = self.engine.ledger().entry(handle) else {
                 return false;
             };
             if entry.suspended_unstable.is_some() {
@@ -207,56 +234,48 @@ where
         self.diff_managed_window_bounds(&alive_windows)
     }
 
-    /// Compare a batched WindowServer bounds snapshot (already fetched by
-    /// `poll_window_liveness_if_due` or an immediate wakeup) against the
-    /// desired-state ledger.
-    ///
-    /// Drifts on tiled or parked windows mark `DirtyReason::WindowMoved` and
-    /// `mark_overlay_stack_dirty()`. Floating-window moves update the desired
-    /// frame and mark `mark_overlay_stack_dirty()` without scheduling a tiling
-    /// pullback.
+    /// Compare a batched WindowServer bounds snapshot against the desired-state
+    /// ledger.
     pub(in crate::engine_host) fn diff_managed_window_bounds(
         &mut self,
         alive_windows: &[Window],
     ) -> bool {
         let active_surfaces = alive_windows
             .iter()
-            .filter(|w| !self.desired_ledger.is_own_process(w.pid))
-            .map(|w| w.id)
+            .filter(|w| !self.engine.ledger().is_own_process(w.pid))
+            .map(|w| self.platform_window(w.id))
             .collect::<BTreeSet<_>>();
-        self.desired_ledger.retain_surfaces(&active_surfaces);
+        self.engine.ledger_mut().retain_windows(&active_surfaces);
 
         let mut any_drift = false;
         let mut any_floating_moved = false;
 
         for window in alive_windows {
-            if self.desired_ledger.is_own_process(window.pid) {
+            if self.engine.ledger().is_own_process(window.pid) {
                 continue;
             }
             let Some(observed) = window.cg_bounds else {
                 continue;
             };
-            // Skip windows mid-interpolation (un-covered frame animations)
-            // just like `has_active_stand_in_flights()` skips the poll.
             if self.has_frame_animation_for(window.id) {
                 continue;
             }
-            let is_pending = self.write_confirmer.is_pending(window.id);
+            let handle = self.platform_window(window.id);
+            let is_pending = self.engine.confirmer().is_pending(handle);
             let Some(logical) = self.logical_for_surface(window.id) else {
                 continue;
             };
             let kind = self.desired_window_kind_for(logical);
-            // Seed managed windows that were adopted without needing a write
-            // (e.g., floating windows or already-aligned tiled windows).
-            if !is_pending && self.desired_ledger.entry(window.id).is_none() {
-                self.desired_ledger
-                    .seed_if_absent(window.id, window.pid, observed, kind);
+            if !is_pending && self.engine.ledger().entry(handle).is_none() {
+                self.engine
+                    .ledger_mut()
+                    .seed_if_absent(handle, window.pid, observed, kind);
                 continue;
             }
-
             match self
-                .desired_ledger
-                .diff_window(window.id, observed, is_pending)
+                .engine
+                .ledger_mut()
+                .diff_window(handle, observed, is_pending)
             {
                 DesiredDiff::Drifted { last_outcome, .. } => {
                     any_drift = true;
@@ -276,7 +295,7 @@ where
         if any_drift {
             self.mark_overlay_stack_dirty();
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::WindowMoved);
+                .mark_dirty(slat_engine::DirtyReason::WindowMoved);
         } else if any_floating_moved {
             self.mark_overlay_stack_dirty();
         }

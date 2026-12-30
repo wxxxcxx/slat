@@ -143,7 +143,7 @@ where
                             surface,
                             Some(entry.original_rect),
                             park_at,
-                            super::super::desired::DesiredWindowKind::Parked,
+                            slat_engine::LedgerWindowKind::Parked,
                             false,
                         )]);
                     }

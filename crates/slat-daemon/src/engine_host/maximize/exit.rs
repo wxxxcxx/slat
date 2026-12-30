@@ -87,7 +87,7 @@ where
 
     fn retry_exit_layout(&mut self) {
         self.scheduler
-            .mark_dirty(slat_domain::DirtyReason::LayoutFactsUnreadable);
+            .mark_dirty(slat_engine::DirtyReason::LayoutFactsUnreadable);
     }
 
     /// Global lifecycle exits apply to every Known Space that still holds

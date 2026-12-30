@@ -188,7 +188,7 @@ fn mouse_up_after_a_native_drag_converges_in_one_pass() {
         .take_for_tick()
         .expect("the next tick after MouseUp runs the convergence pass");
     assert!(
-        mark.contains(slat_domain::DirtyReason::WindowMoved),
+        mark.contains(slat_engine::DirtyReason::WindowMoved),
         "the drag's end state converges: {mark:?}"
     );
     host.on_tick();
@@ -293,7 +293,7 @@ fn cancel_all_pointer_interactions_releases_a_native_press() {
         .scheduler
         .take_for_tick()
         .expect("the moved fact survived the gated interval");
-    assert!(mark.contains(slat_domain::DirtyReason::WindowMoved));
+    assert!(mark.contains(slat_engine::DirtyReason::WindowMoved));
     let messages: Vec<String> = diagnostics
         .0
         .borrow()

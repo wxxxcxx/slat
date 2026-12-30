@@ -12,6 +12,7 @@ pub(crate) use handover::{SpaceHandover, SpaceHandoverTracker};
 mod handover_tests;
 
 use slat_domain::{LogicalWindowId, ProcessId, SurfaceId};
+use slat_platform_api::PlatformWindow;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,12 @@ pub(crate) struct WindowIdentityRegistry {
     by_logical: BTreeMap<LogicalWindowId, LogicalWindowBinding>,
     by_surface: BTreeMap<SurfaceId, LogicalWindowId>,
     retired_surfaces: BTreeMap<SurfaceId, RetiredSurface>,
+    /// Opaque platform handles handed to the engine. The registry is the sole
+    /// translator between `PlatformWindow` and the daemon's surfaces/logical
+    /// ids; the engine never sees `LogicalWindowId`.
+    platform_by_surface: BTreeMap<SurfaceId, PlatformWindow>,
+    surface_by_platform: BTreeMap<PlatformWindow, SurfaceId>,
+    generations_by_surface: BTreeMap<SurfaceId, u32>,
 }
 
 impl WindowIdentityRegistry {
@@ -46,6 +53,9 @@ impl WindowIdentityRegistry {
             by_logical: BTreeMap::new(),
             by_surface: BTreeMap::new(),
             retired_surfaces: BTreeMap::new(),
+            platform_by_surface: BTreeMap::new(),
+            surface_by_platform: BTreeMap::new(),
+            generations_by_surface: BTreeMap::new(),
         }
     }
 
@@ -76,7 +86,43 @@ impl WindowIdentityRegistry {
         );
         self.by_surface.insert(surface, logical_id);
         self.retired_surfaces.remove(&surface);
+        self.register_platform_handle(surface);
         logical_id
+    }
+
+    fn register_platform_handle(&mut self, surface: SurfaceId) {
+        if self.platform_by_surface.contains_key(&surface) {
+            return;
+        }
+        let generation = self
+            .generations_by_surface
+            .get(&surface)
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.generations_by_surface.insert(surface, generation);
+        let handle = PlatformWindow::from_raw_parts(u64::from(surface.0), generation);
+        self.platform_by_surface.insert(surface, handle);
+        self.surface_by_platform.insert(handle, surface);
+    }
+
+    /// The opaque platform handle for `surface`; a surface never registered
+    /// still gets a deterministic fallback handle so legacy test fixtures
+    /// keep translating through this one place.
+    pub(crate) fn platform_window(&self, surface: SurfaceId) -> PlatformWindow {
+        self.platform_by_surface
+            .get(&surface)
+            .copied()
+            .unwrap_or_else(|| PlatformWindow::from_raw_parts(u64::from(surface.0), 0))
+    }
+
+    /// The surface behind a platform handle, if any.
+    #[cfg(test)]
+    pub(crate) fn surface_for_platform_window(&self, handle: PlatformWindow) -> Option<SurfaceId> {
+        self.surface_by_platform
+            .get(&handle)
+            .copied()
+            .or_else(|| u32::try_from(handle.raw()).ok().map(slat_domain::WindowId))
     }
 
     /// Test fixture registry seeding: existing engine tests construct their
@@ -107,6 +153,7 @@ impl WindowIdentityRegistry {
         );
         self.by_surface.insert(surface, logical_id);
         self.retired_surfaces.remove(&surface);
+        self.register_platform_handle(surface);
         logical_id
     }
 
@@ -182,6 +229,7 @@ impl WindowIdentityRegistry {
         binding.active_surface = new_surface;
         self.by_surface.insert(new_surface, logical_id);
         self.retired_surfaces.remove(&new_surface);
+        self.register_platform_handle(new_surface);
         Some(old_surface)
     }
 

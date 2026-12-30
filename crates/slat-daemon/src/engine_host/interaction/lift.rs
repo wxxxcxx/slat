@@ -175,7 +175,7 @@ where
                     surface,
                     Some(slot_rect),
                     park_at,
-                    super::super::desired::DesiredWindowKind::Parked,
+                    slat_engine::LedgerWindowKind::Parked,
                     false,
                 )]);
             }

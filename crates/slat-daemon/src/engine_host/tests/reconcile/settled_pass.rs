@@ -73,7 +73,7 @@ fn an_unreadable_appeared_window_defers_to_the_reconcile() {
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::WindowAppeared)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::WindowAppeared)),
         "the reconcile still owns the window"
     );
 
@@ -291,7 +291,7 @@ fn one_reconcile_rebuilds_at_most_two_standins_and_the_next_one_finishes_the_res
     assert_eq!(
         host.scheduler
             .dirty_reason_counts()
-            .get(&slat_domain::DirtyReason::StandinRebuildPending)
+            .get(&slat_engine::DirtyReason::StandinRebuildPending)
             .copied(),
         Some(1),
         "the stand-in left over the per-tick budget marks the next reconcile dirty"

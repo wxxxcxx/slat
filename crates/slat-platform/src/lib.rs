@@ -37,7 +37,6 @@ mod toast;
 mod underlay;
 mod window_snapshot;
 mod window_space_worker;
-mod write_settlement;
 
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::MainThreadMarker;
@@ -69,10 +68,6 @@ pub use system_standin::{
 pub use system_window_writer::SystemWindowWriter;
 pub use toast::ToastWindowFacts;
 pub use underlay::{SystemUnderlay, UnderlayLayerFacts, UnderlayPanelAttributes};
-pub use write_settlement::{
-    DEFAULT_MAX_SETTLE_ROUNDS, PendingWrite, WriteOutcome, WriteSettlement,
-    WriteSettlementConfirmer,
-};
 
 /// Route the hidden one-shot WindowServer worker before any AppKit or CLI startup.
 pub fn run_window_space_worker_if_requested() -> Option<u8> {

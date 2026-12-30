@@ -110,7 +110,7 @@ where
     /// decides when the retry can actually read the facts.
     pub(in crate::engine_host) fn defer_reconcile_retry(&mut self) {
         self.scheduler
-            .mark_dirty(slat_domain::DirtyReason::ReconcileFactsUnreadable);
+            .mark_dirty(slat_engine::DirtyReason::ReconcileFactsUnreadable);
     }
 
     fn sync_visible_spaces_with_snapshot_pipeline(

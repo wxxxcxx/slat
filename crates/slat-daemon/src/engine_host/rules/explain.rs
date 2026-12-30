@@ -308,7 +308,7 @@ where
             if has_rule_state {
                 self.clear_rule_state(logical, &mut report);
                 self.scheduler
-                    .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                    .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
                 if self.desktop_io_enabled {
                     self.sync_visible_spaces(true);
                 }
@@ -344,7 +344,7 @@ where
             // The write may still land; a later reconcile must own the result
             // instead of leaving the engine on a stale membership.
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
             self.report_rule_undo(&report);
             return report;
         }
@@ -360,7 +360,7 @@ where
                 // Report partial success with the reason instead of a clean
                 // "moved" (failure is visible, never silent).
                 self.scheduler
-                    .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                    .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
                 self.report_error(
                     "window rule undo commit failed",
                     format!(
@@ -384,7 +384,7 @@ where
         // Undo moved the window back to its source Space (ADR-0024).
         self.standins.retire(logical);
         self.scheduler
-            .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+            .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
         if self.desktop_io_enabled {
             self.sync_visible_spaces(true);
         }

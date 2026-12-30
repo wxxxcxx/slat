@@ -1,6 +1,7 @@
 use super::controls::MAX_CAPABILITY_READS_PER_RECONCILE;
 use super::*;
-use slat_domain::{DirtyReason, ReadError, StandInControlAction, WindowControlState};
+use slat_domain::{ReadError, StandInControlAction, WindowControlState};
+use slat_engine::DirtyReason;
 
 impl<D, W, G> EngineHost<D, W, G>
 where

@@ -681,8 +681,10 @@ dependencies = [
  "slat-config",
  "slat-core",
  "slat-domain",
+ "slat-engine",
  "slat-ipc",
  "slat-platform",
+ "slat-platform-api",
  "slat-testkit",
 ]
 
@@ -691,6 +693,7 @@ name = "slat-domain"
 version = "0.3.0"
 dependencies = [
  "slat-core",
+ "slat-engine",
 ]
 
 [[package]]

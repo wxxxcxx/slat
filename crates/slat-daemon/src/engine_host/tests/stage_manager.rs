@@ -68,7 +68,7 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
         host.scheduler
             .take_for_tick()
             .expect("pause retains dirty facts")
-            .contains(slat_domain::DirtyReason::WindowVanished)
+            .contains(slat_engine::DirtyReason::WindowVanished)
     );
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Paused);
     assert_eq!(host.completed_reconciles, completed_before);

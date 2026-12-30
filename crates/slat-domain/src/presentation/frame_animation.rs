@@ -123,25 +123,7 @@ impl FrameAnimationSpec {
     }
 }
 
-/// The default easing curve: fast at the start, gently settling at the end
-/// (the widely shared WM choice — Hyprland, komorebi, Rectangle).
-pub fn ease_out_cubic(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
-}
-
-/// Interpolate `from` → `to` at `t` (already eased, `0.0..=1.0`). The result
-/// keeps every axis independent, so a move-only or resize-only transition
-/// never nudges the axis that did not change.
-pub fn interpolate_frame(from: Rect, to: Rect, t: f64) -> Rect {
-    let t = t.clamp(0.0, 1.0);
-    Rect::new(
-        from.origin.x + (to.origin.x - from.origin.x) * t,
-        from.origin.y + (to.origin.y - from.origin.y) * t,
-        from.size.width + (to.size.width - from.size.width) * t,
-        from.size.height + (to.size.height - from.size.height) * t,
-    )
-}
+pub use slat_engine::{ease_out_cubic, interpolate_frame};
 
 /// The axes one in-flight frame write has to send, `None` when the frame did
 /// not move past the per-axis tolerances and owes no write at all.

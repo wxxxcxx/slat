@@ -9,6 +9,8 @@ use slat_domain::{
     SpaceId, StandInControlCapabilities, Window, WindowControlState, WindowFilterOptions, WindowId,
     WindowLimits, WindowReading,
 };
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 /// Decode the encoded window id `slat-domain` hands its ports back to the
 /// logical id the registry assigned.
@@ -165,11 +167,32 @@ impl<W: WindowWriting> WindowWriting for RegistryWriter<'_, W> {
 pub(in crate::engine_host) struct RegistryReader<'a, D> {
     inner: &'a D,
     identity: &'a WindowIdentityRegistry,
+    constraints: Option<&'a BTreeMap<WindowId, slat_domain::WindowLimits>>,
+    recorder: Option<Arc<Mutex<super::platform::WorldReadAccumulator>>>,
 }
 
 impl<'a, D> RegistryReader<'a, D> {
     pub(in crate::engine_host) fn new(inner: &'a D, identity: &'a WindowIdentityRegistry) -> Self {
-        Self { inner, identity }
+        Self {
+            inner,
+            identity,
+            constraints: None,
+            recorder: None,
+        }
+    }
+
+    pub(in crate::engine_host) fn with_world_reads(
+        inner: &'a D,
+        identity: &'a WindowIdentityRegistry,
+        constraints: &'a BTreeMap<WindowId, slat_domain::WindowLimits>,
+        recorder: Arc<Mutex<super::platform::WorldReadAccumulator>>,
+    ) -> Self {
+        Self {
+            inner,
+            identity,
+            constraints: Some(constraints),
+            recorder: Some(recorder),
+        }
     }
 
     fn surface(&self, window_id: WindowId) -> Option<WindowId> {
@@ -206,9 +229,13 @@ impl<D: WindowReading> WindowReading for RegistryReader<'_, D> {
         let Some(surface) = self.surface(window_id) else {
             return Ok(None);
         };
-        self.inner
-            .live_window(surface)
-            .map(|live| live.and_then(|live| encode_live(live, self.identity)))
+        let raw = self.inner.live_window(surface)?;
+        if let (Some(live), Some(recorder)) = (&raw, &self.recorder)
+            && let Ok(mut guard) = recorder.lock()
+        {
+            guard.live.insert(surface, live.clone());
+        }
+        Ok(raw.and_then(|live| encode_live(live, self.identity)))
     }
 
     fn live_window_read_now(
@@ -267,7 +294,21 @@ impl<D: WindowReading> WindowReading for RegistryReader<'_, D> {
         let surface = self.surface(window_id).ok_or_else(|| {
             ReadError::Unavailable(format!("window #{} is not bound", window_id.0))
         })?;
-        self.inner.size_limits(surface)
+        if let Some(limits) = self.constraints.and_then(|map| map.get(&surface).copied()) {
+            if let Some(recorder) = &self.recorder
+                && let Ok(mut guard) = recorder.lock()
+            {
+                guard.limits.insert(surface, limits);
+            }
+            return Ok(limits);
+        }
+        let limits = self.inner.size_limits(surface)?;
+        if let Some(recorder) = &self.recorder
+            && let Ok(mut guard) = recorder.lock()
+        {
+            guard.limits.insert(surface, limits);
+        }
+        Ok(limits)
     }
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {

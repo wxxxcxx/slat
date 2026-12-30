@@ -11,8 +11,10 @@ serde_json.workspace = true
 slat-config = { path = "../slat-config" }
 slat-core = { path = "../slat-core" }
 slat-domain = { path = "../slat-domain" }
+slat-engine = { path = "../slat-engine" }
 slat-ipc = { path = "../slat-ipc" }
 slat-platform = { path = "../slat-platform" }
+slat-platform-api = { path = "../slat-platform-api" }
 
 [dev-dependencies]
 slat-testkit = { path = "../slat-testkit" }

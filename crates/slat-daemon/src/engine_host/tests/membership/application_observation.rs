@@ -24,7 +24,7 @@ fn application_launch_attaches_observation_in_the_launch_batch() {
         .take_for_tick()
         .expect("the launch still schedules the settled reconcile");
     assert!(
-        mark.contains(slat_domain::DirtyReason::ApplicationLaunched),
+        mark.contains(slat_engine::DirtyReason::ApplicationLaunched),
         "registration must not replace the launch dirty mark"
     );
 }

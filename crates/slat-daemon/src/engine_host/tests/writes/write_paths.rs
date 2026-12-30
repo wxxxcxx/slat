@@ -220,14 +220,14 @@ fn scripted_reconcile_writes_only_an_externally_displaced_window_and_submits_it_
         .collect::<Vec<_>>();
     assert_eq!(geometry_writes, vec![WindowId(2)]);
     assert!(
-        host.write_confirmer.is_pending(WindowId(2)),
+        host.write_is_pending(WindowId(2)),
         "the reconcile write is submitted to the settlement confirmer"
     );
     host.on_window_fact(WindowFactChange::Resized(WindowId(2)));
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::WindowResized)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::WindowResized)),
         "a later real resize still marks layout dirty"
     );
 }
@@ -274,14 +274,14 @@ fn scripted_resize_reconcile_submits_the_write_and_a_later_move_stays_dirty() {
         vec![WindowId(2)]
     );
     assert!(
-        host.write_confirmer.is_pending(WindowId(2)),
+        host.write_is_pending(WindowId(2)),
         "the resize write is submitted to the settlement confirmer"
     );
     host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::WindowMoved)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::WindowMoved)),
         "a later real move still marks layout dirty"
     );
 }
@@ -302,7 +302,7 @@ fn directional_hotkey_floating_move_submits_its_write_and_an_unrelated_move_stay
     assert_eq!(world.borrow().writes, 1);
     assert_eq!(layout_truth_snapshot(&host), truth);
     assert!(
-        host.write_confirmer.is_pending(id),
+        host.write_is_pending(id),
         "the floating move write is submitted to the settlement confirmer"
     );
     assert!(
@@ -317,7 +317,7 @@ fn directional_hotkey_floating_move_submits_its_write_and_an_unrelated_move_stay
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::WindowMoved)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::WindowMoved)),
         "an unrelated window's real move must still mark layout dirty"
     );
 }
@@ -379,7 +379,7 @@ fn scripted_floating_move_preserves_layout_truth_and_submits_its_write() {
     assert_eq!(after_view.floating_layer().recency(), before_recency);
 
     assert!(
-        host.write_confirmer.is_pending(WindowId(3)),
+        host.write_is_pending(WindowId(3)),
         "the floating move write is submitted to the settlement confirmer"
     );
     assert!(
@@ -412,7 +412,7 @@ fn a_window_gone_pass_starts_survivor_animations_and_submits_writes() {
     // space. With equal slots both remaining windows re-slot, and both
     // targets are disjoint from every still-present frame.
     for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
-        host.write_confirmer.forget(window_id);
+        host.forget_desired_tracking(window_id);
     }
     desktop
         .state()
@@ -420,7 +420,7 @@ fn a_window_gone_pass_starts_survivor_animations_and_submits_writes() {
         .windows
         .retain(|window| window.id() != WindowId(2));
     host.scheduler
-        .mark_dirty(slat_domain::DirtyReason::WindowVanished);
+        .mark_dirty(slat_engine::DirtyReason::WindowVanished);
     host.on_tick();
 
     assert_eq!(
@@ -438,12 +438,12 @@ fn a_window_gone_pass_starts_survivor_animations_and_submits_writes() {
     );
     settle_frame_animations(&mut host);
     assert!(
-        host.write_confirmer.is_pending(WindowId(3)),
+        host.write_is_pending(WindowId(3)),
         "the survivor's landing write is submitted for settlement: {:?}",
-        host.write_confirmer.pending_window_ids()
+        host.pending_write_surfaces()
     );
     assert!(
-        !host.write_confirmer.is_pending(WindowId(1)),
+        !host.write_is_pending(WindowId(1)),
         "an untouched survivor submits no write"
     );
 }
@@ -475,7 +475,7 @@ fn the_instant_configuration_submits_the_survivor_write_for_settlement() {
         .windows
         .retain(|window| window.id() != WindowId(2));
     host.scheduler
-        .mark_dirty(slat_domain::DirtyReason::WindowVanished);
+        .mark_dirty(slat_engine::DirtyReason::WindowVanished);
     host.on_tick();
 
     let mut geometry_writes = writer
@@ -492,7 +492,7 @@ fn the_instant_configuration_submits_the_survivor_write_for_settlement() {
         "the instant strategy writes the survivor once, with no tween"
     );
     assert!(
-        host.write_confirmer.is_pending(WindowId(3)),
+        host.write_is_pending(WindowId(3)),
         "the instant survivor write is submitted for settlement"
     );
 }
@@ -525,7 +525,7 @@ fn the_direct_write_switch_off_writes_instant_too() {
         .windows
         .retain(|window| window.id() != WindowId(2));
     host.scheduler
-        .mark_dirty(slat_domain::DirtyReason::WindowVanished);
+        .mark_dirty(slat_engine::DirtyReason::WindowVanished);
     host.on_tick();
 
     let mut geometry_writes = writer
@@ -542,7 +542,7 @@ fn the_direct_write_switch_off_writes_instant_too() {
         "the switch off makes the refill an instant write"
     );
     assert!(
-        host.write_confirmer.is_pending(WindowId(3)),
+        host.write_is_pending(WindowId(3)),
         "the instant survivor write is submitted for settlement"
     );
 }

@@ -1,27 +1,42 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 //! Platform-independent convergence engine: per-tick derived desired state,
-//! convergence ledger, write settlement, animation timeline and interpolation.
+//! convergence ledger, write settlement, animation timeline and interpolation,
+//! and reconcile scheduling values.
 
 #![forbid(unsafe_code)]
+
+mod animation;
+mod engine;
+mod ledger;
+mod reconcile;
+mod timeline;
+mod write_settlement;
+
+#[cfg(test)]
+mod tests;
 
 use slat_core::{DisplayId, Point, ProcessId, Rect, Size, SpaceId};
 use slat_platform_api::PlatformWindow;
 
-#[derive(Debug, Clone, PartialEq)]
+pub use animation::{ease_out_cubic, interpolate_frame};
+pub use engine::{ConvergenceReport, Engine, EngineConfig, ObservationReport, WakeReason};
+pub use ledger::{
+    DesiredDiff, DesiredEntry, DesiredStateLedger, LedgerWindowKind, ShadowDiffStats,
+};
+pub use reconcile::{
+    DirtyMark, DirtyReason, ManualReconcileOutcome, PassOrigin, ReconcileGate, ReconcileScheduler,
+};
+pub use timeline::{FrameTimeline, FrameTimelineSpec, TimelineFrame};
+pub use write_settlement::{
+    DEFAULT_MAX_SETTLE_ROUNDS, PendingWrite, WriteOutcome, WriteSettlement,
+    WriteSettlementConfirmer,
+};
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DesiredState {
     pub windows: Vec<DesiredWindow>,
     pub focus: Option<PlatformWindow>,
     pub intents: Vec<WindowIntent>,
-}
-
-impl Default for DesiredState {
-    fn default() -> Self {
-        Self {
-            windows: Vec::new(),
-            focus: None,
-            intents: Vec::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -84,14 +99,6 @@ pub enum WindowIntent {
         target_index: usize,
     },
     WarpPointer(Point),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum WriteOutcome {
-    Landed(Rect),
-    Clamped(Rect),
-    Stable(Rect),
-    Unstable(Rect),
 }
 
 #[derive(Debug, Clone, PartialEq)]

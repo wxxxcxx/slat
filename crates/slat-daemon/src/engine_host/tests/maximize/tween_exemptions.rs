@@ -16,7 +16,7 @@ fn maximize_entry_submits_target_and_parked_neighbour_writes_for_settlement() {
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.request_reconcile(),
-        slat_domain::ManualReconcileOutcome::Ran,
+        slat_engine::ManualReconcileOutcome::Ran,
         "the pre-maximize geometry settles so the target has a remembered frame"
     );
 
@@ -28,11 +28,11 @@ fn maximize_entry_submits_target_and_parked_neighbour_writes_for_settlement() {
     );
 
     assert!(
-        host.write_confirmer.is_pending(WindowId(1)),
+        host.write_is_pending(WindowId(1)),
         "the maximize target write is submitted for settlement"
     );
     assert!(
-        host.write_confirmer.is_pending(WindowId(2)),
+        host.write_is_pending(WindowId(2)),
         "the parked neighbour write is submitted for settlement"
     );
 }
@@ -50,7 +50,7 @@ fn maximize_exit_submits_the_restored_target_write_for_settlement() {
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.request_reconcile(),
-        slat_domain::ManualReconcileOutcome::Ran
+        slat_engine::ManualReconcileOutcome::Ran
     );
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -59,8 +59,8 @@ fn maximize_exit_submits_the_restored_target_write_for_settlement() {
         }
     );
 
-    host.write_confirmer.forget(WindowId(1));
-    host.write_confirmer.forget(WindowId(2));
+    host.forget_desired_tracking(WindowId(1));
+    host.forget_desired_tracking(WindowId(2));
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -70,7 +70,7 @@ fn maximize_exit_submits_the_restored_target_write_for_settlement() {
     );
 
     assert!(
-        host.write_confirmer.is_pending(WindowId(1)),
+        host.write_is_pending(WindowId(1)),
         "the restored target write is submitted for settlement"
     );
 }
@@ -88,7 +88,7 @@ fn maximize_with_animation_disabled_submits_the_target_write_for_settlement() {
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.request_reconcile(),
-        slat_domain::ManualReconcileOutcome::Ran
+        slat_engine::ManualReconcileOutcome::Ran
     );
 
     assert_eq!(
@@ -99,7 +99,7 @@ fn maximize_with_animation_disabled_submits_the_target_write_for_settlement() {
     );
 
     assert!(
-        host.write_confirmer.is_pending(WindowId(1)),
+        host.write_is_pending(WindowId(1)),
         "the instant maximize write is submitted for settlement"
     );
 }

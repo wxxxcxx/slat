@@ -160,7 +160,7 @@ where
             surface,
             Some(before),
             requested,
-            super::desired::DesiredWindowKind::Floating,
+            slat_engine::LedgerWindowKind::Floating,
             false,
         )]);
         let observed = match observed {

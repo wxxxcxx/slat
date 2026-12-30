@@ -258,7 +258,7 @@ fn manual_reconcile_retries_when_membership_facts_are_unreadable() {
         .scheduler
         .take_for_tick()
         .expect("an incomplete manual reconcile must schedule the retry");
-    assert!(mark.contains(slat_domain::DirtyReason::ReconcileFactsUnreadable));
+    assert!(mark.contains(slat_engine::DirtyReason::ReconcileFactsUnreadable));
     host.scheduler.requeue_for_tick(mark);
 
     world.borrow_mut().fail_windows = false;

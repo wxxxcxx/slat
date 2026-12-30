@@ -487,8 +487,7 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     );
 
     assert!(
-        host.write_confirmer.is_pending(WindowId(1))
-            && host.write_confirmer.is_pending(WindowId(3)),
+        host.write_is_pending(WindowId(1)) && host.write_is_pending(WindowId(3)),
         "interactive layout writes are submitted to the settlement confirmer"
     );
     assert!(
@@ -499,7 +498,7 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::WindowMoved)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::WindowMoved)),
         "unrelated geometry facts still dirty the scheduler"
     );
 }

@@ -87,8 +87,7 @@ where
         }
         for window_id in &dead {
             if let Some(surface) = self.active_surface(*window_id) {
-                self.write_confirmer.forget(surface);
-                self.desired_ledger.forget(surface);
+                self.forget_desired_tracking(surface);
             }
             self.evict_dead_window(*window_id);
         }
@@ -98,7 +97,7 @@ where
         // The survivors refill through a `WindowGone` pass, exactly as after a
         // removal the AX inventory reported.
         self.scheduler
-            .mark_dirty(slat_domain::DirtyReason::WindowVanished);
+            .mark_dirty(slat_engine::DirtyReason::WindowVanished);
         self.report_state_transition("window liveness", "count", dead.len().to_string());
     }
 

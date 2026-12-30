@@ -7,11 +7,11 @@ use slat_domain::LogicalWindowId;
 fn engine_loop_status_includes_dirty_reason_counts_and_completed_reconciles() {
     let mut host = host();
     host.scheduler
-        .mark_dirty(slat_domain::DirtyReason::WindowAppeared);
+        .mark_dirty(slat_engine::DirtyReason::WindowAppeared);
     host.scheduler
-        .mark_dirty(slat_domain::DirtyReason::WindowAppeared);
+        .mark_dirty(slat_engine::DirtyReason::WindowAppeared);
     host.scheduler
-        .mark_dirty(slat_domain::DirtyReason::WindowVanished);
+        .mark_dirty(slat_engine::DirtyReason::WindowVanished);
     host.on_tick();
 
     let status = host.engine_loop_status(slat_ipc::EngineLoopStatus {
@@ -86,7 +86,7 @@ fn a_tick_with_unreadable_membership_facts_does_not_count_a_completed_reconcile(
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::ReconcileFactsUnreadable)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::ReconcileFactsUnreadable)),
         "an unreadable membership read still schedules the retry"
     );
 
@@ -138,7 +138,7 @@ fn a_tick_that_reads_only_some_visible_spaces_does_not_count_a_completed_reconci
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::ReconcileFactsUnreadable)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::ReconcileFactsUnreadable)),
         "the unreadable Space still owns the retry"
     );
 }
@@ -169,19 +169,19 @@ fn external_geometry_membership_and_system_events_each_mark_dirty() {
     for (fact, reason) in [
         (
             WindowFactChange::Moved(WindowId(1)),
-            slat_domain::DirtyReason::WindowMoved,
+            slat_engine::DirtyReason::WindowMoved,
         ),
         (
             WindowFactChange::Resized(WindowId(2)),
-            slat_domain::DirtyReason::WindowResized,
+            slat_engine::DirtyReason::WindowResized,
         ),
         (
             WindowFactChange::Appeared(WindowId(3)),
-            slat_domain::DirtyReason::WindowAppeared,
+            slat_engine::DirtyReason::WindowAppeared,
         ),
         (
             WindowFactChange::Vanished(WindowId(3)),
-            slat_domain::DirtyReason::WindowVanished,
+            slat_engine::DirtyReason::WindowVanished,
         ),
     ] {
         host.on_window_fact(fact);
@@ -195,7 +195,7 @@ fn external_geometry_membership_and_system_events_each_mark_dirty() {
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| { mark.contains(slat_domain::DirtyReason::SpaceChanged) })
+            .is_some_and(|mark| { mark.contains(slat_engine::DirtyReason::SpaceChanged) })
     );
 }
 
@@ -220,7 +220,7 @@ fn dirty_tick_waits_for_window_snapshot_without_losing_or_recounting_dirty_reaso
     assert_eq!(
         host.scheduler
             .dirty_reason_counts()
-            .get(&slat_domain::DirtyReason::WindowMinimized)
+            .get(&slat_engine::DirtyReason::WindowMinimized)
             .copied(),
         Some(1)
     );
@@ -231,7 +231,7 @@ fn dirty_tick_waits_for_window_snapshot_without_losing_or_recounting_dirty_reaso
     assert_eq!(
         host.scheduler
             .dirty_reason_counts()
-            .get(&slat_domain::DirtyReason::WindowMinimized)
+            .get(&slat_engine::DirtyReason::WindowMinimized)
             .copied(),
         Some(1)
     );
@@ -295,7 +295,7 @@ fn a_move_recorded_outside_the_sync_pass_marks_the_scheduler_dirty() {
         .take_for_tick()
         .expect("a pending move schedules a pass");
     assert!(
-        mark.contains(slat_domain::DirtyReason::SpaceChanged),
+        mark.contains(slat_engine::DirtyReason::SpaceChanged),
         "{mark:?}"
     );
 }

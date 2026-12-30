@@ -21,7 +21,23 @@ where
     }
 
     pub(crate) fn on_tick(&mut self) {
-        let now = std::time::Instant::now();
+        self.on_tick_at(Instant::now());
+    }
+
+    /// One engine tick with the caller-injected `now`. The same-frame order is
+    /// `observe -> core orchestration -> converge`: phase one samples platform
+    /// observation, the legacy reconcile pass runs the core/world-facts step,
+    /// and phase two advances the engine ledger/confirmation and calls
+    /// `platform.advance(now)`.
+    pub(crate) fn on_tick_at(&mut self, now: Instant) {
+        let _observation = self.engine.observe(now);
+        self.record_engine_settlements();
+        self.tick_inner(now);
+        let desired = self.derive_desired_state();
+        let _ = self.engine.converge(now, &desired);
+    }
+
+    fn tick_inner(&mut self, now: Instant) {
         self.identity
             .purge_expired_retired(now, Duration::from_secs(5));
         self.vanished_surfaces
@@ -34,9 +50,8 @@ where
                     .is_some_and(|logical| self.spaces.window_space(logical) == Some(space))
         }) {
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::WindowVanished);
+                .mark_dirty(slat_engine::DirtyReason::WindowVanished);
         }
-        self.advance_write_settlement();
         // AppKit completion callbacks land on the main run loop between
         // engine iterations; their mailbox is drained on the same boundary
         // (ADR-0014): landings serialize by completion order, and no tick
@@ -117,9 +132,9 @@ where
                 && mark.reasons().all(|reason| {
                     matches!(
                         reason,
-                        slat_domain::DirtyReason::WindowMoved
-                            | slat_domain::DirtyReason::WindowResized
-                            | slat_domain::DirtyReason::LayoutFactsUnreadable
+                        slat_engine::DirtyReason::WindowMoved
+                            | slat_engine::DirtyReason::WindowResized
+                            | slat_engine::DirtyReason::LayoutFactsUnreadable
                     )
                 });
             if defer_for_flight {
@@ -145,6 +160,7 @@ where
                 return;
             }
             self.snapshot_gate_deferrals = 0;
+            self.apply_world_facts_at_snapshot_gate();
             self.report_state_transition(
                 "engine loop reconcile",
                 "reasons",

@@ -90,7 +90,7 @@ where
         });
         if pending {
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
         }
     }
 

@@ -3,9 +3,10 @@ use super::{APPEARED_WRITE_CONFIRM_DELAY, ParkedRescue, describe_rect, frames_cl
 use super::{EngineHost, MaximizeExitAttempt};
 use slat_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, LogicalWindowId,
-    ManualReconcileOutcome, PauseReason, Reach, SpaceId, SystemEvent, WindowClass,
-    WindowFactChange, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    PauseReason, Reach, SpaceId, SystemEvent, WindowClass, WindowFactChange, WindowId,
+    WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
+use slat_engine::ManualReconcileOutcome;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -53,8 +54,7 @@ where
                 }
                 // The window is gone: its frame timeline must not write it.
                 self.forget_frame_animation(window_id);
-                self.write_confirmer.forget(window_id);
-                self.desired_ledger.forget(window_id);
+                self.forget_desired_tracking(window_id);
             }
             WindowFactChange::Appeared(window_id) | WindowFactChange::Restored(window_id) => {
                 self.vanished_surfaces.remove(&window_id);

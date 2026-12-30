@@ -218,7 +218,7 @@ fn maximize_exit_marks_the_layout_deferred_when_windowserver_bounds_are_unreadab
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::LayoutFactsUnreadable)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::LayoutFactsUnreadable)),
         "the next reconcile retries the unverified write"
     );
 }
@@ -261,7 +261,7 @@ fn maximize_exit_retries_a_mismatched_windowserver_frame_without_reporting_defer
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::LayoutFactsUnreadable)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::LayoutFactsUnreadable)),
         "the next reconcile retries the frame that did not land"
     );
 }

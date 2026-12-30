@@ -74,7 +74,7 @@ where
                     ),
                 );
                 self.scheduler
-                    .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                    .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
             }
         }
         self.spaces.ensure_space(source_space);
@@ -198,7 +198,7 @@ where
         }
         if outcome.schedule_retry {
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::FocusUnreadable);
+                .mark_dirty(slat_engine::DirtyReason::FocusUnreadable);
         }
     }
 

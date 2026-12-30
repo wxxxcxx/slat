@@ -5,7 +5,8 @@
 
 use super::*;
 use crate::engine_host::EngineDesktop;
-use slat_domain::{DirtyReason, LogicalWindowId};
+use slat_domain::LogicalWindowId;
+use slat_engine::DirtyReason;
 use std::collections::BTreeSet;
 
 const TAB_HASH: u64 = 0xAA11;

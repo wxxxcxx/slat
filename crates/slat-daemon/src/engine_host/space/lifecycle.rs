@@ -32,7 +32,7 @@ where
         }
         if matches!(outcome, CreateSpaceOutcome::Created(_)) {
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
         }
         outcome
     }
@@ -76,7 +76,7 @@ where
         }
         if matches!(outcome, DestroySpaceOutcome::Destroyed(_)) {
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
         }
         outcome
     }
@@ -121,7 +121,7 @@ where
         }
         if matches!(outcome, MoveSpaceOutcome::Moved { .. }) {
             self.scheduler
-                .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
         }
         outcome
     }

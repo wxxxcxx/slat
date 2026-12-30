@@ -181,7 +181,7 @@ fn floating_move_fails_when_the_target_becomes_unreadable_after_the_write() {
     );
     assert_eq!(world.borrow().writes, 1);
     assert!(
-        host.write_confirmer.is_pending(id),
+        host.write_is_pending(id),
         "a potentially applied write is submitted for settlement even when readback failed"
     );
     assert!(

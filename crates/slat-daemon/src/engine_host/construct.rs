@@ -3,8 +3,8 @@ use slat_domain::FrameAnimationSpec;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
-    D: super::EngineDesktop,
-    W: WindowWriting,
+    D: super::EngineDesktop + Clone,
+    W: WindowWriting + Clone,
     G: DiagnosticsReporting,
 {
     pub(crate) fn new(config: LayoutConfig, dependencies: EngineHostDependencies<D, W, G>) -> Self {
@@ -57,6 +57,25 @@ where
                 BTreeMap::new(),
             ));
         }
+        let own_pid = slat_domain::ProcessId(std::process::id() as i32);
+        let platform = super::platform::HostPlatform {
+            desktop: desktop.clone(),
+            writer: writer.clone(),
+        };
+        let mut engine_config = slat_engine::EngineConfig::new(own_pid);
+        // Ticket 03 keeps the legacy WindowWriting chain as the live write
+        // path; the engine owns ledger/confirmation while `write_desired` is
+        // enabled once the real primitive seam lands.
+        engine_config.write_desired = false;
+        let engine = slat_engine::Engine::with_config(platform, engine_config);
+        let core_layout_params = slat_core::CoreLayoutParams {
+            space_padding: config.space_padding,
+            container_padding: config.container_padding,
+            ratio_presets: config.ratio_presets.clone(),
+            ratio_step: config.ratio_step,
+            focus_wrapping: config.focus_wrapping,
+            warp_pointer_on_focus: false,
+        };
         let mut host = Self {
             facts: EngineFacts::new(),
             spaces: KnownSpaces::with_slot_profiles(config, loaded.profiles),
@@ -104,11 +123,14 @@ where
             last_liveness_poll: None,
             vanished_surfaces: BTreeMap::new(),
             snapshot_gate_deferrals: 0,
-            write_confirmer: slat_platform::WriteSettlementConfirmer::new(),
-            desired_ledger: desired::DesiredStateLedger::new(slat_domain::ProcessId(
-                std::process::id() as i32,
-            )),
-            shadow_stats: desired::ShadowDiffStats::default(),
+            engine,
+            shadow_stats: slat_engine::ShadowDiffStats::default(),
+            core: slat_core::CoreMachine::with_layout_params(core_layout_params),
+            world_live: BTreeMap::new(),
+            world_constraints: BTreeMap::new(),
+            world_displays: Vec::new(),
+            core_placements: BTreeMap::new(),
+            core_intents: Vec::new(),
             appeared_write_confirmations: BTreeMap::new(),
             #[cfg(debug_assertions)]
             e2e_live_focused_window: None,
@@ -135,7 +157,14 @@ where
         host.standins.bind_control_grace(control_grace);
         host
     }
+}
 
+impl<D, W, G> EngineHost<D, W, G>
+where
+    D: super::EngineDesktop,
+    W: WindowWriting,
+    G: DiagnosticsReporting,
+{
     /// Install the background Space worker adapter (production:
     /// `ThreadedBgSpaceWorker`; tests: `InlineBgSpaceWorker` or fake).
     pub(crate) fn with_bg_worker(mut self, worker: Box<dyn BackgroundSpaceWorker>) -> Self {

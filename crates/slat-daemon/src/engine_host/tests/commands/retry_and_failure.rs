@@ -45,7 +45,7 @@ fn command_layout_retries_when_window_facts_are_unreadable() {
         .scheduler
         .take_for_tick()
         .expect("a skipped command layout must schedule the retry");
-    assert!(mark.contains(slat_domain::DirtyReason::LayoutFactsUnreadable));
+    assert!(mark.contains(slat_engine::DirtyReason::LayoutFactsUnreadable));
     host.scheduler.requeue_for_tick(mark);
 
     let visible_frame = host.target_display().unwrap().visible_frame;

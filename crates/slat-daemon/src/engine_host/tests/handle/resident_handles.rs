@@ -75,12 +75,11 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
         host.scheduler
             .take_for_tick()
             .expect("the explicit queued manual reconcile survives the gate")
-            .contains(slat_domain::DirtyReason::ManualReconcile)
+            .contains(slat_engine::DirtyReason::ManualReconcile)
     );
 
     assert!(
-        host.write_confirmer.is_pending(WindowId(1))
-            || host.write_confirmer.is_pending(WindowId(2)),
+        host.write_is_pending(WindowId(1)) || host.write_is_pending(WindowId(2)),
         "interactive AX writes are submitted to the settlement confirmer"
     );
     assert!(
@@ -92,7 +91,7 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
         host.scheduler
             .take_for_tick()
             .expect("unrelated geometry facts still schedule a reconcile")
-            .contains(slat_domain::DirtyReason::WindowMoved)
+            .contains(slat_engine::DirtyReason::WindowMoved)
     );
 }
 

@@ -340,7 +340,7 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
         .expect("source disappearance itself remains a reconcile reason");
     assert_eq!(
         mark.reasons().collect::<Vec<_>>(),
-        vec![slat_domain::DirtyReason::WindowVanished]
+        vec![slat_engine::DirtyReason::WindowVanished]
     );
 
     host.on_pointer_event(PointerEvent::MouseDragged {

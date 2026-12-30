@@ -1104,7 +1104,6 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule("crates/slat-domain/src/layout/", ("engine",)),
     PathAreaRule("crates/slat-domain/src/chain/", ("engine",)),
     PathAreaRule("crates/slat-domain/src/tree/", ("engine",)),
-    PathAreaRule("crates/slat-domain/src/reconcile.rs", ("engine",)),
     PathAreaRule("crates/slat-domain/src/observation.rs", ("engine",)),
     PathAreaRule("crates/slat-domain/src/floating/", ("engine", "focus")),
     PathAreaRule("crates/slat-domain/src/floating_geometry.rs", ("engine", "focus")),
@@ -1131,6 +1130,9 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule("crates/slat-domain/src/ports/", PLATFORM_AREAS),
     PathAreaRule("crates/slat-domain/src/lib.rs", DOMAIN_AREAS),
     PathAreaRule("crates/slat-domain/", DOMAIN_AREAS),
+    # Convergence engine crate (desired ledger, settlement confirmer, timeline,
+    # scheduler values).
+    PathAreaRule("crates/slat-engine/", DOMAIN_AREAS),
     # System probe tool crate.
     PathAreaRule("crates/slat-system-probe/", ("probe",)),
     # Platform adapters.

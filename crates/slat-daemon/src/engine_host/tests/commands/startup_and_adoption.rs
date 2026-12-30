@@ -46,8 +46,7 @@ fn a_layout_pass_without_a_current_space_still_runs_its_post_pass_tail() {
         "the Owned Space's windows are laid out despite no current Space"
     );
     assert!(
-        host.write_confirmer.is_pending(WindowId(1))
-            && host.write_confirmer.is_pending(WindowId(2)),
+        host.write_is_pending(WindowId(1)) && host.write_is_pending(WindowId(2)),
         "the post-pass tail submits the window writes for settlement on the empty-report path"
     );
 
@@ -64,7 +63,7 @@ fn a_layout_pass_without_a_current_space_still_runs_its_post_pass_tail() {
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::LayoutFactsUnreadable)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::LayoutFactsUnreadable)),
         "the deferral dirties the scheduler through the post-pass tail"
     );
 }

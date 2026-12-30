@@ -142,8 +142,22 @@ where
             offscreen_corner: self.spaces.config().offscreen_corner,
             standin_fade_out_duration_ms: self.spaces.config().standin_fade_out_duration_ms,
         };
+        if matches!(
+            source,
+            LayoutFactSource::Live | LayoutFactSource::Cached { interactive: false }
+        ) {
+            self.apply_world_facts_at_snapshot_gate();
+        }
         let pass_now = Instant::now();
-        let registry_reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
+        let recorder = std::sync::Arc::new(std::sync::Mutex::new(
+            platform::WorldReadAccumulator::default(),
+        ));
+        let registry_reader = registry_ports::RegistryReader::with_world_reads(
+            &self.desktop,
+            &self.identity,
+            &self.world_constraints,
+            std::sync::Arc::clone(&recorder),
+        );
         let (report, begins) = match source {
             LayoutFactSource::Live => {
                 let writer =
@@ -213,6 +227,10 @@ where
                 }
             }
         };
+        drop(registry_reader);
+        if let Ok(reads) = recorder.lock() {
+            self.merge_world_reads(&reads);
+        }
         self.finish_layout_pass(&report, &begins, pass_now);
         #[cfg(debug_assertions)]
         if matches!(source, LayoutFactSource::Cached { interactive: true }) {
@@ -251,7 +269,7 @@ where
         }
         self.layout_deferred = true;
         self.scheduler
-            .mark_dirty(slat_domain::DirtyReason::LayoutFactsUnreadable);
+            .mark_dirty(slat_engine::DirtyReason::LayoutFactsUnreadable);
     }
 
     pub(crate) fn layout_deferred(&self) -> bool {

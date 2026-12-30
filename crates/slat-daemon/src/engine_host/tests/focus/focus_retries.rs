@@ -34,7 +34,7 @@ fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
     assert_eq!(
         host.scheduler
             .dirty_reason_counts()
-            .get(&slat_domain::DirtyReason::FocusUnreadable)
+            .get(&slat_engine::DirtyReason::FocusUnreadable)
             .copied(),
         Some(1),
         "one failure episode schedules one bounded retry; the retry budget never          turns into a timer"

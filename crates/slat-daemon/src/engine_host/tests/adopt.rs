@@ -35,7 +35,7 @@ fn session_window_set_poll_marks_only_real_collection_changes() {
         host.scheduler
             .take_for_tick()
             .expect("the first real snapshot establishes a baseline mark")
-            .contains(slat_domain::DirtyReason::SessionWindowSetChanged)
+            .contains(slat_engine::DirtyReason::SessionWindowSetChanged)
     );
     host.poll_session_window_set();
     assert!(
@@ -49,7 +49,7 @@ fn session_window_set_poll_marks_only_real_collection_changes() {
         host.scheduler
             .take_for_tick()
             .expect("an on-screen membership change marks dirty")
-            .contains(slat_domain::DirtyReason::SessionWindowSetChanged)
+            .contains(slat_engine::DirtyReason::SessionWindowSetChanged)
     );
 }
 
@@ -95,7 +95,7 @@ fn appeared_window_is_placed_from_a_single_live_read_before_the_next_tick() {
     assert!(
         host.scheduler
             .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::WindowAppeared)),
+            .is_some_and(|mark| mark.contains(slat_engine::DirtyReason::WindowAppeared)),
         "the settled pass is still scheduled as the correction"
     );
 }

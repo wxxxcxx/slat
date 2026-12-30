@@ -344,7 +344,7 @@ where
         if !readback.confirmed {
             if readback.observed > 0 {
                 self.scheduler
-                    .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                    .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
                 self.spaces.ensure_space(target.space);
                 self.sync_visible_spaces(false);
                 return ContainerMoveOutcome::Partial;
@@ -395,7 +395,7 @@ where
                 .is_err()
             {
                 self.scheduler
-                    .mark_dirty(slat_domain::DirtyReason::SpaceChanged);
+                    .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
                 return ContainerMoveOutcome::MovedFollowFailed;
             }
             let Some(surface) = self.active_surface(moving_window_id) else {
