@@ -1,4 +1,3 @@
-//! Window write path and echo-suppression tests.
+//! Window write path tests.
 
-mod echo_suppression;
 mod write_paths;

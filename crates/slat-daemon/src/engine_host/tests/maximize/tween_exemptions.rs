@@ -1,13 +1,12 @@
-//! Which Maximize entry and exit writes arm the animation guard.
+//! Maximize entry and exit writes are submitted for write settlement.
 
 use super::super::*;
 
-/// The tween-capable configuration: a Maximize press ticks the target with the
-/// application's own animation, so its write arms the bounded 400 ms
-/// compositor-check exemption while the parked neighbours keep the instant
-/// burst (an EUI-suppressing park must not tween).
+/// With the tween-capable configuration both the Maximize target and its parked
+/// neighbour submit their writes to the write settlement confirmer, so the
+/// desired-state ledger records the confirmed frames once they settle.
 #[test]
-fn maximize_entry_arms_the_animation_guard_for_the_target_only() {
+fn maximize_entry_submits_target_and_parked_neighbour_writes_for_settlement() {
     let (mut host, world, _) = animated_maximize_host();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -20,7 +19,6 @@ fn maximize_entry_arms_the_animation_guard_for_the_target_only() {
         slat_domain::ManualReconcileOutcome::Ran,
         "the pre-maximize geometry settles so the target has a remembered frame"
     );
-    host.echo_ledger.clear();
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -29,34 +27,20 @@ fn maximize_entry_arms_the_animation_guard_for_the_target_only() {
         }
     );
 
-    let target_echo = host
-        .echo_ledger
-        .round_state(WindowId(1))
-        .expect("the parked maximize target armed an instant echo round");
     assert!(
-        !target_echo.exempt_tween,
-        "Item #196 ticket 03: visible motion is a stand-in flight, no real-window tween to exempt"
+        host.write_confirmer.is_pending(WindowId(1)),
+        "the maximize target write is submitted for settlement"
     );
-    let remaining = target_echo.suppress_until.duration_since(Instant::now());
     assert!(
-        remaining <= Duration::from_millis(150),
-        "the real window only parks with the short instant burst: {remaining:?}"
-    );
-    let neighbour_echo = host
-        .echo_ledger
-        .round_state(WindowId(2))
-        .expect("the parked neighbour armed its own echo round");
-    assert!(
-        !neighbour_echo.exempt_tween,
-        "a parked neighbour keeps the instant burst, never the animation guard"
+        host.write_confirmer.is_pending(WindowId(2)),
+        "the parked neighbour write is submitted for settlement"
     );
 }
 
-/// Exiting Maximize restores the same windows: the target tweens back to its
-/// return frame and arms the exemption again, so the exit's own bounds read and
-/// the next reconcile judge the settled frame rather than a mid-flight one.
+/// Exiting Maximize restores the same windows and submits the restored target's
+/// write for settlement.
 #[test]
-fn maximize_exit_arms_the_animation_guard_for_the_restored_target() {
+fn maximize_exit_submits_the_restored_target_write_for_settlement() {
     let (mut host, world, _) = animated_maximize_host();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -74,7 +58,9 @@ fn maximize_exit_arms_the_animation_guard_for_the_restored_target() {
             outcome: slat_domain::MaximizeOutcome::Entered,
         }
     );
-    host.echo_ledger.clear();
+
+    host.write_confirmer.forget(WindowId(1));
+    host.write_confirmer.forget(WindowId(2));
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -83,21 +69,16 @@ fn maximize_exit_arms_the_animation_guard_for_the_restored_target() {
         }
     );
 
-    let target_echo = host
-        .echo_ledger
-        .round_state(WindowId(1))
-        .expect("the exited target armed an instant echo round");
     assert!(
-        !target_echo.exempt_tween,
-        "the restored target waits for its stand-in flight endpoint, not a real-window tween"
+        host.write_confirmer.is_pending(WindowId(1)),
+        "the restored target write is submitted for settlement"
     );
 }
 
-/// With `layoutTransitionAnimation = false` the Maximize passes stay on the
-/// instant baseline: the target arms the landing burst, not the tween
-/// exemption, and no animated write reaches the writer.
+/// With `layoutTransitionAnimation = false` the Maximize pass stays on the
+/// instant baseline and submits the same write settlement as the animated one.
 #[test]
-fn maximize_arms_the_burst_not_the_animation_guard_when_animation_is_disabled() {
+fn maximize_with_animation_disabled_submits_the_target_write_for_settlement() {
     let (mut host, world, _) = host_with_state();
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -109,7 +90,6 @@ fn maximize_arms_the_burst_not_the_animation_guard_when_animation_is_disabled() 
         host.request_reconcile(),
         slat_domain::ManualReconcileOutcome::Ran
     );
-    host.echo_ledger.clear();
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -118,17 +98,9 @@ fn maximize_arms_the_burst_not_the_animation_guard_when_animation_is_disabled() 
         }
     );
 
-    let target_echo = host
-        .echo_ledger
-        .round_state(WindowId(1))
-        .expect("the instant maximize write armed an echo round");
     assert!(
-        !target_echo.exempt_tween,
-        "the disabled configuration writes instantly"
-    );
-    assert!(
-        target_echo.suppress_until <= Instant::now() + LAYOUT_GEOMETRY_ECHO_BURST,
-        "the instant path arms the short landing burst, not the 400 ms tween"
+        host.write_confirmer.is_pending(WindowId(1)),
+        "the instant maximize write is submitted for settlement"
     );
 }
 

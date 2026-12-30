@@ -11,7 +11,6 @@ mod diagnostics_report;
 mod drag_gate;
 mod dump;
 mod e2e;
-mod echo;
 mod execute;
 mod floating;
 mod focus;
@@ -51,11 +50,6 @@ use diagnostics_report::{
     COMMAND_FOCUS_REFUSED_MESSAGE, FOCUS_UNREADABLE_MESSAGE, WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
 };
 use drag_gate::{DragGateProducer, DragGateProducers, NativePress};
-#[cfg(test)]
-use echo::LAYOUT_GEOMETRY_ECHO_BURST;
-#[cfg(test)]
-use echo::{EchoDecision, LayoutGeometryEcho};
-use echo::{EchoLedger, EchoVerdict};
 use execute::ActivationSpaceOrigin;
 pub(crate) use execute::DirectionalHotkeyOutcome;
 use maximize::{MaximizeExitAttempt, MaximizeExitTriggers};
@@ -273,16 +267,11 @@ where
     /// reports it instead of claiming the layout landed.
     layout_deferred: bool,
     floating_geometry_settling: bool,
-    /// Every layout geometry echo round: arming, judging, expiry, and the
-    /// write generation counter live behind this ledger's interface (see
-    /// echo/ledger.rs). The suppression round itself is a
-    /// `LayoutGeometryEcho`.
-    echo_ledger: EchoLedger,
     /// Platform-layer tick-driven batch write settlement confirmer.
     write_confirmer: slat_platform::WriteSettlementConfirmer,
     /// Semantic adapter layer's desired-state ledger for managed windows.
     desired_ledger: desired::DesiredStateLedger,
-    /// Shadow-run counters comparing polling diff against `EchoLedger`.
+    /// Geometry diff and settlement counters.
     shadow_stats: desired::ShadowDiffStats,
     appeared_write_confirmations: BTreeMap<WindowId, AppearedWriteConfirmation>,
     /// The e2e fake desktop's answer to "which window holds the system focus",

@@ -9,9 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slat_domain::{
-    DiagnosticEvent, DiagnosticLevel, DisplayInfo, FrameTransition, LayoutEffect, LayoutPassReport,
-    LayoutWindowStatus, LogicalWindowId, PresentationBegin, Rect, SpaceId, WindowWriting,
-    WriteIntent,
+    DiagnosticEvent, DiagnosticLevel, DisplayInfo, LayoutEffect, LayoutPassReport, LogicalWindowId,
+    PresentationBegin, Rect, SpaceId, WindowWriting, WriteIntent,
 };
 
 mod host;

@@ -70,68 +70,6 @@ where
         ));
     }
 
-    /// A Layout Geometry Echo was absorbed (ADR-0014 §4), so this fact never
-    /// became a Dirty Mark. Reported at `Info` rather than `Notice`: layout
-    /// passes routinely produce these, so they are diagnostic detail, but the
-    /// file sink keeps everything above `Debug`, which leaves the line
-    /// available when a write the application did not honor has to be traced
-    /// back. At most one line per window per suppression round; `fact` names
-    /// the first absorbed kind, `suppression_remaining_ms` the round's leftover
-    /// budget, `write_generation` the write whose echo this was, and `evidence`
-    /// how the frame was checked (`matched`, `expectation-missing`, or
-    /// `unreadable`).
-    pub(super) fn report_layout_echo_absorbed(
-        &self,
-        window: WindowId,
-        generation: u64,
-        fact: &'static str,
-        evidence: &'static str,
-        remaining: Duration,
-    ) {
-        let mut fields = BTreeMap::new();
-        fields.insert("window".into(), window.0.to_string());
-        fields.insert("fact".into(), fact.into());
-        fields.insert("write_generation".into(), generation.to_string());
-        fields.insert("evidence".into(), evidence.into());
-        fields.insert(
-            "suppression_remaining_ms".into(),
-            remaining.as_millis().to_string(),
-        );
-        self.diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Info,
-            "layout geometry echo absorbed",
-            fields,
-            BTreeMap::new(),
-        ));
-    }
-
-    /// A geometry fact arrived inside a suppression round but the WindowServer
-    /// reports a frame the write did not ask for, so the fact is treated as a
-    /// real change: the echo entry is dropped and the scheduler marks dirty.
-    /// Reported at `Notice` with both frames and the write generation, which is
-    /// how this line is told apart from an absorbed echo at `Info`.
-    pub(super) fn report_layout_echo_mismatch(
-        &self,
-        window: WindowId,
-        generation: u64,
-        fact: &'static str,
-        expected: Rect,
-        observed: Rect,
-    ) {
-        let mut fields = BTreeMap::new();
-        fields.insert("window".into(), window.0.to_string());
-        fields.insert("fact".into(), fact.into());
-        fields.insert("write_generation".into(), generation.to_string());
-        fields.insert("expected_frame".into(), describe_rect(expected));
-        fields.insert("observed_frame".into(), describe_rect(observed));
-        self.diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
-            "layout geometry echo did not match the write",
-            fields,
-            BTreeMap::new(),
-        ));
-    }
-
     /// One line per Focus Owner change, so adoption latency is visible in the
     /// log: `source` says whether the `ApplicationActivated` live read, the
     /// retained background fact, or the full reconcile adopted the window.

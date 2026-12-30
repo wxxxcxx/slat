@@ -5,18 +5,16 @@
 //!    and filters slat's own surfaces via registry + own-PID fallback)
 //! 3. Eventual consistency without regression (monotonic generation guard +
 //!    deduplication)
-//! 4. Echo suppression (absorbs self-induced geometry and focus echoes)
+//! 4. Echo suppression (absorbs self-induced focus activation echoes)
 //! 5. Temporal convergence (suppresses pre-transition snapshots while a Space
 //!    switch is in flight)
 
 use crate::identity::WindowIdentityRegistry;
 use slat_core::{
-    DisplayId, DisplaySpaces, LogicalWindowId, ProcessId, Rect, SpaceId, WindowFacts, WindowOrigin,
+    DisplayId, DisplaySpaces, LogicalWindowId, ProcessId, SpaceId, WindowFacts, WindowOrigin,
     WorldFacts,
 };
-use slat_domain::{
-    DisplayInfo, LiveWindow, SurfaceId, is_non_standard_window, rectangles_within_tolerance,
-};
+use slat_domain::{DisplayInfo, LiveWindow, SurfaceId, is_non_standard_window};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -26,12 +24,6 @@ const ECHO_SUPPRESSION_WINDOW: Duration = Duration::from_millis(100);
 pub(crate) enum EchoCheck {
     NotAnEcho,
     Absorbed,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct ArmedEcho {
-    expected_frame: Rect,
-    suppress_until: Instant,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -57,7 +49,6 @@ pub(crate) struct PlatformEventConverger {
     displays: Vec<DisplaySpaces>,
     windows: BTreeMap<LogicalWindowId, ConvergedWindowRecord>,
     focus: Option<LogicalWindowId>,
-    echoes: BTreeMap<LogicalWindowId, ArmedEcho>,
     focus_echo: Option<ArmedFocusEcho>,
     in_flight_space_target: Option<SpaceId>,
 }
@@ -78,7 +69,6 @@ impl PlatformEventConverger {
             displays: Vec::new(),
             windows: BTreeMap::new(),
             focus: None,
-            echoes: BTreeMap::new(),
             focus_echo: None,
             in_flight_space_target: None,
         }
@@ -135,18 +125,6 @@ impl PlatformEventConverger {
         }
     }
 
-    /// Arm echo suppression for a window whose frame was just written by the
-    /// platform effect executor.
-    pub(crate) fn arm_geometry_echo(&mut self, id: LogicalWindowId, target: Rect, now: Instant) {
-        self.echoes.insert(
-            id,
-            ArmedEcho {
-                expected_frame: target,
-                suppress_until: now + ECHO_SUPPRESSION_WINDOW,
-            },
-        );
-    }
-
     /// Arm focus-echo suppression for a window just activated by an
     /// `Effect::Focus` execution (ADR-0048 Guarantee #4).
     pub(crate) fn arm_focus_echo(&mut self, id: LogicalWindowId, now: Instant) {
@@ -177,31 +155,6 @@ impl PlatformEventConverger {
         }
         self.focus = focused;
         Some(self.take_world_facts())
-    }
-
-    /// Check whether an incoming geometry change notification is a self-induced
-    /// echo of a recent layout write (ADR-0048 Guarantee #4).
-    pub(crate) fn check_geometry_echo(
-        &mut self,
-        surface: SurfaceId,
-        observed_frame: Rect,
-        now: Instant,
-    ) -> EchoCheck {
-        let Some(logical_id) = self.identity.logical_id_for_surface(surface) else {
-            return EchoCheck::NotAnEcho;
-        };
-        let Some(armed) = self.echoes.get(&logical_id).copied() else {
-            return EchoCheck::NotAnEcho;
-        };
-        if now > armed.suppress_until {
-            self.echoes.remove(&logical_id);
-            return EchoCheck::NotAnEcho;
-        }
-        if rectangles_within_tolerance(armed.expected_frame, observed_frame) {
-            EchoCheck::Absorbed
-        } else {
-            EchoCheck::NotAnEcho
-        }
     }
 
     /// Record an unconfirmed in-flight Space transition target (ADR-0039 /
@@ -365,7 +318,6 @@ impl PlatformEventConverger {
         let logical_id = self.identity.logical_id_for_surface(surface)?;
         self.identity.remove_logical(logical_id);
         self.windows.remove(&logical_id);
-        self.echoes.remove(&logical_id);
         if self.focus == Some(logical_id) {
             self.focus = None;
         }

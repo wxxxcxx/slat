@@ -94,19 +94,6 @@ impl SemanticTilingPipeline {
         &self.converger
     }
 
-    /// Filter an incoming window geometry notification through echo
-    /// suppression before it can trigger any downstream reconcile or core
-    /// event (ADR-0048 Guarantee #4).
-    pub(crate) fn ingest_geometry_notification(
-        &mut self,
-        surface: SurfaceId,
-        observed_frame: Rect,
-        now: Instant,
-    ) -> EchoCheck {
-        self.converger
-            .check_geometry_echo(surface, observed_frame, now)
-    }
-
     /// Ingest a system focus notification after filtering self-induced
     /// activation echoes (ADR-0048 Guarantee #4). Any layout effects emitted
     /// by the core (e.g. Maximize auto-exit on sibling focus) are executed.
@@ -383,9 +370,6 @@ impl SemanticTilingPipeline {
             self.converger.begin_space_transition(target);
         } else if !summary.switched_spaces.is_empty() {
             self.converger.clear_space_transition();
-        }
-        for &(id, frame) in &summary.written_frames {
-            self.converger.arm_geometry_echo(id, frame, ctx.now);
         }
         for &id in &summary.activated_windows {
             self.converger.arm_focus_echo(id, ctx.now);

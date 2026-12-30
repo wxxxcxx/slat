@@ -549,17 +549,22 @@ _避免_：source callback、AX callback（它们只能提交事实，不能直�
 _避免_：定时器、sync timer、ticker、0.3 秒节拍（这些属于旧模型；当前 cadence 由 Engine Loop 的 `loopHz` 决定）
 
 **Dirty Mark（脏标记）**：
-"需要再跑一趟对账"这一个布尔事实。多数来源表达"世界变了"；**Layout Facts Retry** 与 **Reconcile Facts Retry** 是例外，它们表达的是"有一笔被推迟的写入或成员对账还没完成"。系统事件只置脏；Manual Reconcile 请求立即执行，但仍由 Layout Scheduler 决定能否执行。
+"需要再跑一趟对账"这一个布尔事实。多数来源表达"世界变了"；**Layout Facts Retry** 与 **Reconcile Facts Retry** 是例外，它们表达的是"有一笔被推迟的写入或成员对账还没完成"。系统事件与 **Desired State Ledger** 轮询 diff 只置脏；Manual Reconcile 请求立即执行，但仍由 Layout Scheduler 决定能否执行。
 幂等：同一条事件重复到达与到达一次等价。
-**Layout Geometry Echo** 例外：Slat 自己的 settled 或 interactive 布局写入造成的短时 `WindowMoved` / `WindowResized` 不置脏，否则会反向触发一次阻塞输入的 settled reconcile；前提是事实与写入的期望 frame 一致，不一致就是真实变化。
 _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗口集合与几何）
 
-**Layout Geometry Echo（布局几何回声）**：
-Slat 自己通过 settled layout、split-handle 的 interactive commit 或 Floating Move 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；只有在窗口、事实类型、短时窗以及**写入的期望 frame** 都匹配时才被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。比对的是 WindowServer frame 而不是 AX 回显；frame 与期望不一致说明应用没照办或用户改了窗口，按真实变化置脏。证据缺失或读不到时保守吸收，并在诊断里标明证据状态。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
+**Desired State Ledger（期望状态台账）**：
+语义适配层（daemon）持有的每扇受管窗口的期望状态（平台确认后的实际落位帧、可见性与窗口类别：平铺 / 停放 / 浮动）。条目在 **Write Settlement Confirmer** 确认写后停稳时更新、被新写入取代、永不过期；自有进程窗口永不进入台账。200 ms 存活轮询与 `mouse-up` / 焦点 / 激活 / Space 切换 / 命令执行后的即时唤醒复用 WindowServer `cg_bounds` 批量读与台账比对，平铺或停放窗偏离（超出 `rectangles_within_tolerance`）置脏 `WindowMoved` 并刷新 overlay 遮挡栈，浮动窗外部拖动则接受新位置并更新台账，待确认中或逐帧插值中的窗口跳过比对，`Unstable` 窗口挂起直至连续两轮读数一致。
+_避免_：echo map、frame cache（这是受管几何期望基准，不是缓存，也不处理 AX 几何通知）
 
-**EchoLedger（回声台账）**：
-持有全部 **Layout Geometry Echo** 轮次的模块，也是判断一个几何事实是不是回声的唯一入口：布防（从写入、浮动移动或新窗口出现）、裁决（比对 WindowServer frame）、过期清理都在它里面。EngineHost 只把裁决结果上报诊断，不直接操作台账内部。
-_避免_：echo map、抑制表（把实现细节当名字）
+**Write Settlement Confirmer（写入停稳确认器）**：
+`slat-platform` 持有的短生命周期、tick 驱动的批量写入确认状态机（不引入 async 运行时、不阻塞 tick 线程）。每次布局/停放/浮动写入完成后按窗口粒度提交（per-window replace），每 tick 以一次批量 `CGWindowList` 读推进核对：命中目标立即返回 `Landed(frame)`；仍在写前旧帧不误判停稳（假停稳防护）；离开旧帧后连续两轮读数一致返回 `Clamped(actual)` 或 `Stable(actual)`；预算耗尽返回 `Unstable(actual)`。它把 macOS AX 异步落位的不确定性买断在平台层内部，让适配层的 **Desired State Ledger** 只记录确认后的实际落位。
+
+**Layout Geometry Echo（布局几何回声）**（历史条目）：
+旧架构下 Slat 订阅 `AXWindowMoved` / `AXWindowResized` 时，自身写入引发的短时回声通知。已随几何通知退订与 **Desired State Ledger** 轮询 diff 退出历史。
+
+**EchoLedger（回声台账）**（历史条目）：
+旧架构下用于吸收 **Layout Geometry Echo** 的时间窗台账（100 ms burst + 期望 frame 比对 + tween 豁免）。已随 `engine_host/echo/` 删除，由 **Write Settlement Confirmer** 与 **Desired State Ledger** 替代。
 
 **FocusGuard（焦点守卫）**：
 daemon 会话内焦点伴随状态的唯一持有者：Focus Owner 的显示器、被抑制的系统焦点、每回合的不可读焦点重试记账（预算与去重）、pointer-Space 拒绝事件（episode 折叠）与不可见 Space 焦点诊断去重。诊断文案与上报仍由 EngineHost 写，台账只管记账与判定。

@@ -57,7 +57,6 @@ fn session_window_set_poll_marks_only_real_collection_changes() {
 fn appeared_window_is_placed_from_a_single_live_read_before_the_next_tick() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);
@@ -105,7 +104,6 @@ fn appeared_window_is_placed_from_a_single_live_read_before_the_next_tick() {
 fn a_known_window_reannounced_as_appeared_is_not_written_again() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
     let writes_before = world.borrow().writes;
 
@@ -124,7 +122,6 @@ fn a_known_window_reannounced_as_appeared_is_not_written_again() {
 fn an_appeared_window_the_classifier_does_not_tile_is_never_written() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);
@@ -167,7 +164,6 @@ fn an_appeared_window_the_classifier_does_not_tile_is_never_written() {
 fn unreadable_membership_places_the_appeared_window_by_display_geometry() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     // After startup the system focus sits on the last window the engine
     // inserted, which is what the next insertion follows.
     system_focused(&world, Some(WindowId(2)));
@@ -207,7 +203,6 @@ fn unreadable_membership_places_the_appeared_window_by_display_geometry() {
 fn the_fast_path_judges_geometry_by_windowserver_bounds_not_the_ax_frame() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);
@@ -253,7 +248,6 @@ fn the_fast_path_judges_geometry_by_windowserver_bounds_not_the_ax_frame() {
 fn the_fast_path_runs_without_waiting_for_a_snapshot_generation() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     // A whole-session capture is outstanding: every generation-gated read
@@ -338,7 +332,6 @@ fn first_window_of_app_is_the_first_window_observed_for_the_pid() {
 fn an_application_that_undoes_the_fast_path_write_is_reasserted_and_then_hands_off() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     // After startup the system focus sits on the last window the engine
     // inserted, which is what the next insertion follows.
     system_focused(&world, Some(WindowId(2)));
@@ -400,7 +393,6 @@ fn an_application_that_undoes_the_fast_path_write_is_reasserted_and_then_hands_o
 fn a_covered_appeared_window_confirmation_reasserts_with_a_park() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);
@@ -459,7 +451,6 @@ fn a_covered_appeared_window_confirmation_reasserts_with_a_park() {
 fn an_onscreen_layout_correction_stays_a_place_without_eui_suppression() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
     let display = host.target_display().unwrap().visible_frame;
     let displaced = Rect::new(30.0, 50.0, 200.0, 150.0);

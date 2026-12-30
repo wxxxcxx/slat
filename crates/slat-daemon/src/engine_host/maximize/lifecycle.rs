@@ -100,18 +100,8 @@ where
     pub(super) fn arm_maximize_pass_writes(
         &mut self,
         report: &LayoutPassReport,
-        pass_now: std::time::Instant,
+        _pass_now: std::time::Instant,
     ) {
-        let writes = report
-            .window_results
-            .iter()
-            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
-            .filter_map(|result| {
-                self.active_surface(result.window_id)
-                    .map(|surface| (surface, result.transition))
-            })
-            .collect::<Vec<_>>();
-        self.echo_ledger.arm_pass_writes(pass_now, &writes);
         self.submit_pass_writes_for_settlement(report);
     }
 

@@ -147,7 +147,6 @@ fn slot_drag_gate_still_commits_one_interactive_layout_through_producer_counts()
         &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
     );
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
     let tree = current_view(&host.spaces).spine_tree();
     let (target_node, _) = tree

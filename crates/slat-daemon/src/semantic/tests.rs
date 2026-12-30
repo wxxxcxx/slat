@@ -162,35 +162,11 @@ fn single_space_vertical_slice_open_swap_ratio_and_close_via_semantic_pipeline()
         assert_rect_approx(writes[0].frame.unwrap(), Rect::new(0.0, 0.0, 1000.0, 800.0));
     }
 
-    // Update desktop live frame to reflect the landed write, then test echo suppression.
+    // Record the landed frame on the desktop so later steps observe the settled window.
     let mut w1_landed = w1.clone();
     w1_landed.frame = Some(Rect::new(0.0, 0.0, 1000.0, 800.0));
     w1_landed.window.cg_bounds = w1_landed.frame;
     upsert_live_window(&desktop, w1_landed);
-    assert_eq!(
-        pipeline.ingest_geometry_notification(
-            WindowId(10),
-            Rect::new(0.0, 0.0, 1000.0, 800.0),
-            now + Duration::from_millis(20),
-        ),
-        EchoCheck::Absorbed
-    );
-    assert_eq!(
-        pipeline.ingest_geometry_notification(
-            WindowId(10),
-            Rect::new(50.0, 50.0, 500.0, 500.0),
-            now + Duration::from_millis(20),
-        ),
-        EchoCheck::NotAnEcho
-    );
-    assert_eq!(
-        pipeline.ingest_geometry_notification(
-            WindowId(10),
-            Rect::new(0.0, 0.0, 1000.0, 800.0),
-            now + Duration::from_millis(200),
-        ),
-        EchoCheck::NotAnEcho
-    );
 
     // 2. Window 20 appears -> horizontal split by DEFAULT_SLOT_RATIO.
     let w2 = live_window(20, 200, Rect::new(20.0, 20.0, 400.0, 400.0), "Two");

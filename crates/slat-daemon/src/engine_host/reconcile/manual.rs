@@ -204,17 +204,3 @@ where
         self.maximize_exits.pending_spaces = pending;
     }
 }
-
-/// The fact kind that was absorbed, written to the diagnostic as-is. The echo
-/// suppressor only matches `moved` and `resized` today; the other arms keep the
-/// log honest if a future absorption rule widens.
-pub(super) fn fact_kind(change: WindowFactChange) -> &'static str {
-    match change {
-        WindowFactChange::Appeared(_) => "appeared",
-        WindowFactChange::Moved(_) => "moved",
-        WindowFactChange::Resized(_) => "resized",
-        WindowFactChange::Minimized(_) => "minimized",
-        WindowFactChange::Restored(_) => "restored",
-        WindowFactChange::Vanished(_) => "vanished",
-    }
-}

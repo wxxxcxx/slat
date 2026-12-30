@@ -41,8 +41,8 @@ where
     /// The post-pass tail both layout landings share (ADR-0044 §2): hand
     /// the pass's begins to the presentation, start the stand-in flights it
     /// queued, keep the ResizeRequest suppression set in step with the
-    /// animated windows, and arm the echo rounds for the frames the pass
-    /// wrote. Every layout entry calls this once, in this order — the
+    /// animated windows, and submit the frames the pass wrote for write
+    /// settlement. Every layout entry calls this once, in this order — the
     /// order is the protocol, so it stays private to the transition module.
     pub(in crate::engine_host) fn finish_layout_pass(
         &mut self,
@@ -59,17 +59,6 @@ where
         }
         self.fly_pending_stand_in_flights(pass_now);
         self.sync_transition_parking_suppression();
-        let writes = report
-            .window_results
-            .iter()
-            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
-            .filter_map(|result| {
-                self.active_surface(result.window_id)
-                    .map(|surface| (surface, result.transition))
-            })
-            .collect::<Vec<_>>();
-        self.echo_ledger
-            .arm_pass_writes(std::time::Instant::now(), &writes);
         self.submit_pass_writes_for_settlement(report);
     }
 
@@ -147,24 +136,6 @@ where
         }
         self.sync_transition_parking_suppression();
         if !landed.is_empty() {
-            // The landing wrote outside a layout pass, so no pass arms its
-            // echo rounds: arm them here with the frame the write asked for.
-            let writes = landed
-                .iter()
-                .filter_map(|(window_id, target)| {
-                    self.active_surface(*window_id).map(|surface| {
-                        (
-                            surface,
-                            FrameTransition {
-                                from: Some(*target),
-                                to: *target,
-                            },
-                        )
-                    })
-                })
-                .collect::<Vec<_>>();
-            self.echo_ledger
-                .arm_pass_writes(std::time::Instant::now(), &writes);
             let settlement_writes = landed
                 .iter()
                 .filter_map(|(window_id, target)| {

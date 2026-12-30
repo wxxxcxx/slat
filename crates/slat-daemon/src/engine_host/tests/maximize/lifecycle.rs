@@ -258,7 +258,6 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
 fn refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));

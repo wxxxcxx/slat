@@ -165,7 +165,6 @@ fn window_facts_only_mark_dirty_until_the_next_tick() {
 fn external_geometry_membership_and_system_events_each_mark_dirty() {
     let (mut host, _world, _) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
     for (fact, reason) in [
         (

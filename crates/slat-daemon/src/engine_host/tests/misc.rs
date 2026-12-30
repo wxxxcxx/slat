@@ -116,8 +116,8 @@ fn a_permanently_clamped_window_stops_being_rewritten_and_reports_once() {
     world.borrow_mut().frames.insert(WindowId(1), clamped);
     world.borrow_mut().clamp_frames_to = Some(clamped);
 
-    // Every application answer arrives as a new `Moved` fact, exactly like the
-    // write's own echo does in production, so the engine keeps reconciling.
+    // Each iteration feeds a fresh `Moved` fact through the external-fact seam
+    // so the engine keeps reconciling against the clamped frame.
     for _ in 0..12 {
         host.on_window_fact(slat_domain::WindowFactChange::Moved(WindowId(1)));
         host.on_tick();

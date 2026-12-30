@@ -156,8 +156,6 @@ where
             self.report_window_error("floating move write refused", surface, error.to_string());
             return FloatingMoveOutcome::Refused;
         }
-        self.echo_ledger
-            .arm_floating_move(Instant::now(), surface, requested);
         self.submit_desired_writes(&[(
             surface,
             Some(before),

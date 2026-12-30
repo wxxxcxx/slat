@@ -8,8 +8,8 @@ use slat_domain::LogicalWindowId;
 /// Visible, and the active-Space read fails. The traversal's own adoption
 /// leaves Space 7 current (ADR-0032 constraint 1's boundary is not crossed —
 /// Space 7 is Visible, so adopting it is fact-backed), but the pass itself
-/// must still run its post-pass tail — echo arming and the deferral
-/// bookkeeping — on the projected state, not skip it.
+/// must still run its post-pass tail — write settlement submission and the
+/// deferral bookkeeping — on the projected state, not skip it.
 #[test]
 fn a_layout_pass_without_a_current_space_still_runs_its_post_pass_tail() {
     let (mut host, world, _diagnostics) = host_with_state();
@@ -38,16 +38,17 @@ fn a_layout_pass_without_a_current_space_still_runs_its_post_pass_tail() {
         "the traversal adopts the only Visible Space from the fact"
     );
 
-    // The pass was not skipped: both windows were written and echoes armed.
+    // The pass was not skipped: both windows were written and submitted for
+    // write settlement.
     let events = world.borrow().events.borrow().clone();
     assert!(
         events.iter().any(|event| event.starts_with("write:")),
         "the Owned Space's windows are laid out despite no current Space"
     );
     assert!(
-        host.echo_ledger.round_state(WindowId(1)).is_some()
-            && host.echo_ledger.round_state(WindowId(2)).is_some(),
-        "the post-pass tail arms the write echoes on the empty-report path"
+        host.write_confirmer.is_pending(WindowId(1))
+            && host.write_confirmer.is_pending(WindowId(2)),
+        "the post-pass tail submits the window writes for settlement on the empty-report path"
     );
 
     // The deferral bookkeeping rides the same tail: an unreadable window of

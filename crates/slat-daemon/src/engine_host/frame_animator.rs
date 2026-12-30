@@ -43,7 +43,6 @@ where
             .collect()
     }
 
-    #[cfg(test)]
     pub(in crate::engine_host) fn has_frame_animation_for(&self, window_id: WindowId) -> bool {
         self.presentation
             .has_active_stand_in_flight(LogicalWindowId(u64::from(window_id.0)))

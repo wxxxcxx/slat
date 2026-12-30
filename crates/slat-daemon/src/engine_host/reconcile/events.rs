@@ -211,12 +211,6 @@ where
             };
             match self.writer.write(window_id, intent) {
                 Ok(()) => {
-                    self.echo_ledger.arm_appeared_window(
-                        std::time::Instant::now(),
-                        window_id,
-                        Some(observed),
-                        confirmation.target,
-                    );
                     let kind = if confirmation.is_park {
                         super::super::desired::DesiredWindowKind::Parked
                     } else {

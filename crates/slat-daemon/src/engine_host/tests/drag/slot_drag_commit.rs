@@ -318,7 +318,6 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
             .to_vec(),
     );
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let display = host.target_display().unwrap();
@@ -487,13 +486,14 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
         "MouseUp clears every Slot feedback surface"
     );
 
-    for window_id in [WindowId(1), WindowId(3)] {
-        host.on_window_fact(WindowFactChange::Moved(window_id));
-        host.on_window_fact(WindowFactChange::Resized(window_id));
-    }
+    assert!(
+        host.write_confirmer.is_pending(WindowId(1))
+            && host.write_confirmer.is_pending(WindowId(3)),
+        "interactive layout writes are submitted to the settlement confirmer"
+    );
     assert!(
         host.scheduler.take_for_tick().is_none(),
-        "interactive Layout Geometry Echoes are absorbed"
+        "interactive layout writes leave no Dirty Mark"
     );
     host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
     assert!(
@@ -511,7 +511,6 @@ fn slot_drag_does_not_arm_when_occlusion_inventory_is_unreadable() {
     settle_frame_animations(&mut host);
     install_drag_tree(&mut host);
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let chain_before = current_view(&host.spaces).window_chain().window_ids();
@@ -574,7 +573,6 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
         &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
     );
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let view = current_view(&host.spaces);
@@ -655,7 +653,6 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
             .without_layout_facts(),
     );
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let chain_before = current_view(&host.spaces).window_chain().window_ids();
@@ -724,7 +721,6 @@ fn a_screen_covering_source_keeps_its_drag_outline_surface() {
             .without_layout_facts(),
     );
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
     let visible = host.target_display().expect("display").visible_frame;
     world.borrow_mut().latest_window_facts.insert(
@@ -811,7 +807,6 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
             window.frame = Some(target_rect);
         }
         host.apply_current_layout();
-        absorb_settled_layout_echoes(&mut host);
         let _ = host.scheduler.take_for_tick();
         interaction.events.borrow_mut().clear();
 

@@ -7,7 +7,6 @@ use crate::test_support_ids::legacy_surface_to_logical;
 fn new_standard_window_exits_maximize_but_sheets_and_file_panels_keep_their_frames() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -111,7 +110,6 @@ fn maximize_does_not_park_a_new_window_that_belongs_to_an_invisible_known_space(
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     host.spaces.ensure_space(SpaceId(8));
     host.note_focus_event(Some(WindowId(1)));

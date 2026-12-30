@@ -75,7 +75,7 @@ pub fn handle_command(&mut self, command: CoreCommand) -> (CommandOutcome, Vec<E
 1. **身份稳定（Stable Identity）**：同一逻辑窗口存续期内 `LogicalWindowId` 保持不变；原生 tab 切换带来的 surface 变化、幽灵窗口过滤与身份桥接全部在平台层消化。
 2. **事实自洽与自有表面隔离（Self-Consistent Facts & Own-Surface Isolation）**：`WindowFacts` 是某一时刻可直接用于决策的完整快照（不含 `WindowLimits`、不含 `Unknown` 缺失态、不含实时 frame），并携带来源标注 `origin: WindowOrigin`；AX 读失败、快照 warming 或枚举缺口不向核心发射半成品事实；替身、toast、overlay 等 slat 自有窗口经自有表面注册表与自身 PID 兜底过滤，绝不进入 `WorldFacts`。
 3. **最终一致且不回退（Eventual Consistency without Regression）**：快照可延迟、可合并，但不得用旧代次快照覆盖已确认的新事实（延续 ADR-0032）；同快照重复喂入对核心天然幂等。
-4. **无回声（Echo-Free）**：核心 `Effect` 引发的常规几何、焦点或激活变化在平台层吸收（`EchoLedger` / `FocusGuard`），不产生多余快照变更；窗口受尺寸限制被钳制时由平台层三态渲染消化，不回流核心触发重算。
+4. **无回声（Echo-Free）**：核心 `Effect` 引发的常规几何、焦点或激活变化在平台层吸收（Desired State Ledger 轮询 diff / `FocusGuard`），不产生多余快照变更；平台层不再订阅 AX 几何通知，写入停稳由 Write Settlement Confirmer 确认；窗口受尺寸限制被钳制时由平台层三态渲染消化，不回流核心触发重算。
 5. **时序收敛（Temporal Convergence）**：Space 切换、全屏过渡或跨 Space 移动期间不向核心发送抖动中间快照；在途步进累加与基准计算（ADR-0039）及成员回读确认全部在平台层收口，只在收敛后交付最终一致的 `WorldFacts`。
 
 ### 5. 全量目标 Effect Diff 语义
@@ -93,7 +93,7 @@ pub fn handle_command(&mut self, command: CoreCommand) -> (CommandOutcome, Vec<E
 | 1 | AX/CG 读取失败、快照 warming 与不可读重试 | 保证 #2 事实自洽、#3 最终一致 | 快照闸门、重试与 `Unknown` 态留在平台层；核心只收完整 `WindowFacts` |
 | 2 | 幽灵窗口、多 surface 与原生 tab 身份抖动 | 保证 #1 身份稳定 | 平台层维护 `SurfaceId → LogicalWindowId` 桥接与过滤 |
 | 3 | 离屏扫描成本、Enumeration Gap 与事实代次（ADR-0034） | 保证 #2 事实自洽、#3 不回退 | `WindowFactAge` 与离屏探测留在平台层，不暴露进 `WorldFacts` |
-| 4 | 自发写入回声（`Layout Geometry Echo`）与激活回声 | 保证 #4 无回声 | `EchoLedger` 与焦点激活抑制留在平台层，过滤常规回流 |
+| 4 | 自发写入回声（`Layout Geometry Echo`）与激活回声 | 保证 #4 无回声 | 几何通知退订，`Write Settlement Confirmer` 与 Desired State Ledger 轮询 diff 吸收常规几何变化；焦点激活抑制留在平台层 |
 | 5 | `WindowLimits`、三态渲染与尺寸钳制 | 保证 #4 无回声 + Effect 语义 | `WindowFacts` 不含 `WindowLimits`；Normal / Centered / Snapshot Proxy 全归平台层 |
 | 6 | 写入机制细节（`Park`/`Unpark`/`Reach`/`clamping`/`axes`/`interactive`/EUI） | Effect 仅表达 `Place` / `Hide` | 平台层根据 diff 与三态决定写入方式，独占 EUI 抑制与端点瞬移 |
 | 7 | 替身生命周期、动画时间线与打断重定向（ADR-0047） | 核心无动画中间态 | `Transition` / `Resident`、`NativeAnim` 与 `NSAnimationContext` 全归平台层 |

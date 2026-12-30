@@ -1,4 +1,3 @@
-use self::manual::fact_kind;
 use super::EngineDesktop;
 use super::{APPEARED_WRITE_CONFIRM_DELAY, ParkedRescue, describe_rect, frames_close};
 use super::{EngineHost, MaximizeExitAttempt};
@@ -80,61 +79,6 @@ where
             }))
         {
             self.cancel_slot_drag();
-        }
-        if matches!(
-            change,
-            WindowFactChange::Moved(_) | WindowFactChange::Resized(_)
-        ) {
-            let now = std::time::Instant::now();
-            let window_id = change.window_id();
-            // Compare the fact against the frame the write asked for instead of
-            // trusting the suppression window alone (owner decision:
-            // `.scratch/wm-research/window-management-comparison.md` §3.2). The
-            // WindowServer's frame is the compositor's truth and stays readable
-            // right after the write that invalidated the AX snapshot.
-            let verdict = self
-                .echo_ledger
-                .judge(change, now, || self.desktop.window_server_frame(window_id));
-            match verdict {
-                super::EchoVerdict::Absorbed { notice } => {
-                    self.shadow_stats.echo_absorbed =
-                        self.shadow_stats.echo_absorbed.saturating_add(1);
-                    // The first absorbed fact of a suppression round is
-                    // reported with the time the round has left; later facts in
-                    // the same round are folded into that line so one layout
-                    // pass cannot flood the log.
-                    if let Some(absorption) = notice {
-                        self.report_layout_echo_absorbed(
-                            absorption.window,
-                            absorption.generation,
-                            fact_kind(change),
-                            absorption.evidence,
-                            absorption.suppression_remaining,
-                        );
-                    }
-                    return;
-                }
-                super::EchoVerdict::Mismatched {
-                    window,
-                    generation,
-                    expected,
-                    observed,
-                } => {
-                    self.shadow_stats.echo_mismatched =
-                        self.shadow_stats.echo_mismatched.saturating_add(1);
-                    self.report_layout_echo_mismatch(
-                        window,
-                        generation,
-                        fact_kind(change),
-                        expected,
-                        observed,
-                    );
-                }
-                super::EchoVerdict::NotAnEcho => {
-                    self.shadow_stats.echo_not_an_echo =
-                        self.shadow_stats.echo_not_an_echo.saturating_add(1);
-                }
-            }
         }
         if let WindowFactChange::Appeared(window_id) = change {
             // A new window is visible on its application's default frame while

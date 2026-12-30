@@ -1,8 +1,8 @@
-//! Slot Drag Handle fixtures: the drag tree, the focused Slot's handle placement,
-//! settled-layout echo absorption, and the handle hover host.
+//! Slot Drag Handle fixtures: the drag tree, the focused Slot's handle placement
+//! and the handle hover host.
 
 use super::*;
-use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
+use crate::test_support_ids::legacy_surface_to_logical;
 
 pub(crate) fn install_slot_drag_tree(
     host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
@@ -45,27 +45,6 @@ pub(crate) fn slot_drag_handle(
         slat_domain::InteractionPresentationSpec::default(),
     )
     .expect("the focused tiled Slot exposes a Slot Drag Handle")
-}
-
-/// A settled layout pass — including the one `start` runs before any test installs
-/// its drag tree — makes every window it wrote report its own `WindowMoved` and
-/// `WindowResized`. `on_window_fact` absorbs one of each per accepted write, so
-/// spend those echoes here: the next geometry fact models genuine external input.
-pub(crate) fn absorb_settled_layout_echoes(
-    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
-) {
-    let window_ids = current_view(&host.spaces).spine_tree().all_window_ids();
-    for _ in 0..2 {
-        for window_id in &window_ids {
-            host.on_window_fact(WindowFactChange::Moved(legacy_logical_to_surface(
-                *window_id,
-            )));
-            host.on_window_fact(WindowFactChange::Resized(legacy_logical_to_surface(
-                *window_id,
-            )));
-        }
-    }
-    host.echo_ledger.clear();
 }
 
 /// Run one instant-presentation settled pass over the current (or named)

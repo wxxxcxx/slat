@@ -125,7 +125,7 @@ slat action floating move --dx N --dy M
   -> FloatingGeometry::clamped_move_target
   -> WindowWriter::place once (origin-only)
   -> bounded geometry settle readback for the actual applied/clamped/refused outcome
-  -> Layout Geometry Echo for the target window
+  -> Write Settlement Confirmer -> Desired State Ledger for the target window
 ```
 
 Both numeric parameters are required and must be finite; `0/0` is a no-op. Invalid parameters are rejected before any window read or write. No floating focus returns `noFloatingFocus`; an immovable window or rejected write returns `refused`; unreadable display/frame facts or an unowned frame return `failed`. A frame that fits stays wholly inside the owning display's `visibleFrame`; an oversized frame keeps at least a 40pt titlebar region visible. The command never mutates Window Chain, Slot Profile, Focus Owner, Floating Layer order, or MRU order.
@@ -384,7 +384,7 @@ Important invariants:
 - Source/candidate disappearance, candidate-slot appearance, Space or display changes, Stage Manager transitions, application hide/termination, and daemon shutdown cancel Slot Drag before the frozen snapshot can commit. Cancellation swaps nothing, lands any lifted source by writing its parked real window back to its own Slot, clears every drag backdrop surface, restores the cursor, and reopens the layout gate.
 - Split Handle interaction never performs live AX reads, readback waits, or settled retries.
 - Interactive layout still re-evaluates Normal / Centered / SnapshotProxy from cached constraints.
-- AX geometry facts caused by Slat's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can schedule another settled reconcile, but only when the WindowServer frame matches the frame the write asked for (origin 1pt, size 2pt); a contradicting frame stays a real change and marks dirty with a `Notice`.
+- Slat no longer subscribes to `AXWindowMoved` / `AXWindowResized`; Slat's settled, interactive and floating writes are submitted to the Write Settlement Confirmer and recorded in the Desired State Ledger only after WindowServer confirms they came to rest. A 200 ms liveness poll plus adaptive wakeups (mouse-up, focus/activation, Space change, command execution) compare managed windows' WindowServer `cg_bounds` against the ledger (origin 1pt, size 2pt); tiled or parked drift marks `WindowMoved` dirty, a floating window's external move updates its ledger entry without a tiling pullback, pending or animating windows are skipped, and `Unstable` windows resume after two identical polls.
 - Application termination and Space/display changes cancel a pending split-handle gesture, restore the cursor, and release the drag gate.
 - If an interaction leaves an unrelated geometry fact dirty, the LoopBoundary after that pointer batch schedules the settled reconcile; sources never reconcile directly.
 

@@ -25,7 +25,7 @@
 use super::*;
 use crate::standin_host::ParkingSuppressionOwner;
 use slat_domain::{
-    FrameTransition, Point, Rect, SlotDragLiftSpec, StandInMode, StandInPresenter, WriteIntent,
+    Point, Rect, SlotDragLiftSpec, StandInMode, StandInPresenter, WriteIntent,
     calculate_offscreen_rect, cover_transition,
 };
 
@@ -153,8 +153,8 @@ where
         self.slot_drag_lift = Some(state);
     }
 
-    /// Park the lifted source's real window offscreen and arm the echo ledger
-    /// for the write, exactly like the Split Handle's park.
+    /// Park the lifted source's real window offscreen and submit the write for
+    /// settlement, exactly like the Split Handle's park.
     fn park_lifted_source(
         &mut self,
         window_id: LogicalWindowId,
@@ -171,16 +171,6 @@ where
         );
         match self.writer.write(surface, WriteIntent::park(park_at)) {
             Ok(()) => {
-                self.echo_ledger.arm_pass_writes(
-                    Instant::now(),
-                    &[(
-                        surface,
-                        FrameTransition {
-                            from: Some(slot_rect),
-                            to: park_at,
-                        },
-                    )],
-                );
                 self.submit_desired_writes(&[(
                     surface,
                     Some(slot_rect),

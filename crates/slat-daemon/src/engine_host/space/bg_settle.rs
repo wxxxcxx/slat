@@ -14,7 +14,7 @@ pub(in crate::engine_host) const BG_LAYOUT_MAX_SETTLE_RETRIES: u8 = 2;
 pub(in crate::engine_host) const BG_LAYOUT_SETTLE_RETRY_DELAY: Duration =
     Duration::from_millis(150);
 /// CG-of-record origin tolerance for the settle check, deliberately wider than
-/// `slat_domain::ORIGIN_TOLERANCE` (1.0, AX echo) per RM-214 spec (2.0 pt).
+/// `slat_domain::ORIGIN_TOLERANCE` (1.0, AX landing) per RM-214 spec (2.0 pt).
 const BG_LAYOUT_ORIGIN_TOLERANCE: f64 = 2.0;
 
 #[derive(Debug)]

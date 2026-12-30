@@ -40,11 +40,11 @@
 
 不得为 drag-to-swap 激活目标应用、调用 application unhide 或写入 `AXHidden`。普通原生拖动由应用和 macOS 持有；`Option` 不再是换位修饰键。相关产品边界见 ADR 0015。
 
-Slat 自身 settled layout 或 interactive commit 产生的短时 `WindowMoved` / `WindowResized` 是 **Layout Geometry Echo**，must be suppressed before它们进入 Dirty Mark。否则一次布局写入会反向触发下一轮 settled reconcile，重新读 AX 并阻塞主线程，让同一把手或窗口在数秒内无法继续操作。抑制只针对刚由布局路径写入的窗口和短暂时间窗；无关窗口或过期后的几何事实仍正常置脏。（2026-11-25 修订：抑制条件除窗口与时间窗外，还要求 WindowServer frame 与写入的期望 frame 一致，见下方「修订一」。）
+Slat 自身 settled layout 或 interactive commit 产生的短时 `WindowMoved` / `WindowResized` 是 **Layout Geometry Echo**，must be suppressed before它们进入 Dirty Mark。否则一次布局写入会反向触发下一轮 settled reconcile，重新读 AX 并阻塞主线程，让同一把手或窗口在数秒内无法继续操作。抑制只针对刚由布局路径写入的窗口和短暂时间窗；无关窗口或过期后的几何事实仍正常置脏。（2026-11-25 修订：抑制条件除窗口与时间窗外，还要求 WindowServer frame 与写入的期望 frame 一致，见下方「修订一」。2026-12-30 修订二：几何通知退订，Layout Geometry Echo 与 `EchoLedger` 已退役，见下方「修订二」。）
 
 这是一项有意的延迟优先策略：交互帧优先保证输入跟手，最终一致性由无关事件、Session Window Set Observer 或 Manual Reconcile 保证。
 
-#### 已裁决（已由「修订一」取代）：回声抑制维持现状，不补延迟验证（2026-11-25）
+#### 已裁决（已由「修订一」取代，修订一又由「修订二」取代）：回声抑制维持现状，不补延迟验证（2026-11-25）
 
 > 2026-11-25 当日复议：owner 读过 `.scratch/wm-research/window-management-comparison.md` §3.2 后推翻本条裁决，改为按期望 frame 比对。以下保留为历史决策记录，不再是现行规则。
 
@@ -54,7 +54,7 @@ Slat 自身 settled layout 或 interactive commit 产生的短时 `WindowMoved` 
 
 **重新考虑的触发条件。** 出现用户报告「窗口停住不动，但 Slat 认为写入成功」的高频案例，或真机证据显示被夹取的 frame 在没有任何后续事实时长期停在错位状态。届时先按 V3 的建议在回声窗结束后做一次 bounds 读回并报诊断，再决定是否置脏。
 
-#### 修订一：回声吸收改为「按期望 frame 比对」（2026-11-25）
+#### 修订一（已由「修订二」取代）：回声吸收改为「按期望 frame 比对」（2026-11-25）
 
 实现：`e7cf2e43`（`fix: compare layout echoes against the frame the write asked for`）；随后 `02845e1f` 记录了同一条规则的真机证据。本条修订同一天推翻了上面的「已裁决」，原裁决保留在上文，不再有效。
 
@@ -73,6 +73,17 @@ Slat 自身 settled layout 或 interactive commit 产生的短时 `WindowMoved` 
 **读取代价。** 只有「抑制窗内 + 同窗口 + 预期类型」的几何事实才触发一次 `WindowReading::window_server_frame`（`CGWindow` bounds）：不做 AX 读、不等快照代次，因此不会退回 §4 拒绝的那条阻塞路径。WindowServer 是合成器的真值；AX 会先回显请求值、也可能滞后，判断落地不能用它（见 memory「Restore: WindowServer vs AX」）。
 
 **后果与残余。** 审计 V3 的「唯一信号被吞掉」不再成立：被拒或被夹的写入会在下一次回声时置脏，ADR-0006 修订五/七因此重新有了触发源。仍会被吸收的只剩两类：偏差落在容差内（夹取 ≤2pt，本就在布局允许的漂移内），以及用户恰好在 100ms 内把窗口挪到期望 frame 的容差范围内。两者都不改变「容差之外的真实变化一定置脏」这条边界。
+
+#### 修订二：几何回声机制退役，改由期望状态台账轮询 diff（2026-12-30）
+
+**原规则被取代。** 上文的 **Layout Geometry Echo** 与 `EchoLedger`、`engine_host/echo/` 全部删除：平台层不再订阅 `AXWindowMoved` / `AXWindowResized`，生产代码不再产生 `WindowFactChange::Moved` / `Resized`（枚举变体只作为测试注入外部事实的 seam 保留），也不再在 daemon 内按时间窗吸收几何通知。`FocusGuard` / `PlatformEventConverger` 的焦点激活回声抑制保留。
+
+**新机制。** 写入的落位不确定性与几何漂移检测都在平台与适配层内部消化：
+
+- **Write Settlement Confirmer（`slat-platform`）**：每次布局、停放、浮动写入完成后按窗口粒度提交（per-window replace，无 async 运行时、无阻塞 tick）。每 tick 用一次批量 `CGWindowList` 读推进：读数命中目标立即 `Landed(frame)`；仍在写前旧帧不误判停稳；离开旧帧后连续两轮读数一致返回 `Clamped(actual)` 或 `Stable(actual)`；20 轮预算耗尽返回 `Unstable(actual)`。
+- **Desired State Ledger（`slat-daemon`）**：只在确认写后停稳时更新受管窗口的期望帧、可见性与窗口类别（平铺 / 停放 / 浮动），被新写入取代、永不过期；自有进程窗口永不进入台账。200 ms 存活轮询与 `mouse-up` / 焦点 / 激活 / Space 切换 / 命令执行后的即时唤醒复用 WindowServer `cg_bounds` 批量读，与台账比对（`rectangles_within_tolerance`，原点 1pt、尺寸 2pt）。平铺或停放窗偏离置脏 `DirtyReason::WindowMoved` 并刷新遮挡栈；浮动窗外部拖动接受新位置并更新台账，不触发平铺回拉；待确认写入或逐帧插值中的窗口跳过比对；`Unstable` 窗口挂起直至连续两轮读数一致。
+
+**后果。** 一次布局写入不再产生「写本身就是脏标记来源」的反馈环：只有 WindowServer 观测帧偏离台账记录才置脏，而台账记录的是确认后的实际落位（含 `Clamped`）。ADR-0032 关于回声抑制与「应用没照办」信号张力的段落按此收窄：被钳制或拒绝的写入由停稳确认写入真实落位，不再依赖下一次回声比对发现。
 
 ### 5. 性能回归必须先做基线
 

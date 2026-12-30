@@ -102,7 +102,6 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
     host.start();
     let _ = install_slot_drag_tree(&mut host, &[WindowId(1), WindowId(2), WindowId(3)]);
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let display = host.target_display().unwrap();
@@ -206,7 +205,6 @@ fn offscreen_and_other_space_windows_never_mask_a_slot_drag_target() {
     host.start();
     let _ = install_slot_drag_tree(&mut host, &[WindowId(1), WindowId(2), WindowId(3)]);
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let display = host.target_display().unwrap();
@@ -299,7 +297,6 @@ fn a_window_in_front_in_the_bounds_order_masks_a_slot_drag_target() {
     host.start();
     let _ = install_slot_drag_tree(&mut host, &[WindowId(1), WindowId(2), WindowId(3)]);
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let display = host.target_display().unwrap();

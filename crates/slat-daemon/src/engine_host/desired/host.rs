@@ -3,10 +3,7 @@
 
 use super::{DesiredDiff, DesiredWindowKind};
 use crate::engine_host::{EngineDesktop, EngineHost};
-use slat_domain::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, Rect, Window,
-    WindowId, WindowWriting,
-};
+use slat_domain::{DiagnosticsReporting, LogicalWindowId, Rect, Window, WindowId, WindowWriting};
 use slat_platform::PendingWrite;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -141,21 +138,20 @@ where
         let Ok(alive_windows) = self.desktop.window_server_windows(&managed_surfaces) else {
             return false;
         };
-        self.diff_managed_window_bounds(&alive_windows, false)
+        self.diff_managed_window_bounds(&alive_windows)
     }
 
     /// Compare a batched WindowServer bounds snapshot (already fetched by
     /// `poll_window_liveness_if_due` or an immediate wakeup) against the
     /// desired-state ledger.
     ///
-    /// When `shadow_only` is true (Step 1), drifts are logged and compared
-    /// against `EchoLedger` without mutating the reconcile scheduler; when
-    /// false (Step 2/3+), drifts mark `DirtyReason::WindowMoved` and
-    /// `mark_overlay_stack_dirty()`.
+    /// Drifts on tiled or parked windows mark `DirtyReason::WindowMoved` and
+    /// `mark_overlay_stack_dirty()`. Floating-window moves update the desired
+    /// frame and mark `mark_overlay_stack_dirty()` without scheduling a tiling
+    /// pullback.
     pub(in crate::engine_host) fn diff_managed_window_bounds(
         &mut self,
         alive_windows: &[Window],
-        shadow_only: bool,
     ) -> bool {
         let active_surfaces = alive_windows
             .iter()
@@ -196,24 +192,9 @@ where
                 .desired_ledger
                 .diff_window(window.id, observed, is_pending)
             {
-                DesiredDiff::Drifted {
-                    expected,
-                    observed,
-                    last_outcome,
-                } => {
+                DesiredDiff::Drifted { last_outcome, .. } => {
                     any_drift = true;
                     self.shadow_stats.record_poll_drift(last_outcome);
-                    if shadow_only {
-                        let echo_armed = self.echo_ledger.has_active_round(window.id);
-                        if echo_armed && self.shadow_stats.record_disagreement() {
-                            self.report_shadow_disagreement(
-                                window.id,
-                                last_outcome,
-                                expected,
-                                observed,
-                            );
-                        }
-                    }
                 }
                 DesiredDiff::FloatingAccepted { .. } => {
                     any_floating_moved = true;
@@ -226,55 +207,13 @@ where
             }
         }
 
-        if !shadow_only {
-            if any_drift {
-                self.mark_overlay_stack_dirty();
-                self.scheduler
-                    .mark_dirty(slat_domain::DirtyReason::WindowMoved);
-            } else if any_floating_moved {
-                self.mark_overlay_stack_dirty();
-            }
+        if any_drift {
+            self.mark_overlay_stack_dirty();
+            self.scheduler
+                .mark_dirty(slat_domain::DirtyReason::WindowMoved);
+        } else if any_floating_moved {
+            self.mark_overlay_stack_dirty();
         }
         any_drift
-    }
-
-    fn report_shadow_disagreement(
-        &self,
-        window_id: WindowId,
-        last_outcome: &'static str,
-        expected: Rect,
-        observed: Rect,
-    ) {
-        let mut fields = BTreeMap::new();
-        fields.insert("window".into(), window_id.0.to_string());
-        fields.insert("outcome_bucket".into(), last_outcome.into());
-        fields.insert(
-            "expected".into(),
-            format!(
-                "{:.1},{:.1} {:.1}x{:.1}",
-                expected.origin.x, expected.origin.y, expected.size.width, expected.size.height
-            ),
-        );
-        fields.insert(
-            "observed".into(),
-            format!(
-                "{:.1},{:.1} {:.1}x{:.1}",
-                observed.origin.x, observed.origin.y, observed.size.width, observed.size.height
-            ),
-        );
-        fields.insert(
-            "disagreements".into(),
-            self.shadow_stats.disagreements.to_string(),
-        );
-        fields.insert(
-            "poll_drifts".into(),
-            self.shadow_stats.poll_drifts.to_string(),
-        );
-        self.diagnostics.report(DiagnosticEvent::new(
-            DiagnosticLevel::Notice,
-            "shadow geometry diff disagreement",
-            fields,
-            BTreeMap::new(),
-        ));
     }
 }

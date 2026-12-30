@@ -268,6 +268,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-platform/src/hotkeys/manager.rs"),
     Path("crates/slat-platform/src/hotkeys/types.rs"),
     Path("crates/slat-platform/src/presentation.rs"),
+    Path("crates/slat-platform/src/write_settlement.rs"),
     Path("crates/slat-platform/src/toast/facts.rs"),
     Path("crates/slat-platform/src/toast/mod.rs"),
     Path("crates/slat-platform/src/system_event_sources.rs"),
@@ -415,6 +416,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use system_stage_manager::SystemStageManagerObserver;",
         "pub use system_standin::{",
         "pub use system_window_writer::SystemWindowWriter;",
+        "pub use write_settlement::{",
     },
     "slat-daemon": {
         "pub struct LifecycleConfig {",

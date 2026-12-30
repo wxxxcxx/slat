@@ -94,7 +94,6 @@ fn membership_change_after_a_window_vanishes_adopts_the_system_focus() {
 fn an_appeared_window_on_an_invisible_space_is_not_written() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);
@@ -126,7 +125,6 @@ fn an_appeared_window_on_an_invisible_space_is_not_written() {
 fn an_appeared_window_that_cannot_fit_is_parked_from_its_live_limits() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);
@@ -175,7 +173,6 @@ fn an_appeared_window_that_cannot_fit_is_covered_before_it_is_parked() {
     let registered = Rc::clone(&stand_ins.registered);
     let (mut host, world, _) = host_with_state_and_stand_ins(stand_ins.into());
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);

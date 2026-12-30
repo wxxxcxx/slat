@@ -78,8 +78,11 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
             .contains(slat_domain::DirtyReason::ManualReconcile)
     );
 
-    host.on_window_fact(slat_domain::WindowFactChange::Moved(WindowId(1)));
-    host.on_window_fact(slat_domain::WindowFactChange::Resized(WindowId(2)));
+    assert!(
+        host.write_confirmer.is_pending(WindowId(1))
+            || host.write_confirmer.is_pending(WindowId(2)),
+        "interactive AX writes are submitted to the settlement confirmer"
+    );
     assert!(
         host.scheduler.take_for_tick().is_none(),
         "interactive AX writes must not enqueue their own settled reconcile"

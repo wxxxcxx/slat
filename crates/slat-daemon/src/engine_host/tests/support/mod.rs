@@ -48,9 +48,8 @@ pub(crate) use rules::{
 };
 pub(crate) use scripted::*;
 pub(crate) use slot_drag::{
-    absorb_settled_layout_echoes, handle_destroyed, handle_hit_point, hover_handle_host,
-    install_slot_drag_tree, last_slot_handle_placement, run_settled_pass_on_engine,
-    slot_drag_handle,
+    handle_destroyed, handle_hit_point, hover_handle_host, install_slot_drag_tree,
+    last_slot_handle_placement, run_settled_pass_on_engine, slot_drag_handle,
 };
 pub(crate) use standin_worlds::{
     expected_standin_rect, host_with_standin_space_probe, proxied_window_world,

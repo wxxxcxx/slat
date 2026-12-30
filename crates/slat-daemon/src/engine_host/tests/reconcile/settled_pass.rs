@@ -8,7 +8,6 @@ use slat_domain::LogicalWindowId;
 fn the_settled_pass_after_a_fast_path_write_does_not_write_the_window_again() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);
@@ -43,7 +42,6 @@ fn the_settled_pass_after_a_fast_path_write_does_not_write_the_window_again() {
 fn an_unreadable_appeared_window_defers_to_the_reconcile() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);

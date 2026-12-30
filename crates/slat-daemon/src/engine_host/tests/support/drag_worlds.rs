@@ -119,10 +119,6 @@ pub(crate) fn native_press_world() -> (
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
-    // The start-up pass registered geometry echoes for the windows it wrote;
-    // clear them so a test's moved fact is a genuine external move, not an
-    // absorbed echo of the fixture's own write.
-    absorb_settled_layout_echoes(&mut host);
     world.borrow_mut().hit_test_order = vec![
         hit_test_window(
             WindowId(1),

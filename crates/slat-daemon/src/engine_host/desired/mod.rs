@@ -243,16 +243,11 @@ impl DesiredStateLedger {
     }
 }
 
-/// Shadow-run counters comparing polling diff against `EchoLedger` verdicts
-/// during Step 1 (before unsubscribing AX geometry notifications).
+/// Geometry diff and write-settlement counters.
 #[derive(Debug, Default)]
 pub(in crate::engine_host) struct ShadowDiffStats {
     pub(in crate::engine_host) poll_drifts: u64,
     pub(in crate::engine_host) poll_drifts_by_outcome: BTreeMap<&'static str, u64>,
-    pub(in crate::engine_host) echo_not_an_echo: u64,
-    pub(in crate::engine_host) echo_mismatched: u64,
-    pub(in crate::engine_host) echo_absorbed: u64,
-    pub(in crate::engine_host) disagreements: u64,
     pub(in crate::engine_host) settlements_by_outcome: BTreeMap<&'static str, u64>,
     pub(in crate::engine_host) max_settle_rounds: u32,
 }
@@ -272,11 +267,5 @@ impl ShadowDiffStats {
             .poll_drifts_by_outcome
             .entry(outcome_label)
             .or_insert(0) += 1;
-    }
-
-    pub(in crate::engine_host) fn record_disagreement(&mut self) -> bool {
-        self.disagreements = self.disagreements.saturating_add(1);
-        // Sample first 10 disagreements, then every 25th to avoid log flooding.
-        self.disagreements <= 10 || self.disagreements.is_multiple_of(25)
     }
 }

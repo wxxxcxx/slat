@@ -81,8 +81,7 @@ where
             .collect::<Vec<_>>();
         // Reuse the same batched `CGWindowList` read (`alive_windows` already
         // carries `cg_bounds`) for desired-state geometry diff — zero extra IPC.
-        // Step 1 runs in shadow mode alongside EchoLedger.
-        self.diff_managed_window_bounds(&alive_windows, true);
+        self.diff_managed_window_bounds(&alive_windows);
         if dead.is_empty() {
             return;
         }

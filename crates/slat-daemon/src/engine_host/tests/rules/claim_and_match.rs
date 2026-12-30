@@ -24,7 +24,6 @@ fn a_rule_that_claims_the_window_before_the_fast_path_keeps_it_out_of_the_chain(
         }],
     });
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let window_id = WindowId(3);
@@ -75,7 +74,6 @@ fn adopt_existing_false_keeps_a_pre_existing_window_out_of_the_fast_path() {
         }],
     });
     host.start();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     // Window 1 was in the startup inventory. Its second announcement is what a

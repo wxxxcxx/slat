@@ -27,7 +27,6 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
         &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
     );
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
     interaction.events.borrow_mut().clear();
 

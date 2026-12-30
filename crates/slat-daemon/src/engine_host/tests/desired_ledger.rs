@@ -1,5 +1,5 @@
-//! Desired-state ledger, write settlement confirmer integration, and shadow
-//! diff verification (Step 1 of echo governance).
+//! Desired-state ledger, write settlement confirmer integration, and
+//! geometry polling diff.
 
 use super::*;
 use crate::engine_host::desired::{DesiredDiff, DesiredStateLedger, DesiredWindowKind};

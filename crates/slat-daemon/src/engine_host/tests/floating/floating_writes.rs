@@ -180,11 +180,13 @@ fn floating_move_fails_when_the_target_becomes_unreadable_after_the_write() {
         FloatingMoveOutcome::Failed
     );
     assert_eq!(world.borrow().writes, 1);
-    host.on_window_fact(WindowFactChange::Moved(id));
-    host.on_window_fact(WindowFactChange::Resized(id));
+    assert!(
+        host.write_confirmer.is_pending(id),
+        "a potentially applied write is submitted for settlement even when readback failed"
+    );
     assert!(
         host.scheduler.take_for_tick().is_none(),
-        "a potentially applied write must suppress its geometry echoes even when readback failed"
+        "a failed floating readback leaves no Dirty Mark"
     );
 }
 

@@ -184,7 +184,7 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
 }
 
 #[test]
-fn scripted_reconcile_writes_only_an_externally_displaced_window_and_absorbs_the_echo() {
+fn scripted_reconcile_writes_only_an_externally_displaced_window_and_submits_it_for_settlement() {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
@@ -192,10 +192,6 @@ fn scripted_reconcile_writes_only_an_externally_displaced_window_and_absorbs_the
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
     settle_frame_animations(&mut host);
-    for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
-        host.on_window_fact(WindowFactChange::Moved(window_id));
-        host.on_window_fact(WindowFactChange::Resized(window_id));
-    }
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
     let tree = current_view(&host.spaces).spine_tree();
@@ -223,25 +219,21 @@ fn scripted_reconcile_writes_only_an_externally_displaced_window_and_absorbs_the
         .map(|write| write.window_id)
         .collect::<Vec<_>>();
     assert_eq!(geometry_writes, vec![WindowId(2)]);
-    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
-    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
-    let dirty = host.scheduler.take_for_tick();
     assert!(
-        dirty.is_none(),
-        "Slat's own move echoes must not enqueue another reconcile: {:?}",
-        dirty.map(|mark| mark.reasons().collect::<Vec<_>>())
+        host.write_confirmer.is_pending(WindowId(2)),
+        "the reconcile write is submitted to the settlement confirmer"
     );
     host.on_window_fact(WindowFactChange::Resized(WindowId(2)));
     assert!(
         host.scheduler
             .take_for_tick()
             .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::WindowResized)),
-        "a move-only write must not swallow a later real resize"
+        "a later real resize still marks layout dirty"
     );
 }
 
 #[test]
-fn scripted_resize_echo_does_not_swallow_a_later_real_move() {
+fn scripted_resize_reconcile_submits_the_write_and_a_later_move_stays_dirty() {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
@@ -249,10 +241,6 @@ fn scripted_resize_echo_does_not_swallow_a_later_real_move() {
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
     settle_frame_animations(&mut host);
-    for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
-        host.on_window_fact(WindowFactChange::Moved(window_id));
-        host.on_window_fact(WindowFactChange::Resized(window_id));
-    }
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
     {
@@ -285,20 +273,21 @@ fn scripted_resize_echo_does_not_swallow_a_later_real_move() {
             .collect::<Vec<_>>(),
         vec![WindowId(2)]
     );
-    host.on_window_fact(WindowFactChange::Resized(WindowId(2)));
-    host.on_window_fact(WindowFactChange::Resized(WindowId(2)));
-    assert!(host.scheduler.take_for_tick().is_none());
+    assert!(
+        host.write_confirmer.is_pending(WindowId(2)),
+        "the resize write is submitted to the settlement confirmer"
+    );
     host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
     assert!(
         host.scheduler
             .take_for_tick()
             .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::WindowMoved)),
-        "a resize-only write must not swallow a later real move"
+        "a later real move still marks layout dirty"
     );
 }
 
 #[test]
-fn directional_hotkey_floating_move_absorbs_its_echo_but_an_unrelated_move_stays_dirty() {
+fn directional_hotkey_floating_move_submits_its_write_and_an_unrelated_move_stays_dirty() {
     let (mut host, world, _, id) = host_with_dialog();
     host.poll_session_window_set();
     let truth = layout_truth_snapshot(&host);
@@ -312,12 +301,13 @@ fn directional_hotkey_floating_move_absorbs_its_echo_but_an_unrelated_move_stays
     );
     assert_eq!(world.borrow().writes, 1);
     assert_eq!(layout_truth_snapshot(&host), truth);
-
-    host.on_window_fact(WindowFactChange::Moved(id));
-    host.on_window_fact(WindowFactChange::Resized(id));
+    assert!(
+        host.write_confirmer.is_pending(id),
+        "the floating move write is submitted to the settlement confirmer"
+    );
     assert!(
         host.scheduler.take_for_tick().is_none(),
-        "the hotkey Floating Move's matching geometry echoes must be absorbed"
+        "the floating move leaves no Dirty Mark"
     );
     host.on_tick();
     assert_eq!(host.completed_reconciles, reconciles_before);
@@ -333,7 +323,7 @@ fn directional_hotkey_floating_move_absorbs_its_echo_but_an_unrelated_move_stays
 }
 
 #[test]
-fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo() {
+fn scripted_floating_move_preserves_layout_truth_and_submits_its_write() {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
@@ -388,67 +378,23 @@ fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo()
     assert_eq!(after_view.floating_layer().order(), before_order);
     assert_eq!(after_view.floating_layer().recency(), before_recency);
 
-    host.on_window_fact(WindowFactChange::Moved(WindowId(3)));
-    host.on_window_fact(WindowFactChange::Resized(WindowId(3)));
+    assert!(
+        host.write_confirmer.is_pending(WindowId(3)),
+        "the floating move write is submitted to the settlement confirmer"
+    );
     assert!(
         host.scheduler.take_for_tick().is_none(),
-        "the move's geometry echoes must not leave a Dirty Mark"
+        "the move leaves no Dirty Mark"
     );
     host.on_tick();
     assert_eq!(host.completed_reconciles, reconciles_before);
     assert_eq!(writer.writes().borrow().len(), 1);
 }
 
-/// The tween echo absorbs a mid-flight WindowServer frame — neither the
-/// origin nor the target — without a Dirty Mark, and says so
-/// ("tween-in-flight"). The exemption window covers the tween's measured
-/// upper bound (0.27s) plus margin, far past the landing burst; at
-/// expiry the same fact is judged again.
+/// A WindowGone pass refills the survivors through the direct-write path and
+/// submits every written survivor to the settlement confirmer.
 #[test]
-fn a_tween_echo_absorbs_a_mid_flight_frame_and_expires_into_a_real_change() {
-    // Item #196 ticket 03 removed the real-window tween track, so no write
-    // carries an animation exemption; an ordinary echo still compares its
-    // expected target against the compositor frame and judges a different
-    // frame as a real move.
-    let (mut host, world, _diagnostics) = host_with_state();
-    host.start();
-    settle_frame_animations(&mut host);
-    host.echo_ledger.clear();
-    let _ = host.scheduler.take_for_tick();
-    let from = Rect::new(0.0, 0.0, 100.0, 100.0);
-    let to = Rect::new(20.0, 0.0, 100.0, 100.0);
-    world
-        .borrow_mut()
-        .window_server_frames
-        .insert(WindowId(1), Rect::new(12.0, 0.0, 100.0, 100.0));
-    assert!(host.echo_ledger.arm_round(
-        Instant::now(),
-        WindowId(1),
-        1,
-        slat_domain::FrameTransition {
-            from: Some(from),
-            to,
-        },
-    ));
-    let echo = host
-        .echo_ledger
-        .round_state(WindowId(1))
-        .copied()
-        .expect("the round is armed");
-    assert!(!echo.exempt_tween, "no real-window tween exemption exists");
-    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
-    assert!(
-        host.scheduler.take_for_tick().is_some(),
-        "a frame contradicting the expected target is judged as a real move"
-    );
-}
-
-/// A WindowGone pass refills the survivors through the direct-write path:
-/// one ordinary write per survivor, zero park, and the tween exemption
-/// armed for every written survivor. A mid-flight compositor frame is
-/// absorbed; at expiry the fact is judged again.
-#[test]
-fn a_window_gone_pass_starts_survivor_animations_and_arms_the_guard() {
+fn a_window_gone_pass_starts_survivor_animations_and_submits_writes() {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
@@ -459,17 +405,15 @@ fn a_window_gone_pass_starts_survivor_animations_and_arms_the_guard() {
     );
     host.start();
     settle_frame_animations(&mut host);
-    for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
-        host.on_window_fact(WindowFactChange::Moved(window_id));
-        host.on_window_fact(WindowFactChange::Resized(window_id));
-    }
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
-    host.echo_ledger.clear();
 
     // The removal: window 2 vanishes; the survivors refill the freed
     // space. With equal slots both remaining windows re-slot, and both
     // targets are disjoint from every still-present frame.
+    for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
+        host.write_confirmer.forget(window_id);
+    }
     desktop
         .state()
         .borrow_mut()
@@ -492,32 +436,23 @@ fn a_window_gone_pass_starts_survivor_animations_and_arms_the_guard() {
             .any(|write| write.kind.is_park()),
         "the refill parks behind a Transition cover"
     );
+    settle_frame_animations(&mut host);
     assert!(
-        host.echo_ledger.round_state(WindowId(1)).is_none(),
-        "an untouched survivor arms no echo"
+        host.write_confirmer.is_pending(WindowId(3)),
+        "the survivor's landing write is submitted for settlement: {:?}",
+        host.write_confirmer.pending_window_ids()
     );
-
-    // No real-window tween exists now: a compositor frame contradicting the
-    // expected target is a real move and marks the reconcile.
-    desktop
-        .state()
-        .borrow_mut()
-        .window_server_frames
-        .insert(WindowId(3), Rect::new(0.0, 0.0, 10.0, 10.0));
-    host.on_window_fact(WindowFactChange::Moved(WindowId(3)));
     assert!(
-        host.scheduler
-            .take_for_tick()
-            .is_some_and(|mark| mark.contains(slat_domain::DirtyReason::WindowMoved)),
-        "a frame contradicting the expected target is judged as a real move"
+        !host.write_confirmer.is_pending(WindowId(1)),
+        "an untouched survivor submits no write"
     );
 }
 
 /// With `layoutTransitionAnimation = false` the pass stays instant
-/// (ADR-0042's strategy selection): the writes arm the landing burst, not
-/// the tween exemption.
+/// (ADR-0042's strategy selection) and submits the survivor write for
+/// settlement.
 #[test]
-fn the_instant_configuration_arms_the_burst_not_the_animation_guard() {
+fn the_instant_configuration_submits_the_survivor_write_for_settlement() {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
@@ -531,13 +466,8 @@ fn the_instant_configuration_arms_the_burst_not_the_animation_guard() {
     );
     host.start();
     settle_frame_animations(&mut host);
-    for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
-        host.on_window_fact(WindowFactChange::Moved(window_id));
-        host.on_window_fact(WindowFactChange::Resized(window_id));
-    }
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
-    host.echo_ledger.clear();
 
     desktop
         .state()
@@ -561,25 +491,16 @@ fn the_instant_configuration_arms_the_burst_not_the_animation_guard() {
         vec![WindowId(3)],
         "the instant strategy writes the survivor once, with no tween"
     );
-    let echo = host
-        .echo_ledger
-        .round_state(WindowId(3))
-        .expect("the write armed an echo round");
     assert!(
-        !echo.exempt_tween,
-        "an instant write arms the landing burst, not the tween exemption"
-    );
-    let remaining = echo.suppress_until.duration_since(Instant::now());
-    assert!(
-        remaining <= Duration::from_millis(150),
-        "the burst stays the 100ms landing window: {remaining:?}"
+        host.write_confirmer.is_pending(WindowId(3)),
+        "the instant survivor write is submitted for settlement"
     );
 }
 
 /// `windowFrameAnimation = false` is the direct-write switch, not just
 /// Floating Move's (ticket 04, ADR-0044 §5): the refill writes instant
-/// even though the transition switch is on, and arms the burst, not the
-/// tween exemption.
+/// even though the transition switch is on and submits the write for
+/// settlement.
 #[test]
 fn the_direct_write_switch_off_writes_instant_too() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -595,13 +516,8 @@ fn the_direct_write_switch_off_writes_instant_too() {
     );
     host.start();
     settle_frame_animations(&mut host);
-    for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
-        host.on_window_fact(WindowFactChange::Moved(window_id));
-        host.on_window_fact(WindowFactChange::Resized(window_id));
-    }
     let _ = host.scheduler.take_for_tick();
     writer.writes().borrow_mut().clear();
-    host.echo_ledger.clear();
 
     desktop
         .state()
@@ -625,12 +541,8 @@ fn the_direct_write_switch_off_writes_instant_too() {
         vec![WindowId(3)],
         "the switch off makes the refill an instant write"
     );
-    let echo = host
-        .echo_ledger
-        .round_state(WindowId(3))
-        .expect("the write armed an echo round");
     assert!(
-        !echo.exempt_tween,
-        "an instant write arms the landing burst, not the tween exemption"
+        host.write_confirmer.is_pending(WindowId(3)),
+        "the instant survivor write is submitted for settlement"
     );
 }

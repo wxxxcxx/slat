@@ -78,7 +78,6 @@ fn cancelling_an_invisible_space_slot_drag_clears_that_overlay() {
             .without_layout_facts(),
     );
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
     let handle = slot_drag_handle(&host);
     let center = Point::new(
@@ -136,7 +135,6 @@ fn slot_drag_any_tracked_window_loss_cancels_before_release() {
             &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
         );
         host.apply_current_layout();
-        absorb_settled_layout_echoes(&mut host);
         let _ = host.scheduler.take_for_tick();
 
         let chain_before = current_view(&host.spaces).window_chain().window_ids();
@@ -208,7 +206,6 @@ fn slot_drag_profile_change_cancels_before_the_old_target_can_commit() {
         &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
     );
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let chain_before = current_view(&host.spaces).window_chain().window_ids();
@@ -284,7 +281,6 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
         &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
     );
     host.apply_current_layout();
-    absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
 
     let view = current_view(&host.spaces);
@@ -400,7 +396,6 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
             &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
         );
         host.apply_current_layout();
-        absorb_settled_layout_echoes(&mut host);
         let _ = host.scheduler.take_for_tick();
         let chain_before = current_view(&host.spaces).window_chain().window_ids();
         let writes_before = world.borrow().interactive_writes;

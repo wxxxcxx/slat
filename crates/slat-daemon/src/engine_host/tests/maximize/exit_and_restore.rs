@@ -312,7 +312,6 @@ fn maximize_press_after_exit_uses_the_engine_focus_when_ax_focus_is_unreadable()
 fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readback_writes() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -375,7 +374,6 @@ fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readba
 fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_dialog() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    host.echo_ledger.clear();
     let _ = host.scheduler.take_for_tick();
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));

@@ -36,7 +36,6 @@ where
             self.scheduler
                 .mark_dirty(slat_domain::DirtyReason::WindowVanished);
         }
-        self.echo_ledger.retain_expired(now);
         self.advance_write_settlement();
         // AppKit completion callbacks land on the main run loop between
         // engine iterations; their mailbox is drained on the same boundary
@@ -110,9 +109,10 @@ where
         self.drain_background_space_layout_at(now);
         if let Some(mark) = self.scheduler.take_for_tick() {
             // Yield the main thread to active AppKit stand-in animations when
-            // only non-structural echo/focus reasons arrived, so AX snapshot
-            // recapture does not stutter the 250ms flight. Structural events
-            // (Space/display/window open/close) still reconcile immediately.
+            // only non-structural geometry/focus reasons arrived, so AX
+            // snapshot recapture does not stutter the 250ms flight. Structural
+            // events (Space/display/window open/close) still reconcile
+            // immediately.
             let defer_for_flight = self.has_active_stand_in_flights()
                 && mark.reasons().all(|reason| {
                     matches!(

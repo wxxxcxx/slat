@@ -88,7 +88,6 @@ where
             && old_surface != new_surface
         {
             self.appeared_write_confirmations.remove(&old_surface);
-            self.echo_ledger.forget_surface(old_surface);
             self.write_confirmer.forget(old_surface);
             self.desired_ledger.forget(old_surface);
             self.forget_frame_animation(old_surface);

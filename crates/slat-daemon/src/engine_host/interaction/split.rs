@@ -26,8 +26,8 @@
 use super::*;
 use crate::standin_host::ParkingSuppressionOwner;
 use slat_domain::{
-    FrameTransition, Rect, SlotProfile, StandInMode, StandInPresenter, WriteIntent,
-    calculate_offscreen_rect, cover_transition,
+    Rect, SlotProfile, StandInMode, StandInPresenter, WriteIntent, calculate_offscreen_rect,
+    cover_transition,
 };
 
 /// One dragged cascade window covered by the Split Handle drag.
@@ -139,16 +139,6 @@ where
                 );
                 match self.writer.write(surface, WriteIntent::park(park_at)) {
                     Ok(()) => {
-                        self.echo_ledger.arm_pass_writes(
-                            Instant::now(),
-                            &[(
-                                surface,
-                                FrameTransition {
-                                    from: Some(entry.original_rect),
-                                    to: park_at,
-                                },
-                            )],
-                        );
                         self.submit_desired_writes(&[(
                             surface,
                             Some(entry.original_rect),

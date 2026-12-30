@@ -104,7 +104,6 @@ where
             last_liveness_poll: None,
             vanished_surfaces: BTreeMap::new(),
             snapshot_gate_deferrals: 0,
-            echo_ledger: EchoLedger::new(),
             write_confirmer: slat_platform::WriteSettlementConfirmer::new(),
             desired_ledger: desired::DesiredStateLedger::new(slat_domain::ProcessId(
                 std::process::id() as i32,
