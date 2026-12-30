@@ -4,15 +4,27 @@
 //! `slat_domain::apply_settled_targets_with_transitions`.
 
 use super::SemanticExecutionContext;
+use super::identity_adapters::{IdentityWindowReader, IdentityWindowWriter};
+use super::space_effects::{SpaceEffectBatch, execute_space_effects};
 use crate::identity::WindowIdentityRegistry;
-use slat_core::{Effect, LogicalWindowId, Rect};
+use slat_core::{DisplayId, DisplayTopology, Effect, LogicalWindowId, Rect, SpaceId};
 use slat_domain::{
-    DiagnosticEvent, DiagnosticLevel, DisplayId, LayoutConfig, LayoutMemory, LayoutPassReport,
-    LayoutWindowStatus, LiveWindow, PassFacts, PassOrigin, Point, PresentationBegin, ReadError,
-    SpaceVisibility, WindowFilterOptions, WindowId, WindowLimits, WindowReading, WindowWriteError,
-    WindowWriting, WriteIntent,
+    DiagnosticEvent, DiagnosticLevel, LayoutConfig, LayoutMemory, LayoutPassReport,
+    LayoutWindowStatus, OffscreenCorner, PassFacts, PassOrigin, Point, PresentationBegin,
+    SpaceVisibility, WindowId, WindowWriteError, WriteIntent,
 };
 use std::collections::BTreeMap;
+
+/// Pass-level parameters supplied by [`super::SemanticTilingPipeline`] for one
+/// effect execution pass.
+pub(crate) struct EffectPassParams<'a> {
+    pub(crate) origin: PassOrigin,
+    pub(crate) space_visibility: SpaceVisibility,
+    pub(crate) screen_bounds: Rect,
+    pub(crate) displays: &'a [DisplayTopology],
+    pub(crate) in_flight_origin: Option<SpaceId>,
+    pub(crate) identity: &'a WindowIdentityRegistry,
+}
 
 /// Summary of executing one batch of semantic [`Effect`]s.
 #[derive(Debug, Default)]
@@ -27,6 +39,12 @@ pub(crate) struct EffectExecutionSummary {
     pub(crate) raised_windows: Vec<LogicalWindowId>,
     pub(crate) warped_points: Vec<Point>,
     pub(crate) released_proxies: Vec<LogicalWindowId>,
+    pub(crate) hidden_windows: Vec<LogicalWindowId>,
+    pub(crate) unhidden_windows: Vec<LogicalWindowId>,
+    pub(crate) switched_spaces: Vec<(DisplayId, SpaceId)>,
+    pub(crate) superseded_space_target: Option<SpaceId>,
+    pub(crate) moved_to_space: Vec<(LogicalWindowId, SpaceId)>,
+    pub(crate) indeterminate_space_moves: Vec<(LogicalWindowId, SpaceId)>,
 }
 
 /// Executes declarative [`Effect::Place`] targets with full-target diffing,
@@ -36,6 +54,7 @@ pub(crate) struct EffectExecutionSummary {
 pub(crate) struct PlatformEffectExecutor {
     config: LayoutConfig,
     last_targets: BTreeMap<LogicalWindowId, Rect>,
+    hidden_return_frames: BTreeMap<LogicalWindowId, Rect>,
     memory: LayoutMemory,
 }
 
@@ -44,12 +63,14 @@ impl PlatformEffectExecutor {
         Self {
             config,
             last_targets: BTreeMap::new(),
+            hidden_return_frames: BTreeMap::new(),
             memory: LayoutMemory::default(),
         }
     }
 
     pub(crate) fn forget_window(&mut self, id: LogicalWindowId) {
         self.last_targets.remove(&id);
+        self.hidden_return_frames.remove(&id);
         self.memory.forget(id);
     }
 
@@ -109,22 +130,51 @@ impl PlatformEffectExecutor {
     pub(crate) fn execute_effects(
         &mut self,
         effects: &[Effect],
-        origin: PassOrigin,
-        screen_bounds: Rect,
-        identity: &WindowIdentityRegistry,
+        params: EffectPassParams<'_>,
         ctx: &mut SemanticExecutionContext<'_>,
     ) -> EffectExecutionSummary {
+        let EffectPassParams {
+            origin,
+            space_visibility,
+            screen_bounds,
+            displays,
+            in_flight_origin,
+            identity,
+        } = params;
         let mut targets = Vec::new();
+        let mut hide_targets = Vec::new();
         let mut focus_targets = Vec::new();
         let mut raise_targets = Vec::new();
         let mut warp_targets = Vec::new();
+        let mut space_batch = SpaceEffectBatch {
+            move_to_space: Vec::new(),
+            switch_space: Vec::new(),
+            create_space: Vec::new(),
+            destroy_space: Vec::new(),
+            move_space: Vec::new(),
+        };
         let mut unsupported_effects = 0usize;
         for effect in effects {
             match effect {
                 Effect::Place { id, frame } => targets.push((*id, *frame)),
+                Effect::Hide { id } => hide_targets.push(*id),
                 Effect::Focus { id } => focus_targets.push(*id),
                 Effect::Raise { id } => raise_targets.push(*id),
                 Effect::WarpPointer { point } => warp_targets.push(*point),
+                Effect::MoveToSpace { id, space } => {
+                    space_batch.move_to_space.push((*id, *space));
+                }
+                Effect::SwitchSpace { display, target } => {
+                    space_batch.switch_space.push((display.clone(), *target));
+                }
+                Effect::CreateSpace { display } => {
+                    space_batch.create_space.push(display.clone());
+                }
+                Effect::DestroySpace { space } => space_batch.destroy_space.push(*space),
+                Effect::MoveSpace {
+                    space,
+                    target_index,
+                } => space_batch.move_space.push((*space, *target_index)),
                 other => {
                     unsupported_effects += 1;
                     let mut fields = BTreeMap::new();
@@ -144,7 +194,66 @@ impl PlatformEffectExecutor {
             ..EffectExecutionSummary::default()
         };
 
+        for id in hide_targets {
+            let Some(surface) = identity.active_surface(id) else {
+                report_missing_surface(ctx.diagnostics, "hide", id);
+                continue;
+            };
+            let return_frame = self
+                .last_targets
+                .get(&id)
+                .copied()
+                .or_else(|| {
+                    ctx.desktop
+                        .live_window(surface)
+                        .ok()
+                        .flatten()
+                        .and_then(|live| live.frame)
+                })
+                .unwrap_or(screen_bounds);
+            let park_frame =
+                offscreen_park_frame(screen_bounds, return_frame, self.config.offscreen_corner);
+            match ctx.writer.write(surface, WriteIntent::park(park_frame)) {
+                Ok(()) => {
+                    self.hidden_return_frames.insert(id, return_frame);
+                    self.last_targets.remove(&id);
+                    self.memory.forget(id);
+                    ctx.standins.dismiss(id);
+                    summary.hidden_windows.push(id);
+                }
+                Err(error) => {
+                    report_window_effect_error(
+                        ctx.diagnostics,
+                        "semantic hide park refused",
+                        surface,
+                        &error,
+                    );
+                }
+            }
+        }
+
         if !targets.is_empty() {
+            for &(id, frame) in &targets {
+                if self.hidden_return_frames.remove(&id).is_some() {
+                    match identity.active_surface(id) {
+                        Some(surface) => {
+                            if let Err(error) =
+                                ctx.writer.write(surface, WriteIntent::unpark(frame))
+                            {
+                                report_window_effect_error(
+                                    ctx.diagnostics,
+                                    "semantic unhide unpark refused",
+                                    surface,
+                                    &error,
+                                );
+                            } else {
+                                summary.unhidden_windows.push(id);
+                            }
+                        }
+                        None => report_missing_surface(ctx.diagnostics, "unhide", id),
+                    }
+                }
+            }
             let next_map: BTreeMap<LogicalWindowId, Rect> = targets.iter().copied().collect();
             let departed: Vec<LogicalWindowId> = self
                 .last_targets
@@ -165,7 +274,7 @@ impl PlatformEffectExecutor {
             } else {
                 let facts = PassFacts {
                     origin,
-                    space_visibility: SpaceVisibility::Visible,
+                    space_visibility,
                     screen_bounds,
                     offscreen_corner: self.config.offscreen_corner,
                     standin_fade_out_duration_ms: self.config.standin_fade_out_duration_ms,
@@ -207,9 +316,11 @@ impl PlatformEffectExecutor {
                 summary.report = Some(report);
                 summary.begins = begins;
             }
-        } else if focus_targets.is_empty()
+        } else if summary.hidden_windows.is_empty()
+            && focus_targets.is_empty()
             && raise_targets.is_empty()
             && warp_targets.is_empty()
+            && space_batch.is_empty()
             && unsupported_effects == 0
         {
             summary.skipped_unchanged = true;
@@ -238,6 +349,21 @@ impl PlatformEffectExecutor {
                 report_missing_surface(ctx.diagnostics, "raise", id);
                 continue;
             };
+            // A hidden floating window returning on Maximize exit receives
+            // `Raise` without `Place`; unpark it back to its saved frame first.
+            if let Some(return_frame) = self.hidden_return_frames.remove(&id) {
+                match ctx.writer.write(surface, WriteIntent::unpark(return_frame)) {
+                    Ok(()) => summary.unhidden_windows.push(id),
+                    Err(error) => {
+                        report_window_effect_error(
+                            ctx.diagnostics,
+                            "semantic floating unhide unpark refused",
+                            surface,
+                            &error,
+                        );
+                    }
+                }
+            }
             match ctx.writer.raise(surface) {
                 Ok(()) => summary.raised_windows.push(id),
                 Err(error) => {
@@ -277,11 +403,42 @@ impl PlatformEffectExecutor {
             }
         }
 
+        if !space_batch.is_empty() {
+            execute_space_effects(
+                space_batch,
+                displays,
+                in_flight_origin,
+                identity,
+                ctx,
+                &mut summary,
+            );
+        }
+
         summary
     }
 }
 
-fn report_missing_surface(
+fn offscreen_park_frame(screen_bounds: Rect, reference: Rect, corner: OffscreenCorner) -> Rect {
+    let width = reference.size.width.max(1.0);
+    let height = reference.size.height.max(1.0);
+    let x = match corner {
+        OffscreenCorner::BottomLeft | OffscreenCorner::Left => {
+            screen_bounds.origin.x - width - 100.0
+        }
+        OffscreenCorner::BottomRight | OffscreenCorner::Right => {
+            screen_bounds.origin.x + screen_bounds.size.width + 100.0
+        }
+    };
+    let y = match corner {
+        OffscreenCorner::Left | OffscreenCorner::Right => reference.origin.y,
+        OffscreenCorner::BottomLeft | OffscreenCorner::BottomRight => {
+            screen_bounds.origin.y + screen_bounds.size.height + 100.0
+        }
+    };
+    Rect::new(x, y, width, height)
+}
+
+pub(super) fn report_missing_surface(
     diagnostics: &dyn slat_domain::DiagnosticsReporting,
     action: &str,
     id: LogicalWindowId,
@@ -312,79 +469,4 @@ fn report_window_effect_error(
         fields,
         BTreeMap::new(),
     ));
-}
-
-fn resolve_surface(identity: &WindowIdentityRegistry, logical_as_surface: WindowId) -> WindowId {
-    let logical = LogicalWindowId(u64::from(logical_as_surface.0));
-    identity
-        .active_surface(logical)
-        .unwrap_or(logical_as_surface)
-}
-
-/// Adapts `WindowReading` from `LogicalWindowId` (mapped via transitional u32
-/// surface ids inside `slat-domain`) to the registry's active `SurfaceId`.
-struct IdentityWindowReader<'a> {
-    desktop: &'a dyn WindowReading,
-    identity: &'a WindowIdentityRegistry,
-}
-
-impl WindowReading for IdentityWindowReader<'_> {
-    fn windows(
-        &self,
-        filter: WindowFilterOptions,
-        display: Option<&DisplayId>,
-    ) -> Result<Vec<slat_domain::Window>, ReadError> {
-        self.desktop.windows(filter, display)
-    }
-
-    fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
-        self.desktop
-            .live_window(resolve_surface(self.identity, window_id))
-    }
-
-    fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
-        self.desktop
-            .size_limits(resolve_surface(self.identity, window_id))
-    }
-
-    fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
-        self.desktop.focused_window()
-    }
-
-    fn window_ids_at(&self, point: Point) -> Result<Vec<WindowId>, ReadError> {
-        self.desktop.window_ids_at(point)
-    }
-
-    fn window_server_frame(&self, window_id: WindowId) -> Option<Rect> {
-        self.desktop
-            .window_server_frame(resolve_surface(self.identity, window_id))
-    }
-}
-
-/// Translates `WindowWriting` targets through [`WindowIdentityRegistry`] so the
-/// underlying OS/scripted writer receives the active `SurfaceId`.
-struct IdentityWindowWriter<'a> {
-    writer: &'a dyn WindowWriting,
-    identity: &'a WindowIdentityRegistry,
-}
-
-impl WindowWriting for IdentityWindowWriter<'_> {
-    fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
-        self.writer
-            .write(resolve_surface(self.identity, window_id), intent)
-    }
-
-    fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        self.writer.raise(resolve_surface(self.identity, window_id))
-    }
-
-    fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        self.writer
-            .activate(resolve_surface(self.identity, window_id))
-    }
-
-    fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        self.writer
-            .minimize(resolve_surface(self.identity, window_id))
-    }
 }

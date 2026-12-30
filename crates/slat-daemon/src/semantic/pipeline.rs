@@ -1,15 +1,16 @@
 //! End-to-end semantic tiling vertical slice (`PlatformEventConverger` ->
 //! `CoreMachine` -> `PlatformEffectExecutor`).
 
+use super::executor::EffectPassParams;
 use super::{EchoCheck, EffectExecutionSummary, PlatformEffectExecutor, PlatformEventConverger};
 use slat_core::{
     CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams, CoreMachine,
-    DisplayId, FocusSnapshot, Rect, SpaceId,
+    DisplayId, FocusSnapshot, Rect, SpaceId, SpaceTarget,
 };
 use slat_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, LayoutConfig,
-    LayoutPresentation, LiveWindow, PassOrigin, PointerWriting, StandInPresenter, SurfaceId,
-    WindowReading, WindowWriting,
+    LayoutPresentation, LiveWindow, PassOrigin, PointerWriting, SpaceSwitching, SpaceVisibility,
+    StandInPresenter, SurfaceId, WindowReading, WindowSpaceMoving, WindowWriting,
 };
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -19,6 +20,8 @@ pub(crate) struct SemanticExecutionContext<'a> {
     pub(crate) desktop: &'a dyn WindowReading,
     pub(crate) writer: &'a dyn WindowWriting,
     pub(crate) pointer: Option<&'a dyn PointerWriting>,
+    pub(crate) space_switcher: Option<&'a dyn SpaceSwitching>,
+    pub(crate) space_mover: Option<&'a dyn WindowSpaceMoving>,
     pub(crate) diagnostics: &'a dyn DiagnosticsReporting,
     pub(crate) standins: &'a mut dyn StandInPresenter,
     pub(crate) presentation: &'a mut dyn LayoutPresentation,
@@ -105,17 +108,19 @@ impl SemanticTilingPipeline {
     }
 
     /// Ingest a system focus notification after filtering self-induced
-    /// activation echoes (ADR-0048 Guarantee #4).
+    /// activation echoes (ADR-0048 Guarantee #4). Any layout effects emitted
+    /// by the core (e.g. Maximize auto-exit on sibling focus) are executed.
     pub(crate) fn ingest_focus_changed(
         &mut self,
         surface: Option<SurfaceId>,
-        now: Instant,
-    ) -> EchoCheck {
-        let Some(event) = self.converger.converge_focus_changed(surface, now) else {
-            return EchoCheck::Absorbed;
+        ctx: &mut SemanticExecutionContext<'_>,
+    ) -> (EchoCheck, EffectExecutionSummary) {
+        let Some(event) = self.converger.converge_focus_changed(surface, ctx.now) else {
+            return (EchoCheck::Absorbed, EffectExecutionSummary::default());
         };
-        let _ = self.core.handle_event(event);
-        EchoCheck::NotAnEcho
+        let effects = self.core.handle_event(event);
+        let summary = self.run_effects(&effects, PassOrigin::Reconcile, ctx);
+        (EchoCheck::NotAnEcho, summary)
     }
 
     pub(crate) fn ingest_topology(
@@ -209,6 +214,9 @@ impl SemanticTilingPipeline {
                 None
             }
         };
+        // ADR-0039: accumulate rapid relative SwitchSpace steps from the
+        // platform's in-flight transition target below the semantic boundary.
+        let kind = self.chain_in_flight_space_step(kind);
         let origin = match kind {
             CommandKind::Swap(_) | CommandKind::SwapSlots { .. } => PassOrigin::Swap,
             _ => PassOrigin::Command,
@@ -282,13 +290,25 @@ impl SemanticTilingPipeline {
                 };
             }
         };
+        let space_visibility = self.place_space_visibility(effects);
+        let in_flight = self.converger.in_flight_space_target();
         let summary = self.executor.execute_effects(
             effects,
-            origin,
-            screen_bounds,
-            self.converger.identity(),
+            EffectPassParams {
+                origin,
+                space_visibility,
+                screen_bounds,
+                displays: self.core.displays(),
+                in_flight_origin: in_flight,
+                identity: self.converger.identity(),
+            },
             ctx,
         );
+        if let Some(target) = summary.superseded_space_target {
+            self.converger.begin_space_transition(target);
+        } else if !summary.switched_spaces.is_empty() {
+            self.converger.clear_space_transition();
+        }
         for &(id, frame) in &summary.written_frames {
             self.converger.arm_geometry_echo(id, frame, ctx.now);
         }
@@ -296,6 +316,55 @@ impl SemanticTilingPipeline {
             self.converger.arm_focus_echo(id, ctx.now);
         }
         summary
+    }
+
+    fn chain_in_flight_space_step(&self, kind: CommandKind) -> CommandKind {
+        let Some(in_flight) = self.converger.in_flight_space_target() else {
+            return kind;
+        };
+        let CommandKind::SwitchSpace(ref target) = kind else {
+            return kind;
+        };
+        if !matches!(target, SpaceTarget::Step(_) | SpaceTarget::StepWrap(_)) {
+            return kind;
+        }
+        let infos: Vec<DisplayInfo> = self
+            .core
+            .displays()
+            .iter()
+            .map(slat_core::DisplayTopology::to_display_info)
+            .collect();
+        let Some(display_id) = self
+            .core
+            .active_display()
+            .cloned()
+            .or_else(|| infos.first().map(|d| d.id.clone()))
+        else {
+            return kind;
+        };
+        match slat_core::resolve_space_target_from(&infos, &display_id, target, Some(in_flight)) {
+            Some(resolved) => CommandKind::SwitchSpace(SpaceTarget::Id(resolved.space)),
+            None => kind,
+        }
+    }
+
+    fn place_space_visibility(&self, effects: &[slat_core::Effect]) -> SpaceVisibility {
+        let visible = self.core.visible_spaces();
+        if visible.is_empty() {
+            return SpaceVisibility::Visible;
+        }
+        let any_visible = effects.iter().any(|effect| match effect {
+            slat_core::Effect::Place { id, .. } => self
+                .core
+                .window_facts(*id)
+                .is_some_and(|facts| visible.contains(&facts.space)),
+            _ => false,
+        });
+        if any_visible {
+            SpaceVisibility::Visible
+        } else {
+            SpaceVisibility::Hidden
+        }
     }
 
     fn active_screen_bounds(&self) -> Option<Rect> {

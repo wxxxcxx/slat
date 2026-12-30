@@ -22,6 +22,7 @@ pub(super) struct SpaceTilingState {
     pub(super) reset_snapshot: Option<SlotProfile>,
     pub(super) floating: CoreFloatingLayer,
     pub(super) user_floating: BTreeSet<LogicalWindowId>,
+    pub(super) maximized: Option<LogicalWindowId>,
     pub(super) mru: Vec<LogicalWindowId>,
 }
 
@@ -147,6 +148,14 @@ impl CoreMachine {
         self.spaces.get(&space).map(|state| state.mru.as_slice())
     }
 
+    pub fn maximized_window(&self, space: SpaceId) -> Option<LogicalWindowId> {
+        self.spaces.get(&space).and_then(|state| state.maximized)
+    }
+
+    pub fn is_maximizing(&self, space: SpaceId) -> bool {
+        self.maximized_window(space).is_some()
+    }
+
     /// Asynchronous system-fact entry point.
     ///
     /// Consumes a platform-guaranteed [`CoreEvent`] and returns declarative
@@ -156,10 +165,7 @@ impl CoreMachine {
             CoreEvent::WindowAppeared { facts } => self.on_window_appeared(facts),
             CoreEvent::WindowFactsChanged { facts } => self.on_window_facts_changed(facts),
             CoreEvent::WindowClosed { id } => self.on_window_closed(id),
-            CoreEvent::FocusChanged { focused } => {
-                self.on_focus_changed(focused);
-                Vec::new()
-            }
+            CoreEvent::FocusChanged { focused } => self.on_focus_changed(focused),
             CoreEvent::TopologyChanged {
                 displays,
                 active_display,
@@ -179,13 +185,24 @@ impl CoreMachine {
     /// `command.focus.window` is `None`.
     pub fn handle_command(&mut self, command: CoreCommand) -> (CommandOutcome, Vec<Effect>) {
         if matches!(command.kind, CommandKind::ToggleTiling) {
+            let mut exit_effects = Vec::new();
+            if self.tiling_enabled {
+                let max_spaces: Vec<SpaceId> = self
+                    .spaces
+                    .iter()
+                    .filter_map(|(&space, state)| state.maximized.is_some().then_some(space))
+                    .collect();
+                for space in max_spaces {
+                    exit_effects.extend(self.exit_maximize_in_space(space));
+                }
+            }
             self.tiling_enabled = !self.tiling_enabled;
             let effects = if self.tiling_enabled {
                 self.active_space
                     .map(|space| self.layout_effects_for_space(space))
                     .unwrap_or_default()
             } else {
-                Vec::new()
+                exit_effects
             };
             return (CommandOutcome::Applied { changed: true }, effects);
         }
@@ -197,7 +214,24 @@ impl CoreMachine {
             );
         }
 
-        if command.kind.requires_focused_window() && command.focus.window.is_none() {
+        if command.kind.is_blocked_by_maximize()
+            && self
+                .active_space
+                .is_some_and(|space| self.is_maximizing(space))
+        {
+            return (
+                CommandOutcome::Rejected(CommandRejection::BlockedByMaximize),
+                Vec::new(),
+            );
+        }
+
+        if command.kind.requires_focused_window()
+            && command.focus.window.is_none()
+            && !(matches!(command.kind, CommandKind::Maximize)
+                && self
+                    .active_space
+                    .is_some_and(|space| self.is_maximizing(space)))
+        {
             return (
                 CommandOutcome::Rejected(CommandRejection::NoFocusedWindow),
                 Vec::new(),
@@ -218,112 +252,22 @@ impl CoreMachine {
             CommandKind::Focus(focus_command) => self.cmd_focus(focus_command, &command.focus),
             CommandKind::FocusDisplay(target) => self.cmd_focus_display(&target, &command.focus),
             CommandKind::ToggleFloating => self.cmd_toggle_floating(command.focus.window),
+            CommandKind::Maximize => self.cmd_maximize(command.focus.window),
+            CommandKind::SwitchSpace(ref target) => self.cmd_switch_space(target, &command.focus),
+            CommandKind::MoveToSpace { ref target, follow } => {
+                self.cmd_move_to_space(target, follow, &command.focus)
+            }
+            CommandKind::MoveToDisplay { ref target, follow } => {
+                self.cmd_move_to_display(target, follow, &command.focus)
+            }
+            CommandKind::CreateSpace => self.cmd_create_space(&command.focus),
+            CommandKind::DestroySpace(target) => self.cmd_destroy_space(target, &command.focus),
+            CommandKind::MoveSpace(target) => self.cmd_move_space(target, &command.focus),
             _ => (
                 CommandOutcome::Rejected(CommandRejection::NotImplemented),
                 Vec::new(),
             ),
         }
-    }
-
-    fn on_window_appeared(&mut self, facts: WindowFacts) -> Vec<Effect> {
-        if self.windows.get(&facts.id) == Some(&facts) {
-            return Vec::new();
-        }
-        let id = facts.id;
-        self.windows.insert(id, facts.clone());
-        self.classify_appeared_window(&facts)
-    }
-
-    fn on_window_facts_changed(&mut self, facts: WindowFacts) -> Vec<Effect> {
-        if self.windows.get(&facts.id) == Some(&facts) {
-            return Vec::new();
-        }
-        let id = facts.id;
-        let new_space = facts.space;
-        let old_space = self
-            .windows
-            .insert(id, facts.clone())
-            .map(|prev| prev.space);
-
-        let mut affected_spaces = Vec::new();
-        if let Some(prev_space) = old_space
-            && prev_space != new_space
-        {
-            if let Some(prev_state) = self.spaces.get_mut(&prev_space) {
-                prev_state.mru.retain(|existing| *existing != id);
-                prev_state.floating.remove(id);
-                prev_state.user_floating.remove(&id);
-            }
-            if self.remove_from_chain(prev_space, id) {
-                affected_spaces.push(prev_space);
-            }
-        }
-
-        let class = self.effective_window_class(new_space, &facts);
-        match class {
-            WindowClass::Tiled => {
-                if let Some(state) = self.spaces.get_mut(&new_space) {
-                    state.floating.remove(id);
-                }
-                self.add_to_chain(new_space, id);
-                affected_spaces.push(new_space);
-            }
-            WindowClass::Floating => {
-                if self.remove_from_chain(new_space, id) {
-                    affected_spaces.push(new_space);
-                }
-                let state = self.spaces.entry(new_space).or_default();
-                if !state.floating.contains(id) {
-                    state.floating.add(id);
-                }
-            }
-            WindowClass::Ignored => {
-                if self.remove_from_chain(new_space, id) {
-                    affected_spaces.push(new_space);
-                }
-                if let Some(state) = self.spaces.get_mut(&new_space) {
-                    state.floating.remove(id);
-                }
-            }
-        }
-
-        let mut effects = Vec::new();
-        for space in affected_spaces {
-            effects.extend(self.layout_effects_for_space(space));
-        }
-        effects
-    }
-
-    fn on_window_closed(&mut self, id: LogicalWindowId) -> Vec<Effect> {
-        let Some(removed) = self.windows.remove(&id) else {
-            return Vec::new();
-        };
-        self.rule_decisions.remove(id);
-        self.rule_class_overrides.remove(&id);
-        if let Some(state) = self.spaces.get_mut(&removed.space) {
-            state.mru.retain(|existing| *existing != id);
-            state.floating.remove(id);
-            state.user_floating.remove(&id);
-        }
-        if self.remove_from_chain(removed.space, id) {
-            return self.layout_effects_for_space(removed.space);
-        }
-        Vec::new()
-    }
-
-    fn on_focus_changed(&mut self, focused: Option<LogicalWindowId>) {
-        let Some(id) = focused else {
-            return;
-        };
-        let Some(space) = self.windows.get(&id).map(|facts| facts.space) else {
-            return;
-        };
-        if let Some(state) = self.spaces.get_mut(&space)
-            && state.floating.contains(id)
-        {
-            state.floating.touch_recency(id);
-        }
-        self.touch_mru(space, id);
     }
 
     fn on_topology_changed(
@@ -352,11 +296,15 @@ impl CoreMachine {
         if self.visible_spaces == visible_spaces && self.active_space == active_space {
             return Vec::new();
         }
+        let mut effects = self.exit_maximize_on_hidden_spaces(&visible_spaces);
         self.visible_spaces = visible_spaces;
         self.active_space = active_space;
-        self.active_space
-            .map(|space| self.layout_effects_for_space(space))
-            .unwrap_or_default()
+        if let Some(space) = self.active_space
+            && !self.is_maximizing(space)
+        {
+            effects.extend(self.layout_effects_for_space(space));
+        }
+        effects
     }
 
     pub(super) fn add_to_chain(&mut self, space: SpaceId, id: LogicalWindowId) {

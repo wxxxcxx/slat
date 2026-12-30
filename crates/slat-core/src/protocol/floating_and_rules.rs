@@ -104,6 +104,11 @@ impl CoreMachine {
                 effects
             }
             WindowClass::Tiled => {
+                // A new standard tiled window joining a maximizing Space exits
+                // Maximize so the new window is laid out alongside the chain.
+                if let Some(state) = self.spaces.get_mut(&target_space) {
+                    state.maximized = None;
+                }
                 if let Some(slot_index) = requested_slot {
                     self.insert_into_chain_at(target_space, id, slot_index);
                 } else {

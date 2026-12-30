@@ -84,6 +84,13 @@ impl WindowFacts {
     pub const fn is_tiling_eligible(&self) -> bool {
         self.is_manageable() && self.is_standard && self.is_resizable && self.has_titlebar
     }
+
+    /// Whether the window can enter per-window Maximize (standard, manageable,
+    /// and resizable). Non-standard sheets, dialogs, and fixed-size windows
+    /// are rejected at the semantic boundary.
+    pub const fn is_maximizable(&self) -> bool {
+        self.is_manageable() && self.is_standard && self.is_resizable
+    }
 }
 
 /// Semantic system facts pushed into the pure core state machine.

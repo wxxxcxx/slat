@@ -11,12 +11,19 @@ mod floating_and_rules;
 mod focus_commands;
 mod layout;
 mod machine;
+mod maximize_commands;
+mod space_commands;
 mod tiling_commands;
+mod window_events;
 
 #[cfg(test)]
 mod floating_tests;
 #[cfg(test)]
 mod focus_tests;
+#[cfg(test)]
+mod maximize_tests;
+#[cfg(test)]
+mod space_tests;
 #[cfg(test)]
 mod tests;
 

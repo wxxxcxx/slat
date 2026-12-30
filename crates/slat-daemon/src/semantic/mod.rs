@@ -4,7 +4,9 @@
 
 mod converger;
 mod executor;
+mod identity_adapters;
 mod pipeline;
+mod space_effects;
 #[cfg(test)]
 mod tests;
 

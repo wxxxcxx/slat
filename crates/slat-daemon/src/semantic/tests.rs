@@ -137,6 +137,8 @@ fn single_space_vertical_slice_open_swap_ratio_and_close_via_semantic_pipeline()
         desktop: &desktop,
         writer: &writer,
         pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -279,6 +281,8 @@ fn single_space_vertical_slice_open_swap_ratio_and_close_via_semantic_pipeline()
         desktop: &desktop,
         writer: &writer,
         pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut flight_presentation,
@@ -303,6 +307,8 @@ fn single_space_vertical_slice_open_swap_ratio_and_close_via_semantic_pipeline()
         desktop: &desktop,
         writer: &writer,
         pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -336,6 +342,8 @@ fn three_state_rendering_absorbs_window_limits_and_retires_standin_on_close() {
         desktop: &desktop,
         writer: &writer,
         pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -379,6 +387,8 @@ fn three_state_rendering_absorbs_window_limits_and_retires_standin_on_close() {
         desktop: &desktop,
         writer: &writer,
         pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -403,6 +413,8 @@ fn platform_event_guarantees_identity_consistency_and_non_regression() {
         desktop: &desktop,
         writer: &writer,
         pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -530,6 +542,8 @@ fn focus_raise_warp_and_focus_echo_suppression_via_semantic_pipeline() {
         desktop: &desktop,
         writer: &writer,
         pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -560,13 +574,19 @@ fn focus_raise_warp_and_focus_echo_suppression_via_semantic_pipeline() {
     assert_eq!(desktop.state().borrow().pointer, summary.warped_points[0]);
 
     // Self-induced activation echo within 100ms is absorbed (Guarantee #4).
+    ctx.now = now + Duration::from_millis(20);
     assert_eq!(
-        pipeline.ingest_focus_changed(Some(WindowId(20)), now + Duration::from_millis(20)),
+        pipeline
+            .ingest_focus_changed(Some(WindowId(20)), &mut ctx)
+            .0,
         EchoCheck::Absorbed
     );
     // An independent user focus change to Window 10 is forwarded to core MRU.
+    ctx.now = now + Duration::from_millis(30);
     assert_eq!(
-        pipeline.ingest_focus_changed(Some(WindowId(10)), now + Duration::from_millis(30)),
+        pipeline
+            .ingest_focus_changed(Some(WindowId(10)), &mut ctx)
+            .0,
         EchoCheck::NotAnEcho
     );
     let id1 = pipeline
@@ -614,6 +634,8 @@ fn focus_raise_warp_and_focus_echo_suppression_via_semantic_pipeline() {
         desktop: &unreadable,
         writer: &writer,
         pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
         diagnostics: &diagnostics,
         standins: &mut standins,
         presentation: &mut presentation,
@@ -669,6 +691,8 @@ fn toggle_floating_releases_snapshot_proxy_and_window_rules_classify_via_semanti
             desktop: &desktop,
             writer: &writer,
             pointer: Some(&desktop),
+            space_switcher: Some(&desktop),
+            space_mover: Some(&desktop),
             diagnostics: &diagnostics,
             standins: &mut standins,
             presentation: &mut presentation,
@@ -704,6 +728,8 @@ fn toggle_floating_releases_snapshot_proxy_and_window_rules_classify_via_semanti
             desktop: &desktop,
             writer: &writer,
             pointer: Some(&desktop),
+            space_switcher: Some(&desktop),
+            space_mover: Some(&desktop),
             diagnostics: &diagnostics,
             standins: &mut standins,
             presentation: &mut presentation,
@@ -730,6 +756,8 @@ fn toggle_floating_releases_snapshot_proxy_and_window_rules_classify_via_semanti
             desktop: &desktop,
             writer: &writer,
             pointer: Some(&desktop),
+            space_switcher: Some(&desktop),
+            space_mover: Some(&desktop),
             diagnostics: &diagnostics,
             standins: &mut standins,
             presentation: &mut presentation,
@@ -739,4 +767,155 @@ fn toggle_floating_releases_snapshot_proxy_and_window_rules_classify_via_semanti
     };
     assert_eq!(outcome, CommandOutcome::Applied { changed: true });
     assert!(pipeline.core().window_chain(space).unwrap().contains(id_w2));
+}
+
+#[test]
+fn maximize_place_hide_and_focus_auto_exit_via_semantic_pipeline() {
+    let space = SpaceId(1);
+    let now = Instant::now();
+    let desktop = ScriptedDesktop::default();
+    let writer = ScriptedWindowWriter::default();
+    let diagnostics = RecordingDiagnostics::default();
+    let mut standins = RecordingStandIns::default();
+    let mut presentation = InstantPresentation;
+    let mut pipeline = SemanticTilingPipeline::new(zero_padding_config());
+
+    let display = display_info(space, 1000.0, 800.0);
+    desktop.state().borrow_mut().displays = vec![display.clone()];
+    let w1 = live_window(10, 100, Rect::new(0.0, 0.0, 500.0, 800.0), "One");
+    let w2 = live_window(20, 100, Rect::new(500.0, 0.0, 500.0, 800.0), "Two");
+    upsert_live_window(&desktop, w1.clone());
+    upsert_live_window(&desktop, w2.clone());
+    set_limits(&desktop, WindowId(10), WindowLimits::unconstrained());
+    set_limits(&desktop, WindowId(20), WindowLimits::unconstrained());
+
+    let mut ctx = SemanticExecutionContext {
+        desktop: &desktop,
+        writer: &writer,
+        pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
+        diagnostics: &diagnostics,
+        standins: &mut standins,
+        presentation: &mut presentation,
+        now,
+    };
+    pipeline.ingest_topology(1, &[display], Some(DisplayId("main".into())), &mut ctx);
+    pipeline.ingest_window(1, &w1, space, None, &mut ctx);
+    pipeline.ingest_window(2, &w2, space, None, &mut ctx);
+
+    let id1 = pipeline
+        .converger()
+        .logical_id_for_surface(WindowId(10))
+        .unwrap();
+    let id2 = pipeline
+        .converger()
+        .logical_id_for_surface(WindowId(20))
+        .unwrap();
+
+    // Enter Maximize on w1: parks sibling w2 offscreen and maximizes w1 to full frame.
+    writer.writes().borrow_mut().clear();
+    set_focused(&desktop, Some(WindowId(10)));
+    let (outcome, summary) = pipeline.dispatch_command(CommandKind::Maximize, &mut ctx);
+    assert_eq!(outcome, CommandOutcome::Applied { changed: true });
+    assert_eq!(summary.hidden_windows, vec![id2]);
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|w| w.window_id == WindowId(20) && w.kind.is_park())
+    );
+    assert_eq!(pipeline.core().maximized_window(space), Some(id1));
+
+    // Focusing hidden sibling w2 auto-exits Maximize and unparks w2.
+    writer.writes().borrow_mut().clear();
+    ctx.now = now + Duration::from_millis(200);
+    let (echo, summary) = pipeline.ingest_focus_changed(Some(WindowId(20)), &mut ctx);
+    assert_eq!(echo, EchoCheck::NotAnEcho);
+    assert_eq!(pipeline.core().maximized_window(space), None);
+    assert_eq!(summary.unhidden_windows, vec![id2]);
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|w| w.window_id == WindowId(20) && w.kind.is_unpark())
+    );
+}
+
+#[test]
+fn space_switch_temporal_convergence_and_move_via_semantic_pipeline() {
+    let space1 = SpaceId(1);
+    let space2 = SpaceId(2);
+    let now = Instant::now();
+    let desktop = ScriptedDesktop::default();
+    let writer = ScriptedWindowWriter::default();
+    let diagnostics = RecordingDiagnostics::default();
+    let mut standins = RecordingStandIns::default();
+    let mut presentation = InstantPresentation;
+    let mut pipeline = SemanticTilingPipeline::new(zero_padding_config());
+
+    let mut display = display_info(space1, 1000.0, 800.0);
+    display.spaces = Some(vec![
+        SpaceInfo {
+            id: space1,
+            kind: SpaceType::UserDesktop,
+        },
+        SpaceInfo {
+            id: space2,
+            kind: SpaceType::UserDesktop,
+        },
+    ]);
+    desktop.state().borrow_mut().displays = vec![display.clone()];
+    // Script Superseded on the first switch_space call so ADR-0039 / Guarantee #5
+    // arms in-flight temporal convergence below the semantic boundary.
+    desktop
+        .state()
+        .borrow_mut()
+        .space_switch_outcomes
+        .push_back(slat_core::SpaceSwitchOutcome::Superseded);
+
+    let mut ctx = SemanticExecutionContext {
+        desktop: &desktop,
+        writer: &writer,
+        pointer: Some(&desktop),
+        space_switcher: Some(&desktop),
+        space_mover: Some(&desktop),
+        diagnostics: &diagnostics,
+        standins: &mut standins,
+        presentation: &mut presentation,
+        now,
+    };
+    pipeline.ingest_topology(
+        1,
+        &[display.clone()],
+        Some(DisplayId("main".into())),
+        &mut ctx,
+    );
+
+    let (outcome, summary) = pipeline.dispatch_command(
+        CommandKind::SwitchSpace(slat_core::SpaceTarget::Step(slat_core::SpaceStep::Next)),
+        &mut ctx,
+    );
+    assert_eq!(outcome, CommandOutcome::Applied { changed: true });
+    assert_eq!(summary.superseded_space_target, Some(space2));
+    assert_eq!(pipeline.converger().in_flight_space_target(), Some(space2));
+
+    // Guarantee #5: intermediate pre-transition snapshot still showing space1 is suppressed.
+    let mid = pipeline.ingest_topology(
+        2,
+        &[display.clone()],
+        Some(DisplayId("main".into())),
+        &mut ctx,
+    );
+    assert!(mid.skipped_unchanged);
+    assert_eq!(pipeline.core().displays()[0].current_space, Some(space1));
+
+    // Once target space2 lands, the converged topology is delivered to core.
+    let mut landed = display;
+    landed.current_space = Some(space2);
+    pipeline.ingest_topology(3, &[landed], Some(DisplayId("main".into())), &mut ctx);
+    assert_eq!(pipeline.converger().in_flight_space_target(), None);
+    assert_eq!(pipeline.core().displays()[0].current_space, Some(space2));
 }

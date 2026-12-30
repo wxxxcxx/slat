@@ -52,6 +52,7 @@ pub(crate) struct PlatformEventConverger {
     windows: BTreeMap<LogicalWindowId, ConvergedWindowRecord>,
     echoes: BTreeMap<LogicalWindowId, ArmedEcho>,
     focus_echo: Option<ArmedFocusEcho>,
+    in_flight_space_target: Option<SpaceId>,
 }
 
 impl PlatformEventConverger {
@@ -132,11 +133,27 @@ impl PlatformEventConverger {
         }
     }
 
+    /// Record an unconfirmed in-flight Space transition target (ADR-0039 /
+    /// ADR-0048 Guarantee #5). Intermediate topology snapshots still showing
+    /// the pre-transition Space are suppressed until `target` lands.
+    pub(crate) fn begin_space_transition(&mut self, target: SpaceId) {
+        self.in_flight_space_target = Some(target);
+    }
+
+    pub(crate) fn in_flight_space_target(&self) -> Option<SpaceId> {
+        self.in_flight_space_target
+    }
+
+    pub(crate) fn clear_space_transition(&mut self) {
+        self.in_flight_space_target = None;
+    }
+
     /// Converge a display topology read into `CoreEvent::TopologyChanged`.
     ///
-    /// Guarantees #2 and #3: drops snapshots with unreadable Space inventories
-    /// (`spaces: None`), rejects stale generations, and suppresses identical
-    /// repeats.
+    /// Guarantees #2, #3, and #5: drops snapshots with unreadable Space
+    /// inventories (`spaces: None`), rejects stale generations, suppresses
+    /// pre-transition snapshots while a Space switch is in flight, and
+    /// suppresses identical repeats.
     pub(crate) fn converge_topology(
         &mut self,
         generation: u64,
@@ -145,6 +162,15 @@ impl PlatformEventConverger {
     ) -> Option<CoreEvent> {
         if generation < self.topology_generation {
             return None;
+        }
+        if let Some(target) = self.in_flight_space_target {
+            let landed = displays
+                .iter()
+                .any(|display| display.current_space == Some(target));
+            if !landed {
+                return None;
+            }
+            self.in_flight_space_target = None;
         }
         let mut converged = Vec::with_capacity(displays.len());
         for display in displays {

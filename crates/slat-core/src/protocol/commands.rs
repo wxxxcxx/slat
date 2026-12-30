@@ -116,6 +116,22 @@ impl CommandKind {
         )
     }
 
+    /// Whether this command is blocked while the active Space is in Maximize.
+    pub const fn is_blocked_by_maximize(&self) -> bool {
+        matches!(
+            self,
+            Self::Swap(_)
+                | Self::SwapSlots { .. }
+                | Self::InsertFocused(_)
+                | Self::InsertWindow { .. }
+                | Self::AdjustLayoutRatio(_)
+                | Self::SetSlotProfileRatio { .. }
+                | Self::ResetSlotProfile
+                | Self::UndoSlotProfileReset
+                | Self::Focus(_)
+        )
+    }
+
     /// Whether this command requires a readable live focused window
     /// (fail-closed when `FocusSnapshot::window` is `None`).
     pub const fn requires_focused_window(&self) -> bool {
