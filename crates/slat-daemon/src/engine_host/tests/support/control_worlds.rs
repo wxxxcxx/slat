@@ -91,7 +91,7 @@ pub(crate) fn minimize_control_center() -> Point {
     let layout = slat_platform_macos::standin_control_cluster(
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         &StandInControl::ALL,
-        &slat_platform_api::legacy::StandInControlsPresentationSpec::default(),
+        &slat_platform_macos::StandInControlsPresentationSpec::default(),
     )
     .expect("the fixture stand-in fits the cluster");
     let button = layout
@@ -112,7 +112,7 @@ fn control_center(control: StandInControl) -> Point {
     let layout = slat_platform_macos::standin_control_cluster(
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         &StandInControl::ALL,
-        &slat_platform_api::legacy::StandInControlsPresentationSpec::default(),
+        &slat_platform_macos::StandInControlsPresentationSpec::default(),
     )
     .expect("the fixture stand-in fits the cluster");
     let button = layout

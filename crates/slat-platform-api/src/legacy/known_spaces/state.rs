@@ -1,8 +1,10 @@
 use super::types::{MaximizeExit, MaximizeLayer, MaximizeState};
+use crate::legacy::floating::FloatingClassificationCache;
 use crate::legacy::{
-    ContainerId, ContainerTree, FloatingLayer, FocusOwner, LayoutConfig, LayoutMemory,
-    LogicalWindowId, Rect, SlotProfile, WindowChain, WindowChainEntry, spine_tree,
+    ContainerId, ContainerTree, FocusOwner, LayoutConfig, LayoutMemory, LogicalWindowId, Rect,
+    SlotProfile, WindowChain, WindowChainEntry, spine_tree,
 };
+use slat_core::CoreFloatingLayer;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One Known Space's complete engine state.
@@ -16,7 +18,8 @@ pub struct KnownSpaceState {
     pub(in crate::legacy::known_spaces) window_chain: WindowChain,
     pub(in crate::legacy::known_spaces) slot_profile: SlotProfile,
     pub(in crate::legacy::known_spaces) departure_slots: BTreeMap<LogicalWindowId, usize>,
-    pub(in crate::legacy::known_spaces) floating_layer: FloatingLayer,
+    pub(in crate::legacy::known_spaces) floating_layer: CoreFloatingLayer,
+    pub(in crate::legacy::known_spaces) floating_classes: FloatingClassificationCache,
     pub(in crate::legacy::known_spaces) user_floating: BTreeSet<LogicalWindowId>,
     pub(in crate::legacy::known_spaces) layout_memory: LayoutMemory,
     pub(in crate::legacy::known_spaces) maximize: Option<MaximizeState>,
@@ -28,7 +31,8 @@ impl KnownSpaceState {
             window_chain: WindowChain::default(),
             slot_profile,
             departure_slots: BTreeMap::new(),
-            floating_layer: FloatingLayer::new(),
+            floating_layer: CoreFloatingLayer::new(),
+            floating_classes: FloatingClassificationCache::default(),
             user_floating: BTreeSet::new(),
             layout_memory: LayoutMemory::default(),
             maximize: None,
@@ -157,6 +161,7 @@ impl KnownSpaceState {
                 .truncate_len(self.window_chain.len().saturating_sub(1));
         }
         self.floating_layer.remove(window_id);
+        self.floating_classes.remove(window_id);
         self.user_floating.remove(&window_id);
         self.layout_memory.forget(window_id);
         if let Some(maximize) = &mut self.maximize
@@ -196,6 +201,7 @@ impl KnownSpaceState {
     ) {
         self.remove_tiling_window_at(window_id, departure_slot);
         self.floating_layer.remove(window_id);
+        self.floating_classes.remove(window_id);
         self.user_floating.remove(&window_id);
         self.layout_memory.forget(window_id);
         // A vanished maximize target keeps the transient record one tick so

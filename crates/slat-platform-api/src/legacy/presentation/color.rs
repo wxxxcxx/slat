@@ -1,17 +1,29 @@
+//! Cross-OS presentation colour values shared by configuration and macOS specs.
+
+/// One user-configurable backdrop colour.
+///
+/// Semantic names keep the platform system colour and resolve alpha from the
+/// style (`background` tints stay translucent, borders stay opaque); hex values
+/// carry their own alpha so an explicit `#RRGGBBAA` is never reinterpreted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PresentationMaterial {
-    HudWindow,
+pub enum BackdropColor {
+    None,
+    Semantic(PresentationColor),
+    Rgba(u8, u8, u8, u8),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PresentationBlending {
-    BehindWindow,
-    WithinWindow,
-}
+impl BackdropColor {
+    pub const fn is_none(self) -> bool {
+        matches!(self, Self::None)
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PresentationState {
-    Active,
+    pub const fn alpha(self, semantic_alpha: f64) -> f64 {
+        match self {
+            Self::None => 0.0,
+            Self::Semantic(_) => semantic_alpha,
+            Self::Rgba(_, _, _, alpha) => alpha as f64 / 255.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,25 +56,4 @@ impl PresentationColor {
         let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round();
         Self::Rgba(red, green, blue, alpha as u8)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PresentationWindowLevel {
-    Normal,
-    Floating,
-    /// `NSStatusWindowLevel` (above menu bar & Space-switch compositing layer,
-    /// so one cross-Space Toast stays pinned on screen across Space slides).
-    Status,
-    BelowNormal(u32),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PresentationCollectionBehavior {
-    pub transient: bool,
-    pub ignores_cycle: bool,
-    pub can_join_all_spaces: bool,
-    /// `NSWindowCollectionBehaviorFullScreenAuxiliary`: the window may show
-    /// over another application's native full-screen Space. False for every
-    /// per-Space window (Overlay, Underlay, Proxy, Stand-in).
-    pub full_screen_auxiliary: bool,
 }

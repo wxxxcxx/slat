@@ -2,9 +2,9 @@ use super::super::state::KnownSpaceState;
 use super::super::types::{KnownSpaceSwitchOutcome, SpaceCreationOutcome};
 use super::super::view::KnownSpaceView;
 use crate::legacy::{
-    ContainerTree, FloatingLayer, LayoutConfig, LayoutMemory, LogicalWindowId, SlotProfile,
-    SpaceId, WindowClass,
+    ContainerTree, LayoutConfig, LayoutMemory, LogicalWindowId, SlotProfile, SpaceId, WindowClass,
 };
+use slat_core::CoreFloatingLayer;
 use std::collections::BTreeMap;
 
 /// The current Known Space and every known [`KnownSpaceState`].
@@ -114,7 +114,7 @@ impl KnownSpaces {
         self.view(space).map(|view| view.spine_tree())
     }
 
-    pub fn floating_layer_for_space(&self, space: SpaceId) -> Option<&FloatingLayer> {
+    pub fn floating_layer_for_space(&self, space: SpaceId) -> Option<&CoreFloatingLayer> {
         self.spaces.get(&space).map(|state| &state.floating_layer)
     }
 

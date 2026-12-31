@@ -13,8 +13,8 @@ mod tests;
 
 pub use slat_platform_api::{PointerCursor, SplitDividerState, SplitHandlePlacement};
 pub use split_divider::{
-    RAIL_FADE_LOCATIONS, SplitDividerHover, divider_line_thickness, divider_pill_length,
-    divider_rect, divider_thickness, seam_gap,
+    RAIL_FADE_LOCATIONS, divider_line_thickness, divider_pill_length, divider_rect,
+    divider_thickness, seam_gap,
 };
 
 use crate::legacy::{
@@ -62,8 +62,8 @@ pub trait InteractionPresenting {
         _display: &crate::legacy::DisplayId,
         _display_frame: Rect,
         _visible_frame: Rect,
-        _text: &crate::legacy::ToastText,
-        _spec: &crate::legacy::ToastPresentationSpec,
+        _text: &slat_platform_api::ToastText,
+        _spec: &slat_platform_api::ToastSpec,
     ) {
     }
     /// Keeps one resident Toast window per active display: new displays get a

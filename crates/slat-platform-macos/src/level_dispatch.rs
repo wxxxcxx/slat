@@ -10,10 +10,11 @@
 //! daemon's reveal verdict says so. This module owns the only handle to the
 //! shared presenters and forwards the port calls.
 
+use crate::presentation_specs::BackdropPresentationSpec;
 use crate::{SystemInteraction, SystemUnderlay};
 use slat_platform_api::legacy::{
-    BackdropPresentationSpec, BackdropPresenting, BackdropSurface, InteractionPresenting,
-    PointerCursor, SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, route_backdrop_surfaces,
+    BackdropPresenting, BackdropRouting, BackdropSurface, InteractionPresenting, PointerCursor,
+    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement,
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -104,8 +105,8 @@ impl InteractionPresenting for SharedInteraction {
         display: &slat_platform_api::legacy::DisplayId,
         display_frame: slat_platform_api::legacy::Rect,
         visible_frame: slat_platform_api::legacy::Rect,
-        text: &slat_platform_api::legacy::ToastText,
-        spec: &slat_platform_api::legacy::ToastPresentationSpec,
+        text: &slat_platform_api::ToastText,
+        spec: &slat_platform_api::ToastSpec,
     ) {
         // A Toast lives on its own resident cross-Space window, one per
         // display: it is not a member of any Space's Overlay and never joins
@@ -170,7 +171,15 @@ impl LevelDispatchBackdrop {
 
 impl BackdropPresenting for LevelDispatchBackdrop {
     fn present(&mut self, space: Option<SpaceId>, surfaces: &[BackdropSurface]) {
-        let routing = route_backdrop_surfaces(&self.presentation, surfaces);
+        let mut routing = BackdropRouting::default();
+        for surface in surfaces {
+            if self.presentation.band_style(surface.state).is_some() {
+                routing.band.push(*surface);
+            }
+            if self.presentation.overlay_paint(surface.state).is_some() {
+                routing.overlay.push(*surface);
+            }
+        }
         self.band.borrow_mut().present(space, &routing.band);
         self.overlay
             .borrow_mut()

@@ -11,15 +11,14 @@
 //! Dismissal hides; the daemon moves a shown proxy directly or retires it on
 //! failure (ADR-0024 amendment, ADR-0038 §5).
 
+use crate::appkit::{PresentationCollectionBehavior, PresentationWindowLevel};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSWindow, NSWindowAnimationBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use slat_platform_api::legacy::{
-    PresentationCollectionBehavior, PresentationWindowLevel, SpaceId, WindowId,
-};
+use slat_platform_api::legacy::{SpaceId, WindowId};
 use std::collections::BTreeMap;
 
 /// Slat-owned proxy windows never inherit AppKit's orderFront/orderOut

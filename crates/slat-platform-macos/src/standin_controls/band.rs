@@ -1,4 +1,5 @@
 use super::layout::standin_control_plateau_size;
+use crate::presentation_specs::{BAND_VEIL_PLATEAU_TRANSITION, StandInControlsPresentationSpec};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::NSImage;
@@ -9,10 +10,7 @@ use objc2_core_graphics::{
 };
 use objc2_image_io::CGImageSource;
 use slat_core::{Rect, Size};
-use slat_platform_api::legacy::{
-    BAND_VEIL_PLATEAU_TRANSITION, PresentationColor, StandInControl,
-    StandInControlsPresentationSpec,
-};
+use slat_platform_api::legacy::{PresentationColor, StandInControl};
 
 /// The band's crop of the stretched snapshot. The stand-in stretches the
 /// screenshot across its bounds, so the band's top-left rect maps linearly

@@ -1,18 +1,17 @@
 //! Resident-mode stand-in chrome: a light dim veil and a compact `Preview`
 //! badge pill at the top-right corner (Item 202, Scheme 1). Every token comes from
-//! [`slat_platform_api::legacy::StandInResidentChromeSpec`]; this adapter only maps them to
+//! [`crate::presentation_specs::StandInResidentChromeSpec`]; this adapter only maps them to
 //! Core Animation layers.
 
 use crate::presentation;
+use crate::presentation_specs::{StandInResidentChromeSpec, standin_resident_chrome_layout};
 use crate::standin_controls::band::flipped_frame;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
 use objc2_quartz_core::{CAAutoresizingMask, CALayer, CATextLayer, kCAAlignmentCenter};
-use slat_platform_api::legacy::{
-    Rect, Size, StandInResidentChromeSpec, standin_resident_chrome_layout,
-};
+use slat_platform_api::legacy::{Rect, Size};
 
 pub(crate) struct ResidentChromeLayers {
     spec: StandInResidentChromeSpec,

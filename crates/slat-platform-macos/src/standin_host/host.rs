@@ -67,7 +67,7 @@ impl StandInHost {
             space_reconciler: StandInSpaceReconciler::default(),
             default_test_ports: false,
             controls: StandInControlsState::new(
-                slat_platform_api::legacy::StandInControlsPresentationSpec::default(),
+                crate::presentation_specs::StandInControlsPresentationSpec::default(),
             ),
         }
     }

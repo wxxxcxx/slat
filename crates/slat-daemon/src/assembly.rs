@@ -2,11 +2,10 @@
 //! package and injects it here, so the daemon never names macOS types.
 
 use slat_platform_api::legacy::{
-    BackdropPresentationSpec, Capture, DiagnosticsReporting, DisplayAndSpaceReading,
+    BackdropConfig, Capture, DiagnosticsReporting, DisplayAndSpaceReading,
     InteractionPresentationSpec, KeyBinding, PointerEventObserving, PointerReading, PointerWriting,
-    SpaceSwitching, StageManagerObserving, StandInControlsPresentationSpec,
-    StandInPresentationSpec, StandInPresenter, StandInResidentChromeSpec, SystemEventObserving,
-    WindowObserving, WindowReading, WindowSpaceMoving, WindowWriting,
+    SpaceSwitching, StageManagerObserving, StandInPresenter, SystemEventObserving, WindowObserving,
+    WindowReading, WindowSpaceMoving, WindowWriting,
 };
 use slat_platform_api::{HotkeyStartReport, SnapshotRuntime, SnapshotWake, StandInHostPort};
 use std::cell::RefCell;
@@ -88,7 +87,7 @@ pub trait PlatformAssembly: Clone + 'static {
     fn stage_manager_observer(&self) -> Box<dyn StageManagerObserving>;
     fn presenters(
         &self,
-        backdrop: BackdropPresentationSpec,
+        backdrop: BackdropConfig,
         interaction: InteractionPresentationSpec,
         underlay_diagnostics: Box<dyn DiagnosticsReporting>,
         interaction_diagnostics: Box<dyn DiagnosticsReporting>,
@@ -112,9 +111,9 @@ pub trait PlatformAssembly: Clone + 'static {
     ) -> Box<dyn SnapshotRuntime>;
     fn standin_presenter(
         &self,
-        presentation: StandInPresentationSpec,
-        controls: StandInControlsPresentationSpec,
-        chrome: StandInResidentChromeSpec,
+        corner_radius: f64,
+        fade_out_duration_ms: u32,
+        controls_enabled: bool,
     ) -> Result<Box<dyn StandInPresenter>, String>;
     fn desktop(
         &self,

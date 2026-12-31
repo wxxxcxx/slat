@@ -3,13 +3,13 @@ use super::band::{
     band_crop_pixels, flipped_frame, ramp_image, unflipped_frame, veil_alpha, veil_alpha_at,
     veil_plateau_fractions,
 };
+use crate::presentation_specs::StandInControlsPresentationSpec;
 use crate::snapshot_image::decode_png;
 use objc2_core_foundation::{CFMutableData, CFString};
 use objc2_image_io::CGImageDestination;
 use objc2_quartz_core::CALayer;
 use slat_platform_api::legacy::{
-    Rect, Size, StandInControl, StandInControlState, StandInControlsPresentation,
-    StandInControlsPresentationSpec, WindowScreenshot,
+    Rect, Size, StandInControl, StandInControlState, StandInControlsPresentation, WindowScreenshot,
 };
 
 fn encode_png(image: &objc2_core_graphics::CGImage) -> WindowScreenshot {

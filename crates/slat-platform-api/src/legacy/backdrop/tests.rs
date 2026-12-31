@@ -3,9 +3,8 @@ use super::{
     route_backdrop_surfaces, surface_window,
 };
 use crate::legacy::{
-    BackdropColor, BackdropPresentationSpec, BackdropState, BackdropStateStyle, ContainerNode,
-    ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, NodeId, PresentationColor, Rect,
-    SplitOrientation,
+    BackdropColor, BackdropConfig, BackdropState, ContainerNode, ContainerTree, LayoutConfig,
+    LayoutPadding, LogicalWindowId, NodeId, PresentationColor, Rect, SplitOrientation,
 };
 
 fn tree() -> ContainerTree {
@@ -35,25 +34,11 @@ fn screen() -> Rect {
     Rect::new(0.0, 0.0, 1000.0, 800.0)
 }
 
-fn drag_presentation() -> BackdropPresentationSpec {
-    let mut presentation = BackdropPresentationSpec::default();
-    for state in [
-        BackdropState::DragSource,
-        BackdropState::DragTarget,
-        BackdropState::DragTargetActive,
-    ] {
-        match state {
-            BackdropState::DragSource => {
-                presentation.drag_source.background = BackdropColor::Rgba(1, 2, 3, 255);
-            }
-            BackdropState::DragTarget => {
-                presentation.drag_target.background = BackdropColor::Rgba(4, 5, 6, 255);
-            }
-            _ => {
-                presentation.drag_target_active.background = BackdropColor::Rgba(7, 8, 9, 255);
-            }
-        }
-    }
+fn drag_presentation() -> BackdropConfig {
+    let mut presentation = BackdropConfig::default();
+    presentation.drag_source.background = BackdropColor::Rgba(1, 2, 3, 255);
+    presentation.drag_target.background = BackdropColor::Rgba(4, 5, 6, 255);
+    presentation.drag_target_active.background = BackdropColor::Rgba(7, 8, 9, 255);
     presentation
 }
 
@@ -74,7 +59,7 @@ fn a_space_at_rest_paints_nothing_and_a_drag_source_fills_its_container_rect() {
             &tree,
             screen(),
             screen(),
-            &BackdropPresentationSpec::default(),
+            &BackdropConfig::default(),
             &BackdropCandidates::default(),
         )
         .is_empty()
@@ -84,7 +69,7 @@ fn a_space_at_rest_paints_nothing_and_a_drag_source_fills_its_container_rect() {
         &tree,
         screen(),
         screen(),
-        &BackdropPresentationSpec::default(),
+        &BackdropConfig::default(),
         &drag_source(1),
     );
     assert_eq!(surfaces.len(), 1);
@@ -142,7 +127,7 @@ fn one_window_carries_one_surface_and_the_strongest_state_wins() {
 #[test]
 fn a_disabled_state_falls_through_to_the_next_applicable_one() {
     let tree = tree();
-    let mut presentation = BackdropPresentationSpec::default();
+    let mut presentation = BackdropConfig::default();
     presentation.drag_source.background = BackdropColor::None;
     presentation.drag_source.border = BackdropColor::None;
     let candidates = BackdropCandidates {
@@ -182,13 +167,8 @@ fn split_resize_owns_one_region_and_suppresses_bands_inside_it() {
     let tree = tree();
     // A configured (opt-in) resize band owns its region; the default style
     // is invisible, so a Split Handle press alone never gets here.
-    let presentation = BackdropPresentationSpec {
-        split_resize: BackdropStateStyle {
-            background: BackdropColor::Semantic(PresentationColor::Accent),
-            ..BackdropPresentationSpec::default().split_resize
-        },
-        ..BackdropPresentationSpec::default()
-    };
+    let mut presentation = BackdropConfig::default();
+    presentation.split_resize.background = BackdropColor::Semantic(PresentationColor::Accent);
     let candidates = BackdropCandidates {
         split_resize: Some(Rect::new(0.0, 0.0, 500.0, 800.0)),
         ..drag_source(1)
@@ -222,7 +202,7 @@ fn an_invisible_split_resize_style_paints_no_resize_surface() {
         &tree(),
         screen(),
         screen(),
-        &BackdropPresentationSpec::default(),
+        &BackdropConfig::default(),
         &candidates,
     );
     assert_eq!(surfaces.len(), 1);
@@ -232,13 +212,8 @@ fn an_invisible_split_resize_style_paints_no_resize_surface() {
 #[test]
 fn split_resize_outranks_the_maximize_mode() {
     let tree = tree();
-    let presentation = BackdropPresentationSpec {
-        split_resize: BackdropStateStyle {
-            border: BackdropColor::Semantic(PresentationColor::Accent),
-            ..BackdropPresentationSpec::default().split_resize
-        },
-        ..BackdropPresentationSpec::default()
-    };
+    let mut presentation = BackdropConfig::default();
+    presentation.split_resize.border = BackdropColor::Semantic(PresentationColor::Accent);
     let candidates = BackdropCandidates {
         split_resize: Some(Rect::new(100.0, 100.0, 300.0, 300.0)),
         maximized: Some(LogicalWindowId(1)),
@@ -261,7 +236,7 @@ fn maximizing_returns_only_the_applied_frame_and_nothing_when_disabled() {
         &tree,
         screen(),
         Rect::new(0.0, 25.0, 1000.0, 775.0),
-        &BackdropPresentationSpec::default(),
+        &BackdropConfig::default(),
         &candidates,
     );
     assert_eq!(surfaces.len(), 1);
@@ -270,7 +245,7 @@ fn maximizing_returns_only_the_applied_frame_and_nothing_when_disabled() {
     assert_eq!(surfaces[0].rect, Rect::new(0.0, 25.0, 1000.0, 775.0));
     assert_eq!(surfaces[0].corner_radius, 10.0);
 
-    let mut presentation = BackdropPresentationSpec::default();
+    let mut presentation = BackdropConfig::default();
     presentation.maximized.border = BackdropColor::None;
     assert!(backdrop_surfaces(&tree, screen(), screen(), &presentation, &candidates).is_empty());
 }
@@ -301,7 +276,7 @@ fn the_maximized_border_rect_encloses_the_ring_inset_window_frame() {
         &tree,
         visible,
         border_rect,
-        &BackdropPresentationSpec::default(),
+        &BackdropConfig::default(),
         &candidates,
     );
     assert_eq!(surfaces.len(), 1);
@@ -344,7 +319,7 @@ fn targets_outside_the_tiling_tree_never_produce_a_surface() {
         &tree,
         screen(),
         screen(),
-        &BackdropPresentationSpec::default(),
+        &BackdropConfig::default(),
         &candidates,
     );
     // Every candidate sits outside the tiling tree: nothing is drawn. The
@@ -357,13 +332,8 @@ fn targets_outside_the_tiling_tree_never_produce_a_surface() {
 fn routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay() {
     // An opted-in resize band: the default style is invisible (split-handle-
     // polish ticket 01), so the routing needs a visible one to carry it.
-    let presentation = BackdropPresentationSpec {
-        split_resize: BackdropStateStyle {
-            border: BackdropColor::Semantic(PresentationColor::Accent),
-            ..BackdropPresentationSpec::default().split_resize
-        },
-        ..BackdropPresentationSpec::default()
-    };
+    let mut presentation = BackdropConfig::default();
+    presentation.split_resize.border = BackdropColor::Semantic(PresentationColor::Accent);
     let surfaces = [
         BackdropSurface {
             key: BackdropSurfaceKey::Window(LogicalWindowId(2)),
@@ -400,7 +370,7 @@ fn routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay() {
 /// state at all.
 #[test]
 fn a_drag_state_splits_its_band_tint_and_overlay_outline() {
-    let mut presentation = BackdropPresentationSpec::default();
+    let mut presentation = BackdropConfig::default();
     presentation.drag_target.background = BackdropColor::Rgba(1, 2, 3, 255);
     let surfaces = [BackdropSurface {
         key: BackdropSurfaceKey::Window(LogicalWindowId(2)),
@@ -430,10 +400,10 @@ fn disabled_states_route_nowhere() {
     }];
     // `enabled = false` clears both configured colours of every state, so the
     // drag source has neither a band tint nor an overlay outline.
-    let presentation = BackdropPresentationSpec::from_config(&crate::legacy::BackdropConfig {
+    let presentation = BackdropConfig {
         enabled: false,
-        ..crate::legacy::BackdropConfig::default()
-    });
+        ..BackdropConfig::default()
+    };
     let routing = route_backdrop_surfaces(&presentation, &surfaces);
     assert!(routing.band.is_empty());
     assert!(routing.overlay.is_empty());
@@ -442,10 +412,10 @@ fn disabled_states_route_nowhere() {
 #[test]
 fn disabled_feature_and_unknown_windows_produce_no_surface() {
     let tree = tree();
-    let presentation = BackdropPresentationSpec::from_config(&crate::legacy::BackdropConfig {
+    let presentation = BackdropConfig {
         enabled: false,
-        ..crate::legacy::BackdropConfig::default()
-    });
+        ..BackdropConfig::default()
+    };
     assert!(
         backdrop_surfaces(&tree, screen(), screen(), &presentation, &drag_source(1)).is_empty()
     );
@@ -454,7 +424,7 @@ fn disabled_feature_and_unknown_windows_produce_no_surface() {
             &tree,
             screen(),
             screen(),
-            &BackdropPresentationSpec::default(),
+            &BackdropConfig::default(),
             &drag_source(99)
         )
         .is_empty()
@@ -464,7 +434,7 @@ fn disabled_feature_and_unknown_windows_produce_no_surface() {
 #[test]
 fn focused_border_uses_the_singleton_key_and_yields_to_drag_and_maximize() {
     let tree = tree();
-    let presentation = BackdropPresentationSpec::default();
+    let presentation = BackdropConfig::default();
     let candidates = BackdropCandidates {
         focused: Some(LogicalWindowId(1)),
         ..BackdropCandidates::default()

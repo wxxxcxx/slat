@@ -55,11 +55,8 @@ where
             } else {
                 Box::new(slat_platform_api::legacy::InstantPresentation)
             };
-        let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
-        let controls_presentation =
-            slat_platform_api::legacy::StandInControlsPresentationSpec::from_config(
-                &config.standin_controls,
-            );
+        let backdrop_presentation = config.backdrop.clone();
+        let controls_enabled = config.standin_controls.enabled;
         // The Space Toast is resolved per landing, not once at startup: a
         // `toast.enabled`/`durationMs` change applies without a restart. The
         // edge starts empty, so the startup Space is not announced.
@@ -124,7 +121,7 @@ where
             managed_processes: Vec::new(),
             presentation_port: {
                 let mut presentation = ui.presentation;
-                presentation.set_standin_controls_enabled(controls_presentation.enabled);
+                presentation.set_standin_controls_enabled(controls_enabled);
                 presentation
             },
             backdrop_presentation,
@@ -190,8 +187,7 @@ where
         let control_grace = host.control_grace.clone();
         host.standins
             .bind_presentation_suppression(Rc::new(control_grace));
-        host.standins
-            .set_controls_enabled(controls_presentation.enabled);
+        host.standins.set_controls_enabled(controls_enabled);
         host
     }
 }

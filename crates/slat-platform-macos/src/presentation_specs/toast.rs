@@ -6,12 +6,12 @@
 //! into; the platform maps it to `CALayer` primitives without inventing any of
 //! its own.
 
-use super::super::backdrop::BackdropColor;
-use super::super::primitives::{
-    PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel,
+use super::primitives::{PresentationCollectionBehavior, PresentationWindowLevel};
+use slat_platform_api::ToastText;
+use slat_platform_api::legacy::{
+    BackdropColor, PresentationColor, Rect, Size, TOAST_DEFAULT_DURATION_MS, ToastConfig,
+    ToastPosition,
 };
-use super::text::ToastText;
-use crate::legacy::{Rect, Size, TOAST_DEFAULT_DURATION_MS, ToastConfig, ToastPosition};
 
 /// Easing curve for the Toast's fade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,5 +401,64 @@ impl ToastPresentationSpec {
     /// top-left).
     pub fn toast_rect(&self, visible_frame: Rect) -> Rect {
         self.toast_rect_for(visible_frame, self.card_size(&ToastText::new("")), 0.0)
+    }
+}
+
+/// The complete implementation-side spec for one Toast: every semantic
+/// paint value the daemon sent crosses unchanged, with no defaulted fields.
+pub(crate) fn from_semantic(spec: &slat_platform_api::ToastSpec) -> ToastPresentationSpec {
+    use slat_platform_api::ToastColor as SemanticColor;
+    use slat_platform_api::ToastPosition as SemanticPosition;
+    fn color(value: SemanticColor) -> BackdropColor {
+        use slat_platform_api::legacy::PresentationColor;
+        match value {
+            SemanticColor::None => BackdropColor::None,
+            SemanticColor::White => BackdropColor::Semantic(PresentationColor::White),
+            SemanticColor::Label => BackdropColor::Semantic(PresentationColor::Label),
+            SemanticColor::Accent => BackdropColor::Semantic(PresentationColor::Accent),
+            SemanticColor::Rgba(r, g, b, a) => BackdropColor::Rgba(r, g, b, a),
+        }
+    }
+    let position = match spec.position {
+        SemanticPosition::TopLeft => ToastPosition::TopLeft,
+        SemanticPosition::TopCenter => ToastPosition::TopCenter,
+        SemanticPosition::TopRight => ToastPosition::TopRight,
+        SemanticPosition::Center => ToastPosition::Center,
+        SemanticPosition::BottomLeft => ToastPosition::BottomLeft,
+        SemanticPosition::BottomCenter => ToastPosition::BottomCenter,
+        SemanticPosition::BottomRight => ToastPosition::BottomRight,
+    };
+    let easing = match spec.easing {
+        slat_platform_api::ToastEasing::Linear => ToastEasing::Linear,
+        slat_platform_api::ToastEasing::EaseOut => ToastEasing::EaseOut,
+    };
+    ToastPresentationSpec {
+        color: color(spec.color),
+        background: color(spec.background),
+        background_alpha: spec.background_alpha,
+        corner_radius: spec.corner_radius,
+        padding_x: spec.padding_x,
+        padding_y: spec.padding_y,
+        shadow: crate::presentation_specs::ToastShadowSpec {
+            enabled: spec.shadow.enabled,
+            opacity: spec.shadow.opacity,
+            radius: spec.shadow.radius,
+            offset_y: spec.shadow.offset_y,
+        },
+        stroke: crate::presentation_specs::ToastStrokeSpec {
+            color: color(spec.stroke.color),
+            width: spec.stroke.width,
+        },
+        duration_ms: spec.duration_ms,
+        fade_ms: spec.fade_ms,
+        position,
+        top_inset: spec.top_inset,
+        edge_inset: spec.edge_inset,
+        stack_gap: spec.stack_gap,
+        font_size_ratio: spec.font_size_ratio,
+        min_font_size: spec.min_font_size,
+        line_height_ratio: spec.line_height_ratio,
+        width_ratio: spec.width_ratio,
+        easing,
     }
 }

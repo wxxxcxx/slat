@@ -3,13 +3,13 @@ use super::helpers::standin_effect_state;
 use super::helpers::{badge_owner_pid, configure_effect_layer, resized_child_frames};
 use super::picture::SnapshotPictureCache;
 use super::types::{FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING};
+use crate::presentation_specs::{PresentationState, StandInPresentationSpec};
 use crate::proxy::PROXY_ANIMATION_BEHAVIOR;
 use objc2_app_kit::{NSImageScaling, NSVisualEffectState, NSWindowAnimationBehavior};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use slat_platform_api::legacy::{
-    PresentationState, ProcessId, ReadError, Rect, RgbaPixels, StandInContent, StandInMode,
-    StandInPresentationSpec, WindowId, WindowScreenshot,
+    ProcessId, ReadError, Rect, RgbaPixels, StandInContent, StandInMode, WindowId, WindowScreenshot,
 };
 
 fn assert_rect(actual: NSRect, expected: NSRect) {
@@ -308,7 +308,8 @@ fn picture_cache_wraps_predecoded_rgba_without_png_bytes() {
 
 #[test]
 fn resident_chrome_layers_render_dim_veil_and_top_right_badge() {
-    use slat_platform_api::legacy::{Size, StandInResidentChromeSpec};
+    use crate::presentation_specs::StandInResidentChromeSpec;
+    use slat_platform_api::legacy::Size;
     let host = CALayer::new();
     let spec = StandInResidentChromeSpec::default();
     let mut chrome = ResidentChromeLayers::new(spec, &host);

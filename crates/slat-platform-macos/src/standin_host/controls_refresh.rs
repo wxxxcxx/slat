@@ -400,11 +400,11 @@ fn window_is_above_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::presentation_specs::StandInControlsPresentationSpec;
     use crate::standin_controls::layout::standin_control_cluster;
     use slat_platform_api::StandInHostPort;
     use slat_platform_api::legacy::{
-        ControlAvailability, StandInContent, StandInControlCapabilities,
-        StandInControlsPresentationSpec, StandInPresenter,
+        ControlAvailability, StandInContent, StandInControlCapabilities, StandInPresenter,
     };
 
     struct Recorder;

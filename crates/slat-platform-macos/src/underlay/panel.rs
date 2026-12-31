@@ -7,6 +7,7 @@ use crate::cg;
 use crate::interaction_input::{InteractionContentView, ShapeState};
 use crate::overlay::{place_layer, without_implicit_animations};
 use crate::presentation;
+use crate::presentation_specs::BackdropStyle;
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSPanel, NSVisualEffectView, NSWindowCollectionBehavior,
@@ -14,9 +15,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CATransaction};
-use slat_platform_api::legacy::{
-    BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId,
-};
+use slat_platform_api::legacy::{BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;

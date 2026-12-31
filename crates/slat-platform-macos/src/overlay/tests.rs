@@ -3,9 +3,10 @@ use super::facts::slot_handle_layer_visible;
 use super::panel::without_implicit_animations;
 use super::surface::overlay_decorations;
 use super::window::slot_handle_facts;
+use crate::presentation_specs::BackdropPresentationSpec;
 use slat_platform_api::legacy::{
-    BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, LogicalWindowId,
-    Rect, SlotDragHandlePlacement,
+    BackdropState, BackdropSurface, BackdropSurfaceKey, LogicalWindowId, Rect,
+    SlotDragHandlePlacement,
 };
 use std::time::{Duration, Instant};
 

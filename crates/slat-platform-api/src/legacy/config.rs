@@ -204,8 +204,8 @@ pub struct ToastStrokeConfig {
 impl Default for ToastStrokeConfig {
     fn default() -> Self {
         Self {
-            color: crate::legacy::presentation::TOAST_STROKE_COLOR,
-            width: crate::legacy::presentation::TOAST_STROKE_WIDTH_OFF,
+            color: BackdropColor::Semantic(PresentationColor::White),
+            width: 0.0,
         }
     }
 }

@@ -56,7 +56,7 @@ impl SystemUnderlay {
                 return;
             }
             let level =
-                presentation::window_level(slat_platform_api::legacy::BACKDROP_BAND_WINDOW_LEVEL);
+                presentation::window_level(crate::presentation_specs::BACKDROP_BAND_WINDOW_LEVEL);
             let behavior = presentation::behavior(self.presentation.collection_behavior);
             match UnderlayPanel::new(self.marker, frame, level, behavior) {
                 Ok(panel) => {

@@ -5,6 +5,7 @@ use super::band::{
 use super::geometry::StandInControlClusterLayout;
 use super::layout::{standin_control_band, standin_control_cluster};
 use crate::presentation;
+use crate::presentation_specs::{StandInControlsPresentationSpec, StandInSheenStop};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
@@ -12,10 +13,7 @@ use objc2_core_graphics::{CGColor, CGImage};
 use objc2_foundation::{NSArray, NSNumber};
 use objc2_quartz_core::{CAAutoresizingMask, CAGradientLayer, CALayer, CATransaction};
 use slat_core::{Rect, Size};
-use slat_platform_api::legacy::{
-    PresentationColor, StandInControl, StandInControlsPresentation,
-    StandInControlsPresentationSpec, StandInSheenStop,
-};
+use slat_platform_api::legacy::{PresentationColor, StandInControl, StandInControlsPresentation};
 
 /// One control's layers: the sheen gradient and its glyph.
 struct ButtonLayers {

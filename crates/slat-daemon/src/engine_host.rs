@@ -39,7 +39,6 @@ mod status;
 mod tests;
 mod tick_schedule;
 mod toast;
-mod toast_api;
 mod toast_refusals;
 mod transition;
 mod window_actions;
@@ -74,10 +73,10 @@ use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
 use slat_engine::{ReconcileGate, ReconcileScheduler};
 use slat_platform_api::legacy::{
-    BackdropCandidates, BackdropPresentationSpec, CloseWindowOutcome, ContainerId,
-    ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent,
-    DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
-    DisplayTarget, EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
+    BackdropCandidates, BackdropConfig, CloseWindowOutcome, ContainerId, ContainerMoveOutcome,
+    ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting,
+    DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo, DisplayTarget,
+    EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
     FloatingMoveOutcome, FocusDirection, FocusOwner, FrameAnimationSpec, FullscreenOutcome,
     GeometryOutcome, HotkeyCommand, KeyBinding, KnownSpaces, LayoutConfig, LayoutPassReport,
     LayoutRatioAction, LayoutWindowStatus, LogicalWindowId, MaximizeOutcome, PauseReason,
@@ -182,7 +181,7 @@ where
     /// hands it full state; diffing and every layer cache live in the
     /// implementation.
     presentation_port: Box<dyn slat_platform_api::Presentation>,
-    backdrop_presentation: BackdropPresentationSpec,
+    backdrop_presentation: BackdropConfig,
     profile_store: SlotProfileStore,
     split_handle_drag: SplitHandleDrag,
     split_handle_profile_changed: bool,

@@ -21,6 +21,7 @@ mod standin;
 mod standin_host;
 mod standin_host_forwarding;
 mod standin_host_forwarding_rc;
+mod toast_text;
 mod window;
 
 pub use capture::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};
@@ -55,6 +56,10 @@ pub use standin::{
 pub use standin_host::{
     BackgroundPresentationGate, ParkingSuppressionOwner, SpaceReconcileOutcome, StandInHostPort,
     StandInPresentationSuppression, StandInSpaceFacts, StandInSpaceRelocation, StandInTeardown,
+};
+pub use toast_text::{
+    TOAST_FLOATING, TOAST_MAXIMIZE_OFF, TOAST_MAXIMIZE_ON, TOAST_REASON_STAGE_MANAGER,
+    TOAST_SHARE_DECIMALS, TOAST_TILING, TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED,
 };
 pub use window::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,

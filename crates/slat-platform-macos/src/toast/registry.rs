@@ -4,7 +4,7 @@
 //! - High-frequency `Info` status hints replace the previous `Info` toast
 //!   in-place so rapid Space/ratio switches never spam the screen.
 //! - `Success`, `Warning`, and `Error` notifications overlap on top of older
-//!   cards with a small vertical offset (up to [`slat_platform_api::legacy::TOAST_MAX_STACK`])
+//!   cards with a small vertical offset (up to [`crate::presentation_specs::TOAST_MAX_STACK`])
 //!   so an error/warning is not immediately evicted by a casual Space switch.
 //! - Each card's lifetime is sampled from the single tick: `advance(now)`
 //!   writes the card's pose and removes it when the lifetime ends, leaving an
@@ -13,12 +13,13 @@
 use super::card::build_toast_card;
 use super::style::{CardPose, card_pose};
 use crate::overlay::engine_layer_frame;
+use crate::presentation_specs::{TOAST_MAX_STACK, ToastPresentationSpec};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use objc2_core_foundation::CGPoint;
 use objc2_quartz_core::{CALayer, CATransform3D};
-use slat_platform_api::legacy::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec, ToastText};
+use slat_platform_api::legacy::{Rect, Size, ToastText};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -283,8 +284,9 @@ impl ToastRegistry {
 #[cfg(test)]
 mod tests {
     use super::{Toast, ToastRegistry};
+    use crate::presentation_specs::{TOAST_MAX_STACK, ToastPresentationSpec};
     use objc2_quartz_core::CALayer;
-    use slat_platform_api::legacy::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec};
+    use slat_platform_api::legacy::{Rect, Size};
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::time::{Duration, Instant};

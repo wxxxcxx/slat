@@ -12,10 +12,9 @@
 //! screen at any time (`.scratch/toast-window/spec.md`).
 
 use super::{ToastWindow, ToastWindowFacts};
+use crate::presentation_specs::{ToastPresentationSpec, ToastWindowPresentationSpec};
 use objc2::MainThreadMarker;
-use slat_platform_api::legacy::{
-    DisplayId, Rect, ToastPresentationSpec, ToastText, ToastWindowPresentationSpec,
-};
+use slat_platform_api::legacy::{DisplayId, Rect, ToastText};
 use std::collections::BTreeMap;
 
 /// The window state one display contributes.

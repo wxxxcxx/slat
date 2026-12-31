@@ -4,6 +4,8 @@
 //! sentence; [`ToastText`] is the contract the daemon produces through pure
 //! constructors and the platform renders line by line.
 
+use super::ToastLevel;
+use super::{ToastColor, ToastPosition, ToastShadowSpec, ToastStrokeSpec};
 use crate::legacy::{PauseReason, WindowClass};
 
 /// Every literal the Toast can say (`.scratch/toast/spec.md` scenes 2–6). The
@@ -21,21 +23,7 @@ pub const TOAST_SHARE_DECIMALS: usize = 3;
 /// The reason line the pause scene puts under `TILING PAUSED`.
 pub const TOAST_REASON_STAGE_MANAGER: &str = "Stage Manager";
 
-/// The semantic severity of a Toast notification.
-///
-/// Controls the icon badge, accent tint, default minimum dwell duration, and
-/// whether a newer Toast replaces an in-flight one (`Info`) or stacks
-/// (`Success`, `Warning`, `Error`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ToastLevel {
-    #[default]
-    Info,
-    Success,
-    Warning,
-    Error,
-}
-
-impl ToastLevel {
+impl super::ToastLevel {
     /// Minimum default dwell duration in milliseconds when the caller does not
     /// specify an explicit `duration_ms` override.
     pub const fn min_default_duration_ms(self) -> u32 {
@@ -46,94 +34,9 @@ impl ToastLevel {
             Self::Error => 3000,
         }
     }
-
-    /// SF Symbol name for the notification badge.
-    pub const fn symbol_name(self) -> &'static str {
-        match self {
-            Self::Info => "info.circle.fill",
-            Self::Success => "checkmark.circle.fill",
-            Self::Warning => "exclamationmark.triangle.fill",
-            Self::Error => "xmark.circle.fill",
-        }
-    }
 }
 
-/// The text and semantics contract for one Toast notification: a primary title,
-/// an optional secondary detail line, a semantic [`ToastLevel`], and an
-/// optional caller-specified display duration (`duration_ms`).
-///
-/// The literal strings live here so the daemon never invents copy and the
-/// platform never composes a sentence. Every scene of the toast spec has its
-/// own constructor on this type.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToastText {
-    pub primary: String,
-    pub secondary: Option<String>,
-    pub level: ToastLevel,
-    /// Optional caller override for the dwell duration in milliseconds.
-    /// `None` uses the spec's configured/level default.
-    pub duration_ms: Option<u32>,
-}
-
-impl ToastText {
-    /// One line of `Info` text.
-    pub fn new(primary: impl Into<String>) -> Self {
-        Self {
-            primary: primary.into(),
-            secondary: None,
-            level: ToastLevel::Info,
-            duration_ms: None,
-        }
-    }
-
-    /// One primary line with a secondary detail line (`Info` level).
-    pub fn with_secondary(primary: impl Into<String>, secondary: impl Into<String>) -> Self {
-        Self {
-            primary: primary.into(),
-            secondary: Some(secondary.into()),
-            level: ToastLevel::Info,
-            duration_ms: None,
-        }
-    }
-
-    /// Construct an `Info` notification.
-    pub fn info(primary: impl Into<String>) -> Self {
-        Self::new(primary).with_level(ToastLevel::Info)
-    }
-
-    /// Construct a `Success` notification.
-    pub fn success(primary: impl Into<String>) -> Self {
-        Self::new(primary).with_level(ToastLevel::Success)
-    }
-
-    /// Construct a `Warning` notification.
-    pub fn warning(primary: impl Into<String>) -> Self {
-        Self::new(primary).with_level(ToastLevel::Warning)
-    }
-
-    /// Construct an `Error` notification.
-    pub fn error(primary: impl Into<String>) -> Self {
-        Self::new(primary).with_level(ToastLevel::Error)
-    }
-
-    /// Attach or replace the secondary detail line.
-    pub fn with_detail(mut self, secondary: impl Into<String>) -> Self {
-        self.secondary = Some(secondary.into());
-        self
-    }
-
-    /// Set the semantic [`ToastLevel`].
-    pub const fn with_level(mut self, level: ToastLevel) -> Self {
-        self.level = level;
-        self
-    }
-
-    /// Override the display dwell duration in milliseconds for this call.
-    pub const fn with_duration_ms(mut self, duration_ms: u32) -> Self {
-        self.duration_ms = Some(duration_ms);
-        self
-    }
-
+impl super::ToastText {
     /// Every incoming Toast replaces the previous in-flight Toast in-place at
     /// the exact same anchor position (no vertical offset or translucent
     /// ghosting behind the new card).
@@ -418,14 +321,6 @@ impl ToastText {
         };
         Self::warning(message)
     }
-
-    /// The lines joined with a newline, the form one text layer renders.
-    pub fn layer_string(&self) -> String {
-        match &self.secondary {
-            Some(secondary) => format!("{}\n{secondary}", self.primary),
-            None => self.primary.clone(),
-        }
-    }
 }
 
 /// The human label for a pause reason. The engine's `as_str` is the JSON
@@ -433,5 +328,61 @@ impl ToastText {
 const fn pause_reason_label(reason: PauseReason) -> &'static str {
     match reason {
         PauseReason::StageManager => TOAST_REASON_STAGE_MANAGER,
+    }
+}
+
+impl super::ToastSpec {
+    /// Resolve the configured Toast into the semantic presentation spec.
+    ///
+    /// `None` means "draw nothing": `toast.enabled` is off. The config owns
+    /// `durationMs`, the shadow switch and the stroke (plus the position, which
+    /// has one legal value); every geometric value stays a built-in default so
+    /// a user cannot turn the Toast into a full-screen billboard.
+    pub fn from_config(config: &crate::legacy::ToastConfig) -> Option<Self> {
+        fn color(value: crate::legacy::BackdropColor) -> ToastColor {
+            use crate::legacy::PresentationColor;
+            match value {
+                crate::legacy::BackdropColor::None => ToastColor::None,
+                crate::legacy::BackdropColor::Semantic(PresentationColor::White) => {
+                    ToastColor::White
+                }
+                crate::legacy::BackdropColor::Semantic(PresentationColor::Label) => {
+                    ToastColor::Label
+                }
+                crate::legacy::BackdropColor::Semantic(PresentationColor::Accent) => {
+                    ToastColor::Accent
+                }
+                crate::legacy::BackdropColor::Semantic(PresentationColor::Rgba(
+                    red,
+                    green,
+                    blue,
+                    alpha,
+                )) => ToastColor::Rgba(red, green, blue, alpha),
+                crate::legacy::BackdropColor::Rgba(red, green, blue, alpha) => {
+                    ToastColor::Rgba(red, green, blue, alpha)
+                }
+            }
+        }
+        config.enabled.then(|| Self {
+            duration_ms: config.duration_ms,
+            position: match config.position {
+                crate::legacy::ToastPosition::TopLeft => ToastPosition::TopLeft,
+                crate::legacy::ToastPosition::TopCenter => ToastPosition::TopCenter,
+                crate::legacy::ToastPosition::TopRight => ToastPosition::TopRight,
+                crate::legacy::ToastPosition::Center => ToastPosition::Center,
+                crate::legacy::ToastPosition::BottomLeft => ToastPosition::BottomLeft,
+                crate::legacy::ToastPosition::BottomCenter => ToastPosition::BottomCenter,
+                crate::legacy::ToastPosition::BottomRight => ToastPosition::BottomRight,
+            },
+            shadow: ToastShadowSpec {
+                enabled: config.shadow,
+                ..ToastShadowSpec::default()
+            },
+            stroke: ToastStrokeSpec {
+                color: color(config.stroke.color),
+                width: config.stroke.width,
+            },
+            ..Self::default()
+        })
     }
 }

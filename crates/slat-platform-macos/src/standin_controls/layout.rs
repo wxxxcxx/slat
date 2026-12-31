@@ -1,7 +1,7 @@
 use super::geometry::StandInControlClusterLayout;
+use crate::presentation_specs::StandInControlsPresentationSpec;
 use slat_core::{Rect, Size};
 use slat_platform_api::StandInControl;
-use slat_platform_api::legacy::StandInControlsPresentationSpec;
 
 /// The hover band that covers the snapshot's own traffic lights.
 ///

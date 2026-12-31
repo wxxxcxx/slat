@@ -266,7 +266,7 @@ impl KnownSpaces {
         let class = if let Some(rule_class) = rule_override {
             rule_class
         } else if state.user_floating.contains(&window_id) {
-            state.floating_layer.record_class(
+            state.floating_classes.record_class(
                 window_id,
                 WindowClass::Floating,
                 facts,
@@ -274,9 +274,10 @@ impl KnownSpaces {
             );
             WindowClass::Floating
         } else {
-            let mut classified = state
-                .floating_layer
-                .classify(window_id, facts, live.is_resizable);
+            let mut classified =
+                state
+                    .floating_classes
+                    .classify(window_id, facts, live.is_resizable);
             if classified == WindowClass::Tiled && !tiling_eligible {
                 classified = WindowClass::Floating;
             }

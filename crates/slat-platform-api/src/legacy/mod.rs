@@ -63,8 +63,8 @@ pub use engine::{
     QuitAppOutcome,
 };
 pub use floating::{
-    FloatingLayer, MaximizeWindowDisposition, WindowClass, WindowClassifier, WindowFacts,
-    is_non_standard_window, maximize_window_disposition,
+    MaximizeWindowDisposition, WindowClass, WindowClassifier, WindowFacts, is_non_standard_window,
+    maximize_window_disposition,
 };
 pub use floating_geometry::{
     FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, MOVE_STEP, RESIZE_STEP,
@@ -108,41 +108,19 @@ pub use observation::{
     SystemEvent, SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
 };
 pub use overlay::{
-    InteractionPresenting, PointerCursor, RAIL_FADE_LOCATIONS, SplitDividerHover,
-    SplitDividerState, SplitHandleDelta, SplitHandleDrag, SplitHandlePlacement,
-    divider_line_thickness, divider_pill_length, divider_rect, divider_thickness, seam_gap,
-    split_handle_at, split_handle_placements,
+    InteractionPresenting, PointerCursor, RAIL_FADE_LOCATIONS, SplitDividerState, SplitHandleDelta,
+    SplitHandleDrag, SplitHandlePlacement, divider_line_thickness, divider_pill_length,
+    divider_rect, divider_thickness, seam_gap, split_handle_at, split_handle_placements,
 };
 pub use pointer::{PointerEvent, PointerOrigin};
 pub use presentation::{
-    BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BACKDROP_FOCUSED_BACKGROUND_ALPHA,
-    BACKDROP_FOCUSED_BORDER_ALPHA, BACKDROP_FOCUSED_BORDER_WIDTH,
-    BACKDROP_FOCUSED_TRANSITION_DURATION_MS, BACKDROP_MAXIMIZED_BORDER_ALPHA,
-    BACKDROP_MAXIMIZED_BORDER_WIDTH, BACKDROP_MAXIMIZED_GLOW_OPACITY,
-    BACKDROP_MAXIMIZED_GLOW_RADIUS, BAND_VEIL_PLATEAU_TRANSITION, BackdropColor,
-    BackdropOverlayPaint, BackdropPaint, BackdropPresentationSpec, BackdropState,
-    BackdropStateStyle, BackdropStyle, FRAME_ANIMATION_DEFAULT_HZ, FRAME_ANIMATION_GUARD_MARGIN,
-    FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ, FrameAnimationSpec, InteractionPresentationSpec,
-    PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
-    PresentationState, PresentationWindowLevel, REFRESH_RATE_SANITY_MAX_HZ,
+    BACKDROP_MAXIMIZED_BORDER_WIDTH, BackdropColor, FRAME_ANIMATION_DEFAULT_HZ,
+    FRAME_ANIMATION_GUARD_MARGIN, FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ, FrameAnimationSpec,
+    InteractionPresentationSpec, PresentationColor, REFRESH_RATE_SANITY_MAX_HZ,
     SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY, SPLIT_DIVIDER_EXIT_DELAY,
-    STANDIN_FLIGHT_EASING_CONTROL_POINTS, STANDIN_SHEEN_STOP_COUNT, SWAP_BADGE,
-    SlotDragHandlePresentationSpec, SlotDragLiftSpec, SplitDividerPresentationSpec,
-    StandInControlsPresentationSpec, StandInPresentationSpec, StandInResidentChromeLayout,
-    StandInResidentChromeSpec, StandInSheenStop, SwapBadgePaint, TOAST_APPEAR_DURATION_MS,
-    TOAST_BACKGROUND_ALPHA, TOAST_CORNER_RADIUS, TOAST_DETAIL_FONT_SIZE, TOAST_EDGE_INSET,
-    TOAST_FADE_DURATION_MS, TOAST_FLOATING, TOAST_FONT_SIZE_RATIO, TOAST_ICON_BADGE_SIZE,
-    TOAST_ICON_TEXT_GAP, TOAST_LINE_HEIGHT_RATIO, TOAST_MAX_STACK, TOAST_MAX_WIDTH,
-    TOAST_MAXIMIZE_OFF, TOAST_MAXIMIZE_ON, TOAST_MIN_FONT_SIZE, TOAST_MIN_WIDTH, TOAST_PADDING_X,
-    TOAST_PADDING_Y, TOAST_REASON_STAGE_MANAGER, TOAST_SHADOW_COLOR, TOAST_SHADOW_OFFSET_Y,
-    TOAST_SHADOW_OPACITY, TOAST_SHADOW_RADIUS, TOAST_SHARE_DECIMALS, TOAST_SINGLE_LINE_HEIGHT,
-    TOAST_SLIDE_DISTANCE_RATIO, TOAST_SLIDE_TRAVEL, TOAST_STACK_GAP, TOAST_STROKE_COLOR,
-    TOAST_STROKE_WIDTH_OFF, TOAST_TILING, TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED,
-    TOAST_TITLE_FONT_SIZE, TOAST_TOP_INSET, TOAST_TWO_LINE_HEIGHT, TOAST_WIDTH_RATIO, ToastEasing,
-    ToastLevel, ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec, ToastText,
-    ToastWindowPresentationSpec, ease_out_cubic, frame_write_axes, frame_write_budget,
-    frame_write_operations, interpolate_frame, is_layout_animation_enabled, landing_write_axes,
-    sane_refresh_rate_hz, standin_resident_chrome_layout,
+    SlotDragHandlePresentationSpec, SlotDragLiftSpec, SplitDividerPresentationSpec, ease_out_cubic,
+    frame_write_axes, frame_write_budget, frame_write_operations, interpolate_frame,
+    is_layout_animation_enabled, landing_write_axes, sane_refresh_rate_hz,
 };
 pub use restore::{
     ParallelRestoreService, RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_DEADLINE,
@@ -168,6 +146,7 @@ pub use slat_core::{
     resolve_space_target_from, space_at_index, space_is_fullscreen, space_strip_ordinal,
     visible_space_for_window,
 };
+pub use slat_platform_api::{BackdropState, ToastLevel, ToastText};
 pub use slat_platform_api::{
     Capture, CaptureFailure, ControlAvailability, RgbaPixels, StandInControl, StandInControlAction,
     StandInControlCapabilities, StandInControlState, StandInControlsPresentation, WindowScreenshot,

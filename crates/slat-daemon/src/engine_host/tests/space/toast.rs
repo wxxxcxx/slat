@@ -84,7 +84,7 @@ fn a_space_switch_landing_announces_the_strip_position_and_length() {
     );
     assert_eq!(
         shown[0].1,
-        slat_platform_api::legacy::ToastText::new("Space 2 / 4"),
+        slat_platform_api::ToastText::new("Space 2 / 4"),
         "the text is the Space's position in its display's own strip"
     );
     assert_eq!(
@@ -332,7 +332,7 @@ fn the_hint_counts_the_strip_not_the_engine_known_spaces() {
     assert_eq!(shown.len(), 1, "one Toast per landing: {shown:?}");
     assert_eq!(
         shown[0].1,
-        slat_platform_api::legacy::ToastText::new("Space 2 / 2"),
+        slat_platform_api::ToastText::new("Space 2 / 2"),
         "the total is the strip's length, never the Known Spaces count"
     );
 }
@@ -390,7 +390,7 @@ fn the_toast_lands_on_the_new_spaces_display_panel() {
     assert_eq!(shown[0].0, DisplayId("right".into()));
     assert_eq!(
         shown[0].1,
-        slat_platform_api::legacy::ToastText::new("Space 1 / 2"),
+        slat_platform_api::ToastText::new("Space 1 / 2"),
         "the ordinal reads the right display's strip"
     );
     assert_eq!(

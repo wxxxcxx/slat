@@ -1,4 +1,6 @@
-use crate::legacy::{BackdropPresentationSpec, ContainerTree, LogicalWindowId, Rect, SpaceId};
+use crate::legacy::{
+    BackdropConfig, BackdropStateConfig, ContainerTree, LogicalWindowId, Rect, SpaceId,
+};
 use slat_platform_api::{BackdropState, BackdropSurface, BackdropSurfaceKey};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,11 +23,29 @@ pub struct BackdropCandidates {
 /// first state that is both applicable and configured; a window in no gesture
 /// produces no surface at all.
 ///
-/// `SplitResize`, `Maximized` and `Focused` are singleton modes rather than
-/// per-window states: the resize region, the maximized ring and the resident
-/// focus border own their rectangles, so the function resolves them before
-/// consulting this table. The overall ordering is `dragTargetActive >
-/// dragTarget > dragSource > splitResize > maximized > focused`.
+fn state_config(config: &BackdropConfig, state: BackdropState) -> Option<BackdropStateConfig> {
+    match state {
+        BackdropState::DragSource => Some(config.drag_source),
+        BackdropState::DragTarget => Some(config.drag_target),
+        BackdropState::DragTargetActive => Some(config.drag_target_active),
+        BackdropState::SplitResize => Some(config.split_resize),
+        BackdropState::Maximized => Some(config.maximized),
+        BackdropState::Focused => None,
+    }
+}
+
+fn state_visible(config: &BackdropConfig, state: BackdropState) -> bool {
+    if !config.enabled {
+        return false;
+    }
+    match state_config(config, state) {
+        Some(colors) => !colors.background.is_none() || !colors.border.is_none(),
+        // The resident focus border is not configurable and is visible
+        // whenever the backdrop feature is enabled.
+        None => true,
+    }
+}
+
 const WINDOW_STATE_PRIORITY: [BackdropState; 3] = [
     BackdropState::DragTargetActive,
     BackdropState::DragTarget,
@@ -36,7 +56,7 @@ pub fn backdrop_surfaces(
     tree: &ContainerTree,
     screen_bounds: Rect,
     maximized_border_rect: Rect,
-    presentation: &BackdropPresentationSpec,
+    presentation: &BackdropConfig,
     candidates: &BackdropCandidates,
 ) -> Vec<BackdropSurface> {
     let layouts = tree.compute_container_layout(screen_bounds);
@@ -44,7 +64,7 @@ pub fn backdrop_surfaces(
 
     let split_rect = candidates
         .split_resize
-        .filter(|_| presentation.style(BackdropState::SplitResize).is_visible());
+        .filter(|_| state_visible(presentation, BackdropState::SplitResize));
 
     // While maximizing, the target leaves only the ring uncovered and every
     // other window is parked, so a band elsewhere describes geometry the
@@ -59,7 +79,7 @@ pub fn backdrop_surfaces(
                 corner_radius: window_radius,
             }];
         }
-        if !presentation.style(BackdropState::Maximized).is_visible() {
+        if !state_visible(presentation, BackdropState::Maximized) {
             return Vec::new();
         }
         return vec![BackdropSurface {
@@ -105,7 +125,7 @@ pub fn backdrop_surfaces(
         }
         let Some(state) = WINDOW_STATE_PRIORITY
             .into_iter()
-            .find(|state| states.contains(state) && presentation.style(*state).is_visible())
+            .find(|state| states.contains(state) && state_visible(presentation, *state))
         else {
             continue;
         };
@@ -130,7 +150,7 @@ pub fn backdrop_surfaces(
     // resize region; it only paints for a live-focused managed tiling window.
     if !surfaces.iter().any(|surface| surface.state.is_drag())
         && let Some(window) = candidates.focused
-        && presentation.style(BackdropState::Focused).is_visible()
+        && state_visible(presentation, BackdropState::Focused)
         && let Some((node_id, _)) = tree.find_leaf(window)
         && let Some(container) = layouts.get(&node_id).copied()
         && !split_rect.is_some_and(|split| split.contains_rect(container))
@@ -164,16 +184,18 @@ pub struct BackdropRouting {
 /// stays a single `present()`: this is the only place that decides which
 /// presenter sees a surface.
 pub fn route_backdrop_surfaces(
-    presentation: &BackdropPresentationSpec,
+    presentation: &BackdropConfig,
     surfaces: &[BackdropSurface],
 ) -> BackdropRouting {
     let mut routing = BackdropRouting::default();
     for surface in surfaces {
-        if presentation.band_style(surface.state).is_some() {
-            routing.band.push(*surface);
+        if !state_visible(presentation, surface.state) {
+            continue;
         }
-        if presentation.overlay_paint(surface.state).is_some() {
+        if surface.state.is_drag() {
             routing.overlay.push(*surface);
+        } else {
+            routing.band.push(*surface);
         }
     }
     routing

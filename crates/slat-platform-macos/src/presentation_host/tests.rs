@@ -1,8 +1,6 @@
 use super::MacosPresentation;
 use slat_core::{DisplayId, NodeId, Rect, SpaceId, SplitOrientation};
-use slat_platform_api::legacy::{
-    BackdropPresenting, InteractionPresenting, ToastPresentationSpec, ToastText,
-};
+use slat_platform_api::legacy::{BackdropPresenting, InteractionPresenting};
 use slat_platform_api::{
     BackdropState, BackdropSurface, BackdropSurfaceKey, PointerCursor, Presentation,
     SlotDragHandlePlacement, SplitDividerState, SplitHandlePlacement, ToastDisplayAnchor,
@@ -20,7 +18,7 @@ struct Calls {
     split_handles: Vec<(SpaceId, Vec<SplitHandlePlacement>)>,
     retained_interaction: Vec<BTreeSet<SpaceId>>,
     toast_displays: Vec<Vec<(DisplayId, Rect)>>,
-    toasts: Vec<(DisplayId, Rect, Rect, ToastText, ToastPresentationSpec)>,
+    toasts: Vec<(DisplayId, Rect, Rect, ApiToastText, ToastSpec)>,
     cleared: usize,
     cursors: Vec<PointerCursor>,
 }
@@ -67,8 +65,8 @@ impl InteractionPresenting for Recorder {
         display: &DisplayId,
         display_frame: Rect,
         visible_frame: Rect,
-        text: &ToastText,
-        spec: &ToastPresentationSpec,
+        text: &ApiToastText,
+        spec: &ToastSpec,
     ) {
         self.0.borrow_mut().toasts.push((
             display.clone(),
@@ -189,13 +187,13 @@ fn toast_presentation_is_edge_triggered_not_deduped() {
     presentation.present_toast(&display, frame, &text, &spec);
     let calls = calls.borrow();
     assert_eq!(calls.toasts.len(), 2, "each call is a presentation edge");
-    let (got_display, display_frame, visible_frame, domain_text, domain_spec) = &calls.toasts[0];
+    let (got_display, display_frame, visible_frame, got_text, got_spec) = &calls.toasts[0];
     assert_eq!(got_display, &display);
     assert_eq!(*display_frame, frame.display_frame);
     assert_eq!(*visible_frame, frame.visible_frame);
-    assert_eq!(domain_text.layer_string(), "TILING ON\ndisplay 1");
-    assert_eq!(domain_spec.duration_ms, 1200);
-    assert_eq!(domain_spec.fade_ms, 260);
+    assert_eq!(got_text.layer_string(), "TILING ON\ndisplay 1");
+    assert_eq!(got_spec.duration_ms, 1200);
+    assert_eq!(got_spec.fade_ms, 260);
 }
 
 #[test]
@@ -246,7 +244,7 @@ fn toast_presentation_carries_the_full_configured_style() {
     assert_eq!(got.fade_ms, 300);
     assert_eq!(
         got.position,
-        slat_platform_api::legacy::ToastPosition::BottomRight,
+        slat_platform_api::ToastPosition::BottomRight,
         "the configured anchor crosses the seam"
     );
     assert!(!got.shadow.enabled, "shadow = false crosses the seam");
@@ -256,20 +254,13 @@ fn toast_presentation_carries_the_full_configured_style() {
     assert_eq!(got.stroke.width, 2.0);
     assert_eq!(
         got.stroke.color,
-        slat_platform_api::legacy::BackdropColor::Semantic(
-            slat_platform_api::legacy::PresentationColor::Accent
-        ),
+        slat_platform_api::ToastColor::Accent,
         "the configured stroke colour crosses the seam"
     );
-    assert_eq!(
-        got.color,
-        slat_platform_api::legacy::BackdropColor::Semantic(
-            slat_platform_api::legacy::PresentationColor::Label
-        )
-    );
+    assert_eq!(got.color, slat_platform_api::ToastColor::Label);
     assert_eq!(
         got.background,
-        slat_platform_api::legacy::BackdropColor::Rgba(10, 20, 30, 0xCC)
+        slat_platform_api::ToastColor::Rgba(10, 20, 30, 0xCC)
     );
     assert_eq!(got.background_alpha, 0.5);
     assert_eq!(got.corner_radius, 11.0);
@@ -282,7 +273,7 @@ fn toast_presentation_carries_the_full_configured_style() {
     assert_eq!(got.min_font_size, 18.0);
     assert_eq!(got.line_height_ratio, 1.2);
     assert_eq!(got.width_ratio, 0.55);
-    assert_eq!(got.easing, slat_platform_api::legacy::ToastEasing::Linear);
+    assert_eq!(got.easing, slat_platform_api::ToastEasing::Linear);
 }
 
 #[test]

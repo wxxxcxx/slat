@@ -18,10 +18,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Instant;
 
-mod toast_seam;
-
-use toast_seam::{domain_spec, domain_text};
-
 /// Presentation-owned time state (toast lifetimes, underlay transitions,
 /// overlay affinity retries) advanced from the single tick's
 /// `Platform::advance(now)` through the shared hub.
@@ -204,14 +200,12 @@ impl Presentation for MacosPresentation {
         spec: &ToastSpec,
     ) {
         // Edge-triggered: no dedupe cache; one call, one presentation.
-        let domain_text = domain_text(text);
-        let domain_spec = domain_spec(spec);
         self.interaction.borrow_mut().present_toast(
             display,
             frame.display_frame,
             frame.visible_frame,
-            &domain_text,
-            &domain_spec,
+            text,
+            spec,
         );
     }
 
