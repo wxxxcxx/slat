@@ -385,7 +385,7 @@ EXPECTED_PUBLIC_FACADE = {
     },
     "slat-domain": {
         "pub use backdrop::{",
-        "pub use capture::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};",
+        "pub use slat_platform_api::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};",
         "pub use chain::{",
         "pub use config::{",
         "pub use engine::{",
@@ -488,7 +488,7 @@ EXPECTED_PUBLIC_FACADE = {
     },
     "slat-cli": {"pub fn run(args: &[String]) -> i32 {"},
     "slat-platform-api": {
-        'pub use capture::{RgbaPixels, WindowScreenshot};',
+        'pub use capture::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};',
         'pub use control_grace::{ControlFallback, ControlGrace, PendingControlAction};',
         'pub use controls::{ControlAvailability, StandInControl, StandInControlCapabilities};',
         'pub use key_modifiers::KeyModifiers;',

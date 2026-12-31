@@ -4,7 +4,6 @@
 #![forbid(unsafe_code)]
 
 mod backdrop;
-mod capture;
 mod chain;
 mod config;
 mod engine;
@@ -50,7 +49,6 @@ pub use backdrop::{
     BackdropCandidates, BackdropPresenting, BackdropRouting, BackdropSurface, BackdropSurfaceKey,
     backdrop_surfaces, route_backdrop_surfaces, surface_window,
 };
-pub use capture::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};
 pub use chain::{
     DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id,
     spine_slot_for_split_id, spine_split_id, spine_split_orientation, spine_tree,
@@ -183,6 +181,7 @@ pub use slat_core::{
     resolve_space_target_from, space_at_index, space_is_fullscreen, space_strip_ordinal,
     visible_space_for_window,
 };
+pub use slat_platform_api::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};
 pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
     hovered_tiled_window, visible_rect_difference,

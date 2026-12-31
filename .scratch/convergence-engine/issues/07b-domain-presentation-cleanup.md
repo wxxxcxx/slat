@@ -1,6 +1,6 @@
 # 07b: 删除 domain 呈现模块与 containment 三态
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 07a2c Snapshot worker 与 runtime 迁入实现包
 Requires: none
 
@@ -10,3 +10,10 @@ Requires: none
 - [ ] 实现包持有全部三态载体选择、替身/控件/截图/呈现语义；Engine 只剩 place(phase)/hide/show 与 observe_frames。
 - [ ] 相关测试迁移并记入 test ledger；workspace 依赖/公开面/守卫同步通过。
 - [ ] 行为与改造前一致，相关测试与 workspace 测试通过。
+
+
+## Comments
+
+- 2026-12-31 启动 07b 切片：`Capture`/`CaptureFailure` 从 `slat-domain/src/capture.rs` 上提到 `slat-platform-api/src/capture.rs`（与 `RgbaPixels`/`WindowScreenshot` 同处），domain `capture` 模块删除并临时 re-export api 类型；workspace 公开面同步。
+- 验证：`cargo test --workspace`（`/tmp/ws-07b-capture.log`）、`check-workspace`、`check-file-policy`、`check-ledger` 通过。
+- 未完成：presentation/native_anim/standin/standin_controls/backdrop/overlay/layout_presentation/capture(剩余) 与 `layout/containment.rs`/`WindowTileState` 的物理删除与 daemon/live layout 路径切换仍需继续。

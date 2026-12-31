@@ -20,7 +20,7 @@ mod standin_host_forwarding;
 mod standin_host_forwarding_rc;
 mod window;
 
-pub use capture::{RgbaPixels, WindowScreenshot};
+pub use capture::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};
 pub use control_grace::{ControlFallback, ControlGrace, PendingControlAction};
 pub use controls::{ControlAvailability, StandInControl, StandInControlCapabilities};
 pub use key_modifiers::KeyModifiers;
