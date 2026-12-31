@@ -200,24 +200,22 @@ impl RecordingSnapshotRuntime {
     }
 }
 
-impl SnapshotRuntime for Rc<RefCell<RecordingSnapshotRuntime>> {
+impl SnapshotRuntime for RecordingSnapshotRuntime {
     fn start(&mut self) {}
     fn stop(&mut self) {}
     fn register(&self, window_id: WindowId, generation: u64, _target: SnapshotTarget) {
-        self.borrow()
-            .registrations
+        self.registrations
             .borrow_mut()
             .push((window_id, generation));
     }
     fn unregister(&self, _window_id: WindowId) {}
     fn resize_completed(&self, window_id: WindowId, generation: u64, completion: ResizeCompletion) {
-        self.borrow()
-            .completions
+        self.completions
             .borrow_mut()
             .push((window_id, generation, completion));
     }
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
-        std::mem::take(&mut *self.borrow().events.borrow_mut())
+        std::mem::take(&mut *self.events.borrow_mut())
     }
 }
 

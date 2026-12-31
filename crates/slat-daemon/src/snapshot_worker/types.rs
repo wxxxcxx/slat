@@ -1,4 +1,4 @@
-use slat_domain::{Rect, SnapshotTarget, WindowId, WindowScreenshot};
+use slat_domain::{SnapshotTarget, WindowId};
 
 #[derive(Debug, Clone)]
 pub(crate) struct RefreshTarget {
@@ -61,58 +61,4 @@ impl RefreshTarget {
     }
 }
 
-/// What happened to a worker's resize request. The engine loop answers every
-/// `ResizeRequest` with one of these; a skipped write is never `Completed`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ResizeCompletion {
-    /// The park write was issued; the worker may capture the new geometry.
-    Completed,
-    /// The window's frame is owned by another action, so nothing was written.
-    /// The old ratio stays and the next refresh asks again rather than
-    /// treating the skipped write as reached (ADR-0032 constraint 3).
-    Deferred,
-    /// The park write was issued but the platform refused it.
-    Refused(String),
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum SnapshotWorkerEvent {
-    ResizeRequest {
-        window_id: WindowId,
-        generation: u64,
-        frame: Rect,
-    },
-    Ready {
-        window_id: WindowId,
-        generation: u64,
-        screenshot: WindowScreenshot,
-    },
-    PermissionDenied {
-        window_id: WindowId,
-        generation: u64,
-    },
-    Unavailable {
-        window_id: WindowId,
-        generation: u64,
-    },
-}
-
-impl SnapshotWorkerEvent {
-    pub(crate) fn window_id(&self) -> WindowId {
-        match self {
-            Self::ResizeRequest { window_id, .. }
-            | Self::Ready { window_id, .. }
-            | Self::PermissionDenied { window_id, .. }
-            | Self::Unavailable { window_id, .. } => *window_id,
-        }
-    }
-
-    pub(crate) fn generation(&self) -> u64 {
-        match self {
-            Self::ResizeRequest { generation, .. }
-            | Self::Ready { generation, .. }
-            | Self::PermissionDenied { generation, .. }
-            | Self::Unavailable { generation, .. } => *generation,
-        }
-    }
-}
+pub(crate) use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};

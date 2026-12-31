@@ -183,26 +183,24 @@ pub(super) struct Runtime {
     pub(super) resize_results: RefCell<Vec<RecordedResizeResult>>,
 }
 
-impl SnapshotRuntime for Rc<RefCell<Runtime>> {
+impl SnapshotRuntime for Runtime {
     fn start(&mut self) {}
     fn stop(&mut self) {}
     fn register(&self, window_id: WindowId, generation: u64, _target: SnapshotTarget) {
-        self.borrow_mut()
-            .registrations
+        self.registrations
             .borrow_mut()
             .push((window_id, generation));
     }
     fn unregister(&self, window_id: WindowId) {
-        self.borrow_mut().unregistered.borrow_mut().push(window_id);
+        self.unregistered.borrow_mut().push(window_id);
     }
     fn resize_completed(&self, window_id: WindowId, generation: u64, completion: ResizeCompletion) {
-        self.borrow_mut()
-            .resize_results
+        self.resize_results
             .borrow_mut()
             .push((window_id, generation, completion));
     }
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
-        std::mem::take(&mut *self.borrow().events.borrow_mut())
+        std::mem::take(&mut *self.events.borrow_mut())
     }
 }
 

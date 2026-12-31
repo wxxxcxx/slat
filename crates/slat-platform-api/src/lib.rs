@@ -11,6 +11,7 @@ mod observation;
 mod pointer;
 mod ports;
 mod presentation;
+mod snapshot;
 mod space_switch;
 mod standin;
 mod standin_host;
@@ -38,6 +39,7 @@ pub use presentation::{
     ToastDisplayAnchor, ToastEasing, ToastFrame, ToastLevel, ToastPosition, ToastShadowSpec,
     ToastSpec, ToastStrokeSpec, ToastText, visible_rect_difference,
 };
+pub use snapshot::{ResizeCompletion, SnapshotRuntime, SnapshotWorkerEvent};
 pub use space_switch::SpaceSwitchAnimation;
 pub use standin::{
     PresentedStandIn, ProxyFacts, ProxyInventory, SnapshotTarget, StandIn, StandInContent,
