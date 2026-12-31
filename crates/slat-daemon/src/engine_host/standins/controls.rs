@@ -5,9 +5,10 @@
 //! confirmation chain (ticket 07a2b2 finishes that cleanup).
 
 use super::control_grace::ControlGrace;
+use crate::standin_host::BackgroundPresentationGate;
 use slat_platform_api::legacy::{
-    DisplayId, LogicalWindowId, SpaceId, WindowId, WindowWriteError, WindowWriting, WriteIntent,
-    WriteKind,
+    DisplayId, LogicalWindowId, Reach, SpaceId, WindowId, WindowWriteError, WindowWriting,
+    WriteAxes, WriteIntent, WriteKind,
 };
 
 /// Writer wrapper that drops layout writes for windows under a control action
@@ -16,6 +17,7 @@ pub(in crate::engine_host) struct ControlGraceWriter<W> {
     inner: W,
     pending: ControlGrace,
     interactive: bool,
+    background_gate: Option<BackgroundPresentationGate>,
 }
 
 impl<W> ControlGraceWriter<W> {
@@ -24,6 +26,22 @@ impl<W> ControlGraceWriter<W> {
             inner,
             pending,
             interactive: false,
+            background_gate: None,
+        }
+    }
+
+    /// Background Space pre-layout: enforce the background contract (instant
+    /// off-Space placement, stand-in-gated park) before grace/registry.
+    pub(in crate::engine_host) fn new_background(
+        inner: W,
+        pending: ControlGrace,
+        gate: BackgroundPresentationGate,
+    ) -> Self {
+        Self {
+            inner,
+            pending,
+            interactive: false,
+            background_gate: Some(gate),
         }
     }
 
@@ -34,6 +52,7 @@ impl<W> ControlGraceWriter<W> {
             inner,
             pending,
             interactive: true,
+            background_gate: None,
         }
     }
 }
@@ -45,6 +64,42 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
     /// a passthrough: control writes (raise, activate, minimize, button
     /// presses, close) always reach the inner writer.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
+        let intent = if let Some(gate) = &self.background_gate {
+            let frame = intent.frame;
+            let kind = match intent.kind {
+                WriteKind::Place {
+                    clamping,
+                    pid,
+                    axes,
+                    ..
+                } => WriteKind::Place {
+                    reach: Reach::OffSpace,
+                    clamping,
+                    pid,
+                    interactive: false,
+                    axes,
+                },
+                WriteKind::Unpark { .. } => WriteKind::Place {
+                    reach: Reach::OffSpace,
+                    clamping: false,
+                    pid: None,
+                    interactive: false,
+                    axes: WriteAxes::Full,
+                },
+                WriteKind::Park { .. } => match gate.borrow().get(&window_id).copied() {
+                    Some(true) => WriteKind::Park { interactive: false },
+                    Some(false) | None => {
+                        return Err(WindowWriteError::Platform(format!(
+                            "background window #{} has no presentable stand-in; real window left untouched",
+                            window_id.0
+                        )));
+                    }
+                },
+            };
+            WriteIntent { frame, kind }
+        } else {
+            intent
+        };
         if matches!(
             intent.kind,
             WriteKind::Park { .. } | WriteKind::Unpark { .. } | WriteKind::Place { .. }
@@ -87,10 +142,22 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        if self.background_gate.is_some() {
+            return Err(WindowWriteError::Platform(format!(
+                "background Space layout must not raise window #{}",
+                window_id.0
+            )));
+        }
         self.inner.raise(window_id)
     }
 
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        if self.background_gate.is_some() {
+            return Err(WindowWriteError::Platform(format!(
+                "background Space layout must not activate window #{}",
+                window_id.0
+            )));
+        }
         self.inner.activate(window_id)
     }
 

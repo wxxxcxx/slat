@@ -1130,7 +1130,6 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         "crates/slat-platform-api/src/legacy/presentation/", ("presentation", "capture", "focus")
     ),
     PathAreaRule("crates/slat-platform-api/src/legacy/window/", ("engine", "space")),
-    PathAreaRule("crates/slat-platform-api/src/legacy/ports/", PLATFORM_AREAS),
     PathAreaRule("crates/slat-platform-api/src/legacy/mod.rs", DOMAIN_AREAS),
     # Convergence engine crate (desired ledger, settlement confirmer, timeline,
     # scheduler values).

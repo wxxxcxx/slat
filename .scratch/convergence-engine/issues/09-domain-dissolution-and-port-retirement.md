@@ -37,3 +37,6 @@ Requires: none
 
 
 - 2026-12-31 切片 6：删除 `InteractiveWindowWriter` 包装器，将 interactive 标志并入 `ControlGraceWriter::new_interactive`（保留原文的 `the_interactive_wrapper_keeps_the_narrowed_axes` 测试）；移除 `engine_host.rs` 未用 `WriteKind` 导入。`cargo test -p slat-daemon --lib` 943 passed（`/tmp/daemon-09i.log`），`check-workspace`/`check-file-policy` 通过。
+
+
+- 2026-12-31 切片 7：删除 `BackgroundWindowWriter` 包装器，将背景写契约（离屏可达、替身门控 park、禁止 raise/activate）并入 `ControlGraceWriter::new_background`；`bg_layout` 直接用 `ControlGraceWriter<RegistryWriter<DeferredBgWindowWriter>>`。`cargo test -p slat-daemon --lib` 943 passed；`./scripts/check` 通过（`/tmp/check-09l.log`）。

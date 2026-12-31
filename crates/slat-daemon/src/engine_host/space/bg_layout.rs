@@ -12,7 +12,7 @@
 use super::bg_discovery::BackgroundSpaceLookup;
 use super::bg_reader::BackgroundReader;
 use super::bg_settle::format_rect;
-use super::bg_writer::{BackgroundWindowWriter, DeferredBgWindowWriter};
+use super::bg_writer::DeferredBgWindowWriter;
 use super::*;
 use crate::engine_host::registry_ports::RegistryReader;
 use crate::standin_host::BackgroundPresentationGate;
@@ -122,11 +122,11 @@ where
             place_targets.clone(),
             planned_writes.clone(),
         );
-        let inner_writer = control_grace_writer(&deferred, &self.identity, grace);
-        let writer = BackgroundWindowWriter {
-            inner: inner_writer,
-            gate: gate.clone(),
-        };
+        let writer = crate::engine_host::standins::ControlGraceWriter::new_background(
+            crate::engine_host::writers::registry_writer(&deferred, &self.identity),
+            grace,
+            gate.clone(),
+        );
         let pass_facts = PassFacts {
             origin: PassOrigin::Background,
             space_visibility: slat_platform_api::legacy::SpaceVisibility::Hidden,
