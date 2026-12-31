@@ -2,8 +2,8 @@ use super::primitives::{
     PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
     PresentationState, PresentationWindowLevel,
 };
-use crate::standin_controls::StandInControl;
 use crate::{Rect, Size};
+use slat_platform_api::StandInControl;
 
 /// Cubic-bezier control points for the stand-in flight curve
 /// `CAMediaTimingFunction(0.33, 1.0, 0.68, 1.0)` (ADR-0047 Amendment).

@@ -41,7 +41,6 @@ mod restore;
 mod rules;
 mod slot_drag;
 mod standin;
-mod standin_controls;
 mod tree;
 mod window;
 
@@ -181,7 +180,10 @@ pub use slat_core::{
     resolve_space_target_from, space_at_index, space_is_fullscreen, space_strip_ordinal,
     visible_space_for_window,
 };
-pub use slat_platform_api::{Capture, CaptureFailure, RgbaPixels, WindowScreenshot};
+pub use slat_platform_api::{
+    Capture, CaptureFailure, ControlAvailability, RgbaPixels, StandInControl, StandInControlAction,
+    StandInControlCapabilities, StandInControlState, StandInControlsPresentation, WindowScreenshot,
+};
 pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
     hovered_tiled_window, visible_rect_difference,
@@ -190,11 +192,6 @@ pub use standin::{
     ProxyFacts, ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding,
     StandInLandingFacts, StandInMode, StandInPresenter, StandInWrite, stand_in_landing,
     stand_in_write_from_layout_status,
-};
-pub use standin_controls::{
-    ControlAvailability, StandInControl, StandInControlAction, StandInControlCapabilities,
-    StandInControlClusterLayout, StandInControlState, StandInControlsPresentation,
-    standin_control_band, standin_control_cluster, standin_control_plateau_size,
 };
 pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{

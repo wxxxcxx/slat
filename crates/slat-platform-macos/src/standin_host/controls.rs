@@ -5,10 +5,11 @@
 //! `ControlAction` results and keeps the writer/grace confirmation chain.
 
 use super::host::StandInHost;
+use crate::standin_controls::layout::standin_control_cluster;
 use slat_core::{LogicalWindowId, Point, WindowId};
 use slat_domain::{
     StandInControl, StandInControlAction, StandInControlCapabilities, StandInControlState,
-    StandInControlsPresentation, StandInControlsPresentationSpec, standin_control_cluster,
+    StandInControlsPresentation, StandInControlsPresentationSpec,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

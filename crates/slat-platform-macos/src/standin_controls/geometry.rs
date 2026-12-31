@@ -1,10 +1,5 @@
-use crate::Rect;
-
+use slat_core::Rect;
 use slat_platform_api::StandInControl;
-pub use slat_platform_api::StandInControlAction;
-
-pub use slat_platform_api::{StandInControlState, StandInControlsPresentation};
-
 /// The rects a rendered control cluster occupies, in stand-in-local points
 /// with a top-left origin.
 #[derive(Debug, Clone, PartialEq)]

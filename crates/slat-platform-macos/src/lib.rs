@@ -62,6 +62,10 @@ pub use overlay::OverlaySplitDividerFacts;
 pub use overlay::{OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts};
 pub use platform::MacosPlatform;
 pub use presentation_host::MacosPresentation;
+pub use standin_controls::geometry::StandInControlClusterLayout;
+pub use standin_controls::layout::{
+    standin_control_band, standin_control_cluster, standin_control_plateau_size,
+};
 pub use standin_host::{StandInHost, StandInHostPorts, StandInPresenterBridge};
 
 /// Build the implementation package's `Platform` seam with its stand-in

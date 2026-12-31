@@ -2,6 +2,8 @@ use super::band::{
     band_snapshot_image, flipped_frame, image_contents, ramp_image, tinted_glyph_image,
     unflipped_frame,
 };
+use super::geometry::StandInControlClusterLayout;
+use super::layout::{standin_control_band, standin_control_cluster};
 use crate::presentation;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -9,10 +11,10 @@ use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGColor, CGImage};
 use objc2_foundation::{NSArray, NSNumber};
 use objc2_quartz_core::{CAAutoresizingMask, CAGradientLayer, CALayer, CATransaction};
+use slat_core::{Rect, Size};
 use slat_domain::{
-    PresentationColor, Rect, Size, StandInControl, StandInControlClusterLayout,
-    StandInControlsPresentation, StandInControlsPresentationSpec, StandInSheenStop,
-    standin_control_band, standin_control_cluster,
+    PresentationColor, StandInControl, StandInControlsPresentation,
+    StandInControlsPresentationSpec, StandInSheenStop,
 };
 
 /// One control's layers: the sheen gradient and its glyph.

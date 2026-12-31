@@ -1,9 +1,7 @@
-use super::{
-    ControlAvailability, StandInControl, standin_control_band, standin_control_cluster,
-    standin_control_plateau_size,
-};
-use crate::presentation::StandInControlsPresentationSpec;
-use crate::{Rect, Size};
+use super::layout::{standin_control_band, standin_control_cluster, standin_control_plateau_size};
+use slat_core::{Rect, Size};
+use slat_domain::StandInControlsPresentationSpec;
+use slat_platform_api::{ControlAvailability, StandInControl};
 
 fn standin(x: f64, y: f64, width: f64, height: f64) -> Rect {
     Rect::new(x, y, width, height)

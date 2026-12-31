@@ -8,7 +8,11 @@
 //! without a per-frame window-server filter.
 
 pub(crate) mod band;
+pub(crate) mod geometry;
 mod layers;
+pub(crate) mod layout;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod tests;
 

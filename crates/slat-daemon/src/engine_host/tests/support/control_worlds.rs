@@ -88,7 +88,7 @@ pub(crate) fn control_host() -> (
 /// Centre of the minimize control, derived from the same layout the engine
 /// hit-tests so a presentation-spec change cannot aim the test at a neighbour.
 pub(crate) fn minimize_control_center() -> Point {
-    let layout = slat_domain::standin_control_cluster(
+    let layout = slat_platform_macos::standin_control_cluster(
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         &StandInControl::ALL,
         &slat_domain::StandInControlsPresentationSpec::default(),
@@ -109,7 +109,7 @@ pub(crate) fn minimize_control_center() -> Point {
 
 /// Centre of one control, derived from the same layout the engine hit-tests.
 fn control_center(control: StandInControl) -> Point {
-    let layout = slat_domain::standin_control_cluster(
+    let layout = slat_platform_macos::standin_control_cluster(
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         &StandInControl::ALL,
         &slat_domain::StandInControlsPresentationSpec::default(),

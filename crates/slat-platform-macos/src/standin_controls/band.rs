@@ -1,3 +1,4 @@
+use super::layout::standin_control_plateau_size;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::NSImage;
@@ -7,9 +8,10 @@ use objc2_core_graphics::{
     CGContext, CGImage, CGImageAlphaInfo, CGInterpolationQuality,
 };
 use objc2_image_io::CGImageSource;
+use slat_core::{Rect, Size};
 use slat_domain::{
-    BAND_VEIL_PLATEAU_TRANSITION, PresentationColor, Rect, Size, StandInControl,
-    StandInControlsPresentationSpec, standin_control_plateau_size,
+    BAND_VEIL_PLATEAU_TRANSITION, PresentationColor, StandInControl,
+    StandInControlsPresentationSpec,
 };
 
 /// The band's crop of the stretched snapshot. The stand-in stretches the
