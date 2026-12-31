@@ -14,7 +14,7 @@
 - 焦点、方向导航、focus backdrop、floating layer；
 - 指针、全局热键、拖动换位、split handle 与 overlay；
 - Manual Reconcile、自动对账、rescue、graceful restore 或退出生命周期；
-- `slat-domain::presentation` 的视觉与 interaction spec；
+- `slat-platform-api::legacy::presentation` 的视觉与 interaction spec；
 - App 启动/退出 daemon、staged App 行为或 Local IPC 生命周期。
 
 用户显式要求时，完整回归运行 `core`。只改文档、配置解析或纯 domain 逻辑时，运行对应普通测试，并按需选择受影响的真机 case。
@@ -380,7 +380,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - Method：把两个真实窗口 park 成常驻 Snapshot Proxy（unknown-min 或超 min 容器），keyboard swap（alt+shift+h/j/k/l 或 slat RPC swap）交换两个 Slot，再手动 reconcile 或调容器比例让一个容器恢复放得下；60Hz CGWindow bounds 采样 proxy NSWindow，保存帧序列与短录像。
 - Pass：放不下支——两个 proxy 各播出一次 AppKit tween（bounds 序列单调趋向新 proxy rect、origin+size 同步插值、时长 ≈ layoutTransitionDurationMs），全程无 proxy 瞬移、无 cover 重现、无桌面裸露，真实窗口全程屏外不可见；放得下支——proxy 飞到容器 rect 后真实窗口两段式落位、cover 一步撤除，端点切换时 proxy 尺寸与真实窗口尺寸一致、无可见跳变；`layoutTransitionAnimation = false` 时同场景全部 instant（抽查）；retarget（动画中再 swap）朝最新目标无回弹。样本与判定写 `proxy-swap-frames.json`；缺 accessibility 或 visual-observation 时记 `BLOCKED`，不得写成 `PASS`。
-- Evidence boundary：飞行路由与落地编排由 `cargo test -p slat-daemon engine_host::tests::transition_9` 与 `cargo test -p slat-domain native_anim::persistent_tests` 确定性覆盖；本 case 只验证真实 AppKit tween 的观感与端点无跳变，不以 deterministic 测试冒充真机通过。
+- Evidence boundary：飞行路由与落地编排由 `cargo test -p slat-daemon engine_host::tests::transition_9` 与 `cargo test -p slat-platform-api legacy::native_anim::persistent_tests` 确定性覆盖；本 case 只验证真实 AppKit tween 的观感与端点无跳变，不以 deterministic 测试冒充真机通过。
 - Cleanup：恢复 fixture 窗口、Space 与 daemon 状态，并执行 cleanup check。
 
 ### RM-SPACE-001 — Real Space switch and restore

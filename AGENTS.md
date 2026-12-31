@@ -17,7 +17,7 @@
   - trait 有多个实现时，用 `find_implementations` 找某 trait / trait 方法的所有实现；
   - 改名用 `rename_symbol`（引用感知）——纯文本替换会误伤同名局部变量、别的结构体同名字段和字符串里的同名字样（这个仓库 14.5 万行 Rust，撞名很常见）。
 
-  具体示例：改 `apply_settled_preview_with_transitions` 的签名前，先对它跑引用查询——生产侧唯一调用方是 `crates/slat-domain/src/layout/settled/pass.rs:32` 里 `apply_settled_layout_with_transitions` 的末尾调用（`crates/slat-domain/src/layout.rs` 已拆为 `crates/slat-domain/src/layout/` 目录），影响面确认后再改。
+  具体示例：改 `apply_settled_preview_with_transitions` 的签名前，先对它跑引用查询——生产侧唯一调用方是 `crates/slat-platform-api/src/legacy/layout/settled/pass.rs:32` 里 `apply_settled_layout_with_transitions` 的末尾调用（`crates/slat-platform-api/src/legacy/layout/` 目录），影响面确认后再改。
 - **纯文本**（字符串字面量、配置键、日志、文档）→ `rg`。
 
 ### ast-grep 用法示例（2026-11-29 在本仓 `crates/` 实测命中）
@@ -84,7 +84,7 @@ serena 启动 `rust-analyzer` 时优先走 rustup，其次才看 `PATH`（`solid
 迭代中只运行与改动直接相关的 crate / 模块测试，目标是秒级到十几秒反馈。例如：
 
 ```shell
-cargo test -p slat-domain
+cargo test -p slat-platform-api
 cargo test -p slat-platform-macos
 swift test --package-path . --filter <相关测试>
 ```
@@ -194,7 +194,7 @@ shellHook 还做了一件容易被忽略的事：把 `/usr/bin` 提到 `PATH` �
 
 Rust 是唯一的非 App production 实现：`slat` 同时是 daemon 与 CLI 入口，窗口引擎、Local IPC server、纯数据配置（JSON/TOML/YAML）、Apple platform adapters、全局热键、对账和恢复全部位于 `crates/`。
 
-目标分层（`slat-domain` 迁移完成后删除）：`slat-core` 是纯协议与纯决策（`WorldFacts`/`Effect`/`Command`、chain/spine、known_spaces、rules、floating 分类、布局目标；尺寸约束以绑定性 `SizeConstraints` 进入 `WindowFacts`，`Effect::Place { id, frame, slot }` 的 `frame` 由 core 算达成位置）；`slat-platform-api` 只依赖 core，暴露 `Platform`（观察、单窗原语、Space、热键、输入、`advance(now)`/`next_deadline()`、能力与权限）与 `Presentation`（语义呈现意图）trait 及不透明 `PlatformWindow`；`slat-engine` 依赖 core + platform-api，持有每 tick 派生的 `DesiredState`、收敛台账、写入停稳确认器、动画时间线与插值数学，入口为同帧 `observe → core → converge`；`slat-platform-macos` 是实现包（原语实现 + 呈现策略：替身/三态载体、StandInHost、截图缓存、stand-in controls、backdrop/overlay/toast、视觉常量、键码表全部在实现包内部，`primitives/` 与 `presentation/` 单向依赖）；`slat-daemon` 只做编排、IPC、快捷键/restore 分发与私有 `WindowIdentityRegistry`（唯一 `LogicalWindowId <-> PlatformWindow` 翻译者），不依赖 macos 实现包；`crates/slat` 装配实现包。单 tick 是唯一调度器，所有子系统定时器都是其 deadline，不存在独立定时器或阻塞等待。诊断按 `com.slat` subsystem 的 `engine` / `desktop` / `capture` / `ipc` / `diagnostics` / `standin-space` category 分层。
+目标分层（`slat-domain` 已删除；遗留模块暂存 `slat-platform-api::legacy`，09 继续归位）：`slat-core` 是纯协议与纯决策（`WorldFacts`/`Effect`/`Command`、chain/spine、known_spaces、rules、floating 分类、布局目标；尺寸约束以绑定性 `SizeConstraints` 进入 `WindowFacts`，`Effect::Place { id, frame, slot }` 的 `frame` 由 core 算达成位置）；`slat-platform-api` 只依赖 core，暴露 `Platform`（观察、单窗原语、Space、热键、输入、`advance(now)`/`next_deadline()`、能力与权限）与 `Presentation`（语义呈现意图）trait 及不透明 `PlatformWindow`；`slat-engine` 依赖 core + platform-api，持有每 tick 派生的 `DesiredState`、收敛台账、写入停稳确认器、动画时间线与插值数学，入口为同帧 `observe → core → converge`；`slat-platform-macos` 是实现包（原语实现 + 呈现策略：替身/三态载体、StandInHost、截图缓存、stand-in controls、backdrop/overlay/toast、视觉常量、键码表全部在实现包内部，`primitives/` 与 `presentation/` 单向依赖）；`slat-daemon` 只做编排、IPC、快捷键/restore 分发与私有 `WindowIdentityRegistry`（唯一 `LogicalWindowId <-> PlatformWindow` 翻译者），不依赖 macos 实现包；`crates/slat` 装配实现包。单 tick 是唯一调度器，所有子系统定时器都是其 deadline，不存在独立定时器或阻塞等待。诊断按 `com.slat` subsystem 的 `engine` / `desktop` / `capture` / `ipc` / `diagnostics` / `standin-space` category 分层。
 
 Swift Package 只允许四个 target：`SlatApp`、`SlatAppCore`、`SlatIPCClient`、`SlatAppCoreTests`。App 只能通过 Local IPC 驱动 Rust daemon；`SlatIPCClient` 只保留 typeshare DTO、`RPCValue`、socket helper 与 client。不要恢复 Swift daemon、CLI、server、业务引擎、旧业务 DTO、Swift/Rust backend selector 或运行时 fallback。
 

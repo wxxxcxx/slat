@@ -19,7 +19,7 @@ _避免_：服务端、后端（两者都没有说清引擎唯一宿主这一事
 _避免_：空 daemon、占位服务（两者没有说明它是可逐切片加深的迁移起点）
 
 **Rust Core（Rust 核心）**：
-`crates/` 中唯一的非 App production：core、config、ipc、platform-api、engine、platform-macos、daemon、CLI 与 testkit（`slat-domain` 迁移完成后删除）。`slat` 是唯一 daemon/CLI 可执行入口。
+`crates/` 中唯一的非 App production：core、config、ipc、platform-api、engine、platform-macos、daemon、CLI 与 testkit（`slat-domain` 已删除）。`slat` 是唯一 daemon/CLI 可执行入口。
 _避免_：Rust backend、迁移实现（两者都暗示旁边还有一套 production）
 
 **Swift App Shell（Swift 菜单栏外壳）**：
@@ -339,7 +339,7 @@ _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一�
 表达「Slat 现在认为哪个窗口处于什么状态」的一圈 padding 带与边框。只在状态成立时出现，
 不是每个窗口都有的装饰，只有当前聚焦的受管平铺窗口带常驻 **Focused Border**。五个状态
 （拖动源、拖动目标——含候选与悬停两种表现、调整比例、最大化、平铺焦点）共用一套几何与颜色配置；
-视觉常量（材质、层级、边框宽度、圆角）归 `slat-platform-macos` 实现包的呈现规格（原 `slat-domain::presentation`），不进 core。见 ADR-0029、ADR-0038 与 ADR-0049。
+视觉常量（材质、层级、边框宽度、圆角）归 `slat-platform-macos` 实现包的呈现规格（原 `slat-domain::presentation`，今 `slat-platform-api::legacy::presentation`），不进 core。见 ADR-0029、ADR-0038 与 ADR-0049。
 
 **Backdrop State（底板状态）**：
 `dragSource` / `dragTarget` / `dragTargetActive` / `splitResize` / `maximized` / `focused`。
@@ -514,7 +514,7 @@ _避免_：Managed Space（会误解为其中所有窗口都受管）、Workspac
 某块活动显示器当前显示的 Space。多显示器时可能同时存在多个，不等于单一的"当前 Space"，也不等于 On-Screen Window Set。每个 Visible Space 只有一个 owner display，其几何取该屏的 `visibleFrame`；同一 Space 出现在多块屏时，活动显示器优先，否则取显示器列表中的第一块。
 
 **Owned Space（接管 Space）**：
-某块显示器**正在显示、且属于普通桌面**的 Space —— 也就是 Slat 在那个位置上真正接管的那一个。它同时是 Visible Space（在显示中）与可纳入布局的普通桌面；原生全屏 Space 是 Visible Space 但不是 Owned Space（Slat 不接管全屏，见多显示器 spec §6）。一块屏的 Owned Space 为空，只表示"这块屏此刻不接管"，其余屏照常对账与平铺。代码入口是 `slat_domain::display::owned_current_space`（单屏）与 `space_is_fullscreen`（按 `SpaceId` 判断）。
+某块显示器**正在显示、且属于普通桌面**的 Space —— 也就是 Slat 在那个位置上真正接管的那一个。它同时是 Visible Space（在显示中）与可纳入布局的普通桌面；原生全屏 Space 是 Visible Space 但不是 Owned Space（Slat 不接管全屏，见多显示器 spec §6）。一块屏的 Owned Space 为空，只表示"这块屏此刻不接管"，其余屏照常对账与平铺。代码入口是 `slat_platform_api::legacy::display::owned_current_space`（单屏）与 `space_is_fullscreen`（按 `SpaceId` 判断）。
 _避免_：Managed Space（与 Known Space 的既有反义冲突，会误解为其中所有窗口都受管）、Active Space（那是引擎当前选中的 Known Space，与屏无关）
 
 **Space Switch（Space 切换，`switch_space`）**：

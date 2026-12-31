@@ -176,7 +176,7 @@ def test_test_module_files_are_recognised_from_their_parent_declaration():
     assert not contract["is_test_module_file"](
         Path("crates/slat-daemon/src/engine_host.rs")
     ), "the declaring parent also holds production code"
-    assert not contract["is_test_module_file"](Path("crates/slat-domain/src/lib.rs"))
+    assert not contract["is_test_module_file"](Path("crates/slat-platform-api/src/legacy/mod.rs"))
 
 
 def test_post_runtime_allowed_changes_states_one_rule():

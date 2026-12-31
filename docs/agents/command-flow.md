@@ -87,14 +87,14 @@ Important distinctions:
 ```text
 crates/slat-config/resources/default.toml
   -> crates/slat-config/src/parse.rs
-  -> crates/slat-domain/src/keybinding.rs        # action validation + typed HotkeyCommand
+  -> crates/slat-platform-api/src/legacy/keybinding.rs        # action validation + typed HotkeyCommand
   -> crates/slat-daemon/src/hotkey_router/       # HotkeyCommand -> internal RPCRequest
   -> async MainThreadInput::Hotkey / MainThreadInput::Rpc
   -> Engine Loop drain
   -> crates/slat-daemon/src/lib.rs               # internal directionalHotkey request
-  -> crates/slat-domain/src/engine.rs            # command semantics
-  -> crates/slat-domain/src/chain.rs             # Window Chain / Slot Profile mutation
-  -> crates/slat-domain/src/tree.rs              # temporary Spine Tree projection
+  -> crates/slat-platform-api/src/legacy/engine.rs            # command semantics
+  -> crates/slat-platform-api/src/legacy/chain.rs             # Window Chain / Slot Profile mutation
+  -> crates/slat-platform-api/src/legacy/tree.rs              # temporary Spine Tree projection
   -> crates/slat-daemon/src/engine_host.rs       # Focus Domain dispatch / apply layout / activate / raise
   -> LoopBoundary dirty check / later reconcile
 ```
@@ -164,7 +164,7 @@ alt+enter (default maximize binding)
   -> maximized target matches the single-window tiling rect exactly:
      visibleFrame inset by space_padding per side, then container_padding
   -> Underlay maximized band hugs that target in the padding ring and draws the
-     prominent border and soft glow (tokens in slat-domain::presentation)
+     prominent border and soft glow (tokens in slat-platform-api::legacy::presentation)
 
 press again / target closes or hides / another managed window is activated
   -> exit Maximize and restore the target plus parked windows in their original
@@ -217,7 +217,7 @@ Both are system actions, not layout commands: they run with tiling off, Stage Ma
 
 ### Native fullscreen Space
 
-A display showing a native fullscreen Space is Visible but not **Owned**: Slat does not take that Space over (multi-display spec §6.1–§6.2, Q8). The distinction is `slat_domain::display::owned_current_space` / `current_space_is_fullscreen`, and every display-level action honours it per display rather than pausing the engine:
+A display showing a native fullscreen Space is Visible but not **Owned**: Slat does not take that Space over (multi-display spec §6.1–§6.2, Q8). The distinction is `slat_platform_api::legacy::display::owned_current_space` / `current_space_is_fullscreen`, and every display-level action honours it per display rather than pausing the engine:
 
 - reconcile still visits the fullscreen Space so a window entering or leaving full screen is unbound and rebound, but never adopts, lays out, or publishes split handles for it;
 - a sibling display keeps adopting, laying out, and presenting handles exactly as before;
@@ -228,7 +228,7 @@ A display showing a native fullscreen Space is Visible but not **Owned**: Slat d
 Minimum verification for a new action or scope:
 
 ```shell
-cargo test -p slat-config -p slat-domain -p slat-daemon
+cargo test -p slat-config -p slat-platform-api -p slat-daemon
 .build/product/slat config check
 .build/product/slat config effective
 ```
@@ -379,7 +379,7 @@ Important invariants:
 - MouseDown lifts the source window: it is covered by a Transition stand-in at 95% of its Slot and `alpha = 0.92`, its real window is parked once, and each drag tick writes only the cover's frame. Every layout pass defers while the lift is live.
 - A valid MouseUp swaps exactly the source and target Window Chain contents, leaves Focus Owner on the source WindowID, and performs one interactive layout against cached facts with the lifted source written through; the cover then flies from where the pointer let go to its landing Slot. A MouseUp on no target, a cancel, and the existing Space/display/Stage Manager interruption paths swap nothing and enqueue no drag Dirty Mark; they write the parked real window back to its own Slot and fly the cover home.
 - Ordinary window drags and content drags remain native application/macOS input. They must not begin Slot Drag, arm swap/insert, show Drop Zone or Slot backdrop surfaces, alter Window Chain order, or create a drag Dirty Mark. Slat never starts an `NSDraggingSession`, consumes, rewrites, or replays native mouse events, or rewrites event coordinates from a live global pointer read.
-- Slot Drag presents one `dragSource` backdrop surface on the source Slot (a pale rounded empty-slot placeholder) and a `dragTargetActive` surface for the hovered target (a soft dark veil, a 2pt accent hairline and a centred `⇄` swap capsule). An unhovered valid target's `dragTarget` state paints nothing. The surfaces are mouse-ignoring, drawn by the Floating Overlay above real windows, and derived from `slat-domain::presentation`; crossing a target never turns the target window into a stand-in, and the surfaces do not activate or raise either window.
+- Slot Drag presents one `dragSource` backdrop surface on the source Slot (a pale rounded empty-slot placeholder) and a `dragTargetActive` surface for the hovered target (a soft dark veil, a 2pt accent hairline and a centred `⇄` swap capsule). An unhovered valid target's `dragTarget` state paints nothing. The surfaces are mouse-ignoring, drawn by the Floating Overlay above real windows, and derived from `slat-platform-api::legacy::presentation`; crossing a target never turns the target window into a stand-in, and the surfaces do not activate or raise either window.
 - Native drags never arm, commit, or cancel Slot Drag. A titlebar, content, or text drag that starts outside the Slot Drag Handle and crosses another Slot produces no Slot Drag state, no backdrop surface, no Split Handle gesture, no interactive layout, and no drag Dirty Mark.
 - Source/candidate disappearance, candidate-slot appearance, Space or display changes, Stage Manager transitions, application hide/termination, and daemon shutdown cancel Slot Drag before the frozen snapshot can commit. Cancellation swaps nothing, lands any lifted source by writing its parked real window back to its own Slot, clears every drag backdrop surface, restores the cursor, and reopens the layout gate.
 - Split Handle interaction never performs live AX reads, readback waits, or settled retries.
@@ -391,7 +391,7 @@ Important invariants:
 Minimum verification for pointer changes:
 
 ```shell
-cargo test -p slat-domain -p slat-daemon
+cargo test -p slat-platform-api -p slat-daemon
 ./scripts/real-machine-regression run --case RM-INPUT-001 --json
 ./scripts/real-machine-regression run --case RM-INPUT-002 --json
 ```

@@ -1392,7 +1392,6 @@ TIMER_SLEEP_ALLOWLIST = {
 TIMER_GUARDED_CRATES = {
     "slat-daemon",
     "slat-engine",
-    "slat-domain",
     "slat-platform-api",
     "slat-testkit",
 }
