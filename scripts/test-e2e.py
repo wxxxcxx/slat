@@ -2073,11 +2073,11 @@ def deterministic_standin_slices() -> None:
     Real ScreenCaptureKit and NSWindow evidence belongs to `./scripts/test-system`;
     these commands are deterministic and therefore allowed in the default E2E lane.
     """
-    run(["cargo", "test", "-p", "slat-domain", "layout::tests"])
-    run(["cargo", "test", "-p", "slat-daemon", "snapshot_worker::tests"])
-    run(["cargo", "test", "-p", "slat-daemon", "standin_host::tests"])
-    run(["cargo", "test", "-p", "slat-domain", "drag::tests"])
-    run(["cargo", "test", "-p", "slat-domain", "overlay::tests"])
+    run(["cargo", "test", "-p", "slat-platform-api", "legacy::layout::tests"])
+    run(["cargo", "test", "-p", "slat-platform-macos", "snapshot_worker::tests"])
+    run(["cargo", "test", "-p", "slat-platform-macos", "standin_host::tests"])
+    run(["cargo", "test", "-p", "slat-platform-api", "legacy::slot_drag::tests"])
+    run(["cargo", "test", "-p", "slat-platform-api", "legacy::overlay::tests"])
     run([
         "cargo",
         "test",
@@ -2092,7 +2092,7 @@ def deterministic_standin_slices() -> None:
         "slat-daemon",
         "engine_host::tests::split_handle_drag_changes_only_the_adjacent_ratio",
     ])
-    run(["cargo", "test", "-p", "slat-domain", "restore::tests"])
+    run(["cargo", "test", "-p", "slat-platform-api", "legacy::restore::tests"])
     run(["cargo", "test", "-p", "slat-daemon", "engine_host::tests"])
 
 
