@@ -1,7 +1,7 @@
 # 07a2c: Snapshot worker 与 runtime 迁入实现包
 
 Status: ready-for-agent
-Blocked by: 07a2b Stand-in 控件命中与动作迁入实现包
+Blocked by: 07a2b2 ControlGrace 与控件动作确认/回退链下游收口
 Requires: none
 
 **需要构建：** 把 daemon `snapshot_worker`（约 1k 行 + 1.1k 测试）、`SnapshotCoordinator`、`SnapshotRuntime` 与 worker 事件迁入 `slat-platform-macos`；把 snapshot runtime 接缝类型上提到 `slat-platform-api`/domain，`PlatformAssembly` 增加工厂；daemon 不再拥有截图 worker 调度与呈现缓存；保留行为与测试身份。
