@@ -77,14 +77,41 @@ pub(super) fn run_real_drag_scenario(
     evidence_dir: &Path,
 ) -> Result<ScenarioReport, ProbeFailure> {
     let (helper_pid, frame) = observed_window(desktop, window_id, "drag helper read")?;
-    // The lookup still gates the pump exactly as before; only the activation
-    // primitive changed to the shared probe seam (empty options, no all-windows
-    // request, ADR-0026).
-    if NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0).is_some() {
+    // A titlebar drag is native application input: the helper must be the
+    // active application and this window its key window, or macOS spends the
+    // synthetic press activating the app instead of moving the window.
+    if let Some(application) =
+        NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
+        && !application.isActive()
+    {
+        // Activation options stay empty (no all-windows raise, ADR-0026);
+        // if cooperative activation is refused, fall back to the helper
+        // taking the front itself for this desktop-disruptive fixture.
         let _ = desktop.activate_application(helper_pid);
         pump_main_loop(Duration::from_millis(150));
+        if !application.isActive() {
+            #[allow(deprecated)]
+            let _ = application
+                .activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+            pump_main_loop(Duration::from_millis(150));
+        }
     }
+    let _ = SystemWindowWriter::new().activate(window_id);
+    pump_main_loop(Duration::from_millis(150));
     let start = titlebar_point(frame);
+    let frontmost = desktop
+        .frontmost_application()
+        .ok()
+        .flatten()
+        .map(|application| application.pid);
+    let stack = desktop
+        .window_rects(None)
+        .map(|windows| windows_under_point_in_order(&windows, start))
+        .unwrap_or_default();
+    probe_log!(
+        "engine_loop_drag_preflight frontmost:{frontmost:?} helper:{} start:{start:?} under:{stack:?}",
+        window_id.0
+    );
     let end = Point::new(start.x + 38.0, start.y + 18.0);
     let pointer_before = pointer_events.lock().expect("pointer event lock").len();
     let started = Instant::now();
