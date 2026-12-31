@@ -12,5 +12,5 @@ mod tests;
 pub use slat_platform_api::{BackdropSurface, BackdropSurfaceKey};
 pub use surfaces::{
     BackdropCandidates, BackdropPresenting, BackdropRouting, backdrop_surfaces,
-    route_backdrop_surfaces, surface_window,
+    route_backdrop_surfaces, route_backdrop_surfaces_with, surface_window,
 };

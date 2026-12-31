@@ -546,3 +546,21 @@ fn affinity_reports_its_next_tick_deadline() {
         Some(now + Duration::from_millis(250) + Duration::from_millis(500))
     );
 }
+
+#[test]
+fn split_handle_windows_stay_out_of_the_application_window_cycle() {
+    // The actual Floating Overlay panel path: transient, cycle-ignoring,
+    // single-Space, and never full-screen auxiliary.
+    let behavior = super::panel::overlay_collection_behavior();
+    use objc2_app_kit::NSWindowCollectionBehavior;
+    assert!(behavior.contains(NSWindowCollectionBehavior::Transient));
+    assert!(behavior.contains(NSWindowCollectionBehavior::IgnoresCycle));
+    assert!(!behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces));
+    assert!(!behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
+    assert_eq!(
+        crate::presentation::window_level(
+            crate::presentation_specs::PresentationWindowLevel::Floating
+        ),
+        objc2_app_kit::NSFloatingWindowLevel
+    );
+}

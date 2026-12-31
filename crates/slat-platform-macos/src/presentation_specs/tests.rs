@@ -9,12 +9,15 @@ use super::toast::{
     TOAST_FONT_SIZE_RATIO, TOAST_MIN_WIDTH, TOAST_PADDING_X, TOAST_PADDING_Y,
     TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY, TOAST_SHADOW_RADIUS, TOAST_SINGLE_LINE_HEIGHT,
     TOAST_STROKE_COLOR, TOAST_STROKE_WIDTH_OFF, TOAST_TOP_INSET, TOAST_TWO_LINE_HEIGHT,
-    ToastPresentationSpec, ToastWindowPresentationSpec,
+    ToastWindowPresentationSpec, appear_fraction, appear_seconds, card_size, effective_duration_ms,
+    font_size, hold_fraction, lifetime_seconds, slide_distance, stack_offset_for, toast_rect,
+    toast_rect_for,
 };
 use slat_core::Rect;
 use slat_platform_api::legacy::{BackdropColor, BackdropState, PresentationColor, ToastConfig};
 use slat_platform_api::{
-    StandInControl, StandInControlState, StandInControlsPresentation, ToastText,
+    StandInControl, StandInControlState, StandInControlsPresentation, ToastColor, ToastPosition,
+    ToastSpec, ToastText,
 };
 
 #[test]
@@ -479,18 +482,18 @@ fn the_focused_border_is_a_quiet_resident_underlay_hairline() {
 
 #[test]
 fn defaults_hold_the_documented_beats() {
-    let spec = ToastPresentationSpec::default();
+    let spec = ToastSpec::default();
     assert_eq!(spec.duration_ms, 800, "the dwell is 800ms");
     assert_eq!(spec.fade_ms, TOAST_FADE_DURATION_MS, "the fade is 260ms");
     assert_eq!(spec.top_inset, TOAST_TOP_INSET);
     assert_eq!(spec.font_size_ratio, TOAST_FONT_SIZE_RATIO);
     assert_eq!(
-        spec.lifetime_seconds(),
+        lifetime_seconds(&spec),
         1.24,
         "180ms slide-in + 800ms dwell + 260ms fade"
     );
     assert_eq!(
-        spec.hold_fraction(),
+        hold_fraction(&spec),
         980.0 / 1240.0,
         "the plate is opaque from the landing through the dwell"
     );
@@ -498,16 +501,13 @@ fn defaults_hold_the_documented_beats() {
 
 #[test]
 fn the_default_plate_is_a_rounded_shadowed_block() {
-    let spec = ToastPresentationSpec::default();
+    let spec = ToastSpec::default();
     assert_eq!(spec.corner_radius, TOAST_CORNER_RADIUS);
     assert_eq!(spec.padding_x, TOAST_PADDING_X);
     assert_eq!(spec.padding_y, TOAST_PADDING_Y);
     assert_eq!(spec.background_alpha, TOAST_BACKGROUND_ALPHA);
-    assert_eq!(spec.background, BackdropColor::Rgba(0, 0, 0, 0xFF));
-    assert_eq!(
-        spec.color,
-        BackdropColor::Semantic(PresentationColor::White)
-    );
+    assert_eq!(spec.background, ToastColor::Rgba(0, 0, 0, 0xFF));
+    assert_eq!(spec.color, ToastColor::White);
     assert!(
         spec.shadow.enabled,
         "the ticket asks for the shadow to be on by default"
@@ -524,13 +524,13 @@ fn the_default_plate_is_a_rounded_shadowed_block() {
 
 #[test]
 fn the_slide_comes_from_a_fraction_of_the_plate_height() {
-    let spec = ToastPresentationSpec::default();
-    assert_eq!(spec.appear_seconds(), 0.18, "the slide-in is 180ms");
-    assert!((spec.appear_fraction() - 180.0 / 1240.0).abs() < 1e-12);
-    assert_eq!(spec.slide_distance(100.0), 60.0);
-    assert_eq!(spec.slide_distance(0.0), 0.0);
+    let spec = ToastSpec::default();
+    assert_eq!(appear_seconds(&spec), 0.18, "the slide-in is 180ms");
+    assert!((appear_fraction(&spec) - 180.0 / 1240.0).abs() < 1e-12);
+    assert_eq!(slide_distance(&spec, 100.0), 60.0);
+    assert_eq!(slide_distance(&spec, 0.0), 0.0);
     assert_eq!(
-        spec.slide_distance(-5.0),
+        slide_distance(&spec, -5.0),
         0.0,
         "a degenerate frame must not invent travel"
     );
@@ -538,14 +538,14 @@ fn the_slide_comes_from_a_fraction_of_the_plate_height() {
 
 #[test]
 fn a_zero_length_config_has_no_lifetime_to_animate() {
-    let spec = ToastPresentationSpec {
+    let spec = ToastSpec {
         duration_ms: 0,
         fade_ms: 0,
-        ..ToastPresentationSpec::default()
+        ..ToastSpec::default()
     };
-    assert_eq!(spec.lifetime_seconds(), 0.0);
-    assert_eq!(spec.appear_fraction(), 0.0);
-    assert_eq!(spec.hold_fraction(), 0.0);
+    assert_eq!(lifetime_seconds(&spec), 0.0);
+    assert_eq!(appear_fraction(&spec), 0.0);
+    assert_eq!(hold_fraction(&spec), 0.0);
 }
 
 #[test]
@@ -554,7 +554,7 @@ fn a_disabled_config_draws_nothing() {
         enabled: false,
         ..ToastConfig::default()
     };
-    assert_eq!(ToastPresentationSpec::from_config(&config), None);
+    assert_eq!(ToastSpec::from_config(&config), None);
 }
 
 #[test]
@@ -563,7 +563,7 @@ fn an_enabled_config_keeps_the_configured_duration_only() {
         duration_ms: 250,
         ..ToastConfig::default()
     };
-    let spec = ToastPresentationSpec::from_config(&config).expect("enabled draws");
+    let spec = ToastSpec::from_config(&config).expect("enabled draws");
     assert_eq!(spec.duration_ms, 250);
     assert_eq!(spec.top_inset, TOAST_TOP_INSET);
     assert_eq!(spec.font_size_ratio, TOAST_FONT_SIZE_RATIO);
@@ -579,7 +579,7 @@ fn an_enabled_config_carries_the_shadow_switch_and_the_stroke() {
         },
         ..ToastConfig::default()
     };
-    let spec = ToastPresentationSpec::from_config(&config).expect("enabled draws");
+    let spec = ToastSpec::from_config(&config).expect("enabled draws");
     assert!(
         !spec.shadow.enabled,
         "`shadow = false` turns the shadow off"
@@ -588,40 +588,37 @@ fn an_enabled_config_carries_the_shadow_switch_and_the_stroke() {
         spec.stroke.width, 2.0,
         "the configured width reaches the spec"
     );
-    assert_eq!(
-        spec.stroke.color,
-        BackdropColor::Semantic(PresentationColor::Accent)
-    );
+    assert_eq!(spec.stroke.color, ToastColor::Accent);
 }
 
 #[test]
 fn the_font_grows_with_the_visible_frame_height() {
-    let spec = ToastPresentationSpec::default();
+    let spec = ToastSpec::default();
     let hd = Rect::new(0.0, 0.0, 1920.0, 1080.0);
     let uhd = Rect::new(0.0, 0.0, 3008.0, 1692.0);
-    assert_eq!(spec.font_size(hd), 1080.0 * 0.04);
-    assert_eq!(spec.font_size(uhd), 1692.0 * 0.04);
+    assert_eq!(font_size(&spec, hd), 1080.0 * 0.04);
+    assert_eq!(font_size(&spec, uhd), 1692.0 * 0.04);
     assert!(
-        spec.font_size(uhd) > spec.font_size(hd),
+        font_size(&spec, uhd) > font_size(&spec, hd),
         "a taller frame must read bigger, not identical"
     );
-    assert_eq!(spec.font_size(Rect::new(0.0, 0.0, 640.0, 400.0)), 24.0);
+    assert_eq!(font_size(&spec, Rect::new(0.0, 0.0, 640.0, 400.0)), 24.0);
 }
 
 #[test]
 fn the_box_is_top_centred_below_the_visible_frame_top_edge() {
-    let spec = ToastPresentationSpec {
-        position: slat_platform_api::legacy::ToastPosition::TopCenter,
-        ..ToastPresentationSpec::default()
+    let spec = ToastSpec {
+        position: ToastPosition::TopCenter,
+        ..ToastSpec::default()
     };
     let visible = Rect::new(100.0, 50.0, 1000.0, 800.0);
-    let rect = spec.toast_rect(visible);
+    let rect = toast_rect(&spec, visible);
     assert_eq!(rect.origin.x, 100.0 + (1000.0 - rect.size.width) / 2.0);
     assert_eq!(rect.origin.y, 50.0 + TOAST_TOP_INSET);
     assert_eq!(rect.size.width, TOAST_MIN_WIDTH);
     assert_eq!(rect.size.height, TOAST_SINGLE_LINE_HEIGHT);
 
-    let centered = ToastPresentationSpec::default().toast_rect(visible);
+    let centered = toast_rect(&ToastSpec::default(), visible);
     assert_eq!(
         centered.origin.y,
         50.0 + (800.0 - TOAST_SINGLE_LINE_HEIGHT) / 2.0
@@ -634,18 +631,18 @@ fn positions_levels_and_caller_duration_resolve_cleanly() {
     let text = ToastText::warning("TILING PAUSED")
         .with_detail("Stage Manager")
         .with_duration_ms(4500);
-    let spec = ToastPresentationSpec {
-        position: slat_platform_api::legacy::ToastPosition::BottomRight,
-        ..ToastPresentationSpec::default()
+    let spec = ToastSpec {
+        position: ToastPosition::BottomRight,
+        ..ToastSpec::default()
     };
-    assert_eq!(spec.effective_duration_ms(&text), 4500);
+    assert_eq!(effective_duration_ms(&spec, &text), 4500);
     let default_warn = ToastText::warning("Heads up");
-    assert_eq!(spec.effective_duration_ms(&default_warn), 2200);
+    assert_eq!(effective_duration_ms(&spec, &default_warn), 2200);
     let default_err = ToastText::error("Failed");
-    assert_eq!(spec.effective_duration_ms(&default_err), 3000);
-    let size = spec.card_size(&text);
+    assert_eq!(effective_duration_ms(&spec, &default_err), 3000);
+    let size = card_size(&spec, &text);
     assert_eq!(size.height, TOAST_TWO_LINE_HEIGHT);
-    let bottom_right = spec.toast_rect_for(visible, size, 0.0);
+    let bottom_right = toast_rect_for(&spec, visible, size, 0.0);
     assert_eq!(
         bottom_right.origin.x,
         visible.origin.x + visible.size.width - TOAST_EDGE_INSET - size.width
@@ -654,7 +651,7 @@ fn positions_levels_and_caller_duration_resolve_cleanly() {
         bottom_right.origin.y,
         visible.origin.y + visible.size.height - TOAST_EDGE_INSET - size.height
     );
-    let stacked = spec.toast_rect_for(visible, size, spec.stack_offset_for(1));
+    let stacked = toast_rect_for(&spec, visible, size, stack_offset_for(&spec, 1));
     assert_eq!(
         stacked.origin.y, bottom_right.origin.y,
         "stacked toast sits at the exact same anchor with zero offset"

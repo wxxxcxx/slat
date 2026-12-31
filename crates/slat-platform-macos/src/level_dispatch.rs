@@ -13,8 +13,8 @@
 use crate::presentation_specs::BackdropPresentationSpec;
 use crate::{SystemInteraction, SystemUnderlay};
 use slat_platform_api::legacy::{
-    BackdropPresenting, BackdropRouting, BackdropSurface, InteractionPresenting, PointerCursor,
-    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement,
+    BackdropPresenting, BackdropSurface, InteractionPresenting, PointerCursor,
+    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, route_backdrop_surfaces_with,
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -171,15 +171,11 @@ impl LevelDispatchBackdrop {
 
 impl BackdropPresenting for LevelDispatchBackdrop {
     fn present(&mut self, space: Option<SpaceId>, surfaces: &[BackdropSurface]) {
-        let mut routing = BackdropRouting::default();
-        for surface in surfaces {
-            if self.presentation.band_style(surface.state).is_some() {
-                routing.band.push(*surface);
-            }
-            if self.presentation.overlay_paint(surface.state).is_some() {
-                routing.overlay.push(*surface);
-            }
-        }
+        let routing = route_backdrop_surfaces_with(
+            surfaces,
+            |state| self.presentation.band_style(state).is_some(),
+            |state| self.presentation.overlay_paint(state).is_some(),
+        );
         self.band.borrow_mut().present(space, &routing.band);
         self.overlay
             .borrow_mut()

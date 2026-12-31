@@ -1,3 +1,5 @@
+use crate::presentation;
+use crate::presentation_specs::PresentationCollectionBehavior;
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{NSBackingStoreType, NSColor, NSPanel, NSWindowLevel, NSWindowStyleMask};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -45,6 +47,20 @@ pub(crate) fn engine_layer_frame(engine_rect: Rect, display_frame: Rect) -> NSRe
         NSPoint::new(appkit.origin.x, appkit.origin.y),
         NSSize::new(appkit.size.width, appkit.size.height),
     )
+}
+
+/// The collection behavior every Floating Overlay panel carries: transient,
+/// cycle-ignoring, single-Space, and never full-screen auxiliary.
+const OVERLAY_COLLECTION_BEHAVIOR: PresentationCollectionBehavior =
+    PresentationCollectionBehavior {
+        transient: true,
+        ignores_cycle: true,
+        can_join_all_spaces: false,
+        full_screen_auxiliary: false,
+    };
+
+pub(crate) fn overlay_collection_behavior() -> objc2_app_kit::NSWindowCollectionBehavior {
+    presentation::behavior(OVERLAY_COLLECTION_BEHAVIOR)
 }
 
 pub(crate) fn interaction_panel(

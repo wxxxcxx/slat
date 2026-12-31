@@ -187,15 +187,29 @@ pub fn route_backdrop_surfaces(
     presentation: &BackdropConfig,
     surfaces: &[BackdropSurface],
 ) -> BackdropRouting {
+    route_backdrop_surfaces_with(
+        surfaces,
+        |state| !state.is_drag() && state_visible(presentation, state),
+        |state| state.is_drag() && state_visible(presentation, state),
+    )
+}
+
+/// Shared routing loop: `band_paints` and `overlay_paints` answer whether a
+/// state has a visible paint for that presenter. Callers with their own
+/// resolved style (the macOS presentation spec) pass predicates instead of a
+/// `BackdropConfig`, so band/overlay routing lives in exactly one place.
+pub fn route_backdrop_surfaces_with(
+    surfaces: &[BackdropSurface],
+    band_paints: impl Fn(BackdropState) -> bool,
+    overlay_paints: impl Fn(BackdropState) -> bool,
+) -> BackdropRouting {
     let mut routing = BackdropRouting::default();
     for surface in surfaces {
-        if !state_visible(presentation, surface.state) {
-            continue;
-        }
-        if surface.state.is_drag() {
-            routing.overlay.push(*surface);
-        } else {
+        if band_paints(surface.state) {
             routing.band.push(*surface);
+        }
+        if overlay_paints(surface.state) {
+            routing.overlay.push(*surface);
         }
     }
     routing

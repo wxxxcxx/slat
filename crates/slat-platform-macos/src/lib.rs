@@ -83,8 +83,7 @@ pub use presentation_specs::{
     TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY, TOAST_SHADOW_RADIUS, TOAST_SINGLE_LINE_HEIGHT,
     TOAST_SLIDE_DISTANCE_RATIO, TOAST_SLIDE_TRAVEL, TOAST_STACK_GAP, TOAST_STROKE_COLOR,
     TOAST_STROKE_WIDTH_OFF, TOAST_TITLE_FONT_SIZE, TOAST_TOP_INSET, TOAST_TWO_LINE_HEIGHT,
-    TOAST_WIDTH_RATIO, ToastEasing, ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec,
-    ToastWindowPresentationSpec, standin_resident_chrome_layout,
+    TOAST_WIDTH_RATIO, ToastWindowPresentationSpec, standin_resident_chrome_layout,
 };
 pub use standin_controls::geometry::StandInControlClusterLayout;
 pub use standin_controls::layout::{

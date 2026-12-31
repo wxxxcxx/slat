@@ -10,6 +10,10 @@ use crate::overlay::{place_layer, without_implicit_animations};
 #[cfg(test)]
 use crate::presentation;
 #[cfg(test)]
+use crate::presentation_specs::TOAST_SHADOW_COLOR;
+use crate::presentation_specs::TOAST_SLIDE_TRAVEL;
+use crate::presentation_specs::toast::{appear_fraction, hold_fraction};
+#[cfg(test)]
 use objc2::rc::Retained;
 #[cfg(test)]
 use objc2_core_foundation::CGSize;
@@ -17,14 +21,9 @@ use objc2_core_foundation::CGSize;
 use objc2_foundation::NSRect;
 #[cfg(test)]
 use objc2_quartz_core::{CATextLayer, kCAAlignmentCenter};
+use slat_platform_api::{ToastEasing, ToastSpec};
 #[cfg(test)]
-use slat_platform_api::legacy::ToastText;
-
-#[cfg(test)]
-use crate::presentation_specs::{
-    BackdropPaint, TOAST_SHADOW_COLOR, ToastShadowSpec, ToastStrokeSpec,
-};
-use crate::presentation_specs::{TOAST_SLIDE_TRAVEL, ToastEasing, ToastPresentationSpec};
+use slat_platform_api::{ToastShadowSpec, ToastStrokeSpec, ToastText};
 
 /// The card's visual pose at one progress point in its lifetime.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,7 +34,7 @@ pub(super) struct CardPose {
 }
 
 /// Signed slide travel for the card: away from the anchored edge.
-fn signed_travel(spec: &ToastPresentationSpec) -> f64 {
+fn signed_travel(spec: &ToastSpec) -> f64 {
     if spec.position.is_top() {
         TOAST_SLIDE_TRAVEL
     } else if spec.position.is_bottom() {
@@ -65,10 +64,10 @@ fn lerp(from: f64, to: f64, t: f64) -> f64 {
 /// - hold: full opacity at `final_y` and scale `1.0`;
 /// - leave: opacity `1 → 0`, position `final_y → final_y + travel`,
 ///   scale `1.0 → 0.96`, eased by the spec.
-pub(super) fn card_pose(spec: &ToastPresentationSpec, final_y: f64, progress: f64) -> CardPose {
+pub(super) fn card_pose(spec: &ToastSpec, final_y: f64, progress: f64) -> CardPose {
     let progress = progress.clamp(0.0, 1.0);
-    let appear = spec.appear_fraction();
-    let hold = spec.hold_fraction();
+    let appear = appear_fraction(spec);
+    let hold = hold_fraction(spec);
     let travel = signed_travel(spec);
     if progress <= appear {
         let local = if appear <= 0.0 {
@@ -111,7 +110,7 @@ pub(super) fn build_toast(
     frame: NSRect,
     font_size: f64,
     text: &ToastText,
-    spec: &ToastPresentationSpec,
+    spec: &ToastSpec,
 ) -> Retained<objc2_quartz_core::CALayer> {
     let container = objc2_quartz_core::CALayer::new();
     let text_layer = CATextLayer::new();
@@ -136,7 +135,7 @@ pub(super) fn build_toast(
 }
 
 #[cfg(test)]
-fn apply_plate(layer: &objc2_quartz_core::CALayer, spec: &ToastPresentationSpec) {
+fn apply_plate(layer: &objc2_quartz_core::CALayer, spec: &ToastSpec) {
     layer.setCornerRadius(spec.corner_radius);
     layer.setBackgroundColor(Some(&paint_color(spec.background, spec.background_alpha)));
     apply_shadow(layer, spec.shadow);
@@ -168,7 +167,7 @@ fn apply_stroke(layer: &objc2_quartz_core::CALayer, stroke: ToastStrokeSpec) {
 }
 
 #[cfg(test)]
-fn text_frame(container: NSRect, spec: &ToastPresentationSpec) -> NSRect {
+fn text_frame(container: NSRect, spec: &ToastSpec) -> NSRect {
     let width = (container.size.width - 2.0 * spec.padding_x).max(0.0);
     let height = (container.size.height - 2.0 * spec.padding_y).max(0.0);
     NSRect::new(
@@ -179,16 +178,14 @@ fn text_frame(container: NSRect, spec: &ToastPresentationSpec) -> NSRect {
 
 #[cfg(test)]
 fn paint_color(
-    color: slat_platform_api::legacy::BackdropColor,
+    color: slat_platform_api::ToastColor,
     alpha: f64,
 ) -> Retained<objc2_core_graphics::CGColor> {
-    presentation::backdrop_color(BackdropPaint { color, alpha }).CGColor()
+    presentation::toast_color(color, alpha).CGColor()
 }
 
 #[cfg(test)]
-fn solid_color(
-    color: slat_platform_api::legacy::BackdropColor,
-) -> Retained<objc2_core_graphics::CGColor> {
+fn solid_color(color: slat_platform_api::ToastColor) -> Retained<objc2_core_graphics::CGColor> {
     paint_color(color, 1.0)
 }
 
@@ -203,10 +200,10 @@ fn any_text(value: &str) -> Retained<objc2::runtime::AnyObject> {
 
 #[cfg(test)]
 mod tests {
+    use super::{appear_fraction, hold_fraction};
     use super::{build_toast, card_pose};
-    use crate::presentation_specs::{ToastEasing, ToastPresentationSpec, ToastStrokeSpec};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
-    use slat_platform_api::legacy::{ToastPosition, ToastText};
+    use slat_platform_api::{ToastEasing, ToastPosition, ToastSpec, ToastStrokeSpec, ToastText};
 
     fn plate_frame() -> NSRect {
         NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 100.0))
@@ -216,13 +213,13 @@ mod tests {
         ToastText::new("3 / 4")
     }
 
-    fn spec_styled() -> ToastPresentationSpec {
-        ToastPresentationSpec {
+    fn spec_styled() -> ToastSpec {
+        ToastSpec {
             stroke: ToastStrokeSpec {
                 color: crate::presentation_specs::TOAST_STROKE_COLOR,
                 width: 2.0,
             },
-            ..ToastPresentationSpec::default()
+            ..ToastSpec::default()
         }
     }
 
@@ -230,7 +227,7 @@ mod tests {
     /// with no border, holding exactly one text sublayer.
     #[test]
     fn the_plate_carries_the_spec_style_and_one_text_sublayer() {
-        let spec = ToastPresentationSpec::default();
+        let spec = ToastSpec::default();
         let container = build_toast(plate_frame(), 32.0, &toast(), &spec);
         assert_eq!(container.cornerRadius(), spec.corner_radius);
         assert!(
@@ -266,12 +263,12 @@ mod tests {
     /// `shadow = false` must reach the layer as no shadow at all.
     #[test]
     fn disabling_the_shadow_zeroes_its_opacity() {
-        let spec = ToastPresentationSpec {
-            shadow: crate::presentation_specs::ToastShadowSpec {
+        let spec = ToastSpec {
+            shadow: slat_platform_api::ToastShadowSpec {
                 enabled: false,
-                ..ToastPresentationSpec::default().shadow
+                ..ToastSpec::default().shadow
             },
-            ..ToastPresentationSpec::default()
+            ..ToastSpec::default()
         };
         let container = build_toast(plate_frame(), 32.0, &toast(), &spec);
         assert_eq!(container.shadowOpacity(), 0.0);
@@ -295,7 +292,7 @@ mod tests {
     /// The model state starts transparent; the tick-driven lifetime raises it.
     #[test]
     fn the_model_state_starts_transparent() {
-        let spec = ToastPresentationSpec::default();
+        let spec = ToastSpec::default();
         let container = build_toast(plate_frame(), 32.0, &toast(), &spec);
         assert_eq!(container.opacity(), 0.0);
     }
@@ -304,11 +301,11 @@ mod tests {
     /// back out and fades down.
     #[test]
     fn the_card_pose_follows_the_three_beats() {
-        let spec = ToastPresentationSpec::default();
+        let spec = ToastSpec::default();
         let travel = crate::presentation_specs::TOAST_SLIDE_TRAVEL;
         let final_y = 100.0;
-        let appear = spec.appear_fraction();
-        let hold = spec.hold_fraction();
+        let appear = appear_fraction(&spec);
+        let hold = hold_fraction(&spec);
 
         let start = card_pose(&spec, final_y, 0.0);
         assert_eq!(start.opacity, 0.0);
@@ -333,9 +330,9 @@ mod tests {
     /// A bottom-anchored card slides from below, not from above.
     #[test]
     fn a_bottom_card_slides_from_the_other_side() {
-        let spec = ToastPresentationSpec {
+        let spec = ToastSpec {
             position: ToastPosition::BottomCenter,
-            ..ToastPresentationSpec::default()
+            ..ToastSpec::default()
         };
         let travel = crate::presentation_specs::TOAST_SLIDE_TRAVEL;
         let start = card_pose(&spec, 100.0, 0.0);
@@ -346,15 +343,15 @@ mod tests {
     /// Linear easing keeps the midpoint linear; ease-out front-loads it.
     #[test]
     fn easing_changes_the_midpoint_not_the_endpoints() {
-        let linear = ToastPresentationSpec {
+        let linear = ToastSpec {
             easing: ToastEasing::Linear,
-            ..ToastPresentationSpec::default()
+            ..ToastSpec::default()
         };
-        let eased = ToastPresentationSpec {
+        let eased = ToastSpec {
             easing: ToastEasing::EaseOut,
-            ..ToastPresentationSpec::default()
+            ..ToastSpec::default()
         };
-        let mid = linear.appear_fraction() / 2.0;
+        let mid = appear_fraction(&linear) / 2.0;
         let linear_mid = card_pose(&linear, 100.0, mid).opacity;
         let eased_mid = card_pose(&eased, 100.0, mid).opacity;
         assert!((linear_mid - 0.5).abs() < 1e-9);
@@ -365,7 +362,7 @@ mod tests {
 /// Every style number comes from the spec: the look is not reachable from a
 /// deterministic test, so the rule is enforced structurally. A literal radius,
 /// alpha or width in a style setter would be a second source of truth next to
-/// `ToastPresentationSpec`.
+/// `ToastSpec`.
 #[test]
 fn the_plate_style_has_no_platform_magic_numbers() {
     let production = include_str!("style.rs")
@@ -394,7 +391,7 @@ fn the_plate_style_has_no_platform_magic_numbers() {
     }
     assert!(
         unexplained.is_empty(),
-        "toast style numbers must come from `ToastPresentationSpec`; \
+        "toast style numbers must come from `ToastSpec`; \
          raw literals found: {unexplained:?}"
     );
 }

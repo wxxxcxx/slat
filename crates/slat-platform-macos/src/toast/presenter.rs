@@ -12,9 +12,10 @@
 //! screen at any time (`.scratch/toast-window/spec.md`).
 
 use super::{ToastWindow, ToastWindowFacts};
-use crate::presentation_specs::{ToastPresentationSpec, ToastWindowPresentationSpec};
+use crate::presentation_specs::ToastWindowPresentationSpec;
 use objc2::MainThreadMarker;
-use slat_platform_api::legacy::{DisplayId, Rect, ToastText};
+use slat_platform_api::legacy::{DisplayId, Rect};
+use slat_platform_api::{ToastSpec, ToastText};
 use std::collections::BTreeMap;
 
 /// The window state one display contributes.
@@ -235,7 +236,7 @@ impl ToastPresenter {
         display_frame: Rect,
         visible_frame: Rect,
         text: &ToastText,
-        spec: &ToastPresentationSpec,
+        spec: &ToastSpec,
     ) -> Result<(), String> {
         let target_is_known = self.routes.frame(display).is_some();
         if !target_is_known {

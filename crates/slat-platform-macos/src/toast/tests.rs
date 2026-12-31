@@ -12,6 +12,7 @@ use crate::presentation;
 use crate::presentation_specs::{PresentationWindowLevel, ToastWindowPresentationSpec};
 use objc2_app_kit::{NSFloatingWindowLevel, NSWindowCollectionBehavior};
 use slat_platform_api::legacy::{DisplayId, Rect};
+use slat_platform_api::{ToastPosition, ToastSpec};
 
 fn display(id: &str) -> DisplayId {
     DisplayId(id.to_string())
@@ -200,11 +201,11 @@ fn an_unsynced_display_is_registered_by_the_toast_itself() {
 /// the display: the window never re-picks a position of its own.
 #[test]
 fn the_toast_box_stays_the_visible_frames_top_centre() {
-    let spec = crate::presentation_specs::ToastPresentationSpec {
-        position: slat_platform_api::legacy::ToastPosition::TopCenter,
-        ..crate::presentation_specs::ToastPresentationSpec::default()
+    let spec = ToastSpec {
+        position: ToastPosition::TopCenter,
+        ..ToastSpec::default()
     };
-    let box_rect = spec.toast_rect(visible_frame());
+    let box_rect = crate::presentation_specs::toast::toast_rect(&spec, visible_frame());
     assert_eq!(
         box_rect.origin.x,
         visible_frame().origin.x + (visible_frame().size.width - box_rect.size.width) / 2.0

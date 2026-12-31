@@ -1,14 +1,12 @@
 use super::facts::{OverlaySlotHandleFacts, slot_handle_layer_visible};
 use super::feedback::SlotGripFeedback;
-use super::panel::{interaction_panel, place_layer};
+use super::panel::{interaction_panel, overlay_collection_behavior, place_layer};
 use super::split::SplitMembers;
 use super::surface::{DecorationLayer, estimated_surface_bytes, overlay_decorations};
 use super::swap_badge::SwapBadge;
 use crate::interaction_input::{InteractionContentView, ShapeState};
 use crate::presentation;
-use crate::presentation_specs::{
-    BackdropPresentationSpec, PresentationCollectionBehavior, PresentationWindowLevel,
-};
+use crate::presentation_specs::{BackdropPresentationSpec, PresentationWindowLevel};
 use crate::slot_grip;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::NSPanel;
@@ -75,12 +73,7 @@ impl OverlayWindow {
             marker,
             presentation::window_level(PresentationWindowLevel::Floating),
         );
-        window.setCollectionBehavior(presentation::behavior(PresentationCollectionBehavior {
-            transient: true,
-            ignores_cycle: true,
-            can_join_all_spaces: false,
-            full_screen_auxiliary: false,
-        }));
+        window.setCollectionBehavior(overlay_collection_behavior());
         // Mouse-transparent until the handle reveal path installs a matching
         // shape (and mouse-transparent again the moment the handle hides). A
         // window that accepts clicks before its shape is in place would eat

@@ -28,7 +28,6 @@ pub use standin::{
     StandInControlsPresentationSpec, StandInPresentationSpec, StandInResidentChromeLayout,
     StandInResidentChromeSpec, StandInSheenStop, standin_resident_chrome_layout,
 };
-pub(crate) use toast::from_semantic;
 pub use toast::{
     TOAST_APPEAR_DURATION_MS, TOAST_BACKGROUND_ALPHA, TOAST_CORNER_RADIUS, TOAST_DETAIL_FONT_SIZE,
     TOAST_EDGE_INSET, TOAST_FADE_DURATION_MS, TOAST_FONT_SIZE_RATIO, TOAST_ICON_BADGE_SIZE,
@@ -37,6 +36,5 @@ pub use toast::{
     TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY, TOAST_SHADOW_RADIUS, TOAST_SINGLE_LINE_HEIGHT,
     TOAST_SLIDE_DISTANCE_RATIO, TOAST_SLIDE_TRAVEL, TOAST_STACK_GAP, TOAST_STROKE_COLOR,
     TOAST_STROKE_WIDTH_OFF, TOAST_TITLE_FONT_SIZE, TOAST_TOP_INSET, TOAST_TWO_LINE_HEIGHT,
-    TOAST_WIDTH_RATIO, ToastEasing, ToastPresentationSpec, ToastShadowSpec, ToastStrokeSpec,
-    ToastWindowPresentationSpec,
+    TOAST_WIDTH_RATIO, ToastWindowPresentationSpec,
 };

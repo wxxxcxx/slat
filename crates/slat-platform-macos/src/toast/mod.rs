@@ -34,7 +34,8 @@ pub(crate) use presenter::ToastPresenter;
 
 use crate::overlay::place_layer;
 use crate::presentation;
-use crate::presentation_specs::{ToastPresentationSpec, ToastWindowPresentationSpec};
+use crate::presentation_specs::ToastWindowPresentationSpec;
+use crate::presentation_specs::toast::resolved_for;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
@@ -43,7 +44,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use registry::ToastRegistry;
-use slat_platform_api::legacy::{DisplayId, Rect, ToastText};
+use slat_platform_api::legacy::{DisplayId, Rect};
+use slat_platform_api::{ToastSpec, ToastText};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -120,9 +122,9 @@ impl ToastWindow {
         &mut self,
         visible_frame: Rect,
         text: &ToastText,
-        spec: &ToastPresentationSpec,
+        spec: &ToastSpec,
     ) -> Result<(), String> {
-        let resolved = spec.resolved_for(text);
+        let resolved = resolved_for(spec, text);
         let shared = Rc::clone(&self.toasts);
         ToastRegistry::play_card(
             &shared,

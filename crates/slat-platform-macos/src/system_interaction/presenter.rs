@@ -283,14 +283,13 @@ impl SystemInteraction {
         text: &slat_platform_api::ToastText,
         spec: &slat_platform_api::ToastSpec,
     ) {
-        let local_spec = crate::presentation_specs::from_semantic(spec);
         let result = self.toast_presenter.present_toast(
             self.marker,
             display,
             display_frame,
             visible_frame,
             text,
-            &local_spec,
+            spec,
         );
         if let Err(error) = result {
             self.report_toast_failure(Some(display), error);
