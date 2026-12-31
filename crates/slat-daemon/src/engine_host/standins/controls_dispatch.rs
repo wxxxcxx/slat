@@ -59,7 +59,7 @@ where
         control: StandInControl,
         now: Instant,
     ) {
-        let Some(capabilities) = self.controls.capabilities(window) else {
+        let Some(capabilities) = self.standins.control_capabilities(window) else {
             return;
         };
         if !capabilities.availability(control).is_actionable() {
@@ -76,7 +76,7 @@ where
         // The action owns this window's next frame: a frame timeline an
         // animated layout write started must not land behind the action.
         self.forget_frame_animation(surface);
-        self.controls.pending.insert(
+        self.control_grace.insert(
             window,
             PendingControlAction {
                 action,
@@ -201,7 +201,7 @@ where
         write_accepted: bool,
         now: Instant,
     ) {
-        let Some(pending) = self.controls.pending.get(window) else {
+        let Some(pending) = self.control_grace.get(window) else {
             return;
         };
         if pending.action == StandInControlAction::Close {
@@ -212,7 +212,7 @@ where
         } else {
             Duration::ZERO
         };
-        self.controls.pending.set_fallback(
+        self.control_grace.set_fallback(
             window,
             ControlFallback {
                 write_accepted,

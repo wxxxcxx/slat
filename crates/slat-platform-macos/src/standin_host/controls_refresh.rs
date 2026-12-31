@@ -354,7 +354,7 @@ impl StandInHost {
         point: Point,
         focused: Option<LogicalWindowId>,
         _now: Instant,
-    ) -> Option<StandInControlAction> {
+    ) -> Option<(LogicalWindowId, StandInControlAction)> {
         self.finish_control_press(point, focused)
     }
 }

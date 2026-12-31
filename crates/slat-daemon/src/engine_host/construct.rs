@@ -173,7 +173,7 @@ where
             pending_maximize_standin_settle: BTreeMap::new(),
             maximize_exits: MaximizeExitTriggers::default(),
             parked_rescue: ParkedRescue::default(),
-            controls: StandInControlsState::new(controls_presentation),
+            control_grace: ControlGrace::empty(),
             bg_pipeline: space::bg_pipeline::BackgroundSpacePipeline::default(),
             rule_set: RuleSet::default(),
             space_switch: SpaceSwitchSequencer::new(
@@ -185,9 +185,11 @@ where
         };
         // Share the Control Action Grace fact with the stand-in presentation
         // side: one construction-time handle bind, no pushed copy, no sync.
-        let control_grace = host.controls.control_grace();
+        let control_grace = host.control_grace.clone();
         host.standins
             .bind_presentation_suppression(Rc::new(control_grace));
+        host.standins
+            .set_controls_enabled(controls_presentation.enabled);
         host
     }
 }

@@ -266,7 +266,7 @@ impl StandInHost {
         &mut self,
         point: Point,
         focused: Option<LogicalWindowId>,
-    ) -> Option<StandInControlAction> {
+    ) -> Option<(LogicalWindowId, StandInControlAction)> {
         let pressed = self.controls.pressed.take()?;
         self.present_controls_cluster(pressed.window, focused);
         let same = self.hit_test(point) == Some(pressed.window)
@@ -286,10 +286,13 @@ impl StandInHost {
         if !self.standin_control_space_allows(pressed.window, point) {
             return None;
         }
-        Some(match pressed.control {
-            StandInControl::Close => StandInControlAction::Close,
-            StandInControl::Minimize => StandInControlAction::Minimize,
-            StandInControl::Fullscreen => StandInControlAction::Fullscreen,
-        })
+        Some((
+            pressed.window,
+            match pressed.control {
+                StandInControl::Close => StandInControlAction::Close,
+                StandInControl::Minimize => StandInControlAction::Minimize,
+                StandInControl::Fullscreen => StandInControlAction::Fullscreen,
+            },
+        ))
     }
 }

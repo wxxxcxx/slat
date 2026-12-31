@@ -135,6 +135,15 @@ impl StandInHost {
         host
     }
 
+    pub fn wire_observation_ports(
+        &mut self,
+        window_reading: impl WindowReading + 'static,
+        display_reading: impl DisplayAndSpaceReading + 'static,
+    ) {
+        self.window_reading = Box::new(window_reading);
+        self.display_reading = Box::new(display_reading);
+    }
+
     pub fn wire_default_test_ports(
         mut self,
         writer: impl WindowWriting + 'static,

@@ -52,7 +52,7 @@ where
         &self,
     ) -> slat_platform_api::PointerCursor {
         use slat_platform_api::PointerCursor;
-        if self.controls.pressed().is_some() {
+        if self.standins.controls_pressed() {
             return PointerCursor::Arrow;
         }
         if self.slot_drag.is_some() {

@@ -223,7 +223,7 @@ impl<T: StandInHostPort + ?Sized> StandInHostPort for Box<T> {
         &mut self,
         point: Point,
         focused: Option<LogicalWindowId>,
-    ) -> Option<StandInControlAction> {
+    ) -> Option<(LogicalWindowId, StandInControlAction)> {
         (**self).finish_control_press(point, focused)
     }
     fn refresh_controls_capabilities(&mut self, focused: Option<LogicalWindowId>) -> bool {

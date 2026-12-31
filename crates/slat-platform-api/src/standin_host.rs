@@ -285,7 +285,7 @@ pub trait StandInHostPort {
         &mut self,
         _point: Point,
         _focused: Option<LogicalWindowId>,
-    ) -> Option<StandInControlAction> {
+    ) -> Option<(LogicalWindowId, StandInControlAction)> {
         None
     }
     fn refresh_controls_capabilities(&mut self, _focused: Option<LogicalWindowId>) -> bool {

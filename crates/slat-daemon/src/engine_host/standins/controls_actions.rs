@@ -1,6 +1,7 @@
-use super::controls::MAX_CAPABILITY_READS_PER_RECONCILE;
+//! Engine-side control action confirmation, fallback and grace expiry.
+
 use super::*;
-use slat_domain::{ReadError, StandInControlAction, WindowControlState};
+use slat_domain::{StandInControlAction, WindowControlState};
 use slat_engine::DirtyReason;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
@@ -10,158 +11,34 @@ where
     G: DiagnosticsReporting,
     S: crate::standin_host::StandInHostPort,
 {
-    /// Read capabilities for presented stand-ins that have none yet, at most
-    /// two per reconcile. This is the only place the AX capability read runs.
+    /// Refresh control capabilities in the implementation-package host and
+    /// confirm fullscreen grace entries from the updated capability facts.
     pub(in crate::engine_host) fn refresh_standin_control_capabilities(&mut self) {
-        if !self.controls.enabled() {
-            return;
-        }
-        let presented: Vec<LogicalWindowId> =
+        let deferred = self
+            .standins
+            .refresh_controls_capabilities(self.focus_event());
+        let presented: BTreeSet<LogicalWindowId> =
             self.standins.presented_all().map(|s| s.logical).collect();
-        let presented_set = presented.iter().copied().collect::<BTreeSet<_>>();
-        if self
-            .controls
-            .hovered
-            .is_some_and(|window| !presented_set.contains(&window))
-        {
-            self.hide_standin_controls();
-        }
-        self.controls
-            .capabilities
-            .retain(|window, _| presented_set.contains(window));
-        self.controls
-            .stale_capabilities
-            .retain(|window| presented_set.contains(window));
-        self.controls.pending.retain_presented(&presented_set);
-        self.controls
-            .reported_read_failures
-            .retain(|window| presented_set.contains(window));
-        self.controls
-            .reported_z_order_failures
-            .retain(|window| presented_set.contains(window));
-        let mut reads = 0;
-        let mut deferred_unread = false;
-        for window in presented {
-            let known = self.controls.capabilities.contains_key(&window);
-            let stale = self.controls.stale_capabilities.contains(&window);
-            if known && !stale {
-                continue;
+        self.control_grace.retain_presented(&presented);
+        let fullscreen = self.control_grace.fullscreen_windows_not_in(&[]);
+        for window in fullscreen {
+            if self
+                .standins
+                .control_capabilities(window)
+                .is_some_and(|capabilities| capabilities.is_full_screen)
+            {
+                self.clear_control_grace(window);
             }
-            if reads >= MAX_CAPABILITY_READS_PER_RECONCILE {
-                // A window that has never been read is not merely stale: its
-                // cluster is withheld until the read lands, so ask the next
-                // reconcile to continue the backlog. A window whose read keeps
-                // failing is left for the next fact instead of looping.
-                deferred_unread |=
-                    !known && !self.controls.reported_read_failures.contains(&window);
-                continue;
-            }
-            reads += 1;
-            self.read_standin_control_capabilities(window);
         }
-        if deferred_unread && !self.controls.accessibility_denied {
+        if deferred {
             self.scheduler
                 .mark_dirty(DirtyReason::StandinCapabilityPending);
         }
     }
 
-    /// Take the one capability read a hover reveal is waiting on, at the
-    /// engine-loop boundary.
-    ///
-    /// The reconcile pass that normally takes this read is gated on a fresh AX
-    /// window snapshot generation and spends its budget on at most two
-    /// stand-ins per pass. A hover reveals nothing until its window's
-    /// capabilities are known, so routing the first read only through a
-    /// snapshot-gated reconcile makes the cluster wait for a full capture of
-    /// every application -- the delay that shows up as a cluster fading in a
-    /// second late. The read is a direct per-window Accessibility query that
-    /// needs no snapshot generation, so the hovered window takes it here, one
-    /// window per loop boundary, and the reveal lands in the same iteration.
-    /// Still not on the pointer path: the pointer only records the hover.
     pub(in crate::engine_host) fn refresh_hovered_standin_control_capabilities(&mut self) {
-        if !self.controls.enabled() || self.controls.accessibility_denied {
-            return;
-        }
-        let Some(window) = self.controls.hovered else {
-            return;
-        };
-        if self.controls.knows_capabilities(window) {
-            return;
-        }
-        // A stand-in that left the screen between the pointer event and this
-        // boundary has nothing to draw, and its capabilities would be dropped
-        // by the next refresh anyway.
-        if self.standins.presented(window).is_none() {
-            return;
-        }
-        self.read_standin_control_capabilities(window);
-    }
-
-    /// Read one window's control capabilities and apply the result: store them
-    /// and re-present the cluster, or forget what was read when the window is
-    /// no longer readable.
-    fn read_standin_control_capabilities(&mut self, window: LogicalWindowId) {
-        let Some(surface) = self.active_surface(window) else {
-            return;
-        };
-        match self.desktop.control_capabilities(surface) {
-            Ok(Some(capabilities)) => {
-                self.controls.capabilities.insert(window, capabilities);
-                self.controls.stale_capabilities.remove(&window);
-                // The full-screen fact is the confirmation a dispatched
-                // fullscreen action waits for. This is the only place the
-                // engine reads it, and it is a reconcile-boundary read.
-                if capabilities.is_full_screen
-                    && self
-                        .controls
-                        .pending
-                        .get(window)
-                        .is_some_and(|pending| pending.action == StandInControlAction::Fullscreen)
-                {
-                    self.clear_control_grace(window);
-                }
-                self.present_standin_controls(window);
-            }
-            Ok(None) => {
-                // The window is no longer readable, so what was read for
-                // it is not evidence about anything on screen. Forget it
-                // rather than drawing a stale cluster; a later successful
-                // read (or the window's disappearance) decides the rest.
-                self.controls.capabilities.remove(&window);
-                self.controls.stale_capabilities.remove(&window);
-            }
-            Err(error @ ReadError::AccessibilityDenied) => {
-                // Without Accessibility no control can be honoured, so the
-                // cluster is hidden (not drawn dead) and the refusal is
-                // diagnosed once in the desktop category.
-                self.controls.accessibility_denied = true;
-                self.hide_standin_controls();
-                if !self.controls.reported_accessibility_denied {
-                    self.controls.reported_accessibility_denied = true;
-                    let mut fields = BTreeMap::new();
-                    fields.insert("reason".into(), error.to_string());
-                    self.desktop_diagnostics.report(DiagnosticEvent::new(
-                        slat_domain::DiagnosticLevel::Error,
-                        "stand-in control capabilities unavailable",
-                        fields,
-                        BTreeMap::new(),
-                    ));
-                }
-            }
-            Err(error) => {
-                if self.controls.reported_read_failures.insert(window) {
-                    let mut fields = BTreeMap::new();
-                    fields.insert("window".into(), surface.0.to_string());
-                    fields.insert("reason".into(), error.to_string());
-                    self.desktop_diagnostics.report(DiagnosticEvent::new(
-                        slat_domain::DiagnosticLevel::Info,
-                        "stand-in control capabilities unreadable",
-                        fields,
-                        BTreeMap::new(),
-                    ));
-                }
-            }
-        }
+        self.standins
+            .refresh_hovered_capabilities(self.focus_event());
     }
 
     /// A window fact arrived. Its Accessibility capabilities may have changed,
@@ -176,17 +53,10 @@ where
         let Some(window) = self.logical_for_surface(change.window_id()) else {
             return;
         };
-        if matches!(change, WindowFactChange::Vanished(_)) {
-            self.controls.capabilities.remove(&window);
-            self.controls.stale_capabilities.remove(&window);
-        } else {
-            self.controls.mark_capabilities_stale(window);
-        }
-        if self.controls.hovered == Some(window) && matches!(change, WindowFactChange::Vanished(_))
-        {
-            self.hide_standin_controls();
-        }
-        let Some(pending) = self.controls.pending.get(window) else {
+        let vanished = matches!(change, WindowFactChange::Vanished(_));
+        self.standins
+            .on_control_window_fact(window, vanished, self.focus_event());
+        let Some(pending) = self.control_grace.get(window) else {
             return;
         };
         let confirmed = match pending.action {
@@ -210,7 +80,7 @@ where
         window: LogicalWindowId,
         deadline: Instant,
     ) {
-        self.controls.pending.set_deadline(window, deadline);
+        self.control_grace.set_deadline(window, deadline);
     }
 
     /// Pin the fallback deadline of a pending action so a test can reach the
@@ -221,7 +91,7 @@ where
         window: LogicalWindowId,
         at: Instant,
     ) {
-        self.controls.pending.set_fallback_deadline(window, at);
+        self.control_grace.set_fallback_deadline(window, at);
     }
 
     /// Confirm writes whose fact has not arrived yet, and press the title-bar
@@ -233,7 +103,7 @@ where
     /// clears the pending first; this is the bounded second look. A refused
     /// write has nothing to confirm and presses on its next tick.
     pub(in crate::engine_host) fn confirm_pending_control_actions_at(&mut self, now: Instant) {
-        let due = self.controls.pending.due_fallbacks(now);
+        let due = self.control_grace.due_fallbacks(now);
         for (window, action, fallback) in due {
             let control = action.control();
             let Some(surface) = self.active_surface(window) else {
@@ -282,17 +152,17 @@ where
                 ),
                 Err(error) => self.report_control_write_error(window, control, "press", &error),
             }
-            self.controls.pending.mark_fallback_attempted(window);
+            self.control_grace.mark_fallback_attempted(window);
         }
     }
 
     /// Expire grace periods that no fact confirmed. Called once per engine
     /// loop; this is not an extra timer, it rides the existing tick.
     pub(in crate::engine_host) fn expire_standin_control_actions_at(&mut self, now: Instant) {
-        let expired = self.controls.pending.expired(now);
+        let expired = self.control_grace.expired(now);
         let expired_any = !expired.is_empty();
         for (window, action) in expired {
-            self.controls.pending.remove(window);
+            self.control_grace.remove(window);
             let level = match action {
                 StandInControlAction::Fullscreen => slat_domain::DiagnosticLevel::Error,
                 StandInControlAction::Close | StandInControlAction::Minimize => {
@@ -317,14 +187,14 @@ where
     /// left the layout means the move into its FullscreenApp Space landed.
     pub(in crate::engine_host) fn confirm_fullscreen_grace_after_space_change(&mut self) {
         let layout = self.spaces.tiling_window_ids();
-        let confirmed = self.controls.pending.fullscreen_windows_not_in(&layout);
+        let confirmed = self.control_grace.fullscreen_windows_not_in(&layout);
         for window in confirmed {
             self.clear_control_grace(window);
         }
     }
 
     fn clear_control_grace(&mut self, window: LogicalWindowId) {
-        if self.controls.pending.remove(window).is_some() {
+        if self.control_grace.remove(window).is_some() {
             self.scheduler.mark_dirty(DirtyReason::ControlActionGrace);
         }
     }
@@ -332,7 +202,7 @@ where
     /// The live handle to the Control Action Grace fact. The stand-in host
     /// and the writers share this same map; there is no pushed copy.
     pub(in crate::engine_host) fn control_grace(&self) -> ControlGrace {
-        self.controls.pending.clone()
+        self.control_grace.clone()
     }
 
     #[cfg(test)]

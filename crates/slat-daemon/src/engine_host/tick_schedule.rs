@@ -47,7 +47,7 @@ where
                 .min(),
         );
         consider(self.overlay_reveal.next_deadline());
-        consider(self.controls.next_deadline());
+        consider(self.control_grace.next_deadline());
         if self.desktop_io_enabled {
             consider(Some(self.session_poll.next_deadline(now)));
         }

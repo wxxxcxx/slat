@@ -255,6 +255,8 @@ pub(crate) fn host_with_engine_writes() -> (
     let state = fresh_test_world();
     let diagnostics = TestDiagnostics::default();
     let stand_ins: StandInHost = TestStandIns::default().into();
+    let mut stand_ins = stand_ins;
+    stand_ins.wire_observation_ports(TestDesktop(state.clone()), TestDesktop(state.clone()));
     let stand_ins = stand_ins.wire_default_test_ports(
         TestWriter(state.clone()),
         TestDesktop(state.clone()),
@@ -340,6 +342,8 @@ pub(crate) fn host_with_state_and_config_and_observer(
     let state = fresh_test_world();
     let diagnostics = TestDiagnostics::default();
     let observer_handle = observer.clone();
+    let mut stand_ins = stand_ins;
+    stand_ins.wire_observation_ports(TestDesktop(state.clone()), TestDesktop(state.clone()));
     let stand_ins = stand_ins.wire_default_test_ports(
         TestWriter(state.clone()),
         TestDesktop(state.clone()),

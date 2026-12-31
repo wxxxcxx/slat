@@ -305,7 +305,7 @@ where
     }
 
     pub(in crate::engine_host) fn refresh_pointer_cursor_at(&mut self, point: slat_domain::Point) {
-        let cursor = if self.controls.pressed().is_some() {
+        let cursor = if self.standins.controls_pressed() {
             PointerCursor::Arrow
         } else if self.slot_drag.is_some() {
             PointerCursor::ClosedHand

@@ -287,7 +287,7 @@ impl StandInHostPort for StandInHost {
         &mut self,
         point: Point,
         focused: Option<LogicalWindowId>,
-    ) -> Option<slat_platform_api::StandInControlAction> {
+    ) -> Option<(LogicalWindowId, slat_platform_api::StandInControlAction)> {
         StandInHost::finish_control_press(self, point, focused)
     }
     fn refresh_controls_capabilities(&mut self, focused: Option<LogicalWindowId>) -> bool {

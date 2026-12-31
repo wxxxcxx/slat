@@ -64,7 +64,6 @@ use rules::RuleLedgers;
 use space::RuleMoveCommit;
 pub(crate) use space::bg_worker::{BackgroundSpaceWorker, ThreadedBgSpaceWorker};
 pub(crate) use standins::ControlGrace;
-use standins::StandInControlsState;
 pub(crate) use writers::EngineDesktop;
 use writers::{GracefulRestoreRunner, control_grace_writer, interactive_control_grace_writer};
 
@@ -175,6 +174,7 @@ where
     pointer: Box<dyn PointerEventObserving>,
     stage_manager: Box<dyn StageManagerObserving>,
     standins: S,
+    control_grace: ControlGrace,
     scheduler: ReconcileScheduler,
     completed_reconciles: u64,
     managed_processes: Vec<ProcessId>,
@@ -326,7 +326,6 @@ where
     /// A display topology change owes one re-anchor of the windows this engine
     /// parked outside a display that no longer exists (Spec §5.2).
     parked_rescue: ParkedRescue,
-    controls: StandInControlsState,
     /// The window-rule configuration this daemon started with.
     rule_set: RuleSet,
     /// The Space Switch transport config, the daemon's override slot, and the
