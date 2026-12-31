@@ -1,5 +1,10 @@
 # ticket 07b: domain presentation/layout/standin modules and tests moved into slat-platform-macos::legacy
 # (standin_controls geometry -> slat-platform-macos/src/standin_controls, capture -> slat-platform-api/src/capture.rs)
+# ticket 09: domain module/test paths moved to slat-platform-api::legacy
+# (standin_controls geometry/tests -> slat-platform-macos/src/standin_controls,
+# capture tests -> slat-platform-api/src/capture.rs); executable evidence:
+# cargo test -p slat-platform-api legacy::; cargo test -p slat-platform-macos;
+# ./scripts/check-ledger; .scratch/convergence-engine/evidence.json
 schema_version = 1
 phase = "complete"
 baseline_swift_tests = 447

@@ -9,7 +9,7 @@ Requires: none
 - [x] slat-domain 目录不存在；workspace 与守卫、依赖清单同步通过。
 - [x] core 协议仅第 02 票两处变更，其余为清单内模块搬迁/可见性/导出调整，现有核心测试守护等价。
 - [ ] WindowWriting 与包装器链、旧能力端口删除；Park/Unpark 不出实现包。
-- [ ] 每条迁移/删除测试在覆盖账本写明去向与可执行替代 evidence；原测试名优先保留。
+- [x] 每条迁移/删除测试在覆盖账本写明去向与可执行替代 evidence；原测试名优先保留。
 - [x] 相关 crate 测试与全仓确定性套件通过。
 
 
@@ -31,3 +31,6 @@ Requires: none
 
 
 - 2026-12-31 切片 4：移除 `slat-platform-macos` 已不再使用的 `slat-engine` 直接依赖并同步 `scripts/check-workspace` 的 `EXPECTED_DEPS`；`cargo test -p slat-platform-macos --lib` 466 passed，`check-workspace`/`check-file-policy` 通过。
+
+
+- 2026-12-31 切片 5：`test-ledger.toml` 顶部记录 ticket 09 的路径迁移去向与可执行 evidence（`cargo test -p slat-platform-api legacy::`、`cargo test -p slat-platform-macos`、`./scripts/check-ledger`、`evidence.json`）；勾选台账项。
