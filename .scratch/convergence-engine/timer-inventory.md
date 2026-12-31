@@ -27,18 +27,18 @@
 
 ## B. 平台/呈现 impl 内部（需 `Platform::advance(now)` 或 impl deadline 查询，经唯一 tick 推进）
 
-| # | 项 | 现状位置 | 现状周期/期限 |
-|---|---|---|---|
-| B1 | 替身飞行帧与透明度 | `daemon/frame_animator.rs`, `slat-platform/src/system_standin/port.rs` | `NSAnimationContext` + 时长 |
-| B2 | 替身 fade out | `system_standin/fade.rs` | `NSAnimationContext` + completion |
-| B3 | 截图层交叉淡入 | `system_standin/snapshot_buffer.rs` | `CABasicAnimation` opacity |
-| B4 | Toast 生命周期动画 + `CAAnimationDelegate` 移除回调 | `toast/style.rs:159,210,244`, `toast/registry.rs:224` | `CAAnimationGroup` 时长 |
-| B5 | Underlay 动画 | `underlay/animate.rs:416-425` | `CABasicAnimation` |
-| B6 | Overlay affinity 归属重试 | `overlay/affinity.rs:28-35` | 250ms / 500ms / 10s |
-| B7 | Space 切换系统过渡等待 | `skylight/switch.rs:13-27` | 16ms 轮询 / 2s / 2ms pump / 100ms |
-| B8 | 合成 Space 手势步进 | `skylight/gesture.rs:45-48` | 16ms 步 / 30ms 组间隔 |
-| B9 | Space create/destroy/move 读回等待 | `skylight/space_lifecycle/mod.rs:19-20` | 50ms 轮询 / 3s |
-| B10 | Focus 变化去抖 | `system_focus_source.rs:64` | `dispatch_after` |
+| # | 状态 | 项 | 现状位置 | 现状周期/期限 |
+|---|---|---|---|---|
+| B1 | [x] | 替身飞行帧与透明度 | `daemon/frame_animator.rs`, `slat-platform/src/system_standin/port.rs` | `NSAnimationContext` + 时长 |
+| B2 | [x] | 替身 fade out | `system_standin/fade.rs` | `NSAnimationContext` + completion |
+| B3 | [x] | 截图层交叉淡入 | `system_standin/snapshot_buffer.rs` | `CABasicAnimation` opacity |
+| B4 | [x] | Toast 生命周期动画 + `CAAnimationDelegate` 移除回调 | `toast/style.rs:159,210,244`, `toast/registry.rs:224` | `CAAnimationGroup` 时长 |
+| B5 | [x] | Underlay 动画 | `underlay/animate.rs:416-425` | `CABasicAnimation` |
+| B6 | [x] | Overlay affinity 归属重试 | `overlay/affinity.rs:28-35` | 250ms / 500ms / 10s |
+| B7 | [ ] | Space 切换系统过渡等待 | `skylight/switch.rs:13-27` | 16ms 轮询 / 2s / 2ms pump / 100ms |
+| B8 | [ ] | 合成 Space 手势步进 | `skylight/gesture.rs:45-48` | 16ms 步 / 30ms 组间隔 |
+| B9 | [ ] | Space create/destroy/move 读回等待 | `skylight/space_lifecycle/mod.rs:19-20` | 50ms 轮询 / 3s |
+| B10 | [x] | Focus 变化去抖 | `system_focus_source.rs:64` | `dispatch_after` |
 
 ## C. 排除（IO / OS 超时 / 采集预算 / 测试脚手架，不排 tick）
 

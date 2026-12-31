@@ -22,3 +22,6 @@ Requires: none
 
 - 2026-12-31 继续：macOS 实现包内 `readback_sleep`/gesture pacing/Space lifecycle `wait_for` 去掉直接 `std::thread::sleep`（主线程 pump run loop，非主线程保持有界等待）；`slat-platform-macos` lib 900 tests 通过（`/tmp/macos-08g.log`）。
 - 仍未完成：B7/B8/B9 仍是同步调用内等待（尚未改成可被 `Platform::advance(now)` 驱动的非阻塞状态机）；B 组清单逐项打勾、C 组非阻塞检查、timer 守卫、workspace 全量测试、真机登记和 `w-code-review` 待做。
+
+
+- 2026-12-31 补充：新增 `fade_alpha` 假时间端点/缓动测试与生产源禁止定时/CA token 守卫测试；timer-inventory B1–B6、B10 勾选，B7–B9 保留未勾选。`cargo test -p slat-platform-macos --lib` 902 passed；`check-workspace`、`check-file-policy`、`check-doc-contracts` 通过。

@@ -59,6 +59,16 @@ pub(super) fn dismiss_with_fade(
     );
 }
 
+/// Opacity for a fade at `elapsed` of `duration` (ease-out cubic).
+pub(super) fn fade_alpha(elapsed: Duration, duration: Duration) -> f64 {
+    if duration.is_zero() {
+        return 0.0;
+    }
+    let progress = (elapsed.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
+    let eased = crate::legacy::ease_out_cubic(progress);
+    (1.0 - eased).clamp(0.0, 1.0)
+}
+
 /// Advance every active fade-out to `now`. The first tick after the fade
 /// starts anchors its clock; each tick sets opacity directly; reaching the
 /// duration orders the proxy out and restores its reusable state.
@@ -75,8 +85,7 @@ pub(super) fn advance_fades(presenter: &mut SystemStandInPresenter, now: Instant
         } else {
             (elapsed.as_secs_f64() / fade.duration.as_secs_f64()).clamp(0.0, 1.0)
         };
-        let eased = crate::legacy::ease_out_cubic(progress);
-        let alpha = (1.0 - eased).clamp(0.0, 1.0);
+        let alpha = fade_alpha(elapsed, fade.duration);
         if let Some(proxy) = presenter.proxies.get(surface) {
             proxy.retained_window().setAlphaValue(alpha);
         }
@@ -95,5 +104,19 @@ pub(super) fn advance_fades(presenter: &mut SystemStandInPresenter, now: Instant
             window.setAlphaValue(1.0);
             window.setIgnoresMouseEvents(false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fade_alpha_uses_ease_out_and_terminates_at_zero() {
+        let duration = Duration::from_millis(200);
+        assert_eq!(fade_alpha(Duration::ZERO, duration), 1.0);
+        assert_eq!(fade_alpha(duration, duration), 0.0);
+        assert!(fade_alpha(duration / 2, duration) < 0.5);
+        assert_eq!(fade_alpha(Duration::from_millis(10), Duration::ZERO), 0.0);
     }
 }
