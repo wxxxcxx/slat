@@ -11,8 +11,6 @@
 //!   which defers resize-parking silently and also suppresses `present()`
 //!   while a user-initiated Close/Minimize/Fullscreen action settles.
 
-#[cfg(test)]
-use crate::engine_host::ControlGrace;
 use slat_core::LogicalWindowId;
 use slat_platform_api::StandInPresentationSuppression;
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,11 +58,6 @@ impl Default for ParkingLeases {
 }
 
 impl ParkingLeases {
-    #[cfg(test)]
-    pub(super) fn bind_control_grace(&mut self, grace: ControlGrace) {
-        self.suppression = Rc::new(grace);
-    }
-
     pub(super) fn bind_suppression(&mut self, suppression: SuppressionHandle) {
         self.suppression = suppression;
     }
@@ -109,7 +102,6 @@ impl ParkingLeases {
             .is_some_and(|set| set.contains(&logical))
     }
 
-    #[cfg(test)]
     pub(super) fn suppressed_for(
         &self,
         owner: ParkingSuppressionOwner,

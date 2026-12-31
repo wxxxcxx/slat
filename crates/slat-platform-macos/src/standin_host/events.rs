@@ -2,15 +2,15 @@
 
 use super::host::StandInHost;
 use super::parking_lease::{ParkingSuppressionOwner, ResizeParkingDecision};
-use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use slat_domain::{
     DiagnosticEvent, DiagnosticLevel, LogicalWindowId, Rect, StandInContent, StandInLanding,
     StandInLandingFacts, StandInWrite, WindowId, WriteIntent, stand_in_landing,
 };
+use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};
 use std::collections::BTreeMap;
 
 impl StandInHost {
-    pub(crate) fn drain_events(&mut self) {
+    pub fn drain_events(&mut self) {
         let logical_by_surface = &self.logical_by_surface;
         let events = self
             .snapshots
@@ -116,7 +116,7 @@ impl StandInHost {
     ///
     /// `Hide` withdraws the cover; `KeepShown` leaves it up because the real
     /// window cannot be shown at the target (or that cannot be proven).
-    pub(crate) fn settle_landing(
+    pub fn settle_landing(
         &mut self,
         logical: LogicalWindowId,
         write: StandInWrite,

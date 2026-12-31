@@ -24,7 +24,7 @@ impl StandInHost {
     /// routing and deferred snapshot registration. Any window whose background
     /// presentation failed is queued for `PendingRebuild` and diagnosed on
     /// return before control returns to the caller.
-    pub(super) fn with_background_presenter<R>(
+    pub fn with_background_presenter<R>(
         &mut self,
         target_space: SpaceId,
         existing_proxies: &BTreeSet<LogicalWindowId>,

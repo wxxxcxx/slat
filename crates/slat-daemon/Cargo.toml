@@ -17,6 +17,7 @@ slat-platform-api = { path = "../slat-platform-api" }
 
 [dev-dependencies]
 slat-testkit = { path = "../slat-testkit" }
+slat-platform-macos = { path = "../slat-platform-macos", features = ["test-support"] }
 
 [lints]
 workspace = true

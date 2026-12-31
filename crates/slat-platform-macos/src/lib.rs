@@ -26,6 +26,7 @@ mod skylight;
 mod slot_grip;
 mod snapshot_image;
 mod standin_controls;
+mod standin_host;
 mod system_capture;
 mod system_desktop;
 mod system_event_sources;
@@ -60,6 +61,7 @@ pub use overlay::OverlaySplitDividerFacts;
 pub use overlay::{OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts};
 pub use platform::MacosPlatform;
 pub use presentation_host::MacosPresentation;
+pub use standin_host::{StandInHost, StandInHostPorts, StandInPresenterBridge};
 
 /// Build the implementation package's `Platform` seam with its stand-in
 /// carrier attached (must run on the AppKit main thread).

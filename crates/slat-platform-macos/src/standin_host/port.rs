@@ -258,12 +258,12 @@ impl StandInHostPort for StandInHost {
 
 /// Bridges the semantic stand-in port to the domain layout seam, so engine
 /// host layout passes drive whatever port the host was given.
-pub(crate) struct StandInPresenterBridge<'a, S: StandInHostPort + ?Sized> {
+pub struct StandInPresenterBridge<'a, S: StandInHostPort + ?Sized> {
     pub(crate) host: &'a mut S,
 }
 
 impl<'a, S: StandInHostPort + ?Sized> StandInPresenterBridge<'a, S> {
-    pub(crate) fn new(host: &'a mut S) -> Self {
+    pub fn new(host: &'a mut S) -> Self {
         Self { host }
     }
 }

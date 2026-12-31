@@ -686,6 +686,7 @@ dependencies = [
  "slat-engine",
  "slat-ipc",
  "slat-platform-api",
+ "slat-platform-macos",
  "slat-testkit",
 ]
 

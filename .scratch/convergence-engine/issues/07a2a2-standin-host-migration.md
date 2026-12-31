@@ -13,3 +13,8 @@ Requires: none
 ## Comments
 
 - 2026-12-31 直接实现前置切片（Status: claimed）：把 `SnapshotRuntime` trait 与 `ResizeCompletion`/`SnapshotWorkerEvent` 语义类型上提到 `slat-platform-api`（新增 `snapshot.rs`，含 `Rc<RefCell<T>>` 转发实现），daemon `snapshot_worker` 与 `standin_host/runtime.rs` 改用 api 类型；测试通过、check-workspace 通过。宿主本体迁移与 daemon `standin_host/` 删除仍未完成。
+
+- 2026-12-31 直接实现进度（Status: claimed）：
+  - 把 `standin_host` 运行宿主实现（background/events/host/parking_lease/port/presenter/snapshot_coordinator/space/space_rebuild + test_support）迁入 `slat-platform-macos`，`StandInHost`/`StandInHostPorts` 公开导出并实现 `StandInHostPort`；daemon 生产 `standin_host` 实现文件删除，`standin_host.rs` 只保留语义桥接/接口重导出；生产 daemon 通过 `PlatformAssembly::standin_host(StandInHostInit)` 由 `crates/slat` 装配实现包宿主，`EngineHost` 默认端口在非测试下为 `Box<dyn StandInHostPort>`；`PlatformAssembly`/`macos_assembly`/`wiring` 同步；新增 `bind_control_grace` 泛型抑制接口。
+  - 为保留既有测试身份，daemon `standin_host/tests` 暂留 daemon，daemon 增加 **dev-dependency** `slat-platform-macos`（feature `test-support`）并更新 workspace 依赖守卫；macos 宿主测试支持方法（`for_test`/`wire_default_test_ports`/`with_*`/检查钩子）公开并改为无 slat-testkit 本地 noop。
+  - 验证：`cargo test --workspace` 全绿（日志 `/tmp/ws-07a2a2c.log`）；`./scripts/check-workspace` 通过；`cargo fmt --all`。尚未完成：把 daemon `standin_host/tests` 迁入实现包并去掉 daemon dev-dependency；合并生产两条 presenter 路径（`MacosPlatform` carrier 与宿主 presenter 目前仍是两个 `SystemStandInPresenter` 实例，不满足「唯一 StandInHost/presenter 实例」验收）；真实实现包集成测试与 ledger 迁移。

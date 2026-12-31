@@ -34,7 +34,9 @@ mod standin_host;
 #[cfg(test)]
 mod tests;
 
-pub use assembly::{MainDispatch, ObservationSources, PlatformAssembly, UiPresenters};
+pub use assembly::{
+    MainDispatch, ObservationSources, PlatformAssembly, StandInHostInit, UiPresenters,
+};
 pub(crate) use rpc::{
     DIRECTIONAL_HOTKEY_OPERATION, RATIO_CYCLE_OPERATION, RATIO_GROW_OPERATION,
     RATIO_SHRINK_OPERATION,

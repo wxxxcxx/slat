@@ -5,7 +5,7 @@ use super::e2e::{
 };
 use super::logging::log_event;
 use crate::LifecycleConfig;
-use crate::assembly::{PlatformAssembly, UiPresenters};
+use crate::assembly::{PlatformAssembly, StandInHostInit, UiPresenters};
 #[cfg(debug_assertions)]
 use crate::debug_seam::e2e_empty_desktop;
 use crate::engine_host::{
@@ -15,7 +15,6 @@ use crate::engine_host::{
 use crate::engine_loop::{InputSender, LoopWake, MainThreadInput};
 use crate::profile_store::SlotProfileStore;
 use crate::snapshot_worker::ThreadedSnapshotWorker;
-use crate::standin_host::{StandInHost, StandInHostPorts};
 use serde_json::json;
 use slat_domain::{
     KeyBinding, LayoutConfig, RuleSet, StandInControlsPresentationSpec, StandInPresentationSpec,
@@ -31,6 +30,7 @@ pub(crate) type ProductionEngine<A> = EngineHost<
     <A as PlatformAssembly>::Desktop,
     crate::engine_host::EngineWindowWriter<<A as PlatformAssembly>::Writer>,
     FileDiagnostics,
+    Box<dyn slat_platform_api::StandInHostPort>,
 >;
 
 pub(crate) struct WiredDaemon<A: PlatformAssembly> {
@@ -162,27 +162,25 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
     // Shared with the engine host: the stand-in host's resize-park writes join
     // the same derived desired state as the layout pass geometry writes.
     let desired_writes = DesiredWriteBuffer::default();
-    let standins = StandInHost::new(
-        StandInHostPorts {
-            presenter,
-            snapshots: Box::new(snapshots),
-            writer: Box::new(EngineWindowWriter::new(
-                assembly.writer(),
-                Arc::clone(&desired_writes),
-            )),
-            // The landing decision reads the same live facts the engine does:
-            // a read failure keeps the cover up instead of exposing a hole.
-            window_reading: Box::new(assembly.desktop(None, None)),
-            display_reading: Box::new(assembly.desktop(None, None)),
-            // Stand-in Space reconciliation and suppression decisions live in
-            // the `standin-space` diagnostic category owned by `StandInHost`.
-            diagnostics: Box::new(FileDiagnostics::new(
-                run_config.log_path.clone(),
-                slat_domain::DiagnosticCategory::StandinSpace,
-            )),
-        },
-        engine_config.standin_fade_out_duration_ms,
-    );
+    let standins = assembly.standin_host(StandInHostInit {
+        presenter,
+        snapshots: Box::new(snapshots),
+        writer: Box::new(EngineWindowWriter::new(
+            assembly.writer(),
+            Arc::clone(&desired_writes),
+        )),
+        // The landing decision reads the same live facts the engine does:
+        // a read failure keeps the cover up instead of exposing a hole.
+        window_reading: Box::new(assembly.desktop(None, None)),
+        display_reading: Box::new(assembly.desktop(None, None)),
+        // Stand-in Space reconciliation and suppression decisions live in
+        // the `standin-space` diagnostic category owned by `StandInHost`.
+        diagnostics: Box::new(FileDiagnostics::new(
+            run_config.log_path.clone(),
+            slat_domain::DiagnosticCategory::StandinSpace,
+        )),
+        standin_fade_out_duration_ms: engine_config.standin_fade_out_duration_ms,
+    });
     let hotkey_bindings = engine_config.key_bindings.clone();
     let loop_hz = engine_config.loop_hz;
     // Latest target wins for Space-switch hotkeys (ADR-0039 third

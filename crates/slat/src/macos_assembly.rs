@@ -1,6 +1,8 @@
 //! Composition root: assemble the macOS implementation package for the daemon.
 
-use slat_daemon::{MainDispatch, ObservationSources, PlatformAssembly, UiPresenters};
+use slat_daemon::{
+    MainDispatch, ObservationSources, PlatformAssembly, StandInHostInit, UiPresenters,
+};
 use slat_domain::{
     BackdropPresentationSpec, DiagnosticsReporting, InteractionPresentationSpec, KeyBinding,
     PointerEventObserving, StageManagerObserving, StandInControlsPresentationSpec,
@@ -105,6 +107,21 @@ impl PlatformAssembly for MacosAssembly {
         let presenter =
             SystemStandInPresenter::new(SystemDesktop::new(), presentation, controls, chrome)?;
         Ok(Box::new(presenter))
+    }
+
+    fn standin_host(&self, init: StandInHostInit) -> Box<dyn slat_platform_api::StandInHostPort> {
+        let host = slat_platform_macos::StandInHost::new(
+            slat_platform_macos::StandInHostPorts {
+                presenter: init.presenter,
+                snapshots: init.snapshots,
+                writer: init.writer,
+                window_reading: init.window_reading,
+                display_reading: init.display_reading,
+                diagnostics: init.diagnostics,
+            },
+            init.standin_fade_out_duration_ms,
+        );
+        Box::new(host)
     }
 
     fn desktop(

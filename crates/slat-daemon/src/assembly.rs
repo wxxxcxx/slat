@@ -8,7 +8,7 @@ use slat_domain::{
     StandInPresentationSpec, StandInPresenter, StandInResidentChromeSpec, SystemEventObserving,
     WindowObserving, WindowReading, WindowSpaceMoving, WindowWriting,
 };
-use slat_platform_api::HotkeyStartReport;
+use slat_platform_api::{HotkeyStartReport, SnapshotRuntime, StandInHostPort};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -18,6 +18,18 @@ use std::time::Duration;
 pub struct ObservationSources {
     pub window_observer: Box<dyn WindowObserving>,
     pub event_sources: Box<dyn SystemEventObserving>,
+}
+
+/// Ports and configuration supplied to the implementation package's
+/// stand-in host factory.
+pub struct StandInHostInit {
+    pub presenter: Box<dyn StandInPresenter>,
+    pub snapshots: Box<dyn SnapshotRuntime>,
+    pub writer: Box<dyn WindowWriting>,
+    pub window_reading: Box<dyn WindowReading>,
+    pub display_reading: Box<dyn DisplayAndSpaceReading>,
+    pub diagnostics: Box<dyn DiagnosticsReporting>,
+    pub standin_fade_out_duration_ms: u32,
 }
 
 /// The implementation package's declaration presentation seam built at the
@@ -77,6 +89,9 @@ pub trait PlatformAssembly: Clone + 'static {
     /// Build the implementation package's live `Platform` primitive seam
     /// (`MacosPlatform` in production). Must run on the AppKit main thread.
     fn platform(&self) -> Result<Box<dyn slat_platform_api::Platform>, String>;
+    /// Build the implementation package's stand-in host over daemon-supplied
+    /// runtime ports.
+    fn standin_host(&self, init: StandInHostInit) -> Box<dyn StandInHostPort>;
     fn standin_presenter(
         &self,
         presentation: StandInPresentationSpec,

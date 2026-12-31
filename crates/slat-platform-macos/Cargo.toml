@@ -13,6 +13,9 @@ publish = false
 name = "standin_first_present_band"
 harness = false
 
+[features]
+test-support = []
+
 [dependencies]
 block2.workspace = true
 dispatch2.workspace = true
