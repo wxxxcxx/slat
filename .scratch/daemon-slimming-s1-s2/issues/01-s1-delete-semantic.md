@@ -39,3 +39,6 @@ Requires: none
 - `cargo test --workspace`：退出码 0；共 27 条 `test result:` 汇总行，全部为 `ok`、0 failed（如 `930 passed; 0 failed`、`471 passed; 0 failed`、`466 passed; 0 failed`、`99 passed; 0 failed`、`96 passed; 0 failed`、`92 passed; 0 failed`、`67 passed; 0 failed`、`57 passed; 0 failed`、`10 passed; 0 failed`、`9 passed; 0 failed`、`8 passed; 0 failed`、`6 passed; 0 failed`、`4 passed; 0 failed`、`3 passed; 0 failed` ×2、`1 passed; 0 failed`、`0 passed; 0 failed` ×11）。
 - `./scripts/check`：退出码 0；输出含 `workspace checks passed`、`document contracts passed`、`Generated Swift IPC contract is current.`、`14 hook test(s) passed.`。
 
+## Comments
+
+- S1 review fix：test-ledger replacement 已从宽泛文件/目录细化到 test-level。13 条被删 `crates/slat-daemon/src/semantic/...::old_test` 全部逐条映射到现有 core/engine/daemon 测试身份（共 79 个 `crates/...::test_name` 引用，均在对应文件中以 `#[test]` 验证存在）；本次提交 `62d79cc31bf5005a10df3dc0a55dd7e69b018e1f`（`S1: refine semantic test-ledger replacements`）。命令实际输出：`./scripts/check-ledger --worktree` → `@Test declarations: 15 -> 15`、`migration ledger updated with replacement evidence`（退出 0）；`./scripts/check` → 退出 0（`workspace checks passed`、`document contracts passed`、`14 hook test(s) passed.`）。未修改生产代码或 S2 文件。
