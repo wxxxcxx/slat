@@ -1,24 +1,7 @@
 use crate::Rect;
 
 use slat_platform_api::StandInControl;
-
-/// The action a pressed control dispatches against the real window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StandInControlAction {
-    Close,
-    Minimize,
-    Fullscreen,
-}
-
-impl StandInControlAction {
-    pub const fn control(self) -> StandInControl {
-        match self {
-            Self::Close => StandInControl::Close,
-            Self::Minimize => StandInControl::Minimize,
-            Self::Fullscreen => StandInControl::Fullscreen,
-        }
-    }
-}
+pub use slat_platform_api::StandInControlAction;
 
 pub use slat_platform_api::{StandInControlState, StandInControlsPresentation};
 

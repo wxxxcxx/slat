@@ -15,6 +15,8 @@ mod snapshot;
 mod space_switch;
 mod standin;
 mod standin_host;
+mod standin_host_forwarding;
+mod standin_host_forwarding_rc;
 mod window;
 
 pub use capture::{RgbaPixels, WindowScreenshot};
@@ -327,6 +329,16 @@ pub enum StandInControlAction {
     Minimize,
     Fullscreen,
     Close,
+}
+
+impl StandInControlAction {
+    pub const fn control(self) -> crate::controls::StandInControl {
+        match self {
+            Self::Close => crate::controls::StandInControl::Close,
+            Self::Minimize => crate::controls::StandInControl::Minimize,
+            Self::Fullscreen => crate::controls::StandInControl::Fullscreen,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

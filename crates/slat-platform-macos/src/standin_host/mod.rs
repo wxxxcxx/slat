@@ -2,10 +2,13 @@
 //! generations, and Stand-In Space Reconcile.
 
 mod background;
+mod controls;
+mod controls_refresh;
 mod events;
 mod host;
 mod parking_lease;
 mod port;
+mod port_bridge;
 mod presenter;
 mod runtime;
 mod snapshot_coordinator;
@@ -16,4 +19,4 @@ mod test_support;
 mod tests;
 
 pub use host::{StandInHost, StandInHostPorts};
-pub use port::StandInPresenterBridge;
+pub use port_bridge::StandInPresenterBridge;

@@ -1,6 +1,7 @@
 //! Concrete `StandInHost` module: owns stand-in lifecycle, screenshot cache,
 //! surface identity bindings, parking suppressions, and Stand-In Space Reconcile.
 
+use super::controls::StandInControlsState;
 use super::parking_lease::{ParkingLeases, ParkingSuppressionOwner, SuppressionHandle};
 use super::runtime::SnapshotRuntime;
 use super::snapshot_coordinator::SnapshotCoordinator;
@@ -46,6 +47,7 @@ pub struct StandInHost {
     pub(super) standin_fade_out_duration_ms: u32,
     pub(super) space_reconciler: StandInSpaceReconciler,
     pub(super) default_test_ports: bool,
+    pub(super) controls: StandInControlsState,
 }
 
 impl StandInHost {
@@ -64,6 +66,9 @@ impl StandInHost {
             standin_fade_out_duration_ms,
             space_reconciler: StandInSpaceReconciler::default(),
             default_test_ports: false,
+            controls: StandInControlsState::new(
+                slat_domain::StandInControlsPresentationSpec::default(),
+            ),
         }
     }
 
