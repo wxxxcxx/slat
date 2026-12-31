@@ -527,3 +527,19 @@ fn the_overlay_presenter_hides_the_layer_until_the_verdict_arrives() {
          the verdict"
     );
 }
+
+#[test]
+fn affinity_reports_its_next_tick_deadline() {
+    let now = Instant::now();
+    let mut affinity = SpaceAffinity::default();
+    affinity.mark_ordered_in(now);
+    assert_eq!(
+        affinity.next_deadline(),
+        Some(now + Duration::from_millis(250))
+    );
+    assert!(affinity.should_check(now + Duration::from_millis(250)));
+    assert_eq!(
+        affinity.next_deadline(),
+        Some(now + Duration::from_millis(250) + Duration::from_millis(500))
+    );
+}

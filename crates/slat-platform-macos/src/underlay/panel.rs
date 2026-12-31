@@ -1,6 +1,6 @@
 use super::animate::{
-    ActiveFocusTransition, FocusedSnapshot, animate_focus_transition, clear_cg_color,
-    focus_transition_duration, transition_panel_frame,
+    ActiveFocusTransition, FocusedSnapshot, clear_cg_color, focus_transition_duration,
+    transition_panel_frame,
 };
 use super::plan::{UnderlayLayer, UnderlayPlan, panel_frame, panel_layer_rect};
 use super::types::{UnderlayError, UnderlayLayerFacts, UnderlayPanelAttributes};
@@ -34,6 +34,8 @@ pub(super) struct UnderlayPanel {
     /// Active engine-space focus transition, used to sample live geometry
     /// without depending on `presentationLayer` across panel resizes.
     active_focus_transition: Option<ActiveFocusTransition>,
+    transition_target: Option<(Rect, f64, Rect)>,
+    last_now: Option<Instant>,
 }
 
 /// One drawn band. `effect_view` is set exactly for a material band; its layer
@@ -95,6 +97,8 @@ impl UnderlayPanel {
             shape,
             layers: BTreeMap::new(),
             active_focus_transition: None,
+            transition_target: None,
+            last_now: None,
         })
     }
 
@@ -168,11 +172,7 @@ impl UnderlayPanel {
             .layers
             .get(&BackdropSurfaceKey::Focused)
             .map(|layer| Self::snapshot_focused(layer, active_transition, now));
-        let retain_shadow_color_for_fade = previous_focused.as_ref().and_then(|snap| {
-            (snap.shadow_opacity > 0.0)
-                .then(|| snap.shadow_color.clone())
-                .flatten()
-        });
+        let retain_shadow_color_for_fade = None;
         self.apply_bands(plan, retain_shadow_color_for_fade)?;
         let mut focused_transition = previous_focused.filter(|snap| {
             self.layers
@@ -223,31 +223,77 @@ impl UnderlayPanel {
                 None
             };
             if let Some((snap, duration)) = anim {
-                Self::place_rect(layer, layer.surface.rect, self.frame);
-                animate_focus_transition(
-                    &layer.layer,
-                    layer.tint.as_deref(),
-                    &snap,
-                    layer.surface.rect,
-                    layer.surface.corner_radius,
-                    layer.style,
-                    self.frame,
-                    duration,
-                );
-                next_transition = Some(ActiveFocusTransition::from_snapshot(
+                let transition = ActiveFocusTransition::from_snapshot(
                     &snap,
                     layer.surface.rect,
                     layer.surface.corner_radius,
                     now,
                     duration,
-                ));
+                );
+                let (start_rect, start_radius) = transition
+                    .sample_at(now)
+                    .unwrap_or((layer.surface.rect, layer.surface.corner_radius));
+                Self::place_rect(layer, start_rect, self.frame);
+                layer.layer.setCornerRadius(start_radius);
+                self.transition_target =
+                    Some((layer.surface.rect, layer.surface.corner_radius, frame));
+                next_transition = Some(transition);
             } else if continuing.is_none() {
                 Self::place_rect(layer, layer.surface.rect, self.frame);
             }
         }
         CATransaction::commit();
         self.active_focus_transition = has_focused.then_some(next_transition).flatten();
+        if self.active_focus_transition.is_none() {
+            self.transition_target = None;
+        }
         Ok(())
+    }
+
+    /// Sample the active focus transition at `now` and write the layer frame.
+    pub(super) fn advance(&mut self, now: Instant) {
+        self.last_now = Some(now);
+        let Some(active) = self.active_focus_transition else {
+            return;
+        };
+        let sample = active.sample_at(now);
+        let Some(key_layer) = self.layers.get_mut(&BackdropSurfaceKey::Focused) else {
+            self.active_focus_transition = None;
+            return;
+        };
+        match sample {
+            Some((rect, corner)) => {
+                without_implicit_animations(|| {
+                    Self::place_rect(key_layer, rect, self.frame);
+                    key_layer.layer.setCornerRadius(corner);
+                });
+            }
+            None => {
+                let target = self.transition_target.take();
+                without_implicit_animations(|| {
+                    Self::place_rect(key_layer, active.to_rect, self.frame);
+                    key_layer.layer.setCornerRadius(active.to_corner_radius);
+                });
+                if let Some((_, _, target_frame)) = target {
+                    if target_frame != self.frame {
+                        self.set_frame(target_frame);
+                        for layer in self.layers.values_mut() {
+                            Self::place_rect(layer, layer.surface.rect, self.frame);
+                        }
+                    }
+                }
+                self.active_focus_transition = None;
+            }
+        }
+    }
+
+    pub(super) fn next_deadline(&self, frame: std::time::Duration) -> Option<Instant> {
+        let active = self.active_focus_transition?;
+        let end = active.started_at + std::time::Duration::from_secs_f64(active.duration.max(0.0));
+        Some(match self.last_now {
+            Some(now) => end.min(now + frame),
+            None => end,
+        })
     }
 
     fn snapshot_focused(
@@ -256,8 +302,6 @@ impl UnderlayPanel {
         now: Instant,
     ) -> FocusedSnapshot {
         FocusedSnapshot::capture(
-            &layer.layer,
-            layer.tint.as_deref(),
             layer.surface.rect,
             active,
             now,
@@ -314,6 +358,7 @@ impl UnderlayPanel {
     /// Drop every layer and clear the shape, keeping the window resident.
     pub(crate) fn clear(&mut self) {
         self.active_focus_transition = None;
+        self.transition_target = None;
         for (_, layer) in std::mem::take(&mut self.layers) {
             self.remove_layer(layer);
         }

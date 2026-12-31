@@ -53,10 +53,17 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
     let (call_tx, call_rx) = mpsc::channel();
     let wake = LoopWake::new(assembly.main_dispatch());
     let call_tx = InputSender::new(call_tx, Arc::clone(&wake));
-    let sources = assembly.observation_sources(Box::new(FileDiagnostics::new(
-        run_config.log_path.clone(),
-        slat_domain::DiagnosticCategory::Desktop,
-    )));
+    let wake_signal: Arc<dyn Fn() + Send + Sync> = {
+        let wake = Arc::clone(&wake);
+        Arc::new(move || wake.wake())
+    };
+    let sources = assembly.observation_sources(
+        Box::new(FileDiagnostics::new(
+            run_config.log_path.clone(),
+            slat_domain::DiagnosticCategory::Desktop,
+        )),
+        wake_signal,
+    );
     let mut observer = sources.window_observer;
     let mut events = sources.event_sources;
     let observer_tx = call_tx.clone();

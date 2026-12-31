@@ -142,6 +142,16 @@ impl ToastWindow {
         self.toasts.borrow_mut().clear();
     }
 
+    /// Advance every card's tick-driven lifetime to `now`.
+    pub(crate) fn advance(&mut self, now: std::time::Instant) {
+        self.toasts.borrow_mut().advance(now);
+    }
+
+    /// Earliest instant this window needs the next tick.
+    pub(crate) fn next_deadline(&self, frame: std::time::Duration) -> Option<std::time::Instant> {
+        self.toasts.borrow().next_deadline(frame)
+    }
+
     pub(crate) fn active_toast_count(&self) -> usize {
         self.toasts.borrow().active_count()
     }

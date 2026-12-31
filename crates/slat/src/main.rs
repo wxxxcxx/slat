@@ -16,7 +16,7 @@ fn main() -> ExitCode {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str).unwrap_or("run") {
-        "run" => match run_daemon(daemon_config(), MacosAssembly) {
+        "run" => match run_daemon(daemon_config(), MacosAssembly::default()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("slat: {error}");

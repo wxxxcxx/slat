@@ -40,6 +40,7 @@ mod system_observation;
 mod system_stage_manager;
 mod system_standin;
 mod system_window_writer;
+mod tick;
 mod toast;
 mod underlay;
 mod window_snapshot;
@@ -69,14 +70,21 @@ pub use standin_controls::layout::{
     standin_control_band, standin_control_cluster, standin_control_plateau_size,
 };
 pub use standin_host::{StandInHost, StandInHostPorts, StandInPresenterBridge};
+pub use tick::MacosTickHub;
 
 /// Build the implementation package's `Platform` seam with its stand-in
-/// carrier attached (must run on the AppKit main thread).
+/// carrier attached (must run on the AppKit main thread). `tick` is the shared
+/// hub the composition root also handed to the presentation/observation
+/// objects, so `Platform::advance(now)` drives every implementation-owned
+/// time state machine.
 pub fn build_platform(
+    tick: MacosTickHub,
     standin_host: std::rc::Rc<std::cell::RefCell<Box<dyn slat_platform_api::StandInHostPort>>>,
 ) -> Result<MacosPlatform, String> {
     let carrier = presentation::StandInProxyCarrier::with_host(standin_host);
-    Ok(MacosPlatform::new().with_proxy_carrier(Box::new(carrier)))
+    Ok(MacosPlatform::new()
+        .with_tick_hub(tick)
+        .with_proxy_carrier(Box::new(carrier)))
 }
 pub use snapshot_worker::ThreadedSnapshotWorker;
 pub use system_capture::SystemCapture;

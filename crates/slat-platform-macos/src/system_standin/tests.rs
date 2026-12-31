@@ -367,10 +367,11 @@ fn standin_present_flushes_rendered_frame_atomically_and_hides_icon_in_transitio
         .expect("split yields production source");
     assert!(
         buffer_src.contains("slots: [Retained<NSImageView>; 2]")
-            && buffer_src.contains("CABasicAnimation::animationWithKeyPath")
-            && buffer_src.contains("CATransaction::setCompletionBlock")
+            && buffer_src.contains("fn advance(&mut self, now: Instant)")
+            && !buffer_src.contains("CABasicAnimation")
+            && !buffer_src.contains("setCompletionBlock")
             && buffer_src.contains("duration_ms: u32"),
-        "snapshot swaps must use double-buffered NSImageViews with explicit CA fade"
+        "snapshot swaps must use double-buffered NSImageViews with tick-driven fade"
     );
     assert_eq!(
         StandInPresentationSpec::default().fade_duration_ms,

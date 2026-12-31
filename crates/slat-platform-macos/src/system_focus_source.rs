@@ -7,29 +7,34 @@
 //! callback would emit a burst of `SystemEvent::FocusChanged` values whose
 //! intermediate ids are already stale.
 //!
-//! [`FocusChangeSignal`] is the `Send` handle both sources call. It coalesces
-//! requests: at most one drain is scheduled at a time, and the scheduled drain
-//! reads whatever the system focus fact names when it runs, so the last focus
-//! wins by construction. The callback is an `Rc` confined to the AppKit main
-//! thread, which is why the drain itself is a plain function keyed by an id
-//! (the same shape the window observer's frontend registry uses).
+//! [`FocusChangeSignal`] is the `Send` handle both sources call. It only sets
+//! a pending flag and wakes the single tick scheduler; the debounce deadline
+//! is anchored by the implementation tick hub on the next `Platform::advance`,
+//! and the drain reads whatever the system focus fact names when it runs, so
+//! the last focus wins by construction. The callback is an `Rc` confined to
+//! the AppKit main thread, which is why the drain itself is a plain function
+//! keyed by an id (the same shape the window observer's frontend registry
+//! uses).
 
 use crate::legacy::{FOCUS_CHANGE_DEBOUNCE, SystemEvent};
+use crate::tick::{MacosTickHub, TickTarget};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
 
 type FocusEventCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemEvent)>>>>;
+type WakeSignal = Arc<dyn Fn() + Send + Sync>;
 
 static NEXT_FOCUS_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
 
 /// The main-thread half of one focus source: the shared event callback and the
-/// "one drain already queued" flag.
+/// "a drain is owed" flag.
 struct FocusSource {
     on_event: FocusEventCallback,
-    scheduled: Arc<AtomicBool>,
+    pending: Arc<AtomicBool>,
 }
 
 thread_local! {
@@ -50,25 +55,86 @@ thread_local! {
 #[derive(Clone)]
 pub struct FocusChangeSignal {
     source_id: u64,
-    scheduled: Arc<AtomicBool>,
+    pending: Arc<AtomicBool>,
+    wake: Option<WakeSignal>,
 }
 
 impl FocusChangeSignal {
-    /// Ask for one coalesced focus read. Callable from any thread; the work
-    /// runs on the AppKit main queue.
+    /// Ask for one coalesced focus read. Callable from any thread; the wake
+    /// signal only tells the single tick scheduler to run a tick, and the
+    /// debounce itself is anchored by `Platform::advance(now)`.
     pub fn notify(&self) {
-        if !should_schedule(&self.scheduled) {
-            return;
+        if !self.pending.swap(true, Ordering::SeqCst)
+            && let Some(wake) = &self.wake
+        {
+            wake();
         }
-        let source_id = self.source_id;
-        crate::dispatch_after_to_main(FOCUS_CHANGE_DEBOUNCE, move || drain_focus_source(source_id));
     }
 }
 
-/// Claim the one pending drain slot. `true` means this caller must schedule the
-/// drain; every concurrent caller is already covered by the one in flight.
-fn should_schedule(scheduled: &AtomicBool) -> bool {
-    !scheduled.swap(true, Ordering::SeqCst)
+/// The pure debounce state machine: a pending notification is anchored to a
+/// deadline on the first tick that sees it and drained once that deadline is
+/// reached. Repeated notifications inside the window coalesce into the one
+/// drain; a notification arriving after the drain clears the flag schedules a
+/// fresh deadline.
+#[derive(Debug, Default)]
+struct FocusDebounce {
+    pending: Arc<AtomicBool>,
+    last_now: Option<Instant>,
+    deadline: Option<Instant>,
+}
+
+impl FocusDebounce {
+    fn new(pending: Arc<AtomicBool>) -> Self {
+        Self {
+            pending,
+            last_now: None,
+            deadline: None,
+        }
+    }
+
+    /// Advance to `now`; returns `true` when the debounced drain is due.
+    fn poll(&mut self, now: Instant) -> bool {
+        self.last_now = Some(now);
+        if !self.pending.load(Ordering::SeqCst) {
+            self.deadline = None;
+            return false;
+        }
+        let deadline = *self.deadline.get_or_insert(now + FOCUS_CHANGE_DEBOUNCE);
+        if now < deadline {
+            return false;
+        }
+        self.deadline = None;
+        // Clear before the drain runs: a notification that arrives while the
+        // read is in flight must set the flag again and schedule its own drain
+        // instead of being swallowed by the one that is already running.
+        self.pending.store(false, Ordering::SeqCst);
+        true
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        if !self.pending.load(Ordering::SeqCst) {
+            return None;
+        }
+        self.deadline.or(self.last_now)
+    }
+}
+
+struct FocusDebounceTarget {
+    source_id: u64,
+    debounce: FocusDebounce,
+}
+
+impl TickTarget for FocusDebounceTarget {
+    fn advance(&mut self, now: Instant) {
+        if self.debounce.poll(now) {
+            drain_focus_source(self.source_id);
+        }
+    }
+
+    fn next_deadline(&self, _frame: std::time::Duration) -> Option<Instant> {
+        self.debounce.next_deadline()
+    }
 }
 
 /// The owning half: register a focus drain for one event callback.
@@ -77,34 +143,51 @@ fn should_schedule(scheduled: &AtomicBool) -> bool {
 /// queued drain pointing at a stale callback.
 pub(crate) struct FocusChangeSource {
     source_id: u64,
-    scheduled: Arc<AtomicBool>,
+    pending: Arc<AtomicBool>,
+    wake: Option<WakeSignal>,
 }
 
 impl FocusChangeSource {
     /// Must be called on the AppKit main thread: the drain invokes a
     /// main-thread-only callback.
     pub(crate) fn new(on_event: FocusEventCallback) -> Self {
+        Self::with_tick(on_event, None, None)
+    }
+
+    pub(crate) fn with_tick(
+        on_event: FocusEventCallback,
+        hub: Option<&MacosTickHub>,
+        wake: Option<WakeSignal>,
+    ) -> Self {
         let source_id = NEXT_FOCUS_SOURCE_ID.fetch_add(1, Ordering::Relaxed);
-        let scheduled = Arc::new(AtomicBool::new(false));
+        let pending = Arc::new(AtomicBool::new(false));
         FOCUS_SOURCES.with(|sources| {
             sources.borrow_mut().insert(
                 source_id,
                 Rc::new(FocusSource {
                     on_event,
-                    scheduled: Arc::clone(&scheduled),
+                    pending: Arc::clone(&pending),
                 }),
             );
         });
+        if let Some(hub) = hub {
+            hub.register(Rc::new(RefCell::new(FocusDebounceTarget {
+                source_id,
+                debounce: FocusDebounce::new(Arc::clone(&pending)),
+            })));
+        }
         Self {
             source_id,
-            scheduled,
+            pending,
+            wake,
         }
     }
 
     pub(crate) fn signal(&self) -> FocusChangeSignal {
         FocusChangeSignal {
             source_id: self.source_id,
-            scheduled: Arc::clone(&self.scheduled),
+            pending: Arc::clone(&self.pending),
+            wake: self.wake.clone(),
         }
     }
 }
@@ -127,12 +210,6 @@ fn drain_focus_source(source_id: u64) {
     let Some(source) = source else {
         return;
     };
-    // Release the slot before reading: a focus notification that arrives
-    // while the Accessibility read is in flight must schedule its own drain
-    // instead of being swallowed by the one that is already running. That
-    // extra read is bounded (one queued drain) and is what makes "the last
-    // callback wins" true even for a burst that straddles the read.
-    source.scheduled.store(false, Ordering::SeqCst);
     // The same cheap event-time read the engine uses after an application
     // activation: identity only, no snapshot generation. An unreadable or
     // empty fact is reported as `None`, per the port's contract.
@@ -153,20 +230,47 @@ mod tests {
 
     #[test]
     fn one_pending_drain_covers_a_burst_of_notifications() {
-        let scheduled = AtomicBool::new(false);
-        assert!(
-            should_schedule(&scheduled),
-            "the first notification schedules"
+        let pending = Arc::new(AtomicBool::new(false));
+        let mut debounce = FocusDebounce::new(Arc::clone(&pending));
+        let start = Instant::now();
+
+        pending.store(true, Ordering::SeqCst);
+        assert!(!debounce.poll(start), "the first tick anchors the window");
+        assert_eq!(
+            debounce.next_deadline(),
+            Some(start + FOCUS_CHANGE_DEBOUNCE)
         );
+        // More notifications inside the window coalesce into the same drain.
+        pending.store(true, Ordering::SeqCst);
+        assert!(!debounce.poll(start + FOCUS_CHANGE_DEBOUNCE / 2));
+        assert!(debounce.poll(start + FOCUS_CHANGE_DEBOUNCE));
         assert!(
-            !should_schedule(&scheduled),
-            "every notification inside the debounce window reuses that drain"
+            !pending.load(Ordering::SeqCst),
+            "the drain cleared the flag"
         );
-        scheduled.store(false, Ordering::SeqCst);
-        assert!(
-            should_schedule(&scheduled),
-            "a drain never swallows the notification that follows it"
-        );
+        assert_eq!(debounce.next_deadline(), None);
+
+        // A notification arriving after the drain schedules a fresh window.
+        pending.store(true, Ordering::SeqCst);
+        let later = start + FOCUS_CHANGE_DEBOUNCE * 3;
+        assert!(!debounce.poll(later));
+        assert!(debounce.poll(later + FOCUS_CHANGE_DEBOUNCE));
+    }
+
+    #[test]
+    fn a_notification_during_the_drain_is_not_swallowed() {
+        let pending = Arc::new(AtomicBool::new(false));
+        let mut debounce = FocusDebounce::new(Arc::clone(&pending));
+        let start = Instant::now();
+        pending.store(true, Ordering::SeqCst);
+        assert!(!debounce.poll(start));
+        assert!(debounce.poll(start + FOCUS_CHANGE_DEBOUNCE));
+        // The read is in flight and a new notification arrives: the flag goes
+        // true again and the next tick anchors a new deadline.
+        pending.store(true, Ordering::SeqCst);
+        let next = start + FOCUS_CHANGE_DEBOUNCE * 2;
+        assert!(!debounce.poll(next));
+        assert!(debounce.poll(next + FOCUS_CHANGE_DEBOUNCE));
     }
 
     #[test]

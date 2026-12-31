@@ -58,8 +58,19 @@ impl SystemEventSources {
     }
 
     pub fn new_with_diagnostics(diagnostics: Box<dyn DiagnosticsReporting>) -> Self {
+        Self::new_with_tick(diagnostics, None, None)
+    }
+
+    /// Production constructor: register the focus debounce with the shared
+    /// implementation tick hub and wake the single tick scheduler when a
+    /// notification arrives from a worker thread.
+    pub fn new_with_tick(
+        diagnostics: Box<dyn DiagnosticsReporting>,
+        tick: Option<&crate::tick::MacosTickHub>,
+        wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    ) -> Self {
         let on_event: EventCallback = Rc::new(RefCell::new(None));
-        let focus = FocusChangeSource::new(Rc::clone(&on_event));
+        let focus = FocusChangeSource::with_tick(Rc::clone(&on_event), tick, wake);
         Self {
             on_event,
             registrations: Vec::new(),

@@ -283,6 +283,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-ipc/src/server.rs"),
     Path("crates/slat-platform-macos/src/platform.rs"),
     Path("crates/slat-platform-macos/src/legacy/mod.rs"),
+    Path("crates/slat-platform-macos/src/tick.rs"),
     Path("crates/slat-platform-macos/src/standin_controls/geometry.rs"),
     Path("crates/slat-platform-macos/src/standin_controls/layout.rs"),
     Path("crates/slat-platform-macos/src/appkit.rs"),
@@ -424,6 +425,7 @@ EXPECTED_PUBLIC_FACADE = {
     },
     "slat-platform-macos": {
         "pub mod legacy;",
+        "pub use tick::MacosTickHub;",
         "pub struct InstanceLock {",
         "pub use appkit::{ExitSignalSources, install_exit_signal_sources};",
         "pub fn acquire(path: &Path) -> Result<Self, String> {",
@@ -933,6 +935,7 @@ MACOS_PRIMITIVE_MODULES = {
     "system_event_sources",
     "system_focus_source",
     "system_handover_events",
+    "tick",
     "system_observation",
     "system_stage_manager",
     "system_window_writer",

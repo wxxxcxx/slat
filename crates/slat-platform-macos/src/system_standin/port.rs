@@ -248,6 +248,7 @@ impl StandInPresenter for SystemStandInPresenter {
 
     fn advance(&mut self, now: Instant) {
         super::fade::advance_fades(self, now);
+        self.advance_snapshots(now);
     }
 
     fn end_stand_in_frame_timeline(&mut self, stand_in: StandIn) {

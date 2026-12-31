@@ -1,4 +1,9 @@
-//! Core Animation lifetime tracks and plate style builders for Toast.
+//! Tick-driven Toast lifetime tracks and plate style builders.
+//!
+//! The Toast lifetime used to be a Core Animation group whose delegate removed
+//! the card when it ended. It is now a pure function of progress: the single
+//! tick passes `now` to `ToastRegistry::advance`, which samples the same
+//! slide-in → dwell → slide-out beats and writes the layer directly.
 
 #[cfg(test)]
 use crate::legacy::{
@@ -9,45 +14,102 @@ use crate::legacy::{TOAST_SLIDE_TRAVEL, ToastEasing, ToastPresentationSpec};
 use crate::overlay::{place_layer, without_implicit_animations};
 #[cfg(test)]
 use crate::presentation;
+#[cfg(test)]
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
 #[cfg(test)]
 use objc2_core_foundation::CGSize;
 #[cfg(test)]
 use objc2_foundation::NSRect;
-use objc2_foundation::{NSArray, NSNumber, NSString};
-use objc2_quartz_core::{
-    CAAnimation, CAAnimationGroup, CAKeyframeAnimation, CAMediaTiming, CAMediaTimingFunction,
-    kCAFillModeBackwards, kCAMediaTimingFunctionEaseOut, kCAMediaTimingFunctionLinear,
-};
 #[cfg(test)]
 use objc2_quartz_core::{CATextLayer, kCAAlignmentCenter};
 
-/// The two layers one Toast owns and the lifetime it plays.
-#[cfg(test)]
-pub(super) struct ToastLayers {
-    /// The plate: background, corner radius, shadow, stroke, and the text
-    /// sublayer.
-    pub(super) container: Retained<objc2_quartz_core::CALayer>,
-    /// The slide-in → dwell → slide-out group. The caller sets its delegate and
-    /// attaches it after inserting the layer.
-    #[expect(dead_code)]
-    pub(super) animation: Retained<CAAnimationGroup>,
+/// The card's visual pose at one progress point in its lifetime.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct CardPose {
+    pub(super) opacity: f64,
+    pub(super) position_y: f64,
+    pub(super) scale: f64,
 }
 
-/// Build the Toast plate, its text sublayer and the lifetime animation.
+/// Signed slide travel for the card: away from the anchored edge.
+fn signed_travel(spec: &ToastPresentationSpec) -> f64 {
+    if spec.position.is_top() {
+        TOAST_SLIDE_TRAVEL
+    } else if spec.position.is_bottom() {
+        -TOAST_SLIDE_TRAVEL
+    } else {
+        -TOAST_SLIDE_TRAVEL * 0.5
+    }
+}
+
+fn apply_easing(easing: ToastEasing, t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    match easing {
+        ToastEasing::Linear => t,
+        ToastEasing::EaseOut => crate::legacy::ease_out_cubic(t),
+    }
+}
+
+fn lerp(from: f64, to: f64, t: f64) -> f64 {
+    from + (to - from) * t
+}
+
+/// Sample the Toast card at `progress` in `0.0..=1.0` of its lifetime.
 ///
-/// `frame` is the panel-converted container rectangle (AppKit bottom-left
-/// origin); `font_size` is resolved by the spec. Geometry goes through the
-/// panel's funnel, and the container is the layer the animation's `position.y`
-/// is read from.
+/// The beats match the old Core Animation keyframes exactly:
+/// - appear: opacity `0 → 1`, position `final_y + travel → final_y`,
+///   scale `0.96 → 1.0`, eased by the spec;
+/// - hold: full opacity at `final_y` and scale `1.0`;
+/// - leave: opacity `1 → 0`, position `final_y → final_y + travel`,
+///   scale `1.0 → 0.96`, eased by the spec.
+pub(super) fn card_pose(spec: &ToastPresentationSpec, final_y: f64, progress: f64) -> CardPose {
+    let progress = progress.clamp(0.0, 1.0);
+    let appear = spec.appear_fraction();
+    let hold = spec.hold_fraction();
+    let travel = signed_travel(spec);
+    if progress <= appear {
+        let local = if appear <= 0.0 {
+            1.0
+        } else {
+            progress / appear
+        };
+        let eased = apply_easing(spec.easing, local);
+        CardPose {
+            opacity: lerp(0.0, 1.0, eased),
+            position_y: lerp(final_y + travel, final_y, eased),
+            scale: lerp(0.96, 1.0, eased),
+        }
+    } else if progress <= hold {
+        CardPose {
+            opacity: 1.0,
+            position_y: final_y,
+            scale: 1.0,
+        }
+    } else {
+        let remaining = 1.0 - hold;
+        let local = if remaining <= 0.0 {
+            1.0
+        } else {
+            (progress - hold) / remaining
+        };
+        let eased = apply_easing(spec.easing, local);
+        CardPose {
+            opacity: lerp(1.0, 0.0, eased),
+            position_y: lerp(final_y, final_y + travel, eased),
+            scale: lerp(1.0, 0.96, eased),
+        }
+    }
+}
+
+/// Build the Toast plate and its text sublayer for the deterministic style
+/// tests. Production cards use the native card builder in `card.rs`.
 #[cfg(test)]
 pub(super) fn build_toast(
     frame: NSRect,
     font_size: f64,
     text: &ToastText,
     spec: &ToastPresentationSpec,
-) -> ToastLayers {
+) -> Retained<objc2_quartz_core::CALayer> {
     let container = objc2_quartz_core::CALayer::new();
     let text_layer = CATextLayer::new();
     without_implicit_animations(|| {
@@ -64,15 +126,10 @@ pub(super) fn build_toast(
         text_layer.setWrapped(true);
         text_layer.setForegroundColor(Some(&paint_color(spec.color, 1.0)));
         container.addSublayer(&text_layer);
-        // The model value is the end state: by the time the animation is gone
-        // the plate is transparent, and the delegate has removed it already.
+        // Start transparent: the tick-driven lifetime raises the opacity.
         container.setOpacity(0.0);
     });
-    let animation = lifetime_animation(spec, container.position().y, frame.size.height);
-    ToastLayers {
-        container,
-        animation,
-    }
+    container
 }
 
 #[cfg(test)]
@@ -131,187 +188,21 @@ fn solid_color(color: crate::legacy::BackdropColor) -> Retained<objc2_core_graph
 }
 
 #[cfg(test)]
-fn lifetime_animation(
-    spec: &ToastPresentationSpec,
-    final_y: f64,
-    container_height: f64,
-) -> Retained<CAAnimationGroup> {
-    let lifetime = spec.lifetime_seconds();
-    let appear = spec.appear_fraction();
-    let hold = spec.hold_fraction();
-    let travel = spec.slide_distance(container_height);
-    let key_times = [0.0, appear, hold, 1.0];
-
-    let opacity = keyframe(
-        "opacity",
-        &opacity_values(),
-        &key_times,
-        spec.easing,
-        lifetime,
-    );
-    let slide = keyframe(
-        "position.y",
-        &slide_values(final_y, travel),
-        &key_times,
-        spec.easing,
-        lifetime,
-    );
-
-    let group = CAAnimationGroup::new();
-    group.setDuration(lifetime);
-    group.setAnimations(Some(&NSArray::from_retained_slice(&[
-        animation_object(opacity),
-        animation_object(slide),
-    ])));
-    group.setFillMode(unsafe { kCAFillModeBackwards });
-    group.setRemovedOnCompletion(true);
-    group
-}
-
-/// The card lifetime group for native notification cards: directional slide
-/// (from above for `top-*`, from below for `bottom-*`) + fade + subtle scale.
-pub(super) fn card_lifetime_animation(
-    spec: &ToastPresentationSpec,
-    final_y: f64,
-) -> Retained<CAAnimationGroup> {
-    let lifetime = spec.lifetime_seconds();
-    let appear = spec.appear_fraction();
-    let hold = spec.hold_fraction();
-    let signed_travel = if spec.position.is_top() {
-        TOAST_SLIDE_TRAVEL
-    } else if spec.position.is_bottom() {
-        -TOAST_SLIDE_TRAVEL
-    } else {
-        -TOAST_SLIDE_TRAVEL * 0.5
-    };
-    let key_times = [0.0, appear, hold, 1.0];
-
-    let opacity = keyframe(
-        "opacity",
-        &opacity_values(),
-        &key_times,
-        spec.easing,
-        lifetime,
-    );
-    let slide = keyframe(
-        "position.y",
-        &slide_values(final_y, signed_travel),
-        &key_times,
-        spec.easing,
-        lifetime,
-    );
-    let scale = keyframe(
-        "transform.scale",
-        &[0.96, 1.0, 1.0, 0.96],
-        &key_times,
-        spec.easing,
-        lifetime,
-    );
-
-    let group = CAAnimationGroup::new();
-    group.setDuration(lifetime);
-    group.setAnimations(Some(&NSArray::from_retained_slice(&[
-        animation_object(opacity),
-        animation_object(slide),
-        animation_object(scale),
-    ])));
-    group.setFillMode(unsafe { kCAFillModeBackwards });
-    group.setRemovedOnCompletion(true);
-    group
-}
-
-/// The opacity track's values: invisible before the slide-in, opaque once the
-/// plate lands (the dwell), then transparent again as it leaves.
-fn opacity_values() -> [f64; 4] {
-    [0.0, 1.0, 1.0, 0.0]
-}
-
-/// The slide track's values: the plate starts off-screen above `final_y`, lands
-/// and holds, then leaves upward again by the same travel. AppKit's y axis
-/// grows upward, so "above the final spot" is `final_y + travel`.
-fn slide_values(final_y: f64, travel: f64) -> [f64; 4] {
-    [final_y + travel, final_y, final_y, final_y + travel]
-}
-
-/// One keyframe track. `values` and `key_times` come from the spec's beats; the
-/// easing list has one entry per segment (appear, hold, fade).
-fn keyframe(
-    path: &str,
-    values: &[f64],
-    key_times: &[f64],
-    easing: ToastEasing,
-    lifetime: f64,
-) -> Retained<CAKeyframeAnimation> {
-    let animation = CAKeyframeAnimation::animationWithKeyPath(Some(&NSString::from_str(path)));
-    animation.setDuration(lifetime);
-    let value_objects: Vec<Retained<AnyObject>> =
-        values.iter().map(|value| any_object(*value)).collect();
-    let times = NSArray::from_retained_slice(
-        &key_times
-            .iter()
-            .map(|time| NSNumber::numberWithDouble(*time))
-            .collect::<Vec<_>>(),
-    );
-    // SAFETY: the values are `NSNumber`s, which is what Key-Value Coding
-    // expects for scalar layer properties such as `opacity` and `position.y`.
-    unsafe {
-        animation.setValues(Some(&NSArray::from_retained_slice(&value_objects)));
-    }
-    animation.setKeyTimes(Some(&times));
-    // The slide-in is a constant rate; the hold is flat; the slide-out follows
-    // the spec's easing, like the fade it accompanies.
-    let (appear_easing, hold_easing, leave_easing) = match easing {
-        ToastEasing::Linear => unsafe {
-            (
-                kCAMediaTimingFunctionLinear,
-                kCAMediaTimingFunctionLinear,
-                kCAMediaTimingFunctionLinear,
-            )
-        },
-        ToastEasing::EaseOut => unsafe {
-            (
-                kCAMediaTimingFunctionEaseOut,
-                kCAMediaTimingFunctionLinear,
-                kCAMediaTimingFunctionEaseOut,
-            )
-        },
-    };
-    let timings = NSArray::from_retained_slice(&[
-        CAMediaTimingFunction::functionWithName(appear_easing),
-        CAMediaTimingFunction::functionWithName(hold_easing),
-        CAMediaTimingFunction::functionWithName(leave_easing),
-    ]);
-    animation.setTimingFunctions(Some(&timings));
-    animation.setFillMode(unsafe { kCAFillModeBackwards });
-    animation.setRemovedOnCompletion(false);
-    animation
-}
-
-fn any_object(value: f64) -> Retained<AnyObject> {
-    // SAFETY: `NSNumber` is an `NSObject` and the cast only erases the concrete
-    // class; the retained object stays alive through the returned handle.
-    unsafe { Retained::cast_unchecked::<AnyObject>(NSNumber::numberWithDouble(value)) }
-}
-
-#[cfg(test)]
-fn any_text(value: &str) -> Retained<AnyObject> {
+fn any_text(value: &str) -> Retained<objc2::runtime::AnyObject> {
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSString;
     // SAFETY: `NSString` is an `NSObject` and the cast only erases the concrete
     // class; the retained object stays alive through the returned handle.
     unsafe { Retained::cast_unchecked::<AnyObject>(NSString::from_str(value)) }
 }
 
-fn animation_object(animation: Retained<CAKeyframeAnimation>) -> Retained<CAAnimation> {
-    // SAFETY: `CAKeyframeAnimation` is a `CAAnimation` subclass; the cast only
-    // erases the concrete class.
-    unsafe { Retained::cast_unchecked::<CAAnimation>(animation) }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{build_toast, lifetime_animation, opacity_values, slide_values};
-    use crate::legacy::{ToastEasing, ToastPresentationSpec, ToastStrokeSpec, ToastText};
+    use super::{build_toast, card_pose};
+    use crate::legacy::{
+        ToastEasing, ToastPosition, ToastPresentationSpec, ToastStrokeSpec, ToastText,
+    };
     use objc2_foundation::{NSPoint, NSRect, NSSize};
-    use objc2_quartz_core::CAMediaTiming;
 
     fn plate_frame() -> NSRect {
         NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 100.0))
@@ -336,36 +227,35 @@ mod tests {
     #[test]
     fn the_plate_carries_the_spec_style_and_one_text_sublayer() {
         let spec = ToastPresentationSpec::default();
-        let layers = build_toast(plate_frame(), 32.0, &toast(), &spec);
-        assert_eq!(layers.container.cornerRadius(), spec.corner_radius);
+        let container = build_toast(plate_frame(), 32.0, &toast(), &spec);
+        assert_eq!(container.cornerRadius(), spec.corner_radius);
         assert!(
-            layers.container.backgroundColor().is_some(),
+            container.backgroundColor().is_some(),
             "the plate must paint its background"
         );
         assert_eq!(
-            layers.container.shadowOpacity(),
+            container.shadowOpacity(),
             spec.shadow.opacity as f32,
             "the default shadow is on at the spec's opacity"
         );
-        assert_eq!(layers.container.shadowRadius(), spec.shadow.radius);
+        assert_eq!(container.shadowRadius(), spec.shadow.radius);
         assert_eq!(
-            layers.container.shadowOffset().height,
+            container.shadowOffset().height,
             spec.shadow.offset_y,
             "the shadow falls by the spec's vertical offset"
         );
         assert_eq!(
-            layers.container.borderWidth(),
+            container.borderWidth(),
             0.0,
             "`stroke.width = 0` paints no border"
         );
         assert!(
-            layers.container.borderColor().is_none(),
+            container.borderColor().is_none(),
             "a width-zero border keeps no colour to draw"
         );
         // SAFETY: the plate owns a `CATextLayer`, so the declared sublayer type
         // matches every element the array can hand out.
-        let sublayers =
-            unsafe { layers.container.sublayers() }.expect("the plate owns the text sublayer");
+        let sublayers = unsafe { container.sublayers() }.expect("the plate owns the text sublayer");
         assert_eq!(sublayers.len(), 1, "the plate has exactly one child");
     }
 
@@ -379,8 +269,8 @@ mod tests {
             },
             ..ToastPresentationSpec::default()
         };
-        let layers = build_toast(plate_frame(), 32.0, &toast(), &spec);
-        assert_eq!(layers.container.shadowOpacity(), 0.0);
+        let container = build_toast(plate_frame(), 32.0, &toast(), &spec);
+        assert_eq!(container.shadowOpacity(), 0.0);
         assert!(
             spec.shadow.radius > 0.0,
             "the spec still carries a blur radius; only the switch is off"
@@ -390,76 +280,88 @@ mod tests {
     /// A configured stroke draws the border with the spec's width and colour.
     #[test]
     fn a_configured_stroke_paints_the_border() {
-        let layers = build_toast(plate_frame(), 32.0, &toast(), &spec_styled());
-        assert_eq!(layers.container.borderWidth(), 2.0);
+        let container = build_toast(plate_frame(), 32.0, &toast(), &spec_styled());
+        assert_eq!(container.borderWidth(), 2.0);
         assert!(
-            layers.container.borderColor().is_some(),
+            container.borderColor().is_some(),
             "a visible stroke needs its colour"
         );
     }
 
-    /// The whole lifetime is one group: the spec's duration, both tracks, and
-    /// `fillMode = backwards` so the first rendered frame is the start value.
+    /// The model state starts transparent; the tick-driven lifetime raises it.
     #[test]
-    fn the_lifetime_is_one_backwards_filled_group_with_both_tracks() {
+    fn the_model_state_starts_transparent() {
         let spec = ToastPresentationSpec::default();
-        let group = lifetime_animation(&spec, 100.0, 50.0);
-        assert_eq!(group.duration(), spec.lifetime_seconds());
-        let animations = group.animations().expect("the group carries its tracks");
-        assert_eq!(
-            animations.len(),
-            2,
-            "opacity and position are separate tracks"
-        );
-        assert_eq!(
-            &*group.fillMode(),
-            unsafe { objc2_quartz_core::kCAFillModeBackwards },
-            "the jump the focus ring fixed must not come back"
-        );
-        assert!(
-            group.isRemovedOnCompletion(),
-            "the layer is removed by its delegate, not left animating"
-        );
+        let container = build_toast(plate_frame(), 32.0, &toast(), &spec);
+        assert_eq!(container.opacity(), 0.0);
     }
 
-    /// The end state is the model state: the plate is transparent, and its
-    /// position stays where the animation lands it before leaving.
+    /// The pose beats: appear slides in and fades up, hold rests, leave slides
+    /// back out and fades down.
     #[test]
-    fn the_model_state_is_the_end_state() {
+    fn the_card_pose_follows_the_three_beats() {
         let spec = ToastPresentationSpec::default();
-        let layers = build_toast(plate_frame(), 32.0, &toast(), &spec);
-        assert_eq!(layers.container.opacity(), 0.0);
-        assert_eq!(
-            layers.container.position().y,
-            50.0,
-            "the plate's model position is its landed, centred position"
-        );
+        let travel = crate::legacy::TOAST_SLIDE_TRAVEL;
+        let final_y = 100.0;
+        let appear = spec.appear_fraction();
+        let hold = spec.hold_fraction();
+
+        let start = card_pose(&spec, final_y, 0.0);
+        assert_eq!(start.opacity, 0.0);
+        assert_eq!(start.position_y, final_y - travel * 0.5);
+        assert_eq!(start.scale, 0.96);
+
+        let landed = card_pose(&spec, final_y, appear);
+        assert_eq!(landed.opacity, 1.0);
+        assert_eq!(landed.position_y, final_y);
+        assert_eq!(landed.scale, 1.0);
+
+        let resting = card_pose(&spec, final_y, hold);
+        assert_eq!(resting.opacity, 1.0);
+        assert_eq!(resting.position_y, final_y);
+
+        let gone = card_pose(&spec, final_y, 1.0);
+        assert_eq!(gone.opacity, 0.0);
+        assert_eq!(gone.position_y, final_y - travel * 0.5);
+        assert_eq!(gone.scale, 0.96);
     }
 
-    /// The from/to values the animation travels between, in AppKit's upward-y
-    /// space: above the landing spot, down to it, hold, then up again.
+    /// A bottom-anchored card slides from below, not from above.
     #[test]
-    fn the_slide_starts_above_and_leaves_above() {
-        assert_eq!(opacity_values(), [0.0, 1.0, 1.0, 0.0]);
-        let spec = ToastPresentationSpec::default();
-        let travel = spec.slide_distance(100.0);
-        assert_eq!(travel, 60.0, "Δ is 0.6 × the plate's height");
-        assert_eq!(slide_values(100.0, travel), [160.0, 100.0, 100.0, 160.0]);
+    fn a_bottom_card_slides_from_the_other_side() {
+        let spec = ToastPresentationSpec {
+            position: ToastPosition::BottomCenter,
+            ..ToastPresentationSpec::default()
+        };
+        let travel = crate::legacy::TOAST_SLIDE_TRAVEL;
+        let start = card_pose(&spec, 100.0, 0.0);
+        assert_eq!(start.position_y, 100.0 - travel);
+        assert_eq!(card_pose(&spec, 100.0, 1.0).position_y, 100.0 - travel);
+    }
+
+    /// Linear easing keeps the midpoint linear; ease-out front-loads it.
+    #[test]
+    fn easing_changes_the_midpoint_not_the_endpoints() {
         let linear = ToastPresentationSpec {
             easing: ToastEasing::Linear,
             ..ToastPresentationSpec::default()
         };
-        assert!(
-            (linear.appear_fraction() - 180.0 / 1240.0).abs() < 1e-12,
-            "the appear beat is 180ms of the 1240ms lifetime"
-        );
+        let eased = ToastPresentationSpec {
+            easing: ToastEasing::EaseOut,
+            ..ToastPresentationSpec::default()
+        };
+        let mid = linear.appear_fraction() / 2.0;
+        let linear_mid = card_pose(&linear, 100.0, mid).opacity;
+        let eased_mid = card_pose(&eased, 100.0, mid).opacity;
+        assert!((linear_mid - 0.5).abs() < 1e-9);
+        assert!(eased_mid > linear_mid, "ease-out reaches opacity sooner");
     }
 }
 
-/// Every style number comes from the spec: Core Animation's look is not
-/// reachable from a deterministic test, so the rule is enforced structurally.
-/// A literal radius, alpha or width in a style setter would be a second source
-/// of truth next to `ToastPresentationSpec`.
+/// Every style number comes from the spec: the look is not reachable from a
+/// deterministic test, so the rule is enforced structurally. A literal radius,
+/// alpha or width in a style setter would be a second source of truth next to
+/// `ToastPresentationSpec`.
 #[test]
 fn the_plate_style_has_no_platform_magic_numbers() {
     let production = include_str!("style.rs")

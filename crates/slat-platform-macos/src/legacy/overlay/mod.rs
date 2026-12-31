@@ -79,6 +79,15 @@ pub trait InteractionPresenting {
     /// daemon-stop path.
     fn retain_split_handle_spaces(&mut self, _spaces: &BTreeSet<SpaceId>) {}
     fn set_cursor(&mut self, cursor: PointerCursor);
+
+    /// Advance implementation-owned time state (toast lifetimes, overlay
+    /// affinity retries) with the single tick's clock.
+    fn advance(&mut self, _now: std::time::Instant) {}
+
+    /// Earliest instant this presenter needs the next tick.
+    fn next_deadline(&self, _frame: std::time::Duration) -> Option<std::time::Instant> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

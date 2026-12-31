@@ -50,6 +50,7 @@ pub struct MacosPlatform {
     writer: SystemWindowWriter,
     carrier: PlacementCarrier,
     proxy: Option<Box<dyn ProxyCarrier>>,
+    tick: crate::tick::MacosTickHub,
 }
 
 impl Default for MacosPlatform {
@@ -65,7 +66,13 @@ impl MacosPlatform {
             writer: SystemWindowWriter::new(),
             carrier: PlacementCarrier::default(),
             proxy: None,
+            tick: crate::tick::MacosTickHub::new(),
         }
+    }
+
+    pub(crate) fn with_tick_hub(mut self, tick: crate::tick::MacosTickHub) -> Self {
+        self.tick = tick;
+        self
     }
 
     pub(crate) fn with_proxy_carrier(mut self, proxy: Box<dyn ProxyCarrier>) -> Self {
@@ -366,10 +373,12 @@ impl Platform for MacosPlatform {
             .collect()
     }
 
-    fn advance(&mut self, _now: Instant) {}
+    fn advance(&mut self, now: Instant) {
+        self.tick.advance(now);
+    }
 
     fn next_deadline(&self) -> Option<Instant> {
-        None
+        self.tick.next_deadline()
     }
 
     fn capabilities(&self) -> Capabilities {

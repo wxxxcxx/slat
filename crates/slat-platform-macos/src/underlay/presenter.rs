@@ -171,6 +171,81 @@ impl SystemUnderlay {
     pub fn retain_handle_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
         self.retain_spaces(spaces);
     }
+
+    /// Advance implementation-owned time state (panel transitions, affinity
+    /// retries) with the single tick's clock.
+    pub(crate) fn advance(&mut self, now: std::time::Instant) {
+        for panel in self.panels.values_mut() {
+            panel.advance(now);
+        }
+        let due: Vec<SpaceId> = self
+            .affinity
+            .iter()
+            .filter(|(_, affinity)| {
+                affinity
+                    .next_deadline()
+                    .is_some_and(|deadline| now >= deadline)
+            })
+            .map(|(space, _)| *space)
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        let visible = visible_spaces();
+        for space in due {
+            let Some(panel) = self.panels.get(&space) else {
+                if self
+                    .affinity
+                    .get(&space)
+                    .is_some_and(|a| a.abandon_retry_due(now))
+                    && self.plans.contains_key(&space)
+                {
+                    self.refresh(space, visible.clone(), false);
+                }
+                continue;
+            };
+            let window_number = panel.window.windowNumber();
+            let misbound = self.affinity.get_mut(&space).is_some_and(|affinity| {
+                if !affinity.should_check(now) {
+                    return false;
+                }
+                let Some(spaces) = crate::overlay::window_spaces(window_number) else {
+                    return false;
+                };
+                matches!(
+                    affinity.resolve(spaces.contains(&space), now),
+                    crate::overlay::AffinityVerdict::Misbound
+                        | crate::overlay::AffinityVerdict::Abandoned
+                )
+            });
+            if misbound {
+                if let Some(panel) = self.panels.remove(&space) {
+                    panel.hide();
+                }
+                if let Some(affinity) = self.affinity.get_mut(&space) {
+                    affinity.mark_ordered_out();
+                }
+            }
+        }
+    }
+
+    /// Earliest instant the underlay needs the next tick.
+    pub(crate) fn next_deadline(&self, frame: std::time::Duration) -> Option<std::time::Instant> {
+        let panel = self
+            .panels
+            .values()
+            .filter_map(|panel| panel.next_deadline(frame))
+            .min();
+        let affinity = self
+            .affinity
+            .values()
+            .filter_map(crate::overlay::SpaceAffinity::next_deadline)
+            .min();
+        match (panel, affinity) {
+            (Some(left), Some(right)) => Some(left.min(right)),
+            (left, right) => left.or(right),
+        }
+    }
 }
 
 impl BackdropPresenting for SystemUnderlay {

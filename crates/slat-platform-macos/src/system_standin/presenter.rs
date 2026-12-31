@@ -84,6 +84,21 @@ impl SystemStandInPresenter {
         })
     }
 
+    /// Advance every window's snapshot crossfade with the single tick clock.
+    pub fn advance_snapshots(&mut self, now: std::time::Instant) {
+        for window in self.windows.values_mut() {
+            window.snapshot_buffer.advance(now);
+        }
+    }
+
+    /// Earliest snapshot crossfade deadline across resident stand-ins.
+    pub fn snapshot_next_deadline(&self, frame: std::time::Duration) -> Option<std::time::Instant> {
+        self.windows
+            .values()
+            .filter_map(|window| window.snapshot_buffer.next_deadline(frame))
+            .min()
+    }
+
     pub fn window_attributes(&self, stand_in: WindowId) -> Option<StandInWindowAttributes> {
         // A hidden proxy is resident but not on screen: report it exactly as
         // the old destroy-on-dismiss presenter did (absent).

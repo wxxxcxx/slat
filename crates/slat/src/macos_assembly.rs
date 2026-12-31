@@ -19,8 +19,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct MacosAssembly;
+#[derive(Clone, Default)]
+pub(crate) struct MacosAssembly {
+    tick: slat_platform_macos::MacosTickHub,
+}
 
 impl PlatformAssembly for MacosAssembly {
     type Desktop = SystemDesktop;
@@ -55,9 +57,10 @@ impl PlatformAssembly for MacosAssembly {
     fn observation_sources(
         &self,
         diagnostics: Box<dyn DiagnosticsReporting>,
+        wake: Arc<dyn Fn() + Send + Sync>,
     ) -> ObservationSources {
         let mut observer = SystemWindowObserver::new();
-        let events = SystemEventSources::new_with_diagnostics(diagnostics);
+        let events = SystemEventSources::new_with_tick(diagnostics, Some(&self.tick), Some(wake));
         let focus_change = events.focus_change_signal();
         observer.set_on_focus_change(Some(Box::new(move || focus_change.notify())));
         ObservationSources {
@@ -87,7 +90,11 @@ impl PlatformAssembly for MacosAssembly {
             underlay_diagnostics,
             interaction_diagnostics,
         )?;
-        let presentation = slat_platform_macos::MacosPresentation::new(backdrop, interaction);
+        let presentation = slat_platform_macos::MacosPresentation::new_with_tick(
+            self.tick.clone(),
+            backdrop,
+            interaction,
+        );
         Ok(UiPresenters {
             presentation: Box::new(presentation),
         })
@@ -97,7 +104,7 @@ impl PlatformAssembly for MacosAssembly {
         &self,
         standin_host: std::rc::Rc<std::cell::RefCell<Box<dyn slat_platform_api::StandInHostPort>>>,
     ) -> Result<Box<dyn slat_platform_api::Platform>, String> {
-        let platform = slat_platform_macos::build_platform(standin_host)?;
+        let platform = slat_platform_macos::build_platform(self.tick.clone(), standin_host)?;
         Ok(Box::new(platform))
     }
 

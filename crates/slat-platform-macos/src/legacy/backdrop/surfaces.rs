@@ -188,6 +188,14 @@ pub trait BackdropPresenting {
 
     /// Retire windows whose Space is no longer Known. An empty set retires all.
     fn retain_spaces(&mut self, spaces: &BTreeSet<SpaceId>);
+
+    /// Advance implementation-owned time state with the single tick's clock.
+    fn advance(&mut self, _now: std::time::Instant) {}
+
+    /// Earliest instant this presenter needs the next tick.
+    fn next_deadline(&self, _frame: std::time::Duration) -> Option<std::time::Instant> {
+        None
+    }
 }
 
 /// The window each surface belongs to, for the daemon's coverage filter.

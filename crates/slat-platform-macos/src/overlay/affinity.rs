@@ -65,6 +65,21 @@ impl SpaceAffinity {
         self.last_visible = Some(visible);
     }
 
+    /// Earliest instant this state machine needs a tick to check/retry.
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        if self.abandoned {
+            return self.abandoned_at.map(|at| at + AFFINITY_ABANDON_RETRY);
+        }
+        if !self.awaiting_check || !self.ordered_in {
+            return None;
+        }
+        let ordered_at = self.ordered_at?;
+        Some(match self.last_check {
+            Some(last) => last + AFFINITY_RETRY,
+            None => ordered_at + AFFINITY_SETTLE,
+        })
+    }
+
     /// An abandoned surface may make one new binding attempt.
     pub(crate) fn abandon_retry_due(&self, now: Instant) -> bool {
         self.abandoned

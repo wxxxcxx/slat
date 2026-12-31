@@ -2,7 +2,6 @@
 //! `NSVisualEffectView` on older macOS) notification-style Toast card with
 //! crisp border, soft shadow, SF Symbol semantic badge, and title/detail text.
 
-use super::style::card_lifetime_animation;
 use crate::legacy::{
     BackdropPaint, TOAST_DETAIL_FONT_SIZE, TOAST_ICON_BADGE_SIZE, TOAST_ICON_TEXT_GAP,
     TOAST_SHADOW_COLOR, TOAST_TITLE_FONT_SIZE, ToastLevel, ToastPresentationSpec, ToastText,
@@ -18,13 +17,13 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-use objc2_quartz_core::{CAAnimationGroup, CALayer};
+use objc2_quartz_core::CALayer;
 
-/// One built native notification card and its Core Animation lifetime group.
+/// One built native notification card. Its lifetime is sampled per tick by
+/// `ToastRegistry::advance`.
 pub(super) struct ToastCard {
     pub(super) container: Retained<NSView>,
     pub(super) layer: Retained<CALayer>,
-    pub(super) animation: Retained<CAAnimationGroup>,
 }
 
 /// Build one native Liquid Glass notification card on the AppKit main thread.
@@ -82,11 +81,9 @@ pub(super) fn build_toast_card(
         container_layer.setOpacity(0.0);
     });
 
-    let animation = card_lifetime_animation(spec, container_layer.position().y);
     Ok(ToastCard {
         container,
         layer: container_layer,
-        animation,
     })
 }
 

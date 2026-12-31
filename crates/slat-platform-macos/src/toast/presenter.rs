@@ -274,6 +274,21 @@ impl ToastPresenter {
         }
     }
 
+    /// Advance every resident Toast window's tick-driven lifetimes to `now`.
+    pub(crate) fn advance(&mut self, now: std::time::Instant) {
+        for window in self.windows.values_mut() {
+            window.advance(now);
+        }
+    }
+
+    /// Earliest instant any Toast window needs the next tick.
+    pub(crate) fn next_deadline(&self, frame: std::time::Duration) -> Option<std::time::Instant> {
+        self.windows
+            .values()
+            .filter_map(|window| window.next_deadline(frame))
+            .min()
+    }
+
     /// The facts for one display's Toast window, if it has one.
     pub(crate) fn facts(&self, display: &DisplayId) -> Option<ToastWindowFacts> {
         self.windows.get(display).map(ToastWindow::facts)

@@ -77,8 +77,13 @@ pub trait PlatformAssembly: Clone + 'static {
         handler: H,
     ) -> Result<Self::ExitSignals, String>;
     fn main_dispatch(&self) -> Arc<dyn MainDispatch>;
-    fn observation_sources(&self, diagnostics: Box<dyn DiagnosticsReporting>)
-    -> ObservationSources;
+    /// `wake` wakes the single tick scheduler when a worker-thread event (such
+    /// as a debounced focus notification) needs the next tick immediately.
+    fn observation_sources(
+        &self,
+        diagnostics: Box<dyn DiagnosticsReporting>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> ObservationSources;
     fn pointer_input(&self) -> Box<dyn PointerEventObserving>;
     fn stage_manager_observer(&self) -> Box<dyn StageManagerObserving>;
     fn presenters(

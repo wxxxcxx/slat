@@ -423,21 +423,13 @@ fn focused_layer_animates_only_when_reused_and_moved_within_a_space() {
         .split("#[cfg(test)]")
         .next()
         .expect("split yields production source");
-    assert!(animate_src.contains("CABasicAnimation::animationWithKeyPath"));
+    assert!(!animate_src.contains("CABasicAnimation"));
+    assert!(!animate_src.contains("CAAnimation"));
     assert!(transition_src.contains("BACKDROP_FOCUSED_TRANSITION_DURATION_MS"));
-    assert!(animate_src.contains("kCAMediaTimingFunctionEaseOut"));
-    assert!(
-        panel_src.contains("previous_focused.filter"),
-        "only an already-existing Focused layer may animate; a new layer lands in place"
-    );
-    assert!(
-        panel_src.contains("BackdropSurfaceKey::Focused"),
-        "the animation is scoped to the Focused singleton"
-    );
-    assert!(
-        animate_src.contains("presentationLayer"),
-        "mid-flight transitions read presentationLayer to redirect smoothly"
-    );
+    assert!(panel_src.contains("previous_focused.filter"));
+    assert!(panel_src.contains("BackdropSurfaceKey::Focused"));
+    assert!(panel_src.contains("fn advance(&mut self, now: Instant)"));
+    assert!(animate_src.contains("ActiveFocusTransition"));
 }
 
 #[test]

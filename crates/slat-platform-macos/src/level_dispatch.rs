@@ -133,6 +133,14 @@ impl InteractionPresenting for SharedInteraction {
         }
         self.overlay.borrow_mut().set_cursor(cursor);
     }
+
+    fn advance(&mut self, now: std::time::Instant) {
+        self.overlay.borrow_mut().advance(now);
+    }
+
+    fn next_deadline(&self, frame: std::time::Duration) -> Option<std::time::Instant> {
+        self.overlay.borrow().next_deadline(frame)
+    }
 }
 
 /// The backdrop port: BelowNormal surfaces go to the band/handle panel,
@@ -168,5 +176,13 @@ impl BackdropPresenting for LevelDispatchBackdrop {
 
     fn retain_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
         self.band.borrow_mut().retain_spaces(spaces);
+    }
+
+    fn advance(&mut self, now: std::time::Instant) {
+        self.band.borrow_mut().advance(now);
+    }
+
+    fn next_deadline(&self, frame: std::time::Duration) -> Option<std::time::Instant> {
+        self.band.borrow().next_deadline(frame)
     }
 }

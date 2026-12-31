@@ -7,20 +7,48 @@
 //! edge-triggered intent and is forwarded once per call.
 
 use crate::legacy::{BackdropPresenting, InteractionPresenting};
+use crate::tick::{MacosTickHub, TickTarget};
 use slat_core::{DisplayId, SpaceId};
 use slat_platform_api::{
     BackdropSurface, PointerCursor, Presentation, SlotDragHandlePlacement, SplitHandlePlacement,
     ToastDisplayAnchor, ToastFrame, ToastSpec,
 };
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::time::Instant;
 
 mod toast_seam;
 
 use toast_seam::{domain_spec, domain_text};
 
+/// Presentation-owned time state (toast lifetimes, underlay transitions,
+/// overlay affinity retries) advanced from the single tick's
+/// `Platform::advance(now)` through the shared hub.
+struct PresentationTick {
+    backdrop: Rc<RefCell<Box<dyn BackdropPresenting>>>,
+    interaction: Rc<RefCell<Box<dyn InteractionPresenting>>>,
+}
+
+impl TickTarget for PresentationTick {
+    fn advance(&mut self, now: Instant) {
+        self.backdrop.borrow_mut().advance(now);
+        self.interaction.borrow_mut().advance(now);
+    }
+
+    fn next_deadline(&self, frame: std::time::Duration) -> Option<Instant> {
+        let backdrop = self.backdrop.borrow().next_deadline(frame);
+        let interaction = self.interaction.borrow().next_deadline(frame);
+        match (backdrop, interaction) {
+            (Some(left), Some(right)) => Some(left.min(right)),
+            (left, right) => left.or(right),
+        }
+    }
+}
+
 pub struct MacosPresentation {
-    backdrop: Box<dyn BackdropPresenting>,
-    interaction: Box<dyn InteractionPresenting>,
+    backdrop: Rc<RefCell<Box<dyn BackdropPresenting>>>,
+    interaction: Rc<RefCell<Box<dyn InteractionPresenting>>>,
     backdrops: BTreeMap<Option<SpaceId>, Vec<BackdropSurface>>,
     slot_handles: BTreeMap<SpaceId, Option<SlotDragHandlePlacement>>,
     split_handles: BTreeMap<SpaceId, Vec<SplitHandlePlacement>>,
@@ -35,6 +63,32 @@ impl MacosPresentation {
     pub fn new(
         backdrop: Box<dyn BackdropPresenting>,
         interaction: Box<dyn InteractionPresenting>,
+    ) -> Self {
+        Self::with_shared(
+            Rc::new(RefCell::new(backdrop)),
+            Rc::new(RefCell::new(interaction)),
+        )
+    }
+
+    /// Composition-root constructor: register the presentation's time state
+    /// with the implementation tick hub so `Platform::advance(now)` reaches it.
+    pub fn new_with_tick(
+        hub: MacosTickHub,
+        backdrop: Box<dyn BackdropPresenting>,
+        interaction: Box<dyn InteractionPresenting>,
+    ) -> Self {
+        let backdrop = Rc::new(RefCell::new(backdrop));
+        let interaction = Rc::new(RefCell::new(interaction));
+        hub.register(Rc::new(RefCell::new(PresentationTick {
+            backdrop: Rc::clone(&backdrop),
+            interaction: Rc::clone(&interaction),
+        })));
+        Self::with_shared(backdrop, interaction)
+    }
+
+    fn with_shared(
+        backdrop: Rc<RefCell<Box<dyn BackdropPresenting>>>,
+        interaction: Rc<RefCell<Box<dyn InteractionPresenting>>>,
     ) -> Self {
         Self {
             backdrop,
@@ -65,7 +119,7 @@ impl Presentation for MacosPresentation {
             return;
         }
         self.backdrops.insert(space, surfaces.to_vec());
-        self.backdrop.present(space, surfaces);
+        self.backdrop.borrow_mut().present(space, surfaces);
     }
 
     fn sync_slot_drag_handle(
@@ -78,6 +132,7 @@ impl Presentation for MacosPresentation {
         }
         self.slot_handles.insert(space, placement.clone());
         self.interaction
+            .borrow_mut()
             .update_slot_drag_handle_for_space(space, placement);
     }
 
@@ -91,6 +146,7 @@ impl Presentation for MacosPresentation {
         }
         self.split_handles.insert(space, placements.to_vec());
         self.interaction
+            .borrow_mut()
             .update_split_handles_for_space(space, placements);
     }
 
@@ -103,14 +159,16 @@ impl Presentation for MacosPresentation {
             .iter()
             .map(|anchor| (anchor.display.clone(), anchor.display_frame))
             .collect();
-        self.interaction.sync_toast_displays(&anchors);
+        self.interaction.borrow_mut().sync_toast_displays(&anchors);
     }
 
     fn clear_interaction(&mut self) {
         self.backdrops.clear();
         self.slot_handles.clear();
         self.split_handles.clear();
-        self.interaction.clear_interaction_presentation();
+        self.interaction
+            .borrow_mut()
+            .clear_interaction_presentation();
     }
 
     fn retain_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
@@ -124,8 +182,10 @@ impl Presentation for MacosPresentation {
         });
         self.slot_handles.retain(|space, _| spaces.contains(space));
         self.split_handles.retain(|space, _| spaces.contains(space));
-        self.interaction.retain_split_handle_spaces(spaces);
-        self.backdrop.retain_spaces(spaces);
+        self.interaction
+            .borrow_mut()
+            .retain_split_handle_spaces(spaces);
+        self.backdrop.borrow_mut().retain_spaces(spaces);
     }
 
     fn set_cursor(&mut self, cursor: PointerCursor) {
@@ -133,7 +193,7 @@ impl Presentation for MacosPresentation {
             return;
         }
         self.cursor = Some(cursor);
-        self.interaction.set_cursor(cursor);
+        self.interaction.borrow_mut().set_cursor(cursor);
     }
 
     fn present_toast(
@@ -146,7 +206,7 @@ impl Presentation for MacosPresentation {
         // Edge-triggered: no dedupe cache; one call, one presentation.
         let domain_text = domain_text(text);
         let domain_spec = domain_spec(spec);
-        self.interaction.present_toast(
+        self.interaction.borrow_mut().present_toast(
             display,
             frame.display_frame,
             frame.visible_frame,

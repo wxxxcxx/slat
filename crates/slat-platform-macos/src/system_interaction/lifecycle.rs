@@ -186,6 +186,56 @@ impl SystemInteraction {
         }
     }
 
+    /// Tick-driven affinity verification/retry for resident overlays.
+    pub(super) fn advance_overlay_affinity(&mut self, now: Instant) {
+        let due: Vec<SpaceId> = self
+            .affinity
+            .iter()
+            .filter(|(_, affinity)| {
+                affinity
+                    .next_deadline()
+                    .is_some_and(|deadline| now >= deadline)
+            })
+            .map(|(space, _)| *space)
+            .collect();
+        for space in due {
+            let Some(window_number) = self.overlays.get(&space).map(|o| o.window_number()) else {
+                if self
+                    .affinity
+                    .get(&space)
+                    .is_some_and(|a| a.abandon_retry_due(now))
+                {
+                    let _ = self.ensure_overlay(space);
+                }
+                continue;
+            };
+            let rebind = self.affinity.get_mut(&space).is_some_and(|affinity| {
+                if !affinity.should_check(now) {
+                    return false;
+                }
+                let Some(spaces) = window_spaces(window_number) else {
+                    return false;
+                };
+                matches!(
+                    affinity.resolve(spaces.contains(&space), now),
+                    AffinityVerdict::Misbound | AffinityVerdict::Abandoned
+                )
+            });
+            if rebind && let Some(retired) = self.overlays.remove(&space) {
+                retired.order_out();
+                self.report_overlay_memory(
+                    "interaction overlay rebuilt after a Space mismatch",
+                    space,
+                    &retired,
+                    false,
+                );
+                if let Some(affinity) = self.affinity.get_mut(&space) {
+                    affinity.mark_ordered_out();
+                }
+            }
+        }
+    }
+
     /// Retire every overlay whose Space is not in `spaces`. The Underlay owns
     /// Retire every overlay whose Space is not in `spaces`. The Underlay owns
     /// the resident handle panels; this only drops the transient feedback

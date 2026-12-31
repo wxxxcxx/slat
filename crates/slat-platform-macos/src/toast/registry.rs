@@ -6,23 +6,24 @@
 //! - `Success`, `Warning`, and `Error` notifications overlap on top of older
 //!   cards with a small vertical offset (up to [`crate::legacy::TOAST_MAX_STACK`])
 //!   so an error/warning is not immediately evicted by a casual Space switch.
-//! - Each card's Core Animation delegate removes its own view/layer when the
-//!   lifetime ends, leaving an idle Toast window completely empty with zero
-//!   timers.
+//! - Each card's lifetime is sampled from the single tick: `advance(now)`
+//!   writes the card's pose and removes it when the lifetime ends, leaving an
+//!   idle Toast window completely empty with zero timers or delegates.
 
 use super::card::build_toast_card;
+use super::style::{CardPose, card_pose};
 use crate::legacy::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec, ToastText};
 use crate::overlay::engine_layer_frame;
 use objc2::rc::Retained;
-use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::NSView;
-use objc2_foundation::NSString;
-use objc2_quartz_core::{CAAnimation, CAAnimationDelegate, CALayer};
+use objc2_core_foundation::CGPoint;
+use objc2_quartz_core::{CALayer, CATransform3D};
 use std::cell::RefCell;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-/// One in-flight Toast card (or layer-only test entry) plus its delegate.
+/// One in-flight Toast card (or layer-only test entry).
 struct Toast {
     sequence: u64,
     replaces_in_place: bool,
@@ -32,7 +33,11 @@ struct Toast {
     spec: ToastPresentationSpec,
     layer: Retained<CALayer>,
     view: Option<Retained<NSView>>,
-    _delegate: Option<Retained<ToastDelegate>>,
+    final_x: f64,
+    final_y: f64,
+    /// The tick that first saw this card; `None` until the first advance
+    /// anchors its clock.
+    started: Option<Instant>,
 }
 
 impl Toast {
@@ -45,10 +50,23 @@ impl Toast {
     }
 }
 
+fn apply_pose(toast: &Toast, pose: CardPose) {
+    crate::overlay::without_implicit_animations(|| {
+        toast
+            .layer
+            .setPosition(CGPoint::new(toast.final_x, pose.position_y));
+        toast.layer.setOpacity(pose.opacity as f32);
+        toast
+            .layer
+            .setTransform(CATransform3D::new_scale(pose.scale, pose.scale, 1.0));
+    });
+}
+
 /// Active Toasts on one display's Toast window (up to [`TOAST_MAX_STACK`]).
 pub(crate) struct ToastRegistry {
     entries: Vec<Toast>,
     next_sequence: u64,
+    last_now: Option<Instant>,
 }
 
 impl Default for ToastRegistry {
@@ -62,6 +80,7 @@ impl ToastRegistry {
         Self {
             entries: Vec::new(),
             next_sequence: 1,
+            last_now: None,
         }
     }
 
@@ -78,7 +97,7 @@ impl ToastRegistry {
     }
 
     /// Remove one finished Toast by sequence and reflow remaining stacked cards.
-    /// Idempotent: a replaced Toast's delegate may still fire afterwards.
+    /// Idempotent: a replaced Toast may still be in the list.
     fn remove_sequence(&mut self, sequence: u64) {
         let Some(index) = self.entries.iter().position(|t| t.sequence == sequence) else {
             return;
@@ -102,6 +121,58 @@ impl ToastRegistry {
                 view.setFrame(frame);
             }
         }
+    }
+
+    /// Advance every card's lifetime to `now`: anchor the first tick, sample
+    /// the pose, and remove cards whose lifetime ended.
+    pub(crate) fn advance(&mut self, now: Instant) {
+        self.last_now = Some(now);
+        if self.entries.is_empty() {
+            return;
+        }
+        let mut finished = Vec::new();
+        for toast in &mut self.entries {
+            let started = *toast.started.get_or_insert(now);
+            let lifetime = toast.spec.lifetime_seconds();
+            let elapsed = now.saturating_duration_since(started).as_secs_f64();
+            let progress = if lifetime <= 0.0 {
+                1.0
+            } else {
+                (elapsed / lifetime).clamp(0.0, 1.0)
+            };
+            if progress >= 1.0 {
+                finished.push(toast.sequence);
+                continue;
+            }
+            let pose = card_pose(&toast.spec, toast.final_y, progress);
+            apply_pose(toast, pose);
+        }
+        for sequence in finished {
+            self.remove_sequence(sequence);
+        }
+    }
+
+    /// Earliest instant the registry needs the next tick: the next loop-Hz
+    /// frame while any card is animating, the card's end instant, or the last
+    /// injected `now` when a card still needs its first anchor.
+    pub(crate) fn next_deadline(&self, frame: Duration) -> Option<Instant> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        let last = self.last_now?;
+        let mut deadline: Option<Instant> = None;
+        for entry in &self.entries {
+            let candidate = match entry.started {
+                Some(started) => {
+                    let lifetime = Duration::from_secs_f64(entry.spec.lifetime_seconds().max(0.0));
+                    let end = started + lifetime;
+                    end.min(last + frame)
+                }
+                None => last,
+            };
+            deadline = Some(deadline.map_or(candidate, |current: Instant| current.min(candidate)));
+        }
+        deadline
     }
 
     /// Retire in-flight replaceable entries before inserting a new Toast.
@@ -177,21 +248,15 @@ impl ToastRegistry {
         let rect = spec.toast_rect_for(visible_frame, card_size, stack_offset);
         let frame = engine_layer_frame(rect, display_frame);
         let card = build_toast_card(marker, frame, text, spec)?;
+        let final_x = card.layer.position().x;
+        let final_y = card.layer.position().y;
 
         let sequence = {
             let registry = shared.borrow();
             registry.next_sequence
         };
-        let delegate = ToastDelegate::new(marker, Rc::downgrade(shared), sequence);
-        card.animation
-            .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         host_view.addSubview(&card.container);
-        card.layer
-            .addAnimation_forKey(&card.animation, Some(&NSString::from_str("toastLifetime")));
-
-        let mut registry = shared.borrow_mut();
-        registry.next_sequence = sequence.saturating_add(1);
-        registry.entries.push(Toast {
+        let toast = Toast {
             sequence,
             replaces_in_place,
             card_size,
@@ -200,55 +265,18 @@ impl ToastRegistry {
             spec: *spec,
             layer: card.layer,
             view: Some(card.container),
-            _delegate: Some(delegate),
-        });
+            final_x,
+            final_y,
+            started: None,
+        };
+        // Start at the appear beat's first frame so the card never flashes at
+        // full opacity before the first tick samples it.
+        apply_pose(&toast, card_pose(spec, final_y, 0.0));
+
+        let mut registry = shared.borrow_mut();
+        registry.next_sequence = sequence.saturating_add(1);
+        registry.entries.push(toast);
         Ok(())
-    }
-}
-
-struct ToastDelegateIvars {
-    registry: Weak<RefCell<ToastRegistry>>,
-    sequence: u64,
-}
-
-define_class!(
-    // SAFETY: NSObject supports subclassing, and the class only mutates the
-    // registry it was created from, on the main thread.
-    #[unsafe(super(objc2_foundation::NSObject))]
-    #[thread_kind = MainThreadOnly]
-    #[ivars = ToastDelegateIvars]
-    struct ToastDelegate;
-
-    unsafe impl NSObjectProtocol for ToastDelegate {}
-
-    unsafe impl CAAnimationDelegate for ToastDelegate {
-        /// The lifetime ended (or the animation was removed): the Toast's time
-        /// is over, so its card leaves the panel and its registry entry
-        /// disappears.
-        #[unsafe(method(animationDidStop:finished:))]
-        fn animation_did_stop(&self, _animation: &CAAnimation, _finished: bool) {
-            let Some(registry) = self.ivars().registry.upgrade() else {
-                return;
-            };
-            let sequence = self.ivars().sequence;
-            let Ok(mut registry) = registry.try_borrow_mut() else {
-                return;
-            };
-            registry.remove_sequence(sequence);
-        }
-    }
-);
-
-impl ToastDelegate {
-    fn new(
-        marker: MainThreadMarker,
-        registry: Weak<RefCell<ToastRegistry>>,
-        sequence: u64,
-    ) -> Retained<Self> {
-        let this = Self::alloc(marker).set_ivars(ToastDelegateIvars { registry, sequence });
-        // SAFETY: `NSObject`'s `init` is the designated initializer for every
-        // `NSObject` subclass and returns the same allocated object.
-        unsafe { msg_send![super(this), init] }
     }
 }
 
@@ -256,9 +284,10 @@ impl ToastDelegate {
 mod tests {
     use super::{Toast, ToastRegistry};
     use crate::legacy::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec};
-    use objc2_quartz_core::CALayer;
+    use objc2_quartz_core::{CALayer, CATransform3D};
     use std::cell::RefCell;
     use std::rc::Rc;
+    use std::time::{Duration, Instant};
 
     fn record_play_kind(
         shared: &Rc<RefCell<ToastRegistry>>,
@@ -275,7 +304,9 @@ mod tests {
             spec: ToastPresentationSpec::default(),
             layer: CALayer::new(),
             view: None,
-            _delegate: None,
+            final_x: 0.0,
+            final_y: 0.0,
+            started: None,
         });
         registry.next_sequence = sequence.saturating_add(1);
     }
@@ -367,5 +398,39 @@ mod tests {
             assert!(shared.borrow().active_count() <= TOAST_MAX_STACK);
         }
         assert_eq!(shared.borrow().active_count(), TOAST_MAX_STACK);
+    }
+
+    /// Fake-time lifecycle: the first tick anchors the card, the deadline is
+    /// the next frame, and the card is removed once the lifetime ends.
+    #[test]
+    fn advance_samples_the_lifetime_and_removes_the_card_when_it_ends() {
+        let shared = Rc::new(RefCell::new(ToastRegistry::new()));
+        record_play_kind(&shared, 1, true);
+        let spec = ToastPresentationSpec::default();
+        let lifetime = Duration::from_secs_f64(spec.lifetime_seconds());
+        let frame = Duration::from_millis(16);
+        let start = Instant::now();
+
+        assert_eq!(
+            shared.borrow().next_deadline(frame),
+            None,
+            "no tick has run yet, so no clock is anchored"
+        );
+        shared.borrow_mut().advance(start);
+        assert_eq!(
+            shared.borrow().next_deadline(frame),
+            Some(start + frame),
+            "an active card asks for the next frame"
+        );
+        assert_eq!(shared.borrow().active_count(), 1);
+
+        shared.borrow_mut().advance(start + frame);
+        assert_eq!(shared.borrow().active_count(), 1);
+
+        shared
+            .borrow_mut()
+            .advance(start + lifetime + Duration::from_millis(1));
+        assert_eq!(shared.borrow().active_count(), 0, "the card left");
+        assert_eq!(shared.borrow().next_deadline(frame), None);
     }
 }

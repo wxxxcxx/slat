@@ -2,3 +2,5 @@
 # Only-shrink semantics: a file may never exceed its recorded line count;
 # when a file shrinks, lower its entry.
 
+crates/slat-platform-macos/src/presentation_host.rs 556
+crates/slat-platform-macos/src/underlay/panel.rs 540

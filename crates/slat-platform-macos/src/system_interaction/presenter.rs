@@ -31,6 +31,7 @@ pub struct SystemInteraction {
     /// (`.scratch/toast-window/spec.md`). They are not members of any Space's
     /// Overlay and never touch its input shape.
     pub(super) toast_presenter: ToastPresenter,
+    pub(super) last_now: Option<std::time::Instant>,
     /// The last overlay-creation failure. Drawing feedback is not allowed to
     /// fail silently, but it also cannot block the Underlay's bands, so it is
     /// reported on the daemon's `desktop` diagnostics instead of stopping the
@@ -110,6 +111,7 @@ impl SystemInteraction {
             diagnostics,
             handles_enabled,
             toast_presenter: ToastPresenter::new(ToastWindowPresentationSpec::default()),
+            last_now: None,
             last_error: None,
             legacy_split_update_reported: false,
         })
@@ -377,6 +379,17 @@ impl SystemInteraction {
                 BTreeMap::new(),
             ));
         }
+    }
+
+    /// Advance implementation-owned time state (toast lifetimes, overlay
+    /// affinity retries) with the single tick's clock.
+    pub(crate) fn advance(&mut self, now: std::time::Instant) {
+        self.toast_presenter.advance(now);
+    }
+
+    /// Earliest instant the interaction presenter needs the next tick.
+    pub(crate) fn next_deadline(&self, frame: std::time::Duration) -> Option<std::time::Instant> {
+        self.toast_presenter.next_deadline(frame)
     }
 
     /// Cursor coordination. Handle visibility is decided by the daemon's
