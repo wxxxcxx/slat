@@ -3,7 +3,8 @@ use super::overlay_hit::assert_no_probe_overlay;
 use super::pointer::{center, post_mouse_event, post_mouse_sequence, pump_main_loop};
 use super::slot_state::{
     describe_slots, focused_window_id, layout_transition_animation_from_config,
-    observe_slot_states, slot_handle_placement_from_tree, wait_for_stable_chain,
+    observe_slot_states, slot_handle_placement_from_tree, wait_for_helper_frames_settled,
+    wait_for_stable_chain,
 };
 use super::tree_and_profiles::{
     current_space_id, profile_applied, ratios_changed, required_profile_ratios, stop_probe_daemon,
@@ -129,6 +130,7 @@ fn run_slot_drag_swap(
         )));
     }
     let tree = wait_for_stable_chain(socket, window_ids)?;
+    wait_for_helper_frames_settled(desktop, window_ids)?;
     let chain_before = tree_window_ids(&tree);
     if chain_before.len() != window_ids.len() {
         return Err(ProbeFailure::Failed(format!(
@@ -209,14 +211,24 @@ fn run_slot_drag_swap(
             source.0, source_frame
         )));
     }
-    let attached = Point::new(
-        handle_click.x - handle.handle_rect.size.width / 2.0,
-        handle_click.y,
-    );
-    if !source_frame.contains(attached) {
+    // ADR-0043 amendment: the handle rides the gap just above the focused
+    // Slot's top edge, horizontally centred on the Slot and covering none of
+    // its content. The old straddle-the-edge attachment check is obsolete.
+    let handle_rect = handle.handle_rect;
+    let slot_rect = handle.slot_rect;
+    let handle_center_x = handle_rect.origin.x + handle_rect.size.width / 2.0;
+    let slot_center_x = slot_rect.origin.x + slot_rect.size.width / 2.0;
+    let handle_bottom = handle_rect.origin.y + handle_rect.size.height;
+    let handle_right = handle_rect.origin.x + handle_rect.size.width;
+    let slot_right = slot_rect.origin.x + slot_rect.size.width;
+    let top_centred = (handle_center_x - slot_center_x).abs() <= 1.0
+        && handle_rect.origin.x >= slot_rect.origin.x - 0.5
+        && handle_right <= slot_right + 0.5
+        && handle_bottom <= slot_rect.origin.y + 0.5;
+    if !top_centred {
         return Err(ProbeFailure::Failed(format!(
-            "Slot Drag Handle {:?} is not attached to the focused Slot #{}(frame {:?})",
-            handle.handle_rect, source.0, source_frame
+            "Slot Drag Handle {:?} is not horizontally centred above the focused Slot #{}(slot {:?}, frame {:?})",
+            handle.handle_rect, source.0, slot_rect, source_frame
         )));
     }
     for window_id in window_ids {
@@ -386,7 +398,10 @@ fn run_slot_drag_swap(
     let begins = parse_field("begins");
     let presented = (written, begins);
     let transition_animation = layout_transition_animation_from_config(probe_root)?;
-    let expected = if transition_animation { (0, 2) } else { (2, 0) };
+    // The lifted source is write-through on MouseUp (1 written); the target
+    // begins its transition when animation is enabled, or is written too when
+    // animation is disabled.
+    let expected = if transition_animation { (1, 1) } else { (2, 0) };
     if presented != expected {
         return Err(ProbeFailure::Failed(format!(
             concat!(

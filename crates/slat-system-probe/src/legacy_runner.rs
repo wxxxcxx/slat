@@ -376,7 +376,7 @@ pub(crate) fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFa
         "ax_window_notifications={:?}",
         expected_facts.iter().copied().collect::<Vec<_>>()
     );
-    wait_for_helper_settled(&desktop, window_id)?;
+    wait_for_helper_settled(&desktop, window_id, &root)?;
 
     if let Some(case) = case {
         // The six-kind notification contract is already asserted above. Keeping

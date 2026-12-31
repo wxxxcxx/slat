@@ -145,14 +145,17 @@ pub(crate) fn probe_space_switch(
 pub(crate) fn wait_for_helper_settled(
     desktop: &SystemDesktop,
     window_id: WindowId,
+    root: &Path,
 ) -> Result<(), ProbeFailure> {
+    let complete_path = root.join("helper-sequence-complete");
     let mut previous = None;
     let mut identical = 0;
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(10);
     let mut last = None;
     while Instant::now() < deadline {
         let frame = desktop.window_server_frame(window_id);
-        if frame.is_some() && frame == previous {
+        let sequence_complete = complete_path.is_file();
+        if sequence_complete && frame.is_some() && frame == previous {
             identical += 1;
             if identical >= 2 {
                 probe_log!("helper_settled frame:{frame:?}");
@@ -166,8 +169,10 @@ pub(crate) fn wait_for_helper_settled(
         pump_main_loop(Duration::from_millis(150));
     }
     Err(ProbeFailure::Failed(format!(
-        "helper window #{} never stopped moving; last WindowServer frame {last:?}",
-        window_id.0
+        "helper window #{} never stopped moving or completing its fixture sequence; \
+         sequence_complete={}, last WindowServer frame {last:?}",
+        window_id.0,
+        complete_path.is_file()
     )))
 }
 

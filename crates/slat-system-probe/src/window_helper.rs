@@ -73,10 +73,10 @@ pub(crate) fn run_window_helper(args: &[String]) {
         windows.push(fixed);
     }
 
-    if let Some(window) = windows.first() {
-        window.makeKeyAndOrderFront(None);
-    }
-    application.activate();
+    let main_window_address = windows
+        .first()
+        .map(|window| &**window as *const NSWindow as usize)
+        .unwrap_or(0);
     let window_ids: Vec<_> = windows
         .iter()
         .map(|window| window.windowNumber() as u32)
@@ -86,12 +86,31 @@ pub(crate) fn run_window_helper(args: &[String]) {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join("\n");
-    fs::write(id_path, format!("{text}\n")).expect("write helper window ids");
-    fs::write(ready_path, b"ready\n").expect("write helper ready marker");
-    probe_log!(
-        "appkit_helper=ready window_ids:{window_ids:?} slot_drag_fixture:{slot_drag_fixture} limits:[{}]",
-        window_limits.join(" ")
-    );
+    let id_path_for_ready = id_path.to_path_buf();
+    let ready_path_for_ready = ready_path.to_path_buf();
+    let window_limits_for_ready = window_limits.join(" ");
+    let window_ids_for_ready = window_ids.clone();
+    dispatch_after_to_main(Duration::from_millis(10), move || {
+        let marker = MainThreadMarker::new().expect("AppKit helper must run on the main thread");
+        let application = NSApplication::sharedApplication(marker);
+        // macOS 27 cooperative activation leaves the helper behind an unrelated
+        // frontmost application, so the fixture helper must take the front
+        // explicitly before the probe asserts focused-window behavior.
+        #[allow(deprecated)]
+        application.activateIgnoringOtherApps(true);
+    });
+    dispatch_after_to_main(Duration::from_millis(200), move || {
+        if main_window_address != 0 {
+            let window = unsafe { &*(main_window_address as *const NSWindow) };
+            window.makeKeyAndOrderFront(None);
+        }
+        fs::write(&id_path_for_ready, format!("{text}\n")).expect("write helper window ids");
+        fs::write(&ready_path_for_ready, b"ready\n").expect("write helper ready marker");
+        probe_log!(
+            "appkit_helper=ready window_ids:{window_ids_for_ready:?} \
+             slot_drag_fixture:{slot_drag_fixture} limits:[{window_limits_for_ready}]"
+        );
+    });
 
     // The rule fixture can drive any of the helper's windows, including these
     // startup windows: a window that already exists when the daemon starts is
@@ -115,11 +134,19 @@ pub(crate) fn run_window_helper(args: &[String]) {
         .parent()
         .expect("helper id path parent")
         .join("visibility-status");
+    let helper_sequence_complete = id_path
+        .parent()
+        .expect("helper id path parent")
+        .join("helper-sequence-complete");
     let _visibility_sources = install_helper_visibility_signals(window_address, visibility_status);
     if let Some((trigger, new_id)) = rule_fixture {
         await_rule_window_request(trigger, new_id);
     }
-    await_observation_gate(window_address, observation_gate_path);
+    await_observation_gate(
+        window_address,
+        observation_gate_path,
+        helper_sequence_complete,
+    );
     application.run();
 }
 
@@ -127,14 +154,18 @@ pub(crate) fn run_window_helper(args: &[String]) {
 /// AX observer is attached. Without this the second window (and the move that
 /// precedes the other facts) can be created before registration, and AX does
 /// not replay `AXWindowCreated` for existing windows.
-pub(crate) fn await_observation_gate(window_address: usize, gate_path: PathBuf) {
+pub(crate) fn await_observation_gate(
+    window_address: usize,
+    gate_path: PathBuf,
+    complete_path: PathBuf,
+) {
     dispatch_after_to_main(Duration::from_millis(25), move || {
         if gate_path.exists() {
             probe_log!("appkit_helper=observation-gate-open");
-            schedule_helper_window_facts(window_address);
+            schedule_helper_window_facts(window_address, complete_path);
             return;
         }
-        await_observation_gate(window_address, gate_path);
+        await_observation_gate(window_address, gate_path, complete_path);
     });
 }
 
@@ -240,7 +271,7 @@ pub(crate) fn await_rule_window_request(trigger_path: PathBuf, id_path: PathBuf)
     });
 }
 
-pub(crate) fn schedule_helper_window_facts(window_address: usize) {
+pub(crate) fn schedule_helper_window_facts(window_address: usize, complete_path: PathBuf) {
     dispatch_after_to_main(Duration::from_millis(500), move || {
         let marker = MainThreadMarker::new().expect("helper step runs on main thread");
         let second = unsafe {
@@ -287,7 +318,12 @@ pub(crate) fn schedule_helper_window_facts(window_address: usize) {
     });
     dispatch_after_to_main(Duration::from_millis(3_100), move || {
         let marker = MainThreadMarker::new().expect("helper unhide runs on main thread");
-        NSApplication::sharedApplication(marker).unhide(None);
+        let application = NSApplication::sharedApplication(marker);
+        application.unhide(None);
+        #[allow(deprecated)]
+        application.activateIgnoringOtherApps(true);
+        let window = unsafe { &*(window_address as *const NSWindow) };
+        window.makeKeyAndOrderFront(None);
     });
     // Second minimize cycle. `_AXUIElementGetWindow` can time out while AppKit
     // is still animating a miniaturized window, which drops that notification;
@@ -299,6 +335,9 @@ pub(crate) fn schedule_helper_window_facts(window_address: usize) {
     dispatch_after_to_main(Duration::from_millis(4_000), move || {
         let window = unsafe { &*(window_address as *const NSWindow) };
         window.deminiaturize(None);
+    });
+    dispatch_after_to_main(Duration::from_millis(4_200), move || {
+        fs::write(&complete_path, b"complete\n").expect("write helper sequence marker");
     });
 }
 

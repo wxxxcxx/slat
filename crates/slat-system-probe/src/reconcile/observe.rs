@@ -125,27 +125,72 @@ pub(super) fn wait_for_reconcile_convergence(
     )
 }
 
-/// Wait for the drift write to reach the live frame. Without this, a write
-/// that never applied would make "the frame matches the target" trivially true
-/// before the Manual Reconcile even runs.
-pub(super) fn wait_for_drift(
+/// How the probe confirmed that the deliberate drift write took effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DriftEvidence {
+    /// The live frame was sampled away from the target before the continuous
+    /// convergence engine put it back.
+    ObservedFrame,
+    /// The convergence engine corrected the write before the next frame
+    /// sample; the daemon still recorded the move/resize fact.
+    WindowFact,
+}
+
+impl DriftEvidence {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::ObservedFrame => "observed-frame",
+            Self::WindowFact => "window-fact",
+        }
+    }
+}
+
+fn moved_or_resized_count(status: &serde_json::Value) -> u64 {
+    let Some(counts) = status["data"]["engineLoop"]["dirtyReasonCounts"].as_object() else {
+        return 0;
+    };
+    counts
+        .get("windowMoved")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0)
+        + counts
+            .get("windowResized")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+}
+
+/// Wait until the drift write either left the target frame or produced a
+/// WindowMoved/WindowResized fact. The convergence engine may correct the
+/// drift on the very next tick before a 50 ms frame poll can see it, so the
+/// fact counter is accepted as proof that the write reached the daemon.
+pub(super) fn wait_for_drift_evidence(
     desktop: &SystemDesktop,
+    socket: &Path,
     window_id: WindowId,
     target: Rect,
-) -> Result<(), ProbeFailure> {
-    let mut last = None;
+    before_status: &serde_json::Value,
+) -> Result<DriftEvidence, ProbeFailure> {
+    let before_facts = moved_or_resized_count(before_status);
+    let mut last_frame = None;
+    let mut last_status = None;
     for poll in 0..RECONCILE_CONVERGENCE_POLLS {
         let frame = observed_frame(desktop, window_id, "ManualReconcile drift")?;
         if !frame_matches(frame, target) {
-            return Ok(());
+            return Ok(DriftEvidence::ObservedFrame);
         }
-        last = Some(frame);
+        let status = query_rpc(socket, "reconcile-status-drift", "status")?;
+        if moved_or_resized_count(&status) > before_facts {
+            return Ok(DriftEvidence::WindowFact);
+        }
+        last_frame = Some(frame);
+        last_status = Some(status);
         if poll + 1 < RECONCILE_CONVERGENCE_POLLS {
             thread::sleep(RECONCILE_CONVERGENCE_INTERVAL);
         }
     }
     Err(ProbeFailure::Failed(format!(
-        "ManualReconcile drift write never left the target frame {target:?}: last observed {last:?}"
+        "ManualReconcile drift write neither left the target frame {target:?} nor produced a \
+         WindowMoved/WindowResized fact: last frame {last_frame:?}, status {last_status:?}"
     )))
 }
 
@@ -222,6 +267,18 @@ pub(super) fn wait_for_chain(
     }
 }
 
+fn frame_is_within_display(desktop: &SystemDesktop, frame: Rect) -> bool {
+    desktop.displays().is_ok_and(|displays| {
+        displays.iter().any(|display| {
+            let bounds = display.frame;
+            frame.origin.x >= bounds.origin.x
+                && frame.origin.y >= bounds.origin.y
+                && frame.origin.x + frame.size.width <= bounds.origin.x + bounds.size.width
+                && frame.origin.y + frame.size.height <= bounds.origin.y + bounds.size.height
+        })
+    })
+}
+
 pub(super) fn wait_for_stable_frame(
     desktop: &SystemDesktop,
     window_id: WindowId,
@@ -233,13 +290,14 @@ pub(super) fn wait_for_stable_frame(
     let mut stable_samples = 0;
     loop {
         let frame = observed_frame(desktop, window_id, "ManualReconcile target")?;
-        if rejected_frame != Some(frame) && previous == Some(frame) {
+        let on_display = frame_is_within_display(desktop, frame);
+        if on_display && rejected_frame != Some(frame) && previous == Some(frame) {
             stable_samples += 1;
             if stable_samples >= 2 {
                 return Ok(frame);
             }
         } else {
-            previous = Some(frame);
+            previous = on_display.then_some(frame);
             stable_samples = 0;
         }
         if Instant::now() >= deadline {

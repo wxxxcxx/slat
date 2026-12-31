@@ -256,6 +256,46 @@ pub(super) fn describe_slots(
 /// it has no window size to discover. Rebuild the same inputs the daemon used:
 /// the current space tree, the focused tiled WindowID and the owner display's
 /// visible frame.
+/// Wait until every helper's live WindowServer frame is inside a display and
+/// stable across two polls. Layout transitions temporarily park real windows
+/// at an off-display anchor; reading the handle before the landing would see
+/// that park frame instead of the final Slot rect.
+pub(super) fn wait_for_helper_frames_settled(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+) -> Result<(), ProbeFailure> {
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let mut previous: Option<Vec<Rect>> = None;
+    loop {
+        let frames = window_ids
+            .iter()
+            .map(|window_id| live_frame(desktop, *window_id, "Slot Drag settle"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let on_display = desktop.displays().is_ok_and(|displays| {
+            frames.iter().all(|frame| {
+                displays.iter().any(|display| {
+                    let bounds = display.frame;
+                    frame.origin.x >= bounds.origin.x
+                        && frame.origin.y >= bounds.origin.y
+                        && frame.origin.x + frame.size.width <= bounds.origin.x + bounds.size.width
+                        && frame.origin.y + frame.size.height
+                            <= bounds.origin.y + bounds.size.height
+                })
+            })
+        });
+        if on_display && previous.as_ref() == Some(&frames) {
+            return Ok(());
+        }
+        previous = on_display.then_some(frames);
+        if Instant::now() >= deadline {
+            return Err(ProbeFailure::Failed(format!(
+                "Slot Drag helper frames did not settle on a display: last={previous:?}"
+            )));
+        }
+        pump_main_loop(Duration::from_millis(50));
+    }
+}
+
 pub(super) fn slot_handle_placement_from_tree(
     desktop: &SystemDesktop,
     tree_response: &str,

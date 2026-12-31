@@ -1,5 +1,5 @@
 use super::backdrop_contract::{verify_idle_layer_contract, verify_slot_drag_backdrop_contract};
-use super::pointer::{center, post_mouse_sequence, pump_main_loop};
+use super::pointer::{post_mouse_event, post_mouse_sequence, pump_main_loop};
 use super::slot_state::split_handle_placements_from_tree;
 use super::tree_and_profiles::{
     ratios_changed, stop_probe_daemon, tree_ratios, wait_for_daemon_responsive,
@@ -10,6 +10,26 @@ use crate::restore_probes::{
 };
 use crate::*;
 use slat_platform_api::legacy::{SplitHandlePlacement, SplitOrientation, WindowId};
+
+/// Pick a point on the split handle's long axis away from the centre, where a
+/// child Slot's top-centred Slot Drag Handle can overlap a vertical divider.
+fn split_handle_drag_point(
+    placement: &SplitHandlePlacement,
+    vertical_split: bool,
+) -> slat_platform_api::legacy::Point {
+    let rect = placement.handle_rect;
+    if vertical_split {
+        slat_platform_api::legacy::Point::new(
+            rect.origin.x + rect.size.width * 0.25,
+            rect.origin.y + rect.size.height / 2.0,
+        )
+    } else {
+        slat_platform_api::legacy::Point::new(
+            rect.origin.x + rect.size.width / 2.0,
+            rect.origin.y + rect.size.height * 0.25,
+        )
+    }
+}
 
 pub(crate) fn probe_split_handle_profile_lifecycle(
     desktop: &SystemDesktop,
@@ -82,7 +102,7 @@ pub(super) fn probe_real_daemon_interactions(
         let Some(placement) = selected else {
             continue;
         };
-        let start = center(placement.handle_rect);
+        let start = split_handle_drag_point(&placement, vertical_split);
         let end = if vertical_split {
             Point::new(start.x, start.y + 80.0)
         } else {
@@ -111,6 +131,11 @@ pub(super) fn probe_real_daemon_interactions(
             placement.handle_rect
         );
 
+        // ADR-0045: an idle Split Divider contributes no input shape, so the
+        // pointer must hover the handle first; the reveal then installs the
+        // Overlay's shape and the synthetic click reaches Slat as a Local event.
+        post_mouse_event(CGEventType::MouseMoved, start, CGEventFlags::empty())?;
+        pump_main_loop(Duration::from_millis(120));
         post_mouse_sequence(start, end, end, CGEventFlags::empty())?;
 
         // Re-derive the same boundary from the post-drag tree; the handle
@@ -135,7 +160,7 @@ pub(super) fn probe_real_daemon_interactions(
             }
         }
         let second_start = moved_placement
-            .map(|placement| center(placement.handle_rect))
+            .map(|placement| split_handle_drag_point(&placement, vertical_split))
             .ok_or_else(|| {
                 ProbeFailure::Failed(format!(
                     "handle did not survive its first drag: orientation={} start={start:?} end={end:?}",
@@ -148,6 +173,8 @@ pub(super) fn probe_real_daemon_interactions(
         } else {
             Point::new(second_start.x + 80.0, second_start.y)
         };
+        post_mouse_event(CGEventType::MouseMoved, second_start, CGEventFlags::empty())?;
+        pump_main_loop(Duration::from_millis(120));
         let second_started = Instant::now();
         post_mouse_sequence(second_start, second_end, second_end, CGEventFlags::empty())?;
         let deadline = second_started + Duration::from_secs(3);
