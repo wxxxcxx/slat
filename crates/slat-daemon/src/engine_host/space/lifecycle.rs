@@ -4,11 +4,12 @@ use slat_domain::{
     plan_destroy_space, plan_move_space,
 };
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Create a desktop Space on the focused display.
     pub(crate) fn create_space(&mut self) -> CreateSpaceOutcome {

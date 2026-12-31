@@ -32,11 +32,12 @@ pub(super) struct ComputedBackgroundLayout {
     pub(super) deferred_writes: Vec<super::bg_worker::BgPlannedWrite>,
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     #[cfg(test)]
     pub(in crate::engine_host) fn drain_background_space_layout(&mut self) {
@@ -148,24 +149,27 @@ where
             .collect();
         let desktop_diagnostics = &self.desktop_diagnostics;
         let presentation = self.presentation.as_mut();
-        let (report, begins) = self.standins.with_background_space(
+        let mut outcome = None;
+        self.standins.with_background_space(
             space,
             &existing_proxies,
             gate.clone(),
-            |bg_standins| {
-                apply_settled_layout_with_transitions(
+            &mut |bg_standins| {
+                let mut bg_presenter = StandInPresenterBridge::new(bg_standins);
+                outcome = Some(apply_settled_layout_with_transitions(
                     &tree,
                     pass_facts,
                     &reader,
                     &writer,
                     desktop_diagnostics,
-                    bg_standins,
+                    &mut bg_presenter,
                     memory,
                     presentation,
                     now,
-                )
+                ));
             },
         );
+        let (report, begins) = outcome.unwrap_or_else(|| (LayoutPassReport::default(), Vec::new()));
         let place_targets = place_targets.borrow().clone();
         let deferred_writes = planned_writes.borrow().clone();
         Some(ComputedBackgroundLayout {

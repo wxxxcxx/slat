@@ -6,11 +6,12 @@ use slat_domain::{
 };
 use std::collections::BTreeSet;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Record a MouseDown that landed on a visible, enabled control. Returns
     /// true when the press belongs to the cluster, in which case the caller

@@ -3,45 +3,18 @@ use crate::{
     visible_space_for_window,
 };
 
-/// What a finished stand-in presentation owes the screen.
-///
-/// A stand-in may only be withdrawn (`Hide`) when every fact says the real
-/// window can be shown at the target. Any "no", and any unreadable fact, keeps
-/// the cover up (`KeepShown`): a desktop hole is worse than a stale cover.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StandInLanding {
-    /// The real window is visibly at the target; take the proxy off screen.
-    Hide,
-    /// The real window cannot be shown there (or that cannot be proven);
-    /// keep the proxy on screen.
-    KeepShown,
-}
+pub use slat_platform_api::{StandInLanding, StandInWrite};
 
-/// Whether the layout pass's write landed.
-///
-/// Mirrors the three outcomes of [`crate::LayoutWindowStatus`] that matter for
-/// the landing decision. Anything else (a skipped or unreadable pass) counts
-/// as a refusal: it is not evidence that the real window moved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StandInWrite {
-    /// The write request returned success. The live frame still has to agree.
-    Written,
-    /// The write failed, or this pass issued none.
-    Rejected,
-    /// The application kept answering the same different frame.
-    ApplicationClamped,
-}
-
-impl StandInWrite {
-    /// Map one window's layout result onto the write outcome.
-    pub fn from_layout_status(status: &crate::LayoutWindowStatus) -> Self {
-        use crate::LayoutWindowStatus;
-        match status {
-            LayoutWindowStatus::Written(_) => Self::Written,
-            LayoutWindowStatus::Skipped(crate::LayoutWindowReason::ApplicationClamped) => {
-                Self::ApplicationClamped
-            }
-            LayoutWindowStatus::Skipped(_) | LayoutWindowStatus::Rejected { .. } => Self::Rejected,
+/// Map one window's layout result onto the write outcome.
+pub fn stand_in_write_from_layout_status(status: &crate::LayoutWindowStatus) -> StandInWrite {
+    use crate::LayoutWindowStatus;
+    match status {
+        LayoutWindowStatus::Written(_) => StandInWrite::Written,
+        LayoutWindowStatus::Skipped(crate::LayoutWindowReason::ApplicationClamped) => {
+            StandInWrite::ApplicationClamped
+        }
+        LayoutWindowStatus::Skipped(_) | LayoutWindowStatus::Rejected { .. } => {
+            StandInWrite::Rejected
         }
     }
 }

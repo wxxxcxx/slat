@@ -14,11 +14,12 @@ use slat_domain::{DiagnosticEvent, DiagnosticLevel, LogicalWindowId, SpaceId, fr
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Whether a stand-in flight timeline currently owns `window_id`. The
     /// Split Handle drag takes an in-flight window over from its current

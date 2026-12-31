@@ -11,11 +11,12 @@ use slat_engine::{
 };
 use slat_platform_api::PlatformWindow;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Snapshot gate step: measure binding constraints for the cached live
     /// windows before the pass, apply the resulting `WorldFacts` through the

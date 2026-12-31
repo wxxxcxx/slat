@@ -2,14 +2,14 @@
 //! directly to `self.presentation`'s single flight table.
 
 use super::*;
-use slat_domain::StandInPresenter;
 use std::time::Instant;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     #[cfg(test)]
     pub(in crate::engine_host) fn start_stand_in_frame_animation(

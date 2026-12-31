@@ -1,16 +1,18 @@
 //! Concrete `StandInHost` module: owns stand-in lifecycle, screenshot cache,
 //! surface identity bindings, parking suppressions, and Stand-In Space Reconcile.
 
-use super::parking_lease::{ParkingLeases, ParkingSuppressionOwner};
+use super::parking_lease::{ParkingLeases, ParkingSuppressionOwner, SuppressionHandle};
 use super::runtime::SnapshotRuntime;
 use super::snapshot_coordinator::SnapshotCoordinator;
 use super::space::StandInSpaceReconciler;
+#[cfg(test)]
 use crate::engine_host::ControlGrace;
 use slat_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,
     LogicalWindowId, Point, ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent,
     StandInPresenter, WindowId, WindowReading, WindowWriting,
 };
+use slat_platform_api::{PresentedStandIn, StandInTeardown};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Convert the platform presenter's `LogicalWindowId` encoding of a platform
@@ -30,30 +32,6 @@ pub(crate) struct StandInHostPorts {
     pub(crate) display_reading: Box<dyn DisplayAndSpaceReading>,
     /// The `standin-space` diagnostic sink owned exclusively by `StandInHost`.
     pub(crate) diagnostics: Box<dyn DiagnosticsReporting>,
-}
-
-/// Explicit teardown scope for pause, tiling-off, and shutdown transitions.
-#[derive(Debug, Default)]
-pub(crate) enum StandInTeardown {
-    /// Hide all covers, preserve resident proxies and screenshot cache, and
-    /// clear pending Space rebuilds and parking suppressions.
-    #[default]
-    DismissAll,
-    /// Hide covers except `keep` (e.g., proxy-release fades on tiling-off) and
-    /// clear pending Space rebuilds.
-    DismissExcept(BTreeSet<LogicalWindowId>),
-    /// Hide and destroy all resident platform proxy windows, drop screenshot
-    /// caches, and clear pending Space rebuilds (daemon shutdown).
-    RetireAll,
-}
-
-/// Read-only snapshot of one currently presented stand-in.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct PresentedStandIn {
-    pub(crate) logical: LogicalWindowId,
-    pub(crate) rect: Rect,
-    pub(crate) platform_window: Option<WindowId>,
-    pub(crate) snapshot_target: Option<SnapshotTarget>,
 }
 
 pub(crate) struct StandInHost {
@@ -93,8 +71,13 @@ impl StandInHost {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn bind_control_grace(&mut self, grace: ControlGrace) {
         self.parking_leases.bind_control_grace(grace);
+    }
+
+    pub(crate) fn bind_presentation_suppression(&mut self, suppression: SuppressionHandle) {
+        self.parking_leases.bind_suppression(suppression);
     }
 
     pub(crate) fn start(&mut self) {

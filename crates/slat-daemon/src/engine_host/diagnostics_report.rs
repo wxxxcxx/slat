@@ -17,11 +17,12 @@ pub(super) const FOCUS_UNREADABLE_MESSAGE: &str = "focused window unreadable";
 /// could not resolve one from the live system read. The command does nothing.
 pub(super) const COMMAND_FOCUS_REFUSED_MESSAGE: &str = "focus command refused";
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(super) fn report_observation_failure(&self, failure: &WindowObservationFailure) {
         let mut fields = BTreeMap::new();

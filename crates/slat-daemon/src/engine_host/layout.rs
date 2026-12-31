@@ -11,11 +11,12 @@ pub(in crate::engine_host) enum LayoutFactSource {
     Cached { interactive: bool },
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(super) fn apply_current_layout(&mut self) {
         let Some(display) = self.target_display() else {
@@ -167,6 +168,7 @@ where
                     .layout_pass_targets(space, display.visible_frame)
                 {
                     Some((targets, config, memory)) => {
+                        let mut standins = StandInPresenterBridge::new(&mut self.standins);
                         slat_domain::apply_settled_targets_with_transitions(
                             &targets,
                             &config,
@@ -174,7 +176,7 @@ where
                             &registry_reader,
                             &writer,
                             &self.desktop_diagnostics,
-                            &mut self.standins,
+                            &mut standins,
                             memory,
                             self.presentation.as_mut(),
                             pass_now,
@@ -191,12 +193,13 @@ where
                 );
                 match self.spaces.layout_pass_state(space, self.focus_owner()) {
                     Some((tree, memory)) => {
+                        let mut standins = StandInPresenterBridge::new(&mut self.standins);
                         slat_domain::apply_interactive_layout_with_presentation(
                             &tree,
                             facts,
                             &writer,
                             &self.desktop_diagnostics,
-                            &mut self.standins,
+                            &mut standins,
                             memory,
                             self.presentation.as_mut(),
                             write_through,
@@ -211,12 +214,13 @@ where
                     control_grace_writer(&self.writer, &self.identity, self.control_grace());
                 match self.spaces.layout_pass_state(space, self.focus_owner()) {
                     Some((tree, memory)) => {
+                        let mut standins = StandInPresenterBridge::new(&mut self.standins);
                         slat_domain::apply_interactive_layout_with_presentation(
                             &tree,
                             facts,
                             &writer,
                             &self.desktop_diagnostics,
-                            &mut self.standins,
+                            &mut standins,
                             memory,
                             self.presentation.as_mut(),
                             write_through,

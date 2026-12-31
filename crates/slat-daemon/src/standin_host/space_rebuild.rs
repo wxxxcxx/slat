@@ -6,10 +6,9 @@ use super::space::{
     MAX_REBUILD_FAILURES, MAX_REBUILDS_PER_RECONCILE, MAX_TRANSIENT_SPACE_READ_FAILURES,
     PendingRebuild, SpaceReconcileOutcome, StandInMismatch, StandInSpaceRelocation,
 };
-use slat_domain::{
-    DiagnosticEvent, DiagnosticLevel, KnownSpaces, LogicalWindowId, Rect, SnapshotTarget, SpaceId,
-    StandInContent, StandInPresenter, WindowId,
-};
+use slat_core::{LogicalWindowId, Rect, SpaceId, WindowId};
+use slat_domain::{DiagnosticEvent, DiagnosticLevel, StandInContent, StandInPresenter};
+use slat_platform_api::{SnapshotTarget, StandInSpaceFacts};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl StandInHost {
@@ -102,7 +101,7 @@ impl StandInHost {
     }
     pub(super) fn rebuild_pending_standins(
         &mut self,
-        spaces: &KnownSpaces,
+        spaces: &dyn StandInSpaceFacts,
         visible_spaces: &BTreeSet<SpaceId>,
         outcome: &mut SpaceReconcileOutcome,
     ) {
@@ -184,7 +183,7 @@ impl StandInHost {
 
     pub(super) fn recover_missing_visible_standins(
         &mut self,
-        spaces: &KnownSpaces,
+        spaces: &dyn StandInSpaceFacts,
         tiling: &BTreeSet<LogicalWindowId>,
         visible_spaces: &BTreeSet<SpaceId>,
         presented_ids: &BTreeSet<LogicalWindowId>,
@@ -201,9 +200,7 @@ impl StandInHost {
             if !visible_spaces.contains(&space) {
                 continue;
             }
-            let has_proxy = spaces
-                .layout_memory_for_space(space)
-                .is_some_and(|memory| memory.has_standin_proxy(*window_id));
+            let has_proxy = spaces.has_standin_proxy(space, *window_id);
             if !has_proxy {
                 continue;
             }
@@ -246,23 +243,23 @@ impl StandInHost {
     }
 
     pub(super) fn cached_rebuild_rect(
-        spaces: &KnownSpaces,
+        spaces: &dyn StandInSpaceFacts,
         window_id: LogicalWindowId,
         space: SpaceId,
     ) -> Option<Rect> {
-        spaces
-            .layout_memory_for_space(space)
-            .and_then(|memory| memory.interaction_rect(window_id))
+        StandInSpaceFacts::cached_rebuild_rect(spaces, space, window_id)
     }
 
     pub(super) fn cached_rebuild_projection(
-        spaces: &KnownSpaces,
+        spaces: &dyn StandInSpaceFacts,
         window_id: LogicalWindowId,
         space: SpaceId,
     ) -> Option<(Rect, Option<SnapshotTarget>)> {
-        let memory = spaces.layout_memory_for_space(space)?;
-        let rect = memory.interaction_rect(window_id)?;
-        Some((rect, memory.projected_snapshot_target(window_id)))
+        let rect = StandInSpaceFacts::cached_rebuild_rect(spaces, space, window_id)?;
+        Some((
+            rect,
+            StandInSpaceFacts::cached_rebuild_target(spaces, space, window_id),
+        ))
     }
 
     pub(super) fn queue_background_rebuild(
@@ -305,7 +302,7 @@ impl StandInHost {
 
     pub(super) fn abandon_standin_rebuild(
         &mut self,
-        spaces: &KnownSpaces,
+        spaces: &dyn StandInSpaceFacts,
         window_id: LogicalWindowId,
         entry: &mut PendingRebuild,
         reason: &str,

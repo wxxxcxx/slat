@@ -1,10 +1,52 @@
 use super::*;
+use slat_platform_api::StandInSpaceFacts;
 
-impl<D, W, G> EngineHost<D, W, G>
+/// Adapts the domain layout memory to the semantic Stand-In Space Reconcile
+/// facts the stand-in host port reads.
+struct KnownSpacesFacts<'a>(&'a KnownSpaces);
+
+impl StandInSpaceFacts for KnownSpacesFacts<'_> {
+    fn tiling_windows(&self) -> Vec<LogicalWindowId> {
+        self.0.tiling_window_ids()
+    }
+
+    fn window_space(&self, window: LogicalWindowId) -> Option<slat_domain::SpaceId> {
+        self.0.window_space(window)
+    }
+
+    fn has_standin_proxy(&self, space: slat_domain::SpaceId, window: LogicalWindowId) -> bool {
+        self.0
+            .layout_memory_for_space(space)
+            .is_some_and(|memory| memory.has_standin_proxy(window))
+    }
+
+    fn cached_rebuild_rect(
+        &self,
+        space: slat_domain::SpaceId,
+        window: LogicalWindowId,
+    ) -> Option<Rect> {
+        self.0
+            .layout_memory_for_space(space)
+            .and_then(|memory| memory.interaction_rect(window))
+    }
+
+    fn cached_rebuild_target(
+        &self,
+        space: slat_domain::SpaceId,
+        window: LogicalWindowId,
+    ) -> Option<slat_domain::SnapshotTarget> {
+        self.0
+            .layout_memory_for_space(space)
+            .and_then(|memory| memory.projected_snapshot_target(window))
+    }
+}
+
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(in crate::engine_host) fn present_backdrop(&mut self) {
         let displays = match self.desktop.displays() {
@@ -141,9 +183,10 @@ where
         let visible_spaces: BTreeSet<slat_domain::SpaceId> =
             visible.iter().map(|(space, _)| *space).collect();
         let animated = self.presentation.animated_windows();
+        let facts = KnownSpacesFacts(&self.spaces);
         let outcome = self
             .standins
-            .reconcile_spaces(&self.spaces, &visible_spaces, &animated);
+            .reconcile_spaces(&facts, &visible_spaces, &animated);
         for window_id in outcome.controls_to_refresh {
             self.present_standin_controls(window_id);
         }

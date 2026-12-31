@@ -55,11 +55,12 @@ fn display_owning_frame(displays: &[DisplayInfo], frame: Rect) -> Option<Display
         .map(|(display, _)| display.clone())
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(crate) fn move_floating_by(&mut self, dx: f64, dy: f64) -> FloatingMoveOutcome {
         self.move_floating_by_at(Instant::now(), dx, dy)

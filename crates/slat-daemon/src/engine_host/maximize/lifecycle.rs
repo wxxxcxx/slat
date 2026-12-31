@@ -25,11 +25,12 @@ pub(in crate::engine_host) enum MaximizeExitAttempt {
     Deferred(String),
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(in crate::engine_host) fn apply_maximize_layout_in_space(
         &mut self,
@@ -50,13 +51,14 @@ where
             interactive_control_grace_writer(&self.writer, &self.identity, self.control_grace());
         let registry_reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let pass_now = std::time::Instant::now();
+        let mut standins = StandInPresenterBridge::new(&mut self.standins);
         let report = self.spaces.apply_maximize_layout_in_space(
             space,
             display.visible_frame,
             &registry_reader,
             &writer,
             &self.desktop_diagnostics,
-            &mut self.standins,
+            &mut standins,
         );
         self.finish_transient_maximize_pass_deferred(space, &report, pass_now);
         self.mark_overlay_stack_dirty();
@@ -87,7 +89,7 @@ where
                 .find(|result| result.window_id == *window_id)
                 .map_or((StandInWrite::Rejected, None), |result| {
                     (
-                        StandInWrite::from_layout_status(&result.status),
+                        slat_domain::stand_in_write_from_layout_status(&result.status),
                         Some(result.transition.to),
                     )
                 });

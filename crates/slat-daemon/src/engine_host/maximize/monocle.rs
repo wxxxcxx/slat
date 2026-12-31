@@ -10,11 +10,12 @@
 use super::lifecycle::MaximizeExitAttempt;
 use super::*;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Tiling-off retires Maximize everywhere: every Space's active maximize
     /// exits before the tree stops being laid out.

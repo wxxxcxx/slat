@@ -4,10 +4,10 @@
 //! once the target Space is visible (ADR-0024 amendment).
 
 use super::host::{StandInHost, platform_window_number};
-use slat_domain::{
-    DiagnosticLevel, KnownSpaces, LogicalWindowId, SpaceId, StandInContent, StandInPresenter,
-    WindowId, rectangles_within_tolerance,
-};
+use slat_core::{LogicalWindowId, SpaceId, WindowId};
+use slat_domain::{DiagnosticLevel, StandInContent, StandInPresenter, rectangles_within_tolerance};
+use slat_platform_api::StandInSpaceFacts;
+pub(crate) use slat_platform_api::{SpaceReconcileOutcome, StandInSpaceRelocation};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many stand-ins one reconcile may re-present. The rest stay pending and
@@ -85,40 +85,17 @@ impl StandInSpaceReconciler {
     }
 }
 
-/// Structured side-effects returned to `EngineHost` after Stand-In Space Reconcile.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-#[must_use]
-pub(crate) struct SpaceReconcileOutcome {
-    /// Windows whose stand-in was rewritten or rebuilt and need their control
-    /// cluster re-pushed by `EngineHost`.
-    pub(crate) controls_to_refresh: Vec<LogicalWindowId>,
-    /// Per-reconcile rebuild budget was exhausted; caller must mark
-    /// `DirtyReason::StandinRebuildPending`.
-    pub(crate) rebuild_budget_exhausted: bool,
-}
-
-/// Outcome of attempting to relocate a stand-in when its real window changed Space.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StandInSpaceRelocation {
-    NotPresented,
-    Moved,
-    Retired,
-}
-
 impl StandInHost {
     /// Runs at the end of a reconcile that consumed a Dirty Mark. Only
     /// presented stand-ins are inspected; a consistent desktop produces no log.
     pub(crate) fn reconcile_spaces(
         &mut self,
-        spaces: &KnownSpaces,
+        spaces: &dyn StandInSpaceFacts,
         visible_spaces: &BTreeSet<SpaceId>,
         animated: &BTreeSet<LogicalWindowId>,
     ) -> SpaceReconcileOutcome {
         let mut outcome = SpaceReconcileOutcome::default();
-        let tiling = spaces
-            .tiling_window_ids()
-            .into_iter()
-            .collect::<BTreeSet<_>>();
+        let tiling = spaces.tiling_windows().into_iter().collect::<BTreeSet<_>>();
 
         self.space_reconciler.pending.retain(|window_id, entry| {
             let logical = *window_id;
@@ -126,10 +103,7 @@ impl StandInHost {
                 return false;
             };
             entry.target_space = space;
-            tiling.contains(&logical)
-                && spaces
-                    .layout_memory_for_space(space)
-                    .is_some_and(|memory| memory.has_standin_proxy(logical))
+            tiling.contains(&logical) && spaces.has_standin_proxy(space, logical)
         });
 
         let presented: Vec<(LogicalWindowId, WindowId)> = self
@@ -174,7 +148,7 @@ impl StandInHost {
 
     fn check_standin_space(
         &mut self,
-        spaces: &KnownSpaces,
+        spaces: &dyn StandInSpaceFacts,
         window_id: LogicalWindowId,
         standin_window: WindowId,
         visible_spaces: &BTreeSet<SpaceId>,
@@ -255,7 +229,7 @@ impl StandInHost {
     #[allow(clippy::too_many_arguments)]
     fn check_standin_rect(
         &mut self,
-        spaces: &KnownSpaces,
+        spaces: &dyn StandInSpaceFacts,
         window_id: LogicalWindowId,
         standin_window: WindowId,
         expected_space: SpaceId,
@@ -335,7 +309,7 @@ impl StandInHost {
     #[allow(clippy::too_many_arguments)]
     fn dismiss_misplaced_standin(
         &mut self,
-        spaces: &KnownSpaces,
+        spaces: &dyn StandInSpaceFacts,
         window_id: LogicalWindowId,
         standin_window: WindowId,
         expected_space: SpaceId,

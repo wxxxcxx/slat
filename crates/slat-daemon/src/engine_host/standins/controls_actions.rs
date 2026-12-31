@@ -3,11 +3,12 @@ use super::*;
 use slat_domain::{ReadError, StandInControlAction, WindowControlState};
 use slat_engine::DirtyReason;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Read capabilities for presented stand-ins that have none yet, at most
     /// two per reconcile. This is the only place the AX capability read runs.

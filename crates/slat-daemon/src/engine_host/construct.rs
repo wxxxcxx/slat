@@ -1,14 +1,18 @@
 use super::*;
 use slat_domain::FrameAnimationSpec;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop + Clone + 'static,
     W: WindowWriting + Clone + 'static,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     #[cfg(test)]
-    pub(crate) fn new(config: LayoutConfig, dependencies: EngineHostDependencies<D, W, G>) -> Self {
+    pub(crate) fn new(
+        config: LayoutConfig,
+        dependencies: EngineHostDependencies<D, W, G, S>,
+    ) -> Self {
         let platform = super::platform::HostPlatform {
             desktop: dependencies.desktop.clone(),
             writer: dependencies.writer.clone(),
@@ -27,7 +31,7 @@ where
     /// unit tests and probes (false).
     pub(super) fn build_host(
         config: LayoutConfig,
-        dependencies: EngineHostDependencies<D, W, G>,
+        dependencies: EngineHostDependencies<D, W, G, S>,
         platform: Box<dyn slat_platform_api::Platform>,
         engine_writes_geometry: bool,
         desired_writes: DesiredWriteBuffer,
@@ -182,16 +186,18 @@ where
         // Share the Control Action Grace fact with the stand-in presentation
         // side: one construction-time handle bind, no pushed copy, no sync.
         let control_grace = host.controls.control_grace();
-        host.standins.bind_control_grace(control_grace);
+        host.standins
+            .bind_presentation_suppression(Rc::new(control_grace));
         host
     }
 }
 
-impl<D, W, G> EngineHost<D, EngineWindowWriter<W>, G>
+impl<D, W, G, S> EngineHost<D, EngineWindowWriter<W>, G, S>
 where
     D: super::EngineDesktop + Clone + 'static,
     W: WindowWriting + Clone + 'static,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Construct the production host over the injected `Platform` seam. The
     /// implementation package's writer is wrapped so every geometry write is
@@ -199,7 +205,7 @@ where
     #[cfg(test)]
     pub(crate) fn new_with_platform(
         config: LayoutConfig,
-        dependencies: EngineHostDependencies<D, W, G>,
+        dependencies: EngineHostDependencies<D, W, G, S>,
         platform: Box<dyn slat_platform_api::Platform>,
     ) -> Self {
         Self::new_with_platform_and_writes(
@@ -215,7 +221,7 @@ where
     /// derived desired state.
     pub(crate) fn new_with_platform_and_writes(
         config: LayoutConfig,
-        dependencies: EngineHostDependencies<D, W, G>,
+        dependencies: EngineHostDependencies<D, W, G, S>,
         platform: Box<dyn slat_platform_api::Platform>,
         desired_writes: DesiredWriteBuffer,
     ) -> Self {
@@ -248,11 +254,12 @@ where
     }
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Install the background Space worker adapter (production:
     /// `ThreadedBgSpaceWorker`; tests: `InlineBgSpaceWorker` or fake).

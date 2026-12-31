@@ -10,13 +10,10 @@ use slat_domain::{
     DiagnosticLevel, LogicalWindowId, Rect, SnapshotTarget, SpaceId, StandIn, StandInContent,
     StandInMode, StandInPresenter, WindowId,
 };
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-/// Shared presentation outcome map read by `BackgroundWindowWriter` to gate
-/// off-Space parking writes until a proxy stand-in actually presented.
-pub(crate) type BackgroundPresentationGate = Rc<RefCell<BTreeMap<WindowId, bool>>>;
+use slat_platform_api::BackgroundPresentationGate;
 
 fn gate_key(logical: LogicalWindowId) -> WindowId {
     WindowId(u32::try_from(logical.0).unwrap_or(u32::MAX))
@@ -27,7 +24,7 @@ impl StandInHost {
     /// routing and deferred snapshot registration. Any window whose background
     /// presentation failed is queued for `PendingRebuild` and diagnosed on
     /// return before control returns to the caller.
-    pub(crate) fn with_background_space<R>(
+    pub(super) fn with_background_presenter<R>(
         &mut self,
         target_space: SpaceId,
         existing_proxies: &BTreeSet<LogicalWindowId>,

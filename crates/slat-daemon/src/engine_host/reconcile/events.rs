@@ -1,10 +1,11 @@
 use super::*;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     #[cfg(test)]
     pub(crate) fn on_system_event(&mut self, event: SystemEvent) {

@@ -70,7 +70,7 @@ use writers::{GracefulRestoreRunner, control_grace_writer, interactive_control_g
 
 use crate::debug_seam::e2e_empty_desktop;
 use crate::profile_store::SlotProfileStore;
-use crate::standin_host::{StandInHost, StandInTeardown};
+use crate::standin_host::{StandInHost, StandInHostPort, StandInPresenterBridge, StandInTeardown};
 use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
 use slat_domain::{
@@ -85,9 +85,9 @@ use slat_domain::{
     RuleAction, RuleApplication, RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet,
     SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
     SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
-    StageManagerObserving, StandInLanding, StandInPresenter, StandInWrite, SurfaceId,
-    SystemEventObserving, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
-    WindowLayer, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    StageManagerObserving, StandInLanding, StandInWrite, SurfaceId, SystemEventObserving, Window,
+    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
     WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent, WriteKind, backdrop_surfaces,
     current_space_is_fullscreen, resolve_display_target, resolve_space_target,
     split_handle_placements,
@@ -116,12 +116,12 @@ fn describe_rect(rect: Rect) -> String {
     )
 }
 
-pub(crate) struct EngineUiPorts {
-    standins: StandInHost,
+pub(crate) struct EngineUiPorts<S = StandInHost> {
+    standins: S,
     presentation: Box<dyn slat_platform_api::Presentation>,
 }
 
-pub(crate) struct EngineHostDependencies<D, W, G> {
+pub(crate) struct EngineHostDependencies<D, W, G, S = StandInHost> {
     pub desktop: D,
     pub writer: W,
     pub diagnostics: G,
@@ -130,15 +130,12 @@ pub(crate) struct EngineHostDependencies<D, W, G> {
     pub events: Box<dyn SystemEventObserving>,
     pub pointer: Box<dyn PointerEventObserving>,
     pub stage_manager: Box<dyn StageManagerObserving>,
-    pub ui: EngineUiPorts,
+    pub ui: EngineUiPorts<S>,
     pub profile_store: SlotProfileStore,
 }
 
-impl EngineUiPorts {
-    pub(crate) fn new(
-        standins: StandInHost,
-        presentation: Box<dyn slat_platform_api::Presentation>,
-    ) -> Self {
+impl<S> EngineUiPorts<S> {
+    pub(crate) fn new(standins: S, presentation: Box<dyn slat_platform_api::Presentation>) -> Self {
         Self {
             standins,
             presentation,
@@ -146,11 +143,12 @@ impl EngineUiPorts {
     }
 }
 
-pub(crate) struct EngineHost<D, W, G>
+pub(crate) struct EngineHost<D, W, G, S = StandInHost>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: StandInHostPort,
 {
     facts: EngineFacts,
     spaces: KnownSpaces,
@@ -176,7 +174,7 @@ where
     events: Box<dyn SystemEventObserving>,
     pointer: Box<dyn PointerEventObserving>,
     stage_manager: Box<dyn StageManagerObserving>,
-    standins: StandInHost,
+    standins: S,
     scheduler: ReconcileScheduler,
     completed_reconciles: u64,
     managed_processes: Vec<ProcessId>,

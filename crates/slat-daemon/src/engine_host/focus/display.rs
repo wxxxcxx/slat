@@ -1,10 +1,11 @@
 use super::*;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(crate) fn focus_display_target(&mut self, target: DisplayTarget) -> DisplayFocusOutcome {
         let outcome = self.focus_display_target_inner(target);

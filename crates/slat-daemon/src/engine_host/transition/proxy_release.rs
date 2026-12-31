@@ -1,12 +1,12 @@
 use super::*;
-use slat_domain::StandInPresenter;
 use std::time::Instant;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: slat_domain::DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Compute the real window's target rect when releasing a parked proxy
     /// (ToggleFloating Tiled→Floating or Toggle tiling off): uses the window's

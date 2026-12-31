@@ -23,11 +23,12 @@ use std::time::{Duration, Instant};
 /// batched IPC per interval, so a converged engine pays almost nothing.
 pub(in crate::engine_host) const LIVENESS_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Evict the managed windows the WindowServer no longer lists, at most
     /// once per [`LIVENESS_POLL_INTERVAL`].

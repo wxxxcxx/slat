@@ -37,11 +37,12 @@ enum HoverTarget {
     Hovered(LogicalWindowId),
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: crate::engine_host::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Resolve the tiled Slot under the pointer and adopt it as the handle's
     /// source. Returns whether the presented bar must be re-delivered.

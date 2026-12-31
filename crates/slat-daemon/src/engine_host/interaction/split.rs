@@ -24,10 +24,9 @@
 //!   and resets the reveal context.
 
 use super::*;
-use crate::standin_host::ParkingSuppressionOwner;
+use crate::standin_host::{ParkingSuppressionOwner, StandInPresenterBridge};
 use slat_domain::{
-    Rect, SlotProfile, StandInMode, StandInPresenter, WriteIntent, calculate_offscreen_rect,
-    cover_transition,
+    Rect, SlotProfile, StandInMode, WriteIntent, calculate_offscreen_rect, cover_transition,
 };
 
 /// One dragged cascade window covered by the Split Handle drag.
@@ -48,11 +47,12 @@ pub(in crate::engine_host) struct SplitHandleFollow {
     windows: Vec<SplitHandleFollowWindow>,
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Cover and park the dragged Split's cascade at MouseDown, taking over any
     /// in-flight stand-in timeline from its current frame without landing the
@@ -125,11 +125,12 @@ where
                 covered.push(entry);
                 continue;
             }
+            let mut standins = StandInPresenterBridge::new(&mut self.standins);
             cover_transition(
                 window_id,
                 entry.original_rect,
                 entry.original_rect,
-                &mut self.standins,
+                &mut standins,
             );
             if let Some(surface) = self.active_surface(window_id) {
                 let park_at = calculate_offscreen_rect(

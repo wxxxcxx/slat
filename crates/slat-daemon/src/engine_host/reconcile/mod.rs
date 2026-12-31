@@ -33,11 +33,12 @@ mod tick;
 // The cadence is shared by the poll and the tick scheduler's deadline query.
 pub(super) use liveness::LIVENESS_POLL_INTERVAL;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     #[cfg(test)]
     pub(crate) fn on_window_fact(&mut self, change: WindowFactChange) {

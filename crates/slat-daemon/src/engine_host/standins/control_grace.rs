@@ -5,7 +5,9 @@
 //! shared handle cloned into the stand-in host and the writers. There is no
 //! pushed copy and no sync step.
 
-use slat_domain::{LogicalWindowId, StandInControlAction};
+use slat_core::LogicalWindowId;
+use slat_domain::StandInControlAction;
+use slat_platform_api::StandInPresentationSuppression;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -45,6 +47,12 @@ pub(in crate::engine_host) struct PendingControlAction {
 #[derive(Clone)]
 pub(crate) struct ControlGrace {
     pending: Rc<RefCell<BTreeMap<LogicalWindowId, PendingControlAction>>>,
+}
+
+impl StandInPresentationSuppression for ControlGrace {
+    fn suppresses(&self, window: LogicalWindowId) -> bool {
+        self.contains(window)
+    }
 }
 
 impl ControlGrace {

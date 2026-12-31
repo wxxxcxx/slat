@@ -6,11 +6,12 @@ use slat_domain::LogicalWindowId;
 pub(in crate::engine_host) const RULE_MOVE_MAX_ATTEMPTS: u8 = 3;
 pub(in crate::engine_host) const RULE_WINDOW_NOT_WRITABLE: &str = "window is not writable yet";
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(in crate::engine_host) fn retain_rule_ledgers(
         &mut self,

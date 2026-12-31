@@ -44,11 +44,12 @@ pub(super) struct NativePress {
     pub(super) started_at: Instant,
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Test-only direct gate access. Production closes and opens the drag
     /// gate exclusively through [`Self::set_drag_producer`] (and the

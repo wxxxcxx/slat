@@ -4,11 +4,12 @@ use super::reconcile::{NATIVE_PRESS_OVERDUE_AFTER, RETIRED_SURFACE_TTL, VANISHED
 use super::*;
 use slat_platform_api::Platform;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// The convergence engine's earliest deadline (frame timeline and the
     /// platform primitive's own deadline).

@@ -37,11 +37,12 @@ fn quit_app_protected(application: &slat_domain::FrontmostApplication) -> bool {
         .is_some_and(|name| name.to_ascii_lowercase().contains("slat"))
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(crate) fn execute_close_window(&mut self) -> EngineCommandResult {
         if !self.desktop_io_enabled {

@@ -1,13 +1,13 @@
 use super::*;
-use crate::standin_host::ParkingSuppressionOwner;
-use slat_domain::StandInPresenter;
+use crate::standin_host::{ParkingSuppressionOwner, StandInPresenterBridge};
 use std::time::Instant;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: slat_domain::DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Hand queued park-path flights to the engine's frame timeline
     /// (ADR-0046 as amended by Item #155, ADR-0047 Amendment): takeoff places
@@ -111,13 +111,14 @@ where
                     &self.desktop,
                     &self.identity,
                 );
+                let mut standins = StandInPresenterBridge::new(&mut self.standins);
                 let landed_ok = self.spaces.land_transition_window(
                     space,
                     request.window_id,
                     request.rect,
                     &registry,
                     &self.desktop_diagnostics,
-                    &mut self.standins,
+                    &mut standins,
                     Some(&reader),
                 );
                 self.presentation
@@ -285,13 +286,14 @@ where
             let registry = super::super::writers::registry_writer(&self.writer, &self.identity);
             let reader =
                 super::super::registry_ports::RegistryReader::new(&self.desktop, &self.identity);
+            let mut standins = StandInPresenterBridge::new(&mut self.standins);
             if self.spaces.land_transition_window_off_space(
                 space,
                 window_id,
                 landing,
                 &registry,
                 &self.desktop_diagnostics,
-                &mut self.standins,
+                &mut standins,
                 Some(&reader),
             ) {
                 self.report_transition_diagnostic_reason(

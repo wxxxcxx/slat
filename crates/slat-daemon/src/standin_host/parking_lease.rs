@@ -11,17 +11,24 @@
 //!   which defers resize-parking silently and also suppresses `present()`
 //!   while a user-initiated Close/Minimize/Fullscreen action settles.
 
+#[cfg(test)]
 use crate::engine_host::ControlGrace;
-use slat_domain::LogicalWindowId;
+use slat_core::LogicalWindowId;
+use slat_platform_api::StandInPresentationSuppression;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-/// Independent push-owned parking suppression owners (4th owner is live
-/// [`ControlGrace`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum ParkingSuppressionOwner {
-    Transition,
-    SplitHandleFollow,
-    SlotDragFollow,
+pub(super) use slat_platform_api::ParkingSuppressionOwner;
+
+/// Shared live suppression predicate (the control-action grace fact).
+pub(super) type SuppressionHandle = Rc<dyn StandInPresentationSuppression>;
+
+struct NoSuppression;
+
+impl StandInPresentationSuppression for NoSuppression {
+    fn suppresses(&self, _window: LogicalWindowId) -> bool {
+        false
+    }
 }
 
 /// Decision for one snapshot-worker resize-parking request.
@@ -40,21 +47,26 @@ pub(super) enum ResizeParkingDecision {
 /// inside `StandInHost`.
 pub(super) struct ParkingLeases {
     leases: BTreeMap<ParkingSuppressionOwner, BTreeSet<LogicalWindowId>>,
-    control_grace: ControlGrace,
+    suppression: SuppressionHandle,
 }
 
 impl Default for ParkingLeases {
     fn default() -> Self {
         Self {
             leases: BTreeMap::new(),
-            control_grace: ControlGrace::empty(),
+            suppression: Rc::new(NoSuppression),
         }
     }
 }
 
 impl ParkingLeases {
+    #[cfg(test)]
     pub(super) fn bind_control_grace(&mut self, grace: ControlGrace) {
-        self.control_grace = grace;
+        self.suppression = Rc::new(grace);
+    }
+
+    pub(super) fn bind_suppression(&mut self, suppression: SuppressionHandle) {
+        self.suppression = suppression;
     }
 
     pub(super) fn set(
@@ -77,14 +89,14 @@ impl ParkingLeases {
         if self.leases.values().any(|set| set.contains(&logical)) {
             return ResizeParkingDecision::DeferForTransition;
         }
-        if self.control_grace.contains(logical) {
+        if self.suppression.suppresses(logical) {
             return ResizeParkingDecision::DeferSilently;
         }
         ResizeParkingDecision::Allow
     }
 
     pub(super) fn suppresses_present(&self, logical: LogicalWindowId) -> bool {
-        self.control_grace.contains(logical)
+        self.suppression.suppresses(logical)
     }
 
     pub(super) fn has_owner(

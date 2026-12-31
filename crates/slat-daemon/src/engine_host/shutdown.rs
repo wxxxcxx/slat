@@ -3,11 +3,12 @@ use crate::standin_host::StandInTeardown;
 use slat_domain::{DiagnosticEvent, DiagnosticsReporting, WindowWriting};
 use std::collections::BTreeMap;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Stops re-entrant observation, restores exactly once, and dismisses all
     /// Slat-owned visual surfaces. Both RPC quit and process signals call this

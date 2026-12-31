@@ -20,11 +20,12 @@ mod target;
 pub(in crate::engine_host) use lift::SlotDragLift;
 pub(in crate::engine_host) use split::SplitHandleFollow;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Feeds one pointer position into both Overlay members through the single
     /// `OverlayReveal` seam (ADR-0043 §5, `.scratch/split-divider/spec.md`).

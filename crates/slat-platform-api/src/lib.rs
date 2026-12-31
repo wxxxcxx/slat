@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod capture;
 mod controls;
 mod key_modifiers;
 mod observation;
@@ -11,8 +12,11 @@ mod pointer;
 mod ports;
 mod presentation;
 mod space_switch;
+mod standin;
+mod standin_host;
 mod window;
 
+pub use capture::{RgbaPixels, WindowScreenshot};
 pub use controls::{ControlAvailability, StandInControl, StandInControlCapabilities};
 pub use key_modifiers::KeyModifiers;
 pub use observation::{
@@ -35,6 +39,14 @@ pub use presentation::{
     ToastSpec, ToastStrokeSpec, ToastText, visible_rect_difference,
 };
 pub use space_switch::SpaceSwitchAnimation;
+pub use standin::{
+    PresentedStandIn, ProxyFacts, ProxyInventory, SnapshotTarget, StandIn, StandInContent,
+    StandInControlState, StandInControlsPresentation, StandInLanding, StandInMode, StandInWrite,
+};
+pub use standin_host::{
+    BackgroundPresentationGate, ParkingSuppressionOwner, SpaceReconcileOutcome, StandInHostPort,
+    StandInPresentationSuppression, StandInSpaceFacts, StandInSpaceRelocation, StandInTeardown,
+};
 pub use window::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,
     WindowSnapshot, contains_point, fill_missing_sizes,

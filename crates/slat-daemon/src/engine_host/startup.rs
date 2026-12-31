@@ -7,11 +7,12 @@ use slat_domain::{
 };
 use std::collections::BTreeMap;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(crate) fn start(&mut self) {
         self.standins.start();
@@ -136,11 +137,12 @@ where
 /// [`ParallelRestoreService`](slat_domain::ParallelRestoreService) encodes
 /// that split. Callers must call this before `start()`; a host without it keeps
 /// the sequential `RestoreService` (unit tests, probes).
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop + Clone + Sync + 'static,
     W: WindowWriting + Clone + Sync + 'static,
     G: DiagnosticsReporting + Clone + Sync + 'static,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(crate) fn enable_parallel_restore(&mut self) {
         self.restore_runner = Some(Box::new(ParallelRestoreRunner {

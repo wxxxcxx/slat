@@ -1,10 +1,11 @@
 use super::*;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(crate) fn request_reconcile(&mut self) -> ManualReconcileOutcome {
         let outcome = self.request_reconcile_inner();

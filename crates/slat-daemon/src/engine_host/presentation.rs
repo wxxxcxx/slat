@@ -2,11 +2,12 @@ use super::*;
 
 mod derivation;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Present one Space's Split Handles from its current spine tree. While the
     /// Space maximizes the placement list is empty, which retracts the layers

@@ -16,11 +16,12 @@ use super::bg_pipeline::EnqueueOutcome;
 use super::*;
 use slat_domain::{OffSpaceWindowFacts, SpaceType};
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Enqueue every open window on a non-visible `UserDesktop` Space that is
     /// not yet admitted into that Space's Known Space tree. Fullscreen and

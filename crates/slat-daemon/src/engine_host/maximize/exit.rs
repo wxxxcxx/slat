@@ -1,10 +1,11 @@
 use super::*;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Confirm the visible placements with a WindowServer bounds readback.
     ///
@@ -186,6 +187,7 @@ where
                 &self.identity,
                 self.control_grace(),
             );
+            let mut standins = StandInPresenterBridge::new(&mut self.standins);
             self.spaces.apply_maximize_exit_placements(
                 space,
                 exit.target,
@@ -193,7 +195,7 @@ where
                 display.visible_frame,
                 &writer,
                 &self.desktop_diagnostics,
-                &mut self.standins,
+                &mut standins,
             )
         };
         self.arm_maximize_pass_writes(&report, pass_now);

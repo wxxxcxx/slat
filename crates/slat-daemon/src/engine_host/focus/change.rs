@@ -7,11 +7,12 @@
 
 use super::*;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Adopt one system focus event and re-present the backdrop so the
     /// resident focus border follows or hides immediately.

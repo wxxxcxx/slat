@@ -38,11 +38,12 @@ fn rule_facts_report(facts: &RuleFacts) -> slat_ipc::RuleFactsReport {
     }
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Explain one window's rule facts, matched rule and application state.
     ///

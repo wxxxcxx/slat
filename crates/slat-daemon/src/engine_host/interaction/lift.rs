@@ -23,10 +23,10 @@
 //! target costs no stand-in switch.
 
 use super::*;
-use crate::standin_host::ParkingSuppressionOwner;
+use crate::standin_host::{ParkingSuppressionOwner, StandInPresenterBridge};
 use slat_domain::{
-    Point, Rect, SlotDragLiftSpec, StandInMode, StandInPresenter, WriteIntent,
-    calculate_offscreen_rect, cover_transition,
+    Point, Rect, SlotDragLiftSpec, StandInMode, WriteIntent, calculate_offscreen_rect,
+    cover_transition,
 };
 
 /// The lifted source window of one active Slot Drag: where its Slot was, where
@@ -86,11 +86,12 @@ impl SlotDragLanding {
     }
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// Cover, park and raise the source window at MouseDown. An in-flight
     /// stand-in timeline of the source is taken over where it currently sits,
@@ -129,7 +130,8 @@ where
         }
         if !resident {
             if !in_flight {
-                cover_transition(window_id, slot_rect, slot_rect, &mut self.standins);
+                let mut standins = StandInPresenterBridge::new(&mut self.standins);
+                cover_transition(window_id, slot_rect, slot_rect, &mut standins);
                 self.park_lifted_source(window_id, slot_rect, &display);
             } else {
                 // The cover is already up: only its mode changes — no

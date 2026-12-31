@@ -1,10 +1,11 @@
 use super::*;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// The Activation Space invariant: a Window Activation is only allowed
     /// while the window's live Space membership intersects the Visible Spaces.

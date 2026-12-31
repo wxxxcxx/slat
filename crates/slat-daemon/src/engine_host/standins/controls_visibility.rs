@@ -2,11 +2,12 @@ use super::*;
 use slat_domain::Point;
 use slat_engine::DirtyReason;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     #[cfg(test)]
     pub(in crate::engine_host) fn controls_are_pending_for(&self, window: LogicalWindowId) -> bool {

@@ -10,11 +10,12 @@ use super::*;
 use crate::identity::SpaceHandover;
 use slat_domain::DiagnosticLevel;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(in crate::engine_host) fn observe_space_surface_event(
         &mut self,

@@ -5,6 +5,7 @@ mod background;
 mod events;
 mod host;
 mod parking_lease;
+mod port;
 mod presenter;
 mod runtime;
 mod snapshot_coordinator;
@@ -15,8 +16,10 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use background::BackgroundPresentationGate;
-pub(crate) use host::{StandInHost, StandInHostPorts, StandInTeardown};
-pub(crate) use parking_lease::ParkingSuppressionOwner;
+pub(crate) use host::{StandInHost, StandInHostPorts};
+pub(crate) use port::StandInPresenterBridge;
 #[cfg(test)]
 pub(crate) use runtime::SnapshotRuntime;
+pub(crate) use slat_platform_api::{
+    BackgroundPresentationGate, ParkingSuppressionOwner, StandInHostPort, StandInTeardown,
+};

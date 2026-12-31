@@ -1,13 +1,13 @@
 //! Deadline-driven landing of active stand-in flights.
 
 use super::*;
-use slat_domain::StandInPresenter;
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(in crate::engine_host) fn advance_frame_animations(&mut self, now: Instant) {
         if self.presentation.active_stand_in_flights().is_empty() {

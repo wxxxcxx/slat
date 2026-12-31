@@ -8,11 +8,12 @@ use slat_engine::{DesiredDiff, LedgerWindowKind, PendingWrite};
 use slat_platform_api::PlatformWindow;
 use std::collections::{BTreeMap, BTreeSet};
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     /// The opaque platform handle for a daemon surface. The identity registry
     /// is the only translation point between the daemon and the engine.

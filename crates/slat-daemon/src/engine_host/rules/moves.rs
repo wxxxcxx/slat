@@ -13,11 +13,12 @@ fn same_container_kind(left: ContainerId, right: ContainerId) -> bool {
     }
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(in crate::engine_host) fn apply_pending_rule_move(
         &mut self,

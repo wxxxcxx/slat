@@ -78,11 +78,12 @@ pub(in crate::engine_host) fn dump_rect(rect: Rect) -> slat_ipc::DumpRect {
     )
 }
 
-impl<D, W, G> EngineHost<D, W, G>
+impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
+    S: crate::standin_host::StandInHostPort,
 {
     pub(crate) fn tree_payload(&self) -> serde_json::Value {
         let displays = self.desktop.displays().unwrap_or_default();
