@@ -26,9 +26,6 @@ pub(crate) mod test_support_ids {
 mod lifecycle;
 mod profile_store;
 mod rpc;
-#[cfg_attr(not(test), allow(dead_code))]
-// Semantic core pipeline bridging PlatformEventConverger -> CoreMachine -> PlatformEffectExecutor
-mod semantic;
 mod standin_host;
 #[cfg(test)]
 mod tests;
