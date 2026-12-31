@@ -65,8 +65,10 @@ pub use standin_host::{StandInHost, StandInHostPorts, StandInPresenterBridge};
 
 /// Build the implementation package's `Platform` seam with its stand-in
 /// carrier attached (must run on the AppKit main thread).
-pub fn build_platform() -> Result<MacosPlatform, String> {
-    let carrier = presentation::StandInProxyCarrier::new()?;
+pub fn build_platform(
+    standin_host: std::rc::Rc<std::cell::RefCell<Box<dyn slat_platform_api::StandInHostPort>>>,
+) -> Result<MacosPlatform, String> {
+    let carrier = presentation::StandInProxyCarrier::with_host(standin_host);
     Ok(MacosPlatform::new().with_proxy_carrier(Box::new(carrier)))
 }
 pub use system_capture::SystemCapture;

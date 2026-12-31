@@ -10,6 +10,7 @@ mod worker;
 use refresh::{finish_resize, refresh_target};
 #[cfg(test)]
 use types::RefreshTarget;
+#[cfg(test)]
 pub(crate) use types::{ResizeCompletion, SnapshotWorkerEvent};
 pub(crate) use worker::ThreadedSnapshotWorker;
 

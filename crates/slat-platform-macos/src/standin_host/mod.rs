@@ -15,6 +15,3 @@ mod test_support;
 
 pub use host::{StandInHost, StandInHostPorts};
 pub use port::StandInPresenterBridge;
-pub use slat_platform_api::{
-    BackgroundPresentationGate, ParkingSuppressionOwner, StandInHostPort, StandInTeardown,
-};

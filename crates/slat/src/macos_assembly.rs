@@ -93,8 +93,11 @@ impl PlatformAssembly for MacosAssembly {
         })
     }
 
-    fn platform(&self) -> Result<Box<dyn slat_platform_api::Platform>, String> {
-        let platform = slat_platform_macos::build_platform()?;
+    fn platform(
+        &self,
+        standin_host: std::rc::Rc<std::cell::RefCell<Box<dyn slat_platform_api::StandInHostPort>>>,
+    ) -> Result<Box<dyn slat_platform_api::Platform>, String> {
+        let platform = slat_platform_macos::build_platform(standin_host)?;
         Ok(Box::new(platform))
     }
 
@@ -109,7 +112,10 @@ impl PlatformAssembly for MacosAssembly {
         Ok(Box::new(presenter))
     }
 
-    fn standin_host(&self, init: StandInHostInit) -> Box<dyn slat_platform_api::StandInHostPort> {
+    fn standin_host(
+        &self,
+        init: StandInHostInit,
+    ) -> std::rc::Rc<std::cell::RefCell<Box<dyn slat_platform_api::StandInHostPort>>> {
         let host = slat_platform_macos::StandInHost::new(
             slat_platform_macos::StandInHostPorts {
                 presenter: init.presenter,
@@ -121,7 +127,9 @@ impl PlatformAssembly for MacosAssembly {
             },
             init.standin_fade_out_duration_ms,
         );
-        Box::new(host)
+        std::rc::Rc::new(std::cell::RefCell::new(
+            Box::new(host) as Box<dyn slat_platform_api::StandInHostPort>
+        ))
     }
 
     fn desktop(

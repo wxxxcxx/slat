@@ -8,7 +8,7 @@ pub(crate) use slat_platform_api::{
     BackgroundPresentationGate, ParkingSuppressionOwner, StandInHostPort, StandInTeardown,
 };
 #[cfg(not(test))]
-pub(crate) type StandInHost = Box<dyn StandInHostPort>;
+pub(crate) type StandInHost = std::rc::Rc<std::cell::RefCell<Box<dyn StandInHostPort>>>;
 #[cfg(test)]
 pub(crate) use slat_platform_macos::{StandInHost, StandInHostPorts};
 

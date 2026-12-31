@@ -454,7 +454,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use platform::MacosPlatform;",
         "pub use presentation_host::MacosPresentation;",
         "pub use standin_host::{StandInHost, StandInHostPorts, StandInPresenterBridge};",
-        "pub fn build_platform() -> Result<MacosPlatform, String> {",
+        "pub fn build_platform(",
         "pub fn build_presenters(",
         "pub use system_event_sources::{SystemEventSources, SystemPointerInput};",
         "pub use system_focus_source::FocusChangeSignal;",

@@ -9,8 +9,6 @@ use slat_core::WindowId;
 use slat_domain::{
     BackdropColor, BackdropPaint, PresentationBlending, PresentationCollectionBehavior,
     PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
-    StandInContent, StandInControlsPresentationSpec, StandInPresentationSpec, StandInPresenter,
-    StandInResidentChromeSpec,
 };
 use slat_platform_api::PlatformWindow;
 
@@ -101,19 +99,18 @@ pub(crate) const fn behavior(value: PresentationCollectionBehavior) -> NSWindowC
 
 /// Presentation-side adapter that gives `MacosPlatform` a stand-in carrier
 /// without making the primitive module depend on presentation types.
+///
+/// It drives the same shared `StandInHostPort` instance the daemon converges
+/// with, so the implementation package owns one stand-in host/presenter path.
 pub(crate) struct StandInProxyCarrier {
-    presenter: crate::SystemStandInPresenter,
+    host: std::rc::Rc<std::cell::RefCell<Box<dyn slat_platform_api::StandInHostPort>>>,
 }
 
 impl StandInProxyCarrier {
-    pub(crate) fn new() -> Result<Self, String> {
-        let presenter = crate::SystemStandInPresenter::new(
-            crate::SystemDesktop::new(),
-            StandInPresentationSpec::default(),
-            StandInControlsPresentationSpec::default(),
-            StandInResidentChromeSpec::default(),
-        )?;
-        Ok(Self { presenter })
+    pub(crate) fn with_host(
+        host: std::rc::Rc<std::cell::RefCell<Box<dyn slat_platform_api::StandInHostPort>>>,
+    ) -> Self {
+        Self { host }
     }
 
     fn logical(window: PlatformWindow) -> Option<slat_domain::LogicalWindowId> {
@@ -134,14 +131,14 @@ impl crate::platform::ProxyCarrier for StandInProxyCarrier {
         let Some(logical) = Self::logical(window) else {
             return false;
         };
+        let mut host = self.host.borrow_mut();
         if already_presented {
-            self.presenter.set_stand_in_frame(logical, frame)
+            host.set_stand_in_frame(logical, frame)
         } else {
-            StandInPresenter::present(
-                &mut self.presenter,
+            host.present(
                 logical,
                 frame,
-                StandInContent::Snapshot(None),
+                slat_platform_api::StandInContent::Snapshot(None),
             );
             true
         }
@@ -149,7 +146,7 @@ impl crate::platform::ProxyCarrier for StandInProxyCarrier {
 
     fn dismiss_proxy(&mut self, window: PlatformWindow) {
         if let Some(logical) = Self::logical(window) {
-            StandInPresenter::dismiss(&mut self.presenter, logical);
+            self.host.borrow_mut().dismiss(logical);
         }
     }
 }

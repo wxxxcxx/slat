@@ -9,7 +9,9 @@ use slat_domain::{
     WindowObserving, WindowReading, WindowSpaceMoving, WindowWriting,
 };
 use slat_platform_api::{HotkeyStartReport, SnapshotRuntime, StandInHostPort};
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -88,10 +90,13 @@ pub trait PlatformAssembly: Clone + 'static {
     ) -> Result<UiPresenters, String>;
     /// Build the implementation package's live `Platform` primitive seam
     /// (`MacosPlatform` in production). Must run on the AppKit main thread.
-    fn platform(&self) -> Result<Box<dyn slat_platform_api::Platform>, String>;
+    fn platform(
+        &self,
+        standin_host: Rc<RefCell<Box<dyn StandInHostPort>>>,
+    ) -> Result<Box<dyn slat_platform_api::Platform>, String>;
     /// Build the implementation package's stand-in host over daemon-supplied
     /// runtime ports.
-    fn standin_host(&self, init: StandInHostInit) -> Box<dyn StandInHostPort>;
+    fn standin_host(&self, init: StandInHostInit) -> Rc<RefCell<Box<dyn StandInHostPort>>>;
     fn standin_presenter(
         &self,
         presentation: StandInPresentationSpec,

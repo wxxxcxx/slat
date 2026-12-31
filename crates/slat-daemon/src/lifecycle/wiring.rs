@@ -30,7 +30,7 @@ pub(crate) type ProductionEngine<A> = EngineHost<
     <A as PlatformAssembly>::Desktop,
     crate::engine_host::EngineWindowWriter<<A as PlatformAssembly>::Writer>,
     FileDiagnostics,
-    Box<dyn slat_platform_api::StandInHostPort>,
+    Rc<RefCell<Box<dyn slat_platform_api::StandInHostPort>>>,
 >;
 
 pub(crate) struct WiredDaemon<A: PlatformAssembly> {
@@ -204,7 +204,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
         ))),
         Some(Arc::clone(&switch_pending)),
     );
-    let engine_platform = assembly.platform()?;
+    let engine_platform = assembly.platform(Rc::clone(&standins))?;
     // The background worker never writes the platform directly: live
     // pre-layout writes are issued by Engine convergence, and this capture
     // adapter keeps any stray worker write from becoming a legacy direct
