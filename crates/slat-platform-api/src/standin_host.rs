@@ -288,6 +288,9 @@ pub trait StandInHostPort {
     ) -> Option<(LogicalWindowId, StandInControlAction)> {
         None
     }
+    fn take_control_actions(&mut self) -> Vec<(LogicalWindowId, StandInControlAction)> {
+        Vec::new()
+    }
     fn refresh_controls_capabilities(&mut self, _focused: Option<LogicalWindowId>) -> bool {
         false
     }

@@ -235,6 +235,9 @@ impl<T: StandInHostPort + ?Sized> StandInHostPort for std::rc::Rc<std::cell::Ref
     ) -> Option<(LogicalWindowId, StandInControlAction)> {
         self.borrow_mut().finish_control_press(point, focused)
     }
+    fn take_control_actions(&mut self) -> Vec<(LogicalWindowId, StandInControlAction)> {
+        self.borrow_mut().take_control_actions()
+    }
     fn refresh_controls_capabilities(&mut self, focused: Option<LogicalWindowId>) -> bool {
         self.borrow_mut().refresh_controls_capabilities(focused)
     }

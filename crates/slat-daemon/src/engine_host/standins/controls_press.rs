@@ -29,10 +29,10 @@ where
         now: Instant,
     ) -> bool {
         let was_active = self.standins.controls_pressed();
-        if let Some((window, action)) = self
+        let _ = self
             .standins
-            .finish_control_press(point, self.focus_event())
-        {
+            .finish_control_press(point, self.focus_event());
+        for (window, action) in self.standins.take_control_actions() {
             self.dispatch_standin_control(window, action.control(), now);
         }
         was_active

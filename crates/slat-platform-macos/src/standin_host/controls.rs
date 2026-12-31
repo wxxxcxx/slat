@@ -10,7 +10,7 @@ use slat_domain::{
     StandInControl, StandInControlAction, StandInControlCapabilities, StandInControlState,
     StandInControlsPresentation, StandInControlsPresentationSpec, standin_control_cluster,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) const MAX_CAPABILITY_READS_PER_RECONCILE: usize = 2;
 
@@ -32,6 +32,7 @@ pub(super) struct StandInControlsState {
     pub(super) reported_z_order_space_failures: BTreeSet<WindowId>,
     pub(super) reported_accessibility_denied: bool,
     pub(super) accessibility_denied: bool,
+    pub(super) pending_actions: VecDeque<(LogicalWindowId, StandInControlAction)>,
 }
 
 impl StandInControlsState {
@@ -48,6 +49,7 @@ impl StandInControlsState {
             reported_z_order_space_failures: BTreeSet::new(),
             reported_accessibility_denied: false,
             accessibility_denied: false,
+            pending_actions: VecDeque::new(),
         }
     }
 
@@ -286,13 +288,18 @@ impl StandInHost {
         if !self.standin_control_space_allows(pressed.window, point) {
             return None;
         }
-        Some((
-            pressed.window,
-            match pressed.control {
-                StandInControl::Close => StandInControlAction::Close,
-                StandInControl::Minimize => StandInControlAction::Minimize,
-                StandInControl::Fullscreen => StandInControlAction::Fullscreen,
-            },
-        ))
+        let action = match pressed.control {
+            StandInControl::Close => StandInControlAction::Close,
+            StandInControl::Minimize => StandInControlAction::Minimize,
+            StandInControl::Fullscreen => StandInControlAction::Fullscreen,
+        };
+        self.controls
+            .pending_actions
+            .push_back((pressed.window, action));
+        Some((pressed.window, action))
+    }
+
+    pub fn take_control_actions(&mut self) -> Vec<(LogicalWindowId, StandInControlAction)> {
+        self.controls.pending_actions.drain(..).collect()
     }
 }

@@ -149,4 +149,14 @@ impl crate::platform::ProxyCarrier for StandInProxyCarrier {
             self.host.borrow_mut().dismiss(logical);
         }
     }
+
+    fn drain_control_actions(
+        &mut self,
+    ) -> Vec<(PlatformWindow, slat_platform_api::StandInControlAction)> {
+        let actions = self.host.borrow_mut().take_control_actions();
+        actions
+            .into_iter()
+            .map(|(logical, action)| (PlatformWindow::from_raw_parts(logical.0, 0), action))
+            .collect()
+    }
 }

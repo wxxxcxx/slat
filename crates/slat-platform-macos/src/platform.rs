@@ -36,6 +36,12 @@ pub(crate) trait ProxyCarrier {
         already_presented: bool,
     ) -> bool;
     fn dismiss_proxy(&mut self, window: PlatformWindow);
+
+    fn drain_control_actions(
+        &mut self,
+    ) -> Vec<(PlatformWindow, slat_platform_api::StandInControlAction)> {
+        Vec::new()
+    }
 }
 
 /// The macOS implementation package's `Platform` seam.
@@ -350,7 +356,14 @@ impl Platform for MacosPlatform {
     }
 
     fn drain_input(&mut self) -> Vec<InputEvent> {
-        Vec::new()
+        let Some(proxy) = self.proxy.as_mut() else {
+            return Vec::new();
+        };
+        proxy
+            .drain_control_actions()
+            .into_iter()
+            .map(|(window, action)| InputEvent::ControlAction { window, action })
+            .collect()
     }
 
     fn advance(&mut self, _now: Instant) {}
