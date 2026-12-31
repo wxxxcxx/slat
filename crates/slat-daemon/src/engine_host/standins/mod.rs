@@ -18,6 +18,5 @@ pub(crate) use control_grace::ControlGrace;
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(in crate::engine_host) use control_grace::PendingControlAction;
-pub(super) use controls::ControlGraceWriter;
 pub(in crate::engine_host) use controls_dispatch::centered_reveal;
 pub(in crate::engine_host) use session_poll::SessionPoll;

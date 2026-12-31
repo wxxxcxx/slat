@@ -12,7 +12,6 @@
 use super::bg_discovery::BackgroundSpaceLookup;
 use super::bg_reader::BackgroundReader;
 use super::bg_settle::format_rect;
-use super::bg_writer::DeferredBgWindowWriter;
 use super::*;
 use crate::engine_host::registry_ports::RegistryReader;
 use crate::standin_host::BackgroundPresentationGate;
@@ -112,21 +111,16 @@ where
         let place_targets: Rc<RefCell<BTreeMap<WindowId, Rect>>> =
             Rc::new(RefCell::new(BTreeMap::new()));
         let planned_writes = Rc::new(RefCell::new(Vec::new()));
-        // `DeferredBgWindowWriter` sits inside `RegistryWriter` (via
-        // `control_grace_writer`) so every captured write and `place_targets`
-        // entry carries the real platform surface `CGWindowID`, never the
-        // domain's sequential `LogicalWindowId`, and control-grace filtering
-        // still applies before deferral.
-        let deferred = DeferredBgWindowWriter::new(
+        // The background writer chain captures writes after identity
+        // translation (surface `CGWindowID`) and applies control grace before
+        // deferral, preserving the old layer order in one adapter.
+        let writer = crate::engine_host::writers::WriterChain::with_background(
             &self.writer,
-            place_targets.clone(),
-            planned_writes.clone(),
-        );
-        let writer = crate::engine_host::standins::ControlGraceWriter::new_background(
-            crate::engine_host::writers::registry_writer(&deferred, &self.identity),
+            &self.identity,
             grace,
             gate.clone(),
-        );
+        )
+        .with_deferred(place_targets.clone(), planned_writes.clone());
         let pass_facts = PassFacts {
             origin: PassOrigin::Background,
             space_visibility: slat_platform_api::legacy::SpaceVisibility::Hidden,

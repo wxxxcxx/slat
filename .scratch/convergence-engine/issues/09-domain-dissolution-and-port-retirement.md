@@ -40,3 +40,6 @@ Requires: none
 
 
 - 2026-12-31 切片 7：删除 `BackgroundWindowWriter` 包装器，将背景写契约（离屏可达、替身门控 park、禁止 raise/activate）并入 `ControlGraceWriter::new_background`；`bg_layout` 直接用 `ControlGraceWriter<RegistryWriter<DeferredBgWindowWriter>>`。`cargo test -p slat-daemon --lib` 943 passed；`./scripts/check` 通过（`/tmp/check-09l.log`）。
+
+
+- 2026-12-31 切片 8：合并剩余写包装器为单一 `writers::WriterChain` + `WriterPolicy`（策略类型 `GracePolicy` 承载 grace/interactive/background/deferred，无 Rc 字段的 `()` 策略保持 Send 供后台线程使用）；删除 `RegistryWriter`、`ControlGraceWriter`、`DeferredBgWindowWriter`、`BackgroundWindowWriter` 独立类型与 `bg_writer.rs`；`writers/tests.rs` 独立测试文件。`cargo test -p slat-daemon --lib` 943 passed；`./scripts/check` 通过（`/tmp/check-09p.log`）。
