@@ -154,6 +154,14 @@ impl<W: WindowWriting> WindowWriting for EngineWindowWriter<W> {
         Ok(())
     }
 
+    fn write_direct(
+        &self,
+        window_id: WindowId,
+        intent: WriteIntent,
+    ) -> Result<(), WindowWriteError> {
+        self.inner.write_direct(window_id, intent)
+    }
+
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.raise(window_id)
     }

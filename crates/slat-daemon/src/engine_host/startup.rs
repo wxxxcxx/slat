@@ -1,5 +1,4 @@
 use super::registry_ports;
-use super::writers::registry_writer;
 use super::{EngineHost, GracefulRestoreRunner, restore_settle_delay};
 use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, ReadError,
@@ -86,7 +85,7 @@ where
         // pins one across its writes: a pinned generation would answer the
         // readback with the frames from before the windows were moved.
         let reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
-        let writer = registry_writer(&self.writer, &self.identity);
+        let writer = super::writers::direct_registry_writer(&self.writer, &self.identity);
         RestoreService::new(&reader, &reader, &writer, &self.desktop_diagnostics)
             .with_policy(
                 slat_platform_api::legacy::RESTORE_ATTEMPTS,
@@ -127,7 +126,7 @@ where
         }
         // See `rescue`: restore owns the snapshot reads around its own writes.
         let reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
-        let writer = registry_writer(&self.writer, &self.identity);
+        let writer = super::writers::direct_registry_writer(&self.writer, &self.identity);
         RestoreService::new(&reader, &reader, &writer, &self.desktop_diagnostics)
             .with_policy(
                 slat_platform_api::legacy::RESTORE_ATTEMPTS,
@@ -193,7 +192,7 @@ where
             return managed.len() + parked.len();
         };
         let reader = registry_ports::RegistryReader::new(&self.desktop, identity);
-        let writer = registry_writer(&self.writer, identity);
+        let writer = super::writers::direct_registry_writer(&self.writer, identity);
         slat_platform_api::legacy::ParallelRestoreService::new(
             &reader,
             &reader,

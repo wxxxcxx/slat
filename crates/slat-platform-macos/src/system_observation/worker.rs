@@ -17,6 +17,8 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 pub(super) const WINDOW_CREATED: &str = "AXWindowCreated";
+pub(super) const WINDOW_MOVED: &str = "AXWindowMoved";
+pub(super) const WINDOW_RESIZED: &str = "AXWindowResized";
 pub(super) const WINDOW_MINIATURIZED: &str = "AXWindowMiniaturized";
 pub(super) const WINDOW_DEMINIATURIZED: &str = "AXWindowDeminiaturized";
 pub(super) const WINDOW_DESTROYED: &str = "AXUIElementDestroyed";
@@ -173,6 +175,16 @@ impl ObserverWorker {
                     self.record_failure(pid, reason);
                 }
             },
+            WINDOW_MOVED => {
+                if let Some(window_id) = window_id {
+                    self.emit(WindowFactChange::Moved(window_id));
+                }
+            }
+            WINDOW_RESIZED => {
+                if let Some(window_id) = window_id {
+                    self.emit(WindowFactChange::Resized(window_id));
+                }
+            }
             WINDOW_MINIATURIZED => {
                 if let Some(window_id) = window_id {
                     self.emit(WindowFactChange::Minimized(window_id));
@@ -306,7 +318,13 @@ fn register_windows_in(observation: &mut ApplicationObservation) -> Result<Vec<W
         };
         observation.windows.insert(key, window_id);
         appeared.push(window_id);
-        for name in [WINDOW_MINIATURIZED, WINDOW_DEMINIATURIZED, WINDOW_DESTROYED] {
+        for name in [
+            WINDOW_MOVED,
+            WINDOW_RESIZED,
+            WINDOW_MINIATURIZED,
+            WINDOW_DEMINIATURIZED,
+            WINDOW_DESTROYED,
+        ] {
             add_notification(
                 &observation._observer,
                 &element,

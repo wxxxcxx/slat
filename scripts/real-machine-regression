@@ -1966,7 +1966,7 @@ action = { ignore = true }
 
 [[windowRules.rules]]
 name = "invalid"
-match = { appName = "Safari", typo = true }
+match = { titleRegex = "(" }
 action = { floating = true }
 """
 CONFIG_FALLBACK_TARGET_HZ = 60
@@ -2083,7 +2083,7 @@ def run_config_fallback_case(
                     "startup output has no whole-document fallback diagnostic: "
                     f"{output_text[-800:]!r}"
                 )
-            elif "typo" not in output_text:
+            elif "windowRules.rules[2].match.titleRegex" not in output_text:
                 record["reason"] = (
                     "the fallback diagnostic does not name the invalid field: "
                     f"{output_text[-800:]!r}"

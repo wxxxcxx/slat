@@ -34,7 +34,7 @@ pub(crate) fn probe_focus(
     let writer = SystemWindowWriter::new();
     let mut underlay = SystemUnderlay::new(BackdropPresentationSpec::default())
         .map_err(|error| ProbeFailure::Failed(format!("create underlay: {error}")))?;
-    let mut focus = FocusOwner::None;
+    let mut focus = FocusOwner::Tiling(as_logical(window_a));
 
     focus = focus_command(
         &mut probe,

@@ -38,9 +38,6 @@ where
         // interruption worth one diagnostic per window.
         self.stop_all_frame_timelines();
         let unrestored = self.graceful_restore();
-        // The restore writes are captured as desired state; issue them before
-        // the host tears its surfaces down.
-        self.converge_desired_geometry_at(std::time::Instant::now());
         if unrestored > 0 {
             let mut fields = BTreeMap::new();
             fields.insert(

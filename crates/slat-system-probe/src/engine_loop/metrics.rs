@@ -44,6 +44,38 @@ pub(super) fn validate_no_window_transition_churn(
     Ok(())
 }
 
+pub(super) fn validate_idle_scenario(report: &ScenarioReport) -> Result<(), ProbeFailure> {
+    let metrics = &report.status_after.metrics;
+    validate_metrics(&report.status_after)?;
+    if metrics.target_hz != 60 {
+        return Err(ProbeFailure::Failed(format!(
+            "{} targetHz was {}, expected 60",
+            report.name, metrics.target_hz
+        )));
+    }
+    // A converged, quiet daemon sleeps on the 200ms idle fallback (~5Hz);
+    // a daemon whose idle convergence has not settled yet keeps the configured
+    // 60Hz loop cadence. Both bounded regimes are valid; busy-spin or stall is
+    // not.
+    let cadence = report.interval_actual_hz;
+    let idle_fallback = (3.0..=8.0).contains(&cadence);
+    let target_loop = (45.0..=75.0).contains(&cadence);
+    if !idle_fallback && !target_loop {
+        return Err(ProbeFailure::Failed(format!(
+            concat!(
+                "{} idle interval cadence {:.2}Hz fell outside both 3..=8Hz (200ms idle fallback) ",
+                "and 45..=75Hz (60Hz target loop)"
+            ),
+            report.name, cadence
+        )));
+    }
+    validate_no_window_transition_churn((
+        report.window_appeared_delta,
+        report.window_vanished_delta,
+    ))?;
+    Ok(())
+}
+
 pub(super) fn validate_normal_scenario(
     report: &ScenarioReport,
     minimum_hz: f64,

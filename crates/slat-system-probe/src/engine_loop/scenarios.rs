@@ -1,6 +1,6 @@
 use super::metrics::{
-    CpuPair, ProfileProcess, dirty_reason_delta, query_status, validate_no_window_transition_churn,
-    validate_normal_scenario, window_transition_deltas,
+    CpuPair, ProfileProcess, dirty_reason_delta, query_status, validate_idle_scenario,
+    validate_no_window_transition_churn, validate_normal_scenario, window_transition_deltas,
 };
 use super::types::{
     CpuUsage, ENGINE_LOOP_STALL_MILLISECONDS, IME_FIXTURE_INVENTORY_ATTEMPTS,
@@ -41,7 +41,7 @@ pub(super) fn run_idle_scenario(
         )
         .into(),
     );
-    validate_normal_scenario(&report, 45.0)?;
+    validate_idle_scenario(&report)?;
     if report.completed_reconciles_delta != 0 {
         return Err(ProbeFailure::Failed(format!(
             "idle Engine Loop completed {} reconciles without a Dirty Mark",

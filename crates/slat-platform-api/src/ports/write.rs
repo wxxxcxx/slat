@@ -215,6 +215,17 @@ pub trait WindowWriting {
     /// Issue one layout write and return.
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError>;
 
+    /// Issue one write directly to the platform, bypassing any desired-state
+    /// capture adapter. Shutdown restore uses this so its readback sees the
+    /// restored frame before the process exits.
+    fn write_direct(
+        &self,
+        window_id: WindowId,
+        intent: WriteIntent,
+    ) -> Result<(), WindowWriteError> {
+        self.write(window_id, intent)
+    }
+
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     /// Issue the minimize request through the settable window attribute.
@@ -299,6 +310,14 @@ pub trait WindowWriting {
 impl<W: WindowWriting + ?Sized> WindowWriting for &W {
     fn write(&self, window_id: WindowId, intent: WriteIntent) -> Result<(), WindowWriteError> {
         (**self).write(window_id, intent)
+    }
+
+    fn write_direct(
+        &self,
+        window_id: WindowId,
+        intent: WriteIntent,
+    ) -> Result<(), WindowWriteError> {
+        (**self).write_direct(window_id, intent)
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {

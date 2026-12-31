@@ -8,6 +8,8 @@ use slat_platform_api::legacy::{
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+mod direct;
+pub(super) use direct::direct_registry_writer;
 
 pub(crate) trait EngineDesktop:
     WindowReading

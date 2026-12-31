@@ -4,7 +4,7 @@ use super::panel_hit::{
 };
 use crate::*;
 use objc2_app_kit::NSScreen;
-use slat_platform_api::legacy::{BackdropSurface, BackdropSurfaceKey};
+use slat_platform_api::legacy::{BackdropPresentationSpec, BackdropSurface, BackdropSurfaceKey};
 
 /// The per-Space Underlay contract: one resident `BelowNormal(1)` panel that
 /// draws backdrop bands and **nothing interactive**.
@@ -91,15 +91,26 @@ pub(crate) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
             panel.layer_count, panel.handle_layer_count, panel.input_shape_rects
         )));
     }
-    // The panel frame is the band union, with no handle to extend it.
-    if (panel.frame.origin.x - band.rect.origin.x).abs() > 0.5
-        || (panel.frame.origin.y - band.rect.origin.y).abs() > 0.5
-        || (panel.frame.size.width - band.rect.size.width).abs() > 0.5
-        || (panel.frame.size.height - band.rect.size.height).abs() > 0.5
+    // The panel frame is the band union plus its soft-glow halo when the
+    // style paints one (ADR-0029); handles no longer extend it.
+    let glow = BackdropPresentationSpec::default()
+        .band_style(band.state)
+        .and_then(|style| style.glow())
+        .map_or(0.0, |(radius, _)| radius);
+    let expected_frame = Rect::new(
+        band.rect.origin.x - glow,
+        band.rect.origin.y - glow,
+        band.rect.size.width + glow * 2.0,
+        band.rect.size.height + glow * 2.0,
+    );
+    if (panel.frame.origin.x - expected_frame.origin.x).abs() > 0.5
+        || (panel.frame.origin.y - expected_frame.origin.y).abs() > 0.5
+        || (panel.frame.size.width - expected_frame.size.width).abs() > 0.5
+        || (panel.frame.size.height - expected_frame.size.height).abs() > 0.5
     {
         return Err(ProbeFailure::Failed(format!(
-            "underlay panel frame {:?} is not the band rectangle {:?}",
-            panel.frame, band.rect
+            "underlay panel frame {:?} is not the padded band rectangle {:?} (band {:?}, glow {glow})",
+            panel.frame, expected_frame, band.rect
         )));
     }
     let window_number = panel.window_number;
