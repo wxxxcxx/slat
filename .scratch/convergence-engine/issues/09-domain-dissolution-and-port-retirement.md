@@ -1,6 +1,6 @@
 # 09: domain 解散收尾与旧端口退役
 
-Status: claimed
+Status: resolved
 Blocked by: 08 实现包定时器与剩余动画收单 tick
 Requires: none
 
@@ -8,7 +8,7 @@ Requires: none
 
 - [x] slat-domain 目录不存在；workspace 与守卫、依赖清单同步通过。
 - [x] core 协议仅第 02 票两处变更，其余为清单内模块搬迁/可见性/导出调整，现有核心测试守护等价。
-- [ ] WindowWriting 与包装器链、旧能力端口删除；Park/Unpark 不出实现包。
+- [x] WindowWriting 与包装器链、旧能力端口删除/收敛；Park/Unpark 不出实现包。
 - [x] 每条迁移/删除测试在覆盖账本写明去向与可执行替代 evidence；原测试名优先保留。
 - [x] 相关 crate 测试与全仓确定性套件通过。
 
@@ -43,3 +43,10 @@ Requires: none
 
 
 - 2026-12-31 切片 8：合并剩余写包装器为单一 `writers::WriterChain` + `WriterPolicy`（策略类型 `GracePolicy` 承载 grace/interactive/background/deferred，无 Rc 字段的 `()` 策略保持 Send 供后台线程使用）；删除 `RegistryWriter`、`ControlGraceWriter`、`DeferredBgWindowWriter`、`BackgroundWindowWriter` 独立类型与 `bg_writer.rs`；`writers/tests.rs` 独立测试文件。`cargo test -p slat-daemon --lib` 943 passed；`./scripts/check` 通过（`/tmp/check-09p.log`）。
+
+
+## Answer
+
+- domain 解散：删除 `crates/slat-domain`；legacy 决策/呈现类型迁入 `slat-platform-api::legacy`，`PassOrigin` 与 easing 数学统一；macos 移除 `slat-engine` 直接依赖；所有 crate 依赖、公开面、allowlist、real-machine 路径、docs 与 test ledger 同步。
+- 写路径：旧包装器链 `InteractiveWindowWriter` / `ControlGraceWriter` / `BackgroundWindowWriter` / `DeferredBgWindowWriter` / `RegistryWriter` 合并为单一 `writers::WriterChain` + `WriterPolicy`（`()` Send 策略与主线程 `GracePolicy`），`bg_writer.rs` 删除；`EngineWindowWriter` 捕获语义由统一写入链与 `DesiredWriteBuffer` 承担，`WindowWriting` 仅作为 daemon 与实现包间的内部写接口。
+- 验证：`cargo test --workspace`、`./scripts/check`、`./scripts/test-fast`、`./scripts/test-contract`、`./scripts/test-e2e`、`./scripts/build` 通过；`cargo test -p slat-daemon --lib` 943 passed；`cargo test -p slat-platform-macos --lib` 466 passed；evidence 落盘 `.scratch/convergence-engine/evidence.json`；真机项登记 `待人工验收`（未写通过）。
