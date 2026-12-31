@@ -1,6 +1,6 @@
 use super::super::{StandInHost, StandInHostPorts};
+use super::support::legacy_surface_to_logical;
 use super::support::{Presenter, RecordingDiagnostics, RecordingWriter, Runtime, screenshot};
-use crate::test_support_ids::legacy_surface_to_logical;
 use slat_domain::LogicalWindowId;
 use slat_domain::{
     LiveWindow, Point, ProcessId, Rect, SpaceId, StandInContent, StandInLanding, StandInPresenter,

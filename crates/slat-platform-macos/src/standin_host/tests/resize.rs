@@ -1,13 +1,14 @@
-use super::super::{ParkingSuppressionOwner, StandInHost, StandInHostPorts};
+use super::super::{StandInHost, StandInHostPorts};
+use super::support::ControlGrace;
+use super::support::legacy_surface_to_logical;
 use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, screenshot,
 };
-use crate::engine_host::ControlGrace;
-use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
-use crate::test_support_ids::legacy_surface_to_logical;
 use slat_domain::{
     DiagnosticLevel, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
 };
+use slat_platform_api::ParkingSuppressionOwner;
+use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;

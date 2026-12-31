@@ -1,15 +1,47 @@
-use super::super::{SnapshotRuntime, StandInHost, StandInHostPorts};
-use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
-use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
+use super::super::{StandInHost, StandInHostPorts};
 use slat_domain::LogicalWindowId;
 use slat_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProxyFacts, ProxyInventory, Rect,
     SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation, StandInMode,
     StandInPresenter, WindowId, WindowScreenshot, WindowWriteError, WindowWriting, WriteIntent,
 };
+use slat_platform_api::SnapshotRuntime;
+use slat_platform_api::StandInPresentationSuppression;
+use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+
+pub(super) fn legacy_surface_to_logical(id: WindowId) -> LogicalWindowId {
+    LogicalWindowId(u64::from(id.0))
+}
+
+pub(super) fn legacy_logical_to_surface(id: LogicalWindowId) -> WindowId {
+    WindowId(u32::try_from(id.0).unwrap_or(u32::MAX))
+}
+
+#[derive(Clone, Default)]
+pub(super) struct ControlGrace {
+    suppressed: Rc<RefCell<BTreeSet<LogicalWindowId>>>,
+}
+
+impl ControlGrace {
+    pub(super) fn empty() -> Self {
+        Self::default()
+    }
+    pub(super) fn test_seed(&self, window: LogicalWindowId) {
+        self.suppressed.borrow_mut().insert(window);
+    }
+    pub(super) fn test_clear(&self) {
+        self.suppressed.borrow_mut().clear();
+    }
+}
+
+impl StandInPresentationSuppression for ControlGrace {
+    fn suppresses(&self, window: LogicalWindowId) -> bool {
+        self.suppressed.borrow().contains(&window)
+    }
+}
 
 /// Records what the wrapper diagnoses. Suppressed resize parking is a
 /// `standin-space` decision, so its evidence lands here.

@@ -1,13 +1,13 @@
+use super::support::legacy_surface_to_logical;
 use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, managed_with_diagnostics,
     screenshot,
 };
-use crate::snapshot_worker::SnapshotWorkerEvent;
-use crate::test_support_ids::legacy_surface_to_logical;
 use slat_domain::{
     DiagnosticLevel, Rect, Size, SnapshotTarget, StandInContent, StandInControl,
     StandInControlState, StandInControlsPresentation, StandInMode, StandInPresenter, WindowId,
 };
+use slat_platform_api::SnapshotWorkerEvent;
 use std::cell::RefCell;
 use std::rc::Rc;
 

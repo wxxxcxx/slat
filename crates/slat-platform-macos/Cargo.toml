@@ -37,3 +37,6 @@ slat-window-space-worker-protocol = { path = "../slat-window-space-worker-protoc
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+slat-testkit = { path = "../slat-testkit" }

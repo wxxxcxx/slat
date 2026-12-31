@@ -45,6 +45,7 @@ EXPECTED_DEPS = {
         ("slat-domain", "normal"),
         ("slat-platform-api", "normal"),
         ("slat-window-space-worker-protocol", "normal"),
+        ("slat-testkit", "dev"),
     },
     "slat-system-probe": {
         ("block2", "normal"),

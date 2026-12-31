@@ -743,6 +743,7 @@ dependencies = [
  "slat-core",
  "slat-domain",
  "slat-platform-api",
+ "slat-testkit",
  "slat-window-space-worker-protocol",
 ]
 

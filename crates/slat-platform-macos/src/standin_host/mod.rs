@@ -12,6 +12,8 @@ mod snapshot_coordinator;
 mod space;
 mod space_rebuild;
 mod test_support;
+#[cfg(test)]
+mod tests;
 
 pub use host::{StandInHost, StandInHostPorts};
 pub use port::StandInPresenterBridge;

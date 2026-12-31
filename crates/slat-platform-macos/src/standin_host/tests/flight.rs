@@ -5,10 +5,10 @@
 //! otherwise re-frame the cover off the frame the next tick writes (ADR-0046
 //! as amended by Item #155).
 
+use super::support::legacy_surface_to_logical;
 use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
-use crate::snapshot_worker::SnapshotWorkerEvent;
-use crate::test_support_ids::legacy_surface_to_logical;
 use slat_domain::{Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId};
+use slat_platform_api::SnapshotWorkerEvent;
 use std::cell::RefCell;
 use std::rc::Rc;
 

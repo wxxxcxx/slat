@@ -252,6 +252,3 @@ impl StandInHostPort for PresenterBackedPort<'_> {
         self.presenter.set_stand_in_opacity(stand_in, alpha);
     }
 }
-
-#[cfg(test)]
-mod tests;
