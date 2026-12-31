@@ -10,6 +10,7 @@ mod readback;
 #[cfg(test)]
 mod tests;
 
+use super::readback_wait::{ReadbackWait, WaitOutcome};
 use crate::accessibility;
 use crate::legacy::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, SpaceId, WindowWriteError,
@@ -92,16 +93,14 @@ fn enter_mission_control() -> Result<
     Ok((guard, root))
 }
 
-fn wait_for<T>(mut read: impl FnMut() -> Option<T>) -> Option<T> {
-    let deadline = Instant::now() + READBACK_DEADLINE;
+fn wait_for<T>(read: impl FnMut() -> Option<T>) -> Option<T> {
+    let mut wait = ReadbackWait::new(Instant::now(), READBACK_DEADLINE, read);
     loop {
-        if let Some(value) = read() {
-            return Some(value);
+        match wait.poll(Instant::now()) {
+            WaitOutcome::Ready(value) => return Some(value),
+            WaitOutcome::TimedOut => return None,
+            WaitOutcome::Pending => super::dispatch::pump_run_loop_for(READBACK_POLL),
         }
-        if Instant::now() >= deadline {
-            return None;
-        }
-        super::dispatch::pump_run_loop_for(READBACK_POLL);
     }
 }
 

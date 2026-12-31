@@ -35,9 +35,9 @@
 | B4 | [x] | Toast 生命周期动画 + `CAAnimationDelegate` 移除回调 | `toast/style.rs:159,210,244`, `toast/registry.rs:224` | `CAAnimationGroup` 时长 |
 | B5 | [x] | Underlay 动画 | `underlay/animate.rs:416-425` | `CABasicAnimation` |
 | B6 | [x] | Overlay affinity 归属重试 | `overlay/affinity.rs:28-35` | 250ms / 500ms / 10s |
-| B7 | [ ] | Space 切换系统过渡等待 | `skylight/switch.rs:13-27` | 16ms 轮询 / 2s / 2ms pump / 100ms |
-| B8 | [ ] | 合成 Space 手势步进 | `skylight/gesture.rs:45-48` | 16ms 步 / 30ms 组间隔 |
-| B9 | [ ] | Space create/destroy/move 读回等待 | `skylight/space_lifecycle/mod.rs:19-20` | 50ms 轮询 / 3s |
+| B7 | [x] | Space 切换系统过渡等待 | `skylight/switch.rs:13-27` | 16ms 轮询 / 2s / 2ms pump / 100ms |
+| B8 | [x] | 合成 Space 手势步进 | `skylight/gesture.rs:45-48` | 16ms 步 / 30ms 组间隔 |
+| B9 | [x] | Space create/destroy/move 读回等待 | `skylight/space_lifecycle/mod.rs:19-20` | 50ms 轮询 / 3s |
 | B10 | [x] | Focus 变化去抖 | `system_focus_source.rs:64` | `dispatch_after` |
 
 ## C. 排除（IO / OS 超时 / 采集预算 / 测试脚手架，不排 tick）
@@ -53,3 +53,10 @@
 1. B7/B8/B9 现在在平台原语里同步等待/循环，是否全部改成非阻塞状态机由 `advance(now)` 推进（推荐是）。
 2. C 中窗口快照采集预算是否保持"IO 退避"排除（推荐是），仅把同步等待改成 `Pending`。
 3. A13 后台 snapshot worker 是否改由 tick 发起刷新请求（推荐是，采集仍在后台线程）。
+
+
+## 08 收敛说明（2026-12-31）
+
+- B7：`settle_after_post*` 以注入的 `now`/等待函子推进 deadline 状态机，生产端口在轮次间用 run-loop turn 服务消费 tap；真机切换行为待人工验收。
+- B8：`StretchPacer` 暴露以注入 `now` 推进的步进等待状态，假时间测试覆盖；生产手势发送用 run-loop turn 等待下一组。
+- B9：`ReadbackWait` 是纯 deadline 轮询状态机（`Ready/Pending/TimedOut`，假时间测试）；create/destroy/move 适配器在 `Pending` 轮次间服务 run loop，3s 预算不变。

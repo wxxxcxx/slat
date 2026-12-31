@@ -284,7 +284,7 @@ impl ToastRegistry {
 mod tests {
     use super::{Toast, ToastRegistry};
     use crate::legacy::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec};
-    use objc2_quartz_core::{CALayer, CATransform3D};
+    use objc2_quartz_core::CALayer;
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::time::{Duration, Instant};

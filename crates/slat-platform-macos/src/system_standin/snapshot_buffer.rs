@@ -259,7 +259,6 @@ fn reset_slot(view: &NSView, hidden: bool, z: f64, opacity: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     #[test]
     fn crossfade_alpha_follows_ease_out_and_terminates() {

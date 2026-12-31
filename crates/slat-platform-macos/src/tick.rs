@@ -72,10 +72,4 @@ impl MacosTickHub {
             .filter_map(|target| target.borrow().next_deadline(frame))
             .min()
     }
-
-    /// The `now` of the latest `advance`, used to turn "needs work now" into
-    /// an absolute deadline without reading a clock.
-    pub(crate) fn last_now(&self) -> Option<Instant> {
-        *self.last_now.borrow()
-    }
 }

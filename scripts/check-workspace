@@ -956,6 +956,7 @@ MACOS_PRESENTATION_MODULES = {
     "system_standin",
     "toast",
     "standin_host",
+    "tick_tests",
     "underlay",
 }
 

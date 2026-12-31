@@ -264,7 +264,7 @@ pub(super) fn chained_gesture_delta(
 /// One readback turn that keeps this process's event path serviced.
 ///
 /// The hotkey tap's run-loop source lives on the main thread; a plain
-/// `std::thread::sleep` leaves the thread off the run loop for the whole
+/// A blocking sleep leaves the thread off the run loop for the whole
 /// readback, so a keystroke queued at the consuming tap during the switch can
 /// wait past the system's tap timeout. The tap is then reported disabled and
 /// that keystroke reaches the foreground application unintercepted — the

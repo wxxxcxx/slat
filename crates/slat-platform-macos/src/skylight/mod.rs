@@ -1,9 +1,10 @@
 mod api;
 mod dispatch;
-mod gesture;
+pub(crate) mod gesture;
 mod handover_notify;
 mod iohid;
 mod readback;
+mod readback_wait;
 pub(crate) mod space_lifecycle;
 mod switch;
 #[cfg(test)]

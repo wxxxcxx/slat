@@ -41,6 +41,8 @@ mod system_stage_manager;
 mod system_standin;
 mod system_window_writer;
 mod tick;
+#[cfg(test)]
+mod tick_tests;
 mod toast;
 mod underlay;
 mod window_snapshot;

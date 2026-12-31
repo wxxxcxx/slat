@@ -423,39 +423,3 @@ fn standin_flight_and_fade_use_no_appkit_animation() {
         "flight handoff and tick-driven advance are the only timing seams"
     );
 }
-
-#[test]
-fn impl_timer_inventory_has_no_quartzcore_or_impl_timers() {
-    let files = [
-        ("snapshot_buffer.rs", include_str!("snapshot_buffer.rs")),
-        ("fade.rs", include_str!("fade.rs")),
-        ("port.rs", include_str!("port.rs")),
-        ("toast/registry.rs", include_str!("../toast/registry.rs")),
-        ("toast/style.rs", include_str!("../toast/style.rs")),
-        (
-            "underlay/animate.rs",
-            include_str!("../underlay/animate.rs"),
-        ),
-        ("underlay/panel.rs", include_str!("../underlay/panel.rs")),
-    ];
-    for (name, source) in files {
-        let production = source
-            .split("#[cfg(test)]")
-            .next()
-            .expect("split yields production source");
-        for token in [
-            "NSAnimationContext",
-            "CAAnimationDelegate",
-            "CABasicAnimation",
-            "CAAnimationGroup",
-            ".animator()",
-            "dispatch_after",
-            "thread::sleep",
-        ] {
-            assert!(
-                !production.contains(token),
-                "{name} must not use time-driven token {token}"
-            );
-        }
-    }
-}

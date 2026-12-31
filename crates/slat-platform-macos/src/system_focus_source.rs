@@ -34,7 +34,6 @@ static NEXT_FOCUS_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
 /// "a drain is owed" flag.
 struct FocusSource {
     on_event: FocusEventCallback,
-    pending: Arc<AtomicBool>,
 }
 
 thread_local! {
@@ -54,7 +53,6 @@ thread_local! {
 /// the user finished switching.
 #[derive(Clone)]
 pub struct FocusChangeSignal {
-    source_id: u64,
     pending: Arc<AtomicBool>,
     wake: Option<WakeSignal>,
 }
@@ -150,10 +148,6 @@ pub(crate) struct FocusChangeSource {
 impl FocusChangeSource {
     /// Must be called on the AppKit main thread: the drain invokes a
     /// main-thread-only callback.
-    pub(crate) fn new(on_event: FocusEventCallback) -> Self {
-        Self::with_tick(on_event, None, None)
-    }
-
     pub(crate) fn with_tick(
         on_event: FocusEventCallback,
         hub: Option<&MacosTickHub>,
@@ -162,13 +156,9 @@ impl FocusChangeSource {
         let source_id = NEXT_FOCUS_SOURCE_ID.fetch_add(1, Ordering::Relaxed);
         let pending = Arc::new(AtomicBool::new(false));
         FOCUS_SOURCES.with(|sources| {
-            sources.borrow_mut().insert(
-                source_id,
-                Rc::new(FocusSource {
-                    on_event,
-                    pending: Arc::clone(&pending),
-                }),
-            );
+            sources
+                .borrow_mut()
+                .insert(source_id, Rc::new(FocusSource { on_event }));
         });
         if let Some(hub) = hub {
             hub.register(Rc::new(RefCell::new(FocusDebounceTarget {
@@ -185,7 +175,6 @@ impl FocusChangeSource {
 
     pub(crate) fn signal(&self) -> FocusChangeSignal {
         FocusChangeSignal {
-            source_id: self.source_id,
             pending: Arc::clone(&self.pending),
             wake: self.wake.clone(),
         }

@@ -1,7 +1,7 @@
 use super::iohid::{augmented_dock_swipe, companion_gesture_event};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventTapLocation};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Private CGEvent fields used by the SIP-on gesture yabai ships.
 /// They are not public API and may move between macOS releases; the switch
@@ -234,6 +234,33 @@ pub(super) fn post_native_space_gesture_instant(delta: isize) -> bool {
     true
 }
 
+/// Pure pacing state for a stretch gesture: returns the remaining wait before
+/// each scheduled group at the supplied tick time.
+pub(crate) struct StretchPacer {
+    started: Instant,
+    scheduled: Duration,
+    delays: std::collections::VecDeque<Duration>,
+}
+
+impl StretchPacer {
+    pub(crate) fn new(delta: isize, duration_ms: u32, now: Instant) -> Self {
+        Self {
+            started: now,
+            scheduled: Duration::ZERO,
+            delays: stretch_pacing(delta, duration_ms).into(),
+        }
+    }
+
+    /// Wait until the next group is due at `now`, or `None` when all groups
+    /// have been scheduled.
+    pub(crate) fn wait_before_next(&mut self, now: Instant) -> Option<Duration> {
+        let delay = self.delays.pop_front()?;
+        self.scheduled += delay;
+        let elapsed = now.saturating_duration_since(self.started);
+        Some(self.scheduled.saturating_sub(elapsed))
+    }
+}
+
 /// A stretch switch: one event sequence per Space, all paced against a single
 /// `duration_ms` deadline (so delta=2 does not double the animation) with a
 /// 30 ms gap before each later group.
@@ -250,14 +277,12 @@ pub(super) fn post_native_space_gesture(delta: isize, duration_ms: u32) -> bool 
     // Pace against the wall clock since the first post, not by summing nominal
     // sleeps: real posting overhead must not push a later group past the
     // shared deadline and stretch the whole switch.
-    let delays = stretch_pacing(delta, duration_ms);
-    let started = std::time::Instant::now();
-    let mut scheduled = Duration::ZERO;
-    for ((dock, companion), delay) in built.into_iter().zip(delays) {
-        scheduled += delay;
-        let elapsed = started.elapsed();
-        if scheduled > elapsed {
-            super::dispatch::pump_run_loop_for(scheduled - elapsed);
+    let mut pacer = StretchPacer::new(delta, duration_ms, std::time::Instant::now());
+    for (dock, companion) in built {
+        if let Some(wait) = pacer.wait_before_next(std::time::Instant::now())
+            && !wait.is_zero()
+        {
+            super::dispatch::pump_run_loop_for(wait);
         }
         CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&dock));
         CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&companion));
