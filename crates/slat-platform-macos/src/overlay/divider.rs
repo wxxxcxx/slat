@@ -10,7 +10,7 @@
 //! testable without AppKit; [`super::split`] only applies the results to
 //! `CALayer`s.
 
-use slat_domain::{
+use crate::legacy::{
     PresentationColor, Rect, SplitDividerPresentationSpec, SplitDividerState, SplitHandlePlacement,
     SplitOrientation, divider_line_thickness, divider_pill_length, divider_rect,
 };
@@ -221,8 +221,8 @@ mod tests {
         DividerPaint, line_rect, paint, painted_segments, pill_is_visible, pill_rect,
         visible_segments,
     };
-    use slat_domain::{NodeId, PresentationColor, Rect, SplitHandlePlacement, SplitOrientation};
-    use slat_domain::{SplitDividerPresentationSpec, SplitDividerState};
+    use crate::legacy::{NodeId, PresentationColor, Rect, SplitHandlePlacement, SplitOrientation};
+    use crate::legacy::{SplitDividerPresentationSpec, SplitDividerState};
 
     fn placement(orientation: SplitOrientation, handle: Rect) -> SplitHandlePlacement {
         SplitHandlePlacement {

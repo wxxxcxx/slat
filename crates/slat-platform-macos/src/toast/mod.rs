@@ -12,7 +12,7 @@
 //!   `ignoresMouseEvents`: a hint follows the pointer across desktops, hides in
 //!   Mission Control, may paint over another app's native full screen, and can
 //!   never swallow a click.
-//! - The policy values come from [`slat_domain::ToastWindowPresentationSpec`];
+//! - The policy values come from [`crate::legacy::ToastWindowPresentationSpec`];
 //!   this module only maps them to AppKit primitives.
 //! - Playing a Toast attaches one layer and starts its Core Animation lifetime;
 //!   the layer removes itself when the fade ends, so an idle window really is
@@ -32,6 +32,9 @@ mod tests;
 pub use facts::ToastWindowFacts;
 pub(crate) use presenter::ToastPresenter;
 
+use crate::legacy::{
+    DisplayId, Rect, ToastPresentationSpec, ToastText, ToastWindowPresentationSpec,
+};
 use crate::overlay::place_layer;
 use crate::presentation;
 use objc2::rc::Retained;
@@ -42,7 +45,6 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use registry::ToastRegistry;
-use slat_domain::{DisplayId, Rect, ToastPresentationSpec, ToastText, ToastWindowPresentationSpec};
 use std::cell::RefCell;
 use std::rc::Rc;
 

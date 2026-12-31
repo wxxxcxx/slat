@@ -4,7 +4,7 @@ use super::gesture::{
     post_animated_space_shortcut, post_native_space_gesture, post_native_space_gesture_instant,
 };
 use super::readback::readback_settled;
-use slat_domain::{DisplayId, SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome};
+use crate::legacy::{DisplayId, SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome};
 use std::time::{Duration, Instant};
 
 /// How long the readback waits for the WindowServer composite to settle after

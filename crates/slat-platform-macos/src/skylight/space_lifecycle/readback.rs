@@ -1,5 +1,5 @@
 use super::super::api::managed_display_spaces;
-use slat_domain::{DisplayId, SpaceId};
+use crate::legacy::{DisplayId, SpaceId};
 
 /// The live Space strip of one display, in strip order.
 pub(super) fn display_spaces(display_id: &DisplayId) -> Option<Vec<SpaceId>> {

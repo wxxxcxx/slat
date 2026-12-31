@@ -1,6 +1,11 @@
 //! Core Animation lifetime tracks and plate style builders for Toast.
 
 #[cfg(test)]
+use crate::legacy::{
+    BackdropPaint, TOAST_SHADOW_COLOR, ToastShadowSpec, ToastStrokeSpec, ToastText,
+};
+use crate::legacy::{TOAST_SLIDE_TRAVEL, ToastEasing, ToastPresentationSpec};
+#[cfg(test)]
 use crate::overlay::{place_layer, without_implicit_animations};
 #[cfg(test)]
 use crate::presentation;
@@ -17,9 +22,6 @@ use objc2_quartz_core::{
 };
 #[cfg(test)]
 use objc2_quartz_core::{CATextLayer, kCAAlignmentCenter};
-#[cfg(test)]
-use slat_domain::{BackdropPaint, TOAST_SHADOW_COLOR, ToastShadowSpec, ToastStrokeSpec, ToastText};
-use slat_domain::{TOAST_SLIDE_TRAVEL, ToastEasing, ToastPresentationSpec};
 
 /// The two layers one Toast owns and the lifetime it plays.
 #[cfg(test)]
@@ -117,14 +119,14 @@ fn text_frame(container: NSRect, spec: &ToastPresentationSpec) -> NSRect {
 
 #[cfg(test)]
 fn paint_color(
-    color: slat_domain::BackdropColor,
+    color: crate::legacy::BackdropColor,
     alpha: f64,
 ) -> Retained<objc2_core_graphics::CGColor> {
     presentation::backdrop_color(BackdropPaint { color, alpha }).CGColor()
 }
 
 #[cfg(test)]
-fn solid_color(color: slat_domain::BackdropColor) -> Retained<objc2_core_graphics::CGColor> {
+fn solid_color(color: crate::legacy::BackdropColor) -> Retained<objc2_core_graphics::CGColor> {
     paint_color(color, 1.0)
 }
 
@@ -307,9 +309,9 @@ fn animation_object(animation: Retained<CAKeyframeAnimation>) -> Retained<CAAnim
 #[cfg(test)]
 mod tests {
     use super::{build_toast, lifetime_animation, opacity_values, slide_values};
+    use crate::legacy::{ToastEasing, ToastPresentationSpec, ToastStrokeSpec, ToastText};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use objc2_quartz_core::CAMediaTiming;
-    use slat_domain::{ToastEasing, ToastPresentationSpec, ToastStrokeSpec, ToastText};
 
     fn plate_frame() -> NSRect {
         NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 100.0))
@@ -322,7 +324,7 @@ mod tests {
     fn spec_styled() -> ToastPresentationSpec {
         ToastPresentationSpec {
             stroke: ToastStrokeSpec {
-                color: slat_domain::TOAST_STROKE_COLOR,
+                color: crate::legacy::TOAST_STROKE_COLOR,
                 width: 2.0,
             },
             ..ToastPresentationSpec::default()
@@ -371,7 +373,7 @@ mod tests {
     #[test]
     fn disabling_the_shadow_zeroes_its_opacity() {
         let spec = ToastPresentationSpec {
-            shadow: slat_domain::ToastShadowSpec {
+            shadow: crate::legacy::ToastShadowSpec {
                 enabled: false,
                 ..ToastPresentationSpec::default().shadow
             },

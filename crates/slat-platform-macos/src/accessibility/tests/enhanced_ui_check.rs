@@ -5,7 +5,7 @@ use crate::accessibility::enhanced_ui_report::{
     ENHANCED_UI_RESTORE_FAILED_MESSAGE, ENHANCED_UI_UNWRITABLE_MESSAGE, EnhancedUiReporter,
 };
 use crate::accessibility::tests::support::RecordedSink;
-use slat_domain::{ProcessId, WindowWriteError};
+use crate::legacy::{ProcessId, WindowWriteError};
 use std::cell::RefCell;
 
 /// A scripted application: the value it serves, which writes it ignores,
@@ -103,7 +103,7 @@ fn an_unwritable_application_is_reported_and_then_never_tried_again() {
     assert!(!hold.active, "nothing was turned off, so nothing is owed");
     assert_eq!(
         sink.lines(ENHANCED_UI_UNWRITABLE_MESSAGE),
-        vec![(slat_domain::DiagnosticLevel::Notice, "92002".into())]
+        vec![(crate::legacy::DiagnosticLevel::Notice, "92002".into())]
     );
 
     let calls_before = script.calls.borrow().len();
@@ -143,7 +143,7 @@ fn a_refused_restore_is_one_error_per_application() {
 
     assert_eq!(
         sink.lines(ENHANCED_UI_RESTORE_FAILED_MESSAGE),
-        vec![(slat_domain::DiagnosticLevel::Error, "92004".into())]
+        vec![(crate::legacy::DiagnosticLevel::Error, "92004".into())]
     );
     assert!(
         !*script.value.borrow(),
@@ -266,7 +266,7 @@ fn a_refused_disable_is_a_notice_and_the_restore_is_never_attempted() {
     assert!(!hold.active, "a disable that never took owes no restore");
     assert_eq!(
         sink.lines(ENHANCED_UI_UNWRITABLE_MESSAGE),
-        vec![(slat_domain::DiagnosticLevel::Notice, "91101".into())],
+        vec![(crate::legacy::DiagnosticLevel::Notice, "91101".into())],
         "one bounded Notice naming the application"
     );
 }
@@ -304,7 +304,7 @@ fn a_refused_restore_is_an_error_naming_the_application() {
 
     assert_eq!(
         sink.lines(ENHANCED_UI_RESTORE_FAILED_MESSAGE),
-        vec![(slat_domain::DiagnosticLevel::Error, "91103".into())]
+        vec![(crate::legacy::DiagnosticLevel::Error, "91103".into())]
     );
 }
 

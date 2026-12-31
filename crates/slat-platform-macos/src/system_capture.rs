@@ -19,6 +19,7 @@
 //! size the window had when the cache was filled, which is exactly the previous
 //! parking frame right after Slat resized it.
 
+use crate::legacy::{Capture, CaptureFailure, RgbaPixels, WindowId, WindowScreenshot};
 use block2::RcBlock;
 use objc2::AnyThread;
 use objc2::rc::Retained;
@@ -30,7 +31,6 @@ use objc2_screen_capture_kit::{
     SCCaptureResolutionType, SCContentFilter, SCScreenshotManager, SCShareableContent,
     SCStreamConfiguration,
 };
-use slat_domain::{Capture, CaptureFailure, RgbaPixels, WindowId, WindowScreenshot};
 use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::sync::mpsc;
@@ -346,8 +346,8 @@ mod tests {
         capture_content_size, capture_pixel_size, reject_blank_image, reject_blank_screenshot,
         screenshot_from_image, usable_content_size,
     };
+    use crate::legacy::{CaptureFailure, WindowId, WindowScreenshot};
     use crate::snapshot_image::fixtures::{bitmap, edge_sharpness, step_edge};
-    use slat_domain::{CaptureFailure, WindowId, WindowScreenshot};
 
     #[test]
     fn capture_buffer_follows_the_live_window_after_a_shrink() {
@@ -461,7 +461,7 @@ mod tests {
             data: Vec::new(),
             pixel_width: 2,
             pixel_height: 1,
-            decoded_rgba: Some(slat_domain::RgbaPixels::new(vec![0u8; 8], 2, 1)),
+            decoded_rgba: Some(crate::legacy::RgbaPixels::new(vec![0u8; 8], 2, 1)),
         };
         let error = reject_blank_screenshot(transparent, WindowId(42)).unwrap_err();
         assert!(matches!(
@@ -474,7 +474,7 @@ mod tests {
             data: Vec::new(),
             pixel_width: 1,
             pixel_height: 1,
-            decoded_rgba: Some(slat_domain::RgbaPixels::new(vec![0, 0, 0, 255], 1, 1)),
+            decoded_rgba: Some(crate::legacy::RgbaPixels::new(vec![0, 0, 0, 255], 1, 1)),
         };
         assert!(reject_blank_screenshot(visible, WindowId(42)).is_ok());
 

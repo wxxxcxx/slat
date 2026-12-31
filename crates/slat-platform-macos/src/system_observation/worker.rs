@@ -3,12 +3,12 @@ use super::ax::{
 };
 use super::shared::{ObserverCommand, ObserverShared, WorkerLoopHandle, drain_observer_events};
 use crate::accessibility;
+use crate::legacy::{ProcessId, WindowFactChange, WindowId};
 use crate::window_snapshot::WindowSnapshotCache;
 use objc2_application_services::{AXError, AXObserver};
 use objc2_core_foundation::{
     CFRetained, CFRunLoop, CFRunLoopSource, CFRunLoopSourceContext, kCFRunLoopCommonModes,
 };
-use slat_domain::{ProcessId, WindowFactChange, WindowId};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;

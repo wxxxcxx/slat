@@ -1,3 +1,7 @@
+use crate::legacy::{
+    DisplayId, ProcessId, ReadError, Rect, Window, WindowId, WindowLayer, WindowSnapshot,
+    sane_refresh_rate_hz,
+};
 use objc2_core_foundation::{
     CFArray, CFArrayCallBacks, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
 };
@@ -7,10 +11,6 @@ use objc2_core_graphics::{
     CGWindowListCreateDescriptionFromArray, CGWindowListOption, kCGWindowAlpha, kCGWindowBounds,
     kCGWindowIsOnscreen, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID,
     kCGWindowSharingState,
-};
-use slat_domain::{
-    DisplayId, ProcessId, ReadError, Rect, Window, WindowId, WindowLayer, WindowSnapshot,
-    sane_refresh_rate_hz,
 };
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -273,7 +273,7 @@ fn raw_refresh_rate_hz(display: u32) -> Option<f64> {
 /// A mode's reported rate as the value the port may answer.
 ///
 /// A mode reports `0` when the host cannot answer for that display, and a
-/// value above [`slat_domain::REFRESH_RATE_SANITY_MAX_HZ`] is an
+/// value above [`crate::legacy::REFRESH_RATE_SANITY_MAX_HZ`] is an
 /// uninitialized mode rather than a measurement. Both are read failures, not
 /// measurements, so [`sane_refresh_rate_hz`] maps them to `None` and a caller
 /// only ever sees a number it may act on.
@@ -296,7 +296,7 @@ mod tests {
         CGMainDisplayID, cg_display_id, display_refresh_rate_hz, enumerate_all,
         raw_refresh_rate_hz, window_description, window_descriptions,
     };
-    use slat_domain::{DisplayId, WindowId};
+    use crate::legacy::{DisplayId, WindowId};
 
     /// Far above any window number the WindowServer hands out in a session;
     /// a read of this ID must come back empty rather than fail.
@@ -348,7 +348,7 @@ mod tests {
         let raw = raw_refresh_rate_hz(cg_id);
         match display_refresh_rate_hz(&uuid) {
             Some(hz) => assert!(
-                hz > 0.0 && hz <= slat_domain::REFRESH_RATE_SANITY_MAX_HZ,
+                hz > 0.0 && hz <= crate::legacy::REFRESH_RATE_SANITY_MAX_HZ,
                 "rate {hz} escaped the sanity filter"
             ),
             None => assert!(

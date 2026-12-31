@@ -1,5 +1,5 @@
+use crate::legacy::{BackdropState, BackdropSurfaceKey, LogicalWindowId, ProxyInventory, SpaceId};
 use crate::{OverlayPanelFacts, UnderlayPanelAttributes};
-use slat_domain::{BackdropState, BackdropSurfaceKey, LogicalWindowId, ProxyInventory, SpaceId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One invariant a fact set can break.

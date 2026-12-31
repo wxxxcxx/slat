@@ -1,6 +1,6 @@
 use super::super::{InvalidationScope, SnapshotCacheState, WindowSnapshot};
 use super::support::{generation_snapshot, inventory_window, publish_generation};
-use slat_domain::{ProcessId, ReadError, WindowFactAge, WindowId};
+use crate::legacy::{ProcessId, ReadError, WindowFactAge, WindowId};
 
 /// ADR-0034: a window this generation did not enumerate keeps its
 /// Accessibility facts but every inventory/AppKit field is refreshed, so
@@ -8,7 +8,7 @@ use slat_domain::{ProcessId, ReadError, WindowFactAge, WindowId};
 #[test]
 fn a_retained_fact_refreshes_on_screen_and_hidden_from_the_current_generation() {
     let mut state = SnapshotCacheState::default();
-    let rect = slat_domain::Rect::new(10.0, 20.0, 300.0, 400.0);
+    let rect = crate::legacy::Rect::new(10.0, 20.0, 300.0, 400.0);
     let first = publish_generation(
         &mut state,
         generation_snapshot(
@@ -66,7 +66,7 @@ fn a_window_absent_from_a_successful_inventory_is_pruned() {
         &mut state,
         generation_snapshot(
             vec![inventory_window(WindowId(7), ProcessId(1), true)],
-            &[(WindowId(7), slat_domain::Rect::new(0.0, 0.0, 10.0, 10.0))],
+            &[(WindowId(7), crate::legacy::Rect::new(0.0, 0.0, 10.0, 10.0))],
             &[],
         ),
     );
@@ -83,7 +83,7 @@ fn a_window_absent_from_a_successful_inventory_is_pruned() {
 #[test]
 fn a_failed_generation_neither_prunes_nor_ages_the_ledger() {
     let mut state = SnapshotCacheState::default();
-    let rect = slat_domain::Rect::new(0.0, 0.0, 40.0, 50.0);
+    let rect = crate::legacy::Rect::new(0.0, 0.0, 40.0, 50.0);
     let first = publish_generation(
         &mut state,
         generation_snapshot(
@@ -136,7 +136,7 @@ fn a_reused_window_id_does_not_inherit_retained_facts() {
         &mut state,
         generation_snapshot(
             vec![inventory_window(WindowId(7), ProcessId(1), true)],
-            &[(WindowId(7), slat_domain::Rect::new(0.0, 0.0, 10.0, 10.0))],
+            &[(WindowId(7), crate::legacy::Rect::new(0.0, 0.0, 10.0, 10.0))],
             &[],
         ),
     );
@@ -164,7 +164,7 @@ fn retained_facts_never_enter_the_current_fact_map() {
         &mut state,
         generation_snapshot(
             vec![inventory_window(WindowId(7), ProcessId(1), true)],
-            &[(WindowId(7), slat_domain::Rect::new(0.0, 0.0, 10.0, 10.0))],
+            &[(WindowId(7), crate::legacy::Rect::new(0.0, 0.0, 10.0, 10.0))],
             &[],
         ),
     );
@@ -199,7 +199,7 @@ fn a_rejected_older_generation_leaves_the_ledger_untouched() {
         &mut state,
         generation_snapshot(
             vec![inventory_window(WindowId(7), ProcessId(1), true)],
-            &[(WindowId(7), slat_domain::Rect::new(0.0, 0.0, 10.0, 10.0))],
+            &[(WindowId(7), crate::legacy::Rect::new(0.0, 0.0, 10.0, 10.0))],
             &[],
         ),
     );

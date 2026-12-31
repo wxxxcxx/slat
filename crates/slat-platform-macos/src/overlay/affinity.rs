@@ -1,5 +1,5 @@
+use crate::legacy::{DisplayAndSpaceReading, DisplayInfo, SpaceId, WindowId};
 use crate::skylight;
-use slat_domain::{DisplayAndSpaceReading, DisplayInfo, SpaceId, WindowId};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 

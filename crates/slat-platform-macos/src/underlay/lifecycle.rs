@@ -2,11 +2,11 @@ use super::panel::UnderlayPanel;
 use super::plan::{UnderlayPlan, panel_frame};
 use super::presenter::SystemUnderlay;
 use super::types::UnderlayError;
-use crate::overlay::{AffinityVerdict, window_spaces};
-use crate::presentation;
-use slat_domain::{
+use crate::legacy::{
     BackdropSurface, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, SpaceId,
 };
+use crate::overlay::{AffinityVerdict, window_spaces};
+use crate::presentation;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -55,7 +55,7 @@ impl SystemUnderlay {
                 // panel absent instead of creating windows that must not draw.
                 return;
             }
-            let level = presentation::window_level(slat_domain::BACKDROP_BAND_WINDOW_LEVEL);
+            let level = presentation::window_level(crate::legacy::BACKDROP_BAND_WINDOW_LEVEL);
             let behavior = presentation::behavior(self.presentation.collection_behavior);
             match UnderlayPanel::new(self.marker, frame, level, behavior) {
                 Ok(panel) => {

@@ -1,6 +1,6 @@
 //! The size limits one clamped frame write applies to the size axis.
 
-use slat_domain::{Rect, WindowLimits};
+use crate::legacy::{Rect, WindowLimits};
 
 pub(crate) fn clamp_frame(frame: Rect, limits: WindowLimits) -> Rect {
     Rect::new(
@@ -25,7 +25,7 @@ fn clamp_axis(value: f64, minimum: Option<f64>, maximum: Option<f64>) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::clamp_frame;
-    use slat_domain::{Rect, WindowLimits};
+    use crate::legacy::{Rect, WindowLimits};
 
     /// A clamped frame keeps the target origin and clamps only the size.
     #[test]

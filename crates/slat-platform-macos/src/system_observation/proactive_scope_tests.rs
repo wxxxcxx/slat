@@ -3,7 +3,7 @@ use super::proactive::{
     ApplicationRole, MAX_PROACTIVE_APPLICATIONS, ObservationTrigger, ProactiveAdmission,
     admit_proactive,
 };
-use slat_domain::{ProcessId, WindowObserving};
+use crate::legacy::{ProcessId, WindowObserving};
 
 #[test]
 fn startup_scope_covers_foreground_applications_only() {

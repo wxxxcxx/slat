@@ -1,6 +1,6 @@
 use super::super::{StandInHost, StandInHostPorts};
-use slat_domain::LogicalWindowId;
-use slat_domain::{
+use crate::legacy::LogicalWindowId;
+use crate::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProxyFacts, ProxyInventory, Rect,
     SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation, StandInMode,
     StandInPresenter, WindowId, WindowScreenshot, WindowWriteError, WindowWriting, WriteIntent,
@@ -49,8 +49,8 @@ impl StandInPresentationSuppression for ControlGrace {
 pub(super) struct RecordingDiagnostics(pub(super) Rc<RefCell<Vec<DiagnosticEvent>>>);
 
 impl DiagnosticsReporting for RecordingDiagnostics {
-    fn category(&self) -> slat_domain::DiagnosticCategory {
-        slat_domain::DiagnosticCategory::StandinSpace
+    fn category(&self) -> crate::legacy::DiagnosticCategory {
+        crate::legacy::DiagnosticCategory::StandinSpace
     }
 
     fn is_enabled(&self, level: DiagnosticLevel) -> bool {

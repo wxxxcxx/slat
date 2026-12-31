@@ -13,10 +13,10 @@
 //! `rest` colors nothing on screen — it only seeds the first interpolated
 //! frame.
 
+use crate::legacy::{PresentationColor, SlotDragHandlePresentationSpec};
 use objc2::rc::Retained;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
-use slat_domain::{PresentationColor, SlotDragHandlePresentationSpec};
 
 use super::overlay::place_layer;
 
@@ -181,8 +181,8 @@ mod tests {
         GripVisualState, apply_state, dot_centers, fit_rendered_size, grip_state_color,
         slot_grip_layer,
     };
+    use crate::legacy::{InteractionPresentationSpec, PresentationColor};
     use objc2_core_graphics::CGColor;
-    use slat_domain::{InteractionPresentationSpec, PresentationColor};
 
     /// ADR-0043 §3: the three states map to the spec's color table, nothing
     /// else decides a grip color.

@@ -3,7 +3,7 @@ use super::facts::slot_handle_layer_visible;
 use super::panel::without_implicit_animations;
 use super::surface::overlay_decorations;
 use super::window::slot_handle_facts;
-use slat_domain::{
+use crate::legacy::{
     BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, LogicalWindowId,
     Rect, SlotDragHandlePlacement,
 };
@@ -202,7 +202,7 @@ fn the_active_drag_target_is_a_veil_with_an_accent_hairline_and_a_swap_badge() {
     let style = presentation.style(BackdropState::DragTargetActive);
     assert_eq!(
         style.border,
-        slat_domain::BackdropColor::Semantic(slat_domain::PresentationColor::Accent)
+        crate::legacy::BackdropColor::Semantic(crate::legacy::PresentationColor::Accent)
     );
 }
 
@@ -478,7 +478,7 @@ fn the_handle_layer_draws_only_with_capability_reveal_and_an_uncovered_pixel() {
 #[test]
 fn panel_facts_report_the_handle_layer_visibility_separately_from_the_verdict() {
     let placement = SlotDragHandlePlacement {
-        space_id: slat_domain::SpaceId(1),
+        space_id: crate::legacy::SpaceId(1),
         source_slot: 0,
         source_window: LogicalWindowId(1),
         slot_rect: Rect::new(0.0, 40.0, 400.0, 300.0),

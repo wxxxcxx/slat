@@ -3,7 +3,7 @@ use super::super::readback::{menu_bar_is_stale, readback_settled};
 use super::super::switch::{
     SyntheticInputWait, chained_gesture_delta, mode_needs_dispatch_wait, settle_after_post,
 };
-use slat_domain::{DisplayId, SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome, SpaceType};
+use crate::legacy::{DisplayId, SpaceId, SpaceSwitchAnimation, SpaceSwitchOutcome, SpaceType};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};

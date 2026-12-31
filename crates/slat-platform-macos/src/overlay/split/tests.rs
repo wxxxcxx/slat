@@ -6,13 +6,13 @@
 //! between the two.
 
 use super::{SplitMembers, revealed_hot_zones};
-use objc2::rc::Retained;
-use objc2_core_foundation::CGPoint;
-use objc2_quartz_core::{CAGradientLayer, CALayer};
-use slat_domain::{
+use crate::legacy::{
     InteractionPresentationSpec, NodeId, Rect, SpaceId, SplitDividerState, SplitHandlePlacement,
     SplitOrientation,
 };
+use objc2::rc::Retained;
+use objc2_core_foundation::CGPoint;
+use objc2_quartz_core::{CAGradientLayer, CALayer};
 
 fn placement(state: SplitDividerState, reachable: &[Rect]) -> SplitHandlePlacement {
     SplitHandlePlacement {

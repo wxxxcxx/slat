@@ -6,7 +6,7 @@ use super::shared::{
 };
 use super::worker::unregistered_candidates;
 use crate::accessibility::AXWindowFacts;
-use slat_domain::{ProcessId, WindowFactChange, WindowId, WindowObserving};
+use crate::legacy::{ProcessId, WindowFactChange, WindowId, WindowObserving};
 use std::cell::RefCell;
 use std::rc::Rc;
 

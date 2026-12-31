@@ -5,12 +5,12 @@
 //! `ControlAction` results and keeps the writer/grace confirmation chain.
 
 use super::host::StandInHost;
-use crate::standin_controls::layout::standin_control_cluster;
-use slat_core::{LogicalWindowId, Point, WindowId};
-use slat_domain::{
+use crate::legacy::{
     StandInControl, StandInControlAction, StandInControlCapabilities, StandInControlState,
     StandInControlsPresentation, StandInControlsPresentationSpec,
 };
+use crate::standin_controls::layout::standin_control_cluster;
+use slat_core::{LogicalWindowId, Point, WindowId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) const MAX_CAPABILITY_READS_PER_RECONCILE: usize = 2;

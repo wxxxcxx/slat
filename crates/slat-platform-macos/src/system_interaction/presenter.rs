@@ -1,13 +1,13 @@
 use super::types::{InteractionWindowAttributes, window_attributes};
-use crate::overlay::{OverlayPanelFacts, OverlayWindow, SpaceAffinity};
-use crate::toast::{ToastPresenter, ToastWindowFacts};
-use objc2::MainThreadMarker;
-use objc2_app_kit::NSCursor;
-use slat_domain::{
+use crate::legacy::{
     BackdropPresentationSpec, BackdropSurface, DiagnosticEvent, DiagnosticLevel,
     DiagnosticsReporting, InteractionPresentationSpec, PointerCursor, Rect,
     SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, ToastWindowPresentationSpec,
 };
+use crate::overlay::{OverlayPanelFacts, OverlayWindow, SpaceAffinity};
+use crate::toast::{ToastPresenter, ToastWindowFacts};
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSCursor;
 use std::collections::BTreeMap;
 
 /// Production overlays for transient feedback, plus cursor coordination.
@@ -256,7 +256,7 @@ impl SystemInteraction {
     /// The daemon calls this on the refresh paths that already read the
     /// display inventory, so the Toast windows follow display hot-plug and
     /// resolution changes without an extra system call of their own.
-    pub fn sync_toast_displays(&mut self, displays: &[(slat_domain::DisplayId, Rect)]) {
+    pub fn sync_toast_displays(&mut self, displays: &[(crate::legacy::DisplayId, Rect)]) {
         if let Err(error) = self.toast_presenter.sync_displays(self.marker, displays) {
             self.report_toast_failure(None, error);
         }
@@ -273,11 +273,11 @@ impl SystemInteraction {
     /// ignores mouse events unconditionally.
     pub fn present_toast(
         &mut self,
-        display: &slat_domain::DisplayId,
+        display: &crate::legacy::DisplayId,
         display_frame: Rect,
         visible_frame: Rect,
-        text: &slat_domain::ToastText,
-        spec: &slat_domain::ToastPresentationSpec,
+        text: &crate::legacy::ToastText,
+        spec: &crate::legacy::ToastPresentationSpec,
     ) {
         let result = self.toast_presenter.present_toast(
             self.marker,
@@ -301,7 +301,7 @@ impl SystemInteraction {
     /// Report one Toast failure on the existing `desktop` diagnostics sink.
     /// A Toast failure never disables the Overlay's handles: the two
     /// presenters are independent.
-    fn report_toast_failure(&mut self, display: Option<&slat_domain::DisplayId>, error: String) {
+    fn report_toast_failure(&mut self, display: Option<&crate::legacy::DisplayId>, error: String) {
         self.last_error = Some(error.clone());
         if let Some(diagnostics) = &self.diagnostics {
             let mut fields = BTreeMap::new();

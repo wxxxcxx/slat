@@ -3,8 +3,8 @@
 //! The C callback enqueues on an unbounded channel; a relay thread drains it
 //! into a thread-safe event sink that forwards to the daemon input channel.
 
+use crate::legacy::{DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, SystemEvent};
 use crate::skylight::{HandoverNotify, subscribe_handover_notifications};
-use slat_domain::{DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, SystemEvent};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;

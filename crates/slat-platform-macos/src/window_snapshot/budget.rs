@@ -1,4 +1,4 @@
-use slat_domain::ProcessId;
+use crate::legacy::ProcessId;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 

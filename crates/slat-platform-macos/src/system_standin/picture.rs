@@ -6,6 +6,7 @@
 //! capture so a repeated present does no extra work, and it is always the
 //! sharp capture: the whole-picture Gaussian blur was removed in Item 202.
 
+use crate::legacy::WindowScreenshot;
 use crate::snapshot_image;
 use objc2::AnyThread;
 use objc2::rc::Retained;
@@ -13,7 +14,6 @@ use objc2_app_kit::NSImage;
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGImage;
 use objc2_foundation::NSSize;
-use slat_domain::WindowScreenshot;
 
 /// A decoded capture, ready for both the picture view and the band's crop.
 pub(super) struct DecodedPicture {
@@ -89,7 +89,7 @@ impl SnapshotPictureCache {
         NSImage::initWithCGImage_size(NSImage::alloc(), image, Self::point_size(screenshot))
     }
 
-    fn wrap_rgba(pixels: &slat_domain::RgbaPixels) -> Option<CFRetained<CGImage>> {
+    fn wrap_rgba(pixels: &crate::legacy::RgbaPixels) -> Option<CFRetained<CGImage>> {
         if !pixels.is_well_formed() {
             return None;
         }

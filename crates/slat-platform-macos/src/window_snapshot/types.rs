@@ -1,6 +1,6 @@
 use super::budget::{SNAPSHOT_GENERATION_BUDGET, SNAPSHOT_PID_BUDGET};
 use crate::accessibility::AXWindowFacts;
-use slat_domain::{ProcessId, ReadError, RecentWindowSnapshot, Window, WindowFactAge, WindowId};
+use crate::legacy::{ProcessId, ReadError, RecentWindowSnapshot, Window, WindowFactAge, WindowId};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -240,7 +240,7 @@ impl InvalidationScope {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RecentWindowFact {
-    pub(crate) frame: Option<slat_domain::Rect>,
+    pub(crate) frame: Option<crate::legacy::Rect>,
     pub(crate) is_full_screen: bool,
     pub(crate) snapshot: RecentWindowSnapshot,
 }

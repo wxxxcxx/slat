@@ -4,13 +4,14 @@
 //! - High-frequency `Info` status hints replace the previous `Info` toast
 //!   in-place so rapid Space/ratio switches never spam the screen.
 //! - `Success`, `Warning`, and `Error` notifications overlap on top of older
-//!   cards with a small vertical offset (up to [`slat_domain::TOAST_MAX_STACK`])
+//!   cards with a small vertical offset (up to [`crate::legacy::TOAST_MAX_STACK`])
 //!   so an error/warning is not immediately evicted by a casual Space switch.
 //! - Each card's Core Animation delegate removes its own view/layer when the
 //!   lifetime ends, leaving an idle Toast window completely empty with zero
 //!   timers.
 
 use super::card::build_toast_card;
+use crate::legacy::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec, ToastText};
 use crate::overlay::engine_layer_frame;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
@@ -18,7 +19,6 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::NSView;
 use objc2_foundation::NSString;
 use objc2_quartz_core::{CAAnimation, CAAnimationDelegate, CALayer};
-use slat_domain::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec, ToastText};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -255,8 +255,8 @@ impl ToastDelegate {
 #[cfg(test)]
 mod tests {
     use super::{Toast, ToastRegistry};
+    use crate::legacy::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec};
     use objc2_quartz_core::CALayer;
-    use slat_domain::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec};
     use std::cell::RefCell;
     use std::rc::Rc;
 

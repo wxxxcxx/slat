@@ -1,8 +1,8 @@
 use super::state::{RetainedWindowFacts, SnapshotCacheState};
+use crate::legacy::{ProcessId, RecentWindowSnapshot, Window, WindowFactAge, WindowId};
 use crate::window_snapshot::types::{
     InvalidationScope, RecentFocusedWindow, RecentWindowFact, RefreshRequest, WindowSnapshot,
 };
-use slat_domain::{ProcessId, RecentWindowSnapshot, Window, WindowFactAge, WindowId};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -43,7 +43,7 @@ impl SnapshotCacheState {
                     id: focused.window_id,
                     pid: focused.pid,
                     app_name: None,
-                    layer: slat_domain::WindowLayer::Normal,
+                    layer: crate::legacy::WindowLayer::Normal,
                     is_on_screen: true,
                     snapshot: None,
                     cg_bounds: None,

@@ -7,9 +7,9 @@ use super::element::{
     application_element_with_timeout, bounded_messaging_timeout,
 };
 use super::limits::{MAX_SIZE_AVAILABILITY, MIN_SIZE_AVAILABILITY};
+use crate::legacy::{LiveWindow, ProcessId, ReadError, Window, WindowId};
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::{CFArray, CFRetained, CFType};
-use slat_domain::{LiveWindow, ProcessId, ReadError, Window, WindowId};
 use std::ptr::NonNull;
 use std::time::Duration;
 
@@ -341,7 +341,7 @@ pub(crate) fn focused_live_window() -> Result<Option<LiveWindow>, ReadError> {
             id: window_id,
             pid,
             app_name: None,
-            layer: slat_domain::WindowLayer::Normal,
+            layer: crate::legacy::WindowLayer::Normal,
             is_on_screen: true,
             snapshot: None,
             cg_bounds: None,

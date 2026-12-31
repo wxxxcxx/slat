@@ -1,6 +1,6 @@
 use super::presenter::SystemInteraction;
+use crate::legacy::{DiagnosticEvent, DiagnosticLevel, DisplayAndSpaceReading, Rect, SpaceId};
 use crate::overlay::{AffinityVerdict, OverlayWindow, visible_space_set, window_spaces};
-use slat_domain::{DiagnosticEvent, DiagnosticLevel, DisplayAndSpaceReading, Rect, SpaceId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -78,7 +78,7 @@ impl SystemInteraction {
             .map(|spaces| spaces.contains(&space));
         if let Some(display) = displays
             .as_deref()
-            .and_then(|displays| slat_domain::owner_display(displays, space))
+            .and_then(|displays| crate::legacy::owner_display(displays, space))
             // The ownership rule also names a display for a background Space;
             // overlay creation is a Visible Space path, so the owner is only
             // used while it is actually showing this Space.

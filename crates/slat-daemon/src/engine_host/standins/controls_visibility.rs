@@ -26,10 +26,6 @@ where
         }
     }
 
-    pub(super) fn clear_standin_control_hover(&mut self) {
-        self.standins.clear_control_hover(self.focus_event());
-    }
-
     pub(in crate::engine_host) fn present_standin_controls(&mut self, window: LogicalWindowId) {
         self.standins
             .present_controls_cluster(window, self.focus_event());

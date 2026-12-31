@@ -4,13 +4,13 @@ use super::attributes::{
 };
 use super::element::{CONTROL_BUTTON_MESSAGING_TIMEOUT_SECONDS, MESSAGING_TIMEOUT_SECONDS};
 use super::window::locate_window;
-use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
-use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType};
-use objc2_foundation::{NSPoint, NSSize};
-use slat_domain::{
+use crate::legacy::{
     ControlAvailability, ProcessId, ReadError, StandInControlCapabilities, WindowControlState,
     WindowId, WindowWriteError,
 };
+use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
+use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType};
+use objc2_foundation::{NSPoint, NSSize};
 use std::ptr::{self, NonNull};
 
 /// Read the traffic-light capabilities of one window without pressing
@@ -139,7 +139,7 @@ fn button_supports_press(button: &AXUIElement) -> Result<bool, ReadError> {
 pub(crate) fn set_position(
     element: &AXUIElement,
     name: &str,
-    origin: slat_domain::Point,
+    origin: crate::legacy::Point,
 ) -> Result<(), WindowWriteError> {
     let mut point = NSPoint::new(origin.x, origin.y);
     let value = unsafe { AXValue::new(AXValueType::CGPoint, NonNull::from(&mut point).cast()) }
@@ -150,7 +150,7 @@ pub(crate) fn set_position(
 pub(crate) fn set_size(
     element: &AXUIElement,
     name: &str,
-    size: slat_domain::Size,
+    size: crate::legacy::Size,
 ) -> Result<(), WindowWriteError> {
     let mut ns_size = NSSize::new(size.width, size.height);
     let value = unsafe { AXValue::new(AXValueType::CGSize, NonNull::from(&mut ns_size).cast()) }

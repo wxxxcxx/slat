@@ -1,5 +1,5 @@
 use super::types::{LayerFacts, LayerRule, LayerViolation, SpaceLayerFacts};
-use slat_domain::{BackdropState, BackdropSurfaceKey};
+use crate::legacy::{BackdropState, BackdropSurfaceKey};
 use std::collections::BTreeMap;
 
 /// Name every broken invariant. An empty result means the boards are as good

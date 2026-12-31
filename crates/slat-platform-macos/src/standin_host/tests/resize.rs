@@ -4,7 +4,7 @@ use super::support::legacy_surface_to_logical;
 use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, screenshot,
 };
-use slat_domain::{
+use crate::legacy::{
     DiagnosticLevel, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
 };
 use slat_platform_api::ParkingSuppressionOwner;

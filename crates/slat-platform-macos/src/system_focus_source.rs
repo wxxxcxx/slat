@@ -14,7 +14,7 @@
 //! thread, which is why the drain itself is a plain function keyed by an id
 //! (the same shape the window observer's frontend registry uses).
 
-use slat_domain::{FOCUS_CHANGE_DEBOUNCE, SystemEvent};
+use crate::legacy::{FOCUS_CHANGE_DEBOUNCE, SystemEvent};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -149,7 +149,7 @@ fn drain_focus_source(source_id: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slat_domain::WindowId;
+    use crate::legacy::WindowId;
 
     #[test]
     fn one_pending_drain_covers_a_burst_of_notifications() {

@@ -6,7 +6,7 @@ use super::parking_lease::{ParkingLeases, ParkingSuppressionOwner, SuppressionHa
 use super::runtime::SnapshotRuntime;
 use super::snapshot_coordinator::SnapshotCoordinator;
 use super::space::StandInSpaceReconciler;
-use slat_domain::{
+use crate::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,
     LogicalWindowId, Point, ProxyInventory, Rect, SnapshotTarget, StandIn, StandInContent,
     StandInPresenter, WindowId, WindowReading, WindowWriting,
@@ -67,7 +67,7 @@ impl StandInHost {
             space_reconciler: StandInSpaceReconciler::default(),
             default_test_ports: false,
             controls: StandInControlsState::new(
-                slat_domain::StandInControlsPresentationSpec::default(),
+                crate::legacy::StandInControlsPresentationSpec::default(),
             ),
         }
     }

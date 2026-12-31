@@ -2,14 +2,14 @@ use super::desktop::SystemDesktop;
 use crate::accessibility;
 use crate::appkit;
 use crate::cg;
-use crate::skylight;
-use crate::window_snapshot::InvalidationScope;
-use crate::window_space_worker;
-use slat_domain::{
+use crate::legacy::{
     DisplayAndSpaceReading, DisplayId, DisplayInfo, PermissionReading, PermissionStatus,
     PointerReading, PointerWriting, ReadError, SpaceId, SpaceInfo, SpaceSwitchOutcome,
     SpaceSwitching, WindowId, WindowSpaceMoveOutcome, WindowSpaceMoving,
 };
+use crate::skylight;
+use crate::window_snapshot::InvalidationScope;
+use crate::window_space_worker;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
@@ -113,13 +113,13 @@ impl DisplayAndSpaceReading for SystemDesktop {
 }
 
 impl PointerReading for SystemDesktop {
-    fn pointer_location(&self) -> Result<slat_domain::Point, ReadError> {
+    fn pointer_location(&self) -> Result<crate::legacy::Point, ReadError> {
         appkit::pointer_location().map_err(ReadError::Unavailable)
     }
 }
 
 impl PointerWriting for SystemDesktop {
-    fn warp_pointer(&self, point: slat_domain::Point) -> Result<(), ReadError> {
+    fn warp_pointer(&self, point: crate::legacy::Point) -> Result<(), ReadError> {
         let result = objc2_core_graphics::CGWarpMouseCursorPosition(
             objc2_core_foundation::CGPoint::new(point.x, point.y),
         );
@@ -150,7 +150,7 @@ impl SpaceSwitching for SystemDesktop {
         &self,
         space: SpaceId,
         display: &DisplayId,
-        mode: slat_domain::SpaceSwitchAnimation,
+        mode: crate::legacy::SpaceSwitchAnimation,
         duration_ms: u32,
         origin: Option<SpaceId>,
     ) -> SpaceSwitchOutcome {
@@ -168,8 +168,8 @@ impl SpaceSwitching for SystemDesktop {
 }
 
 pub(super) fn rects_intersect(
-    display: slat_domain::Rect,
-    window: Option<slat_domain::Rect>,
+    display: crate::legacy::Rect,
+    window: Option<crate::legacy::Rect>,
 ) -> bool {
     let Some(window) = window else {
         return false;

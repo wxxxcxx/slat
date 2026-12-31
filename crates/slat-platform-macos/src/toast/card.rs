@@ -3,6 +3,10 @@
 //! crisp border, soft shadow, SF Symbol semantic badge, and title/detail text.
 
 use super::style::card_lifetime_animation;
+use crate::legacy::{
+    BackdropPaint, TOAST_DETAIL_FONT_SIZE, TOAST_ICON_BADGE_SIZE, TOAST_ICON_TEXT_GAP,
+    TOAST_SHADOW_COLOR, TOAST_TITLE_FONT_SIZE, ToastLevel, ToastPresentationSpec, ToastText,
+};
 use crate::overlay::without_implicit_animations;
 use crate::presentation;
 use objc2::rc::Retained;
@@ -15,10 +19,6 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::{CAAnimationGroup, CALayer};
-use slat_domain::{
-    BackdropPaint, TOAST_DETAIL_FONT_SIZE, TOAST_ICON_BADGE_SIZE, TOAST_ICON_TEXT_GAP,
-    TOAST_SHADOW_COLOR, TOAST_TITLE_FONT_SIZE, ToastLevel, ToastPresentationSpec, ToastText,
-};
 
 /// One built native notification card and its Core Animation lifetime group.
 pub(super) struct ToastCard {

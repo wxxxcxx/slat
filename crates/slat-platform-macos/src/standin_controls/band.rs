@@ -1,4 +1,8 @@
 use super::layout::standin_control_plateau_size;
+use crate::legacy::{
+    BAND_VEIL_PLATEAU_TRANSITION, PresentationColor, StandInControl,
+    StandInControlsPresentationSpec,
+};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::NSImage;
@@ -9,10 +13,6 @@ use objc2_core_graphics::{
 };
 use objc2_image_io::CGImageSource;
 use slat_core::{Rect, Size};
-use slat_domain::{
-    BAND_VEIL_PLATEAU_TRANSITION, PresentationColor, StandInControl,
-    StandInControlsPresentationSpec,
-};
 
 /// The band's crop of the stretched snapshot. The stand-in stretches the
 /// screenshot across its bounds, so the band's top-left rect maps linearly
@@ -188,7 +188,7 @@ pub(super) fn ramp_image(
     }
     let color = spec.band_veil_color;
     let (red, green, blue) = match color {
-        slat_domain::PresentationColor::Rgba(red, green, blue, _) => (red, green, blue),
+        crate::legacy::PresentationColor::Rgba(red, green, blue, _) => (red, green, blue),
         _ => (28, 28, 30),
     };
     for y in 0..height {

@@ -1,4 +1,5 @@
 use super::types::{ActionCallback, LocalMonitorBackend, SessionTapBackend};
+use crate::legacy::{KeyBindingTable, KeyModifiers};
 use block2::RcBlock;
 use objc2::{rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
@@ -7,7 +8,6 @@ use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions,
     CGEventTapPlacement, CGEventTapProxy, CGEventType,
 };
-use slat_domain::{KeyBindingTable, KeyModifiers};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::NonNull;

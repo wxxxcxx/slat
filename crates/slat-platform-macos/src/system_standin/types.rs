@@ -1,6 +1,6 @@
+use crate::legacy::{ProcessId, Rect, StandInControl, StandInMode, WindowId};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSImageScaling, NSImageView, NSView, NSVisualEffectView};
-use slat_domain::{ProcessId, Rect, StandInControl, StandInMode, WindowId};
 use std::collections::BTreeMap;
 
 use super::chrome::ResidentChromeLayers;

@@ -3,7 +3,7 @@
 
 use super::presenter::SystemStandInPresenter;
 use crate::identity_bridge::legacy_logical_to_surface;
-use slat_domain::{StandIn, StandInPresenter, WindowId};
+use crate::legacy::{StandIn, StandInPresenter, WindowId};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy)]
@@ -75,7 +75,7 @@ pub(super) fn advance_fades(presenter: &mut SystemStandInPresenter, now: Instant
         } else {
             (elapsed.as_secs_f64() / fade.duration.as_secs_f64()).clamp(0.0, 1.0)
         };
-        let eased = slat_domain::ease_out_cubic(progress);
+        let eased = crate::legacy::ease_out_cubic(progress);
         let alpha = (1.0 - eased).clamp(0.0, 1.0);
         if let Some(proxy) = presenter.proxies.get(surface) {
             proxy.retained_window().setAlphaValue(alpha);

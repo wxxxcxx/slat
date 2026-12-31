@@ -1,7 +1,7 @@
 //! Locating a window's AX element, split from the writer so the write paths
 //! stay readable.
 
-use slat_domain::{ProcessId, WindowId, WindowWriteError};
+use crate::legacy::{ProcessId, WindowId, WindowWriteError};
 
 pub(super) type AXElement =
     objc2_core_foundation::CFRetained<objc2_application_services::AXUIElement>;
@@ -56,9 +56,9 @@ pub(super) fn element(window_id: WindowId) -> Result<AXElement, WindowWriteError
     element_for_pid(pid, window_id)
 }
 
-pub(super) fn map_read_error(error: slat_domain::ReadError) -> WindowWriteError {
+pub(super) fn map_read_error(error: crate::legacy::ReadError) -> WindowWriteError {
     match error {
-        slat_domain::ReadError::AccessibilityDenied => WindowWriteError::AccessibilityDenied,
+        crate::legacy::ReadError::AccessibilityDenied => WindowWriteError::AccessibilityDenied,
         other => WindowWriteError::Platform(other.to_string()),
     }
 }

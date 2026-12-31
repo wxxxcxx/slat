@@ -1,5 +1,5 @@
+use crate::legacy::{ProcessId, Window};
 use crate::window_snapshot::types::{EnumerationGapReason, WindowEnumerationGap};
-use slat_domain::{ProcessId, Window};
 use std::collections::HashMap;
 
 /// Shortest extent that still describes a real application window.
@@ -74,7 +74,7 @@ pub(in crate::window_snapshot) fn on_screen_window_counts(
 }
 
 fn is_real_window(window: &Window) -> bool {
-    window.layer == slat_domain::WindowLayer::Normal
+    window.layer == crate::legacy::WindowLayer::Normal
         && window.cg_bounds.is_some_and(|bounds| {
             bounds.size.width >= MIN_REAL_WINDOW_EXTENT
                 && bounds.size.height >= MIN_REAL_WINDOW_EXTENT

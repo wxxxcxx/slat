@@ -24,8 +24,8 @@
 //! once per application and diagnosed once, so an application that genuinely
 //! ignores the attribute costs one read for the whole process lifetime.
 
+use crate::legacy::{ProcessId, WindowWriteError};
 use objc2_application_services::AXUIElement;
-use slat_domain::{ProcessId, WindowWriteError};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 

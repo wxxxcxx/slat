@@ -1,8 +1,8 @@
+use crate::legacy::Rect;
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{NSBackingStoreType, NSColor, NSPanel, NSWindowLevel, NSWindowStyleMask};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CATransaction};
-use slat_domain::Rect;
 
 /// Run a layer mutation with Core Animation's implicit animation turned off.
 ///

@@ -11,7 +11,7 @@ mod readback;
 mod tests;
 
 use crate::accessibility;
-use slat_domain::{
+use crate::legacy::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, SpaceId, WindowWriteError,
 };
 use std::time::{Duration, Instant};
@@ -59,9 +59,9 @@ fn move_from_api_error(error: api::ApiError) -> MoveSpaceOutcome {
     }
 }
 
-fn ax_failure(error: slat_domain::ReadError) -> StepFailure {
+fn ax_failure(error: crate::legacy::ReadError) -> StepFailure {
     match error {
-        slat_domain::ReadError::AccessibilityDenied => StepFailure::Unsupported,
+        crate::legacy::ReadError::AccessibilityDenied => StepFailure::Unsupported,
         _ => StepFailure::Failed,
     }
 }

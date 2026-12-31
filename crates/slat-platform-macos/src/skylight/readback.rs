@@ -1,5 +1,5 @@
 use super::api::{ManagedDisplaySpaces, spaces_for_window};
-use slat_domain::{DisplayId, SpaceId};
+use crate::legacy::{DisplayId, SpaceId};
 use std::collections::BTreeSet;
 
 /// The WindowServer's menu-bar window for one Space. Two of these on screen at

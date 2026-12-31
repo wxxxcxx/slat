@@ -7,7 +7,7 @@
 
 use super::support::legacy_surface_to_logical;
 use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
-use slat_domain::{Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId};
+use crate::legacy::{Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId};
 use slat_platform_api::SnapshotWorkerEvent;
 use std::cell::RefCell;
 use std::rc::Rc;

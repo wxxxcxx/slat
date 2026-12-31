@@ -6,11 +6,11 @@
 //! handover events with an explicit diagnostic; `AXTabGroup` continuity keeps
 //! working unchanged.
 
-use libloading::Library;
-use slat_domain::{
+use crate::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, SpaceId, SurfaceId, SystemEvent,
     WindowId,
 };
+use libloading::Library;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::io::Write;

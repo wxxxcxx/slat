@@ -1,7 +1,7 @@
 //! Transitional 1:1 bridge between OS surface identity and logical identity.
 //! Ticket 02 replaces these with `WindowIdentityRegistry` resolution.
 
-use slat_domain::{LogicalWindowId, WindowId};
+use crate::legacy::{LogicalWindowId, WindowId};
 
 pub(crate) fn legacy_surface_to_logical(surface: WindowId) -> LogicalWindowId {
     LogicalWindowId(u64::from(surface.0))

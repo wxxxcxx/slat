@@ -3,7 +3,7 @@ use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, managed_with_diagnostics,
     screenshot,
 };
-use slat_domain::{
+use crate::legacy::{
     DiagnosticLevel, Rect, Size, SnapshotTarget, StandInContent, StandInControl,
     StandInControlState, StandInControlsPresentation, StandInMode, StandInPresenter, WindowId,
 };

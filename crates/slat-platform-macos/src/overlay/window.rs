@@ -5,16 +5,16 @@ use super::split::SplitMembers;
 use super::surface::{DecorationLayer, estimated_surface_bytes, overlay_decorations};
 use super::swap_badge::SwapBadge;
 use crate::interaction_input::{InteractionContentView, ShapeState};
+use crate::legacy::{
+    BackdropPresentationSpec, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec,
+    Rect, SlotDragHandlePlacement, SpaceId, SplitHandlePlacement,
+};
 use crate::presentation;
 use crate::slot_grip;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::NSPanel;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
-use slat_domain::{
-    BackdropPresentationSpec, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec,
-    Rect, SlotDragHandlePlacement, SpaceId, SplitHandlePlacement,
-};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -176,7 +176,7 @@ impl OverlayWindow {
 /// layer that drew without permission, and reporting the layer alone would
 /// hide a reveal that never reached the screen.
 pub(crate) fn slot_handle_facts(
-    placement: &slat_domain::SlotDragHandlePlacement,
+    placement: &crate::legacy::SlotDragHandlePlacement,
     handles_enabled: bool,
     layer_visible: bool,
     input_shape_rects: Vec<Rect>,

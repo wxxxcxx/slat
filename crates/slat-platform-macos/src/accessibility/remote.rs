@@ -3,9 +3,9 @@ use super::attributes::{
     string_attribute, window_id_of,
 };
 use super::element::{MESSAGING_TIMEOUT_SECONDS, accessibility_granted};
+use crate::legacy::{OffSpaceWindowFacts, ProcessId, ReadError, WindowId};
 use objc2_application_services::AXUIElement;
 use objc2_core_foundation::{CFMutableData, CFRetained};
-use slat_domain::{OffSpaceWindowFacts, ProcessId, ReadError, WindowId};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};

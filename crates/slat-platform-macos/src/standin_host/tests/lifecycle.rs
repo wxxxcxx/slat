@@ -3,7 +3,7 @@ use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, managed_with_diagnostics,
     screenshot,
 };
-use slat_domain::{
+use crate::legacy::{
     Rect, RgbaPixels, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
 };
 use slat_platform_api::SnapshotWorkerEvent;
@@ -428,7 +428,7 @@ fn a_capture_failure_keeps_the_last_snapshot_of_a_presented_standin() {
         diagnostics[0].message,
         "stand-in capture failed; keeping last snapshot"
     );
-    assert_eq!(diagnostics[0].level, slat_domain::DiagnosticLevel::Notice);
+    assert_eq!(diagnostics[0].level, crate::legacy::DiagnosticLevel::Notice);
     assert_eq!(
         diagnostics[0].fields.get("reason").map(String::as_str),
         Some("unavailable")
@@ -604,7 +604,7 @@ fn a_blank_or_transparent_ready_keeps_the_last_snapshot_and_reports_once() {
     let transparent = || SnapshotWorkerEvent::Ready {
         window_id,
         generation,
-        screenshot: slat_domain::WindowScreenshot {
+        screenshot: crate::legacy::WindowScreenshot {
             data: Vec::new(),
             pixel_width: 2,
             pixel_height: 1,
@@ -631,7 +631,7 @@ fn a_blank_or_transparent_ready_keeps_the_last_snapshot_and_reports_once() {
             diagnostics[0].fields.get("reason").map(String::as_str),
             Some("blank or fully transparent frame")
         );
-        assert_eq!(diagnostics[0].level, slat_domain::DiagnosticLevel::Notice);
+        assert_eq!(diagnostics[0].level, crate::legacy::DiagnosticLevel::Notice);
     }
     runtime
         .borrow()
@@ -685,7 +685,7 @@ fn retaining_presented_reports_each_retired_window_with_reason() {
     assert_eq!(retired.borrow().as_slice(), &[window_id]);
     let diagnostics = diagnostics.borrow();
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-    assert_eq!(diagnostics[0].level, slat_domain::DiagnosticLevel::Notice);
+    assert_eq!(diagnostics[0].level, crate::legacy::DiagnosticLevel::Notice);
     assert_eq!(
         diagnostics[0].message,
         "stand-in retired; window left management"
@@ -770,7 +770,7 @@ fn a_first_blank_frame_is_skipped_and_a_later_visible_frame_is_presented() {
         .push(SnapshotWorkerEvent::Ready {
             window_id,
             generation,
-            screenshot: slat_domain::WindowScreenshot {
+            screenshot: crate::legacy::WindowScreenshot {
                 data: Vec::new(),
                 pixel_width: 2,
                 pixel_height: 1,

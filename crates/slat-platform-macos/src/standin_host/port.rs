@@ -4,8 +4,8 @@
 
 use super::host::StandInHost;
 use super::port_bridge::PresenterBackedPort;
+use crate::legacy::{StandIn, StandInContent, StandInMode, StandInPresenter};
 use slat_core::{LogicalWindowId, Point, Rect, SpaceId, WindowId};
-use slat_domain::{StandIn, StandInContent, StandInMode, StandInPresenter};
 use slat_platform_api::{
     BackgroundPresentationGate, ParkingSuppressionOwner, PresentedStandIn, ProxyInventory,
     SnapshotTarget, SpaceReconcileOutcome, StandInControlsPresentation, StandInHostPort,

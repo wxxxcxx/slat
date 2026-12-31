@@ -1,4 +1,4 @@
-use slat_domain::{SnapshotTarget, WindowId};
+use crate::legacy::{SnapshotTarget, WindowId};
 
 #[derive(Debug, Clone)]
 pub(crate) struct RefreshTarget {
@@ -26,9 +26,9 @@ impl RefreshTarget {
     #[cfg(test)]
     pub(crate) fn new(
         window_id: WindowId,
-        _proxy_rect: slat_domain::Rect,
+        _proxy_rect: crate::legacy::Rect,
         generation: u64,
-        best_capture_size: slat_domain::Size,
+        best_capture_size: crate::legacy::Size,
     ) -> Self {
         let target = SnapshotTarget {
             target_aspect_ratio: if best_capture_size.height > 0.0 {

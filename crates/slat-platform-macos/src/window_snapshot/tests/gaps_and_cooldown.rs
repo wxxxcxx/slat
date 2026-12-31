@@ -4,7 +4,7 @@ use super::super::{
     real_window_counts, skips_ax_enumeration, unresponsive_cooldown,
 };
 use super::support::cg_window;
-use slat_domain::ProcessId;
+use crate::legacy::ProcessId;
 
 #[test]
 fn unresponsive_cooldown_doubles_to_a_bound() {
@@ -61,8 +61,8 @@ fn an_empty_enumeration_over_real_windows_is_recorded_as_unenumerated() {
     let mut on_screen = cg_window(
         1,
         7,
-        slat_domain::WindowLayer::Normal,
-        slat_domain::Rect::new(0.0, 0.0, 900.0, 600.0),
+        crate::legacy::WindowLayer::Normal,
+        crate::legacy::Rect::new(0.0, 0.0, 900.0, 600.0),
     );
     on_screen.is_on_screen = true;
     let windows = [
@@ -71,20 +71,20 @@ fn an_empty_enumeration_over_real_windows_is_recorded_as_unenumerated() {
         cg_window(
             2,
             8,
-            slat_domain::WindowLayer::Normal,
-            slat_domain::Rect::new(0.0, 0.0, 1920.0, 30.0),
+            crate::legacy::WindowLayer::Normal,
+            crate::legacy::Rect::new(0.0, 0.0, 1920.0, 30.0),
         ),
         cg_window(
             3,
             9,
-            slat_domain::WindowLayer::Floating,
-            slat_domain::Rect::new(10.0, 10.0, 200.0, 200.0),
+            crate::legacy::WindowLayer::Floating,
+            crate::legacy::Rect::new(10.0, 10.0, 200.0, 200.0),
         ),
         cg_window(
             4,
             999,
-            slat_domain::WindowLayer::Normal,
-            slat_domain::Rect::new(0.0, 0.0, 500.0, 500.0),
+            crate::legacy::WindowLayer::Normal,
+            crate::legacy::Rect::new(0.0, 0.0, 500.0, 500.0),
         ),
     ];
 

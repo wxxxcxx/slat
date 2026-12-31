@@ -6,8 +6,8 @@
 //! caches live here, never in the daemon. Toast presentation is the one
 //! edge-triggered intent and is forwarded once per call.
 
+use crate::legacy::{BackdropPresenting, InteractionPresenting};
 use slat_core::{DisplayId, SpaceId};
-use slat_domain::{BackdropPresenting, InteractionPresenting};
 use slat_platform_api::{
     BackdropSurface, PointerCursor, Presentation, SlotDragHandlePlacement, SplitHandlePlacement,
     ToastDisplayAnchor, ToastFrame, ToastSpec,
@@ -167,10 +167,10 @@ impl Presentation for MacosPresentation {
 #[cfg(test)]
 mod tests {
     use super::MacosPresentation;
-    use slat_core::{DisplayId, NodeId, Rect, SpaceId, SplitOrientation};
-    use slat_domain::{
+    use crate::legacy::{
         BackdropPresenting, InteractionPresenting, ToastPresentationSpec, ToastText,
     };
+    use slat_core::{DisplayId, NodeId, Rect, SpaceId, SplitOrientation};
     use slat_platform_api::{
         BackdropState, BackdropSurface, BackdropSurfaceKey, PointerCursor, Presentation,
         SlotDragHandlePlacement, SplitDividerState, SplitHandlePlacement, ToastDisplayAnchor,
@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(got.fade_ms, 300);
         assert_eq!(
             got.position,
-            slat_domain::ToastPosition::BottomRight,
+            crate::legacy::ToastPosition::BottomRight,
             "the configured anchor crosses the seam"
         );
         assert!(!got.shadow.enabled, "shadow = false crosses the seam");
@@ -425,16 +425,16 @@ mod tests {
         assert_eq!(got.stroke.width, 2.0);
         assert_eq!(
             got.stroke.color,
-            slat_domain::BackdropColor::Semantic(slat_domain::PresentationColor::Accent),
+            crate::legacy::BackdropColor::Semantic(crate::legacy::PresentationColor::Accent),
             "the configured stroke colour crosses the seam"
         );
         assert_eq!(
             got.color,
-            slat_domain::BackdropColor::Semantic(slat_domain::PresentationColor::Label)
+            crate::legacy::BackdropColor::Semantic(crate::legacy::PresentationColor::Label)
         );
         assert_eq!(
             got.background,
-            slat_domain::BackdropColor::Rgba(10, 20, 30, 0xCC)
+            crate::legacy::BackdropColor::Rgba(10, 20, 30, 0xCC)
         );
         assert_eq!(got.background_alpha, 0.5);
         assert_eq!(got.corner_radius, 11.0);
@@ -447,7 +447,7 @@ mod tests {
         assert_eq!(got.min_font_size, 18.0);
         assert_eq!(got.line_height_ratio, 1.2);
         assert_eq!(got.width_ratio, 0.55);
-        assert_eq!(got.easing, slat_domain::ToastEasing::Linear);
+        assert_eq!(got.easing, crate::legacy::ToastEasing::Linear);
     }
 
     #[test]

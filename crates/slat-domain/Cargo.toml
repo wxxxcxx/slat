@@ -10,6 +10,7 @@ publish = false
 slat-core = { path = "../slat-core" }
 slat-engine = { path = "../slat-engine" }
 slat-platform-api = { path = "../slat-platform-api" }
+slat-platform-macos = { path = "../slat-platform-macos" }
 
 [lints]
 workspace = true

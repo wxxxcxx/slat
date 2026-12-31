@@ -697,6 +697,7 @@ dependencies = [
  "slat-core",
  "slat-engine",
  "slat-platform-api",
+ "slat-platform-macos",
 ]
 
 [[package]]
@@ -741,7 +742,7 @@ dependencies = [
  "objc2-quartz-core",
  "objc2-screen-capture-kit",
  "slat-core",
- "slat-domain",
+ "slat-engine",
  "slat-platform-api",
  "slat-testkit",
  "slat-window-space-worker-protocol",

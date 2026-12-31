@@ -10,6 +10,7 @@
 
 use super::plan::{padded_panel_rect, panel_layer_rect, union};
 pub(super) use super::transition::{ActiveFocusTransition, focus_transition_duration};
+use crate::legacy::{BackdropStyle, Rect};
 use crate::presentation;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -20,7 +21,6 @@ use objc2_quartz_core::{
     CAAnimation, CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction,
     kCAMediaTimingFunctionEaseOut,
 };
-use slat_domain::{BackdropStyle, Rect};
 use std::time::Instant;
 
 impl ActiveFocusTransition {

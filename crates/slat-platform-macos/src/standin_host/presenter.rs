@@ -2,7 +2,7 @@
 //! layout passes drive stand-ins with zero changes to domain ports.
 
 use super::host::StandInHost;
-use slat_domain::{
+use crate::legacy::{
     LogicalWindowId, Rect, SnapshotTarget, SpaceId, StandIn, StandInContent,
     StandInControlsPresentation, StandInMode, StandInPresenter,
 };

@@ -1,4 +1,4 @@
-use slat_domain::Rect;
+use crate::legacy::Rect;
 
 /// Translate an engine-space rectangle into overlay window-local coordinates.
 ///

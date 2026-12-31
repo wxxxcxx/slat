@@ -1,3 +1,4 @@
+use crate::legacy::{DisplayId, FrontmostApplication, Point, Rect, WindowWriteError};
 use block2::RcBlock;
 use dispatch2::{
     _dispatch_source_type_signal, DispatchObject, DispatchQueue, DispatchRetained, DispatchSource,
@@ -9,7 +10,6 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::CFUUID;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use slat_domain::{DisplayId, FrontmostApplication, Point, Rect, WindowWriteError};
 use std::ffi::c_void;
 
 #[link(name = "CoreGraphics", kind = "framework")]

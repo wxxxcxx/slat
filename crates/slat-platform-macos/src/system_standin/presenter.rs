@@ -11,6 +11,10 @@ use super::types::{
     StandInWindow, StandInWindowAttributes,
 };
 use crate::identity_bridge::legacy_surface_to_logical;
+use crate::legacy::{
+    DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandInControlsPresentationSpec,
+    StandInMode, StandInPresentationSpec, StandInResidentChromeSpec, WindowId, WindowReading,
+};
 use crate::presentation;
 use crate::proxy::{ProxyRegistry, ProxyState, ProxyWindow, ProxyWindowSpec};
 use crate::standin_controls::StandInControlLayers;
@@ -20,10 +24,6 @@ use objc2_app_kit::{
     NSImageView, NSRunningApplication, NSView, NSVisualEffectView, NSWindowCollectionBehavior,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use slat_domain::{
-    DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandInControlsPresentationSpec,
-    StandInMode, StandInPresentationSpec, StandInResidentChromeSpec, WindowId, WindowReading,
-};
 use std::collections::BTreeMap;
 
 pub struct SystemStandInPresenter {

@@ -2,7 +2,7 @@
 
 use super::host::{StandInHost, StandInHostPorts};
 use super::parking_lease::ParkingSuppressionOwner;
-use slat_domain::{
+use crate::legacy::{
     DiagnosticsReporting, DisplayAndSpaceReading, LogicalWindowId, SnapshotTarget, SpaceId,
     StandInContent, StandInPresenter, WindowId, WindowReading, WindowScreenshot, WindowWriteError,
     WindowWriting, WriteIntent,
@@ -15,65 +15,67 @@ struct NoopDesktop;
 impl WindowReading for NoopDesktop {
     fn windows(
         &self,
-        _filter: slat_domain::WindowFilterOptions,
-        _display: Option<&slat_domain::DisplayId>,
-    ) -> Result<Vec<slat_domain::Window>, slat_domain::ReadError> {
+        _filter: crate::legacy::WindowFilterOptions,
+        _display: Option<&crate::legacy::DisplayId>,
+    ) -> Result<Vec<crate::legacy::Window>, crate::legacy::ReadError> {
         Ok(Vec::new())
     }
     fn live_window(
         &self,
         _window_id: WindowId,
-    ) -> Result<Option<slat_domain::LiveWindow>, slat_domain::ReadError> {
+    ) -> Result<Option<crate::legacy::LiveWindow>, crate::legacy::ReadError> {
         Ok(None)
     }
     fn size_limits(
         &self,
         _window_id: WindowId,
-    ) -> Result<slat_domain::WindowLimits, slat_domain::ReadError> {
-        Err(slat_domain::ReadError::Unavailable(
+    ) -> Result<crate::legacy::WindowLimits, crate::legacy::ReadError> {
+        Err(crate::legacy::ReadError::Unavailable(
             "no test desktop".into(),
         ))
     }
-    fn focused_window(&self) -> Result<Option<slat_domain::LiveWindow>, slat_domain::ReadError> {
+    fn focused_window(
+        &self,
+    ) -> Result<Option<crate::legacy::LiveWindow>, crate::legacy::ReadError> {
         Ok(None)
     }
     fn window_ids_at(
         &self,
-        _point: slat_domain::Point,
-    ) -> Result<Vec<WindowId>, slat_domain::ReadError> {
+        _point: crate::legacy::Point,
+    ) -> Result<Vec<WindowId>, crate::legacy::ReadError> {
         Ok(Vec::new())
     }
 }
 
 impl DisplayAndSpaceReading for NoopDesktop {
-    fn displays(&self) -> Result<Vec<slat_domain::DisplayInfo>, slat_domain::ReadError> {
+    fn displays(&self) -> Result<Vec<crate::legacy::DisplayInfo>, crate::legacy::ReadError> {
         Ok(Vec::new())
     }
     fn spaces(
         &self,
-        _display: &slat_domain::DisplayId,
-    ) -> Result<Option<Vec<slat_domain::SpaceId>>, slat_domain::ReadError> {
+        _display: &crate::legacy::DisplayId,
+    ) -> Result<Option<Vec<crate::legacy::SpaceId>>, crate::legacy::ReadError> {
         Ok(None)
     }
     fn current_space(
         &self,
-        _display: &slat_domain::DisplayId,
-    ) -> Result<Option<slat_domain::SpaceId>, slat_domain::ReadError> {
+        _display: &crate::legacy::DisplayId,
+    ) -> Result<Option<crate::legacy::SpaceId>, crate::legacy::ReadError> {
         Ok(None)
     }
     fn menu_bar_height(
         &self,
-        _display: &slat_domain::DisplayId,
-    ) -> Result<Option<f64>, slat_domain::ReadError> {
+        _display: &crate::legacy::DisplayId,
+    ) -> Result<Option<f64>, crate::legacy::ReadError> {
         Ok(None)
     }
-    fn active_space(&self) -> Result<Option<slat_domain::SpaceId>, slat_domain::ReadError> {
+    fn active_space(&self) -> Result<Option<crate::legacy::SpaceId>, crate::legacy::ReadError> {
         Ok(None)
     }
     fn spaces_of_window(
         &self,
         _window_id: WindowId,
-    ) -> Result<Option<Vec<slat_domain::SpaceId>>, slat_domain::ReadError> {
+    ) -> Result<Option<Vec<crate::legacy::SpaceId>>, crate::legacy::ReadError> {
         Ok(None)
     }
 }
@@ -81,13 +83,13 @@ impl DisplayAndSpaceReading for NoopDesktop {
 struct NoopDiagnostics;
 
 impl DiagnosticsReporting for NoopDiagnostics {
-    fn category(&self) -> slat_domain::DiagnosticCategory {
-        slat_domain::DiagnosticCategory::StandinSpace
+    fn category(&self) -> crate::legacy::DiagnosticCategory {
+        crate::legacy::DiagnosticCategory::StandinSpace
     }
-    fn is_enabled(&self, _level: slat_domain::DiagnosticLevel) -> bool {
+    fn is_enabled(&self, _level: crate::legacy::DiagnosticLevel) -> bool {
         false
     }
-    fn report(&self, _event: slat_domain::DiagnosticEvent) {}
+    fn report(&self, _event: crate::legacy::DiagnosticEvent) {}
 }
 
 struct NoopSnapshots;

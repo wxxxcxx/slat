@@ -1,4 +1,4 @@
-use slat_domain::{KeyBinding, KeyBindingTable, KeyModifiers};
+use crate::legacy::{KeyBinding, KeyBindingTable, KeyModifiers};
 use std::rc::Rc;
 
 /// Returns whether the matched event was consumed. `false` leaves the original

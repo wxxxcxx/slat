@@ -1,4 +1,8 @@
 use super::types::StandInWindow;
+use crate::legacy::{
+    PresentationState, ProcessId, ReadError, Size, StandInContent, StandInMode,
+    StandInPresentationSpec, WindowId,
+};
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSImageView, NSLayoutConstraint, NSLayoutConstraintOrientation, NSLayoutPriorityDefaultLow,
@@ -6,10 +10,6 @@ use objc2_app_kit::{
 };
 use objc2_foundation::NSArray;
 use objc2_quartz_core::CALayer;
-use slat_domain::{
-    PresentationState, ProcessId, ReadError, Size, StandInContent, StandInMode,
-    StandInPresentationSpec, WindowId,
-};
 use std::ffi::c_void;
 
 /// Pin all four edges of `child` to `parent` with AppKit Auto Layout so the

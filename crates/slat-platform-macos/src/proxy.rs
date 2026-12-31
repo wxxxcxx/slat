@@ -11,13 +11,13 @@
 //! Dismissal hides; the daemon moves a shown proxy directly or retires it on
 //! failure (ADR-0024 amendment, ADR-0038 §5).
 
+use crate::legacy::{PresentationCollectionBehavior, PresentationWindowLevel, SpaceId, WindowId};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSWindow, NSWindowAnimationBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use slat_domain::{PresentationCollectionBehavior, PresentationWindowLevel, SpaceId, WindowId};
 use std::collections::BTreeMap;
 
 /// Slat-owned proxy windows never inherit AppKit's orderFront/orderOut
@@ -275,7 +275,7 @@ impl<P: Proxy> ProxyRegistry<P> {
 #[cfg(test)]
 mod tests {
     use super::{Proxy, ProxyRegistry, ProxyState};
-    use slat_domain::WindowId;
+    use crate::legacy::WindowId;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -450,7 +450,7 @@ mod tests {
 #[cfg(test)]
 mod mark_hidden_tests {
     use super::{Proxy, ProxyRegistry, ProxyState};
-    use slat_domain::WindowId;
+    use crate::legacy::WindowId;
     use std::cell::RefCell;
     use std::rc::Rc;
 

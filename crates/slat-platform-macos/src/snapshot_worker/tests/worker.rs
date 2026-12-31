@@ -1,6 +1,6 @@
 use super::super::{ResizeCompletion, SnapshotWorkerEvent, ThreadedSnapshotWorker};
 use super::support::{BlockingCapture, SendDesktop, SendDiagnostics, live, screenshot};
-use slat_domain::{
+use crate::legacy::{
     Capture, CaptureFailure, Rect, Size, SnapshotTarget, WindowId, WindowScreenshot,
 };
 use std::sync::atomic::AtomicUsize;

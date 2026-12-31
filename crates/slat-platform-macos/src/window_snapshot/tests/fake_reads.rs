@@ -2,7 +2,7 @@ use super::super::{
     AXWindowFacts, ApplicationResponsiveness, FocusedWindowSnapshot, GenerationBudget,
     GenerationReads, WindowSnapshot, capture_generation,
 };
-use slat_domain::{ProcessId, ReadError, Window, WindowId};
+use crate::legacy::{ProcessId, ReadError, Window, WindowId};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -154,10 +154,10 @@ pub(super) fn real_inventory_window(
         id: window_id,
         pid,
         app_name: Some("App".into()),
-        layer: slat_domain::WindowLayer::Normal,
+        layer: crate::legacy::WindowLayer::Normal,
         is_on_screen,
         snapshot: None,
-        cg_bounds: Some(slat_domain::Rect::new(0.0, 0.0, 300.0, 200.0)),
+        cg_bounds: Some(crate::legacy::Rect::new(0.0, 0.0, 300.0, 200.0)),
     }
 }
 

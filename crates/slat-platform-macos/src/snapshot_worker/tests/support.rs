@@ -1,4 +1,4 @@
-use slat_domain::{
+use crate::legacy::{
     Capture, CaptureFailure, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LiveWindow,
     Point, ProcessId, ReadError, Rect, Window, WindowFilterOptions, WindowId, WindowLayer,
     WindowReading, WindowScreenshot,
@@ -14,7 +14,7 @@ impl WindowReading for Desktop {
     fn windows(
         &self,
         _filter: WindowFilterOptions,
-        _display: Option<&slat_domain::DisplayId>,
+        _display: Option<&crate::legacy::DisplayId>,
     ) -> Result<Vec<Window>, ReadError> {
         Ok(vec![self.live.window.clone()])
     }
@@ -23,8 +23,8 @@ impl WindowReading for Desktop {
         Ok(Some(self.live.clone()))
     }
 
-    fn size_limits(&self, _window_id: WindowId) -> Result<slat_domain::WindowLimits, ReadError> {
-        Ok(slat_domain::WindowLimits::unconstrained())
+    fn size_limits(&self, _window_id: WindowId) -> Result<crate::legacy::WindowLimits, ReadError> {
+        Ok(crate::legacy::WindowLimits::unconstrained())
     }
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
@@ -42,7 +42,7 @@ impl WindowReading for AbsentDesktop {
     fn windows(
         &self,
         _filter: WindowFilterOptions,
-        _display: Option<&slat_domain::DisplayId>,
+        _display: Option<&crate::legacy::DisplayId>,
     ) -> Result<Vec<Window>, ReadError> {
         Ok(Vec::new())
     }
@@ -51,8 +51,8 @@ impl WindowReading for AbsentDesktop {
         Ok(None)
     }
 
-    fn size_limits(&self, _window_id: WindowId) -> Result<slat_domain::WindowLimits, ReadError> {
-        Ok(slat_domain::WindowLimits::unconstrained())
+    fn size_limits(&self, _window_id: WindowId) -> Result<crate::legacy::WindowLimits, ReadError> {
+        Ok(crate::legacy::WindowLimits::unconstrained())
     }
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
@@ -150,15 +150,15 @@ impl WindowReading for SendDesktop {
     fn windows(
         &self,
         _filter: WindowFilterOptions,
-        _display: Option<&slat_domain::DisplayId>,
+        _display: Option<&crate::legacy::DisplayId>,
     ) -> Result<Vec<Window>, ReadError> {
         Ok(vec![self.0.lock().unwrap().window.clone()])
     }
     fn live_window(&self, _window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
         Ok(Some(self.0.lock().unwrap().clone()))
     }
-    fn size_limits(&self, _window_id: WindowId) -> Result<slat_domain::WindowLimits, ReadError> {
-        Ok(slat_domain::WindowLimits::unconstrained())
+    fn size_limits(&self, _window_id: WindowId) -> Result<crate::legacy::WindowLimits, ReadError> {
+        Ok(crate::legacy::WindowLimits::unconstrained())
     }
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
         Ok(None)

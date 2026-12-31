@@ -1,7 +1,7 @@
 //! The AX frame-write protocol, split from the writer so each axis shape is
 //! readable on its own.
 
-use slat_domain::{Rect, WindowWriteError, WriteAxes};
+use crate::legacy::{Rect, WindowWriteError, WriteAxes};
 
 /// Which arrangement of a whole-frame write the caller wants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,8 +33,8 @@ pub(crate) fn run_protocol(
     frame: Rect,
     axes: WriteAxes,
     order: FrameOrder,
-    write_size: impl FnMut(slat_domain::Size) -> Result<(), WindowWriteError>,
-    write_position: impl FnMut(slat_domain::Point) -> Result<(), WindowWriteError>,
+    write_size: impl FnMut(crate::legacy::Size) -> Result<(), WindowWriteError>,
+    write_position: impl FnMut(crate::legacy::Point) -> Result<(), WindowWriteError>,
 ) -> Result<(), WindowWriteError> {
     let (mut write_size, mut write_position) = (write_size, write_position);
     match (axes, order) {
@@ -75,11 +75,11 @@ pub(crate) const LANDING_VERIFY_ATTEMPTS: u8 = 2;
 /// pass's judgement.
 pub(crate) fn deviating_axes(target: Rect, observed: Rect, axes: WriteAxes) -> Option<WriteAxes> {
     let origin_off = !matches!(axes, WriteAxes::SizeOnly)
-        && ((target.origin.x - observed.origin.x).abs() > slat_domain::ORIGIN_TOLERANCE
-            || (target.origin.y - observed.origin.y).abs() > slat_domain::ORIGIN_TOLERANCE);
+        && ((target.origin.x - observed.origin.x).abs() > crate::legacy::ORIGIN_TOLERANCE
+            || (target.origin.y - observed.origin.y).abs() > crate::legacy::ORIGIN_TOLERANCE);
     let size_off = !matches!(axes, WriteAxes::PositionOnly)
-        && ((target.size.width - observed.size.width).abs() > slat_domain::SIZE_TOLERANCE
-            || (target.size.height - observed.size.height).abs() > slat_domain::SIZE_TOLERANCE);
+        && ((target.size.width - observed.size.width).abs() > crate::legacy::SIZE_TOLERANCE
+            || (target.size.height - observed.size.height).abs() > crate::legacy::SIZE_TOLERANCE);
     match (origin_off, size_off) {
         (true, true) => Some(WriteAxes::Full),
         (true, false) => Some(WriteAxes::PositionOnly),
@@ -120,7 +120,7 @@ pub(crate) fn verify_landing(
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::{FrameOrder, run_protocol};
-    use slat_domain::{Point, Rect, Size, WindowWriteError, WriteAxes};
+    use crate::legacy::{Point, Rect, Size, WindowWriteError, WriteAxes};
     use std::cell::RefCell;
 
     /// One frame-write step, named so tests can assert the protocol order.
@@ -180,7 +180,7 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::test_support::{FrameWrite, record, record_park};
-    use slat_domain::{Rect, WriteAxes};
+    use crate::legacy::{Rect, WriteAxes};
 
     /// Item #164: the park arm moves the window off the visible area first and
     /// only resizes it there. The reverse arm is the visible shrink the owner

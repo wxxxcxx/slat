@@ -29,9 +29,9 @@ use super::divider::{paint, painted_segments, pill_is_visible, pill_rect, visibl
 use super::divider_paint;
 use super::facts::OverlaySplitDividerFacts;
 use super::panel::{engine_layer_frame, place_layer};
+use crate::legacy::{InteractionPresentationSpec, Rect, SpaceId, SplitHandlePlacement};
 use objc2::rc::Retained;
 use objc2_quartz_core::{CAGradientLayer, CALayer};
-use slat_domain::{InteractionPresentationSpec, Rect, SpaceId, SplitHandlePlacement};
 use std::collections::BTreeMap;
 
 /// One boundary of a Space's container tree. Geometry is deliberately absent:
@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 /// vanished is dropped by the next presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SplitHandleKey {
-    pub(super) split_id: slat_domain::NodeId,
+    pub(super) split_id: crate::legacy::NodeId,
     pub(super) left_child_index: usize,
 }
 

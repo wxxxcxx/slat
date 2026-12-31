@@ -1,9 +1,9 @@
 use crate::accessibility::AXWindowFacts;
+use crate::legacy::{ProcessId, ReadError, Window, WindowId};
 use crate::window_snapshot::types::{
     FocusedWindowSnapshot, InvalidationScope, RecentFocusedWindow, RecentWindowFact,
     RefreshRequest, WindowSnapshot,
 };
-use slat_domain::{ProcessId, ReadError, Window, WindowId};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -167,7 +167,7 @@ impl SnapshotCacheState {
                         id: focused.window_id,
                         pid: focused.pid,
                         app_name: None,
-                        layer: slat_domain::WindowLayer::Normal,
+                        layer: crate::legacy::WindowLayer::Normal,
                         is_on_screen: true,
                         snapshot: None,
                         cg_bounds: None,

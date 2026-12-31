@@ -3,12 +3,12 @@ use super::gaps::{
     skips_ax_enumeration,
 };
 use super::reads::GenerationReads;
+use crate::legacy::{ProcessId, ReadError, Window};
 use crate::window_snapshot::budget::{
     ApplicationResponsiveness, GenerationBudget, PidBudget, SNAPSHOT_PID_BUDGET, read_timeout,
     waited_out_its_slice,
 };
 use crate::window_snapshot::types::{EnumerationGapReason, WindowEnumerationGap, WindowSnapshot};
-use slat_domain::{ProcessId, ReadError, Window};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 

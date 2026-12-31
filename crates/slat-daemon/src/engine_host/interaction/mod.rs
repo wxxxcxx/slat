@@ -375,28 +375,6 @@ where
         }
     }
 
-    /// Hover-only variant of the Space check: no diagnosis, because merely
-    /// moving the pointer over a stand-in is not an activation attempt.
-    pub(super) fn stand_in_is_in_pointer_space_quiet(
-        &self,
-        window_id: LogicalWindowId,
-        point: slat_domain::Point,
-    ) -> bool {
-        let Ok(displays) = self.desktop.displays() else {
-            return false;
-        };
-        let Some(space) = self.visible_space_under_pointer(point, &displays) else {
-            return false;
-        };
-        let Some(surface) = self.active_surface(window_id) else {
-            return false;
-        };
-        matches!(
-            self.desktop.spaces_of_window(surface),
-            Ok(Some(spaces)) if spaces.contains(&space)
-        )
-    }
-
     pub(super) fn visible_space_under_pointer(
         &self,
         point: slat_domain::Point,

@@ -1,5 +1,5 @@
+use crate::legacy::{ProcessId, WindowFactChange};
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource};
-use slat_domain::{ProcessId, WindowFactChange};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;

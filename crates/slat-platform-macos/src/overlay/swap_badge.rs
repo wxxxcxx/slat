@@ -11,13 +11,13 @@
 //! trailing it.
 
 use super::panel::place_layer;
+use crate::legacy::{BackdropOverlayPaint, BackdropSurfaceKey, SwapBadgePaint};
 use crate::presentation;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CGPoint, CGSize};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::{CALayer, CATextLayer, kCAAlignmentCenter};
-use slat_domain::{BackdropOverlayPaint, BackdropSurfaceKey, SwapBadgePaint};
 use std::rc::Rc;
 
 /// A `size` centred in a `host` of `host_size`'s dimensions: the origin the
@@ -135,8 +135,8 @@ impl SwapBadgeLayers {
 #[cfg(test)]
 mod tests {
     use super::centered_origin;
+    use crate::legacy::SWAP_BADGE;
     use objc2_core_foundation::CGSize;
-    use slat_domain::SWAP_BADGE;
 
     /// The badge carries the two-arrow exchange glyph, not a look-alike.
     #[test]

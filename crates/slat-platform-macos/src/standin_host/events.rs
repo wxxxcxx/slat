@@ -2,7 +2,7 @@
 
 use super::host::StandInHost;
 use super::parking_lease::{ParkingSuppressionOwner, ResizeParkingDecision};
-use slat_domain::{
+use crate::legacy::{
     DiagnosticEvent, DiagnosticLevel, LogicalWindowId, Rect, StandInContent, StandInLanding,
     StandInLandingFacts, StandInWrite, WindowId, WriteIntent, stand_in_landing,
 };
@@ -79,7 +79,7 @@ impl StandInHost {
         logical: LogicalWindowId,
         surface: WindowId,
         presented: Option<Rect>,
-        screenshot: slat_domain::WindowScreenshot,
+        screenshot: crate::legacy::WindowScreenshot,
     ) {
         if !screenshot.has_visible_content() {
             if self.snapshots.note_blank_frame(logical) {

@@ -1,8 +1,8 @@
 use super::worker::ObserverContext;
 use crate::accessibility;
+use crate::legacy::WindowFactChange;
 use objc2_application_services::{AXError, AXObserver, AXUIElement};
 use objc2_core_foundation::CFString;
-use slat_domain::WindowFactChange;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 

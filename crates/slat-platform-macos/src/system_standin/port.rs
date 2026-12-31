@@ -5,12 +5,12 @@ use super::helpers::{
 use super::presenter::SystemStandInPresenter;
 use super::space_move::{ZeroFlashOps, present_zero_flash};
 use crate::identity_bridge::{legacy_logical_to_surface, legacy_surface_to_logical};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::CATransaction;
-use slat_domain::{
+use crate::legacy::{
     LogicalWindowId, ProxyInventory, Rect, Size, SnapshotTarget, SpaceId, StandIn, StandInContent,
     StandInControlsPresentation, StandInLanding, StandInMode, StandInPresenter, WindowId,
 };
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_quartz_core::CATransaction;
 use std::time::Instant;
 
 impl StandInPresenter for SystemStandInPresenter {

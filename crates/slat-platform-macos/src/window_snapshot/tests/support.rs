@@ -1,7 +1,7 @@
 use super::super::{
     FocusedWindowSnapshot, RecentFocusedWindow, RefreshRequest, SnapshotCacheState, WindowSnapshot,
 };
-use slat_domain::{ProcessId, Window, WindowId};
+use crate::legacy::{ProcessId, Window, WindowId};
 use std::time::Duration;
 
 pub(super) fn snapshot() -> WindowSnapshot {
@@ -27,7 +27,7 @@ pub(super) fn snapshot() -> WindowSnapshot {
 
 pub(super) fn snapshot_with_recent_fact(
     window_id: WindowId,
-    frame: slat_domain::Rect,
+    frame: crate::legacy::Rect,
     full_screen: bool,
 ) -> WindowSnapshot {
     let mut snapshot = snapshot();
@@ -35,7 +35,7 @@ pub(super) fn snapshot_with_recent_fact(
         id: window_id,
         pid: ProcessId(1),
         app_name: None,
-        layer: slat_domain::WindowLayer::Normal,
+        layer: crate::legacy::WindowLayer::Normal,
         is_on_screen: true,
         snapshot: None,
         cg_bounds: None,
@@ -57,7 +57,7 @@ pub(super) fn snapshot_with_recent_fact(
 pub(super) fn snapshot_with_focused(window_id: WindowId) -> WindowSnapshot {
     let mut snapshot = snapshot_with_recent_fact(
         window_id,
-        slat_domain::Rect::new(0.0, 0.0, 10.0, 10.0),
+        crate::legacy::Rect::new(0.0, 0.0, 10.0, 10.0),
         false,
     );
     snapshot.focused = Ok(Some(FocusedWindowSnapshot {
@@ -74,7 +74,7 @@ pub(super) fn retained_focused(window_id: WindowId) -> RecentFocusedWindow {
             id: window_id,
             pid: ProcessId(1),
             app_name: None,
-            layer: slat_domain::WindowLayer::Normal,
+            layer: crate::legacy::WindowLayer::Normal,
             is_on_screen: true,
             snapshot: None,
             cg_bounds: None,
@@ -103,7 +103,7 @@ pub(super) fn inventory_window(window_id: WindowId, pid: ProcessId, is_on_screen
         id: window_id,
         pid,
         app_name: Some("Terminal".into()),
-        layer: slat_domain::WindowLayer::Normal,
+        layer: crate::legacy::WindowLayer::Normal,
         is_on_screen,
         snapshot: None,
         cg_bounds: None,
@@ -115,7 +115,7 @@ pub(super) fn inventory_window(window_id: WindowId, pid: ProcessId, is_on_screen
 /// `AXWindows` read.
 pub(super) fn generation_snapshot(
     windows: Vec<Window>,
-    enumerated: &[(WindowId, slat_domain::Rect)],
+    enumerated: &[(WindowId, crate::legacy::Rect)],
     hidden: &[ProcessId],
 ) -> WindowSnapshot {
     let mut snapshot = snapshot();
@@ -163,10 +163,13 @@ pub(super) fn two_window_generation() -> WindowSnapshot {
             inventory_window(WindowId(8), ProcessId(2), true),
         ],
         &[
-            (WindowId(7), slat_domain::Rect::new(0.0, 0.0, 100.0, 100.0)),
+            (
+                WindowId(7),
+                crate::legacy::Rect::new(0.0, 0.0, 100.0, 100.0),
+            ),
             (
                 WindowId(8),
-                slat_domain::Rect::new(200.0, 0.0, 100.0, 100.0),
+                crate::legacy::Rect::new(200.0, 0.0, 100.0, 100.0),
             ),
         ],
         &[],
@@ -176,8 +179,8 @@ pub(super) fn two_window_generation() -> WindowSnapshot {
 pub(super) fn cg_window(
     id: u32,
     pid: i32,
-    layer: slat_domain::WindowLayer,
-    bounds: slat_domain::Rect,
+    layer: crate::legacy::WindowLayer,
+    bounds: crate::legacy::Rect,
 ) -> Window {
     Window {
         id: WindowId(id),
