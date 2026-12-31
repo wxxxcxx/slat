@@ -18,3 +18,6 @@ Requires: none
 - 确定性：`cargo test --workspace`、`./scripts/check`、`./scripts/test-fast`（含 Swift tests）、`./scripts/test-contract`、`./scripts/test-e2e`、`./scripts/build` 全部通过；`crates/slat-domain` 不存在；证据落盘 `.scratch/convergence-engine/evidence.json`。
 - 真机：全部项目登记为 `待人工验收`（未写通过），清单、切换步骤与基线说明见 evidence；空闲 CPU 基线如实记录为 `UNVERIFIED`（基线 smoke 的 RM-PERF-003 失败；已知基线失败记为 `baseline-smoke.md`）。
 - 说明：ticket 09 仍有旧 `WindowWriting` 包装器链与 legacy 模块归位的残余（已在其 Comments 记录），本票只完成确定性验收与真机登记。
+
+
+- 2026-12-31 实跑真机 core suite（run `20261231T224847-76660`，commit `75069e64`）：2 PASS / 22 FAIL / 3 BLOCKED，suite 结果 FAIL；AX 通知集合缺失（21 case）与 underlay frame 不一致为基线已知失败，额外 `RM-RULES-003` 报 bundled default loopHz 未生效（targetHz=30，疑似 rejected document loopHz=30 泄漏）；3 个 RULES case 因仅 1 个 user Space BLOCKED。证据写入 `.scratch/convergence-engine/evidence.json`，未写成通过。

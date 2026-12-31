@@ -132,6 +132,32 @@
         "name": "约束受限居中/最小尺寸替身/软约束配置",
         "status": "待人工验收"
       }
-    ]
+    ],
+    "automated_core_run": {
+      "command": "./scripts/real-machine-regression run --suite core --json",
+      "run_id": "20261231T224847-76660",
+      "runtime_commit": "75069e64",
+      "status": "FAIL",
+      "counts": {
+        "PASS": 2,
+        "FAIL": 22,
+        "BLOCKED": 3
+      },
+      "pass_cases": [
+        "RM-ENV-001",
+        "RM-CLEANUP-001"
+      ],
+      "blocked_cases": {
+        "RM-RULES-001": "space-prep: 1 user Space, 2 required",
+        "RM-RULES-004": "space-prep: 1 user Space, 2 required",
+        "RM-RULES-005": "space-prep: 1 user Space, 2 required"
+      },
+      "known_baseline_failures": [
+        "AX window notification set mismatch on fixture cases: expected appeared,minimized,moved,resized,restored,vanished; got appeared,minimized,restored,vanished (21 cases)",
+        "RM-PERF-002 / RM-INPUT-002 underlay panel frame Rect(origin -12,19 size 1944x1073) != band Rect(origin 0,31 size 1920x1049)"
+      ],
+      "additional_failure": "RM-RULES-003: bundled default loopHz is not in effect: targetHz=30; rejected document loopHz=30 may have leaked",
+      "evidence_dir": ".build/real-machine-regression/20261231T224847-76660"
+    }
   }
 }
