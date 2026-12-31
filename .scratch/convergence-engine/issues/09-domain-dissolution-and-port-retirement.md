@@ -25,3 +25,6 @@ Requires: none
 
 
 - 2026-12-31 确定性验收：`cargo test --workspace` / `./scripts/check` / `test-fast` / `test-contract` / `test-e2e` / `scripts/build` 全通过；证据 `.scratch/convergence-engine/evidence.json`。仍保留旧 `WindowWriting` 包装器链与 `slat-platform-api::legacy` 过渡模块，checkbox 3/4 未勾选。
+
+
+- 2026-12-31 切片 3：删除 `slat-platform-api::legacy::ports` 纯转发模块，legacy facade 直接从 `slat_platform_api` 根导出旧端口/类型；`scripts/check-workspace` allowlist 移除 `legacy/capture.rs`、`legacy/ports.rs`、`legacy/ports/mod.rs` 过期项；`cargo test -p slat-platform-api` 471 passed，`check-workspace`/`check-file-policy` 通过。

@@ -32,7 +32,6 @@ mod native_anim;
 mod observation;
 mod overlay;
 mod pointer;
-mod ports;
 mod presentation;
 mod restore;
 mod rules;
@@ -115,14 +114,6 @@ pub use overlay::{
     split_handle_at, split_handle_placements,
 };
 pub use pointer::{PointerEvent, PointerOrigin};
-pub use ports::{
-    DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
-    DisplayAndSpaceReading, FrontmostApplication, LiveWindowRead, OffSpaceWindowFacts,
-    PermissionReading, PermissionStatus, PointerReading, PointerWriting, Reach, ReadError,
-    RecentWindowSnapshot, SpaceSwitching, WindowControlState, WindowFact, WindowFactAge,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
-    WriteAxes, WriteIntent, WriteKind,
-};
 pub use presentation::{
     BACKDROP_BACKGROUND_ALPHA, BACKDROP_BAND_WINDOW_LEVEL, BACKDROP_FOCUSED_BACKGROUND_ALPHA,
     BACKDROP_FOCUSED_BORDER_ALPHA, BACKDROP_FOCUSED_BORDER_WIDTH,
@@ -180,6 +171,14 @@ pub use slat_core::{
 pub use slat_platform_api::{
     Capture, CaptureFailure, ControlAvailability, RgbaPixels, StandInControl, StandInControlAction,
     StandInControlCapabilities, StandInControlState, StandInControlsPresentation, WindowScreenshot,
+};
+pub use slat_platform_api::{
+    DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
+    DisplayAndSpaceReading, FrontmostApplication, LiveWindowRead, OffSpaceWindowFacts,
+    PermissionReading, PermissionStatus, PointerReading, PointerWriting, Reach, ReadError,
+    RecentWindowSnapshot, SpaceSwitching, WindowControlState, WindowFact, WindowFactAge,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    WriteAxes, WriteIntent, WriteKind,
 };
 pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
