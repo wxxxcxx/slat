@@ -15,11 +15,26 @@ use slat_platform_api::legacy::{
 pub(in crate::engine_host) struct ControlGraceWriter<W> {
     inner: W,
     pending: ControlGrace,
+    interactive: bool,
 }
 
 impl<W> ControlGraceWriter<W> {
     pub(in crate::engine_host) fn new(inner: W, pending: ControlGrace) -> Self {
-        Self { inner, pending }
+        Self {
+            inner,
+            pending,
+            interactive: false,
+        }
+    }
+
+    /// Interactive layout pass: force every placement onto the interactive
+    /// path at this assembly point without a separate wrapper layer.
+    pub(in crate::engine_host) fn new_interactive(inner: W, pending: ControlGrace) -> Self {
+        Self {
+            inner,
+            pending,
+            interactive: true,
+        }
     }
 }
 
@@ -38,6 +53,35 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
             .contains(LogicalWindowId(u64::from(window_id.0)))
         {
             return Ok(());
+        }
+        if self.interactive {
+            let intent = match intent.kind {
+                WriteKind::Place {
+                    reach,
+                    clamping,
+                    pid,
+                    axes,
+                    ..
+                } => WriteIntent {
+                    frame: intent.frame,
+                    kind: WriteKind::Place {
+                        reach,
+                        clamping,
+                        pid,
+                        interactive: true,
+                        axes,
+                    },
+                },
+                WriteKind::Park { .. } => WriteIntent {
+                    frame: intent.frame,
+                    kind: WriteKind::Park { interactive: true },
+                },
+                WriteKind::Unpark { .. } => WriteIntent {
+                    frame: intent.frame,
+                    kind: WriteKind::Unpark { interactive: true },
+                },
+            };
+            return self.inner.write(window_id, intent);
         }
         self.inner.write(window_id, intent)
     }

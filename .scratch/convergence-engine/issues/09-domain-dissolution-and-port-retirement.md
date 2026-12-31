@@ -34,3 +34,6 @@ Requires: none
 
 
 - 2026-12-31 切片 5：`test-ledger.toml` 顶部记录 ticket 09 的路径迁移去向与可执行 evidence（`cargo test -p slat-platform-api legacy::`、`cargo test -p slat-platform-macos`、`./scripts/check-ledger`、`evidence.json`）；勾选台账项。
+
+
+- 2026-12-31 切片 6：删除 `InteractiveWindowWriter` 包装器，将 interactive 标志并入 `ControlGraceWriter::new_interactive`（保留原文的 `the_interactive_wrapper_keeps_the_narrowed_axes` 测试）；移除 `engine_host.rs` 未用 `WriteKind` 导入。`cargo test -p slat-daemon --lib` 943 passed（`/tmp/daemon-09i.log`），`check-workspace`/`check-file-policy` 通过。

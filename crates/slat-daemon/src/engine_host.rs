@@ -88,7 +88,7 @@ use slat_platform_api::legacy::{
     StageManagerObserving, StandInLanding, StandInWrite, SurfaceId, SystemEventObserving, Window,
     WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
     WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent, WriteKind, backdrop_surfaces,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent, backdrop_surfaces,
     current_space_is_fullscreen, resolve_display_target, resolve_space_target,
     split_handle_placements,
 };
