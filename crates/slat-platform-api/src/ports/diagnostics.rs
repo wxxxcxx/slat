@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DiagnosticLevel {
@@ -62,4 +63,18 @@ pub trait DiagnosticsReporting {
     }
     fn is_enabled(&self, level: DiagnosticLevel) -> bool;
     fn report(&self, event: DiagnosticEvent);
+}
+
+impl<T: DiagnosticsReporting + ?Sized> DiagnosticsReporting for Arc<T> {
+    fn category(&self) -> DiagnosticCategory {
+        (**self).category()
+    }
+
+    fn is_enabled(&self, level: DiagnosticLevel) -> bool {
+        (**self).is_enabled(level)
+    }
+
+    fn report(&self, event: DiagnosticEvent) {
+        (**self).report(event);
+    }
 }

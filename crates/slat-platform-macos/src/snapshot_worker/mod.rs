@@ -12,7 +12,7 @@ use refresh::{finish_resize, refresh_target};
 use types::RefreshTarget;
 #[cfg(test)]
 pub(crate) use types::{ResizeCompletion, SnapshotWorkerEvent};
-pub(crate) use worker::ThreadedSnapshotWorker;
+pub use worker::ThreadedSnapshotWorker;
 
 use slat_domain::WindowId;
 use slat_platform_api::{

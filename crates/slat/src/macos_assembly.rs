@@ -112,6 +112,25 @@ impl PlatformAssembly for MacosAssembly {
         Ok(Box::new(presenter))
     }
 
+    fn snapshot_worker(
+        &self,
+        refresh_interval_ms: i64,
+        desktop: Self::Desktop,
+        capture: Self::Capture,
+        diagnostics: std::sync::Arc<dyn DiagnosticsReporting + Send + Sync>,
+        wake: std::sync::Arc<dyn slat_platform_api::SnapshotWake>,
+    ) -> Box<dyn slat_platform_api::SnapshotRuntime> {
+        Box::new(
+            slat_platform_macos::ThreadedSnapshotWorker::new(
+                refresh_interval_ms,
+                desktop,
+                capture,
+                diagnostics,
+            )
+            .with_wake(wake),
+        )
+    }
+
     fn standin_host(
         &self,
         init: StandInHostInit,

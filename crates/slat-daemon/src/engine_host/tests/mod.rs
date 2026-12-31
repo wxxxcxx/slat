@@ -3,7 +3,6 @@ use super::{
     GracefulRestoreRunner, INVISIBLE_AX_FOCUS_MESSAGE, NativePress,
     WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
 };
-use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use crate::standin_host::{
     ParkingSuppressionOwner, SnapshotRuntime, StandInHost, StandInHostPorts,
 };
@@ -28,6 +27,7 @@ use slat_domain::{
     WindowWriteError, WindowWriting, WriteIntent, WriteKind, frame_is_visible, is_offscreen,
 };
 use slat_engine::{ManualReconcileOutcome, ReconcileGate};
+use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};
 use slat_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
     ScriptedDesktopState, ScriptedScenario, ScriptedWindowWriter,

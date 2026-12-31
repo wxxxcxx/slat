@@ -60,6 +60,11 @@ impl SnapshotWorkerEvent {
     }
 }
 
+/// Wake callback the snapshot worker invokes when an event arrives.
+pub trait SnapshotWake: Send + Sync {
+    fn wake(&self);
+}
+
 /// Background snapshot capture runtime injected into the stand-in host.
 pub trait SnapshotRuntime {
     fn start(&mut self);

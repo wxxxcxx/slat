@@ -1,7 +1,7 @@
 use super::refresh::{finish_resize, refresh_target};
 use super::types::{RefreshTarget, ResizeCompletion, SnapshotWorkerEvent};
-use crate::engine_loop::LoopWake;
 use slat_domain::{Capture, DiagnosticsReporting, SnapshotTarget, WindowId, WindowReading};
+use slat_platform_api::SnapshotWake;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -30,7 +30,7 @@ enum SnapshotCommand {
 
 struct SnapshotEventSender {
     events: Sender<SnapshotWorkerEvent>,
-    wake: Option<Arc<LoopWake>>,
+    wake: Option<Arc<dyn SnapshotWake>>,
 }
 
 impl SnapshotEventSender {
@@ -43,7 +43,7 @@ impl SnapshotEventSender {
     }
 }
 
-pub(crate) struct ThreadedSnapshotWorker<D, C, G> {
+pub struct ThreadedSnapshotWorker<D, C, G> {
     desktop: D,
     capture: C,
     diagnostics: G,
@@ -51,7 +51,7 @@ pub(crate) struct ThreadedSnapshotWorker<D, C, G> {
     command_tx: Option<Sender<SnapshotCommand>>,
     event_rx: Receiver<SnapshotWorkerEvent>,
     event_tx: Sender<SnapshotWorkerEvent>,
-    wake: Option<Arc<LoopWake>>,
+    wake: Option<Arc<dyn SnapshotWake>>,
     next_refresh: Cell<Option<Instant>>,
     join: Option<JoinHandle<()>>,
 }
@@ -62,7 +62,7 @@ where
     C: Capture + Clone + Send + 'static,
     G: DiagnosticsReporting + Clone + Send + 'static,
 {
-    pub(crate) fn new(refresh_interval_ms: i64, desktop: D, capture: C, diagnostics: G) -> Self {
+    pub fn new(refresh_interval_ms: i64, desktop: D, capture: C, diagnostics: G) -> Self {
         let (event_tx, event_rx) = mpsc::channel();
         Self {
             desktop,
@@ -78,7 +78,7 @@ where
         }
     }
 
-    pub(crate) fn with_wake(mut self, wake: Arc<LoopWake>) -> Self {
+    pub fn with_wake(mut self, wake: Arc<dyn SnapshotWake>) -> Self {
         self.wake = Some(wake);
         self
     }

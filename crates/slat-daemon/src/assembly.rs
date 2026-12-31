@@ -8,7 +8,7 @@ use slat_domain::{
     StandInPresentationSpec, StandInPresenter, StandInResidentChromeSpec, SystemEventObserving,
     WindowObserving, WindowReading, WindowSpaceMoving, WindowWriting,
 };
-use slat_platform_api::{HotkeyStartReport, SnapshotRuntime, StandInHostPort};
+use slat_platform_api::{HotkeyStartReport, SnapshotRuntime, SnapshotWake, StandInHostPort};
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -97,6 +97,14 @@ pub trait PlatformAssembly: Clone + 'static {
     /// Build the implementation package's stand-in host over daemon-supplied
     /// runtime ports.
     fn standin_host(&self, init: StandInHostInit) -> Rc<RefCell<Box<dyn StandInHostPort>>>;
+    fn snapshot_worker(
+        &self,
+        refresh_interval_ms: i64,
+        desktop: Self::Desktop,
+        capture: Self::Capture,
+        diagnostics: Arc<dyn DiagnosticsReporting + Send + Sync>,
+        wake: Arc<dyn SnapshotWake>,
+    ) -> Box<dyn SnapshotRuntime>;
     fn standin_presenter(
         &self,
         presentation: StandInPresentationSpec,

@@ -29,7 +29,6 @@ mod rpc;
 #[cfg_attr(not(test), allow(dead_code))]
 // Semantic core pipeline bridging PlatformEventConverger -> CoreMachine -> PlatformEffectExecutor
 mod semantic;
-mod snapshot_worker;
 mod standin_host;
 #[cfg(test)]
 mod tests;

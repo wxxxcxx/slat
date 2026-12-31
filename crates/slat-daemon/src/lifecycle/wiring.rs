@@ -14,7 +14,6 @@ use crate::engine_host::{
 };
 use crate::engine_loop::{InputSender, LoopWake, MainThreadInput};
 use crate::profile_store::SlotProfileStore;
-use crate::snapshot_worker::ThreadedSnapshotWorker;
 use serde_json::json;
 use slat_domain::{
     KeyBinding, LayoutConfig, RuleSet, StandInControlsPresentationSpec, StandInPresentationSpec,
@@ -149,22 +148,22 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
     )?;
     // The snapshot worker extracts the decoded sharp capture on its own thread,
     // so the engine loop only wraps the finished buffer in a `CGImage`.
-    let snapshots = ThreadedSnapshotWorker::new(
+    let snapshots = assembly.snapshot_worker(
         engine_config.snapshot_refresh_interval_ms,
         assembly.desktop(None, None),
         assembly.capture(),
-        FileDiagnostics::new(
+        Arc::new(FileDiagnostics::new(
             run_config.log_path.clone(),
             slat_domain::DiagnosticCategory::Capture,
-        ),
-    )
-    .with_wake(Arc::clone(&wake));
+        )),
+        Arc::new(DaemonWake(Arc::clone(&wake))),
+    );
     // Shared with the engine host: the stand-in host's resize-park writes join
     // the same derived desired state as the layout pass geometry writes.
     let desired_writes = DesiredWriteBuffer::default();
     let standins = assembly.standin_host(StandInHostInit {
         presenter,
-        snapshots: Box::new(snapshots),
+        snapshots,
         writer: Box::new(EngineWindowWriter::new(
             assembly.writer(),
             Arc::clone(&desired_writes),
@@ -291,4 +290,12 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
         switch_step_delta,
         switch_pending,
     })
+}
+
+struct DaemonWake(Arc<LoopWake>);
+
+impl slat_platform_api::SnapshotWake for DaemonWake {
+    fn wake(&self) {
+        self.0.wake();
+    }
 }

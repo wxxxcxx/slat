@@ -25,6 +25,7 @@ mod proxy;
 mod skylight;
 mod slot_grip;
 mod snapshot_image;
+mod snapshot_worker;
 mod standin_controls;
 mod standin_host;
 mod system_capture;
@@ -71,6 +72,7 @@ pub fn build_platform(
     let carrier = presentation::StandInProxyCarrier::with_host(standin_host);
     Ok(MacosPlatform::new().with_proxy_carrier(Box::new(carrier)))
 }
+pub use snapshot_worker::ThreadedSnapshotWorker;
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
 pub use system_event_sources::{SystemEventSources, SystemPointerInput};

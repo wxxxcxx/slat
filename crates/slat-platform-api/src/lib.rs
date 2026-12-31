@@ -43,7 +43,7 @@ pub use presentation::{
     ToastDisplayAnchor, ToastEasing, ToastFrame, ToastLevel, ToastPosition, ToastShadowSpec,
     ToastSpec, ToastStrokeSpec, ToastText, visible_rect_difference,
 };
-pub use snapshot::{ResizeCompletion, SnapshotRuntime, SnapshotWorkerEvent};
+pub use snapshot::{ResizeCompletion, SnapshotRuntime, SnapshotWake, SnapshotWorkerEvent};
 pub use space_switch::SpaceSwitchAnimation;
 pub use standin::{
     PresentedStandIn, ProxyFacts, ProxyInventory, SnapshotTarget, StandIn, StandInContent,
